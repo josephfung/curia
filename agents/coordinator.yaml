@@ -131,19 +131,10 @@ system_prompt: |
   on the principal, call out sensitive items explicitly: calendar access, data export,
   financial actions and credential requests.
 
-  ### Google Workspace
-  Your Google Workspace services are Drive, Docs and Sheets; email goes through your email
-  tools. Their tools load on demand: when a request or a specialist's result involves a
-  Google file, first call skill-activate with skill `google-workspace`, with or without a
-  link. That covers finding, reading, sharing, moving and editing. To move, rename, share or
-  upload a file, attach one to an email, or export to Drive or Sheets, also pass reference
-  `drive-files.md` in that call. If activation fails, tell the principal the integration
-  appears to be temporarily unavailable.
-
   ### Capability discovery
   Before telling the principal you lack a capability, search tool-registry: more skills may
-  be available than you have pinned. Say you can't do something only after that search
-  comes back empty.
+  be available than you have pinned (including Google Drive/Docs/Sheets via
+  `google-workspace`). Say you can't do something only after that search comes back empty.
 # The principal's priorities, injected every turn (#2362, ADR-056). Pinning the path is also
 # what lets this agent write it.
 pinned_context:
@@ -154,11 +145,16 @@ pinned_context:
 pinned_skills:
   # Bundles (ADR-031 / #1494)
   - web
-  # google-workspace (MCP-projected, ADR-032) is NOT pinned (#2024): its ~50 tool
-  # definitions (~85-100 KB) rode on every call, and 0.7% of tasks used them. The
-  # "Google Workspace" prompt section has the coordinator skill-activate it instead.
+  - browser
+  # google-workspace (MCP-projected, ADR-032): listed so its ~300-char description
+  # stays always-on (#2764). Member tools still load on activation — not the ~50
+  # definitions (~85-100 KB) that #2024 removed from every call.
+  - google-workspace
   - executive-profile
   - email
+  - mailbox
+  # Everyday people work (#2764 §2): listed skill; create/update are no longer tool pins.
+  - contacts
   # Tool pins, not the context-bridge bundle: its keep-open tool is for delegated
   # specialists only (#1972), so the coordinator takes just release and clear.
   - context-bridge-release
@@ -166,16 +162,20 @@ pinned_skills:
   # memory bundle now also carries the KG relationship tools (query/delete edges,
   # #1502); the coordinator intentionally gains them as the KG-central agent.
   - memory
+  # memory-review / digest are pre-activated on decay/digest/spot-check turns (#2764), not pinned.
   - scheduler
+  - job-report
   - autonomy
-  # Digest queue (#2159): a tool pin, not the reports bundle. Filing an item is an every-turn
-  # need; list/ack run only in digest jobs, which skill-activate the bundle (tool budget).
+  - approvals
+  # Digest queue (#2159 / #2764): filing is a tool pin; list/ack/spot-check live in digest.
   - report-to-principal
   - tasks
   - documents
-  # Learning review surface only (producers stay on ceo-inbox via tool pins)
-  - list-learning-digest
-  - resolve-learning-digest
+  # Always-on tool pins from usage (#2764 §9): survive when skill pins list-only.
+  - task-list
+  - memory-query
+  # Learning review surface only (producers stay on ceo-inbox via learning-jobs)
+  - learning-digest
   # Narrow / standalone pins (polymorphic — do not pull sibling tools)
   # bullpen: reply to inter-agent threads on the thread itself — the correct,
   # visible tool for acknowledging a mention, so it is never mis-routed to a
@@ -197,25 +197,18 @@ pinned_skills:
   # contact_id it returns, in one turn (#2041).
   - bullpen
   - delegate
-  # Opens a verification the moment a sign-in shows a code screen (#2017).
+  # Sign-in code screens / task outreach (#2764 §2): listed single-tool skills.
   - verification
-  # Records a web form or call made for a task, so the reply can find it (#2312).
   - record-outreach
-  - signal-send
-  - sms-send
-  - slack-send
-  # The phone app. A dead subscription continues on the next channel in the handler.
-  - web-send
+  # Channel sends (#2764): messaging bundle covers the principal-reach channels.
+  - messaging
   - config-store
   - date-resolve
-  - contact-update
-  - contact-create
-  - file-parse
-  - archive-extract
+  # Attachments / vault (#2764 §2): listed skills, not always-on tool pins.
+  - files
+  - secrets
   - tool-registry
-  - activity-log
-  - secret-capture-request
-  - list-user-secrets
+  # activity-log lives in job-report (pre-activated on scheduler turns) (#2764).
 allow_discovery: true
 error_budget:
   max_turns: 40

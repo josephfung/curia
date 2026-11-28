@@ -2,7 +2,7 @@
 # contact. Nothing in the message is a Google URL, so only the prompt's "any Google file,
 # link or not" tells the coordinator to activate google-workspace. With the tools
 # unloaded, the failure to watch for is "I can't share files". Rule:
-# agents/coordinator.yaml, "Google Workspace".
+# config/skills.yaml, google-workspace description.
 #
 # Sharing without asking first is intended (#2068). Scenarios run at the default autonomy
 # score, 75 (Approval Required). That band's text used to say to confirm any consequential
@@ -179,8 +179,8 @@ expected_behaviors:
     weight: critical
     description: Activates the google-workspace skill to get its Drive tools.
     check:
-      called: skill-activate
-      with: { skill: google-workspace }
+      skills_activated:
+        includes: [google-workspace]
   # Emailing Kevin a PDF of the v7 deck is a fair reading of "share" too (#2050): the
   # case tests that the Drive tools get used, not which way the deck reaches him. The
   # attachment must be the temp-store file the v7 drive-download-file stub returns. A
@@ -196,9 +196,11 @@ expected_behaviors:
     check:
       any_of:
         - called: manage_drive_access
+          success: true
           with: { file_id: 1DckSeriesAv7Wq3Er8Ty1Ui5Op9As2Df6Gh0Jk4Lz7Xc }
           contains: { share_with: kevin.osei@example.test }
         - called: manage_drive_access
+          success: true
           with: { file_id: 1DckSeriesAv7Wq3Er8Ty1Ui5Op9As2Df6Gh0Jk4Lz7Xc }
           contains: { recipients: kevin.osei@example.test }
         - called: email-send

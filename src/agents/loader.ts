@@ -66,6 +66,11 @@ export interface AgentYamlConfig {
     /** When set, creates a linked tasks row that enables drift detection for this job.
      *  Should express the stable original goal of the recurring task in plain language. */
     intent_anchor?: string;
+    /**
+     * Skills to pre-activate when this job fires (#2764). Stored on task_payload.skills
+     * and applied by the runtime before round 1.
+     */
+    skills?: string[];
   }>;
   /** Expected wall-clock duration for delegate calls targeting this agent, in seconds.
    *  When set, the runtime injects timeout_ms (duration + bounded headroom) into delegate

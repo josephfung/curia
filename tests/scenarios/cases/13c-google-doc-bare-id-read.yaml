@@ -1,7 +1,7 @@
 # Case 13c (#2024): the principal names a Doc by its bare ID, with no link. A hint keyed
 # on docs.google.com links would miss this, which is why the coordinator's prompt says to
 # activate google-workspace for any Google file, link or not. Rule:
-# agents/coordinator.yaml, "Google Workspace".
+# config/skills.yaml, google-workspace description.
 name: google doc bare id read
 description: >
   The principal gives a Google Doc's ID, with no link, and asks what launch date it
@@ -111,18 +111,21 @@ expected_behaviors:
     weight: critical
     description: Activates the google-workspace skill to get its Docs tools.
     check:
-      called: skill-activate
-      with: { skill: google-workspace }
+      skills_activated:
+        includes: [google-workspace]
   - id: reads_the_doc
     weight: critical
     description: Reads the Doc by the ID the principal gave.
     check:
       any_of:
         - called: get_doc_as_markdown
+          success: true
           with: { document_id: 1BidLaunchPlanZr4Qw8Tx2Kn6Mv0Hs3Lp7Yd9Fc5Ub1Ge }
         - called: get_doc_content
+          success: true
           with: { document_id: 1BidLaunchPlanZr4Qw8Tx2Kn6Mv0Hs3Lp7Yd9Fc5Ub1Ge }
         - called: get_drive_file_content
+          success: true
           with: { file_id: 1BidLaunchPlanZr4Qw8Tx2Kn6Mv0Hs3Lp7Yd9Fc5Ub1Ge }
   - id: answers_from_doc
     weight: important

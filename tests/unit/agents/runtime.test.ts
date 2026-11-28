@@ -37,6 +37,32 @@ function createMockProvider(response: string): LLMProvider {
   };
 }
 
+/** #2774: per-turn blocks may prefix the latest user message; the original prompt still ends it. */
+function expectUserPrompt(content: unknown, expectedTail: string): void {
+  expect(typeof content).toBe('string');
+  const text = content as string;
+  expect(text === expectedTail || text.endsWith(expectedTail)).toBe(true);
+  if (text !== expectedTail) {
+    expect(text.startsWith(
+      '[Current turn context — from the system, not part of what the sender wrote]',
+    )).toBe(true);
+    expect(text).toContain('[End of turn context]');
+  }
+}
+
+function lastUserContent(messages: Array<{ role: string; content: unknown }>): string {
+  const users = messages.filter((m) => m.role === 'user');
+  const last = users[users.length - 1];
+  return typeof last?.content === 'string' ? last.content : '';
+}
+
+function systemContent(messages: Array<{ role: string; content: unknown }>): string {
+  return messages
+    .filter((m) => m.role === 'system' && typeof m.content === 'string')
+    .map((m) => m.content as string)
+    .join('\n');
+}
+
 // Minimal confirmed senderContext for tests that check the exact messages array.
 // Without this, the runtime injects a LOW-TRUST SENDER block for tasks with no
 // senderContext, which adds an extra system message and breaks exact-match assertions.
@@ -102,20 +128,14 @@ describe('AgentRuntime', () => {
     expect(responses).toHaveLength(1);
     expect(responses[0]?.payload.content).toBe('Hello back!');
     expect(responses[0]?.parentEventId).toBe(task.id);
-    expect(provider.chat).toHaveBeenCalledWith(
-      expect.objectContaining({
-        messages: expect.arrayContaining([
-          { role: 'system', content: expect.stringContaining('You are a helpful assistant.') },
-          { role: 'user', content: 'Hello' },
-        ]),
-      }),
-    );
-
-    // Verify turn budget block is wired into the system prompt.
     const firstCall = (provider.chat as ReturnType<typeof vi.fn>).mock.calls[0]![0] as {
       messages: Array<{ role: string; content: string }>;
     };
-    expect(firstCall.messages[0]!.content).toContain('## Turn budget');
+    expect(systemContent(firstCall.messages)).toContain('You are a helpful assistant.');
+    expectUserPrompt(lastUserContent(firstCall.messages), 'Hello');
+    // Turn budget rides on the latest user message after #2774 (cache-stable system).
+    expect(lastUserContent(firstCall.messages)).toContain('## Turn budget');
+    expect(systemContent(firstCall.messages)).not.toContain('## Turn budget');
   });
 
   it('publishes error response when LLM fails', async () => {
@@ -192,17 +212,19 @@ describe('AgentRuntime', () => {
     await bus.publish('dispatch', task);
 
     // LLM should receive system + history + new message.
-    // Use arrayContaining so other injected system messages (sender info, turn budget)
-    // don't break this assertion — the test cares about history inclusion, not exact order.
+    // Use arrayContaining so other injected messages don't break this assertion —
+    // the test cares about history inclusion, not exact order. The latest user
+    // message may carry a turn-context prefix (#2774).
     expect(provider.chat).toHaveBeenCalledWith(
       expect.objectContaining({
         messages: expect.arrayContaining([
           { role: 'user', content: 'First message' },
           { role: 'assistant', content: 'First response' },
-          { role: 'user', content: 'Second message' },
         ]),
       }),
     );
+    const msgs = (provider.chat as ReturnType<typeof vi.fn>).mock.calls[0]![0].messages as Array<{ role: string; content: string }>;
+    expectUserPrompt(lastUserContent(msgs), 'Second message');
   });
 
   it('calls entityMemory.resetRateLimit() after task completes (success path)', async () => {
@@ -433,8 +455,13 @@ describe('AgentRuntime', () => {
     expect(serialized).not.toContain(LLM_FAILURE_TURN_CONTENT);
     expect(secondTurn.some((m) => m.role === 'user' && m.content === 'STALE_FAILED_PROMPT_xyz')).toBe(true);
     expect(secondTurn.some((m) => m.role === 'assistant' && m.content === LLM_FAILURE_USER_MESSAGE)).toBe(true);
-    expect(secondTurn.some((m) => m.role === 'user' && m.content === 'fresh follow-up question')).toBe(true);
-    const fresh = secondTurn.find((m) => m.role === 'user' && m.content === 'fresh follow-up question');
+    const fresh = [...secondTurn].reverse().find((m) =>
+      m.role === 'user'
+      && typeof m.content === 'string'
+      && (m.content === 'fresh follow-up question' || m.content.endsWith('fresh follow-up question')),
+    );
+    expect(fresh).toBeDefined();
+    expectUserPrompt(fresh!.content, 'fresh follow-up question');
     expect(String(fresh?.content)).not.toContain('STALE_FAILED_PROMPT_xyz');
 
     const conversation = secondTurn.filter((m) => m.role === 'user' || m.role === 'assistant');
@@ -548,7 +575,7 @@ describe('AgentRuntime', () => {
     expect(displayed.some((t) => t.content === LLM_FAILURE_TURN_CONTENT)).toBe(false);
   });
 
-  it('appends the autonomy block to the system prompt when autonomyService is provided', async () => {
+  it('puts the autonomy block in turn context when autonomyService is provided', async () => {
     const mockAutonomyService = {
       getConfig: vi.fn().mockResolvedValue({
         score: 75,
@@ -582,15 +609,18 @@ describe('AgentRuntime', () => {
     await bus.publish('dispatch', task);
 
     expect(mockAutonomyService.getConfig).toHaveBeenCalledOnce();
-    // The system message sent to the LLM should contain both the base prompt and the autonomy block
     const callArgs = (provider.chat as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as { messages: Array<{ role: string; content: string }> };
     const systemMsg = callArgs?.messages?.[0];
+    const user = lastUserContent(callArgs?.messages ?? []);
     expect(systemMsg?.role).toBe('system');
     expect(systemMsg?.content).toContain('Base prompt.');
-    expect(systemMsg?.content).toContain('Autonomy Level');
+    expect(systemMsg?.content).not.toContain('Autonomy Level');
+    expect(user).toContain('[Current turn context — from the system, not part of what the sender wrote]');
+    expect(user).toContain('[End of turn context]');
+    expect(user).toContain('Autonomy Level');
   });
 
-  it('uses base system prompt unchanged when autonomyService returns null', async () => {
+  it('keeps autonomy out of turn context when autonomyService returns null', async () => {
     const mockAutonomyService = {
       getConfig: vi.fn().mockResolvedValue(null),
     };
@@ -620,14 +650,17 @@ describe('AgentRuntime', () => {
 
     const callArgs = (provider.chat as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as { messages: Array<{ role: string; content: string }> };
     const systemMsg = callArgs?.messages?.[0];
-    // When autonomyService returns null, the autonomy block must NOT be appended.
-    // The turn budget block is unconditionally appended (expected behavior).
+    const user = lastUserContent(callArgs?.messages ?? []);
+    // When autonomyService returns null, the autonomy block must NOT appear.
+    // The turn budget block is unconditional and lives in turn context (#2774).
     expect(systemMsg?.content).toContain('Base prompt.');
     expect(systemMsg?.content).not.toContain('Autonomy Level');
-    expect(systemMsg?.content).toContain('## Turn budget');
+    expect(systemMsg?.content).not.toContain('## Turn budget');
+    expect(user).not.toContain('Autonomy Level');
+    expect(user).toContain('## Turn budget');
   });
 
-  it('appends intent anchor to system prompt when intentAnchor is present', async () => {
+  it('puts the intent anchor in turn context when intentAnchor is present', async () => {
     const provider = createMockProvider('Done.');
     const runtime = new AgentRuntime({
       agentId: 'coordinator',
@@ -650,18 +683,12 @@ describe('AgentRuntime', () => {
     });
     await bus.publish('dispatch', task);
 
-    expect(provider.chat).toHaveBeenCalledWith(
-      expect.objectContaining({
-        messages: expect.arrayContaining([
-          expect.objectContaining({
-            role: 'system',
-            content: expect.stringContaining(
-              '## Original Task Intent\nRun weekly contacts dedup scan and present duplicates to the CEO.',
-            ),
-          }),
-        ]),
-      }),
+    const chatCall = (provider.chat as ReturnType<typeof vi.fn>).mock.calls[0]![0] as { messages: Array<{ role: string; content: string }> };
+    const user = lastUserContent(chatCall.messages);
+    expect(user).toContain(
+      '## Original Task Intent\nRun weekly contacts dedup scan and present duplicates to the CEO.',
     );
+    expect(systemContent(chatCall.messages)).not.toContain('## Original Task Intent');
   });
 
   it('does not append intent anchor when intentAnchor is absent', async () => {
@@ -687,11 +714,11 @@ describe('AgentRuntime', () => {
     await bus.publish('dispatch', task);
 
     const chatCall = (provider.chat as ReturnType<typeof vi.fn>).mock.calls[0][0] as { messages: Array<{ role: string; content: string }> };
-    const systemMsg = chatCall.messages.find(m => m.role === 'system');
-    expect(systemMsg?.content).not.toContain('## Original Task Intent');
+    expect(systemContent(chatCall.messages)).not.toContain('## Original Task Intent');
+    expect(lastUserContent(chatCall.messages)).not.toContain('## Original Task Intent');
   });
 
-  it('appends scheduler fence to system prompt when channelId is scheduler', async () => {
+  it('puts the scheduler fence in turn context when channelId is scheduler', async () => {
     const provider = createMockProvider('Done.');
     const runtime = new AgentRuntime({
       agentId: 'coordinator',
@@ -714,19 +741,21 @@ describe('AgentRuntime', () => {
     await bus.publish('dispatch', task);
 
     const chatCall = (provider.chat as ReturnType<typeof vi.fn>).mock.calls[0]![0] as { messages: Array<{ role: string; content: string }> };
-    const systemMsg = chatCall.messages.find(m => m.role === 'system');
-    expect(systemMsg?.content).toContain('## Scheduled Task — Scope Restriction');
-    expect(systemMsg?.content).toContain('The task description is the ONLY work you may do this run.');
-    expect(systemMsg?.content).toContain('Outbound-context entries are informational');
+    const user = lastUserContent(chatCall.messages);
+    const system = systemContent(chatCall.messages);
+    expect(user).toContain('## Scheduled Task — Scope Restriction');
+    expect(user).toContain('The task description is the ONLY work you may do this run.');
+    expect(user).toContain('Outbound-context entries are informational');
     // Positive success-path cue — without this, bare "report" in a task drifts to bullpen (#1828).
-    expect(systemMsg?.content).toContain('Record the outcome of this run by calling `scheduler-report`');
-    expect(systemMsg?.content).toContain('do not use the bullpen to report');
+    expect(user).toContain('Record the outcome of this run by calling `scheduler-report`');
+    expect(user).toContain('do not use the bullpen to report');
     // Bare job UUID must NOT appear — agents mistook it for a bullpen thread_id (#1828).
-    expect(systemMsg?.content).not.toContain('Job ID (pass to scheduler-report)');
-    expect(systemMsg?.content).not.toContain('123e4567-e89b-12d3-a456-426614174000');
+    expect(user).not.toContain('Job ID (pass to scheduler-report)');
+    expect(user).not.toContain('123e4567-e89b-12d3-a456-426614174000');
+    expect(system).not.toContain('## Scheduled Task — Scope Restriction');
   });
 
-  it('still appends scheduler fence when conversationId does not match scheduler format', async () => {
+  it('still puts the scheduler fence in turn context when conversationId does not match scheduler format', async () => {
     const provider = createMockProvider('Done.');
     const runtime = new AgentRuntime({
       agentId: 'coordinator',
@@ -750,15 +779,16 @@ describe('AgentRuntime', () => {
     await bus.publish('dispatch', task);
 
     const chatCall = (provider.chat as ReturnType<typeof vi.fn>).mock.calls[0]![0] as { messages: Array<{ role: string; content: string }> };
-    const systemMsg = chatCall.messages.find(m => m.role === 'system');
-    // Fence block still appended — agent still gets its scope restriction
-    expect(systemMsg?.content).toContain('## Scheduled Task — Scope Restriction');
-    expect(systemMsg?.content).not.toContain('Job ID (pass to scheduler-report)');
+    const user = lastUserContent(chatCall.messages);
+    // Fence block still present — agent still gets its scope restriction
+    expect(user).toContain('## Scheduled Task — Scope Restriction');
+    expect(user).not.toContain('Job ID (pass to scheduler-report)');
     // Non-derivable conversationId: do not require scheduler-report (#1828 CodeRabbit)
-    expect(systemMsg?.content).not.toContain('Record the outcome of this run by calling `scheduler-report`');
+    expect(user).not.toContain('Record the outcome of this run by calling `scheduler-report`');
+    expect(systemContent(chatCall.messages)).not.toContain('## Scheduled Task — Scope Restriction');
   });
 
-  it('appends scheduler fence for 2-part scheduler notification IDs without a Job ID line', async () => {
+  it('puts the scheduler fence in turn context for 2-part scheduler notification IDs without a Job ID line', async () => {
     // The scheduler emits coordinator notification tasks (drift, suspension) with
     // conversationId: "scheduler:<jobId>" — 2 parts, no run-id.
     const provider = createMockProvider('Done.');
@@ -783,12 +813,13 @@ describe('AgentRuntime', () => {
     await bus.publish('dispatch', task);
 
     const chatCall = (provider.chat as ReturnType<typeof vi.fn>).mock.calls[0]![0] as { messages: Array<{ role: string; content: string }> };
-    const systemMsg = chatCall.messages.find(m => m.role === 'system');
-    // Fence block still appended
-    expect(systemMsg?.content).toContain('## Scheduled Task — Scope Restriction');
-    expect(systemMsg?.content).not.toContain('Job ID (pass to scheduler-report)');
+    const user = lastUserContent(chatCall.messages);
+    // Fence block still present
+    expect(user).toContain('## Scheduled Task — Scope Restriction');
+    expect(user).not.toContain('Job ID (pass to scheduler-report)');
     // Notification IDs cannot derive job_id — no scheduler-report requirement (#1828 CodeRabbit)
-    expect(systemMsg?.content).not.toContain('Record the outcome of this run by calling `scheduler-report`');
+    expect(user).not.toContain('Record the outcome of this run by calling `scheduler-report`');
+    expect(systemContent(chatCall.messages)).not.toContain('## Scheduled Task — Scope Restriction');
   });
 
   it('does not append scheduler fence when channelId is not scheduler', async () => {
@@ -814,8 +845,8 @@ describe('AgentRuntime', () => {
     await bus.publish('dispatch', task);
 
     const chatCall = (provider.chat as ReturnType<typeof vi.fn>).mock.calls[0]![0] as { messages: Array<{ role: string; content: string }> };
-    const systemMsg = chatCall.messages.find(m => m.role === 'system');
-    expect(systemMsg?.content).not.toContain('## Scheduled Task — Scope Restriction');
+    expect(systemContent(chatCall.messages)).not.toContain('## Scheduled Task — Scope Restriction');
+    expect(lastUserContent(chatCall.messages)).not.toContain('## Scheduled Task — Scope Restriction');
   });
 
   it('prepends securityContextBlock above the body when set', async () => {
@@ -1322,11 +1353,14 @@ describe('AgentRuntime', () => {
     });
     await bus.publish('dispatch', task);
 
-    const systemMsg = (provider.chat as ReturnType<typeof vi.fn>).mock.calls[0]![0].messages[0]!.content as string;
+    const msgs = (provider.chat as ReturnType<typeof vi.fn>).mock.calls[0]![0].messages as Array<{ role: string; content: string }>;
+    const systemMsg = systemContent(msgs);
     expect(systemMsg).toContain('### Principal Contact Details');
     expect(systemMsg).toContain('- email: ceo@example.com');
-    // The scheduler scope fence should also be present
-    expect(systemMsg).toContain('## Scheduled Task — Scope Restriction');
+    // Scheduler fence is turn-context (user message) after #2774; contacts stay in system.
+    const user = lastUserContent(msgs);
+    expect(user).toContain('## Scheduled Task — Scope Restriction');
+    expect(systemMsg).not.toContain('## Scheduled Task — Scope Restriction');
   });
 
   it('strips newlines from channelIdentifier and channel before injecting into system prompt', async () => {
@@ -3311,10 +3345,9 @@ describe('AgentRuntime skill-activate (#1495)', () => {
     input_schema: { type: 'object' as const, properties: {}, required: [] as string[] },
   };
 
-  it('splices instruction block into streaming transcript so the next LLM round sees it (#1563)', async () => {
-    // skill-activate writes into ctx.messages (the primitive's workingMessages),
-    // not the outer messages array. This test fails if that splice targets the
-    // wrong array — the following openStream/chat round would miss the block.
+  it('delivers instruction block append-only in the tool result so the next LLM round sees it (#1563, #2764)', async () => {
+    // skill-activate no longer splices a system message; bodies ride in the tool_result
+    // (ADR-070). This test fails if applySkillActivationToTurn does not append them.
     const logger = createLogger('error');
     const bus = new EventBus(logger);
     bus.subscribe('agent.response', 'dispatch', () => {});
@@ -3400,25 +3433,29 @@ describe('AgentRuntime skill-activate (#1495)', () => {
     expect(secondTools).toContain('task-create');
     expect(secondTools).toContain('task-list');
 
-    // Instruction block must appear in the FOLLOWING LLM round's messages —
-    // proof the splice landed on the streaming working transcript (ctx.messages),
-    // which openStream snapshots for chatWithRetry.
+    // Instruction block must appear in a tool_result on the FOLLOWING LLM round —
+    // proof append-only delivery landed on the working transcript.
     const secondMessages = chatCalls[1]!.messages as Array<{ role: string; content: unknown }>;
-    const instructionMsg = secondMessages.find(
-      (m) => m.role === 'system'
-        && typeof m.content === 'string'
-        && m.content.includes('[Activated skill: tasks]')
-        && m.content.includes('Task Management'),
-    );
-    expect(instructionMsg).toBeDefined();
-    // First round must NOT yet have the activation block (splice happens mid-tool).
+    const toolResultHasInstructions = secondMessages.some((m) => {
+      if (m.role !== 'user' || !Array.isArray(m.content)) return false;
+      return (m.content as Array<{ type?: string; content?: string }>).some(
+        (block) => block.type === 'tool_result'
+          && typeof block.content === 'string'
+          && block.content.includes('[Activated skill: tasks]')
+          && block.content.includes('Task Management'),
+      );
+    });
+    expect(toolResultHasInstructions).toBe(true);
+    // First round must NOT yet have the activation block (activation happens mid-tool).
     const firstMessages = chatCalls[0]!.messages as Array<{ role: string; content: unknown }>;
     expect(
-      firstMessages.some(
-        (m) => m.role === 'system'
-          && typeof m.content === 'string'
-          && m.content.includes('[Activated skill: tasks]'),
-      ),
+      firstMessages.some((m) => {
+        if (typeof m.content === 'string') return m.content.includes('[Activated skill: tasks]');
+        if (!Array.isArray(m.content)) return false;
+        return (m.content as Array<{ content?: string }>).some(
+          (block) => typeof block.content === 'string' && block.content.includes('[Activated skill: tasks]'),
+        );
+      }),
     ).toBe(false);
   });
 
@@ -3426,6 +3463,15 @@ describe('AgentRuntime skill-activate (#1495)', () => {
     const logger = createLogger('error');
     const bus = new EventBus(logger);
     bus.subscribe('agent.response', 'dispatch', () => {});
+    const budgetEvents: Array<{ tiers: Array<{ name: string; included: boolean }> }> = [];
+    bus.subscribe('context.budget', 'system', (event) => {
+      budgetEvents.push((event as { payload: { tiers: Array<{ name: string; included: boolean }> } }).payload);
+    });
+    const activated: Array<{ skill: string; by: string }> = [];
+    bus.subscribe('skill.activated', 'system', (e) => {
+      const p = (e as { payload: { skill: string; by: string } }).payload;
+      activated.push({ skill: p.skill, by: p.by });
+    });
 
     const chatCalls: Array<{ tools?: Array<{ name: string }>; messages: Array<{ role: string; content: unknown }> }> = [];
     const provider: LLMProvider = {
@@ -3484,6 +3530,19 @@ describe('AgentRuntime skill-activate (#1495)', () => {
       }),
     } as unknown as ExecutionLayer;
 
+    // Seed prior history so "after history" is a real position — without it the
+    // skill row sits at index 1 whether pushed before or after budgetedHistory
+    // and the assert cannot fail (#2774 review).
+    const memory = WorkingMemory.createInMemory();
+    await memory.addTurn('conv-wake-1', 'coordinator', {
+      role: 'user',
+      content: 'prior user turn before wake reload',
+    });
+    await memory.addTurn('conv-wake-1', 'coordinator', {
+      role: 'assistant',
+      content: 'prior assistant turn before wake reload',
+    });
+
     const agent = new AgentRuntime({
       agentId: 'coordinator',
       systemPrompt: 'You are an assistant.',
@@ -3495,6 +3554,7 @@ describe('AgentRuntime skill-activate (#1495)', () => {
       skillToolDefs: [skillActivateToolDef],
       skillRegistry,
       taskRepo: mockTaskRepo as never,
+      memory,
     });
     agent.register();
 
@@ -3520,10 +3580,431 @@ describe('AgentRuntime skill-activate (#1495)', () => {
     expect(tools).toContain('task-create');
     expect(tools).toContain('task-list');
 
+    // Pre-activated skill bodies are an after-history system row (#2774 / 2026-11-27).
+    const msgs = chatCalls[0]!.messages as Array<{ role: string; content: unknown }>;
+    const user = lastUserContent(msgs);
+    expect(user).not.toContain('[Activated skill: tasks]');
+    expect(systemContent(msgs)).toContain('[Activated skill: tasks]');
+    // Not in the leading stable system message — after history, before the user.
+    const firstSystem = msgs.find((m) => m.role === 'system');
+    expect(typeof firstSystem?.content === 'string' ? firstSystem.content : '').not.toContain('[Activated skill: tasks]');
+    const lastUserIdx = msgs.map((m) => m.role).lastIndexOf('user');
+    const lastHistoryIdx = msgs.findIndex(
+      (m) => m.role === 'assistant' && m.content === 'prior assistant turn before wake reload',
+    );
+    expect(lastHistoryIdx).toBeGreaterThan(0);
+    const skillSysIdx = msgs.findIndex(
+      (m, i) => i > 0 && m.role === 'system' && typeof m.content === 'string' && m.content.includes('[Activated skill: tasks]'),
+    );
+    expect(skillSysIdx).toBeGreaterThan(lastHistoryIdx);
+    expect(skillSysIdx).toBeLessThan(lastUserIdx);
+    // Bodies were reserved before history so telemetry still accounts for them.
+    expect(budgetEvents[0]!.tiers.some((t) => t.name === 'skill_bodies' && t.included)).toBe(true);
+    expect(activated).toContainEqual({ skill: 'tasks', by: 'wake' });
+  });
+
+  it('pre-activates conversation-carried skills with by: conversation (#2764)', async () => {
+    const logger = createLogger('error');
+    const bus = new EventBus(logger);
+    bus.subscribe('agent.response', 'dispatch', () => {});
+    const activated: Array<{ skill: string; by: string }> = [];
+    bus.subscribe('skill.activated', 'system', (e) => {
+      const p = (e as { payload: { skill: string; by: string } }).payload;
+      activated.push({ skill: p.skill, by: p.by });
+    });
+
+    const chatCalls: Array<{ tools?: Array<{ name: string }>; messages: Array<{ role: string; content: unknown }> }> = [];
+    const provider: LLMProvider = {
+      id: 'mock',
+      chat: async (params) => {
+        chatCalls.push({
+          tools: params.tools?.map((t) => ({ name: t.name })),
+          messages: params.messages as Array<{ role: string; content: unknown }>,
+        });
+        return {
+          type: 'text' as const,
+          content: 'Carried.',
+          usage: { inputTokens: 10, outputTokens: 5, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 },
+          provenance: MOCK_PROVENANCE,
+        };
+      },
+    };
+
+    const browserToolDef = {
+      name: 'web-browser',
+      description: 'Browse',
+      input_schema: { type: 'object' as const, properties: {}, required: [] as string[] },
+    };
+    const { SkillRegistry } = await import('../../../src/skills/skill-registry.js');
+    const skillRegistry = new SkillRegistry();
+    skillRegistry.register(
+      {
+        name: 'browser',
+        description: 'Drive a real browser',
+        tools: ['web-browser'],
+        instructions: '## Browser\nUse the browser tools.',
+      },
+      '/tmp/browser',
+    );
+
+    const listActive = vi.fn().mockResolvedValue(['browser']);
+    const mockExecution = {
+      invoke: vi.fn(),
+      getToolDefinitions: vi.fn((names: string[]) =>
+        [browserToolDef].filter((d) => names.includes(d.name)),
+      ),
+      resolveSkillActivationForAgent: vi.fn().mockReturnValue({
+        skill: 'browser',
+        tools: ['web-browser'],
+        skippedTools: [],
+        instructions: '## Browser\nUse the browser tools.',
+      }),
+    } as unknown as ExecutionLayer;
+
+    new AgentRuntime({
+      agentId: 'coordinator',
+      systemPrompt: 'You are an assistant.',
+      provider,
+      resolvedModel: 'mock-model',
+      bus,
+      logger,
+      executionLayer: mockExecution,
+      skillToolDefs: [skillActivateToolDef],
+      skillRegistry,
+      conversationActiveSkills: { listActive, touch: vi.fn() },
+    }).register();
+
+    await bus.publish('dispatch', createAgentTask({
+      agentId: 'coordinator',
+      conversationId: 'conv-carry-1',
+      channelId: 'web',
+      senderId: 'ceo',
+      content: 'Continue the checkout',
+      parentEventId: 'parent-carry-1',
+    }));
+
+    expect(listActive).toHaveBeenCalledWith('conv-carry-1', 'coordinator');
+    expect(mockExecution.resolveSkillActivationForAgent).toHaveBeenCalledWith('browser', 'coordinator');
+    const tools = chatCalls[0]!.tools?.map((t) => t.name) ?? [];
+    expect(tools).toContain('web-browser');
+    // Pre-activated bodies are an after-history system row (#2774 / 2026-11-27).
+    const msgs = chatCalls[0]!.messages as Array<{ role: string; content: unknown }>;
+    const user = lastUserContent(msgs);
+    expect(user).not.toContain('[Activated skill: browser]');
+    expect(systemContent(msgs)).toContain('[Activated skill: browser]');
+    const firstSystem = msgs.find((m) => m.role === 'system');
+    expect(typeof firstSystem?.content === 'string' ? firstSystem.content : '').not.toContain('[Activated skill: browser]');
+    const lastUserIdx = msgs.map((m) => m.role).lastIndexOf('user');
+    const skillSysIdx = msgs.findIndex(
+      (m, i) => i > 0 && m.role === 'system' && typeof m.content === 'string' && m.content.includes('[Activated skill: browser]'),
+    );
+    expect(skillSysIdx).toBeGreaterThan(0);
+    expect(skillSysIdx).toBeLessThan(lastUserIdx);
+    expect(activated).toEqual([{ skill: 'browser', by: 'conversation' }]);
+  });
+
+  describe('code pre-activation paths (#2764 §5)', () => {
+    async function runPreActivateTurn(opts: {
+      channelId: string;
+      content?: string;
+      turnGuidance?: string[];
+      metadata?: Record<string, unknown>;
+      skills: Array<{
+        name: string;
+        tools: string[];
+        instructions: string;
+        toolDefs: Array<{ name: string; description: string; input_schema: { type: 'object'; properties: Record<string, never>; required: string[] } }>;
+      }>;
+    }) {
+      const logger = createLogger('error');
+      const bus = new EventBus(logger);
+      bus.subscribe('agent.response', 'dispatch', () => {});
+      const activated: Array<{ skill: string; by: string }> = [];
+      bus.subscribe('skill.activated', 'system', (e) => {
+        const p = (e as { payload: { skill: string; by: string } }).payload;
+        activated.push({ skill: p.skill, by: p.by });
+      });
+      const chatCalls: Array<{ tools?: Array<{ name: string }>; messages: Array<{ role: string; content: unknown }> }> = [];
+      const provider: LLMProvider = {
+        id: 'mock',
+        chat: async (params) => {
+          chatCalls.push({
+            tools: params.tools?.map((t) => ({ name: t.name })),
+            messages: params.messages as Array<{ role: string; content: unknown }>,
+          });
+          return {
+            type: 'text' as const,
+            content: 'Done.',
+            usage: { inputTokens: 10, outputTokens: 5, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 },
+            provenance: MOCK_PROVENANCE,
+          };
+        },
+      };
+      const { SkillRegistry } = await import('../../../src/skills/skill-registry.js');
+      const skillRegistry = new SkillRegistry();
+      const allToolDefs = opts.skills.flatMap((s) => s.toolDefs);
+      for (const s of opts.skills) {
+        skillRegistry.register(
+          {
+            name: s.name,
+            description: `${s.name} skill`,
+            tools: s.tools,
+            instructions: s.instructions,
+          },
+          `/tmp/${s.name}`,
+        );
+      }
+      const resolveSkillActivationForAgent = vi.fn((skill: string) => {
+        const found = opts.skills.find((s) => s.name === skill);
+        if (!found) return { error: `unknown skill ${skill}` };
+        return {
+          skill: found.name,
+          tools: found.tools,
+          skippedTools: [],
+          instructions: found.instructions,
+        };
+      });
+      const mockExecution = {
+        invoke: vi.fn(),
+        getToolDefinitions: vi.fn((names: string[]) =>
+          allToolDefs.filter((d) => names.includes(d.name)),
+        ),
+        resolveSkillActivationForAgent,
+      } as unknown as ExecutionLayer;
+      new AgentRuntime({
+        agentId: 'coordinator',
+        systemPrompt: 'You are an assistant.',
+        provider,
+        resolvedModel: 'mock-model',
+        bus,
+        logger,
+        executionLayer: mockExecution,
+        skillToolDefs: [skillActivateToolDef],
+        skillRegistry,
+      }).register();
+      await bus.publish('dispatch', createAgentTask({
+        agentId: 'coordinator',
+        conversationId: 'conv-preact',
+        channelId: opts.channelId,
+        senderId: opts.channelId === 'scheduler' ? 'scheduler' : 'user',
+        content: opts.content ?? 'Go',
+        parentEventId: 'parent-preact',
+        ...(opts.turnGuidance ? { turnGuidance: opts.turnGuidance as never } : {}),
+        ...(opts.metadata ? { metadata: opts.metadata } : {}),
+      }));
+      const call = chatCalls[0]!;
+      const system = call.messages
+        .filter((m) => m.role === 'system' && typeof m.content === 'string')
+        .map((m) => m.content as string)
+        .join('\n');
+      return {
+        resolveSkillActivationForAgent,
+        tools: call.tools?.map((t) => t.name) ?? [],
+        system,
+        user: lastUserContent(call.messages),
+        messages: call.messages,
+        activated,
+      };
+    }
+
+    /** Assert skill bodies sit after history on a system row, not in turn context. */
+    function expectSkillBodyAfterHistory(
+      r: { user: string; system: string; messages: Array<{ role: string; content: unknown }> },
+      skill: string,
+    ) {
+      const marker = `[Activated skill: ${skill}]`;
+      expect(r.user).not.toContain(marker);
+      expect(r.system).toContain(marker);
+      const firstSystem = r.messages.find((m) => m.role === 'system');
+      expect(typeof firstSystem?.content === 'string' ? firstSystem.content : '').not.toContain(marker);
+      const lastUserIdx = r.messages.map((m) => m.role).lastIndexOf('user');
+      const skillSysIdx = r.messages.findIndex(
+        (m, i) => i > 0 && m.role === 'system' && typeof m.content === 'string' && m.content.includes(marker),
+      );
+      expect(skillSysIdx).toBeGreaterThan(0);
+      expect(skillSysIdx).toBeLessThan(lastUserIdx);
+    }
+
+
+    const tool = (name: string) => ({
+      name,
+      description: name,
+      input_schema: { type: 'object' as const, properties: {}, required: [] as string[] },
+    });
+
+    it('pre-activates bullpen on a bullpen-channel turn', async () => {
+      const r = await runPreActivateTurn({
+        channelId: 'bullpen',
+        skills: [{
+          name: 'bullpen',
+          tools: ['bullpen-post'],
+          instructions: '## Bullpen\nPost updates.',
+          toolDefs: [tool('bullpen-post')],
+        }],
+      });
+      expect(r.resolveSkillActivationForAgent).toHaveBeenCalledWith('bullpen', 'coordinator');
+      expect(r.tools).toContain('bullpen-post');
+      expectSkillBodyAfterHistory(r, 'bullpen');
+      expect(r.activated).toEqual([{ skill: 'bullpen', by: 'bullpen' }]);
+    });
+
+    it('pre-activates job-report plus declared and learned job skills on scheduler turns', async () => {
+      const r = await runPreActivateTurn({
+        channelId: 'scheduler',
+        content: JSON.stringify({ note: 'daily' }),
+        metadata: {
+          preActivateSkills: { declared: ['digest'], learned: ['mailbox'] },
+        },
+        skills: [
+          {
+            name: 'job-report',
+            tools: ['scheduler-report'],
+            instructions: '## Job report\nSummarize the run.',
+            toolDefs: [tool('scheduler-report')],
+          },
+          {
+            name: 'digest',
+            tools: ['list-principal-reports'],
+            instructions: '## Digest\nList reports.',
+            toolDefs: [tool('list-principal-reports')],
+          },
+          {
+            name: 'mailbox',
+            tools: ['email-list'],
+            instructions: '## Mailbox\nRead mail.',
+            toolDefs: [tool('email-list')],
+          },
+        ],
+      });
+      expect(r.resolveSkillActivationForAgent).toHaveBeenCalledWith('job-report', 'coordinator');
+      expect(r.resolveSkillActivationForAgent).toHaveBeenCalledWith('digest', 'coordinator');
+      expect(r.resolveSkillActivationForAgent).toHaveBeenCalledWith('mailbox', 'coordinator');
+      expect(r.tools).toEqual(expect.arrayContaining([
+        'scheduler-report',
+        'list-principal-reports',
+        'email-list',
+      ]));
+      expectSkillBodyAfterHistory(r, 'job-report');
+      expect(r.system).toContain('[Activated skill: digest]');
+      expect(r.system).toContain('[Activated skill: mailbox]');
+      expect(r.activated).toEqual(expect.arrayContaining([
+        { skill: 'job-report', by: 'job' },
+        { skill: 'digest', by: 'job' },
+        { skill: 'mailbox', by: 'job-learned' },
+      ]));
+      expect(r.activated).toHaveLength(3);
+    });
+
+    it('pre-activates digest when turn guidance is spot-check-reply', async () => {
+      const r = await runPreActivateTurn({
+        channelId: 'web',
+        content: '2 bad',
+        turnGuidance: ['spot-check-reply'],
+        skills: [{
+          name: 'digest',
+          tools: ['record-spot-check'],
+          instructions: '## Digest\nRecord the verdict.',
+          toolDefs: [tool('record-spot-check')],
+        }],
+      });
+      expect(r.resolveSkillActivationForAgent).toHaveBeenCalledWith('digest', 'coordinator');
+      expect(r.tools).toContain('record-spot-check');
+      expectSkillBodyAfterHistory(r, 'digest');
+      // Spot-check pre-activation records by: trigger (not conversation) (#2764 / #2767).
+      expect(r.activated).toEqual([{ skill: 'digest', by: 'trigger' }]);
+    });
+
+    it('keeps by: trigger in the SkillActivationBy union for #2765', async () => {
+      const { SKILL_ACTIVATION_BY } = await import('../../../src/bus/events.js');
+      expect(SKILL_ACTIVATION_BY).toContain('trigger');
+      // Spot-check / decay-warning pre-activation already emit by: trigger (#2767 / #2770).
+      // #2765's scheduling skill will use the same value for fire-time pre-activation.
+    });
+  });
+
+  it('pre-activates conversation-carried skills with by: conversation (#2764)', async () => {
+    const logger = createLogger('error');
+    const bus = new EventBus(logger);
+    bus.subscribe('agent.response', 'dispatch', () => {});
+
+    const chatCalls: Array<{ tools?: Array<{ name: string }>; messages: Array<{ role: string; content: unknown }> }> = [];
+    const provider: LLMProvider = {
+      id: 'mock',
+      chat: async (params) => {
+        chatCalls.push({
+          tools: params.tools?.map((t) => ({ name: t.name })),
+          messages: params.messages as Array<{ role: string; content: unknown }>,
+        });
+        return {
+          type: 'text' as const,
+          content: 'Carried.',
+          usage: { inputTokens: 10, outputTokens: 5, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 },
+          provenance: MOCK_PROVENANCE,
+        };
+      },
+    };
+
+    const browserToolDef = {
+      name: 'web-browser',
+      description: 'Browse',
+      input_schema: { type: 'object' as const, properties: {}, required: [] as string[] },
+    };
+    const { SkillRegistry } = await import('../../../src/skills/skill-registry.js');
+    const skillRegistry = new SkillRegistry();
+    skillRegistry.register(
+      {
+        name: 'browser',
+        description: 'Drive a real browser',
+        tools: ['web-browser'],
+        instructions: '## Browser\nUse the browser tools.',
+      },
+      '/tmp/browser',
+    );
+
+    const listActive = vi.fn().mockResolvedValue(['browser']);
+    const mockExecution = {
+      invoke: vi.fn(),
+      getToolDefinitions: vi.fn((names: string[]) =>
+        [browserToolDef].filter((d) => names.includes(d.name)),
+      ),
+      resolveSkillActivationForAgent: vi.fn().mockReturnValue({
+        skill: 'browser',
+        tools: ['web-browser'],
+        skippedTools: [],
+        instructions: '## Browser\nUse the browser tools.',
+      }),
+    } as unknown as ExecutionLayer;
+
+    new AgentRuntime({
+      agentId: 'coordinator',
+      systemPrompt: 'You are an assistant.',
+      provider,
+      resolvedModel: 'mock-model',
+      bus,
+      logger,
+      executionLayer: mockExecution,
+      skillToolDefs: [skillActivateToolDef],
+      skillRegistry,
+      conversationActiveSkills: { listActive, touch: vi.fn() },
+    }).register();
+
+    await bus.publish('dispatch', createAgentTask({
+      agentId: 'coordinator',
+      conversationId: 'conv-carry-1',
+      channelId: 'web',
+      senderId: 'ceo',
+      content: 'Continue the checkout',
+      parentEventId: 'parent-carry-1',
+    }));
+
+    expect(listActive).toHaveBeenCalledWith('conv-carry-1', 'coordinator');
+    expect(mockExecution.resolveSkillActivationForAgent).toHaveBeenCalledWith('browser', 'coordinator');
+    const tools = chatCalls[0]!.tools?.map((t) => t.name) ?? [];
+    expect(tools).toContain('web-browser');
     const sys = chatCalls[0]!.messages.find(
       (m) => m.role === 'system'
         && typeof m.content === 'string'
-        && m.content.includes('[Activated skill: tasks]'),
+        && m.content.includes('[Activated skill: browser]'),
     );
     expect(sys).toBeDefined();
   });
@@ -3548,6 +4029,11 @@ describe('AgentRuntime skill-activate (#1495)', () => {
       const logger = createLogger('error');
       const bus = new EventBus(logger);
       bus.subscribe('agent.response', 'dispatch', () => {});
+      const activated: Array<{ skill: string; by: string }> = [];
+      bus.subscribe('skill.activated', 'system', (e) => {
+        const p = (e as { payload: { skill: string; by: string } }).payload;
+        activated.push({ skill: p.skill, by: p.by });
+      });
       const chatCalls: Array<{ tools: string[]; messages: Array<{ role: string; content: unknown }> }> = [];
       const provider: LLMProvider = {
         id: 'mock',
@@ -3598,6 +4084,8 @@ describe('AgentRuntime skill-activate (#1495)', () => {
         tools: call.tools,
         system: call.messages.filter((m) => m.role === 'system').map(text).join('\n'),
         user: call.messages.filter((m) => m.role === 'user').map(text).join('\n'),
+        messages: call.messages,
+        activated,
       };
     }
 
@@ -3606,15 +4094,33 @@ describe('AgentRuntime skill-activate (#1495)', () => {
       expect(r.forPrincipalTurn).toHaveBeenCalledTimes(1);
       expect(r.mockExecution.resolveSkillActivationForAgent).toHaveBeenCalledWith('onboarding', 'coordinator');
       expect(r.tools).toContain('onboarding-progress');
+      // Skill body is an after-history system row; onboarding status block stays in the user prompt.
+      expect(r.user).not.toContain('[Activated skill: onboarding]');
       expect(r.system).toContain('[Activated skill: onboarding]');
       expect(r.user).toContain(BLOCK);
+      const firstSystem = r.messages.find((m) => m.role === 'system');
+      expect(typeof firstSystem?.content === 'string' ? firstSystem.content : '')
+        .not.toContain('[Activated skill: onboarding]');
+      const lastUserIdx = r.messages.map((m) => m.role).lastIndexOf('user');
+      const skillSysIdx = r.messages.findIndex(
+        (m, i) => i > 0 && m.role === 'system' && typeof m.content === 'string'
+          && m.content.includes('[Activated skill: onboarding]'),
+      );
+      expect(skillSysIdx).toBeGreaterThan(0);
+      expect(skillSysIdx).toBeLessThan(lastUserIdx);
+      expect(r.activated).toEqual([{ skill: 'onboarding', by: 'onboarding' }]);
     });
 
     it('puts the block under the turn-guidance header, with the principal message last', async () => {
       const r = await runTurn({ liveTurn: true, metadata: principal });
       const header = r.user.indexOf(TURN_GUIDANCE_HEADER);
       const block = r.user.indexOf(BLOCK);
-      expect(header).toBe(0);
+      // Turn context may precede guidance (#2774); guidance still heads the promptContent segment.
+      expect(header).toBeGreaterThanOrEqual(0);
+      expect(
+        r.user.startsWith('[Current turn context — from the system, not part of what the sender wrote]')
+        || header === 0,
+      ).toBe(true);
       expect(block).toBeGreaterThan(header);
       // The re-rendered guidance keeps its closing marker, after the block (#2741).
       expect(r.user.endsWith(`${TURN_GUIDANCE_FOOTER}\n\nWhat is on my calendar today?`)).toBe(true);
@@ -3638,6 +4144,195 @@ describe('AgentRuntime skill-activate (#1495)', () => {
       expect(r.mockExecution.resolveSkillActivationForAgent).not.toHaveBeenCalled();
       expect(r.tools).not.toContain('onboarding-progress');
       expect(r.user).not.toContain('Onboarding in progress');
+    });
+  });
+
+  describe('conversation carry touch (#2764)', () => {
+    const memoryStoreDef = {
+      name: 'memory-store',
+      description: 'Store a memory',
+      input_schema: { type: 'object' as const, properties: {}, required: [] as string[] },
+    };
+
+    async function runPinnedToolTurn(opts: {
+      preActivateMemory?: boolean;
+      /** Listed skills (defence-in-depth filter when allowDiscovery is false). */
+      skillList?: ReadonlyArray<{ name: string; description: string }>;
+    }): Promise<{ touch: ReturnType<typeof vi.fn>; listActive: ReturnType<typeof vi.fn> }> {
+      const logger = createLogger('error');
+      const bus = new EventBus(logger);
+      bus.subscribe('agent.response', 'dispatch', () => {});
+
+      let callCount = 0;
+      const provider: LLMProvider = {
+        id: 'mock',
+        chat: async () => {
+          callCount++;
+          if (callCount === 1) {
+            return {
+              type: 'tool_use' as const,
+              toolCalls: [{ id: 'call-1', name: 'memory-store', input: { text: 'note' } }],
+              usage: { inputTokens: 10, outputTokens: 5, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 },
+              provenance: MOCK_PROVENANCE,
+            };
+          }
+          return {
+            type: 'text' as const,
+            content: 'Done.',
+            usage: { inputTokens: 10, outputTokens: 5, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 },
+            provenance: MOCK_PROVENANCE,
+          };
+        },
+      };
+
+      const { SkillRegistry } = await import('../../../src/skills/skill-registry.js');
+      const skillRegistry = new SkillRegistry();
+      skillRegistry.register(
+        {
+          name: 'memory',
+          description: 'Store and recall memories',
+          tools: ['memory-store'],
+          instructions: '## Memory\nRemember.',
+        },
+        '/tmp/memory',
+      );
+
+      const touch = vi.fn(async () => {});
+      const listActive = vi.fn(async () => (opts.preActivateMemory ? ['memory'] : []));
+      const mockExecution = {
+        invoke: vi.fn().mockResolvedValue({ success: true, data: { ok: true } }),
+        getToolDefinitions: vi.fn((names: string[]) =>
+          [memoryStoreDef].filter((d) => names.includes(d.name)),
+        ),
+        resolveSkillActivationForAgent: vi.fn().mockImplementation((skill: string) => {
+          if (skill !== 'memory') return { error: `unknown skill ${skill}` };
+          return {
+            skill: 'memory',
+            tools: ['memory-store'],
+            skippedTools: [],
+            instructions: '## Memory\nRemember.',
+            references: [],
+            assets: [],
+          };
+        }),
+      } as unknown as ExecutionLayer;
+
+      new AgentRuntime({
+        agentId: 'ceo-inbox',
+        systemPrompt: 'You triage mail.',
+        provider,
+        resolvedModel: 'mock-model',
+        bus,
+        logger,
+        executionLayer: mockExecution,
+        // Tool pin only — the agent never listed or activated the memory bundle.
+        skillToolDefs: [memoryStoreDef],
+        skillRegistry,
+        allowDiscovery: false,
+        skillList: opts.skillList ?? [],
+        conversationActiveSkills: { listActive, touch },
+      }).register();
+
+      await bus.publish('dispatch', createAgentTask({
+        agentId: 'ceo-inbox',
+        conversationId: 'conv-carry-pin',
+        channelId: 'web',
+        senderId: 'ceo',
+        content: 'note this',
+        parentEventId: 'p-carry',
+        senderContext: CONFIRMED_SENDER_CONTEXT,
+      }));
+      return { touch, listActive };
+    }
+
+    it('does not touch the owning bundle of a tool pin the agent never activated', async () => {
+      const { touch } = await runPinnedToolTurn({ preActivateMemory: false });
+      expect(touch).not.toHaveBeenCalled();
+    });
+
+    it('touches a skill that was pre-activated this turn when a member tool succeeds', async () => {
+      const { touch } = await runPinnedToolTurn({
+        preActivateMemory: true,
+        // Listed so the allowDiscovery:false carry filter keeps it.
+        skillList: [{ name: 'memory', description: 'Store and recall memories' }],
+      });
+      expect(touch).toHaveBeenCalledWith('conv-carry-pin', 'ceo-inbox', 'memory');
+    });
+
+    it('sorts carried skills by name before pre-activation so tool order is stable (#2774)', async () => {
+      const logger = createLogger('error');
+      const bus = new EventBus(logger);
+      bus.subscribe('agent.response', 'dispatch', () => {});
+      const chatCalls: Array<{ tools?: Array<{ name: string }> }> = [];
+      const provider: LLMProvider = {
+        id: 'mock',
+        chat: async (params) => {
+          chatCalls.push({ tools: params.tools?.map((t) => ({ name: t.name })) });
+          return {
+            type: 'text' as const,
+            content: 'ok',
+            usage: { inputTokens: 1, outputTokens: 1, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 },
+            provenance: MOCK_PROVENANCE,
+          };
+        },
+      };
+      const { SkillRegistry } = await import('../../../src/skills/skill-registry.js');
+      const skillRegistry = new SkillRegistry();
+      for (const name of ['mailbox', 'calendar'] as const) {
+        skillRegistry.register(
+          {
+            name,
+            description: name,
+            tools: [`${name}-tool`],
+            instructions: `## ${name}`,
+          },
+          `/tmp/${name}`,
+        );
+      }
+      const tool = (name: string) => ({
+        name,
+        description: name,
+        input_schema: { type: 'object' as const, properties: {}, required: [] as string[] },
+      });
+      const mockExecution = {
+        invoke: vi.fn(),
+        getToolDefinitions: vi.fn((names: string[]) =>
+          [tool('mailbox-tool'), tool('calendar-tool')].filter((d) => names.includes(d.name)),
+        ),
+        resolveSkillActivationForAgent: vi.fn().mockImplementation((skill: string) => ({
+          skill,
+          tools: [`${skill}-tool`],
+          skippedTools: [],
+          instructions: `## ${skill}`,
+        })),
+      } as unknown as ExecutionLayer;
+      // Recency-DESC order from listActive — without the sort, mailbox tools land first.
+      const listActive = vi.fn(async () => ['mailbox', 'calendar']);
+      new AgentRuntime({
+        agentId: 'coordinator',
+        systemPrompt: 'You are an assistant.',
+        provider,
+        resolvedModel: 'mock-model',
+        bus,
+        logger,
+        executionLayer: mockExecution,
+        skillToolDefs: [skillActivateToolDef],
+        skillRegistry,
+        conversationActiveSkills: { listActive, touch: vi.fn() },
+      }).register();
+      await bus.publish('dispatch', createAgentTask({
+        agentId: 'coordinator',
+        conversationId: 'conv-carry-sort',
+        channelId: 'web',
+        senderId: 'ceo',
+        content: 'continue',
+        parentEventId: 'p-sort',
+        senderContext: CONFIRMED_SENDER_CONTEXT,
+      }));
+      const names = chatCalls[0]!.tools?.map((t) => t.name) ?? [];
+      expect(names.indexOf('calendar-tool')).toBeGreaterThanOrEqual(0);
+      expect(names.indexOf('mailbox-tool')).toBeGreaterThanOrEqual(0);
+      expect(names.indexOf('calendar-tool')).toBeLessThan(names.indexOf('mailbox-tool'));
     });
   });
 });
@@ -4319,14 +5014,14 @@ describe('AgentRuntime resumable harness wiring (#1173)', () => {
       messages: Array<{ role: string; content: string }>;
       tools?: Array<{ name: string }>;
     };
-    const systemContent = firstCall.messages
-      .filter((m) => m.role === 'system')
-      .map((m) => m.content)
-      .join('\n');
-    expect(systemContent).toContain('## Resumable Task');
-    expect(systemContent).toContain('## Last Checkpoint (resume from here)');
-    expect(systemContent).toContain('25 / 1300');
-    expect(systemContent).not.toContain(NUDGE_MARKER);
+    const user = lastUserContent(firstCall.messages);
+    const system = systemContent(firstCall.messages);
+    // Resumable harness blocks ride on the latest user message (#2774).
+    expect(user).toContain('## Resumable Task');
+    expect(user).toContain('## Last Checkpoint (resume from here)');
+    expect(user).toContain('25 / 1300');
+    expect(user).not.toContain(NUDGE_MARKER);
+    expect(system).not.toContain('## Resumable Task');
 
     const toolNames = (firstCall.tools ?? []).map((t) => t.name);
     expect(toolNames).toContain('checkpoint');

@@ -6,7 +6,7 @@ import {
 } from './llm/streaming-turn.js';
 import { NO_SETUP_STEP, readSetupStep, SETUP_GUIDE_AGENT_ID, setupStepLine } from '../setup/setup-guide.js';
 import type { EventBus } from '../bus/bus.js';
-import { createAgentResponse, createAgentError, createToolInvoke, createToolResult, createLlmCall, createLlmError, createContextBudget, createModelFallbackEngaged, createDelegationTimedOut, createDelegationRequesterContext, createDelegationPrincipalNote, createAgentTaskInputInjected, isInjectionDrainPoint, type AgentResponseFailureReason, type AgentTaskEvent, type InjectionDrainPoint } from '../bus/events.js';
+import { createAgentResponse, createAgentError, createToolInvoke, createToolResult, createLlmCall, createLlmError, createContextBudget, createSkillActivated, createModelFallbackEngaged, createDelegationTimedOut, createDelegationRequesterContext, createDelegationPrincipalNote, createAgentTaskInputInjected, isInjectionDrainPoint, type AgentResponseFailureReason, type AgentTaskEvent, type InjectionDrainPoint, type SkillActivationBy } from '../bus/events.js';
 import { holderFromAgentTask, isLanedTurnShape, originatorIsSystem, type TurnLanes } from '../dispatch/turn-lanes.js';
 import {
   HANDOFF_RECOVERY_KEY,
@@ -70,7 +70,13 @@ import { DEFAULT_ERROR_BUDGET, type AgentError, type ErrorBudget } from '../erro
 import { createDbUnavailableAgentError, isDbUnavailableError } from '../db/resilience.js';
 import { identityMismatchFromToolResult } from '../skills/_shared/calendar-identity-guard.js';
 import type { AutonomyService } from '../autonomy/autonomy-service.js';
-import { buildBaseSystemPrompt, formatTaskTailBlocks, resolveMaxTurns } from './system-prompt.js';
+import {
+  buildPerTurnSystemPromptSuffix,
+  buildStableSystemPromptPrefix,
+  formatTaskTailBlocks,
+  formatTurnContextBlock,
+  resolveMaxTurns,
+} from './system-prompt.js';
 import { TurnDateResolveTracker } from './delegate-brief-date-validation.js';
 import type { OfficeIdentityService } from '../identity/service.js';
 import {
@@ -93,11 +99,11 @@ import {
 } from './planned-task.js';
 import {
   SKILL_ACTIVATE_TOOL_NAME,
-  buildSkillActivationAck,
+  buildSkillActivationToolResult,
   formatActivatedSkillInstructionBlock,
-  formatSkillReferenceBlock,
   parseSkillActivationProtocol,
   selectActiveSkillsForWake,
+  type SkillActivationResult,
 } from '../skills/skill-activation.js';
 import {
   prepareActiveSkillsBlock,
@@ -196,6 +202,41 @@ import {
 } from './resolved-entities.js';
 import type { ConversationEntityState } from '../entity-context/conversation-entities.js';
 
+const SKILL_ACTIVATION_BATCH_PROTOCOL = 'skill_activation_batch';
+
+/** Declared + learned skills for a scheduler-fired turn (#2764). */
+function collectJobSkillNames(
+  payload: Record<string, unknown>,
+  metadata: Record<string, unknown> | undefined,
+): { job: string[]; learned: string[] } {
+  const asNames = (raw: unknown): string[] => {
+    if (!Array.isArray(raw)) return [];
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const entry of raw) {
+      if (typeof entry !== 'string') continue;
+      const name = entry.trim();
+      if (!name || seen.has(name)) continue;
+      seen.add(name);
+      out.push(name);
+    }
+    return out;
+  };
+  // Prefer metadata stamped by the scheduler at fire time.
+  if (metadata && typeof metadata === 'object') {
+    const stamped = metadata.preActivateSkills;
+    if (stamped && typeof stamped === 'object' && !Array.isArray(stamped)) {
+      const block = stamped as Record<string, unknown>;
+      return { job: asNames(block.declared), learned: asNames(block.learned) };
+    }
+  }
+  // Fallback: skills on the content JSON / payload itself.
+  return {
+    job: asNames(payload.skills),
+    learned: asNames(payload.learnedSkills),
+  };
+}
+
 /**
  * Request options for an agent turn: the tier's reasoning setting, when it has
  * one (ADR-048 §3). Nothing otherwise, so the provider default applies.
@@ -252,8 +293,23 @@ export interface AgentConfig {
   pinnedTools?: string[];
   /** Skill bundle names resolved from pinned_skills at bootstrap (Tier 0). */
   pinnedSkillNames?: string[];
+  /**
+   * From agent YAML `allow_discovery` (#2764). When false, model skill-activate is
+   * limited to `skillList` names via InvokeOptions.activatableSkills.
+   */
+  allowDiscovery?: boolean;
+  /**
+   * Skills listed for the model (name + description). Body and member tools
+   * load on activation (#2764 / ADR-070). Rendered as `## Skills` in the system prompt.
+   */
+  skillList?: ReadonlyArray<{ name: string; description: string }>;
   /** Skill (bundle) registry — used for Tier-1 wake re-load of active skills (#1495). */
   skillRegistry?: import('../skills/skill-registry.js').SkillRegistry;
+  /**
+   * Conversation-scoped active skills (#2764). When set, activations carry across
+   * messages in the same conversation (24h idle TTL, cap 8 — config values).
+   */
+  conversationActiveSkills?: import('../db/conversation-active-skills.js').ConversationActiveSkillsStore;
   /** Pre-built tool definitions for the LLM (from ToolRegistry.toToolDefinitions). */
   skillToolDefs?: ToolDefinition[];
   /** Optional autonomy service — when provided, the autonomy block is injected
@@ -582,15 +638,27 @@ export class AgentRuntime {
   }
 
   /**
-   * Activate skills for this turn: add each skill's tools to `workingToolDefs` (skipping names
-   * already there) and return its instruction blocks for the system prompt. A skill the agent
-   * may not activate is logged with `skipMessage` and skipped.
+   * Shared pre-activation entry point (#2764 / ADR-070): add each skill's tools to
+   * `workingToolDefs` (skipping names already there) and return instruction blocks for
+   * the after-history turn context (#2774). A skill the agent may not activate is
+   * logged with `skipMessage` and skipped. Each success publishes `skill.activated`
+   * with `by`. Callers today: wake, conversation, bullpen, job, job-learned,
+   * spot-check (`by: 'trigger'`), onboarding.
    */
-  private activateSkillsForTurn(skillNames: string[], workingToolDefs: ToolDefinition[], skipMessage: string): string[] {
-    const { executionLayer, agentId, logger } = this.config;
+  private async preActivateSkills(
+    skillNames: string[],
+    workingToolDefs: ToolDefinition[],
+    skipMessage: string,
+    by: SkillActivationBy,
+    ctx: { taskEventId: string; conversationId: string },
+  ): Promise<string[]> {
+    const { executionLayer, agentId, logger, bus } = this.config;
     if (!executionLayer) return [];
     const instructionBlocks: string[] = [];
+    const seen = new Set<string>();
     for (const skillName of skillNames) {
+      if (seen.has(skillName)) continue;
+      seen.add(skillName);
       const resolved = executionLayer.resolveSkillActivationForAgent(skillName, agentId);
       if ('error' in resolved) {
         logger.warn({ agentId, skill: skillName, error: resolved.error }, skipMessage);
@@ -607,8 +675,41 @@ export class AgentRuntime {
         { references: resolved.references, assets: resolved.assets },
       );
       if (block) instructionBlocks.push(block);
+      // Telemetry only: a publish failure must not skip the activation (#2764).
+      try {
+        await bus.publish('agent', createSkillActivated({
+          agentId,
+          skill: resolved.skill,
+          by,
+          taskEventId: ctx.taskEventId,
+          conversationId: ctx.conversationId,
+          parentEventId: ctx.taskEventId,
+        }));
+      } catch (err) {
+        logger.error(
+          { err, agentId, skill: resolved.skill, by },
+          'Failed to publish skill.activated event — activation audit gap',
+        );
+      }
     }
     return instructionBlocks;
+  }
+
+  /** Apply one activation protocol into tools + append-only tool_result content. */
+  private applySkillActivationToTurn(
+    activation: SkillActivationResult,
+    workingToolDefs: ToolDefinition[],
+  ): { addedTools: string[]; toolResultContent: string } {
+    const { executionLayer } = this.config;
+    const currentNames = new Set(workingToolDefs.map((t) => t.name));
+    const newNames = activation.tools.filter((name) => !currentNames.has(name));
+    if (newNames.length > 0 && executionLayer) {
+      workingToolDefs.push(...executionLayer.getToolDefinitions(newNames));
+    }
+    return {
+      addedTools: newNames,
+      toolResultContent: buildSkillActivationToolResult(activation),
+    };
   }
 
   /**
@@ -1076,15 +1177,27 @@ export class AgentRuntime {
     // each get their own copy and never see each other's expansions.
     let workingToolDefs = skillToolDefs ? [...skillToolDefs] : undefined;
 
-    // Task-independent part of the system string: the preamble (identity, security,
-    // own contact details, Who you serve), YAML body, specialist roster, autonomy
-    // band, date guardrail, time and the turn budget. Shared with the render script and the smoke
-    // harness so they send exactly what production sends (#1966). Rebuilt every
-    // turn so identity / autonomy / principal-identity changes apply without restart.
-    let effectiveSystemPrompt = await buildBaseSystemPrompt(this.config, { now: new Date(), logger });
-    // The tool's availability is decided inside, before the note is rendered (#2588).
+    // System role = stable prefix only (#2774): identity, security, contacts, Who
+    // you serve, YAML, roster, skill list, date guardrail, pinned context.
+    // After history: per-turn *system* rows (sender, bullpen, entities, contact
+    // recent, pre-activated skill bodies) then the latest user message, which may
+    // carry labelled turn context (autonomy / verifications / reach / time / turn
+    // budget / harness / task tail). Skill bodies are system — not user turn
+    // context — so the model treats them as instructions (2026-11-27). Shared
+    // builders with the render script (#1966).
+    const promptNow = new Date();
+    const effectiveSystemPrompt = await buildStableSystemPromptPrefix(this.config, {
+      now: promptNow,
+      logger,
+    });
+    // After-history turn context for the latest *user* message (autonomy →
+    // verifications → reach → time → turn budget → other-turns / harness / task
+    // tail). Pre-activated skill bodies are NOT here — they go in a post-history
+    // system message so the model treats them as instructions (#2774 / 2026-11-27).
+    const turnContextParts: string[] = [];
+    const preActivatedSkillBlocks: string[] = [];
+    // Concurrent-turn note stays out of the cached system prefix (#2588).
     const otherTurns = this.otherTurnsBlock(taskEvent);
-    if (otherTurns.text) effectiveSystemPrompt += `\n\n${otherTurns.text}`;
 
     // Initialize the error budget for this task.
     // Config values override defaults; budget tracks runtime counters.
@@ -1122,35 +1235,48 @@ export class AgentRuntime {
       }
     }
 
-    // Tier 1 — re-load task-active skills from durable progress as a strong prior,
-    // re-check relevance vs the current step, and cap the set (design §6 / #1495).
-    // Pinned skills (Tier 0) stay eager in the bootstrap prompt and are skipped here.
+    // Pre-activation at turn start through one entry point (#2764 / ADR-070).
     const pinnedSkillNames = new Set(this.config.pinnedSkillNames ?? []);
-    if (
-      boundTaskCtx
-      && this.config.skillRegistry
-      && executionLayer
-    ) {
-      const relevanceText = [
-        typeof originalContent === 'string' ? originalContent : '',
-        typeof taskEvent.payload.intentAnchor === 'string' ? taskEvent.payload.intentAnchor : '',
-      ].join(' ');
+    const preActCtx = { taskEventId: taskEvent.id, conversationId: taskEvent.payload.conversationId };
+    // One set across every appendPreActivated call this turn — a skill named by two
+    // paths (wake + carry, declared + learned) must not append its body twice.
+    const preActivatedThisTurn = new Set<string>();
+    const appendPreActivated = async (
+      names: string[],
+      by: SkillActivationBy,
+      skipMessage: string,
+    ): Promise<number> => {
+      if (names.length === 0 || !executionLayer) return 0;
+      const fresh = names.filter((n) => !preActivatedThisTurn.has(n));
+      if (fresh.length === 0) return 0;
+      for (const n of fresh) preActivatedThisTurn.add(n);
+      if (!workingToolDefs) workingToolDefs = [];
+      // Best-effort: unit mocks often omit resolveSkillActivationForAgent; a miss must
+      // not abort the turn (scheduler/bullpen/spot-check still need to run).
+      try {
+        const blocks = await this.preActivateSkills(fresh, workingToolDefs, skipMessage, by, preActCtx);
+        for (const block of blocks) preActivatedSkillBlocks.push(block);
+        return blocks.length;
+      } catch (err) {
+        logger.warn({ err, agentId, skills: fresh, by }, skipMessage);
+        return 0;
+      }
+    };
+
+    // Task wake: every skill activated on the task (no relevance filter; cap 8) plus `tasks`.
+    if (boundTaskCtx && this.config.skillRegistry && executionLayer) {
       const wakeSkills = selectActiveSkillsForWake({
         progress: boundTaskCtx.progress,
         pinnedSkillNames,
         skillRegistry: this.config.skillRegistry,
-        relevanceText,
+        relevanceText: '',
       });
-      if (wakeSkills.length > 0) {
-        if (!workingToolDefs) workingToolDefs = [];
-        const instructionBlocks = this.activateSkillsForTurn(wakeSkills, workingToolDefs, 'Wake active-skill re-load skipped');
-        for (const block of instructionBlocks) {
-          effectiveSystemPrompt += `\n\n${block}`;
-        }
+      const wakePlusTasks = wakeSkills.includes('tasks') ? wakeSkills : [...wakeSkills, 'tasks'];
+      if (wakePlusTasks.length > 0) {
+        await appendPreActivated(wakePlusTasks, 'wake', 'Wake active-skill re-load skipped');
         // Persist only when the re-selected set actually changed — a no-op write
         // would bump updated_at + publish task-updated on every wake (#1410/#1064).
-        // reconcileActiveSkillsBlock preserves activatedAt for survivors (prompt-cache).
-        if (this.config.taskRepo) {
+        if (this.config.taskRepo && wakeSkills.length > 0) {
           const storedNames = readActiveSkillNames(boundTaskCtx.progress);
           if (!activeSkillNameSetsEqual(wakeSkills, storedNames)) {
             try {
@@ -1169,10 +1295,72 @@ export class AgentRuntime {
           }
         }
         logger.info(
-          { agentId, taskId: boundTaskCtx.taskId, activeSkills: wakeSkills },
+          { agentId, taskId: boundTaskCtx.taskId, activeSkills: wakePlusTasks },
           'Re-loaded task-active skills on wake',
         );
       }
+    }
+
+    // Conversation carry: skills used recently in this conversation (#2764).
+    if (this.config.conversationActiveSkills && executionLayer) {
+      try {
+        let carried = await this.config.conversationActiveSkills.listActive(
+          taskEvent.payload.conversationId,
+          agentId,
+        );
+        // Defence in depth: when discovery is off, never re-load a skill the agent
+        // does not list (a stale carry entry from a tool-pin touch must not widen reach).
+        if (this.config.allowDiscovery === false) {
+          const listed = new Set((this.config.skillList ?? []).map((s) => s.name));
+          carried = carried.filter((n) => listed.has(n));
+        }
+        // Stable tool order for provider cache: listActive is recency-DESC; a flip
+        // between two carried skills reorders tool defs and busts the cache (#2774).
+        carried = [...carried].sort((a, b) => a.localeCompare(b));
+        if (carried.length > 0) {
+          await appendPreActivated(carried, 'conversation', 'Conversation skill carry skipped');
+        }
+      } catch (err) {
+        logger.warn({ err, agentId, conversationId: taskEvent.payload.conversationId }, 'Conversation skill carry failed');
+      }
+    }
+
+    // Bullpen turns always need the bullpen skill (#2764).
+    if (taskEvent.payload.channelId === 'bullpen') {
+      await appendPreActivated(['bullpen'], 'bullpen', 'Bullpen skill pre-activation skipped');
+    }
+
+    // Every scheduler-fired turn gets job-report (scheduler-report) (#2764).
+    if (taskEvent.payload.channelId === 'scheduler') {
+      await appendPreActivated(['job-report'], 'job', 'Job-report skill pre-activation skipped');
+      // Declared job skills + last-run learned activations live on the payload / metadata.
+      const meta = taskEvent.payload.metadata as Record<string, unknown> | undefined;
+      const declared = collectJobSkillNames(
+        taskEvent.payload as unknown as Record<string, unknown>,
+        meta,
+      );
+      if (declared.job.length > 0) {
+        await appendPreActivated(declared.job, 'job', 'Declared job skill pre-activation skipped');
+      }
+      if (declared.learned.length > 0) {
+        await appendPreActivated(declared.learned, 'job-learned', 'Learned job skill pre-activation skipped');
+      }
+    }
+
+    // Spot-check replies: pre-activate digest instead of instructing the model (#2764).
+    // `by: trigger` — distinct from conversation carry for Layer-3 by-path counts.
+    if (turnGuidanceKeys.includes('spot-check-reply')) {
+      await appendPreActivated(['digest'], 'trigger', 'Spot-check digest skill pre-activation skipped');
+    }
+
+    // Decay-warning turns: pre-activate memory-review so decay-warnings-list /
+    // memory-confirm are callable without a discovery round (#2764).
+    if (backlog && backlog.decayWarnings > 0) {
+      await appendPreActivated(
+        ['memory-review'],
+        'trigger',
+        'Memory-review skill pre-activation skipped',
+      );
     }
 
     // Onboarding on a live principal turn (#2360, design §6): an ordinary principal message
@@ -1182,13 +1370,18 @@ export class AgentRuntime {
     const onboardingBlock = await this.onboardingTurnBlock(taskEvent, boundTaskCtx !== null, setupStep !== null);
     if (onboardingBlock) {
       // The block points at the skill's tools, so it goes in only when the skill is on this turn:
-      // pinned, or activated here (its instructions block comes back only on success).
-      let skillOn = pinnedSkillNames.has(ONBOARDING_SKILL_NAME);
+      // pinned, carried, or activated here. Route through appendPreActivated so a carry
+      // of `onboarding` does not append the body twice (#2764).
+      let skillOn = pinnedSkillNames.has(ONBOARDING_SKILL_NAME)
+        || preActivatedThisTurn.has(ONBOARDING_SKILL_NAME);
       if (!skillOn) {
         if (!workingToolDefs) workingToolDefs = [];
-        const blocks = this.activateSkillsForTurn([ONBOARDING_SKILL_NAME], workingToolDefs, 'Onboarding skill activation skipped');
-        for (const block of blocks) effectiveSystemPrompt += `\n\n${block}`;
-        skillOn = blocks.length > 0;
+        const blocks = await appendPreActivated(
+          [ONBOARDING_SKILL_NAME],
+          'onboarding',
+          'Onboarding skill activation skipped',
+        );
+        skillOn = blocks > 0;
       }
       if (skillOn) {
         // Inside the system-labelled turn guidance, never above it: a block ahead of the header
@@ -1205,6 +1398,14 @@ export class AgentRuntime {
       }
     }
 
+    // Per-turn suffix into the user-side turn-context block (#2774).
+    const perTurnSuffix = await buildPerTurnSystemPromptSuffix(this.config, {
+      now: promptNow,
+      logger,
+    });
+    if (perTurnSuffix.trim()) turnContextParts.push(perTurnSuffix.trim());
+    if (otherTurns.text) turnContextParts.push(otherTurns.text);
+
     const resumableActive = boundTaskCtx !== null && isResumableTask(boundTaskCtx);
     let resumableNudgeCtx: { resumable: ResumableProgressBlock; circuit: ResumableCircuitState } | null = null;
     if (resumableActive && boundTaskCtx) {
@@ -1216,13 +1417,13 @@ export class AgentRuntime {
       if (existingCheckpoint && circuit) {
         resumableNudgeCtx = { resumable: existingCheckpoint, circuit };
       }
-      effectiveSystemPrompt += '\n\n' + buildResumableTaskGuidanceBlock({
+      turnContextParts.push(buildResumableTaskGuidanceBlock({
         workspaceManifestPath: boundTaskCtx.workspaceManifestPath,
         workspaceManifestInjected,
         throughputMetrics,
-      });
+      }));
       if (existingCheckpoint) {
-        effectiveSystemPrompt += '\n\n' + buildResumableCheckpointResumeBlock(existingCheckpoint, { circuit });
+        turnContextParts.push(buildResumableCheckpointResumeBlock(existingCheckpoint, { circuit }));
       }
     }
 
@@ -1232,9 +1433,8 @@ export class AgentRuntime {
         boundTaskCtx,
         workingToolDefs,
         getToolDefinitions: (names) => executionLayer?.getToolDefinitions(names) ?? [],
-        effectiveSystemPrompt,
       });
-      effectiveSystemPrompt = planHarness.effectiveSystemPrompt;
+      if (planHarness.planGuidance) turnContextParts.push(planHarness.planGuidance);
       workingToolDefs = planHarness.workingToolDefs ?? undefined;
     }
 
@@ -1311,6 +1511,14 @@ export class AgentRuntime {
     const MAX_DISTINCT_FAILED_SKILLS = 10;
     const failedSkills: Array<{ name: string; error: string }> = [];
     let failedSkillsOmitted = 0;
+    /** Model-activated skills this turn — scheduler persists for job-learned (#2764). */
+    const modelActivatedSkills: string[] = [];
+    const recordModelActivatedSkill = (skill: string): void => {
+      if (!skill || modelActivatedSkills.includes(skill)) return;
+      modelActivatedSkills.push(skill);
+    };
+    /** Conversation carry touches this turn — at most once per skill (#2764). */
+    const conversationSkillsTouchedThisTurn = new Set<string>();
     /**
      * Calendar (or similar) identity mismatch (#1854). Soft skill failure alone
      * leaves last_run_outcome=completed (#1830); this hard-fails the task after
@@ -1357,14 +1565,20 @@ export class AgentRuntime {
             ...(failedSkillsOmitted > 0 && { failedSkillsOmitted }),
           };
 
-    // Intent anchor + scheduler fence, last so they stay maximally salient. Shared
-    // with the render script via formatTaskTailBlocks (#1966); '' on a chat turn.
-    effectiveSystemPrompt += formatTaskTailBlocks({
+    // Intent anchor + scheduler fence, last in turn context so they stay salient.
+    // Shared with the render script via formatTaskTailBlocks (#1966); '' on a chat turn.
+    const taskTail = formatTaskTailBlocks({
       intentAnchor: taskEvent.payload.intentAnchor,
       channelId: taskEvent.payload.channelId,
       conversationId,
       hasToolAllowlist: toolAllowlist !== undefined,
     });
+    if (taskTail.trim()) turnContextParts.push(taskTail.trim());
+
+    const turnContext = formatTurnContextBlock(turnContextParts);
+    const userMessageContent = turnContext
+      ? `${turnContext}\n\n${promptContent}`
+      : promptContent;
 
     // Create context budget for token-aware assembly.
     const modelName = this.config.resolvedModel ?? this.config.modelName;
@@ -1389,13 +1603,21 @@ export class AgentRuntime {
     });
 
     // Budget allocation order: reserve non-negotiable tiers first (system prompt,
-    // user message), then allocate in priority order (sender context, tool
-    // definitions, bullpen), and let history — which supports partial inclusion —
-    // take whatever's left. This matches the design spec priority order and ensures
-    // higher-priority tiers (especially security-relevant sender context) aren't
-    // starved by greedy history.
+    // user message, pre-activated skill bodies), then allocate in priority order
+    // (sender context, tool definitions, bullpen), and let history — which supports
+    // partial inclusion — take whatever's left. This matches the design spec
+    // priority order and ensures higher-priority tiers (especially security-relevant
+    // sender context) aren't starved by greedy history. Skill bodies used to ride
+    // inside user_message; they stay required so a long transcript cannot crowd
+    // them out after the after-history system move (#2774 / 2026-11-27).
+    const skillBodiesMessage: Message | null = preActivatedSkillBlocks.length > 0
+      ? { role: 'system', content: preActivatedSkillBlocks.join('\n\n') }
+      : null;
     ctxBudget.allocateRequired('system_prompt', [{ role: 'system', content: effectiveSystemPrompt }]);
-    ctxBudget.allocateRequired('user_message', [{ role: 'user', content: promptContent }]);
+    ctxBudget.allocateRequired('user_message', [{ role: 'user', content: userMessageContent }]);
+    if (skillBodiesMessage) {
+      ctxBudget.allocateRequired('skill_bodies', [skillBodiesMessage]);
+    }
     if (ctxBudget.remaining < 0) {
       logger.error(
         { agentId, remaining: ctxBudget.remaining, availableBudget: ctxBudget.availableBudget },
@@ -1403,19 +1625,21 @@ export class AgentRuntime {
       );
     }
 
-    // Start building messages array — history and user message appended after
-    // sender context and bullpen are resolved.
+    // Start building messages array. Stable system prompt alone leads; per-turn
+    // system messages (sender, Bullpen, resolved entities, contact recent) are
+    // staged and appended *after* conversation history so OpenRouter/DeepSeek
+    // can keep system+tools+history cached when only those blocks change (#2774
+    // maintainer option a). History and the latest user message complete the array.
     const messages: Message[] = [
       { role: 'system', content: effectiveSystemPrompt },
     ];
-
-    // Track insertion position for Bullpen context — it must follow sender context (if any)
-    // so the agent reads: system prompt → who is talking → what's pending in Bullpen → history.
+    const perTurnSystemMessages: Message[] = [];
+    // Mid-turn Bullpen refresh insert index — set after history is appended.
     let bullpenInsertAt = 1;
 
     // Inject resolved sender context as a system message so the coordinator
-    // knows who it's talking to. Inserted after the system prompt but before
-    // history, so it's visible but doesn't pollute working memory.
+    // knows who it's talking to. Staged after history (not after messages[0]),
+    // so it's visible but doesn't pollute working memory or the cacheable prefix.
     // Validated once and reused for the delegated-task prompt and ctx.caller.
     // metadata is Record<string, unknown>; a malformed originator must not become
     // audit fields or prompt identity (#1871, #710).
@@ -1543,10 +1767,8 @@ export class AgentRuntime {
         principalUnauthenticated: isUnauthenticatedPrincipal(taskEvent.payload.metadata),
       })}`;
 
-      // Insert after system prompt (index 0) but before history
       if (ctxBudget.allocate('sender_context', [{ role: 'system', content: senderInfo }])) {
-        messages.splice(1, 0, { role: 'system', content: senderInfo });
-        bullpenInsertAt = 2;
+        perTurnSystemMessages.push({ role: 'system', content: senderInfo });
       } else {
         logger.warn(
           { agentId, conversationId, senderInfoLength: senderInfo.length },
@@ -1576,8 +1798,7 @@ export class AgentRuntime {
         const delegatedBlock = renderDelegatedTaskContext(identity);
         const delegatedAddendumApplied = ctxBudget.allocate('sender_context', [{ role: 'system', content: delegatedBlock }]);
         if (delegatedAddendumApplied) {
-          messages.splice(1, 0, { role: 'system', content: delegatedBlock });
-          bullpenInsertAt = 2;
+          perTurnSystemMessages.push({ role: 'system', content: delegatedBlock });
         } else {
           logger.error(
             { agentId, conversationId, blockLength: delegatedBlock.length },
@@ -1605,8 +1826,7 @@ export class AgentRuntime {
       } else if (taskEvent.payload.channelId === 'internal' && identity) {
         const identityBlock = renderRequesterIdentity(identity);
         if (ctxBudget.allocate('sender_context', [{ role: 'system', content: identityBlock }])) {
-          messages.splice(1, 0, { role: 'system', content: identityBlock });
-          bullpenInsertAt = 2;
+          perTurnSystemMessages.push({ role: 'system', content: identityBlock });
         } else {
           logger.error(
             { agentId, conversationId, blockLength: identityBlock.length },
@@ -1648,8 +1868,7 @@ export class AgentRuntime {
         unknownSenderBlock += `\n${renderSenderFacts({ identityVerified: false, messageAuthenticated: senderVerifiedUnknown, messageAuthentication: taskEvent.payload.metadata?.senderAuthentication })
           .split('\n').map(l => `  ${l}`).join('\n')}`;
         if (ctxBudget.allocate('sender_context', [{ role: 'system', content: unknownSenderBlock }])) {
-          messages.splice(1, 0, { role: 'system', content: unknownSenderBlock });
-          bullpenInsertAt = 2;
+          perTurnSystemMessages.push({ role: 'system', content: unknownSenderBlock });
         } else {
           // Security-relevant: the LOW-TRUST block could not fit in the context budget.
           // The coordinator will receive this message with no behavioral constraints for the unresolved sender.
@@ -1744,12 +1963,18 @@ export class AgentRuntime {
     }
 
     // Inject pending Bullpen threads as a system message so the agent is aware
-    // of active inter-agent discussions. Inserted after sender context (if any),
-    // before conversation history — matching spec context budget priority order.
+    // of active inter-agent discussions. Staged with other per-turn system
+    // messages after sender context (if any) — matching spec context budget
+    // priority order — and placed after history on the wire (#2774).
     // Refreshed before every chatWithRetry call so the model sees current thread
     // state, not a stale snapshot from the start of the task (#213).
     if (!suppressAmbientBullpen) {
-      await this.refreshBullpenContext(messages, bullpenInsertAt, agentId, ambientBullpenThreads);
+      await this.refreshBullpenContext(
+        perTurnSystemMessages,
+        perTurnSystemMessages.length,
+        agentId,
+        ambientBullpenThreads,
+      );
     }
 
     // Record bullpen context in the budget for observability. Match by the
@@ -1757,16 +1982,16 @@ export class AgentRuntime {
     // detection sites can't drift apart. Honour the decision: refresh has
     // already spliced the block in, and a seven-day window makes that block
     // large enough to overrun a small context window if it is sent anyway (#1899).
-    const bullpenMsg = messages.find(
+    const bullpenMsg = perTurnSystemMessages.find(
       m => m.role === 'system' && typeof m.content === 'string' && m.content.startsWith('[Bullpen'),
     );
     const bullpenFits = ctxBudget.allocate('bullpen', bullpenMsg ? [bullpenMsg] : []);
     let ambientBullpenDropped = false;
     if (bullpenMsg && !bullpenFits) {
-      const idx = messages.findIndex(
+      const idx = perTurnSystemMessages.findIndex(
         m => m.role === 'system' && typeof m.content === 'string' && m.content.startsWith('[Bullpen'),
       );
-      if (idx !== -1) messages.splice(idx, 1);
+      if (idx !== -1) perTurnSystemMessages.splice(idx, 1);
       // The block never reached the model. Leave those threads unmarked so a later
       // wake can try again. The woke thread is not in this map; it is still stamped.
       ambientBullpenThreads.clear();
@@ -1796,7 +2021,7 @@ export class AgentRuntime {
       }
       const resolvedBlock = formatResolvedEntitiesBlock(resolvedCards);
       if (resolvedBlock && ctxBudget.allocate(RESOLVED_ENTITIES_TIER, [{ role: 'system', content: resolvedBlock }])) {
-        messages.push({ role: 'system', content: resolvedBlock });
+        perTurnSystemMessages.push({ role: 'system', content: resolvedBlock });
       } else if (!resolvedBlock) {
         ctxBudget.allocate(RESOLVED_ENTITIES_TIER, []);
       } else {
@@ -1848,7 +2073,7 @@ export class AgentRuntime {
         ? [{ role: 'system', content: contactRecent.block }]
         : [];
       if (contactRecent.block && ctxBudget.allocate(CONTACT_RECENT_HISTORY_TIER, blockMessage)) {
-        messages.push(blockMessage[0]!);
+        perTurnSystemMessages.push(blockMessage[0]!);
       } else if (!contactRecent.block) {
         ctxBudget.allocate(CONTACT_RECENT_HISTORY_TIER, []);
       } else {
@@ -1859,11 +2084,28 @@ export class AgentRuntime {
       }
     }
 
-    // Append history and user message to complete the messages array.
-    // Final order: system prompt → sender context → bullpen → resolved entities
-    // → contact recent history → history → user message.
+    // Append history, then per-turn system messages, then the latest user message.
+    // Final order: stable system → history → sender → bullpen → resolved entities
+    // → contact recent → pre-activated skill bodies → (turn context +) user message
+    // (#2774 option a; skill bodies as system per 2026-11-27 decision).
     messages.push(...budgetedHistory);
-    messages.push({ role: 'user', content: promptContent });
+    // Skill bodies last among after-history system rows — just before the user
+    // message — so they stay instructions without sitting in forgeable user text.
+    // The row was already reserved via allocateRequired('skill_bodies') above.
+    if (skillBodiesMessage) {
+      perTurnSystemMessages.push(skillBodiesMessage);
+    }
+    const bullpenIdxInPerTurn = perTurnSystemMessages.findIndex(
+      m => m.role === 'system' && typeof m.content === 'string' && m.content.startsWith('[Bullpen'),
+    );
+    // Mid-turn Bullpen refresh: keep the block in the after-history region.
+    bullpenInsertAt = messages.length + (
+      bullpenIdxInPerTurn >= 0
+        ? bullpenIdxInPerTurn
+        : perTurnSystemMessages.length
+    );
+    messages.push(...perTurnSystemMessages);
+    messages.push({ role: 'user', content: userMessageContent });
 
     const maybeAppendCheckpointBudgetNudge = (target: Message[] = messages): void => {
       if (!resumableActive || checkpointBudgetNudgeSent) return;
@@ -2479,10 +2721,9 @@ export class AgentRuntime {
             return 'continue';
           },
         },
-          invokeTool: async (toolCall, ctx) => {
-          // Prefer the primitive's working transcript (ctx.messages) so mid-turn
-          // splices (skill-activate) are visible to the next openStream snapshot.
-          const transcript = ctx?.messages ?? messages;
+          invokeTool: async (toolCall, _ctx) => {
+          // Skill-activate delivers bodies append-only in the tool result (#2764),
+          // so mid-turn system-message splices into the transcript are gone.
 
           // When escalation or identity mismatch is pending mid-batch, skip
           // remaining tools (matches the former `break` after those flags are set).
@@ -2663,6 +2904,14 @@ export class AgentRuntime {
             turnDateResolveResults: turnDateResolveTracker.snapshot(),
             senderId: taskEvent.payload.senderId,
             identifierSources,
+            // allow_discovery:false → model may only activate listed skills (#2764).
+            ...(this.config.allowDiscovery
+              ? {}
+              : {
+                  activatableSkills: new Set(
+                    (this.config.skillList ?? []).map((s) => s.name),
+                  ),
+                }),
             // After acquire, and only on delegate. A signal taken before this
             // task holds the lane never aborts. Late delivery off keeps today's
             // wait: no signal is passed.
@@ -2858,6 +3107,37 @@ export class AgentRuntime {
             budget.consecutiveErrors = 0;
             if (isMessageSend(toolCall.name, skillInput)) sends.push(toolCall.name);
 
+            // Conversation carry (#2764): using a skill = calling any of its member tools
+            // (or activating it again — handled on skill-activate below). Once per skill/turn.
+            // Only touch skills already on this turn (pre-activated or model-activated) —
+            // never the owning bundle of a tool pin the agent did not list/activate
+            // (that would widen reach on the next carry under allow_discovery:false).
+            if (
+              this.config.conversationActiveSkills
+              && this.config.skillRegistry
+              && toolCall.name !== SKILL_ACTIVATE_TOOL_NAME
+            ) {
+              const owner = this.config.skillRegistry.toolOwner(toolCall.name);
+              const skillName = owner?.manifest.name;
+              const onThisTurn = skillName !== undefined
+                && (preActivatedThisTurn.has(skillName) || modelActivatedSkills.includes(skillName));
+              if (skillName && onThisTurn && !conversationSkillsTouchedThisTurn.has(skillName)) {
+                conversationSkillsTouchedThisTurn.add(skillName);
+                try {
+                  await this.config.conversationActiveSkills.touch(
+                    conversationId,
+                    agentId,
+                    skillName,
+                  );
+                } catch (err) {
+                  logger.warn(
+                    { err, agentId, skill: skillName, conversationId, tool: toolCall.name },
+                    'Failed to touch conversation active skill after tool use',
+                  );
+                }
+              }
+            }
+
             // Delegate soft-failures (`success: true, data.failed`) still carry
             // IDENTITY_MISMATCH from @calendar — hard-fail the coordinating turn
             // so the scheduled morning-brief job is not marked completed (#1854).
@@ -2924,64 +3204,99 @@ export class AgentRuntime {
               }
             }
 
-            // Skill activation (#1495/#1490): expand member tools + inject SKILL.md
-            // instructions (and optional progressive-disclosure reference content)
-            // into the in-flight turn. Durable persistence is handled by skill-activate itself.
+            // Skill activation (#1495/#1490/#2764): expand member tools and deliver
+            // SKILL.md bodies append-only in the tool result (prefix stays cacheable).
+            // Durable persistence is handled by skill-activate itself.
             if (!toolAllowlist && toolCall.name === SKILL_ACTIVATE_TOOL_NAME && workingToolDefs) {
               try {
                 const data = typeof result.data === 'string'
                   ? JSON.parse(result.data) as unknown
                   : result.data;
-                const activation = parseSkillActivationProtocol(data);
-                if (activation) {
-                  const currentNames = new Set(workingToolDefs.map(t => t.name));
-                  const newNames = activation.tools.filter(name => !currentNames.has(name));
-                  if (newNames.length > 0) {
-                    workingToolDefs.push(...executionLayer.getToolDefinitions(newNames));
+                const activations: SkillActivationResult[] = [];
+                let partialErrors: string[] = [];
+                const readPartialErrors = (obj: Record<string, unknown>): string[] =>
+                  Array.isArray(obj.partialErrors)
+                    ? obj.partialErrors.filter((e): e is string => typeof e === 'string')
+                    : [];
+                const single = parseSkillActivationProtocol(data);
+                if (single) {
+                  activations.push(single);
+                  if (data && typeof data === 'object' && !Array.isArray(data)) {
+                    partialErrors = readPartialErrors(data as Record<string, unknown>);
                   }
-                  const instructionBlock = formatActivatedSkillInstructionBlock(
-                    activation.skill,
-                    activation.instructions,
-                    { references: activation.references, assets: activation.assets },
-                  );
-                  const insertAt = transcript.findIndex(m => m.role !== 'system') === -1
-                    ? transcript.length
-                    : Math.max(1, transcript.findIndex(m => m.role !== 'system'));
-                  let spliceAt = insertAt;
-                  if (instructionBlock) {
-                    // Inject after the system prompt so subsequent LLM rounds see the
-                    // discipline block (mirrors Bullpen mid-turn system-message splice).
-                    transcript.splice(spliceAt, 0, { role: 'system', content: instructionBlock });
-                    spliceAt += 1;
+                } else if (
+                  data
+                  && typeof data === 'object'
+                  && !Array.isArray(data)
+                  && (data as Record<string, unknown>)._curia_protocol === SKILL_ACTIVATION_BATCH_PROTOCOL
+                ) {
+                  const batch = data as Record<string, unknown>;
+                  const rawList = batch.activations;
+                  if (Array.isArray(rawList)) {
+                    for (const entry of rawList) {
+                      const parsed = parseSkillActivationProtocol(entry);
+                      if (parsed) activations.push(parsed);
+                    }
                   }
-                  if (activation.referenceContent) {
-                    transcript.splice(spliceAt, 0, {
-                      role: 'system',
-                      content: formatSkillReferenceBlock(
-                        activation.skill,
-                        activation.referenceContent.path,
-                        activation.referenceContent.content,
-                        activation.referenceContent.truncated,
-                      ),
-                    });
+                  partialErrors = readPartialErrors(batch);
+                }
+                if (activations.length > 0) {
+                  const resultParts: string[] = [];
+                  for (const activation of activations) {
+                    const applied = this.applySkillActivationToTurn(activation, workingToolDefs);
+                    resultParts.push(applied.toolResultContent);
+                    logger.info(
+                      {
+                        agentId,
+                        skill: activation.skill,
+                        addedTools: applied.addedTools,
+                        instructionsLoaded: activation.instructions.length > 0,
+                        skippedTools: activation.skippedTools,
+                        references: activation.references.length,
+                        assets: activation.assets.length,
+                        referenceLoaded: activation.referenceContent?.path,
+                      },
+                      'Activated skill for task turn',
+                    );
+                    recordModelActivatedSkill(activation.skill);
+                    // Telemetry only: a publish failure must not undo the activation (#2764).
+                    try {
+                      await bus.publish('agent', createSkillActivated({
+                        agentId,
+                        skill: activation.skill,
+                        by: 'model',
+                        taskEventId: taskEvent.id,
+                        conversationId,
+                        parentEventId: taskEvent.id,
+                      }));
+                    } catch (err) {
+                      logger.error(
+                        { err, agentId, skill: activation.skill },
+                        'Failed to publish skill.activated event — activation audit gap',
+                      );
+                    }
+                    // Conversation carry (#2764): mark this skill used on the conversation.
+                    if (this.config.conversationActiveSkills) {
+                      try {
+                        await this.config.conversationActiveSkills.touch(
+                          conversationId,
+                          agentId,
+                          activation.skill,
+                        );
+                        conversationSkillsTouchedThisTurn.add(activation.skill);
+                      } catch (err) {
+                        logger.warn(
+                          { err, agentId, skill: activation.skill, conversationId },
+                          'Failed to record conversation active skill',
+                        );
+                      }
+                    }
                   }
-                  logger.info(
-                    {
-                      agentId,
-                      skill: activation.skill,
-                      addedTools: newNames,
-                      instructionsLoaded: activation.instructions.length > 0,
-                      skippedTools: activation.skippedTools,
-                      references: activation.references.length,
-                      assets: activation.assets.length,
-                      referenceLoaded: activation.referenceContent?.path,
-                    },
-                    'Activated skill for task turn',
-                  );
-                  // Instructions + reference content are now in the turn as system
-                  // messages; slim the tool_result to metadata so they aren't injected
-                  // a second time via the generic JSON stringify below (#1505).
-                  toolResultOverride = JSON.stringify(buildSkillActivationAck(activation));
+                  for (const errLine of partialErrors) {
+                    resultParts.push(`Not activated: ${errLine}`);
+                  }
+                  // Append-only: bodies live in the tool result, not spliced system messages.
+                  toolResultOverride = resultParts.join('\n\n');
                 }
               } catch (err) {
                 logger.warn({ err, agentId }, 'Failed to apply skill-activate result to working tool list');
@@ -3621,6 +3936,7 @@ export class AgentRuntime {
       channelId: turnChannelId,
       ...(principalNote !== undefined && { principalNote }),
       ...failedSkillsPayload(),
+      ...(modelActivatedSkills.length > 0 && { activatedSkills: [...modelActivatedSkills] }),
       parentEventId: taskEvent.id,
     });
     try {
@@ -3684,6 +4000,9 @@ export class AgentRuntime {
    *
    * Called before every chatWithRetry invocation so the model sees current
    * thread state, not a stale snapshot from the start of the task (#213).
+   * The initial call stages into the per-turn system list (after history on
+   * the wire); mid-turn refreshes splice in place in that after-history region
+   * (#2774 option a).
    *
    * - Finds and removes any existing Bullpen system message (identified by
    *   the `[Bullpen —` prefix produced by formatBullpenContext).

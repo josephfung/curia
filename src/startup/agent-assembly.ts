@@ -39,7 +39,6 @@ import type { TurnActivityRegistry } from '../dispatch/turn-activity.js';
 import type { ToolRegistry } from '../skills/registry.js';
 import type { SkillRegistry } from '../skills/skill-registry.js';
 import {
-  appendSkillInstructions,
   reportScheduledPinGaps,
   reportWithheldPinTools,
   resolvePinnedSkills,
@@ -54,8 +53,10 @@ import type { TaskRepo } from '../db/task-repo.js';
 import { DEFAULT_ERROR_BUDGET } from '../errors/types.js';
 import type { VerificationRuntime } from '../verification/index.js';
 
-/** Discovery tools injected for agents with `allow_discovery: true`. */
-const DISCOVERY_TOOLS = ['tool-registry', 'skill-activate'] as const;
+/** Registry search — gated by `allow_discovery` only (#2764). */
+const TOOL_REGISTRY = 'tool-registry';
+/** Skill activation — every agent that lists skills gets it (#2764 / ADR-070). */
+const SKILL_ACTIVATE = 'skill-activate';
 
 /**
  * An agent could not be assembled. `agentName` and `details` carry the structured
@@ -309,6 +310,8 @@ export function resolveSystemPromptSources(
     // Coordinator-only roster block. Specialists that opt in via inject_specialists
     // keep the bootstrap ${available_specialists} placeholder instead.
     availableSpecialists: isCoordinator ? ctx.agentRegistry.specialistSummary() : undefined,
+    // skillList is filled by assembleAgent after pin resolution (on_demand only).
+    skillList: undefined,
     // Coordinator-only own contact ID in "## Your Contact Details". Specialists keep
     // the ${agent_contact_id} bootstrap placeholder.
     agentContactId: isCoordinator ? ctx.agentContactId : undefined,
@@ -374,6 +377,8 @@ export interface AgentAssemblyContext {
   turnLanes?: TurnLanes;
   /** One registry shared by every runtime (#2588). */
   turnActivity?: TurnActivityRegistry;
+  /** Conversation-scoped active skills (#2764). Absent: no cross-message carry. */
+  conversationActiveSkills?: import('../db/conversation-active-skills.js').ConversationActiveSkillsStore;
   /**
    * Reach block for one agent's pinned tools. Absent: no agent is told a
    * default channel order. Called every turn.
@@ -404,7 +409,8 @@ export function assembleAgent(agentConfig: AgentYamlConfig, ctx: AgentAssemblyCo
   const { logger, toolRegistry, skillRegistry } = ctx;
   const isCoordinator = agentConfig.role === 'coordinator';
 
-  // Expand pinned_skills (bundles) → member tools + instruction blocks + flags.
+  // Skill pins list name + description; bodies and member tools load on activation
+  // (#2764 / ADR-070). Synthetic singletons and tool pins stay always-on.
   const pinResolution = resolvePinnedSkills(
     agentConfig.pinned_skills ?? [],
     skillRegistry,
@@ -422,28 +428,48 @@ export function assembleAgent(agentConfig: AgentYamlConfig, ctx: AgentAssemblyCo
   );
   reportWithheldPinTools(agentConfig.name, pinResolution, logger);
 
-  let systemPrompt = interpolateAgentSystemPrompt(agentConfig, ctx);
-  // Inject pinned skill instruction blocks (e.g. tasks / documents discipline).
-  systemPrompt = appendSkillInstructions(systemPrompt, pinResolution.instructionBlocks);
+  const systemPrompt = interpolateAgentSystemPrompt(agentConfig, ctx);
 
   const pinnedToolNames = pinResolution.toolNames;
   const toolDefs = toolRegistry.toToolDefinitions(pinnedToolNames);
 
-  // allow_discovery: true → inject tool-registry + skill-activate into the agent's
-  // tool list. Skipped if already pinned to avoid duplicate tool definitions.
-  // tool-registry discovers tools/skills; skill-activate loads a skill's tools +
-  // SKILL.md instructions into the turn (Phase 3a / #1495).
+  const injectTool = (toolName: string, reason: string): void => {
+    if (pinnedToolNames.includes(toolName) || toolDefs.some((t) => t.name === toolName)) return;
+    const defs = toolRegistry.toToolDefinitions([toolName]);
+    if (defs.length === 0) {
+      logger.error(
+        { agent: agentConfig.name, tool: toolName },
+        `${reason} but ${toolName} is not registered — check startup logs for skill load errors`,
+      );
+    } else {
+      toolDefs.push(...defs);
+    }
+  };
+
+  // allow_discovery gates tool-registry. skill-activate is offered to every agent that
+  // lists a skill, and to every discovery agent: tool-registry returns bundles as
+  // kind:'skill', which only skill-activate can load (#2764).
   if (agentConfig.allow_discovery) {
-    for (const discoveryTool of DISCOVERY_TOOLS) {
-      if (pinnedToolNames.includes(discoveryTool)) continue;
-      const discoveryToolDefs = toolRegistry.toToolDefinitions([discoveryTool]);
-      if (discoveryToolDefs.length === 0) {
-        logger.error(
-          { agent: agentConfig.name, tool: discoveryTool },
-          `allow_discovery is true but ${discoveryTool} is not registered — discovery/activation unavailable; check startup logs for skill load errors`,
-        );
-      } else {
-        toolDefs.push(...discoveryToolDefs);
+    injectTool(TOOL_REGISTRY, 'allow_discovery is true');
+    injectTool(SKILL_ACTIVATE, 'allow_discovery is true');
+  }
+  if (pinResolution.listedSkills.length > 0) {
+    injectTool(SKILL_ACTIVATE, 'agent lists skills');
+  }
+
+  // principalReach must see tools the agent can eventually send with, including
+  // member tools of listed skills (sends live in email/messaging).
+  const reachToolNames = [...pinnedToolNames];
+  {
+    const seen = new Set(reachToolNames);
+    for (const listed of pinResolution.listedSkills) {
+      const skill = skillRegistry.get(listed.name);
+      if (!skill) continue;
+      for (const t of skill.manifest.tools) {
+        if (!seen.has(t)) {
+          seen.add(t);
+          reachToolNames.push(t);
+        }
       }
     }
   }
@@ -479,7 +505,7 @@ export function assembleAgent(agentConfig: AgentYamlConfig, ctx: AgentAssemblyCo
   const runtimeConfig: AgentConfig = {
     // agentId, systemPrompt, and every field buildBaseSystemPrompt() reads — including
     // the coordinator-only gating. Decided in one place; see resolveSystemPromptSources.
-    ...resolveSystemPromptSources(agentConfig, systemPrompt, ctx, pinnedToolNames),
+    ...resolveSystemPromptSources(agentConfig, systemPrompt, ctx, reachToolNames),
     provider: binding.provider,
     resolvedModel: binding.resolvedModel,
     tier: binding.tier,
@@ -495,7 +521,10 @@ export function assembleAgent(agentConfig: AgentYamlConfig, ctx: AgentAssemblyCo
     pinnedTools: pinnedToolNames,
     skillToolDefs: toolDefs,
     pinnedSkillNames: pinResolution.resolvedSkills,
+    allowDiscovery: agentConfig.allow_discovery === true,
+    skillList: pinResolution.listedSkills,
     skillRegistry,
+    conversationActiveSkills: ctx.conversationActiveSkills,
     // Registry-backed context window lookups and cost estimation (DI so runtime is testable).
     modelRegistry: ctx.models.modelRegistry,
     estimateCostUsd: ctx.estimateCostUsd,

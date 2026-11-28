@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { parseSkillMd } from '../../../src/skills/skill-md.js';
 import { SkillRegistry } from '../../../src/skills/skill-registry.js';
 import { ToolRegistry } from '../../../src/skills/registry.js';
-import { resolvePinnedSkills, appendSkillInstructions, reportScheduledPinGaps, reportWithheldPinTools, collectPinnedByBundle } from '../../../src/skills/pin-resolution.js';
+import { resolvePinnedSkills, reportScheduledPinGaps, reportWithheldPinTools, collectPinnedByBundle } from '../../../src/skills/pin-resolution.js';
 import { registerSyntheticSingletonSkills } from '../../../src/skills/skill-loader.js';
 import { discoverToolManifests } from '../../../src/skills/loader.js';
 import type { ToolManifest } from '../../../src/skills/types.js';
@@ -139,13 +139,84 @@ describe('resolvePinnedSkills', () => {
     }, '/tmp/documents');
 
     const r = resolvePinnedSkills(['tasks', 'documents'], skills, tools);
-    expect(r.toolNames).toEqual([...TASK_TOOLS, ...DOC_TOOLS]);
+    expect(r.toolNames).toEqual([]);
     expect(r.heartbeatEligible).toBe(true);
     expect(r.documentWorkspaceEnabled).toBe(true);
-    expect(r.instructionBlocks).toHaveLength(2);
-    const prompt = appendSkillInstructions('BASE', r.instructionBlocks);
-    expect(prompt).toContain('## Task Management');
-    expect(prompt).toContain('## Document Workspace');
+    expect(r.listedSkills.map((s) => s.name)).toEqual(['tasks', 'documents']);
+    expect(r.listedSkills[0]!.description.length).toBeGreaterThan(20);
+    expect(r.listedSkills[1]!.description.length).toBeGreaterThan(20);
+  });
+
+  it('lists skills without expanding tools or bodies (#2764)', () => {
+    const tools = new ToolRegistry();
+    for (const name of [...TASK_TOOLS, ...DOC_TOOLS]) {
+      tools.register(toolManifest(name, 'low'), noopHandler);
+    }
+    const skills = new SkillRegistry();
+    skills.register({
+      name: 'tasks',
+      description: 'Track work that outlasts this turn.',
+      tools: [...TASK_TOOLS],
+      instructions: '## Task Management\n\nDo it.',
+      heartbeat: true,
+    }, '/tmp/tasks');
+    skills.register({
+      name: 'documents',
+      description: 'Read and write workspace documents.',
+      tools: [...DOC_TOOLS],
+      instructions: '## Document Workspace\n\nWrite it.',
+      document_workspace: true,
+    }, '/tmp/documents');
+
+    const r = resolvePinnedSkills(
+      ['tasks', 'documents'],
+      skills,
+      tools,
+      undefined,
+      'coordinator',
+    );
+    expect(r.toolNames).toEqual([]);
+    expect(r.listedSkills).toEqual([
+      { name: 'tasks', description: 'Track work that outlasts this turn.' },
+      { name: 'documents', description: 'Read and write workspace documents.' },
+    ]);
+    expect(r.heartbeatEligible).toBe(true);
+    expect(r.documentWorkspaceEnabled).toBe(true);
+    expect(r.resolvedSkills).toEqual(['tasks', 'documents']);
+  });
+
+  it('expands synthetic singletons as tool pins, not listed skills (#2764)', () => {
+    const tools = new ToolRegistry();
+    tools.register(toolManifest('delegate', 'low'), noopHandler);
+    tools.register(toolManifest('date-resolve', 'none'), noopHandler);
+    const skills = new SkillRegistry();
+    skills.register(
+      { name: 'delegate', description: 'Hand work to a specialist.', tools: ['delegate'], instructions: '' },
+      '',
+      { synthetic: true },
+    );
+    skills.register(
+      { name: 'date-resolve', description: 'Resolve dates.', tools: ['date-resolve'], instructions: '' },
+      '',
+      { synthetic: true },
+    );
+    skills.register({
+      name: 'tasks',
+      description: 'Track work.',
+      tools: ['task-list'],
+      instructions: 'body',
+    }, '/tmp/tasks');
+    tools.register(toolManifest('task-list', 'none'), noopHandler);
+
+    const r = resolvePinnedSkills(
+      ['delegate', 'date-resolve', 'tasks'],
+      skills,
+      tools,
+      undefined,
+      'coordinator',
+    );
+    expect(r.toolNames).toEqual(['delegate', 'date-resolve']);
+    expect(r.listedSkills).toEqual([{ name: 'tasks', description: 'Track work.' }]);
   });
 
   it('wires heartbeat without documents when only tasks is pinned', () => {
@@ -165,7 +236,8 @@ describe('resolvePinnedSkills', () => {
     const r = resolvePinnedSkills(['tasks'], skills, tools);
     expect(r.heartbeatEligible).toBe(true);
     expect(r.documentWorkspaceEnabled).toBe(false);
-    expect(r.toolNames).toEqual([...TASK_TOOLS]);
+    expect(r.toolNames).toEqual([]);
+    expect(r.listedSkills).toEqual([{ name: 'tasks', description: 'tasks' }]);
   });
 
   it('does not offer a system-only member tool through a bundle pin (#1358)', () => {
@@ -181,7 +253,9 @@ describe('resolvePinnedSkills', () => {
     }, '/tmp/web');
 
     const r = resolvePinnedSkills(['web'], skills, tools);
-    expect(r.toolNames).toEqual(['card-use-request']);
+    // Listed only — activation loads card-use-request; system-only never expands.
+    expect(r.toolNames).toEqual([]);
+    expect(r.listedSkills).toEqual([{ name: 'web', description: 'web' }]);
     expect(r.unresolvedPins).toEqual([]);
   });
 
@@ -209,16 +283,19 @@ describe('resolvePinnedSkills', () => {
     it('does not hand an agent a bundle member its allowed_callers excludes', () => {
       const { tools, skills } = calendarFixture();
       const r = resolvePinnedSkills(['calendar'], skills, tools, undefined, 'social-media');
-      expect(r.toolNames).toEqual(['calendar-open-tool']);
+      // Skill is listed; withheld member is still recorded so the gap stays loud.
+      expect(r.toolNames).toEqual([]);
+      expect(r.listedSkills.map((s) => s.name)).toEqual(['calendar']);
       expect(r.unresolvedPins).toEqual([
         { pin: 'calendar', reason: 'caller_not_allowed', withheldTools: ['calendar-list-events'] },
       ]);
     });
 
-    it('still hands the tool to an agent that allowed_callers names', () => {
+    it('still lists a bundle when the agent may call its members', () => {
       const { tools, skills } = calendarFixture();
       const r = resolvePinnedSkills(['calendar'], skills, tools, undefined, 'calendar');
-      expect(r.toolNames).toEqual(['calendar-list-events', 'calendar-open-tool']);
+      expect(r.toolNames).toEqual([]);
+      expect(r.listedSkills.map((s) => s.name)).toEqual(['calendar']);
       expect(r.unresolvedPins).toEqual([]);
     });
 
@@ -226,8 +303,6 @@ describe('resolvePinnedSkills', () => {
       const { tools, skills } = calendarFixture(['calendar-list-events'], 'Owner-only calendar playbook');
       const r = resolvePinnedSkills(['calendar'], skills, tools, undefined, 'social-media');
       expect(r.toolNames).toEqual([]);
-      expect(r.instructionBlocks).toEqual([]);
-      expect(r.instructionBlockSkills).toEqual([]);
       expect(r.resolvedSkills).toEqual([]);
       expect(r.resolvedPins).toEqual([]);
       expect(r.unresolvedPins).toEqual([
@@ -247,17 +322,16 @@ describe('resolvePinnedSkills', () => {
       }, '/tmp/infra');
       const r = resolvePinnedSkills(['infra'], skills, tools, undefined, 'social-media');
       expect(r.toolNames).toEqual([]);
-      expect(r.instructionBlocks).toEqual([]);
       expect(r.resolvedSkills).toEqual([]);
       expect(r.unresolvedPins).toEqual([
         { pin: 'infra', reason: 'caller_not_allowed', withheldTools: ['infra-sweep'] },
       ]);
     });
 
-    it('keeps the instructions of a bundle the agent can still use in part', () => {
+    it('lists a partially usable bundle so activation can load the allowed members', () => {
       const { tools, skills } = calendarFixture(['calendar-list-events', 'calendar-open-tool'], 'Shared calendar notes');
       const r = resolvePinnedSkills(['calendar'], skills, tools, undefined, 'social-media');
-      expect(r.instructionBlocks).toEqual(['Shared calendar notes']);
+      expect(r.listedSkills).toEqual([{ name: 'calendar', description: 'calendar' }]);
       expect(r.resolvedSkills).toEqual(['calendar']);
     });
 
@@ -312,7 +386,8 @@ describe('resolvePinnedSkills', () => {
     }, '/tmp/calendar');
 
     const r = resolvePinnedSkills(['calendar'], skills, tools);
-    expect(r.toolNames).toEqual(['calendar-list-events']);
+    expect(r.toolNames).toEqual([]);
+    expect(r.listedSkills.map((s) => s.name)).toEqual(['calendar']);
     expect(r.unresolvedPins).toEqual([
       {
         pin: 'calendar',
@@ -382,7 +457,6 @@ describe('resolvePinnedSkills', () => {
       tools,
     );
     expect(r.toolNames).toEqual(['ceo-inbox-search', 'ceo-inbox-download-attachment']);
-    expect(r.instructionBlocks).toHaveLength(0);
     expect(r.resolvedSkills).toEqual([]);
     expect(r.resolvedPins).toEqual([
       { pin: 'ceo-inbox-search', kind: 'tool' },
@@ -406,7 +480,10 @@ describe('resolvePinnedSkills', () => {
     );
 
     const r = resolvePinnedSkills(['google-workspace'], skills, tools);
-    expect(r.toolNames).toEqual(['create_doc', 'search_drive_files']);
+    expect(r.toolNames).toEqual([]);
+    expect(r.listedSkills).toEqual([
+      { name: 'google-workspace', description: 'MCP server google-workspace' },
+    ]);
     expect(r.resolvedSkills).toEqual(['google-workspace']);
     expect(r.resolvedPins).toEqual([{ pin: 'google-workspace', kind: 'skill' }]);
   });
@@ -436,8 +513,7 @@ describe('reportScheduledPinGaps (#1501)', () => {
   function emptyResolution(overrides: Partial<ReturnType<typeof resolvePinnedSkills>> = {}) {
     return {
       toolNames: [],
-      instructionBlocks: [],
-      instructionBlockSkills: [],
+      listedSkills: [],
       heartbeatEligible: false,
       documentWorkspaceEnabled: false,
       resolvedSkills: [],
@@ -527,8 +603,7 @@ describe('reportWithheldPinTools (#2646)', () => {
   function resolutionWith(unresolvedPins: ReturnType<typeof resolvePinnedSkills>['unresolvedPins']) {
     return {
       toolNames: [],
-      instructionBlocks: [],
-      instructionBlockSkills: [],
+      listedSkills: [],
       heartbeatEligible: false,
       documentWorkspaceEnabled: false,
       resolvedSkills: [],
@@ -608,14 +683,19 @@ describe('collectPinnedByBundle (#1898)', () => {
 });
 
 describe('on-disk contacts bundle guards', () => {
-  it('does not list entity-context as a contacts member', () => {
-    const raw = readFileSync(
-      resolve(import.meta.dirname, '../../../skills/contacts/SKILL.md'),
-      'utf-8',
+  it('keeps everyday identity tools and leaves grants in contact-trust (#2764)', () => {
+    const contacts = parseSkillMd(
+      readFileSync(resolve(import.meta.dirname, '../../../skills/contacts/SKILL.md'), 'utf-8'),
     );
-    const parsed = parseSkillMd(raw);
-    expect(parsed.tools).not.toContain('entity-context');
-    expect(parsed.tools).toEqual(expect.arrayContaining(['contact-lookup', 'contact-grant-permission']));
+    const trust = parseSkillMd(
+      readFileSync(resolve(import.meta.dirname, '../../../skills/contact-trust/SKILL.md'), 'utf-8'),
+    );
+    expect(contacts.tools).not.toContain('entity-context');
+    expect(contacts.tools).not.toContain('contact-grant-permission');
+    expect(contacts.tools).toEqual(
+      expect.arrayContaining(['contact-lookup', 'contact-create', 'contact-list']),
+    );
+    expect(trust.tools).toEqual(expect.arrayContaining(['contact-grant-permission']));
   });
 });
 
@@ -637,10 +717,12 @@ describe('on-disk bullpen bundle (#2126)', () => {
     expect(parsed.instructions).toBe('');
   });
 
-  it('resolves an existing `- bullpen` pin to the four tools, and nothing named bullpen', () => {
+  it('lists `- bullpen` without expanding tools; nothing named bullpen is registered', () => {
     const resolution = resolvePinnedSkills(['bullpen'], skills, tools);
     expect(resolution.unresolvedPins).toEqual([]);
-    expect([...resolution.toolNames].sort()).toEqual(['bullpen-close', 'bullpen-post', 'bullpen-read', 'bullpen-reply']);
+    expect(resolution.toolNames).toEqual([]);
+    expect(resolution.listedSkills.map((s) => s.name)).toEqual(['bullpen']);
+    expect(parsed.tools?.sort()).toEqual(['bullpen-close', 'bullpen-post', 'bullpen-read', 'bullpen-reply']);
     expect(tools.get('bullpen')).toBeUndefined();
   });
 

@@ -5,14 +5,15 @@
 // image against the merged core + custom tree (curia-deploy#276), so the numbers are the
 // ones production assembles. Nothing here runs at boot.
 //
-// Two numbers per agent, both from the assembly production uses (assembleAgent,
-// src/startup/agent-assembly.ts):
-//   - always-on prompt: the YAML system_prompt plus the pinned SKILL.md bodies,
-//     estimated at 4 chars/token. Runtime blocks (identity, security, roster,
-//     autonomy, time, contact details, turn budget) are code-owned and not counted.
+// Numbers per agent, both from the assembly production uses (assembleAgent,
+// src/startup/agent-assembly.ts), per ADR-046 / ADR-070:
+//   - always-on prompt: the YAML system_prompt only (pinned SKILL.md bodies load on
+//     activation), estimated at 4 chars/token. Runtime blocks (identity, security,
+//     roster, autonomy, time, contact details, turn budget) are code-owned and not counted.
+//   - skill list: the ## Skills name+description block (its own budget row).
 //   - local tool-definition bytes: the JSON of every local tool definition the agent
-//     is sent, including the discovery tools. MCP tools are not loaded here, so they are
-//     excluded; their list comes from the upstream server.
+//     is sent (tool pins plus discovery tools). MCP tools are not loaded here, so they
+//     are excluded; their list comes from the upstream server.
 import { resolve } from 'node:path';
 import type { ExecutionLayer } from '../skills/execution.js';
 import { discoverToolManifests } from '../skills/loader.js';
@@ -33,6 +34,7 @@ import { ModelRegistry } from './llm/model-registry.js';
 import { ModelRouter } from './llm/model-router.js';
 import { discoverAgentManifests, loadAgentConfig, type AgentYamlConfig } from './loader.js';
 import { splitMarkdownSections, type Contributor } from './budget-report.js';
+import { formatSkillsListBlock } from './system-prompt.js';
 
 /** Same ratio the epic (#1954) uses for its ≤ 4k-token target. */
 export const CHARS_PER_TOKEN = 4;
@@ -60,17 +62,24 @@ export interface AgentContextMeasurement {
   /** The `## Available Specialists` roster this agent is given, in chars (0 when it gets none). */
   rosterChars: number;
   /**
+   * The `## Skills` list (#2764 / ADR-070), in chars (0 when empty).
+   * Own budget row — not part of the YAML always-on prompt total.
+   */
+  skillListChars: number;
+  /**
    * What each total is made of, in the unit its budget counts (tokens, bytes, tokens), for
    * a failure message and the breakdown command. Approximate where noted: the prompt
    * entries sum to the always-on total within a few tokens of rounding.
    */
   contributors: {
-    /** system_prompt and pinned SKILL.md bodies, split by heading. Tokens. */
+    /** YAML system_prompt, split by heading. Tokens. */
     prompt: Contributor[];
     /** One entry per local tool definition. Bytes. */
     tools: Contributor[];
     /** One entry per specialist line. Tokens. */
     roster: Contributor[];
+    /** The skill list as one contributor. Tokens. */
+    skillList: Contributor[];
   };
 }
 
@@ -152,9 +161,13 @@ export function measureAgentContext(agentName: string, sources: AgentSources): A
 
   const yamlChars = agentConfig.system_prompt.length;
   const alwaysOnChars = assembled.systemPrompt.length;
+  const skillListBlock = formatSkillsListBlock(assembled.runtimeConfig.skillList ?? []);
+  const skillListChars = skillListBlock.length;
   return {
     yamlChars,
-    skillMdChars: alwaysOnChars - yamlChars,
+    // The ## Skills list is rendered per turn (buildBaseSystemPrompt), so it is not in
+    // assembled.systemPrompt: measured on its own as skillListChars, not subtracted here.
+    skillMdChars: Math.max(0, alwaysOnChars - yamlChars),
     alwaysOnPromptTokens: Math.ceil(alwaysOnChars / CHARS_PER_TOKEN),
     localToolDefinitionBytes: assembled.toolDefs.reduce(
       (sum, def) => sum + Buffer.byteLength(JSON.stringify(def), 'utf8'),
@@ -165,17 +178,19 @@ export function measureAgentContext(agentName: string, sources: AgentSources): A
     allowDiscovery: agentConfig.allow_discovery === true,
     localToolNames: assembled.toolDefs.map(d => d.name),
     rosterChars: assembled.runtimeConfig.availableSpecialists?.length ?? 0,
+    skillListChars,
     contributors: {
       prompt: [
         ...sectionContributors(`${agentName}.yaml system_prompt`, agentConfig.system_prompt),
-        ...assembled.pinResolution.instructionBlocks.flatMap((block, i) =>
-          sectionContributors(`${assembled.pinResolution.instructionBlockSkills[i] ?? `pinned skill ${i + 1}`} SKILL.md`, block)),
       ],
       tools: assembled.toolDefs.map(def => ({ name: def.name, size: Buffer.byteLength(JSON.stringify(def), 'utf8') })),
       roster: (assembled.runtimeConfig.availableSpecialists ?? '')
         .split('\n')
         .filter(line => line.trim().length > 0)
         .map(line => ({ name: /^- (@[^:]+):/.exec(line)?.[1] ?? line.slice(0, 40), size: tokensOf(line.length + 1) })),
+      skillList: skillListChars > 0
+        ? [{ name: '## Skills', size: tokensOf(skillListChars) }]
+        : [],
     },
   };
 }

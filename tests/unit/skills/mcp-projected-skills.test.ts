@@ -56,12 +56,25 @@ describe('registerMcpProjectedSkills (ADR-032)', () => {
       ['atproto-mcp', ['create_post']],
     ]);
     // atproto tool not loaded — pin resolution will skip missing members
-    const added = registerMcpProjectedSkills(projected, skills, logger);
+    const added = registerMcpProjectedSkills(
+      projected,
+      skills,
+      logger,
+      undefined,
+      new Map([
+        [
+          'google-workspace',
+          'Drive, Docs and Sheets. Load when a request involves a Google file.',
+        ],
+      ]),
+    );
     expect(added).toBe(2);
 
     const gw = skills.get('google-workspace');
     expect(gw?.synthetic).toBeUndefined();
+    expect(gw?.manifest.description).toContain('Load when');
     expect(gw?.manifest.tools).toEqual(['create_doc', 'search_drive_files']);
+    expect(skills.get('atproto-mcp')?.manifest.description).toMatch(/^MCP server 'atproto-mcp'/);
 
     // Synthetic singletons must not wrap tools owned by the projected skill.
     registerSyntheticSingletonSkills(tools, skills);
@@ -69,7 +82,8 @@ describe('registerMcpProjectedSkills (ADR-032)', () => {
     expect(skills.toolOwner('create_doc')?.manifest.name).toBe('google-workspace');
 
     const r = resolvePinnedSkills(['google-workspace'], skills, tools);
-    expect(r.toolNames).toEqual(['create_doc', 'search_drive_files']);
+    expect(r.toolNames).toEqual([]);
+    expect(r.listedSkills.map((s) => s.name)).toEqual(['google-workspace']);
   });
 
   // #1960: upstream MCP tool descriptions are not ours to edit, so their how-to notes
@@ -98,12 +112,12 @@ describe('registerMcpProjectedSkills (ADR-032)', () => {
       expect(gw?.manifest.tools).toEqual(['update_drive_file', 'create_drive_file']);
     });
 
-    it('lists the reference in the pinned skill block so the agent knows it exists', () => {
-      const { skills, tools } = project(REPO_SKILLS_DIR);
-      const r = resolvePinnedSkills(['google-workspace'], skills, tools);
-      const block = r.instructionBlocks.join('\n');
-      expect(block).toContain('skill-activate({ skill: "google-workspace", reference: "<path>" })');
-      expect(block).toContain('- drive-files.md');
+    it('lists google-workspace with its references available on activation', () => {
+      const { skills } = project(REPO_SKILLS_DIR);
+      const gw = skills.get('google-workspace');
+      expect(gw?.manifest.references).toEqual(['drive-files.md']);
+      const r = resolvePinnedSkills(['google-workspace'], skills, new ToolRegistry());
+      expect(r.listedSkills.map((s) => s.name)).toEqual(['google-workspace']);
     });
 
     it('loads drive-files.md through skill-activate', async () => {
