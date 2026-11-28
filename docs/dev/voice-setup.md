@@ -1,27 +1,33 @@
 # Voice channel setup (LiveKit console calls)
 
 Duplex spoken conversation from the Curia web console and Signal calls.
-Phase 1 uses a self-hosted LiveKit server for WebRTC transport, Deepgram for
-STT, and Cartesia for TTS. Signal calling is now available (experimental).
-PSTN/SIP are Phase 2.
+A fresh install speaks on the host: LiveKit carries the call, and the speech
+service transcribes and talks. Deepgram and Cartesia are optional. The host
+needs 4 vCPU and 8 GB for Docker. CPU is not checked; the memory is. Signal
+calling is available. PSTN/SIP are later.
 
 ## Prerequisites
 
 - A Curia host reachable from the browser running the console.
+- Docker reporting at least 8 GB (an 8 GB machine reports about 7.6 GiB). Below
+  that, `install.sh --allow-small-host` continues with cloud speech.
 - LiveKit server, either the bundled Docker Compose service or your own deploy.
-- Deepgram account and API key.
-- Cartesia account and API key.
+- The `speech` compose profile, on by default for a new install.
 - Host firewall/NAT access for LiveKit's RTC ports (and for signaling only if
   you publish it directly with `LIVEKIT_HTTP_BIND`).
 
 ## Fresh installs: LiveKit is on by default
 
-A fresh `install.sh` run starts LiveKit for you. It generates a LiveKit key and
-secret, writes `COMPOSE_PROFILES`, `LIVEKIT_KEYS` and `LIVEKIT_COMMAND` to `.env`,
-and seeds the vault with `channel.voice.livekit_url`, `channel.voice.livekit_api_key`
-and `channel.voice.livekit_api_secret`. You only add the Deepgram key, the Cartesia
-key and a Cartesia voice id (see "Vault keys and channel enablement"). Setup's
-Voice check reports "LiveKit isn't running" or a rejected key rather than done.
+A fresh `install.sh` run starts LiveKit and local speech. It generates a LiveKit
+key and secret, writes `COMPOSE_PROFILES=voice,speech`, `LIVEKIT_KEYS` and
+`LIVEKIT_COMMAND` to `.env`, and seeds the vault with the LiveKit values and
+`channel.voice.stt_provider=local`, `channel.voice.tts_provider=local`. It does
+not download models. The speech service does that on first start, and the Setup
+page shows the progress. Alba is the voice until the picker saves another.
+Deepgram and Cartesia are optional, chosen on the Voice step as "Use cloud speech".
+A Bedrock install leaves LiveKit off and still starts the speech service, so
+voice notes are transcribed. Setup's Voice check reports "LiveKit isn't running",
+a rejected key, a download, or an unreachable speech service rather than done.
 
 What the installer sets depends on the topology you pick:
 
@@ -95,10 +101,24 @@ pointing here. To turn it on for an install you already have:
 3. Start it: `docker compose up -d`.
 4. In **Settings → Channels → Voice**, enter `channel.voice.livekit_url`
    (`wss://<your-domain>`, or `ws://localhost:7880` on a local install),
-   `channel.voice.livekit_api_key`, `channel.voice.livekit_api_secret`, plus the
-   Deepgram and Cartesia values, then restart Curia.
+   `channel.voice.livekit_api_key` and `channel.voice.livekit_api_secret`.
+   Deepgram and Cartesia are optional. The spoken voice is under Behaviour →
+   Personality. Restart Curia after a provider change.
 5. On a domain or public proxy install, open `7881/tcp` and `7882/udp` on the host
    firewall.
+
+## Turn local speech on for an existing install
+
+Upgrades leave the speech profile off. `install.sh` prints the one step when it
+is off. Add `speech` beside `voice` in `COMPOSE_PROFILES` and start it:
+
+```bash
+docker compose --profile speech up -d
+```
+
+The models download on first start. Then set `channel.voice.stt_provider` and
+`channel.voice.tts_provider` to `local` under **Settings → Channels → Voice**
+and restart. A cloud-only install leaves the profile off and downloads nothing.
 
 ## Start LiveKit with Docker Compose
 

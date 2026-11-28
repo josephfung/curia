@@ -460,6 +460,20 @@ note_voice_off() {
   hint "  https://github.com/josephfung/curia/blob/main/docs/dev/voice-setup.md#turn-voice-on-for-an-existing-install"
 }
 
+# Upgrades leave local speech off. One step turns it on; the models download
+# when the service starts, not in this installer.
+note_speech_off() {
+  local env="$1" profiles
+  profiles="$(compose_var "$env" COMPOSE_PROFILES)"
+  [[ ",${profiles}," != *,speech,* ]] || return 0
+  echo "" >&2
+  warn "Local speech is off on this install."
+  hint "New installs turn it on; upgrades leave it as it was. To turn it on, add speech"
+  hint "beside voice in COMPOSE_PROFILES, then:"
+  hint "  docker compose --project-directory \"$INSTALL_DIR\" --profile speech up -d"
+  hint "See docs/dev/voice-setup.md#turn-local-speech-on-for-an-existing-install"
+}
+
 # Fresh install, before Postgres starts. The HTTPS topology, and a proxy with a
 # public address, put LiveKit signaling on the internet (the shipped Caddyfile
 # routes /rtc* to it; a proxy is told to). --dev's devkey/secret are public, so
@@ -689,10 +703,6 @@ compose_mounts_local_config() {
   grep -qE '^[^#]*config/local\.yaml' "$INSTALL_DIR/docker-compose.yml" 2>/dev/null
 }
 
-# Echo "on" when the voice profile is enabled (shell, then .env), else "off".
-voice_state() {
-  if [[ ",$(compose_var "$1" COMPOSE_PROFILES)," == *,voice,* ]]; then echo on; else echo off; fi
-}
 
 # Validate prereqs: Docker daemon up, compose plugin present, curl available.
 # The operator path deliberately does NOT require Node, pnpm, or openssl.
@@ -894,6 +904,8 @@ prompt_proxy_origin() {
 # Fresh-install path: generate secrets, prompt for keys, seed vault, mark done.
 # ---------------------------------------------------------------------------
 fresh_install() {
+  # Before any write: a host Docker reports under 8 GB cannot run local speech.
+  require_speech_host
   local env="$1"
 
   # Generate all secrets for this install. None of these are written to .env
@@ -1036,9 +1048,11 @@ fresh_install() {
   esac
   local -a lk_seed=()
   # Voice turns stream, and Bedrock can't (bedrock.ts), so a Bedrock install
-  # leaves voice off rather than run a LiveKit that Curia won't use.
+  # leaves voice off rather than run a LiveKit that Curia won't use. Local
+  # speech still starts, so Signal and Slack voice notes are transcribed.
+  # The installer does not download models; the speech service does, on first start.
   if [[ "$PROVIDER" != bedrock ]]; then
-    ensure_livekit_env "$env" "$lk_mode"
+    ensure_livekit_env "$env" "$lk_mode" "${SPEECH_PROFILE:-on}"
     require_livekit_real_keys "$env"
 
     # Seed the Voice channel's vault values to match what LiveKit runs on. The
@@ -1046,7 +1060,7 @@ fresh_install() {
     # are never printed. seed-vault never replaces values already in the vault.
     local lk_url lk_pair="" lk_rc=0
     lk_url="$(livekit_browser_url "$TOPOLOGY" "$lk_value")"
-    lk_seed=(-e "SEED_LIVEKIT_URL=$lk_url")
+    lk_seed+=(-e "SEED_LIVEKIT_URL=$lk_url")
     lk_pair="$(livekit_seed_keys "$(compose_var "$env" LIVEKIT_KEYS)" "$(compose_var "$env" LIVEKIT_COMMAND)")" || lk_rc=$?
     if [[ $lk_rc -eq 0 ]]; then
       lk_seed+=(-e "SEED_LIVEKIT_API_KEY=${lk_pair%% *}" -e "SEED_LIVEKIT_API_SECRET=${lk_pair#* }")
@@ -1054,6 +1068,11 @@ fresh_install() {
       warn "Could not tell which keys LiveKit's LIVEKIT_COMMAND uses, so they were not saved for Curia."
       hint "Enter the LiveKit API key and secret under Settings → Channels → Voice after setup."
     fi
+  elif [[ "${SPEECH_PROFILE:-on}" == on ]]; then
+    ensure_speech_profile "$env"
+  fi
+  if [[ "${SPEECH_PROFILE:-on}" == on ]]; then
+    lk_seed+=(-e SEED_STT_PROVIDER=local -e SEED_TTS_PROVIDER=local)
   fi
 
   # The provider's credentials, as -e pairs for the seed container.
@@ -1122,7 +1141,7 @@ fresh_install() {
   printf '\n# SETUP_COMPLETE\n' >> "$env"
 
   print_summary "$boot_secret" "$(setup_base_url "$TOPOLOGY" "$lk_value")"
-  print_next_steps "$TOPOLOGY" "$(voice_state "$env")"
+  print_next_steps "$TOPOLOGY" "$(voice_state "$env")" "$(speech_state "$env")"
 }
 
 # ---------------------------------------------------------------------------
@@ -1193,6 +1212,7 @@ existing_install() {
   note_livekit_signaling "$env"
   note_missing_browser "$env"
   note_voice_off "$env"
+  note_speech_off "$env"
 
   # A custom HTTP_PORT from .env shapes the localhost address (setup_base_url).
   if grep -qE '^HTTP_PORT=.+' "$env" 2>/dev/null; then
@@ -1212,7 +1232,7 @@ existing_install() {
   # Empty secret: print_summary then shows the "stored in the vault" branch
   # rather than a fresh secret (which we don't have on the upgrade path).
   print_summary "" "$(setup_base_url "$topology" "$origin")"
-  print_next_steps "$topology" "$(voice_state "$env")"
+  print_next_steps "$topology" "$(voice_state "$env")" "$(speech_state "$env")"
 }
 
 # ---------------------------------------------------------------------------
@@ -1220,6 +1240,10 @@ existing_install() {
 # ---------------------------------------------------------------------------
 
 main() {
+  local arg
+  for arg in "$@"; do
+    if [[ "$arg" == --allow-small-host ]]; then CURIA_ALLOW_SMALL_HOST=1; fi
+  done
   check_prereqs
 
   # If we're running from inside the Curia source tree, warn the operator and

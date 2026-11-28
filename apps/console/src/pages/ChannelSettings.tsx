@@ -224,7 +224,12 @@ function ChannelDrawer({ entry, onClose, onChanged }: {
                 Saved credentials take effect on the next restart.
               </p>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                {entry.credentialFields.map(field => (
+                {entry.name === 'voice' && (
+                  <p className="settings-page-sub" style={{ margin: '0 0 4px' }}>
+                    The spoken voice is under Behaviour → Personality.
+                  </p>
+                )}
+                {entry.credentialFields.filter(field => field.key !== 'cartesia_voice_id' && field.key !== 'tts_voice').map(field => (
                   <CredentialRow
                     key={field.key}
                     channel={entry.name}

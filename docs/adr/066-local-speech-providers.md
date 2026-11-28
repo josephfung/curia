@@ -1,7 +1,7 @@
 # ADR-066: Local speech providers (amends ADR-037)
 
 Date: 2026-11-15
-Status: Proposed — measured on the target hosts, on the maintainer's own voice and in live calls against the production speech stack; voice chosen by the maintainer (#2469)
+Status: Accepted — local speech is the default for a new install (#2470). Measured on the target hosts, on the maintainer's own voice and in live calls against the production speech stack; voice chosen by the maintainer (#2469).
 
 ## Context
 
@@ -142,8 +142,9 @@ in hel1, with the Curia stack running alongside:
    - **CPU** is not the limit: the STT and both TTS options run on 2 vCPU.
    - **Memory** is the limit. A production-like Curia plus local speech
      doesn't fit in 4 GB.
-   - **A 2 vCPU / 4 GB install** falls back to local STT with Cartesia TTS, or
-     to local voice-note transcription only.
+   - **Below 8 GB**, `install.sh` stops before it changes anything.
+     `--allow-small-host` continues with the speech profile off, and the Voice
+     step asks for Deepgram and Cartesia. There is no 4 GB local-speech fallback.
 
 ## Consequences
 
@@ -178,8 +179,9 @@ in hel1, with the Curia stack running alongside:
     Actions cache, whose 10 GB per-repo default is shared with the other images.
   - A static ffmpeg would save about 400 MB.
 - **Pocket's weights and voices download from Hugging Face** on first start,
-  without authentication. The installer should pre-fetch them into the models
-  volume.
+  without authentication. The installer does not pre-fetch them. The speech
+  service downloads them into the models volume, and the Setup page shows the
+  progress. A cloud-only install downloads nothing.
 - **Faster speech exposes a start-of-call race in VoiceRuntime.** The greeting's
   audio is published before the caller has subscribed to Curia's track. With
   local speech ready sooner, 4 of 5 live-call greetings lost their first

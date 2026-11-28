@@ -327,6 +327,7 @@ import { McpRegistryRepo } from './registry/mcp-registry-repo.js';
 import { McpRegistryService } from './registry/mcp-registry-service.js';
 import { reconcileMcpRegistry } from './registry/mcp-reconcile.js';
 import { HealthService } from './health/health-service.js';
+import { checkSpeech } from './health/health-checks.js';
 import { CanarySchedule } from './health/canary-schedule.js';
 import { MailboxOutageNotifier } from './health/mailbox-outage-notifier.js';
 
@@ -3443,6 +3444,23 @@ async function main(): Promise<void> {
     voiceCalls: () => {
       const model = config.voiceModel ?? modelRouter.resolve('fast').model;
       return modelRegistry.getProvider(model) === 'bedrock' ? 'bedrock' : 'available';
+    },
+    speechProviders: async () => {
+      const local = speech.selection.stt === 'local' || speech.selection.tts === 'local';
+      const [deepgramKey, cartesiaKey, voice, previous] = await Promise.all([
+        secretsService.get('channel.voice.deepgram_api_key'),
+        secretsService.get('channel.voice.cartesia_api_key'),
+        secretsService.get('channel.voice.tts_voice'),
+        secretsService.get('channel.voice.cartesia_voice_id'),
+      ]);
+      return {
+        stt: speech.selection.stt,
+        tts: speech.selection.tts,
+        service: local ? await checkSpeech(config.speechServiceUrl ?? DEFAULT_SPEECH_SERVICE_URL, logger) : null,
+        deepgramKey: Boolean(deepgramKey?.trim()),
+        cartesiaKey: Boolean(cartesiaKey?.trim()),
+        voiceKey: Boolean(voice?.trim() || previous?.trim()),
+      };
     },
     logger,
   };

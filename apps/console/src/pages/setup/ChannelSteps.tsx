@@ -7,6 +7,7 @@ import { ConnectWithGoogle } from '../../components/ConnectWithGoogle.js';
 import { EmailAccountsSection } from '../../components/EmailAccountsSection.js';
 import { NylasSignInSetupSection } from '../../components/NylasSignInSetupSection.js';
 import { GoogleWorkspaceSignIn } from '../../components/GoogleWorkspaceSignIn.js';
+import { apiFetch } from '../../api';
 import { saveSetupFields, type MessagingRoute, type SetupFields, type VoiceRoute } from './setup-api.js';
 import { atSentenceStart, sharedLatestSaver, type ChecklistTask } from './setup-steps.js';
 import { ChoiceGroup, StatusLine, StepFooter } from './setup-ui.js';
@@ -358,18 +359,88 @@ export function MessagingStep({ task, principal, fields, contactId, onSaved, onC
   );
 }
 
-// LiveKit's keys come with Curia (seeded at install, #2689), so Voice asks only for these.
-const VOICE_FIELDS: readonly FieldSpec[] = [
+const CLOUD_STT: readonly FieldSpec[] = [
   { key: 'deepgram_api_key', label: 'Deepgram API key', hint: 'speech to text' },
-  { key: 'cartesia_api_key', label: 'Cartesia API key', hint: 'text to speech' },
-  { key: 'cartesia_voice_id', label: 'Curia’s voice', hint: 'a Cartesia voice ID, from play.cartesia.ai', placeholder: 'a voice ID' },
 ];
+const CLOUD_TTS: readonly FieldSpec[] = [
+  { key: 'cartesia_api_key', label: 'Cartesia API key', hint: 'text to speech' },
+];
+
+type SpeechChoice = 'local' | 'cloud';
+
+interface SpeechHealthView {
+  check: 'loading' | 'ok' | 'fail' | 'skipped';
+  progress: number | null;
+  downloading: boolean;
+}
+
+function useSpeechHealth(): SpeechHealthView {
+  const [view, setView] = useState<SpeechHealthView>({ check: 'loading', progress: null, downloading: false });
+  useEffect(() => {
+    let stop = false;
+    async function tick(): Promise<void> {
+      try {
+        const res = await apiFetch('/api/health');
+        if (!res.ok || stop) return;
+        const body = await res.json() as {
+          checks?: Record<string, string>;
+          details?: { speech?: { progress?: number; phase?: string; message?: string } };
+        };
+        const check = body.checks?.speech;
+        const detail = body.details?.speech;
+        const known = check === 'ok' || check === 'fail' || check === 'skipped' ? check : 'skipped';
+        if (!stop) {
+          setView({
+            check: known,
+            progress: typeof detail?.progress === 'number' ? detail.progress : null,
+            downloading: detail?.phase === 'download' || (detail?.message?.toLowerCase().includes('download') ?? false),
+          });
+        }
+      } catch {
+        // Keep the last reading. The step retries on the next tick.
+      }
+    }
+    void tick();
+    const id = setInterval(() => { void tick(); }, 3000);
+    return () => { stop = true; clearInterval(id); };
+  }, []);
+  return view;
+}
 
 export function VoiceStep({ task, principal, fields, contactId, onSaved, onContinue, onHelp }: RouteStepProps): JSX.Element {
   const { route, error, pick } = useRoute<VoiceRoute>('voice-route', fields.voiceRoute, async (next) => {
     await saveSetupFields({ voiceRoute: next });
   }, onSaved);
   const save = useSaveAndContinue(onContinue);
+  const health = useSpeechHealth();
+  const serviceHere = health.check === 'ok' || health.check === 'fail';
+  const [speech, setSpeech] = useState<SpeechChoice | null>(null);
+  const [speechError, setSpeechError] = useState('');
+  useEffect(() => {
+    if (health.check === 'loading') return;
+    setSpeech((current) => current ?? (health.check === 'skipped' ? 'cloud' : 'local'));
+  }, [health.check]);
+
+  async function pickSpeech(next: SpeechChoice): Promise<void> {
+    if (next === 'local' && !serviceHere) return;
+    setSpeech(next);
+    const writes: Array<[string, string]> = next === 'local'
+      ? [['stt_provider', 'local'], ['tts_provider', 'local']]
+      : [['stt_provider', 'deepgram'], ['tts_provider', 'cartesia']];
+    for (const [key, value] of writes) {
+      const res = await apiFetch(`/api/vault/secrets/channel.voice.${key}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ value }),
+      });
+      if (!res.ok) {
+        setSpeechError('Could not save the speech choice.');
+        return;
+      }
+    }
+    setSpeechError('');
+    await onSaved();
+  }
 
   return (
     <div>
@@ -389,15 +460,42 @@ export function VoiceStep({ task, principal, fields, contactId, onSaved, onConti
         ]}
       />
       {error && <p className="setup-status attention" role="alert">{error}</p>}
-      {route && <VoicePicker />}
       {route && (
-        <ChannelCredentialsForm
-          channel="voice"
-          ref={save.register('voice')}
-          fields={VOICE_FIELDS}
-          incompleteNote="Saved. Voice also needs LiveKit’s keys, which come with Curia’s install; this install doesn’t have them yet."
-          onChanged={onSaved}
-        />
+        <>
+          <ChoiceGroup<SpeechChoice>
+            label="Where speech runs"
+            value={speech}
+            onChange={(next) => { void pickSpeech(next); }}
+            options={[
+              {
+                value: 'local',
+                title: 'On this server',
+                description: serviceHere
+                  ? 'Speech stays on this host. Alba is already selected.'
+                  : 'The speech service is not part of this install. Add speech to COMPOSE_PROFILES and start it (docs/dev/voice-setup.md).',
+                disabled: health.check === 'skipped',
+              },
+              { value: 'cloud', title: 'Use cloud speech', description: 'Deepgram turns speech into text. Cartesia speaks. Each has its own key.' },
+            ]}
+          />
+          <p className="setup-lede">Switching between on this server and cloud speech starts after a restart.</p>
+          {speechError && <p className="setup-status attention" role="alert">{speechError}</p>}
+          {speech === 'local' && health.downloading && (
+            <p className="setup-status">
+              Speech models are downloading{health.progress != null ? ` (${Math.round(health.progress * 100)}%)` : ''}. This step keeps checking.
+            </p>
+          )}
+          {speech === 'local' && health.check === 'fail' && !health.downloading && (
+            <p className="setup-status">The speech service isn't reachable yet. This step keeps checking.</p>
+          )}
+          {speech === 'local' && <VoicePicker />}
+          {speech === 'cloud' && (
+            <>
+              <ChannelCredentialsForm channel="voice" ref={save.register('voice-stt')} fields={CLOUD_STT} onChanged={onSaved} />
+              <ChannelCredentialsForm channel="voice" ref={save.register('voice-tts')} fields={CLOUD_TTS} onChanged={onSaved} />
+            </>
+          )}
+        </>
       )}
       {/* A Signal call needs the Signal channel itself; Messaging collects it when that is
           Signal too, so ask here only when it isn't. */}

@@ -17,7 +17,7 @@ The key principle:
 
 > **Character is a property of the office, not of each agent.**
 
-The office has one voice, and every agent that writes outward uses it (#2143). The
+The office has one writing voice, and every agent that writes outward uses it (#2143). The spoken voice is separate: it is chosen under Behaviour → Personality and applies to the next call (#2470). The
 coordinator gets the identity block as who it is; every other agent gets the same contract
 in writes-as mode (see [Specialists](#specialists)), because its own YAML already says what
 it is. Until #2143, specialist agents had no identity block at all, and messages they wrote

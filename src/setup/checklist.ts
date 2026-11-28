@@ -6,6 +6,7 @@
 import { readFile } from 'node:fs/promises';
 import * as yaml from 'js-yaml';
 import type { Logger } from '../logger.js';
+import type { SpeechProbe } from '../health/health-checks.js';
 import type { EmailChannelStatus, PrincipalMailboxReadiness } from '../skills/types.js';
 import type { NylasSignInReadiness } from '../nylas/signin-readiness.js';
 import type { WorkspaceSignInStatus } from '../google/workspace-signin.js';
@@ -138,6 +139,18 @@ export interface SetupCheckDeps {
    * so calls cannot run; the Voice task then does not block setup.
    */
   voiceCalls: () => 'available' | 'bedrock';
+  /**
+   * The speech providers this boot selected, and the speech service when a side
+   * is local. Cloud keys are read live, so a key saved on this page counts.
+   */
+  speechProviders: () => Promise<{
+    stt: 'local' | 'deepgram' | null;
+    tts: 'local' | 'cartesia' | null;
+    service: SpeechProbe | null;
+    deepgramKey: boolean;
+    cartesiaKey: boolean;
+    voiceKey: boolean;
+  }>;
   logger: Logger;
 }
 
@@ -233,6 +246,24 @@ async function checkVoice(deps: SetupCheckDeps, route: VoiceRoute | null): Promi
   }
   if (livekit === 'unreachable') return { done: false, detail: "LiveKit isn't running. On the server, run: docker compose up -d livekit" };
   if (livekit === 'rejected') return { done: false, detail: "LiveKit rejected the saved keys. They must match LIVEKIT_KEYS in the install's .env." };
+  const speech = await deps.speechProviders();
+  if (speech.stt === 'local' || speech.tts === 'local') {
+    const service = speech.service;
+    if (!service || service.result === 'skipped') {
+      return { done: false, detail: "The speech service isn't part of this install. Add the speech profile, or choose cloud speech." };
+    }
+    if (service.result !== 'ok') {
+      const downloading = service.detail?.phase === 'download' || service.detail?.message?.toLowerCase().includes('download') === true;
+      if (downloading) {
+        const pct = typeof service.detail?.progress === 'number' ? ` (${Math.round(service.detail.progress * 100)}%)` : '';
+        return { done: false, detail: `Speech models are downloading${pct}.` };
+      }
+      return { done: false, detail: "The speech service isn't reachable." };
+    }
+  }
+  if (speech.stt === 'deepgram' && !speech.deepgramKey) return { done: false, detail: 'Add the Deepgram API key.' };
+  if (speech.tts === 'cartesia' && !speech.cartesiaKey) return { done: false, detail: 'Add the Cartesia API key.' };
+  if (speech.tts === 'cartesia' && !speech.voiceKey) return { done: false, detail: "Choose Curia's spoken voice." };
   const voice = channelResult(await deps.channelStatus('voice'), 'Voice');
   if (route === 'app') return voice ?? { done: true };
   // Signal calls run on the voice runtime too, so both channels must be up (#1672).

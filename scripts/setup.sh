@@ -118,7 +118,10 @@ write_env() {
     # Voice turns stream, and Bedrock can't (bedrock.ts): a Bedrock install leaves
     # voice off rather than run a LiveKit that Curia won't use.
     if [[ "$PROVIDER" != bedrock ]]; then
-        ensure_livekit_env "$ENV_FILE" local
+        ensure_livekit_env "$ENV_FILE" local "${SPEECH_PROFILE:-on}"
+    elif [[ "${SPEECH_PROFILE:-on}" == on ]]; then
+        # Calls stay off. Voice notes are still transcribed on this host.
+        ensure_speech_profile "$ENV_FILE"
     fi
 }
 
@@ -303,6 +306,10 @@ run_infra() {
     # them only when absent, so this never overwrites. Only these, no bootstrap secrets.
     build_livekit_seed_env
     seed_secret_env+=(${LIVEKIT_SEED_ENV[@]+"${LIVEKIT_SEED_ENV[@]}"})
+    # Full setup only. A resume must not switch an existing install to local.
+    if [[ "$SETUP_MODE" == "full" && "${SPEECH_PROFILE:-on}" == on ]]; then
+        seed_secret_env+=("SEED_STT_PROVIDER=local" "SEED_TTS_PROVIDER=local")
+    fi
     # ${arr[@]+"${arr[@]}"} expands safely to nothing when the array is empty, even under
     # `set -u` on bash 3.2 (macOS default), where a bare "${arr[@]}" is an unbound error.
     if ! env ${seed_secret_env[@]+"${seed_secret_env[@]}"} SEED_VAULT_VERIFY=1 \
@@ -336,9 +343,7 @@ run_infra() {
     # On the resume path the bootstrap secret is not in-shell (not in .env anymore,
     # not regenerated), so pass it defensively — print_summary degrades gracefully.
     print_summary "${WEB_APP_BOOTSTRAP_SECRET:-}" "http://localhost:${HTTP_PORT:-3000}"
-    local voice=off
-    [[ ",${COMPOSE_PROFILES:-}," != *,voice,* ]] || voice=on
-    print_next_steps local "$voice"
+    print_next_steps local "$(voice_state "$ENV_FILE")" "$(speech_state "$ENV_FILE")"
 }
 
 main() {
@@ -351,6 +356,8 @@ main() {
     fi
 
     if [[ "$SETUP_MODE" == "full" ]]; then
+        # Before write_env or local.yaml: a small Docker allowance stops here.
+        require_speech_host
         generate_secrets
         # Model provider (#2749). Credentials go to the vault only; models for
         # OpenRouter or Bedrock go in config/local.yaml, which docker-compose.yml
