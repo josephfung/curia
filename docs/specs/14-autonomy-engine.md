@@ -188,6 +188,8 @@ A raw integer (0–100) may be used for precision (e.g. `75` for a skill that sh
 | Calendar writes / commitments | `high` | Creates real-world commitments |
 | Financial / destructive / irreversible | `critical` | Never fully autonomous |
 
+The coordinator's `scheduling` skill (#2765) states the same floor for its meeting work: at 80 or above it moves meetings and writes to the people affected without asking; below 80 it changes and sends nothing and asks the principal once, privately, with one specific proposal. The execution layer's gate on calendar writes still applies whatever the skill says.
+
 ---
 
 ## Adding a New Agent — Autonomy Checklist

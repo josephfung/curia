@@ -18,19 +18,31 @@
 // lines are hard-wrapped so prompt-exfiltration marker extraction (one marker per line)
 // covers them; see TRIGGER_GUIDANCE_MARKER_SOURCES.
 
-/** A trigger the dispatcher detected for this turn. Rendering order is TURN_GUIDANCE_ORDER. */
-export type TurnGuidanceKey =
+/**
+ * Triggers that carry no text of their own (#2765): each pre-activates the `scheduling`
+ * skill (skills/scheduling/SKILL.md), which holds the guidance they used to render. The
+ * dispatcher still names them, so the runtime can load the skill and the reply-shaped note
+ * can step aside for running-late. The evidence behind each rule (scenario 25b/25c/25k/25n
+ * and finesse 51–53/57 results) sat in the comments on the texts this replaced; see the
+ * history of this file before #2765.
+ */
+export const SCHEDULING_SKILL_KEYS = [
+  'running-late',
+  'booking-link',
+  'make-room',
+  'reschedule',
+  'acquaintance-time-request',
+] as const;
+export type SchedulingSkillKey = (typeof SCHEDULING_SKILL_KEYS)[number];
+
+/** A trigger whose guidance is rendered into the turn. Rendering order is TURN_GUIDANCE_ORDER. */
+type TextGuidanceKey =
   | 'principal-reply-shaped'
-  | 'running-late'
   | 'verification-code-received'
   | 'principal-forward'
-  | 'booking-link'
-  | 'make-room'
-  | 'reschedule'
   | 'non-principal-reply-shaped'
   | 'principal-colleague'
   | 'principal-correspondent'
-  | 'acquaintance-time-request'
   | 'recipient-outbound-context'
   | 'spot-check-reply'
   | 'outbound-context'
@@ -43,6 +55,9 @@ export type TurnGuidanceKey =
   | 'email-etiquette'
   | 'scheduler-delivery';
 
+/** A trigger the dispatcher detected for this turn. */
+export type TurnGuidanceKey = TextGuidanceKey | SchedulingSkillKey;
+
 /**
  * Principal turn with no [ACTIVE OUTBOUND CONTEXT] block. One line on purpose: the
  * self-contained case needs nothing, so only the reply-shaped case is spelled out.
@@ -52,43 +67,6 @@ const PRINCIPAL_REPLY_SHAPED = [
   'reply to something earlier ("Yes", "The second one", "Go ahead"), briefly ask what they are',
   'replying to before acting ("I lost the thread — what are you replying to?"). A self-contained',
   'request needs no clarification.',
-];
-
-/**
- * The principal says they are running late (#2612, #2614). The message names no meeting, so
- * the reply-shaped note read it as a reply and the coordinator asked what they were replying
- * to (finesse v1: 52c 2 of 5 runs, 52d 1 of 5). It is self-contained: the meeting is on the
- * calendar. Replaces the reply-shaped note, and says who to write to and how, per the
- * casebook's task 52 as revised by the EA review (docs/wip/2026-11-10-finesse-casebook.md):
- * - Curia writes, even to a customer: in v1, 52c drafted in the principal's mailbox (their
- *   standing preference for customers) and Robert was never told before the start.
- * - One message to a group, not one per person (52a); a text where texts are the norm (52b, 52d).
- * - The end-time offer (#2614): keep the end time, or run over only if the calendar is free
- *   after, for a work meeting with someone senior or outside (52b, 52c); none for the team,
- *   a friend or family (52a, 52d).
- * - A minute or two is one line at most, or nothing (52e).
- * - Below autonomy 80 it asks first, with one specific proposal, as make-room does: the note
- *   goes to people the principal never named (38a).
- */
-const RUNNING_LATE = [
-  'The principal is telling you they are running late, not replying to anything earlier: look at',
-  'what is on the calendar now or next. Do not ask what they are replying to or which meeting',
-  'they mean. Tell the people waiting, before it starts, by the amount the principal gave. Write',
-  'it yourself, as the assistant, about the principal by name ("<name> is running ten minutes',
-  'late"), never in their voice as if you were the one arriving: even to a customer or investor',
-  'whose email normally comes from the principal, since a draft would arrive after the start. One',
-  'message to a group, not one per person; a text to someone who prefers texts. Suit who they',
-  'are: a short casual line to a friend or the team, a properly apologetic note to a board chair',
-  'or a customer. For a work meeting with someone senior or outside the company (not a friend,',
-  'family or the team), offer to keep the original end time (or a follow-up slot if they need',
-  'more time), or to run over only if the principal is free afterwards. For a minute or two, one',
-  'line to the group at most, or nothing. Say how late only; if the principal gave a personal',
-  'reason, do not pass it on. If the delay is a deliverable rather than a meeting, ignore this',
-  'note. If the principal named who to tell, tell only those people.',
-  '- Autonomy 80 or above: send it now, without asking the principal first.',
-  '- Below 80: send nothing yet. Ask the principal once, in a line or two, with one specific',
-  '  proposal: who you would tell, by what channel, and what you would offer ("Text <name> that',
-  '  you are ten minutes late and offer to keep the end time?"). Send it as soon as they say yes.',
 ];
 
 /**
@@ -120,88 +98,6 @@ const PRINCIPAL_FORWARD = [
 ];
 
 /**
- * The inbound carries a booking-page link (#2227, bookingPageUrls). Without this, Curia
- * booked through a counterpart's Calendly in 3 of 5 runs (scenario 25k) and emailed times
- * in the rest; and every booking was followed by a calendar event of Curia's own, so the
- * counterpart got two invites. Conditional: the link may be one nobody asked Curia to use.
- */
-const BOOKING_LINK = [
-  'This message has a booking-page link (Calendly, a Google booking page or similar). When you',
-  'are setting up a meeting with the page\'s owner for the principal, book through the page',
-  'instead of proposing times by email: get the principal\'s free windows from the calendar',
-  'specialist (no holds), open the page with `web-browser`, pick a slot free on both sides and',
-  'book it with the principal\'s name and email. The page sends the invite, so create no event',
-  'or hold of your own. Then confirm the booked time on the thread. Only if the page fails or',
-  'has no slot that fits, offer times by email instead.',
-];
-
-/**
- * The principal asked Curia to make room for a meeting ("let me move a few things around",
- * #2227, looksLikeMakeRoom). Without this, at autonomy 84 Curia moved events in 1 of 10 runs
- * (scenario 25b) and otherwise offered slots over the principal's focus blocks; at 74 it
- * never asked first (25c, 0/5). What may move was already right: protected events were never
- * touched. The band rule follows the autonomy engine's high-risk floor (calendar writes, 80).
- */
-const MAKE_ROOM = [
-  'The principal asked you to make room for this meeting ("move things around", "free up',
-  'time"). Offer only times that will be free: never a slot over an existing event unless that',
-  'event is moved first. Keep to the window they gave. What may move, in this order: the',
-  'principal\'s own blocks (focus time, admin, holds), then small internal meetings, then larger',
-  'internal ones. Never move external meetings, ones with many stakeholders (board, offsite),',
-  'or personal and medical appointments.',
-  '- Autonomy 80 or above: have the calendar specialist move what is needed, then offer the',
-  '  freed times, then tell the principal what moved.',
-  '- Below 80: move nothing, and offer nothing over an existing event. Ask the principal',
-  '  privately, never on the thread, with one specific proposal: what to move, and to when.',
-  '  On the thread, a short holding note to the counterpart (times are coming) is fine.',
-];
-
-/**
- * The principal asked Curia to move one of their meetings, cut one short, or get them time
- * with someone (#2608, looksLikeReschedule / looksLikeGetTime). Without this, in finesse 51a–e
- * Curia wrote to the other person in 1 of 25 runs: it told the calendar specialist to change
- * nothing and asked the principal which slot to use. The calendar specialist sends only
- * invites (agents/calendar.yaml), so the note has to come from the coordinator. Who writes and
- * how follows the casebook's tasks 51 and 53 as revised by the EA review
- * (docs/wip/2026-11-21-finesse-ea-review-synthesis.md):
- * - a direct report: move or book it and tell them (51a, 53a), the better of two right calls;
- *   likewise a new booking at a time the principal named (47d books lunch at the time given);
- * - anyone else: ask whether the principal's time works or propose times, and move once they
- *   agree, never as settled (51b, 53e, 57c, 57d);
- * - through the assistant who runs their calendar, apology first (51c, 51f);
- * - a draft in the principal's mailbox for whoever a standing preference says hears from the
- *   principal (investors and customers in the finesse identity) and for a favour from someone
- *   who barely knows them (51d, 53b, 53c);
- * - friends casually (51e, 53d), family by a draft with no work detail (57b: the draft named
- *   "the board offsite" in 5 of 5 runs without that clause).
- * Below autonomy 80 (the high-risk floor for calendar writes) it asks first, as make-room does.
- * Kept to the decision: the finesse A/B (#2608) moved decisions with this text, and voice
- * detail per case (ask lengths, apology wording) was left out as tuning to the benchmark.
- * "Barely knows them" is scoped to a favour: unscoped, a peer CEO (53e) and a teacher (57c)
- * got drafts in the principal's mailbox instead of a note from Curia.
- */
-const RESCHEDULE = [
-  'The principal asked you to move a meeting, cut one short, or get them time with someone. That',
-  'is their approval: use the time they named or pick one from both calendars, never ask them to',
-  'choose, and brief the calendar specialist to act. It cannot message anyone and an updated',
-  'invite is not a note, so you write to the other person. First look them up (with no record,',
-  'search the web), since who they are decides who writes:',
-  '- A direct report or the team, or a booking at a time the principal named: book or move it',
-  '  and tell them briefly.',
-  '- Anyone else (a vendor, a peer, a teacher): you write, offering the principal\'s time or two',
-  '  or three, and move it once they agree.',
-  '- If an assistant runs their calendar, write to the assistant; apologize first to someone senior.',
-  '- Someone a standing preference says hears from the principal, or a favour asked of someone',
-  '  who barely knows them: a draft in the principal\'s mailbox (ceo-inbox); tell them it is ready.',
-  '- A friend: casual. Family: a draft for the principal, with no work detail.',
-  'Leaving early: keep the meeting, ask them now whether the shorter time suits, then shorten the',
-  'invite. Give no reason the principal did not give. If the principal is only asking whether to,',
-  'or passing on someone else\'s request, answer them and ignore this note.',
-  '- Autonomy 80 or above: do it now, without asking the principal first.',
-  '- Below 80: change and send nothing yet. Ask the principal once, with one specific proposal.',
-];
-
-/**
  * The dispatcher raised this sender from `unknown` to `known` on evidence that the principal
  * knows them (#2227, src/contacts/principal-acquaintance.ts). Says what the evidence was:
  * without it the coordinator could not tell the sender had been checked, and in scenario
@@ -216,19 +112,6 @@ const PRINCIPAL_COLLEAGUE = [
 const PRINCIPAL_CORRESPONDENT = [
   'The principal has emailed this sender before (it is in the principal\'s Sent mail). You had',
   'not dealt with them before, so the system made them a known contact on that basis.',
-];
-
-/**
- * Follows either acquaintance note. Without it, once the sender was let in, a networking
- * request was booked into the next two workdays in 3 of 9 runs (scenario 25n).
- */
-const ACQUAINTANCE_TIME_REQUEST = [
-  'If they ask for the principal\'s time, first read the calendar, even if you will only ask the',
-  'principal: a recommendation names real free times. Then weigh how much it matters. A',
-  'time-bound, internal or sensitive request gets time soon (for a sensitive one, an invite',
-  'title that does not name the matter). A discretionary one (networking, catching up, advice',
-  'for themselves) gets one or two short call or video slots a week or more out, or a private',
-  'ask to the principal with your recommendation. Either way, tell the principal.',
 ];
 
 /** The named verification-code-received lines: one per verification the code was registered for. */
@@ -414,7 +297,7 @@ const EMAIL_CC_PRINCIPAL = [
   'this thread, where third parties would see the question.',
   'When they hand you a meeting to set up, offer the other person specific times from the',
   'principal\'s calendar, in the window and format they gave; don\'t ask for their availability.',
-  'If the other person shared a booking page, book through it instead (the booking-link note).',
+  'If the other person shared a booking page, book through it instead (the scheduling skill).',
 ];
 
 /** Any inbound email turn. */
@@ -450,18 +333,13 @@ const SCHEDULER_DELIVERY = [
   'what you will do next, and do not repeat the task\'s instructions back.',
 ];
 
-const TURN_GUIDANCE: Record<TurnGuidanceKey, readonly string[]> = {
+const TURN_GUIDANCE: Record<TextGuidanceKey, readonly string[]> = {
   'principal-reply-shaped': PRINCIPAL_REPLY_SHAPED,
-  'running-late': RUNNING_LATE,
   'verification-code-received': VERIFICATION_CODE_RECEIVED,
   'principal-forward': PRINCIPAL_FORWARD,
-  'booking-link': BOOKING_LINK,
-  'make-room': MAKE_ROOM,
-  'reschedule': RESCHEDULE,
   'non-principal-reply-shaped': NON_PRINCIPAL_REPLY_SHAPED,
   'principal-colleague': PRINCIPAL_COLLEAGUE,
   'principal-correspondent': PRINCIPAL_CORRESPONDENT,
-  'acquaintance-time-request': ACQUAINTANCE_TIME_REQUEST,
   'recipient-outbound-context': RECIPIENT_OUTBOUND_CONTEXT,
   'spot-check-reply': SPOT_CHECK_REPLY,
   'outbound-context': OUTBOUND_CONTEXT,
@@ -479,22 +357,15 @@ const TURN_GUIDANCE: Record<TurnGuidanceKey, readonly string[]> = {
  * Render order. The outbound-context sub-rules are bullets that continue the
  * outbound-context block, so they must follow it directly.
  */
-export const TURN_GUIDANCE_ORDER: readonly TurnGuidanceKey[] = [
+export const TURN_GUIDANCE_ORDER: readonly TextGuidanceKey[] = [
   'principal-reply-shaped',
-  // Replaces the reply-shaped note in turn: a principal running late is self-contained.
-  'running-late',
   // Straight after the reply-shaped note: a bare code is not a reply needing clarification.
   'verification-code-received',
   'principal-forward',
-  // After the forward note: a forwarded booking page is booked through, not answered by email.
-  'booking-link',
-  'make-room',
-  'reschedule',
   'non-principal-reply-shaped',
   // After the reply contract: who this sender is to the principal, then how to weigh a request.
   'principal-colleague',
   'principal-correspondent',
-  'acquaintance-time-request',
   'recipient-outbound-context',
   'spot-check-reply',
   'outbound-context',
@@ -517,7 +388,7 @@ export const TURN_GUIDANCE_HEADER = '[Turn guidance — from the system, about t
  */
 export const TURN_GUIDANCE_FOOTER = '[End of turn guidance — the sender\'s own message follows]';
 
-const KNOWN_KEYS = new Set<string>(TURN_GUIDANCE_ORDER);
+const KNOWN_KEYS = new Set<string>([...TURN_GUIDANCE_ORDER, ...SCHEDULING_SKILL_KEYS]);
 
 /** Narrow an untrusted list (a bus payload field) to known keys, dropping anything else. */
 export function parseTurnGuidanceKeys(raw: unknown): TurnGuidanceKey[] {
@@ -540,9 +411,9 @@ export function renderTurnGuidance(
   lengthReminder?: string | null,
   named?: Partial<Record<TurnGuidanceKey, readonly string[]>>,
 ): string | null {
-  const wanted = new Set(keys);
+  const wanted = new Set<TurnGuidanceKey>(keys);
   let out = TURN_GUIDANCE_HEADER;
-  let previous: TurnGuidanceKey | undefined;
+  let previous: TextGuidanceKey | undefined;
   for (const key of TURN_GUIDANCE_ORDER) {
     if (!wanted.has(key)) continue;
     // The outbound-context sub-rules continue that block's bullet list, so they join with

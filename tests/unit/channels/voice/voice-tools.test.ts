@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { resolve } from 'node:path';
-import { VOICE_TOOL_NAMES, withVoiceSpokenNotes } from '../../../../src/channels/voice/voice-tools.js';
+import { VOICE_TOOL_NAMES, VOICE_TOOL_OMITTED_SENTENCES, withVoiceSpokenNotes } from '../../../../src/channels/voice/voice-tools.js';
 import { findInternalJargon } from '../../../../src/channels/voice/spoken-jargon.js';
 import { buildVoiceSystemPrompt, VOICE_GREETING_INSTRUCTION } from '../../../../src/channels/voice/voice-runtime.js';
 import { measureAgentContext } from '../../../../src/agents/prompt-budget.js';
@@ -144,7 +144,7 @@ describe('voice spoken phrasing (#2379)', () => {
   }
 
   it('appends the spoken note to delegate on voice only', () => {
-    const shared = registry.get('delegate')!.manifest.description;
+    const shared = registry.get('delegate')!.manifest.description.replace(VOICE_TOOL_OMITTED_SENTENCES['delegate']!, '');
     const voice = voiceDefs.find(def => def.name === 'delegate')!.description;
     expect(voice.startsWith(shared)).toBe(true);
     expect(voice.length).toBeGreaterThan(shared.length);
@@ -152,6 +152,17 @@ describe('voice spoken phrasing (#2379)', () => {
     // Other tools pass through unchanged.
     const dateResolve = voiceDefs.find(def => def.name === 'date-resolve')!;
     expect(dateResolve.description).toBe(registry.get('date-resolve')!.manifest.description);
+  });
+
+  // Voice cannot activate skills (#2765): the pointer must be cut, and must still be in the
+  // manifest, or the cut silently stops matching.
+  it('omits the scheduling-skill pointer from delegate on voice only', () => {
+    const shared = registry.get('delegate')!.manifest.description;
+    for (const [name, sentence] of Object.entries(VOICE_TOOL_OMITTED_SENTENCES)) {
+      expect(registry.get(name)!.manifest.description, name).toContain(sentence);
+      expect(voiceDefs.find(def => def.name === name)!.description, name).not.toContain(sentence.trim());
+    }
+    expect(shared).toContain('activate `scheduling`');
   });
 
   it('gives the delegate and async-offramp tools a spoken example to copy', () => {

@@ -56,7 +56,7 @@ import { sanitizeOutput } from '../skills/sanitize.js';
 import { prepareAgentResponseContent } from '../dispatch/no-reply.js';
 import { splitRelayNote } from './principal-note.js';
 import { stripOutboundContextPreamble } from '../dispatch/outbound-context.js';
-import { parseTurnGuidanceKeys, renderTurnGuidance, verificationCodeReceivedLines } from './prompts/turn-guidance.js';
+import { parseTurnGuidanceKeys, renderTurnGuidance, SCHEDULING_SKILL_KEYS, verificationCodeReceivedLines } from './prompts/turn-guidance.js';
 import { turnLengthReminder } from '../identity/length.js';
 import { parsePrincipalBacklog, renderBacklogLine } from './prompts/backlog-line.js';
 import { parseAwaitingAnswers, renderAwaitingAnswers } from './prompts/awaiting-answers.js';
@@ -1351,6 +1351,13 @@ export class AgentRuntime {
     // `by: trigger` — distinct from conversation carry for Layer-3 by-path counts.
     if (turnGuidanceKeys.includes('spot-check-reply')) {
       await appendPreActivated(['digest'], 'trigger', 'Spot-check digest skill pre-activation skipped');
+    }
+
+    // Scheduling signals (#2765): the dispatcher's structural and (frozen) wording triggers
+    // load the scheduling skill instead of injecting text. `by: trigger`, so the intent-check
+    // report can tell these from the model's own activations.
+    if (turnGuidanceKeys.some((k) => (SCHEDULING_SKILL_KEYS as readonly string[]).includes(k))) {
+      await appendPreActivated(['scheduling'], 'trigger', 'Scheduling skill pre-activation skipped');
     }
 
     // Decay-warning turns: pre-activate memory-review so decay-warnings-list /

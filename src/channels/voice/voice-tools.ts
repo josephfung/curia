@@ -59,10 +59,21 @@ export const VOICE_TOOL_SPOKEN_NOTES: Readonly<Record<string, string>> = {
     '"Let me find a time that works." Talk about the work itself, never about how it gets done.',
 };
 
-/** Voice's copy of the tool definitions, with VOICE_TOOL_SPOKEN_NOTES appended. */
+/**
+ * Sentences of a shared tool description that voice must not see. Voice has a fixed tool
+ * list and no `skill-activate`, so delegate's pointer to the scheduling skill (#2765) would
+ * name a call it cannot make. A test checks each one is still in the manifest.
+ */
+export const VOICE_TOOL_OMITTED_SENTENCES: Readonly<Record<string, string>> = {
+  delegate: ' When the principal wants a meeting moved, cut, cancelled or set up, or is running late, activate `scheduling` before delegating.',
+};
+
+/** Voice's copy of the tool definitions: omitted sentences cut, VOICE_TOOL_SPOKEN_NOTES appended. */
 export function withVoiceSpokenNotes(defs: readonly ToolDefinition[]): ToolDefinition[] {
   return defs.map(def => {
+    const omit = VOICE_TOOL_OMITTED_SENTENCES[def.name];
+    const description = omit ? def.description.replace(omit, '') : def.description;
     const note = VOICE_TOOL_SPOKEN_NOTES[def.name];
-    return note ? { ...def, description: `${def.description} ${note}` } : def;
+    return note ? { ...def, description: `${description} ${note}` } : { ...def, description };
   });
 }

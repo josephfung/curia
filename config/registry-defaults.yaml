@@ -44,6 +44,8 @@ skills:
   - setup
   - digest
   - meetings
+  # Instructions only, no tools (#2765).
+  - scheduling
   - files
   - secrets
   # Coordinator-only single-tool skills (#2764 §2).

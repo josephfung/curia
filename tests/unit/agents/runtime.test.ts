@@ -3914,11 +3914,34 @@ describe('AgentRuntime skill-activate (#1495)', () => {
       expect(r.activated).toEqual([{ skill: 'digest', by: 'trigger' }]);
     });
 
-    it('keeps by: trigger in the SkillActivationBy union for #2765', async () => {
-      const { SKILL_ACTIVATION_BY } = await import('../../../src/bus/events.js');
-      expect(SKILL_ACTIVATION_BY).toContain('trigger');
-      // Spot-check / decay-warning pre-activation already emit by: trigger (#2767 / #2770).
-      // #2765's scheduling skill will use the same value for fire-time pre-activation.
+    it.each(['running-late', 'reschedule', 'make-room', 'booking-link', 'acquaintance-time-request'] as const)(
+      'pre-activates scheduling with by: trigger when turn guidance is %s (#2765)',
+      async (key) => {
+        const r = await runPreActivateTurn({
+          channelId: 'web',
+          content: 'Move my 2pm to Friday',
+          turnGuidance: [key],
+          skills: [{
+            name: 'scheduling',
+            tools: [],
+            instructions: '## Scheduling\nThe request is the approval.',
+            toolDefs: [],
+          }],
+        });
+        expect(r.resolveSkillActivationForAgent).toHaveBeenCalledWith('scheduling', 'coordinator');
+        expectSkillBodyAfterHistory(r, 'scheduling');
+        expect(r.activated).toEqual([{ skill: 'scheduling', by: 'trigger' }]);
+      },
+    );
+
+    it('pre-activates scheduling once when several scheduling keys fire (#2765)', async () => {
+      const r = await runPreActivateTurn({
+        channelId: 'web',
+        content: 'Running late, and push my 3pm',
+        turnGuidance: ['running-late', 'reschedule'],
+        skills: [{ name: 'scheduling', tools: [], instructions: '## Scheduling\nRules.', toolDefs: [] }],
+      });
+      expect(r.activated).toEqual([{ skill: 'scheduling', by: 'trigger' }]);
     });
   });
 
