@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import os
+import shutil
 import struct
 import threading
 import unittest
+from collections.abc import Callable
+from functools import wraps
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 from decode import DecodeError, decode_to_pcm, ffmpeg_command
@@ -37,6 +41,20 @@ class Handler(BaseHTTPRequestHandler):
         return
 
 
+def _require_ffmpeg(test: Callable[..., None]) -> Callable[..., None]:
+    """Skip when ffmpeg is absent locally. CI must actually run these."""
+
+    @wraps(test)
+    def wrapped(self: unittest.TestCase) -> None:
+        if shutil.which("ffmpeg") is None:
+            if os.environ.get("CI"):
+                self.fail("ffmpeg is required in CI")
+            self.skipTest("ffmpeg is not installed")
+        test(self)
+
+    return wrapped
+
+
 class DecodeTests(unittest.TestCase):
     def test_command_reads_stdin_only(self) -> None:
         command = ffmpeg_command()
@@ -44,11 +62,13 @@ class DecodeTests(unittest.TestCase):
         self.assertNotIn("file", command)
         self.assertEqual(command[command.index("-i") + 1], "pipe:0")
 
+    @_require_ffmpeg
     def test_real_wav_decodes(self) -> None:
         pcm = decode_to_pcm(_wav(), timeout=10)
         self.assertGreater(len(pcm), 0)
         self.assertEqual(len(pcm) % 2, 0)
 
+    @_require_ffmpeg
     def test_playlist_is_rejected_without_a_fetch(self) -> None:
         server = HitServer(("127.0.0.1", 0), Handler)
         port = server.server_address[1]
@@ -63,6 +83,7 @@ class DecodeTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
+    @_require_ffmpeg
     def test_file_concat_is_rejected(self) -> None:
         body = b"ffconcat version 1.0\nfile /etc/passwd\n"
         with self.assertRaises(DecodeError):

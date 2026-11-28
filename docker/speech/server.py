@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import queue
 import threading
@@ -29,6 +30,7 @@ from fastapi import FastAPI, HTTPException, Request, WebSocket
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from decode import DecodeError, decode_to_pcm
+from download import read_ready
 from limits import (
     ALLOWED_RATES,
     ASR_RATE,
@@ -51,6 +53,8 @@ STATUS_PATH = os.environ.get("STATUS_PATH", "/status/progress.json")
 VOICES_DIR = os.path.join(MODELS_DIR, "voices")
 TTS_ENGINE = os.environ.get("SPEECH_TTS", "pocket")
 NOT_READY = "voice is still being set up"
+LOAD_FAILED = "the speech models failed to load"
+log = logging.getLogger("speech")
 
 
 def _model(name: str) -> str:
@@ -69,7 +73,9 @@ def rss_mb() -> float:
 @dataclass
 class Engines:
     ready: bool = False
+    stt_ready: bool = False
     error: str | None = None
+    tts_error: str | None = None
     streaming: Any = None
     parakeet: Any = None
     vad_path: str = ""
@@ -79,11 +85,29 @@ class Engines:
 
 
 ENGINES = Engines()
+# One Parakeet pass at a time. Each pass holds the model over the whole note,
+# and a burst would otherwise push the host into the OOM killer.
+PARAKEET = threading.Semaphore(1)
 app = FastAPI()
 
 
 def load_engines() -> None:
-    """Load the resident models. Called once the downloader has written .ready."""
+    """Load speech-to-text, then text-to-speech.
+
+    A TTS failure leaves speech-to-text up: voice notes do not need a voice.
+    A speech-to-text failure raises, and the loader exits so compose restarts.
+    """
+    _load_stt()
+    ENGINES.stt_ready = True
+    try:
+        _load_tts()
+    except Exception:
+        log.exception("text to speech failed to load; speech to text stays available")
+        ENGINES.tts_error = "text to speech failed to load"
+    ENGINES.ready = True
+
+
+def _load_stt() -> None:
     import sherpa_onnx
 
     fast = _model("sherpa-onnx-nemo-streaming-fast-conformer-transducer-en-80ms-int8")
@@ -110,13 +134,15 @@ def load_engines() -> None:
         model_type="nemo_transducer",
     )
     ENGINES.vad_path = _model("silero_vad.onnx")
+
+
+def _load_tts() -> None:
     if TTS_ENGINE == "kokoro":
         ENGINES.tts = _load_kokoro()
         ENGINES.tts_name = "kokoro"
     else:
         ENGINES.tts = _load_pocket()
         ENGINES.tts_name = "pocket"
-    ENGINES.ready = True
 
 
 def _load_pocket() -> Any:
@@ -154,13 +180,20 @@ def _load_kokoro() -> Any:
 
 
 def _wait_until_ready() -> None:
-    ready = os.path.join(MODELS_DIR, ".ready")
-    while not os.path.exists(ready):
+    # The marker names the engine. An old "ok", or a Pocket marker while this
+    # process wants Kokoro, is not ready: the downloader clears it at the
+    # start of a run and writes the name only after that engine is on disk.
+    while read_ready(MODELS_DIR) != TTS_ENGINE:
         time.sleep(2)
     try:
         load_engines()
-    except Exception as err:  # noqa: BLE001 — keep /health up if a model fails to load
-        ENGINES.error = f"{type(err).__name__}: {err}"
+    except Exception:
+        log.exception("speech models failed to load")
+        ENGINES.error = LOAD_FAILED
+        # /health can be read once, then the process ends so compose restarts
+        # it. sys.exit in this thread would leave the server up forever.
+        time.sleep(2)
+        os._exit(1)
 
 
 @app.on_event("startup")
@@ -174,35 +207,52 @@ def _startup() -> None:
 
 @app.get("/health")
 def health() -> dict[str, Any]:
-    if ENGINES.ready:
-        return {
+    if ENGINES.stt_ready:
+        engines = ["fastconformer", "parakeet"]
+        if ENGINES.tts_name:
+            engines.append(ENGINES.tts_name)
+        body: dict[str, Any] = {
             "ready": True,
             "phase": "ready",
-            "engines": ["fastconformer", "parakeet", ENGINES.tts_name],
+            "engines": engines,
             "rss_mb": rss_mb(),
-            "voices": list(CURATED_VOICES),
+            "voices": list(CURATED_VOICES) if ENGINES.tts else [],
         }
+        if ENGINES.tts_error:
+            body["message"] = ENGINES.tts_error
+        return body
     body = read_progress(STATUS_PATH)
     body["ready"] = False
     body["rss_mb"] = rss_mb()
     if ENGINES.error:
         body["phase"] = "error"
-        body["message"] = "the speech models failed to load"
+        body["message"] = LOAD_FAILED
+        body["failed"] = True
     return body
+
+
+def _unavailable() -> JSONResponse | None:
+    if ENGINES.stt_ready:
+        return None
+    if ENGINES.error:
+        return JSONResponse(status_code=503, content={"error": LOAD_FAILED, "ready": False, "failed": True})
+    return JSONResponse(status_code=503, content={"error": NOT_READY, "ready": False})
 
 
 def _transcribe_pcm(pcm: bytes) -> str:
     samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768.0
-    stream = ENGINES.parakeet.create_stream()
-    stream.accept_waveform(ASR_RATE, samples)
-    ENGINES.parakeet.decode_stream(stream)
-    return stream.result.text.strip()
+    with PARAKEET:
+        stream = ENGINES.parakeet.create_stream()
+        stream.accept_waveform(ASR_RATE, samples)
+        ENGINES.parakeet.decode_stream(stream)
+        return stream.result.text.strip()
 
 
 @app.post("/stt/batch")
 async def stt_batch(request: Request) -> JSONResponse:
-    if not ENGINES.ready:
-        return JSONResponse(status_code=503, content={"error": NOT_READY, "ready": False})
+    unavailable = _unavailable()
+    if unavailable is not None:
+        return unavailable
     declared = request.headers.get("content-length")
     if declared and declared.isdigit() and int(declared) > MAX_BATCH_BYTES:
         return JSONResponse(status_code=413, content={"error": "voice note is too large"})
@@ -211,7 +261,14 @@ async def stt_batch(request: Request) -> JSONResponse:
         return JSONResponse(status_code=413, content={"error": "voice note is too large"})
     try:
         pcm = await asyncio.to_thread(decode_to_pcm, data)
-    except DecodeError:
+    except DecodeError as err:
+        # One line. ffmpeg's full stderr can echo the upload, which is untrusted.
+        log.warning(
+            "could not decode a voice note: %s (content-type=%s bytes=%d)",
+            err,
+            request.headers.get("content-type"),
+            len(data),
+        )
         return JSONResponse(status_code=400, content={"error": "could not read the voice note"})
     text = await asyncio.to_thread(_transcribe_pcm, pcm)
     return JSONResponse({"text": text})
@@ -303,10 +360,11 @@ class _Session:
         if not self.audio:
             return fallback
         samples = np.concatenate(self.audio)
-        stream = ENGINES.parakeet.create_stream()
-        stream.accept_waveform(ASR_RATE, samples)
-        ENGINES.parakeet.decode_stream(stream)
-        text = stream.result.text.strip()
+        with PARAKEET:
+            stream = ENGINES.parakeet.create_stream()
+            stream.accept_waveform(ASR_RATE, samples)
+            ENGINES.parakeet.decode_stream(stream)
+            text = stream.result.text.strip()
         return text or fallback
 
     def _emit_final(self) -> None:
@@ -382,8 +440,8 @@ async def stt_socket(socket: WebSocket) -> None:
         await socket.close(code=1008)
         return
     await socket.accept()
-    if not ENGINES.ready:
-        await socket.send_json({"type": "Error", "message": NOT_READY})
+    if not ENGINES.stt_ready:
+        await socket.send_json({"type": "Error", "message": LOAD_FAILED if ENGINES.error else NOT_READY})
         await socket.close()
         return
     rate = int(rate_text)
@@ -443,8 +501,9 @@ def _pcm_bytes(samples: np.ndarray) -> bytes:
 
 @app.post("/tts")
 async def tts(request: Request) -> StreamingResponse:
-    if not ENGINES.ready:
-        raise HTTPException(status_code=503, detail=NOT_READY)
+    if not ENGINES.tts:
+        detail = ENGINES.tts_error or (LOAD_FAILED if ENGINES.error else NOT_READY)
+        raise HTTPException(status_code=503, detail=detail)
     try:
         body = await request.json()
     except Exception as err:  # noqa: BLE001 — a body that is not JSON is a bad request

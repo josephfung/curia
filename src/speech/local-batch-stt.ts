@@ -16,6 +16,16 @@ import {
 /** What the service says, and what we throw, while its models are downloading. */
 export const SPEECH_NOT_READY = 'voice is still being set up';
 
+/** What the service says when a model failed to load, rather than still downloading. */
+export const SPEECH_LOAD_FAILED = 'the speech models failed to load';
+
+/**
+ * A 10-minute note is about 45 s of Parakeet on the measured host, and several
+ * times that on a 2 vCPU host with another note already in the semaphore.
+ * The shared 60 s bound aborts the note while the service keeps decoding it.
+ */
+export const LOCAL_BATCH_TIMEOUT_MS = 8 * 60 * 1000;
+
 export class LocalBatchSttProvider implements BatchSpeechToTextProvider {
   readonly id = 'local';
 
@@ -33,17 +43,20 @@ export class LocalBatchSttProvider implements BatchSpeechToTextProvider {
       method: 'POST',
       headers: { 'Content-Type': opts.contentType ?? 'application/octet-stream' },
       body: new Uint8Array(opts.audio),
-      signal: resolveBatchSignal(opts.signal),
+      signal: resolveBatchSignal(opts.signal, LOCAL_BATCH_TIMEOUT_MS),
     });
 
     if (!response.ok) {
-      try {
-        await response.body?.cancel();
-      } catch {
-        // Best-effort drain so undici does not pin the socket on error paths.
+      const failed = response.status === 503 && await responseFailed(response);
+      if (!failed) {
+        try {
+          await response.body?.cancel();
+        } catch {
+          // Best-effort drain so undici does not pin the socket on error paths.
+        }
       }
       if (response.status === 503) {
-        throw new SpeechHttpError(503, SPEECH_NOT_READY);
+        throw new SpeechHttpError(503, failed ? SPEECH_LOAD_FAILED : SPEECH_NOT_READY);
       }
       throw new SpeechHttpError(response.status, 'Local STT transcription failed');
     }
@@ -62,5 +75,16 @@ export class LocalBatchSttProvider implements BatchSpeechToTextProvider {
       throw new Error('local STT response had no text');
     }
     return { text };
+  }
+}
+
+async function responseFailed(response: Response): Promise<boolean> {
+  try {
+    const body: unknown = await response.json();
+    if (body === null || typeof body !== 'object') return false;
+    const record = body as { failed?: unknown; error?: unknown };
+    return record.failed === true || record.error === SPEECH_LOAD_FAILED;
+  } catch {
+    return false;
   }
 }

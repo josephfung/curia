@@ -12,7 +12,9 @@ from __future__ import annotations
 
 import hashlib
 import os
+import shutil
 import tarfile
+import tempfile
 import time
 import urllib.request
 from typing import Any, Callable
@@ -48,6 +50,7 @@ SHERPA_MODELS: tuple[dict[str, Any], ...] = (
 )
 
 READY_NAME = ".ready"
+TTS_STAMP = ".tts"
 
 
 class DownloadError(Exception):
@@ -108,16 +111,47 @@ def download_file(
     raise DownloadError(f"download failed for {url}") from last_error
 
 
+def _member_root(name: str) -> str:
+    cleaned = name.strip("/").removeprefix("./")
+    return cleaned.split("/", 1)[0]
+
+
+def _root_ready(models_dir: str, name: str) -> bool:
+    """A sherpa archive is complete once tokens.txt is on disk."""
+    return os.path.isfile(os.path.join(models_dir, name, "tokens.txt"))
+
+
 def _extract(archive: str, dest_dir: str) -> None:
     # The archives are our own pinned downloads. Refuse a member that would
     # write outside dest_dir (a hostile tarball is still a hostile tarball).
+    # A directory that already has tokens.txt is left alone: extractall would
+    # truncate the live model files under a server that has them mapped.
+    # Anything incomplete is extracted into a temp dir and renamed into place.
     root = os.path.realpath(dest_dir)
     with tarfile.open(archive, "r:bz2") as tar:
-        for member in tar.getmembers():
+        members = tar.getmembers()
+        for member in members:
             target = os.path.realpath(os.path.join(root, member.name))
             if target != root and not target.startswith(root + os.sep):
                 raise DownloadError(f"archive member escapes the models directory: {member.name}")
-        tar.extractall(root, filter="data")
+        roots = {_member_root(member.name) for member in members if _member_root(member.name)}
+        if roots and all(_root_ready(dest_dir, name) for name in roots):
+            return
+        staging = tempfile.mkdtemp(prefix=".extract-", dir=dest_dir)
+        try:
+            tar.extractall(staging, filter="data")
+            for name in roots:
+                staged = os.path.join(staging, name)
+                if not os.path.exists(staged):
+                    continue
+                dest = os.path.join(dest_dir, name)
+                if os.path.isdir(dest):
+                    shutil.rmtree(dest)
+                elif os.path.lexists(dest):
+                    os.remove(dest)
+                os.rename(staged, dest)
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
 
 
 def download_sherpa(models_dir: str, status_path: str, *, attempts: int = 8, backoff_s: float = 2.0) -> None:
@@ -195,24 +229,85 @@ def download_pocket(models_dir: str, status_path: str) -> None:
         engine.get_state_for_audio_prompt(voice)
 
 
-def mark_ready(models_dir: str, status_path: str) -> None:
+def clear_ready(models_dir: str) -> None:
+    """Drop the marker before any file is rewritten, so a server that is
+    starting waits instead of loading a half-written model."""
+    try:
+        os.remove(os.path.join(models_dir, READY_NAME))
+    except FileNotFoundError:
+        pass
+
+
+def read_ready(models_dir: str) -> str:
+    """The engine name written by the last successful download, or empty."""
+    try:
+        with open(os.path.join(models_dir, READY_NAME), encoding="utf-8") as handle:
+            return handle.read().strip()
+    except OSError:
+        return ""
+
+
+def write_tts_stamp(models_dir: str, engine: str) -> None:
+    path = os.path.join(models_dir, TTS_STAMP)
+    temporary = f"{path}.tmp"
+    with open(temporary, "w", encoding="utf-8") as handle:
+        handle.write(f"{engine}\n")
+    os.replace(temporary, path)
+
+
+def tts_is_cached(models_dir: str, engine: str) -> bool:
+    """True when this engine's weights are already in the volume.
+
+    A second `compose up` must not load Pocket again while the server loads
+    its own copy. The stamp is the engine name, so a switch from Pocket to
+    Kokoro is not treated as cached.
+    """
+    try:
+        with open(os.path.join(models_dir, TTS_STAMP), encoding="utf-8") as handle:
+            recorded = handle.read().strip()
+    except OSError:
+        return False
+    if recorded != engine:
+        return False
+    if engine == "pocket":
+        cache = os.path.join(models_dir, "huggingface")
+        try:
+            with os.scandir(cache) as entries:
+                return any(entries)
+        except OSError:
+            return False
+    if engine == "kokoro":
+        return os.path.isdir(os.path.join(models_dir, "moonshine-tts"))
+    return False
+
+
+def mark_ready(models_dir: str, status_path: str, engine: str) -> None:
     ready = os.path.join(models_dir, READY_NAME)
-    with open(ready, "w", encoding="utf-8") as handle:
-        handle.write("ok\n")
-    write_progress(status_path, {"ready": True, "phase": "ready", "progress": 1})
+    temporary = f"{ready}.tmp"
+    with open(temporary, "w", encoding="utf-8") as handle:
+        handle.write(f"{engine}\n")
+    os.replace(temporary, ready)
+    write_progress(status_path, {"ready": True, "phase": "ready", "progress": 1, "engine": engine})
 
 
 def main() -> None:
     models_dir = os.environ.get("MODELS_DIR", "/models")
     status_path = os.environ.get("STATUS_PATH", "/status/progress.json")
     tts = os.environ.get("SPEECH_TTS", "pocket")
+    if tts not in ("pocket", "kokoro"):
+        tts = "pocket"
+    # Before any rewrite. A server created by the same `compose up` waits
+    # until this run finishes, instead of loading the previous marker.
+    clear_ready(models_dir)
     write_progress(status_path, {"ready": False, "phase": "starting", "progress": 0})
     download_sherpa(models_dir, status_path)
-    if tts == "kokoro":
-        download_kokoro(models_dir, status_path)
-    else:
-        download_pocket(models_dir, status_path)
-    mark_ready(models_dir, status_path)
+    if not tts_is_cached(models_dir, tts):
+        if tts == "kokoro":
+            download_kokoro(models_dir, status_path)
+        else:
+            download_pocket(models_dir, status_path)
+        write_tts_stamp(models_dir, tts)
+    mark_ready(models_dir, status_path, tts)
 
 
 if __name__ == "__main__":

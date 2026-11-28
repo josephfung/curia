@@ -61,7 +61,7 @@ def decode_to_pcm(data: bytes, timeout: float = DECODE_TIMEOUT_S) -> bytes:
     except subprocess.TimeoutExpired as err:
         raise DecodeError("decoding the voice note timed out") from err
     if proc.returncode != 0 or not proc.stdout:
-        # stderr stays in the log. It is not returned to the caller: ffmpeg
+        # The caller logs this one line. The rest of stderr is dropped: ffmpeg
         # error text can echo the input, and the input is untrusted.
         detail = proc.stderr.decode("utf-8", "replace").strip().splitlines()
         raise DecodeError(detail[-1] if detail else "could not decode the voice note")

@@ -88,6 +88,10 @@ services:
     # drops before downloading. cap_drop would remove the setuid it needs.
     user: "0:0"
     command: ["python", "download.py"]
+    # The downloader loads Pocket once (~1.3 GB). Cap it so a fetch cannot
+    # be what the kernel kills postgres for.
+    mem_limit: 3g
+    cpus: 2
     environment:
       MODELS_DIR: /models
       STATUS_PATH: /status/progress.json
@@ -106,6 +110,10 @@ services:
     restart: unless-stopped
     user: "10001:10001"
     read_only: true
+    # About 2.6 GB resident with Pocket, plus one Parakeet pass. The cap is
+    # what fails under a burst, instead of the host OOM killer choosing postgres.
+    mem_limit: 4g
+    cpus: 2
     environment:
       MODELS_DIR: /models
       STATUS_PATH: /status/progress.json

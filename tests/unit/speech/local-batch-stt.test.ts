@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createSilentLogger } from '../../../src/logger.js';
-import { LocalBatchSttProvider, SPEECH_NOT_READY } from '../../../src/speech/local-batch-stt.js';
+import { LOCAL_BATCH_TIMEOUT_MS, LocalBatchSttProvider, SPEECH_LOAD_FAILED, SPEECH_NOT_READY } from '../../../src/speech/local-batch-stt.js';
 import { SpeechHttpError } from '../../../src/speech/types.js';
 
 const logger = createSilentLogger();
@@ -39,6 +39,22 @@ describe('LocalBatchSttProvider', () => {
     );
     expect(error).toBeInstanceOf(SpeechHttpError);
     expect(error).toMatchObject({ status: 503, message: SPEECH_NOT_READY });
+  });
+
+  it('says the models failed to load, which is not still downloading', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(() => Promise.resolve(
+      new Response(JSON.stringify({ ready: false, failed: true, error: SPEECH_LOAD_FAILED }), { status: 503 }),
+    )));
+    const provider = new LocalBatchSttProvider('http://speech:8701', logger);
+    const error = await provider.transcribeFile({ audio: new Uint8Array([1]) }).then(
+      () => { throw new Error('expected a rejection'); },
+      (err: unknown) => err,
+    );
+    expect(error).toMatchObject({ status: 503, message: SPEECH_LOAD_FAILED });
+  });
+
+  it('waits long enough for a ten-minute note', () => {
+    expect(LOCAL_BATCH_TIMEOUT_MS).toBeGreaterThanOrEqual(8 * 60 * 1000);
   });
 
   it('rejects empty audio before calling the service', async () => {
