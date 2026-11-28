@@ -509,9 +509,10 @@ export class Dispatcher {
         if (!hasPrincipalAuthority(routing.originator)) return;
         routing.liveTurn = true;
         // The drained message is part of what the turn answered, so the check labels it too.
-        if (this.intentCheck) {
-          const own = senderOwnTextAnyChannel(input.channelId, input.originalContent);
-          routing.intentText = routing.intentText ? `${routing.intentText}\n\n${own}` : own;
+        // Only on a turn already being checked: a setup-guide host, or one that was not a
+        // live turn when it started, stays out (#2765).
+        if (routing.intentText !== undefined) {
+          routing.intentText = `${routing.intentText}\n\n${senderOwnTextAnyChannel(input.channelId, input.originalContent)}`;
         }
       });
     }
