@@ -2,7 +2,8 @@
 //
 // The speech service decodes the upload itself (ffmpeg, stdin only). This
 // client sends the original bytes and reads back text. A 503 means the models
-// are still downloading; the error text is the sentence a caller hears.
+// are still downloading, or failed to load; the error text is recorded with
+// the voice note for the operator.
 
 import type { Logger } from '../logger.js';
 import {
