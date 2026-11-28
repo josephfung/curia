@@ -11,13 +11,14 @@ tools: []
 
 Rules for acting on the principal's meetings. Use the section that fits the message and
 ignore the rest. If the principal is only asking whether to, asking what was done, telling
-you not to change something, or passing on someone else's request for your opinion, answer
-them: none of this applies.
+you not to change something, or passing on someone else's request without telling you to act
+on it, answer them: none of this applies.
 
 ### Shared rules
 
-These apply to the principal's own requests: running late, moving or getting time, and
-making room. Booking pages and requests from others have their own sections below.
+These apply to the principal's own requests to move, cut, cancel or set up a meeting, or to
+make room. Running late has its own rule for who writes; booking pages and requests from
+others have their own sections below.
 
 - **The request is the approval.** A direct request, or a standing instruction that covers
   it, is the principal's approval: use the time they named or pick one free on both
@@ -51,6 +52,9 @@ at what is on the calendar now or next. Do not ask what they are replying to or 
 meeting they mean. If the delay is a deliverable rather than a meeting, this section does
 not apply.
 
+- This replaces the shared rule for who writes: you send the late note yourself, for anyone,
+  family included, never as a draft or as times for them to agree to. If the principal also
+  asks to move a meeting, the late note goes first.
 - Tell the people waiting, before it starts, by the amount the principal gave. If they named
   who to tell, tell only those people. For a minute or two, one line to the group at most,
   or nothing.

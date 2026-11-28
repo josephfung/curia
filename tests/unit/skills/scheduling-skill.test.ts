@@ -44,11 +44,13 @@ describe('scheduling skill (#2765)', () => {
     expect(body).toContain('80 or above: act now, without asking the principal first');
     expect(body).toContain('Below 80: change and send nothing yet. Ask the principal once, privately');
     // Opinion-only and status questions are answered, not acted on.
-    expect(body).toContain('passing on someone else\'s request for your opinion');
+    expect(body).toContain('passing on someone else\'s request without telling you to act on it');
   });
 
   it('keeps the running-late rules (#2612, #2614)', () => {
     expect(body).toContain('Do not ask what they are replying to');
+    // Running late overrides the shared who-writes rules: a draft would arrive after the start.
+    expect(body).toContain('you send the late note yourself, for anyone, family included, never as a draft');
     expect(body).toContain('even for a customer or investor');
     expect(body).toContain('not a friend, family or the team');
     expect(body).toContain('run over only if the principal is free afterwards');

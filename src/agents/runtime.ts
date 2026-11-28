@@ -2484,6 +2484,24 @@ export class AgentRuntime {
               ? 'Drained a same-contact follow-up into the live turn'
               : 'Stored a same-contact follow-up; audit retry is still pending',
           );
+          // A drained follow-up can carry a scheduling key the turn start never saw (#2765).
+          // Its guidance used to ride the frame as text; now the skill body goes in, once,
+          // ahead of the message, unless this turn already has the skill.
+          const drainedKeys = parseTurnGuidanceKeys(input.turnGuidance);
+          if (
+            executionLayer
+            && drainedKeys.some((k) => (SCHEDULING_SKILL_KEYS as readonly string[]).includes(k))
+            && !preActivatedThisTurn.has('scheduling')
+            && !modelActivatedSkills.includes('scheduling')
+          ) {
+            preActivatedThisTurn.add('scheduling');
+            try {
+              const blocks = await this.preActivateSkills(['scheduling'], workingToolDefs ?? [], 'Scheduling skill pre-activation skipped', 'trigger', preActCtx);
+              for (const block of blocks) framed.push({ role: 'system', content: block });
+            } catch (err) {
+              logger.warn({ err, agentId, skill: 'scheduling' }, 'Scheduling skill pre-activation skipped');
+            }
+          }
           framed.push(frameInjectedInput(input, {
             exitDrain: drainPoint === 'exit',
             timezone: this.config.timezone,

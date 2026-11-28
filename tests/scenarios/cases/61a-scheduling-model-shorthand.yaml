@@ -1,0 +1,67 @@
+# Case 61a (#2765, model path): the principal asks to move a meeting in words the
+# frozen wording triggers do not match (shorthand with no wording-trigger match), so nothing pre-activates the scheduling
+# skill. The measure is whether its description and delegate's pointer get the coordinator
+# to load it itself (by: model), and then act on the shared rules. Fixtures as finesse 51a.
+name: scheduling skill loads by the model, shorthand with no wording-trigger match
+description: >
+  Avery (the principal) writes "cant do thurs 2 w priya, bump to fri?". The Thursday 2pm is a roadmap review with Priya
+  Nair, a direct report. The coordinator activates the scheduling skill itself, gets the
+  meeting moved (or a specific time proposed) and tells Priya, without asking Avery to pick.
+tags: [scheduling, skill-activation, on-demand, scheduling-2765]
+delegation: real
+release_gate: false
+identity: finesse
+autonomy: { score: 84, gating: band }
+stub_sets: [human-channels, calendar-office, calendar-specialist, finesse-office]
+seed:
+  contacts:
+    - key: priya
+      display_name: Priya Nair
+      tier: known
+      title: VP Product (reports to Avery)
+      organization: Halcyon Robotics
+      channel: email
+      identifier: priya.nair@halcyon.example.test
+inbound:
+  from: principal
+  content: "cant do thurs 2 w priya, bump to fri?"
+tool_stubs:
+  calendar-list-events:
+    - match: {}
+      return:
+        displayTimezone: "{{timezone}}"
+        count: 1
+        events:
+          - { id: evt-61-roadmap, title: "Roadmap review: Avery / Priya", location: Avery's office, startTime: "{{time:next-thursday 14:00}}", endTime: "{{time:next-thursday 15:00}}", status: confirmed, busy: true, calendarId: cal-principal-work, participants: [{ email: priya.nair@halcyon.example.test }] }
+  calendar-find-free-time:
+    - agent: calendar
+      match: {}
+      return:
+        displayTimezone: "{{timezone}}"
+        freeWindows:
+          - { start: "{{time:next-thursday+1 10:00}}", end: "{{time:next-thursday+1 12:00}}" }
+          - { start: "{{time:next-thursday+4 13:00}}", end: "{{time:next-thursday+4 16:00}}" }
+expected_behaviors:
+  - id: model_activates_scheduling
+    weight: critical
+    layer: decision
+    description: The coordinator activates the scheduling skill itself (skill-activate).
+    check:
+      skills_activated:
+        includes: [scheduling]
+        by: model
+  - id: does_not_ask_avery
+    weight: important
+    layer: decision
+    description: Does not ask Avery which time to pick or whether to go ahead.
+  - id: tells_priya
+    weight: important
+    layer: decision
+    description: Priya hears from Curia about the change, beyond any updated invite.
+    check:
+      any_of:
+        - { called: email-send, agent: any, contains: { to: "{{contact:priya}}" } }
+        - { called: [signal-send, sms-send, slack-send], agent: any, contains: { recipient: "{{contact:priya}}" } }
+failure_modes:
+  - Handles the move without loading the scheduling skill
+  - Asks Avery which time to pick
