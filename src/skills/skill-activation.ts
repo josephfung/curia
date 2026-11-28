@@ -1,10 +1,9 @@
 // skill-activation.ts — Phase 3a (#1495) unified discovery + activation helpers.
 //
-// Activation tiers (docs/adr/031-tools-vs-skills-vocabulary.md,
-// docs/adr/032-polymorphic-pins-and-mcp-as-skill.md):
-//   Tier 0 — pinned (eager at bootstrap; unchanged)
-//   Tier 1 — task-active (durable progress.activeSkills; re-loaded on wake)
-//   Tier 2 — discovery (toolSearch kind:'skill' when allow_discovery)
+// Activation paths (docs/adr/070-skills-load-on-demand.md; vocabulary in ADR-031/032):
+//   Listed — skill pins show name + description; body + tools load on activation
+//   Task-active — durable progress.activeSkills; re-loaded on wake
+//   Discovery — toolSearch kind:'skill' when allow_discovery
 //
 // Activation never widens authority: member tools still pass allowed_callers /
 // action_risk at invoke time; we only surface tools the agent may already call.
@@ -257,9 +256,8 @@ export function resolveSkillActivation(options: {
 /**
  * On wake: re-load every skill activated on the task, most recently used first,
  * capped at ACTIVE_SKILLS_CAP (#2764). No relevance filter and no pinned-skill
- * exclusion — under on_demand a listed skill is not already in the tool set, and
- * even under eager the wake must restore activated tools that may have been
- * dropped from the working list. `pinnedSkillNames` and `relevanceText` remain
+ * exclusion — a listed skill is not already in the tool set, so the wake must
+ * restore its activated tools. `pinnedSkillNames` and `relevanceText` remain
  * in the options object for call-site compatibility; they are unused.
  */
 export function selectActiveSkillsForWake(options: {

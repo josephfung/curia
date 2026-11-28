@@ -75,7 +75,7 @@ pinned_skills:
   - date-resolve
   - scheduler-report
   - context-bridge
-  # Shared bundles listed for on-demand (#2764); still eager-expanded until switch-over.
+  # Shared bundles listed for on-demand loading (#2764, ADR-070).
   - tasks
   - documents
 
