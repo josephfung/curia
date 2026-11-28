@@ -4921,3 +4921,36 @@ describe('VoiceRuntime principal priorities (#2363)', () => {
     expect(block).toContain('````\n## A\n```\ncode\n```\n````');
   });
 });
+
+describe('VoiceRuntime intent check (#2765)', () => {
+  async function runCall(sessionId: string, caller: ReturnType<typeof principalCaller>) {
+    const llm = new FakeStreamProvider([replyScript('Hi.'), replyScript('Done.')]);
+    const { runtime, stt, events } = makeRuntime({ llm, tts: new SlowTtsProvider(1, 1) });
+    const checks: Array<{ taskEventId: string; conversationId: string; channelId: string; text: string }> = [];
+    runtime.setIntentCheck({ check: async (input) => { checks.push(input); } });
+    await runtime.startSession({ sessionId, conversationId: `voice:${sessionId}`, roomName: `voice-${sessionId}`, agentToken: 'tok', caller });
+    await runtime.awaitIdle(sessionId);
+    // The greeting is Curia's own turn: nothing to check.
+    expect(checks).toHaveLength(0);
+    stt.emit({ text: 'push my two pm to thursday', isFinal: true, speechFinal: true });
+    await runtime.awaitIdle(sessionId);
+    return { checks, events };
+  }
+
+  it("labels the principal's spoken turn once its reply is spoken, keyed on the turn's inbound", async () => {
+    const { checks, events } = await runCall('intent-principal', principalCaller());
+    const inbound = events.filter((e) => e.type === 'inbound.message');
+    expect(inbound).toHaveLength(1);
+    expect(checks).toEqual([{
+      taskEventId: inbound[0]!.id,
+      conversationId: 'voice:intent-principal',
+      channelId: 'voice',
+      text: 'push my two pm to thursday',
+    }]);
+  });
+
+  it('does not check a caller who is not the principal', async () => {
+    const { checks } = await runCall('intent-partner', partnerCaller());
+    expect(checks).toHaveLength(0);
+  });
+});

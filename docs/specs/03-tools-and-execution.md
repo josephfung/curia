@@ -145,6 +145,17 @@ Synthetic singleton skills expand as tool pins. There is no eager skill-body mod
 4. **Discovery** — when listed and pre-activated skills miss and the agent has
    `allow_discovery: true`, `tool-registry` search can surface more skills to activate.
 
+**Intent check (#2765).** Whether those paths load a skill when the principal's words call
+for it is measured after the fact. Once a live principal turn has replied (text or voice),
+`IntentChecker` (`src/intent/intent-check.ts`) makes one fast-tier call that labels the
+principal's own words from a closed list (`INTENT_LABELS`: `scheduling`, `none`) and writes
+an `intent.checked` audit event: ids, labels and the model, never the text. It never runs
+before the reply or changes the turn; a timeout or error writes no event.
+`scripts/sql/measure-2765-intent.sql` joins the labels to the dispatcher's trigger keys and
+to `skill.activated` to report misses, over-reach and the split by `by` path.
+`pnpm intent-check-eval` scores the check itself against a committed synthetic set
+(`tests/fixtures/intent-check/eval-set.json`); prod examples never go into that file.
+
 ### Skill pins
 Explicitly listed in agent config (`pinned_skills`). The model sees name + description and
 must call `skill-activate` (or rely on code pre-activation) before using member tools.

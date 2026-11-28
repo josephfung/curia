@@ -49,6 +49,7 @@
     "repair:config-store-labels": "tsx --env-file=.env scripts/repair-config-store-labels.ts",
     "migrate:standing-rules": "tsx --env-file=.env scripts/migrate-standing-rules.ts",
     "embedding-eval": "tsx scripts/embedding-eval.ts",
+    "intent-check-eval": "tsx --env-file=.env scripts/intent-check-eval.ts",
     "fetch:embedder": "tsx scripts/fetch-embedder.ts",
     "reembed:kg": "tsx --env-file=.env scripts/reembed-kg.ts",
     "seed-vault": "tsx --env-file=.env scripts/seed-vault.ts",

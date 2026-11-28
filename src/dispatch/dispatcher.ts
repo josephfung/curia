@@ -33,6 +33,7 @@ import { personTurnSourceText } from '../agents/identifier-sources.js';
 import type { OutboundContextRow } from './outbound-context.js';
 import { encodeUntrustedJson } from '../util/json-extract.js';
 import type { OutreachLink, OutreachMatcher } from './outreach-matcher.js';
+import type { IntentChecker } from '../intent/intent-check.js';
 import { isTaskWakeReplyBinding } from './task-wake-reply.js';
 import type { TaskRepo } from '../db/task-repo.js';
 import { inboundIsOneToOne, inboundSenderAuthenticated } from './outbound-entry-access.js';
@@ -266,6 +267,11 @@ export interface DispatcherConfig {
   outreachMatcher?: Pick<OutreachMatcher, 'match'>;
   /** Records a linked reply on its task as a progress note (#2312). Absent: no note. */
   taskProgress?: Pick<TaskRepo, 'updateTask'>;
+  /**
+   * Labels each live principal turn's own words once the turn has replied (#2765). Absent:
+   * no check. Fire and forget: it never delays or changes the reply.
+   */
+  intentCheck?: Pick<IntentChecker, 'check'>;
 }
 
 /** The trusted `linkedTask` metadata a linked reply carries (#2312). Stamped only here. */
@@ -423,6 +429,11 @@ export class Dispatcher {
       linkedTask?: LinkedTaskMeta;
       /** A rewrite's account of what the first drafting turn did, kept for the next rewrite (#2615). */
       priorTurnActions?: PriorTurnActions;
+      /**
+       * The principal's own words on a live coordinator turn, for the intent check once the
+       * turn replies (#2765). Messages drained into the turn are appended. Never persisted.
+       */
+      intentText?: string;
     }
   >();
   /**
@@ -455,6 +466,7 @@ export class Dispatcher {
   private turnLanes?: TurnLanes;
   private outreachMatcher?: Pick<OutreachMatcher, 'match'>;
   private taskProgress?: Pick<TaskRepo, 'updateTask'>;
+  private intentCheck?: Pick<IntentChecker, 'check'>;
 
   constructor(config: DispatcherConfig) {
     this.bus = config.bus;
@@ -484,6 +496,7 @@ export class Dispatcher {
     this.turnLanes = config.turnLanes;
     this.outreachMatcher = config.outreachMatcher;
     this.taskProgress = config.taskProgress;
+    this.intentCheck = config.intentCheck;
     // A drained live principal message upgrades the host's routing. The lane
     // already required the same contact; this checks the principal again, with the
     // principal's authority: a host a spoofed SMS or forged From started stays as it is
@@ -495,6 +508,11 @@ export class Dispatcher {
         if (input.liveTurn !== true) return;
         if (!hasPrincipalAuthority(routing.originator)) return;
         routing.liveTurn = true;
+        // The drained message is part of what the turn answered, so the check labels it too.
+        if (this.intentCheck) {
+          const own = senderOwnTextAnyChannel(input.channelId, input.originalContent);
+          routing.intentText = routing.intentText ? `${routing.intentText}\n\n${own}` : own;
+        }
       });
     }
   }
@@ -1581,6 +1599,9 @@ export class Dispatcher {
       senderLabel: senderContext?.resolved ? senderContext.displayName : payload.senderId,
       ...(senderContext ? { senderContext } : {}),
       ...(messageTrustScore !== undefined ? { messageTrustScore } : {}),
+      // Live principal turns on the coordinator only (#2765): the setup guide's operator chat
+      // is not a principal turn.
+      ...(this.intentCheck && liveTurn && !setupGuide ? { intentText: ownTextAnyChannel } : {}),
     });
 
     // Before the publish. Awaiting the publish waits for the whole turn, and
@@ -2187,6 +2208,17 @@ export class Dispatcher {
     }
 
     this.taskRouting.delete(event.parentEventId!);
+
+    // The turn has replied: label the principal's words now (#2765). Not awaited, so the
+    // relay below never waits on it; check() never throws.
+    if (this.intentCheck && routing.intentText !== undefined) {
+      void this.intentCheck.check({
+        taskEventId: event.parentEventId!,
+        conversationId: routing.conversationId,
+        channelId: routing.channelId,
+        text: routing.intentText,
+      });
+    }
 
     // A note for the principal goes out whatever happens to the relay below: a declined,
     // suppressed or held reply can still carry something the principal needs (prompt trim

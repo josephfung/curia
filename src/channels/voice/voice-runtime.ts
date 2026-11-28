@@ -31,6 +31,7 @@ import type { EventBus } from '../../bus/bus.js';
 import { createInboundMessage, createVoiceSessionEnded } from '../../bus/events.js';
 import type { VoiceSessionTurnStats } from '../../bus/events.js';
 import type { OutboundContextService } from '../../dispatch/outbound-context.js';
+import type { IntentChecker } from '../../intent/intent-check.js';
 import type { Logger } from '../../logger.js';
 import type { LLMProvider, Message, ToolCall, ToolDefinition } from '../../agents/llm/provider.js';
 import { DATE_RESOLVE_GUARDRAIL } from '../../agents/prompts/date-resolve-guardrail.js';
@@ -764,6 +765,7 @@ export class VoiceRuntime {
   /** Sessions whose end is in progress; see endSessionWith (#2379). */
   private readonly endingSessions = new Map<string, EndingSession>();
   private toolBridge: VoiceToolBridge | null = null;
+  private intentCheck: Pick<IntentChecker, 'check'> | null = null;
 
   constructor(private readonly config: VoiceRuntimeConfig) {
     this.log = config.logger.child({ component: 'voice-runtime' });
@@ -784,6 +786,14 @@ export class VoiceRuntime {
       { toolCount: bridge.resolveVoiceTools().length },
       'VoiceRuntime tools configured',
     );
+  }
+
+  /**
+   * Bind the after-the-turn intent check (#2765), built after this runtime at bootstrap.
+   * Spoken principal turns are labelled once their reply has been spoken.
+   */
+  setIntentCheck(checker: Pick<IntentChecker, 'check'>): void {
+    this.intentCheck = checker;
   }
 
   get activeSessionCount(): number {
@@ -2495,6 +2505,17 @@ export class VoiceRuntime {
         // Append only the completed assistant reply (user was already pushed).
         session.history.push({ role: 'assistant', content: finalText });
         this.trimSessionHistory(session);
+        // The reply is spoken: label the principal's words (#2765). Voice has no skill
+        // activation, so this is the baseline for whether voice needs the skill. Not
+        // awaited; check() never throws. Without an audited inbound there is no id to join on.
+        if (this.intentCheck && session.caller.liveTurn && turnEventId !== undefined) {
+          void this.intentCheck.check({
+            taskEventId: turnEventId,
+            conversationId: session.conversationId,
+            channelId: 'voice',
+            text: utterance,
+          });
+        }
         // Persist assistant transcript so console history can show what was spoken.
         // Spoken egress stays on TTS — we do not publish outbound.message (web chat
         // also skips OutboundGateway for principal console replies).
