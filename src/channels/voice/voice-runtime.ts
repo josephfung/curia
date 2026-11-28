@@ -745,6 +745,19 @@ interface EndingSession {
   done: Promise<VoiceSessionRecord | null>;
 }
 
+/** Resolves when `wait` settles or `signal` aborts, whichever is first. */
+function untilAborted(wait: Promise<void>, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const done = (): void => {
+      signal.removeEventListener('abort', done);
+      resolve();
+    };
+    signal.addEventListener('abort', done, { once: true });
+    void wait.then(done, done);
+  });
+}
+
 export class VoiceRuntime {
   private readonly log: Logger;
   private readonly sessions = new Map<string, ActiveSession>();
@@ -1826,7 +1839,8 @@ export class VoiceRuntime {
           // LiveKit drops audio published before the caller subscribes, which
           // clips the greeting. Later frames await an already-settled promise.
           // The wait is before first-audio accounting so ttfa is what is heard.
-          await session.callerSubscribed;
+          // A barge-in releases it, so a cancelled greeting does not hold the next turn.
+          await untilAborted(session.callerSubscribed, controller.signal);
           if (controller.signal.aborted || session.ending || session.callerMuted) break;
           opts.onFirstAudio?.();
           const arrivedAt = Date.now();
