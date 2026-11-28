@@ -161,6 +161,8 @@ export interface HttpAdapterConfig {
   secretsService?: import('../../secrets/secrets-service.js').SecretsService;
   /** Hear the spoken voice. Absent when no TTS provider was built. */
   speechPreview?: Omit<SpeechPreviewOptions, 'webAppBootstrapSecret' | 'sessions'>;
+  /** A vault set or delete landed. Used to drop a cached spoken voice. */
+  onVaultSecretChanged?: (name: string) => void;
   /** Backs /api/registry/principal-mailboxes/* (#2475). Absent in setup-required mode. */
   principalMailboxConsole?: Pick<
     import('./routes/principal-mailboxes.js').PrincipalMailboxesRouteOptions,
@@ -670,6 +672,7 @@ export class HttpAdapter implements Channel {
         livePrincipalMailboxIds: this.config.livePrincipalMailboxIds,
         usage: new SecretUsageRepo(pool),
         bus,
+        onSecretChanged: this.config.onVaultSecretChanged,
         webAppBootstrapSecret,
         sessions,
       });

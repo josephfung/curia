@@ -5,6 +5,7 @@
 // config shapes (e.g. multi-account email); the caller passes the satisfied key names in.
 import type { ChannelDescriptor } from './catalog.js';
 import { voiceRequiredKeys } from '../speech/selection.js';
+import { voiceForProvider } from '../speech/voices.js';
 
 export type CredentialSource = 'vault' | 'env' | 'config' | 'missing';
 
@@ -89,6 +90,12 @@ export async function channelCredentialStatus(
 
   const byKey = new Map(fields.map(f => [f.key, f]));
   const configured = (key: string): boolean => byKey.get(key)?.configured === true;
+  // A Pocket name does not satisfy Cartesia. The runtime leaves TTS unbuilt
+  // in that case, so presence of tts_voice is not enough for the gate.
+  const cartesiaVoice = voiceForProvider('cartesia', {
+    ttsVoice: valueByKey.get('tts_voice'),
+    cartesiaVoiceId: valueByKey.get('cartesia_voice_id'),
+  });
   // Voice's cloud keys are required only for the provider actually in use.
   // Every other channel keeps the static list on the descriptor.
   const required = descriptor.name === 'voice'
@@ -97,9 +104,9 @@ export async function channelCredentialStatus(
         ttsProvider: valueByKey.get('tts_provider'),
         deepgramConfigured: configured('deepgram_api_key'),
         cartesiaConfigured: configured('cartesia_api_key'),
-        voiceConfigured: configured('tts_voice') || configured('cartesia_voice_id'),
+        voiceConfigured: cartesiaVoice !== undefined,
       })
     : descriptor.requiredSecretKeys;
-  const requiredResolvable = required.every(k => configured(k));
+  const requiredResolvable = required.every((k) => k === 'tts_voice' ? cartesiaVoice !== undefined : configured(k));
   return { fields, requiredResolvable };
 }

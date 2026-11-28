@@ -287,6 +287,9 @@ export class CartesiaTtsProvider implements TextToSpeechProvider, BatchTextToSpe
       }
       throw err;
     } finally {
+      // A caller that stops reading (mute, hangup) must abort too. Abort after
+      // a finished sentence is a no-op.
+      controller.abort();
       opts.signal?.removeEventListener('abort', abortFromCaller);
       const current = this.controllers.get(opts.streamId);
       if (current === controller) {

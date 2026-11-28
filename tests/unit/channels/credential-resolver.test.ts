@@ -101,7 +101,7 @@ describe('channelCredentialStatus', () => {
         ...livekit,
         'channel.voice.deepgram_api_key': 'dg',
         'channel.voice.cartesia_api_key': 'ca',
-        'channel.voice.cartesia_voice_id': 'voice',
+        'channel.voice.cartesia_voice_id': 'a1b2c3d4-e5f6-7890-abcd-ef1234567890',
       }),
       env: {},
     }, voice);
@@ -131,13 +131,26 @@ describe('channelCredentialStatus', () => {
     expect(res.requiredResolvable).toBe(false);
   });
 
+  it('does not treat a Pocket name as a Cartesia voice', async () => {
+    const res = await channelCredentialStatus({
+      secrets: fakeSecrets({
+        ...livekit,
+        'channel.voice.deepgram_api_key': 'dg',
+        'channel.voice.cartesia_api_key': 'ca',
+        'channel.voice.tts_voice': 'alba',
+      }),
+      env: {},
+    }, voice);
+    expect(res.requiredResolvable).toBe(false);
+  });
+
   it('resolves a mixed install: local STT and saved Cartesia', async () => {
     const res = await channelCredentialStatus({
       secrets: fakeSecrets({
         ...livekit,
         'channel.voice.stt_provider': 'local',
         'channel.voice.cartesia_api_key': 'ca',
-        'channel.voice.cartesia_voice_id': 'voice',
+        'channel.voice.cartesia_voice_id': 'a1b2c3d4-e5f6-7890-abcd-ef1234567890',
       }),
       env: {},
     }, voice);

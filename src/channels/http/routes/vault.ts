@@ -304,6 +304,8 @@ export interface VaultRouteOptions {
   speechRequirements?: () => Promise<readonly string[]>;
   /** Every set and delete is published here as a secret.changed audit event (#2453). */
   bus: EventBus;
+  /** After a set or delete has been stored. Names only, never values. */
+  onSecretChanged?: (name: string) => void;
 }
 
 /** The one allowlist check behind both PUT and DELETE (#2453): a name is accepted only if
@@ -831,6 +833,7 @@ export async function vaultRoutes(
 
     try {
       await secretsService.set(name, value);
+      options.onSecretChanged?.(name);
       await auditCompleted(request, change);
       return reply.send({ ok: true });
     } catch (err) {
@@ -897,6 +900,7 @@ export async function vaultRoutes(
       // A delete that throws gets no outcome row: it may have committed first. A personal
       // key's sign-in details go in the same transaction (SecretsService.delete).
       await secretsService.delete(name);
+      options.onSecretChanged?.(name);
       await auditCompleted(request, change);
       return reply.send({ ok: true, removed: true });
     } catch (err) {

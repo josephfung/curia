@@ -133,6 +133,20 @@ describe('CartesiaTtsProvider', () => {
     expect(cancelCalled).toBe(true);
   });
 
+  it('aborts the request when the caller stops reading', async () => {
+    let signal: AbortSignal | undefined;
+    vi.stubGlobal('fetch', vi.fn().mockImplementation((_url: unknown, init: RequestInit) => {
+      signal = init.signal ?? undefined;
+      return Promise.resolve(new Response(streamFromChunks([bytesFromSamples([1, 2])]), { status: 200 }));
+    }));
+    const provider = new CartesiaTtsProvider('cartesia-key', createSilentLogger(), 'voice-1');
+    for await (const frame of provider.synthesize({ text: 'hello', streamId: 's1' })) {
+      expect(frame.pcm.length).toBeGreaterThan(0);
+      break;
+    }
+    expect(signal?.aborted).toBe(true);
+  });
+
   describe('synthesizeToFile', () => {
     it('posts for an mp3 container and buffers the encoded body', async () => {
       const audioBytes = new Uint8Array([0xff, 0xfb, 0x10, 0x00]);

@@ -90,4 +90,18 @@ describe('LocalTtsProvider', () => {
     expect(signal?.aborted).toBe(true);
     expect(frames).toHaveLength(0);
   });
+
+  it('stops the fetch when the caller stops reading', async () => {
+    let signal: AbortSignal | undefined;
+    vi.stubGlobal('fetch', vi.fn().mockImplementation((_url: unknown, init: RequestInit) => {
+      signal = init.signal ?? undefined;
+      return Promise.resolve(pcmResponse());
+    }));
+    const provider = new LocalTtsProvider('http://speech:8701', logger);
+    for await (const frame of provider.synthesize({ text: 'Hello.', streamId: 'break' })) {
+      expect(frame.channels).toBe(1);
+      break;
+    }
+    expect(signal?.aborted).toBe(true);
+  });
 });

@@ -37,4 +37,18 @@ describe('rememberVoice', () => {
     await expect(read()).resolves.toBe('alba');
     expect(reads).toBe(2);
   });
+
+  it('forgets a saved voice so the next read is new', async () => {
+    let voice = 'alba';
+    let reads = 0;
+    const read = rememberVoice(async () => {
+      reads += 1;
+      return voice;
+    });
+    await expect(read()).resolves.toBe('alba');
+    voice = 'eve';
+    read.forget();
+    await expect(read()).resolves.toBe('eve');
+    expect(reads).toBe(2);
+  });
 });

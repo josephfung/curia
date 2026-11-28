@@ -54,19 +54,27 @@ export function voiceForProvider(
   return legacy.length > 0 ? legacy : undefined;
 }
 
+/** A cached voice read. `forget` drops it after the vault voice is saved. */
+export interface RememberedVoice {
+  (): Promise<string | undefined>;
+  forget(): void;
+}
+
 /** Reuse a vault voice for a short while, so a sentence does not read it again. */
 export function rememberVoice(
   read: () => Promise<string | undefined>,
   ttlMs = 30_000,
   now: () => number = Date.now,
-): () => Promise<string | undefined> {
+): RememberedVoice {
   let cached: { at: number; value: string | undefined } | undefined;
   let inflight: Promise<string | undefined> | undefined;
-  return () => {
+  let generation = 0;
+  const remembered = ((): Promise<string | undefined> => {
     if (cached && now() - cached.at < ttlMs) return Promise.resolve(cached.value);
     if (inflight) return inflight;
+    const started = generation;
     inflight = read().then((value) => {
-      cached = { at: now(), value };
+      if (started === generation) cached = { at: now(), value };
       inflight = undefined;
       return value;
     }, (err: unknown) => {
@@ -74,5 +82,11 @@ export function rememberVoice(
       throw err;
     });
     return inflight;
+  }) as RememberedVoice;
+  remembered.forget = () => {
+    generation += 1;
+    cached = undefined;
+    inflight = undefined;
   };
+  return remembered;
 }

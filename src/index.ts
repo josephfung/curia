@@ -1247,7 +1247,7 @@ async function main(): Promise<void> {
   let speechMediaService: SpeechMediaService | undefined;
   // Built once and shared by voice notes and the voice runtime (#2470).
   const ttsSide = config.voiceTtsProvider?.trim().toLowerCase() === 'local' ? 'local' : 'cartesia';
-  const readSpokenVoice = rememberVoice(async () => {
+  const readSpokenVoiceNow = async (): Promise<string | undefined> => {
     const [saved, previous] = await Promise.all([
       secretsService.get('channel.voice.tts_voice'),
       secretsService.get('channel.voice.cartesia_voice_id'),
@@ -1256,7 +1256,9 @@ async function main(): Promise<void> {
       ttsVoice: saved ?? config.voiceTtsVoice,
       cartesiaVoiceId: previous ?? config.voiceCartesiaVoiceId,
     });
-  });
+  };
+  // Per sentence only. The voice list reads the vault directly, and a save forgets this.
+  const readSpokenVoice = rememberVoice(readSpokenVoiceNow);
   const speech = createSpeechProviders({
     sttProvider: config.voiceSttProvider,
     ttsProvider: config.voiceTtsProvider,
@@ -4535,11 +4537,16 @@ async function main(): Promise<void> {
     speechPreview: speech.batchTts
       ? {
           provider: speech.selection.tts === 'local' ? 'local' : 'cartesia',
-          selectedVoice: () => readSpokenVoice(),
+          selectedVoice: () => readSpokenVoiceNow(),
           speak: (opts) => speech.batchTts!.synthesizeToFile(opts),
           assistantName: () => officeIdentityService.get().assistant.name,
         }
       : undefined,
+    onVaultSecretChanged: (name) => {
+      if (name === 'channel.voice.tts_voice' || name === 'channel.voice.cartesia_voice_id') {
+        readSpokenVoice.forget();
+      }
+    },
     executiveProfileService,
     contactService,
     nodeMergeService,
