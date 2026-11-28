@@ -1,0 +1,58 @@
+// @vitest-environment happy-dom
+// VoicePicker preview: a refused autoplay keeps its message and frees the blob.
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const mocks = vi.hoisted(() => ({ apiFetch: vi.fn() }));
+vi.mock('../api', () => ({ apiFetch: mocks.apiFetch }));
+
+import { VoicePicker } from './VoicePicker';
+
+let container: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+  mocks.apiFetch.mockImplementation(async (path: string) => {
+    if (path === '/api/speech/voices') {
+      return new Response(JSON.stringify({ selected: 'alba', voices: [{ id: 'alba', name: 'Alba', credit: 'x' }] }));
+    }
+    return new Response(new Blob(['wav']));
+  });
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+async function clickPreview(play: () => Promise<void>): Promise<ReturnType<typeof vi.fn>> {
+  const revoke = vi.fn();
+  vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:sample', revokeObjectURL: revoke }));
+  vi.stubGlobal('Audio', class { onended: (() => void) | null = null; play = play; });
+  await act(async () => { root.render(<VoicePicker />); });
+  const button = [...container.querySelectorAll('button')].find((b) => b.textContent === 'Hear this voice')!;
+  await act(async () => { button.click(); });
+  return revoke;
+}
+
+describe('VoicePicker preview', () => {
+  it('keeps the blocked-playback message and frees the sample when autoplay is refused', async () => {
+    const revoke = await clickPreview(() => Promise.reject(new Error('NotAllowedError')));
+    expect(container.textContent).toContain('The browser blocked playback.');
+    expect(revoke).toHaveBeenCalledWith('blob:sample');
+  });
+
+  it('clears the status once playback starts', async () => {
+    const revoke = await clickPreview(() => Promise.resolve());
+    expect(container.textContent).not.toContain('Playing a sample');
+    expect(revoke).not.toHaveBeenCalled();
+  });
+});

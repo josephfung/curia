@@ -61,8 +61,14 @@ export function VoicePicker(props: { allowOverride?: boolean }): JSX.Element {
     const url = URL.createObjectURL(await res.blob());
     const audio = new Audio(url);
     audio.onended = () => URL.revokeObjectURL(url);
-    await audio.play().catch(() => setStatus('The browser blocked playback.'));
-    setStatus('');
+    try {
+      await audio.play();
+      setStatus('');
+    } catch {
+      // Autoplay refused: onended never fires, so free the blob here.
+      URL.revokeObjectURL(url);
+      setStatus('The browser blocked playback.');
+    }
   }
 
   if (load !== 'ready') {
