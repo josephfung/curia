@@ -2,7 +2,7 @@
 // Parakeet's replacement. Times are seconds of stream audio, as the service sends.
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createSilentLogger } from '../../../src/logger.js';
+import { createSilentLogger, type Logger } from '../../../src/logger.js';
 import { LocalSttProvider } from '../../../src/speech/local-stt.js';
 import type { SttSpeechStartedEvent, SttTranscriptEvent } from '../../../src/speech/types.js';
 
@@ -77,5 +77,38 @@ describe('LocalSttProvider streaming', () => {
       text: 'call Priya Raghunathan', isFinal: true, speechFinal: true, replaces: true,
     });
     session.cancel();
+  });
+
+  it('keeps the socket alive when a transcript callback throws', async () => {
+    const warn = vi.fn();
+    const loud = {
+      debug: vi.fn(), info: vi.fn(), warn, error: vi.fn(), fatal: vi.fn(), trace: vi.fn(),
+      child: () => loud,
+    } as unknown as Logger;
+    vi.stubGlobal('WebSocket', MockWebSocket);
+    const provider = new LocalSttProvider('http://speech:8701', loud);
+    const pending = provider.startSession({ sampleRate: 16000 });
+    const socket = MockWebSocket.instances[0]!;
+    socket.open();
+    const session = await pending;
+    const heard: string[] = [];
+    session.onTranscript(() => { throw new Error('boom'); });
+    session.onTranscript((event) => heard.push(event.text));
+    socket.onmessage?.({ data: JSON.stringify(RECORDED[2]) });
+    expect(heard).toEqual(['call priya']);
+    expect(warn).toHaveBeenCalled();
+    session.cancel();
+  });
+
+  it('reports a failed connect once, not again from the close that follows', async () => {
+    vi.stubGlobal('WebSocket', MockWebSocket);
+    const provider = new LocalSttProvider('http://speech:8701', logger);
+    const onError = vi.fn();
+    const pending = provider.startSession({ sampleRate: 16000, onError });
+    const socket = MockWebSocket.instances[0]!;
+    socket.onerror?.({});
+    socket.onclose?.({ code: 1006, reason: '' });
+    await expect(pending).rejects.toThrow(/connect failed/);
+    expect(onError).not.toHaveBeenCalled();
   });
 });

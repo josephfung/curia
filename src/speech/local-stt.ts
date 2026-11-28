@@ -42,14 +42,22 @@ class LocalSttSession implements SttSession {
   private audioSentSeconds = 0;
   private closed = false;
   private ended = false;
+  /** A connect failure rejects startSession; the close that follows must not report again. */
+  private connectionErrorReported = false;
   private readonly closeWaiters: Array<() => void> = [];
 
   constructor(
     private readonly socket: WebSocket,
+    private readonly logger: Logger,
     private readonly onError?: (err: Error) => void,
   ) {
     socket.onmessage = (event) => this.handleMessage(event.data);
     socket.onclose = (event) => this.handleClose(event.code, event.reason);
+  }
+
+  /** startSession is about to reject. The close event must not call onError as well. */
+  markConnectFailed(): void {
+    this.connectionErrorReported = true;
   }
 
   sendAudio(frame: PcmFrame): void {
@@ -110,7 +118,13 @@ class LocalSttSession implements SttSession {
     }
     if (message.type === 'SpeechStarted') {
       const event = { startedAgoMs: this.agoMs(message.timestamp) };
-      for (const cb of this.speechStartedCbs) cb(event);
+      for (const cb of this.speechStartedCbs) {
+        try {
+          cb(event);
+        } catch (err) {
+          this.logger.warn({ err }, 'local STT speech-started callback failed');
+        }
+      }
       return;
     }
     if (message.type === 'Results') {
@@ -123,7 +137,13 @@ class LocalSttSession implements SttSession {
           ? { speechStartedAgoMs: this.agoMs(message.start), speechEndedAgoMs: this.agoMs(message.end) }
           : {}),
       };
-      for (const cb of this.transcriptCbs) cb(event);
+      for (const cb of this.transcriptCbs) {
+        try {
+          cb(event);
+        } catch (err) {
+          this.logger.warn({ err }, 'local STT transcript callback failed');
+        }
+      }
       return;
     }
     if (message.type === 'Error') {
@@ -136,9 +156,10 @@ class LocalSttSession implements SttSession {
   }
 
   private handleClose(code: number, reason: string): void {
-    const unexpected = !this.ended && !this.closed;
+    const unexpected = !this.ended && !this.closed && !this.connectionErrorReported;
     this.finish();
     if (unexpected) {
+      this.connectionErrorReported = true;
       this.onError?.(new Error(`local STT socket closed unexpectedly (${code}${reason ? `: ${reason}` : ''})`));
     }
   }
@@ -163,9 +184,10 @@ export class LocalSttProvider extends LocalBatchSttProvider implements SpeechToT
 
     const socket = new WebSocket(url);
     socket.binaryType = 'arraybuffer';
-    const session = new LocalSttSession(socket, opts.onError);
+    const session = new LocalSttSession(socket, this.logger, opts.onError);
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
+        session.markConnectFailed();
         socket.close();
         reject(new Error('local STT connect timed out'));
       }, CONNECT_TIMEOUT_MS);
@@ -175,6 +197,7 @@ export class LocalSttProvider extends LocalBatchSttProvider implements SpeechToT
       };
       socket.onerror = () => {
         clearTimeout(timer);
+        session.markConnectFailed();
         reject(new Error('local STT connect failed'));
       };
     });

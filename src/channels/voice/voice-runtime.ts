@@ -634,6 +634,8 @@ interface ActiveSession {
   wordsSinceEndOfSpeech: boolean;
   /** Armed on end-of-speech; the utterance becomes a turn when it fires (#2240). */
   holdTimer: NodeJS.Timeout | null;
+  /** When the last utterance left the hold. A later replacement is already too late. */
+  utteranceFlushedAt: number | null;
   /** Finished utterances waiting for the running turn; they run as one turn. */
   queuedUtterance: string;
   queuedFragments: number;
@@ -863,6 +865,7 @@ export class VoiceRuntime {
         pendingFragments: 0,
         wordsSinceEndOfSpeech: false,
         holdTimer: null,
+        utteranceFlushedAt: null,
         queuedUtterance: '',
         queuedFragments: 0,
         drainScheduled: false,
@@ -958,7 +961,19 @@ export class VoiceRuntime {
    */
   private replaceLastFinal(session: ActiveSession, event: SttTranscriptEvent): void {
     const text = event.text.trim();
-    if (text.length === 0 || session.pendingFinalText.length === 0) return;
+    if (text.length === 0) return;
+    if (session.pendingFinalText.length === 0) {
+      if (session.utteranceFlushedAt !== null) {
+        this.log.info(
+          {
+            sessionId: session.sessionId,
+            'voice.stt_replace_late_ms': Date.now() - session.utteranceFlushedAt,
+          },
+          'voice STT replacement arrived after the hold',
+        );
+      }
+      return;
+    }
     const previous = session.lastFinalFragment;
     if (previous.length > 0 && session.pendingFinalText.endsWith(previous)) {
       const stem = session.pendingFinalText.slice(0, -previous.length).trimEnd();
@@ -1096,6 +1111,7 @@ export class VoiceRuntime {
     session.lastFinalFragment = '';
     session.pendingFragments = 0;
     if (utterance.length > 0) {
+      session.utteranceFlushedAt = Date.now();
       this.enqueueUtterance(session, utterance, fragments, {
         lastWordAt: session.pendingLastWordAt,
         endOfSpeechAt: Date.now(),

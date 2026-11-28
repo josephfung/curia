@@ -3031,6 +3031,44 @@ describe('VoiceRuntime turn-taking: hold, join, coalesce (#2240)', () => {
     });
   });
 
+  it('logs a second pass that misses the hold and keeps the first draft', async () => {
+    takeOverHoldTimer();
+    const info = vi.fn();
+    const lateLogger = {
+      debug: vi.fn(),
+      info,
+      warn: vi.fn(),
+      error: vi.fn(),
+      fatal: vi.fn(),
+      trace: vi.fn(),
+      child: () => lateLogger,
+    } as unknown as Logger;
+    const llm = new FakeStreamProvider([replyScript('On it.')]);
+    const { runtime, stt, events } = makeRuntime({
+      llm, tts: new SlowTtsProvider(2, 0), turnHoldMs: 350, logger: lateLogger,
+    });
+    await start(runtime, 'local-replace-late');
+
+    stt.emit({ text: 'call priya', isFinal: true, speechFinal: true });
+    await advance(350);
+    await runtime.awaitIdle('local-replace-late');
+    expect(inboundContents(events)).toEqual(['call priya']);
+
+    stt.emit({
+      text: 'call Priya Raghunathan',
+      isFinal: true,
+      speechFinal: true,
+      replaces: true,
+    });
+    const late = info.mock.calls.find(([, message]) => message === 'voice STT replacement arrived after the hold');
+    expect(late?.[0]).toMatchObject({
+      sessionId: 'local-replace-late',
+      'voice.stt_replace_late_ms': expect.any(Number),
+    });
+    expect(inboundContents(events)).toEqual(['call priya']);
+    await runtime.endSession('local-replace-late', 'test');
+  });
+
   it('ignores echo-sized or low-confidence speech inside the hold window', async () => {
     takeOverHoldTimer();
     const llm = new FakeStreamProvider([replyScript('Sure.')]);

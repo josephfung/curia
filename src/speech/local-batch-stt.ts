@@ -31,7 +31,7 @@ export class LocalBatchSttProvider implements BatchSpeechToTextProvider {
 
   constructor(
     protected readonly baseUrl: string,
-    private readonly logger: Logger,
+    protected readonly logger: Logger,
   ) {}
 
   async transcribeFile(opts: TranscribeFileOptions): Promise<TranscribeFileResult> {
