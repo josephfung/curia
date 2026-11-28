@@ -391,14 +391,16 @@ with Deepgram. Set `channel.voice.stt_provider` to `local` and start the
 and, once the models are downloaded, has no egress. `/api/health` reports it as
 `speech` (separate from the LiveKit `voice` check) and includes download
 progress while the models are still arriving. A voice note during that download
-fails with "voice is still being set up".
+fails: the sender is asked to send text instead, and the reason (still
+downloading, or failed to load) is recorded with the message for the operator.
 
 A `local` speech-to-text selection also streams on a call: Silero ends the
 utterance, FastConformer drafts it, and Parakeet replaces that draft inside
 the turn hold. Neither engine reports a confidence, so the three-character
 barge-in gate is the only check on the words. A `local` text-to-speech
-selection speaks with Pocket. The spoken voice is `channel.voice.tts_voice`,
-which falls back to `cartesia_voice_id` until the picker saves one. It is read
+selection speaks with Pocket. The spoken voice is `channel.voice.tts_voice`;
+Pocket speaks Alba until the picker saves one, and Cartesia falls back to
+`cartesia_voice_id`. It is read
 at the start of each request, so a change applies to the next call. The picker
 is on Setup's Voice step and under Behaviour, Personality. A preview speaks one
 fixed sentence and rejects any text in the request. Pause after punctuation and

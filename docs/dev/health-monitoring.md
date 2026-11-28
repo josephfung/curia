@@ -27,14 +27,19 @@ Curia exposes a three-state health endpoint and a daily credential canary that f
     "signal_voice": "ok | fail | skipped",
     "scheduler": "ok | fail",
     "principal_mailbox_triage": "ok | fail | skipped",
-    "knowledge_graph": "ok | fail | skipped"
+    "knowledge_graph": "ok | fail | skipped",
+    "speech":    "ok | fail | skipped"
   },
-  "details": { "knowledge_graph": "<reason code>" }
+  "details": {
+    "knowledge_graph": "<reason code>",
+    "speech": { "ready": false, "phase": "…", "progress": 0.4, "file": "…", "message": "…" }
+  }
 }
 ```
 
-`details` is optional and appears only when a check has a reason to report. Today only
-`knowledge_graph` uses it ([below](#knowledge_graph-reasons)). It sits outside `checks` so
+`details` is optional and appears only when a check has a reason to report. `knowledge_graph`
+uses it for a reason code ([below](#knowledge_graph-reasons)), and `speech` for the local
+speech service's download progress. It sits outside `checks` so
 consumers that render every `checks` entry as a pass/fail pill never see it.
 
 ### Status values
@@ -62,6 +67,7 @@ consumers that render every `checks` entry as a pass/fail pill never see it.
 | `nylas_calendar` | `listCalendars()` via the principal calendar grant | Calendar not configured |
 | `scheduler` | Watchdog: last tick within `schedulerMaxTickS`, with a boot grace window | Never skipped |
 | `knowledge_graph` | Whether entity memory (the knowledge graph) is running, as decided at boot, plus the embeddings canary's later drift findings. Not a live probe: there is no runtime toggle, so it changes only at boot or on a canary run | Setup-required mode, where entity memory is not evaluated |
+| `speech` | `GET /health` on the local speech service (3s budget). `fail` while the models download, after a load failure, or when the service is unreachable; `details.speech` carries the phase and progress | No speech side is `local` (cloud speech, or voice not set up) |
 | `principal_mailbox_triage` | The inbox heartbeat's own verdict: a successful tick within 45 min, no mailbox whose unread check failed 4 ticks running or whose triage made no progress 4 calls running, and no drain wake suspended by the circuit breaker. The 45 min counts from startup until the first tick succeeds, so for up to 45 min after a restart the check reads `ok` before any tick has run | The heartbeat is not running (no ceo-inbox agent, or setup-required mode) |
 
 **Three separate voice-adjacent probes, deliberately.** `signal` covers Signal *messaging*
@@ -85,7 +91,7 @@ belongs in a periodic canary instead. A health check must never cost money or em
 ### Which checks are critical vs. non-critical
 
 **Critical (down → 503):** `db`, `bus`
-**Non-critical (degraded → 200):** `signal`, `email`, `browser`, `mcp.*`, `nylas_calendar`, `slack`, `sms`, `voice`, `signal_voice`, `scheduler`, `principal_mailbox_triage`, `knowledge_graph`
+**Non-critical (degraded → 200):** `signal`, `email`, `browser`, `mcp.*`, `nylas_calendar`, `slack`, `sms`, `voice`, `signal_voice`, `scheduler`, `principal_mailbox_triage`, `knowledge_graph`, `speech`
 
 Rationale: a dead Signal socket should not page as a full outage when email still works.
 
