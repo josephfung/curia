@@ -31,7 +31,7 @@ export {
 
 export { DeepgramSttProvider } from './deepgram-stt.js';
 export { CartesiaTtsProvider } from './cartesia-tts.js';
-export { createSpeechProviders } from './factory.js';
+export { createSpeechProviders, DEFAULT_SPEECH_SERVICE_URL } from './factory.js';
 export type { SpeechProviderConfig, SpeechProviders } from './factory.js';
 export { resolveSpeechSelection, voiceRequiredKeys, STT_PROVIDERS, TTS_PROVIDERS } from './selection.js';
 export type {

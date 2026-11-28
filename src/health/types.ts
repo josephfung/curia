@@ -57,6 +57,12 @@ export interface HealthResponse {
      * nothing renamed or retyped. `fail` only ever degrades the status, never `down`.
      */
     knowledge_graph: CheckResult;
+    /**
+     * Local speech service (FastConformer, Parakeet, Pocket). Skipped when no
+     * side is `local`. `fail` while the models are downloading or the service
+     * is unreachable; `details.speech` carries the progress. Never `down`.
+     */
+    speech: CheckResult;
   };
   /**
    * Machine-readable reasons behind a check, keyed by check name. Optional and absent
@@ -64,7 +70,20 @@ export interface HealthResponse {
    * `Object.entries(checks)` as pass/fail pills never see it. A reason can accompany an
    * `ok` check (a deprecation notice).
    */
-  details?: { knowledge_graph?: KnowledgeGraphReason };
+  details?: {
+    knowledge_graph?: KnowledgeGraphReason;
+    speech?: SpeechHealthDetail;
+  };
+}
+
+/** Progress the speech service reports while its models download, and once ready. */
+export interface SpeechHealthDetail {
+  ready: boolean;
+  phase?: string;
+  /** 0 to 1 across the download. Absent once the service is only reporting readiness. */
+  progress?: number;
+  file?: string;
+  message?: string;
 }
 
 export interface CanaryResult {

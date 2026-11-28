@@ -140,7 +140,7 @@ import { VoiceRuntime } from './channels/voice/voice-runtime.js';
 import { VOICE_TOOL_NAMES, withVoiceSpokenNotes } from './channels/voice/voice-tools.js';
 import { invokeVoiceToolAudited } from './channels/voice/voice-tool-audit.js';
 import { evaluateVoiceModelCapabilities } from './channels/voice/voice-model-capabilities.js';
-import { createSpeechProviders, SpeechMediaService } from './speech/index.js';
+import { createSpeechProviders, DEFAULT_SPEECH_SERVICE_URL, SpeechMediaService } from './speech/index.js';
 import { LiveKitRoomSession } from './channels/voice/livekit/room-session.js';
 import { deleteVoiceRoom, listVoiceRooms } from './channels/voice/livekit/token.js';
 import { liveKitJoinUrl } from './channels/voice/livekit/server-url.js';
@@ -1242,8 +1242,7 @@ async function main(): Promise<void> {
   let voiceRuntimeRef: VoiceRuntime | undefined;
   // Batch STT/TTS for text-channel voice notes (#1597). Needs Deepgram + Cartesia
   // (+ voice id) only — not LiveKit. Signal/Slack inbound (#1600) injects this
-  // into the adapters; outbound voice notes (#1601) will too. Streaming voice
-  // still builds its own STT/TTS providers below.
+  // into the adapters; outbound voice notes (#1601) will too.
   let speechMediaService: SpeechMediaService | undefined;
   // Built once and shared by voice notes and the voice runtime (#2470).
   const speech = createSpeechProviders({
@@ -1252,6 +1251,7 @@ async function main(): Promise<void> {
     deepgramApiKey: config.voiceDeepgramApiKey,
     cartesiaApiKey: config.voiceCartesiaApiKey,
     cartesiaVoiceId: config.voiceCartesiaVoiceId,
+    speechServiceUrl: config.speechServiceUrl,
   }, logger);
   if (config.smsApiKey && config.smsFromNumber && config.smsWebhookPublicKey) {
     smsClient = new SmsClient({
@@ -1265,15 +1265,17 @@ async function main(): Promise<void> {
     logger.warn('SMS Telnyx credentials not fully configured — SMS channel disabled. Set them in the console (Settings → Channels → SMS); Telnyx credentials are vault-only (no env fallback).');
   }
 
-  if (speech.stt && speech.tts) {
+  if (speech.batchStt && speech.batchTts) {
     speechMediaService = new SpeechMediaService({
-      stt: speech.stt,
-      tts: speech.tts,
+      stt: speech.batchStt,
+      tts: speech.batchTts,
       logger,
     });
     logger.info(
       { stt: speech.selection.stt, tts: speech.selection.tts },
-      'Speech media service ready (batch STT/TTS for voice notes)',
+      speech.tts || speech.selection.tts !== 'local'
+        ? 'Speech media service ready (batch STT/TTS for voice notes)'
+        : 'Speech media service ready for transcription; local text-to-speech is not available yet',
     );
   } else {
     logger.warn(
@@ -3102,6 +3104,12 @@ async function main(): Promise<void> {
     slackClient: slackAdapter ? slackClient : undefined,
     smsHealth: smsAdapter
       ? { isWebhookInstalled: () => smsWebhookBridge.getHandler() !== null }
+      : undefined,
+    // Local speech is probed even before the voice adapter exists: voice notes
+    // use it, and a download in progress is a failed check with progress in
+    // details, not a skipped one. Cloud-only installs pass nothing.
+    speechServiceUrl: (speech.selection.stt === 'local' || speech.selection.tts === 'local')
+      ? (config.speechServiceUrl ?? DEFAULT_SPEECH_SERVICE_URL)
       : undefined,
     voiceLiveKit: voiceAdapter
       ? {

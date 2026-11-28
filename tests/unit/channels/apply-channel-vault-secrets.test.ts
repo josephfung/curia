@@ -51,6 +51,7 @@ function baseConfig(): Config {
     voiceCartesiaVoiceId: undefined,
     voiceSttProvider: undefined,
     voiceTtsProvider: undefined,
+    speechServiceUrl: undefined,
     voiceModel: undefined,
   };
 }

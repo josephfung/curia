@@ -21,7 +21,7 @@ import { LlmOutcomeTracker } from './llm-outcome-tracker.js';
 import {
   checkDb, checkBus, checkEmail, checkSignal, checkBrowser,
   checkMcpServers, checkCalendarRouter, checkSlack, checkSms, checkVoice,
-  checkSignalVoice, checkScheduler,
+  checkSignalVoice, checkScheduler, checkSpeech,
   type EmailAdapterHealth, type SignalRpcClientHealth, type BrowserServiceHealth,
   type SlackClientHealth, type SmsChannelHealth, type VoiceLiveKitHealth, type CalendarRouterProbe,
 } from './health-checks.js';
@@ -77,6 +77,11 @@ export interface HealthServiceDeps {
    * Must target the internal management URL, not browser signaling.
    */
   voiceLiveKit?: VoiceLiveKitHealth;
+  /**
+   * Local speech service base URL, set only when a speech side is `local`.
+   * Absent means the check is skipped (cloud speech, or speech not selected).
+   */
+  speechServiceUrl?: string;
   mcpSessions: McpSession[];
   /**
    * Boot outcomes for enabled MCP servers (#1500). Absent/empty → no mcp.*
@@ -250,7 +255,7 @@ export class HealthService {
     const {
       db, bus, emailAdapter, signalRpcClient, browserService,
       mcpSessions, scheduler, config, calendarRouterProbe,
-      slackClient, smsHealth, voiceLiveKit, signalPulseSocketPath,
+      slackClient, smsHealth, voiceLiveKit, signalPulseSocketPath, speechServiceUrl,
     } = this.deps;
     const { liveness } = config;
     const mcpServerStatuses = this.deps.mcpServerStatuses ?? new Map();
@@ -263,6 +268,7 @@ export class HealthService {
       // the concurrent set rather than being awaited on its own — every probe here has
       // its own timeout, so the whole block stays bounded by the slowest single probe.
       browser_check,
+      speech_probe,
     ] = await Promise.all([
       checkDb(db, this.deps.logger),
       checkSignal(signalRpcClient, this.deps.logger),
@@ -271,6 +277,7 @@ export class HealthService {
       checkVoice(voiceLiveKit, this.deps.logger),
       checkSignalVoice(signalPulseSocketPath, this.deps.logger),
       checkBrowser(browserService, this.deps.logger),
+      checkSpeech(speechServiceUrl, this.deps.logger),
     ]);
 
     // Synchronous probes — no need to await.
@@ -296,6 +303,7 @@ export class HealthService {
       scheduler: scheduler_check,
       principal_mailbox_triage: this.inboxTriageCheck(),
       knowledge_graph: kg?.result ?? 'skipped',
+      speech: speech_probe.result,
     };
 
     const status = this.aggregateStatus(checks);
@@ -306,7 +314,9 @@ export class HealthService {
       uptime_s,
       started_at: this.startedAt.toISOString(),
       checks,
-      ...(kg?.reason ? { details: { knowledge_graph: kg.reason } } : {}),
+      ...((kg?.reason || speech_probe.detail)
+        ? { details: { ...(kg?.reason ? { knowledge_graph: kg.reason } : {}), ...(speech_probe.detail ? { speech: speech_probe.detail } : {}) } }
+        : {}),
     };
   }
 
@@ -671,6 +681,7 @@ export class HealthService {
       checks.scheduler,
       checks.principal_mailbox_triage,
       checks.knowledge_graph,
+      checks.speech,
     ];
     if (nonCritical.some(c => c === 'fail')) return 'degraded';
 

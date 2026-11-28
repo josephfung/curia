@@ -14,6 +14,8 @@ describe('createSpeechProviders', () => {
     expect(speech.selection).toMatchObject({ stt: 'deepgram', tts: 'cartesia' });
     expect(speech.stt?.id).toBe('deepgram');
     expect(speech.tts?.id).toBe('cartesia');
+    expect(speech.batchStt).toBe(speech.stt);
+    expect(speech.batchTts).toBe(speech.tts);
     expect(speech.missing).toEqual([]);
   });
 
@@ -25,7 +27,9 @@ describe('createSpeechProviders', () => {
       cartesiaVoiceId: 'voice',
     }, logger);
     expect(speech.stt).toBeNull();
+    expect(speech.batchStt?.id).toBe('local');
     expect(speech.tts?.id).toBe('cartesia');
+    expect(speech.batchTts).toBe(speech.tts);
     expect(speech.missing.some((line) => line.includes('local speech-to-text'))).toBe(true);
   });
 

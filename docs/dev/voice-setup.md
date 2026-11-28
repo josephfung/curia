@@ -362,3 +362,29 @@ changing `channels.voice.model`.
   hosts.
 - **High `voice.ttfa_ms`:** inspect `voice.llm_ttft_ms` versus
   `voice.tts_first_byte_ms`; change the voice model only if LLM latency dominates.
+
+## Local speech
+
+An install can transcribe Signal and Slack voice notes on the host instead of
+with Deepgram. Set `channel.voice.stt_provider` to `local` and start the
+`speech` compose profile. The service is `curia-speech`. It publishes no port
+and, once the models are downloaded, has no egress. `/api/health` reports it as
+`speech` (separate from the LiveKit `voice` check) and includes download
+progress while the models are still arriving. A voice note during that download
+fails with "voice is still being set up".
+
+Streaming calls and local text-to-speech are not part of this yet. A `local`
+text-to-speech selection transcribes notes and does not speak them.
+
+The models and the default voice:
+
+- NVIDIA FastConformer and Parakeet TDT 0.6B v2, CC BY 4.0.
+- Silero VAD, MIT.
+- Kyutai Pocket TTS. The default voice, alba, is a recording by Alba MacKenna,
+  CC BY 4.0. eve, michael, george, and jane are VCTK voices, CC BY 4.0.
+  caro_davy is CC0.
+- Kokoro-82M (voice am_puck) is the lighter text-to-speech option, for a host
+  that cannot fit Pocket. `SPEECH_TTS=kokoro` selects it. moonshine-voice
+  publishes an aarch64 wheel, so this is not amd64-only.
+
+`docker/speech/NOTICE` carries the same credits in the image.

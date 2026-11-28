@@ -36,6 +36,8 @@ jobs:
     outputs:
       # 'true'  -> trivy-image should run; 'false' -> it should be skipped.
       image: ${{ steps.decide.outputs.image }}
+      # curia-speech only. Its image is large, so it does not follow `image`.
+      speech_image: ${{ steps.decide.outputs.speech_image }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -55,12 +57,14 @@ jobs:
           # the deliberate "scan the current image" triggers.
           if [ "$EVENT" = "schedule" ] || [ "$EVENT" = "workflow_dispatch" ]; then
             echo "image=true" >> "$GITHUB_OUTPUT"
+            echo "speech_image=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           # Pull requests are covered by the filesystem scan; the image build is
           # too expensive to run on every PR, so never trigger it here.
           if [ "$EVENT" != "push" ]; then
             echo "image=false" >> "$GITHUB_OUTPUT"
+            echo "speech_image=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           # Push to main: only build+scan the image when a file that actually
@@ -75,6 +79,7 @@ jobs:
           ZERO=0000000000000000000000000000000000000000
           if [ -z "$BEFORE" ] || [ "$BEFORE" = "$ZERO" ] || ! git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
             echo "image=true" >> "$GITHUB_OUTPUT"
+            echo "speech_image=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           # Fail safe: if the diff itself errors (unexpected — BEFORE is
@@ -82,6 +87,7 @@ jobs:
           if ! changed="$(git diff --name-only "$BEFORE" "$SHA")"; then
             echo "git diff failed; scanning as a fail-safe" >&2
             echo "image=true" >> "$GITHUB_OUTPUT"
+            echo "speech_image=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           # Match the relevant files at the repo root or in any nested workspace
@@ -91,6 +97,13 @@ jobs:
             echo "image=true" >> "$GITHUB_OUTPUT"
           else
             echo "image=false" >> "$GITHUB_OUTPUT"
+          fi
+          # curia-speech rebuilds only when its own tree changed. The app
+          # Dockerfile matching above must not drag this image in.
+          if echo "$changed" | grep -qE '^docker/speech/'; then
+            echo "speech_image=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "speech_image=false" >> "$GITHUB_OUTPUT"
           fi
 
   trivy-fs:
@@ -229,4 +242,40 @@ jobs:
         with:
           sarif_file: trivy-browser-image.sarif
           category: trivy-browser-image
+        if: always()
+
+  # curia-speech (docker/speech/Dockerfile). Separate from trivy-image: the
+  # image is large, and an app Dockerfile change must not rebuild it.
+  trivy-speech-image:
+    name: Speech Image Scan
+    runs-on: ubuntu-latest
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.speech_image != 'false' }}
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build speech image
+        run: docker build -f docker/speech/Dockerfile -t curia-speech:scan .
+
+      - name: Run Trivy image scan
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: 'image'
+          image-ref: 'curia-speech:scan'
+          format: 'sarif'
+          output: 'trivy-speech-image.sarif'
+          severity: 'CRITICAL,HIGH'
+          ignore-unfixed: true
+          exit-code: '0'
+
+      - name: Upload SARIF
+        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4
+        with:
+          sarif_file: trivy-speech-image.sarif
+          category: trivy-speech-image
         if: always()

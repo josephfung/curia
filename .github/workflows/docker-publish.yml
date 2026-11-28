@@ -257,7 +257,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [curia, curia-browser, curia-postgres]
+        image: [curia, curia-browser, curia-postgres, curia-speech]
         arch: [amd64, arm64]
         include:
           - name: curia
@@ -306,6 +306,20 @@ jobs:
             # skip the leg rather than failing on an empty tag list.
             tags: |
               type=raw,value=pg16,enable=${{ github.event_name == 'release' }}
+              type=raw,value=latest,enable=${{ github.event_name == 'release' }}
+              type=raw,value=edge,enable=${{ needs.resolve.outputs.tag == '' && github.ref == 'refs/heads/main' }}
+          # Local speech (FastConformer, Parakeet, Pocket, Kokoro). Tagged like
+          # curia so a deployment pulling one tag gets the matching service.
+          # The buildable step skips it on a main push that did not touch
+          # docker/speech/, so it does not rebuild (or spend the shared Actions
+          # cache) on every app change. Its layer cache is its own scope.
+          - name: curia-speech
+            image: curia-speech
+            dockerfile: docker/speech/Dockerfile
+            expects_semver: true
+            tags: |
+              type=semver,pattern=v{{version}},value=${{ needs.resolve.outputs.tag }}
+              type=semver,pattern=v{{major}}.{{minor}},value=${{ needs.resolve.outputs.tag }}
               type=raw,value=latest,enable=${{ github.event_name == 'release' }}
               type=raw,value=edge,enable=${{ needs.resolve.outputs.tag == '' && github.ref == 'refs/heads/main' }}
     steps:
@@ -359,13 +373,36 @@ jobs:
         env:
           DOCKERFILE: ${{ matrix.dockerfile }}
           IMAGE: ${{ matrix.image }}
+          EVENT_NAME: ${{ github.event_name }}
+          RESOLVED_TAG: ${{ needs.resolve.outputs.tag }}
+          BEFORE_SHA: ${{ github.event.before }}
         run: |
-          if [ -f "$DOCKERFILE" ]; then
-            echo "present=true" >> "$GITHUB_OUTPUT"
-          else
+          if [ ! -f "$DOCKERFILE" ]; then
             echo "present=false" >> "$GITHUB_OUTPUT"
             echo "::notice::${DOCKERFILE} does not exist in the checked-out source; skipping ${IMAGE} (the release predates it)."
+            exit 0
           fi
+          # curia-speech shares the repo's 10 GB Actions cache with the other
+          # images. Rebuild it only when docker/speech/ changed. A release, and
+          # a re-publish of a tag, always builds it so that tag exists. When the
+          # previous commit can't be read, build rather than skip.
+          ZERO=0000000000000000000000000000000000000000
+          if [ "$IMAGE" = "curia-speech" ] && [ "$EVENT_NAME" != "release" ] && [ -z "$RESOLVED_TAG" ] \
+              && [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "$ZERO" ]; then
+            if ! git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+              git fetch --depth=1 origin "$BEFORE_SHA" >/dev/null 2>&1 || true
+            fi
+            if git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+              if git diff --name-only "$BEFORE_SHA" HEAD | grep -qE '^docker/speech/'; then
+                echo "present=true" >> "$GITHUB_OUTPUT"
+              else
+                echo "present=false" >> "$GITHUB_OUTPUT"
+                echo "::notice::curia-speech is unchanged in this push; skipping the image."
+              fi
+              exit 0
+            fi
+          fi
+          echo "present=true" >> "$GITHUB_OUTPUT"
 
       # Every pull from Docker Hub below is authenticated: the BuildKit image
       # setup-buildx starts, and the Dockerfiles' base images (node, pgvector).
@@ -531,6 +568,20 @@ jobs:
               type=raw,value=pg16,enable=${{ github.event_name == 'release' }}
               type=raw,value=latest,enable=${{ github.event_name == 'release' }}
               type=raw,value=edge,enable=${{ needs.resolve.outputs.tag == '' && github.ref == 'refs/heads/main' }}
+          # Local speech (FastConformer, Parakeet, Pocket, Kokoro). Tagged like
+          # curia so a deployment pulling one tag gets the matching service.
+          # The buildable step skips it on a main push that did not touch
+          # docker/speech/, so it does not rebuild (or spend the shared Actions
+          # cache) on every app change. Its layer cache is its own scope.
+          - name: curia-speech
+            image: curia-speech
+            dockerfile: docker/speech/Dockerfile
+            expects_semver: true
+            tags: |
+              type=semver,pattern=v{{version}},value=${{ needs.resolve.outputs.tag }}
+              type=semver,pattern=v{{major}}.{{minor}},value=${{ needs.resolve.outputs.tag }}
+              type=raw,value=latest,enable=${{ github.event_name == 'release' }}
+              type=raw,value=edge,enable=${{ needs.resolve.outputs.tag == '' && github.ref == 'refs/heads/main' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -582,13 +633,36 @@ jobs:
         env:
           DOCKERFILE: ${{ matrix.dockerfile }}
           IMAGE: ${{ matrix.image }}
+          EVENT_NAME: ${{ github.event_name }}
+          RESOLVED_TAG: ${{ needs.resolve.outputs.tag }}
+          BEFORE_SHA: ${{ github.event.before }}
         run: |
-          if [ -f "$DOCKERFILE" ]; then
-            echo "present=true" >> "$GITHUB_OUTPUT"
-          else
+          if [ ! -f "$DOCKERFILE" ]; then
             echo "present=false" >> "$GITHUB_OUTPUT"
             echo "::notice::${DOCKERFILE} does not exist in the checked-out source; skipping ${IMAGE} (the release predates it)."
+            exit 0
           fi
+          # curia-speech shares the repo's 10 GB Actions cache with the other
+          # images. Rebuild it only when docker/speech/ changed. A release, and
+          # a re-publish of a tag, always builds it so that tag exists. When the
+          # previous commit can't be read, build rather than skip.
+          ZERO=0000000000000000000000000000000000000000
+          if [ "$IMAGE" = "curia-speech" ] && [ "$EVENT_NAME" != "release" ] && [ -z "$RESOLVED_TAG" ] \
+              && [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "$ZERO" ]; then
+            if ! git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+              git fetch --depth=1 origin "$BEFORE_SHA" >/dev/null 2>&1 || true
+            fi
+            if git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+              if git diff --name-only "$BEFORE_SHA" HEAD | grep -qE '^docker/speech/'; then
+                echo "present=true" >> "$GITHUB_OUTPUT"
+              else
+                echo "present=false" >> "$GITHUB_OUTPUT"
+                echo "::notice::curia-speech is unchanged in this push; skipping the image."
+              fi
+              exit 0
+            fi
+          fi
+          echo "present=true" >> "$GITHUB_OUTPUT"
 
       # Every pull from Docker Hub below is authenticated: the BuildKit image
       # setup-buildx starts, and the Dockerfiles' base images (node, pgvector).
@@ -808,7 +882,7 @@ jobs:
               '**and skip any migrations** added since, while appearing to succeed.',
               '',
               '**Check the run before acting** — this job cannot tell which part failed:',
-              '- the matrix builds `curia`, `curia-browser` and `curia-postgres` independently (`fail-fast: false`),',
+              '- the matrix builds `curia`, `curia-browser`, `curia-postgres` and `curia-speech` independently (`fail-fast: false`),',
               '  so one image may have published fine while the other did not;',
               '- signing runs *after* the push, so a cosign failure means the image was',
               '  actually published and is current — only its signature is missing.',

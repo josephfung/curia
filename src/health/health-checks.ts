@@ -10,7 +10,7 @@
 import { connect as netConnect } from 'node:net';
 import type { Pool } from 'pg';
 import type { EventBus } from '../bus/bus.js';
-import type { CheckResult } from './types.js';
+import type { CheckResult, SpeechHealthDetail } from './types.js';
 import type { Scheduler } from '../scheduler/scheduler.js';
 import type { Logger } from '../logger.js';
 import { EMAIL_INBOUND_TURN_STALL_MS } from '../channels/email/inbound-stall.js';
@@ -578,4 +578,45 @@ export function checkScheduler(
     return now - startedAt.getTime() < graceMs ? 'ok' : 'fail';
   }
   return now - scheduler.lastTickAt.getTime() < graceMs ? 'ok' : 'fail';
+}
+
+export interface SpeechProbe {
+  result: CheckResult;
+  detail?: SpeechHealthDetail;
+}
+
+/**
+ * Local speech service. Skipped when no URL was passed (cloud speech, or speech
+ * is not selected). `fail` while models are downloading or the process is down;
+ * the detail is what Setup shows. Named apart from `checkVoice`, which is the
+ * LiveKit probe and the setup checklist task.
+ */
+export async function checkSpeech(baseUrl: string | undefined, logger: Logger): Promise<SpeechProbe> {
+  if (!baseUrl) return { result: 'skipped' };
+  const url = new URL('health', baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`);
+  try {
+    const response = await fetch(url, { signal: AbortSignal.timeout(3_000) });
+    if (!response.ok) {
+      try {
+        await response.body?.cancel();
+      } catch {
+        // Best-effort drain so undici does not pin the socket on error paths.
+      }
+      return { result: 'fail', detail: { ready: false, phase: 'error', message: 'speech service unreachable' } };
+    }
+    const body: unknown = await response.json();
+    const record = body !== null && typeof body === 'object' ? body as Record<string, unknown> : {};
+    const ready = record.ready === true;
+    const detail: SpeechHealthDetail = {
+      ready,
+      ...(typeof record.phase === 'string' ? { phase: record.phase } : {}),
+      ...(typeof record.progress === 'number' ? { progress: record.progress } : {}),
+      ...(typeof record.file === 'string' ? { file: record.file } : {}),
+      ...(typeof record.message === 'string' ? { message: record.message } : {}),
+    };
+    return { result: ready ? 'ok' : 'fail', detail };
+  } catch (err) {
+    logger.warn({ err }, 'checkSpeech: speech service probe failed');
+    return { result: 'fail', detail: { ready: false, phase: 'error', message: 'speech service unreachable' } };
+  }
 }
