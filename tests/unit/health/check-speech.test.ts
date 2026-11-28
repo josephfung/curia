@@ -40,4 +40,18 @@ describe('checkSpeech', () => {
     expect(probe.result).toBe('fail');
     expect(probe.detail?.message).toBe('speech service unreachable');
   });
+
+  it('does not fail a cloud install when the container is not running', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('connect ECONNREFUSED')));
+    await expect(checkSpeech('http://speech:8701', logger, 'optional')).resolves.toEqual({ result: 'skipped' });
+  });
+
+  it('reports a running container without failing the install while models download', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      ready: false, phase: 'downloading', progress: 0.2,
+    }), { status: 200 })));
+    const probe = await checkSpeech('http://speech:8701', logger, 'optional');
+    expect(probe.result).toBe('ok');
+    expect(probe.detail).toMatchObject({ ready: false, phase: 'downloading', progress: 0.2 });
+  });
 });

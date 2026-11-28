@@ -14,28 +14,50 @@ interface VoiceCard {
 }
 
 interface VoicesResponse {
+  provider?: string;
   selected: string;
   voices: VoiceCard[];
 }
 
-export function VoicePicker(props: { allowOverride?: boolean }): JSX.Element {
+export function VoicePicker(props: { allowOverride?: boolean; preferLocal?: boolean }): JSX.Element {
   const [voices, setVoices] = useState<VoiceCard[]>([]);
   const [selected, setSelected] = useState('');
   const [override, setOverride] = useState('');
+  const [voiceId, setVoiceId] = useState('');
   const [status, setStatus] = useState('');
   const [load, setLoad] = useState<'loading' | 'ready' | 'failed'>('loading');
+  // null until we know. Cards that write Pocket names stay hidden until then.
+  const [localVoice, setLocalVoice] = useState<boolean | null>(null);
 
   useEffect(() => {
-    void apiFetch('/api/speech/voices').then(async (res) => {
-      if (!res.ok) { setLoad('failed'); return; }
-      const body = await res.json() as VoicesResponse;
-      setVoices(body.voices);
-      setSelected(typeof body.selected === 'string' ? body.selected : '');
-      setLoad('ready');
+    void Promise.all([
+      apiFetch('/api/speech/selection'),
+      apiFetch('/api/speech/voices'),
+    ]).then(async ([selectionRes, voicesRes]) => {
+      let tts: string | null = null;
+      if (selectionRes.ok) {
+        const body = await selectionRes.json() as { tts?: unknown };
+        tts = typeof body.tts === 'string' ? body.tts : null;
+      }
+      let boot: string | null = null;
+      if (voicesRes.ok) {
+        const body = await voicesRes.json() as VoicesResponse;
+        setVoices(body.voices);
+        setSelected(typeof body.selected === 'string' ? body.selected : '');
+        setVoiceId(typeof body.selected === 'string' ? body.selected : '');
+        boot = typeof body.provider === 'string' ? body.provider : null;
+        setLoad('ready');
+      } else {
+        setLoad('failed');
+      }
+      // The saved provider wins. A Cartesia install must not be offered alba.
+      // Setup passes preferLocal once the owner has chosen on-server speech.
+      setLocalVoice(props.preferLocal === true || tts === 'local' || (tts === null && boot === 'local'));
     }).catch(() => {
       setLoad('failed');
+      setLocalVoice(props.preferLocal === true ? true : false);
     });
-  }, []);
+  }, [props.preferLocal]);
 
   async function save(voice: string): Promise<void> {
     setSelected(voice);
@@ -65,7 +87,7 @@ export function VoicePicker(props: { allowOverride?: boolean }): JSX.Element {
     setStatus('');
   }
 
-  if (load !== 'ready') {
+  if (localVoice === null) {
     return (
       <div className="voice-picker">
         <h3>Voice</h3>
@@ -75,6 +97,41 @@ export function VoicePicker(props: { allowOverride?: boolean }): JSX.Element {
   }
 
   const named = voices.find((voice) => voice.id === selected);
+
+  if (localVoice !== true) {
+    return (
+      <div className="voice-picker">
+        <h3>Voice</h3>
+        <p className="setup-lede">Cartesia speaks with a voice ID from play.cartesia.ai. A Pocket name such as alba is not one.</p>
+        <label className="voice-override">
+          Cartesia voice ID
+          <input
+            value={voiceId}
+            placeholder="a voice ID"
+            onChange={(e) => setVoiceId(e.target.value)}
+          />
+          <button
+            type="button"
+            className="btn"
+            disabled={voiceId.trim().length === 0}
+            onClick={() => { void save(voiceId.trim()); }}
+          >
+            Save voice
+          </button>
+        </label>
+        {status && <p className="setup-status">{status}</p>}
+      </div>
+    );
+  }
+
+  if (load !== 'ready') {
+    return (
+      <div className="voice-picker">
+        <h3>Voice</h3>
+        <p className="setup-lede">Could not load voices.</p>
+      </div>
+    );
+  }
 
   return (
     <div className="voice-picker">

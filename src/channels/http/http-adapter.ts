@@ -61,7 +61,7 @@ import { channelRegistryRoutes } from './routes/channel-registry.js';
 import { mcpRegistryRoutes } from './routes/mcp-registry.js';
 import { vaultRoutes } from './routes/vault.js';
 import { voiceRequiredKeys } from '../../speech/selection.js';
-import { speechPreviewRoutes, type SpeechPreviewOptions } from './routes/speech-preview.js';
+import { speechPreviewRoutes, speechSelectionRoutes, type SpeechPreviewOptions } from './routes/speech-preview.js';
 import { emailAccountsRoutes } from './routes/email-accounts.js';
 import { nylasSetupRoutes } from './routes/nylas-setup.js';
 import { principalMailboxesRoutes } from './routes/principal-mailboxes.js';
@@ -163,6 +163,8 @@ export interface HttpAdapterConfig {
   speechPreview?: Omit<SpeechPreviewOptions, 'webAppBootstrapSecret' | 'sessions'>;
   /** A vault set or delete landed. Used to drop a cached spoken voice. */
   onVaultSecretChanged?: (name: string) => void;
+  /** The saved speech providers, read from the vault on each request. */
+  speechSelection?: () => Promise<{ stt: string | null; tts: string | null }>;
   /** Backs /api/registry/principal-mailboxes/* (#2475). Absent in setup-required mode. */
   principalMailboxConsole?: Pick<
     import('./routes/principal-mailboxes.js').PrincipalMailboxesRouteOptions,
@@ -684,6 +686,14 @@ export class HttpAdapter implements Channel {
     if (webAppBootstrapSecret && this.config.speechPreview) {
       await this.app.register(speechPreviewRoutes, {
         ...this.config.speechPreview,
+        webAppBootstrapSecret,
+        sessions,
+      });
+    }
+
+    if (webAppBootstrapSecret && this.config.speechSelection) {
+      await this.app.register(speechSelectionRoutes, {
+        selection: this.config.speechSelection,
         webAppBootstrapSecret,
         sessions,
       });

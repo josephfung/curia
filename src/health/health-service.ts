@@ -78,10 +78,16 @@ export interface HealthServiceDeps {
    */
   voiceLiveKit?: VoiceLiveKitHealth;
   /**
-   * Local speech service base URL, set only when a speech side is `local`.
-   * Absent means the check is skipped (cloud speech, or speech not selected).
+   * Local speech service base URL. Set when the environment names one, even if
+   * this boot chose cloud, so Setup can see that the container is still up.
+   * Absent means the check is skipped.
    */
   speechServiceUrl?: string;
+  /**
+   * False when this boot is not using local speech. The probe then stays
+   * skipped if the container is down, instead of failing the install.
+   */
+  speechProbeRequired?: boolean;
   mcpSessions: McpSession[];
   /**
    * Boot outcomes for enabled MCP servers (#1500). Absent/empty → no mcp.*
@@ -277,7 +283,7 @@ export class HealthService {
       checkVoice(voiceLiveKit, this.deps.logger),
       checkSignalVoice(signalPulseSocketPath, this.deps.logger),
       checkBrowser(browserService, this.deps.logger),
-      checkSpeech(speechServiceUrl, this.deps.logger),
+      checkSpeech(speechServiceUrl, this.deps.logger, this.deps.speechProbeRequired === false ? 'optional' : 'required'),
     ]);
 
     // Synchronous probes — no need to await.

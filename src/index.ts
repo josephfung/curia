@@ -141,6 +141,7 @@ import { VOICE_TOOL_NAMES, withVoiceSpokenNotes } from './channels/voice/voice-t
 import { invokeVoiceToolAudited } from './channels/voice/voice-tool-audit.js';
 import { evaluateVoiceModelCapabilities } from './channels/voice/voice-model-capabilities.js';
 import { createSpeechProviders, DEFAULT_SPEECH_SERVICE_URL, SpeechMediaService } from './speech/index.js';
+import { resolveSpeechSelection } from './speech/selection.js';
 import { rememberVoice, voiceForProvider } from './speech/voices.js';
 import { LiveKitRoomSession } from './channels/voice/livekit/room-session.js';
 import { deleteVoiceRoom, listVoiceRooms } from './channels/voice/livekit/token.js';
@@ -3122,12 +3123,14 @@ async function main(): Promise<void> {
     smsHealth: smsAdapter
       ? { isWebhookInstalled: () => smsWebhookBridge.getHandler() !== null }
       : undefined,
-    // Local speech is probed even before the voice adapter exists: voice notes
-    // use it, and a download in progress is a failed check with progress in
-    // details, not a skipped one. Cloud-only installs pass nothing.
-    speechServiceUrl: (speech.selection.stt === 'local' || speech.selection.tts === 'local')
-      ? (config.speechServiceUrl ?? DEFAULT_SPEECH_SERVICE_URL)
-      : undefined,
+    // Probe whenever the environment names the service, including after this
+    // boot switched to cloud, so Setup can switch back while the container is
+    // still up. A cloud boot does not fail the install when nothing answers.
+    speechServiceUrl: config.speechServiceUrl
+      ?? ((speech.selection.stt === 'local' || speech.selection.tts === 'local')
+        ? DEFAULT_SPEECH_SERVICE_URL
+        : undefined),
+    speechProbeRequired: speech.selection.stt === 'local' || speech.selection.tts === 'local',
     voiceLiveKit: voiceAdapter
       ? {
           listRooms: () => listVoiceRooms({
@@ -3446,20 +3449,37 @@ async function main(): Promise<void> {
       return modelRegistry.getProvider(model) === 'bedrock' ? 'bedrock' : 'available';
     },
     speechProviders: async () => {
-      const local = speech.selection.stt === 'local' || speech.selection.tts === 'local';
-      const [deepgramKey, cartesiaKey, voice, previous] = await Promise.all([
+      const [sttRaw, ttsRaw, deepgramKey, cartesiaKey, voice, previous] = await Promise.all([
+        secretsService.get('channel.voice.stt_provider'),
+        secretsService.get('channel.voice.tts_provider'),
         secretsService.get('channel.voice.deepgram_api_key'),
         secretsService.get('channel.voice.cartesia_api_key'),
         secretsService.get('channel.voice.tts_voice'),
         secretsService.get('channel.voice.cartesia_voice_id'),
       ]);
+      const deepgram = Boolean(deepgramKey?.trim());
+      const cartesia = Boolean(cartesiaKey?.trim());
+      // The saved choice, not this boot's. A switch on the Voice step counts
+      // before the restart. A Pocket name does not satisfy Cartesia: it would
+      // be sent as a voice id and the call would fail.
+      const selection = resolveSpeechSelection({
+        sttProvider: sttRaw ?? undefined,
+        ttsProvider: ttsRaw ?? undefined,
+        deepgramConfigured: deepgram,
+        cartesiaConfigured: cartesia,
+      });
+      const voiceKey = selection.tts === 'local' || voiceForProvider('cartesia', {
+        ttsVoice: voice,
+        cartesiaVoiceId: previous,
+      }) !== undefined;
+      const local = selection.stt === 'local' || selection.tts === 'local';
       return {
-        stt: speech.selection.stt,
-        tts: speech.selection.tts,
+        stt: selection.stt,
+        tts: selection.tts,
         service: local ? await checkSpeech(config.speechServiceUrl ?? DEFAULT_SPEECH_SERVICE_URL, logger) : null,
-        deepgramKey: Boolean(deepgramKey?.trim()),
-        cartesiaKey: Boolean(cartesiaKey?.trim()),
-        voiceKey: Boolean(voice?.trim() || previous?.trim()),
+        deepgramKey: deepgram,
+        cartesiaKey: cartesia,
+        voiceKey,
       };
     },
     logger,
@@ -4564,6 +4584,13 @@ async function main(): Promise<void> {
       if (name === 'channel.voice.tts_voice' || name === 'channel.voice.cartesia_voice_id') {
         readSpokenVoice.forget();
       }
+    },
+    speechSelection: async () => {
+      const [stt, tts] = await Promise.all([
+        secretsService.get('channel.voice.stt_provider'),
+        secretsService.get('channel.voice.tts_provider'),
+      ]);
+      return { stt: stt?.trim() || null, tts: tts?.trim() || null };
     },
     executiveProfileService,
     contactService,

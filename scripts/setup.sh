@@ -306,8 +306,10 @@ run_infra() {
     # them only when absent, so this never overwrites. Only these, no bootstrap secrets.
     build_livekit_seed_env
     seed_secret_env+=(${LIVEKIT_SEED_ENV[@]+"${LIVEKIT_SEED_ENV[@]}"})
-    # Full setup only. A resume must not switch an existing install to local.
-    if [[ "$SETUP_MODE" == "full" && "${SPEECH_PROFILE:-on}" == on ]]; then
+    # A fresh vault only. Full reset (option 3) keeps the encryption key and the
+    # Postgres volume, so an install from before local speech must not be
+    # switched to it. Resume never reaches this with a preserved key either.
+    if [[ "$SETUP_MODE" == "full" && -z "${PRESERVED_ENCRYPTION_KEY:-}" && "${SPEECH_PROFILE:-on}" == on ]]; then
         seed_secret_env+=("SEED_STT_PROVIDER=local" "SEED_TTS_PROVIDER=local")
     fi
     # ${arr[@]+"${arr[@]}"} expands safely to nothing when the array is empty, even under
@@ -347,6 +349,10 @@ run_infra() {
 }
 
 main() {
+    local arg
+    for arg in "$@"; do
+        if [[ "$arg" == --allow-small-host ]]; then CURIA_ALLOW_SMALL_HOST=1; fi
+    done
     check_prerequisites
 
     if [[ -f "$ENV_FILE" ]]; then

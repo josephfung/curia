@@ -5,7 +5,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { MessagingStep } from './ChannelSteps.js';
+import { MessagingStep, speechChoice, speechSaveError } from './ChannelSteps.js';
 import type { MessagingRoute, SetupFields } from './setup-api.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -51,6 +51,21 @@ afterEach(() => {
     page.host.remove();
   }
   vi.unstubAllGlobals();
+});
+
+describe('speech choice', () => {
+  it('follows the vault, and uses health only when nothing is stored', () => {
+    expect(speechChoice({ stt: 'deepgram', tts: 'cartesia' }, true)).toBe('cloud');
+    expect(speechChoice({ stt: 'local', tts: 'local' }, false)).toBe('local');
+    expect(speechChoice({ stt: null, tts: null }, true)).toBe('local');
+    expect(speechChoice({ stt: null, tts: null }, false)).toBe('cloud');
+    expect(speechChoice(null, true)).toBeNull();
+  });
+
+  it('names which side of the speech choice failed to save', () => {
+    expect(speechSaveError(false)).toMatch(/speech to text/);
+    expect(speechSaveError(true)).toMatch(/Text to speech was not/);
+  });
 });
 
 describe('MessagingStep', () => {

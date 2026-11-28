@@ -189,7 +189,8 @@ require_speech_host() {
   fi
   error "Docker reports ${found}. Local speech needs 8 GB, and that memory is what sets the minimum."
   hint "Raise Docker Desktop's memory limit, or use a larger host, then re-run."
-  hint "To install anyway, with cloud speech: re-run with --allow-small-host."
+  hint "To install anyway, with cloud speech: re-run with --allow-small-host, or set CURIA_ALLOW_SMALL_HOST=1."
+  hint "pnpm run setup -- --allow-small-host. A piped install.sh needs: bash -s -- --allow-small-host."
   exit 1
 }
 

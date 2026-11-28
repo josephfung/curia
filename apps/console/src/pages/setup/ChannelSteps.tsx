@@ -364,6 +364,7 @@ const CLOUD_STT: readonly FieldSpec[] = [
 ];
 const CLOUD_TTS: readonly FieldSpec[] = [
   { key: 'cartesia_api_key', label: 'Cartesia API key', hint: 'text to speech' },
+  { key: 'tts_voice', label: 'Curia’s voice', hint: 'a Cartesia voice ID, from play.cartesia.ai. A Pocket name such as alba is not one.', placeholder: 'a voice ID' },
 ];
 
 type SpeechChoice = 'local' | 'cloud';
@@ -372,10 +373,30 @@ interface SpeechHealthView {
   check: 'loading' | 'ok' | 'fail' | 'skipped';
   progress: number | null;
   downloading: boolean;
+  message: string;
+}
+
+interface StoredSpeech {
+  stt: string | null;
+  tts: string | null;
+}
+
+/** The radio follows the vault. Health only says whether local is available. */
+export function speechChoice(stored: StoredSpeech | null, reachable: boolean): SpeechChoice | null {
+  if (!stored) return null;
+  if (stored.stt === 'local' && stored.tts === 'local') return 'local';
+  if (stored.stt === 'deepgram' || stored.tts === 'cartesia') return 'cloud';
+  return reachable ? 'local' : 'cloud';
+}
+
+/** Which write failed. The radio stays where it was. */
+export function speechSaveError(wroteSpeechToText: boolean): string {
+  if (!wroteSpeechToText) return 'Could not save speech to text. The choice was not changed.';
+  return 'Speech to text was saved. Text to speech was not, so the choice was not changed.';
 }
 
 function useSpeechHealth(): SpeechHealthView {
-  const [view, setView] = useState<SpeechHealthView>({ check: 'loading', progress: null, downloading: false });
+  const [view, setView] = useState<SpeechHealthView>({ check: 'loading', progress: null, downloading: false, message: '' });
   useEffect(() => {
     let stop = false;
     async function tick(): Promise<void> {
@@ -384,16 +405,19 @@ function useSpeechHealth(): SpeechHealthView {
         if (!res.ok || stop) return;
         const body = await res.json() as {
           checks?: Record<string, string>;
-          details?: { speech?: { progress?: number; phase?: string; message?: string } };
+          details?: { speech?: { progress?: number; phase?: string; message?: string; ready?: boolean } };
         };
         const check = body.checks?.speech;
         const detail = body.details?.speech;
         const known = check === 'ok' || check === 'fail' || check === 'skipped' ? check : 'skipped';
+        const message = typeof detail?.message === 'string' ? detail.message : '';
         if (!stop) {
           setView({
             check: known,
             progress: typeof detail?.progress === 'number' ? detail.progress : null,
-            downloading: detail?.phase === 'download' || (detail?.message?.toLowerCase().includes('download') ?? false),
+            downloading: detail?.phase === 'downloading' || detail?.phase === 'download'
+              || message.toLowerCase().includes('download'),
+            message,
           });
         }
       } catch {
@@ -407,37 +431,70 @@ function useSpeechHealth(): SpeechHealthView {
   return view;
 }
 
+function useStoredSpeech(): StoredSpeech | null {
+  const [stored, setStored] = useState<StoredSpeech | null>(null);
+  useEffect(() => {
+    let stop = false;
+    void apiFetch('/api/speech/selection').then(async (res) => {
+      if (stop) return;
+      if (!res.ok) {
+        setStored({ stt: null, tts: null });
+        return;
+      }
+      const body = await res.json() as { stt?: unknown; tts?: unknown };
+      setStored({
+        stt: typeof body.stt === 'string' ? body.stt : null,
+        tts: typeof body.tts === 'string' ? body.tts : null,
+      });
+    }).catch(() => {
+      if (!stop) setStored({ stt: null, tts: null });
+    });
+    return () => { stop = true; };
+  }, []);
+  return stored;
+}
+
 export function VoiceStep({ task, principal, fields, contactId, onSaved, onContinue, onHelp }: RouteStepProps): JSX.Element {
   const { route, error, pick } = useRoute<VoiceRoute>('voice-route', fields.voiceRoute, async (next) => {
     await saveSetupFields({ voiceRoute: next });
   }, onSaved);
   const save = useSaveAndContinue(onContinue);
   const health = useSpeechHealth();
-  const serviceHere = health.check === 'ok' || health.check === 'fail';
+  const stored = useStoredSpeech();
+  // Unreachable (or not probed) is not "here but starting". A cloud boot still
+  // probes, so a running container stays selectable.
+  const reachable = health.check === 'ok' || (health.check === 'fail' && health.message !== 'speech service unreachable');
   const [speech, setSpeech] = useState<SpeechChoice | null>(null);
   const [speechError, setSpeechError] = useState('');
   useEffect(() => {
     if (health.check === 'loading') return;
-    setSpeech((current) => current ?? (health.check === 'skipped' ? 'cloud' : 'local'));
-  }, [health.check]);
+    setSpeech((current) => current ?? speechChoice(stored, reachable));
+  }, [health.check, reachable, stored]);
 
   async function pickSpeech(next: SpeechChoice): Promise<void> {
-    if (next === 'local' && !serviceHere) return;
-    setSpeech(next);
+    if (next === 'local' && !reachable) return;
     const writes: Array<[string, string]> = next === 'local'
       ? [['stt_provider', 'local'], ['tts_provider', 'local']]
       : [['stt_provider', 'deepgram'], ['tts_provider', 'cartesia']];
-    for (const [key, value] of writes) {
-      const res = await apiFetch(`/api/vault/secrets/channel.voice.${key}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ value }),
-      });
-      if (!res.ok) {
-        setSpeechError('Could not save the speech choice.');
-        return;
+    let wroteSpeechToText = false;
+    try {
+      for (const [key, value] of writes) {
+        const res = await apiFetch(`/api/vault/secrets/channel.voice.${key}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ value }),
+        });
+        if (!res.ok) {
+          setSpeechError(speechSaveError(wroteSpeechToText));
+          return;
+        }
+        wroteSpeechToText = true;
       }
+    } catch {
+      setSpeechError(speechSaveError(wroteSpeechToText));
+      return;
     }
+    setSpeech(next);
     setSpeechError('');
     await onSaved();
   }
@@ -470,10 +527,10 @@ export function VoiceStep({ task, principal, fields, contactId, onSaved, onConti
               {
                 value: 'local',
                 title: 'On this server',
-                description: serviceHere
+                description: reachable
                   ? 'Speech stays on this host. Alba is already selected.'
                   : 'The speech service is not part of this install. Add speech to COMPOSE_PROFILES and start it (docs/dev/voice-setup.md).',
-                disabled: health.check === 'skipped',
+                disabled: !reachable,
               },
               { value: 'cloud', title: 'Use cloud speech', description: 'Deepgram turns speech into text. Cartesia speaks. Each has its own key.' },
             ]}
@@ -488,7 +545,7 @@ export function VoiceStep({ task, principal, fields, contactId, onSaved, onConti
           {speech === 'local' && health.check === 'fail' && !health.downloading && (
             <p className="setup-status">The speech service isn't reachable yet. This step keeps checking.</p>
           )}
-          {speech === 'local' && <VoicePicker />}
+          {speech === 'local' && <VoicePicker preferLocal />}
           {speech === 'cloud' && (
             <>
               <ChannelCredentialsForm channel="voice" ref={save.register('voice-stt')} fields={CLOUD_STT} onChanged={onSaved} />

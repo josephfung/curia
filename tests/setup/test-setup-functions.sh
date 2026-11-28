@@ -1748,6 +1748,7 @@ _assert_var "4 GiB: password unchanged" "$(env_value "$_fi_env" DB_PASSWORD)" "y
 _assert_var "4 GiB: names the minimum" "$(_has "$_fi_out" '8 GB')" yes
 _assert_var "4 GiB: names what it found" "$(_has "$_fi_out" '4.0 GiB')" yes
 _assert_var "4 GiB: says why" "$(_has "$_fi_out" 'Local speech')" yes
+_assert_var "4 GiB: names the env override" "$(_has "$_fi_out" 'CURIA_ALLOW_SMALL_HOST=1')" yes
 unset _FI_MEM
 _FI_MEM=8160437862
 _fi_rc=0; _fi_run local "" '' || _fi_rc=$?

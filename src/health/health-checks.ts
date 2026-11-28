@@ -586,12 +586,23 @@ export interface SpeechProbe {
 }
 
 /**
- * Local speech service. Skipped when no URL was passed (cloud speech, or speech
- * is not selected). `fail` while models are downloading or the process is down;
- * the detail is what Setup shows. Named apart from `checkVoice`, which is the
- * LiveKit probe and the setup checklist task.
+ * Local speech service. Skipped when no URL was passed.
+ *
+ * `required` (this boot uses local speech): `fail` while models download or the
+ * process is down. The detail is what Setup shows.
+ *
+ * `optional` (cloud speech, but the URL is set, so the container may still be
+ * running): a process that does not answer is `skipped`, so a cloud install
+ * without the profile is not degraded. A process that answers is `ok`, and the
+ * detail still says whether the models are ready, so Setup can switch back.
+ *
+ * Named apart from `checkVoice`, which is the LiveKit probe.
  */
-export async function checkSpeech(baseUrl: string | undefined, logger: Logger): Promise<SpeechProbe> {
+export async function checkSpeech(
+  baseUrl: string | undefined,
+  logger: Logger,
+  mode: 'required' | 'optional' = 'required',
+): Promise<SpeechProbe> {
   if (!baseUrl) return { result: 'skipped' };
   const url = new URL('health', baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`);
   try {
@@ -602,6 +613,7 @@ export async function checkSpeech(baseUrl: string | undefined, logger: Logger): 
       } catch {
         // Best-effort drain so undici does not pin the socket on error paths.
       }
+      if (mode === 'optional') return { result: 'skipped' };
       return { result: 'fail', detail: { ready: false, phase: 'error', message: 'speech service unreachable' } };
     }
     const body: unknown = await response.json();
@@ -614,8 +626,11 @@ export async function checkSpeech(baseUrl: string | undefined, logger: Logger): 
       ...(typeof record.file === 'string' ? { file: record.file } : {}),
       ...(typeof record.message === 'string' ? { message: record.message } : {}),
     };
-    return { result: ready ? 'ok' : 'fail', detail };
+    // Optional: the container is up. Don't fail the whole install because
+    // models are still downloading for a side this boot is not using.
+    return { result: ready || mode === 'optional' ? 'ok' : 'fail', detail };
   } catch (err) {
+    if (mode === 'optional') return { result: 'skipped' };
     logger.warn({ err }, 'checkSpeech: speech service probe failed');
     return { result: 'fail', detail: { ready: false, phase: 'error', message: 'speech service unreachable' } };
   }
