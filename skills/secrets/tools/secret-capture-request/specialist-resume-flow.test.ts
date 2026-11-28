@@ -1,6 +1,10 @@
 // specialist-resume-flow.test.ts — end-to-end (no DB/LLM) flow for #995: a delegated specialist
 // mints a capture link → redeem → secret.captured → coordinator is re-entered to re-delegate.
 //
+// The handler is called directly here. In a running stack the tool's allowed_callers
+// (coordinator, setup-wizard) refuses any other agent, so a deployment that wants a specialist
+// to mint capture links adds that specialist to allowed_callers in tool.json (#2764).
+//
 // Lives in skills/secret-capture-request/ rather than src/secrets/ because this test imports
 // from both skills/ and src/, and the main tsconfig has rootDir: "src" (TS6059 would fire from
 // src/). The tsconfig.skills.json covers this tree with rootDir: "." allowing cross-tree imports.
