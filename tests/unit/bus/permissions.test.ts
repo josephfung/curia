@@ -290,6 +290,15 @@ describe('Bus Permissions', () => {
     expect(canSubscribe('agent', 'skill.activated')).toBe(false);
   });
 
+  it('lets only the system layer publish and subscribe to intent.checked (#2765)', () => {
+    expect(canPublish('system', 'intent.checked')).toBe(true);
+    expect(canSubscribe('system', 'intent.checked')).toBe(true);
+    for (const layer of ['channel', 'dispatch', 'agent', 'execution'] as const) {
+      expect(canPublish(layer, 'intent.checked')).toBe(false);
+      expect(canSubscribe(layer, 'intent.checked')).toBe(false);
+    }
+  });
+
   it('allows only the system layer to publish and subscribe to kg.nodes_merged (#2233)', () => {
     expect(canPublish('system', 'kg.nodes_merged')).toBe(true);
     expect(canSubscribe('system', 'kg.nodes_merged')).toBe(true);

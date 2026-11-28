@@ -16,6 +16,8 @@ import {
   createKgNodesMerged,
   createActivitySummary,
   createSkillActivated,
+  createIntentChecked,
+  INTENT_LABELS,
   SKILL_ACTIVATION_BY,
   type BusEvent,
 } from '../../../src/bus/events.js';
@@ -290,6 +292,21 @@ describe('Event Types', () => {
     });
     expect(SKILL_ACTIVATION_BY).toContain('wake');
     expect(SKILL_ACTIVATION_BY).toContain('onboarding');
+  });
+
+  it('creates an intent.checked event parented on the turn (#2765)', () => {
+    const event = createIntentChecked({
+      taskEventId: 'task-1',
+      conversationId: 'conv-1',
+      channelId: 'signal',
+      labels: ['scheduling'],
+      model: 'fast-model',
+    });
+    expect(event.type).toBe('intent.checked');
+    expect(event.sourceLayer).toBe('system');
+    expect(event.parentEventId).toBe('task-1');
+    expect(event.payload.labels).toEqual(['scheduling']);
+    expect(INTENT_LABELS).toEqual(['scheduling', 'none']);
   });
 
   it('type narrows via discriminated union', () => {
