@@ -13,7 +13,9 @@
 --
 --   psql "$DATABASE_URL" -v days=14 -f scripts/sql/measure-2765-intent.sql
 --
--- `days` defaults to 14 when omitted. The script prints "== done ==" last.
+-- `days` defaults to 14 when omitted. `since` (a date, e.g. -v since=2026-12-01) is when the
+-- check shipped: section 4 counts live turns from then, so pass it when the window starts
+-- before the deploy. The script prints "== done ==" last.
 
 \set ON_ERROR_STOP on
 BEGIN READ ONLY;
@@ -21,6 +23,10 @@ BEGIN READ ONLY;
 \if :{?days}
 \else
 \set days 14
+\endif
+\if :{?since}
+\else
+\set since 1970-01-01
 \endif
 
 SELECT :'days' AS window_days \gset
@@ -126,7 +132,9 @@ SELECT
 FROM j;
 
 \echo
-\echo '== 4. Turns with no check (live principal turns, text): the check failed or timed out'
+\echo '== 4. Live principal text turns with no check: failed, timed out, or no text of their own'
+-- Not anchored on the first intent.checked: if the check never succeeds, every live turn
+-- must show here as unchecked, not vanish. Pass `since` to leave out pre-deploy turns.
 WITH live AS (
   SELECT id::text AS task
   FROM audit_log
@@ -134,8 +142,7 @@ WITH live AS (
     AND source_id = 'coordinator'
     AND payload->>'liveTurn' = 'true'
     AND timestamp > now() - (:window_days || ' days')::interval
-    -- Only since the check shipped: earlier turns were never checked.
-    AND timestamp >= (SELECT min(timestamp) FROM audit_log WHERE event_type = 'intent.checked')
+    AND timestamp >= :'since'::date
 )
 SELECT
   count(*) AS live_turns,
