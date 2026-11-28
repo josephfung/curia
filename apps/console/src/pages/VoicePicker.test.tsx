@@ -19,7 +19,9 @@ beforeEach(() => {
     if (path === '/api/speech/voices') {
       return new Response(JSON.stringify({ selected: 'alba', voices: [{ id: 'alba', name: 'Alba', credit: 'x' }] }));
     }
-    return new Response(new Blob(['wav']));
+    if (path === '/api/speech/selection') return new Response(JSON.stringify({ stt: 'local', tts: 'local' }));
+    if (path === '/api/speech/preview') return new Response(new Blob(['wav']));
+    return new Response('{}', { status: 404 });
   });
   container = document.createElement('div');
   document.body.appendChild(container);
