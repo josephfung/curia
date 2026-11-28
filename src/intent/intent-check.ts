@@ -7,8 +7,9 @@
 // joins its labels to `skill.activated` on the task id to find turns where the matching
 // skill was needed but not loaded, or loaded but not needed.
 //
-// Nothing here stores or logs the message text: the event carries ids and labels, and
-// failures log the task id and the error's class only (provider errors can echo the prompt).
+// The event carries ids and labels only, and failures log the task id and the error's class
+// only (provider errors can echo the prompt). The prompt itself, principal's words included,
+// is archived with the llm.call like every infraLlm call's, as the turn's own calls already are.
 
 import type { EventBus } from '../bus/bus.js';
 import { createIntentChecked, INTENT_LABELS, type IntentLabel } from '../bus/events.js';

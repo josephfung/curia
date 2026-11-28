@@ -431,7 +431,8 @@ export class Dispatcher {
       priorTurnActions?: PriorTurnActions;
       /**
        * The principal's own words on a live coordinator turn, for the intent check once the
-       * turn replies (#2765). Messages drained into the turn are appended. Never persisted.
+       * turn replies (#2765). Messages drained into the turn are appended. In memory only: the
+       * routing entry is never written anywhere.
        */
       intentText?: string;
     }
