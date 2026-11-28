@@ -165,9 +165,10 @@ source "$SCRIPT_DIR/scripts/setup-common.sh"
 # which lacks the helpers this installer calls (#2357). Fetch this release's
 # copy over it once; if that still lacks them (a CURIA_VERSION older than this
 # installer), stop and point at that release's own install.sh.
-# Each helper named here is the newest one some release added (#2357, #2749).
+# Each helper named here is the newest one some release added (#2357, #2749, #2470).
 setup_common_is_current() {
-  declare -F ensure_livekit_env >/dev/null && declare -F choose_provider_setup >/dev/null
+  declare -F ensure_livekit_env >/dev/null && declare -F choose_provider_setup >/dev/null \
+    && declare -F speech_state >/dev/null
 }
 if ! setup_common_is_current; then
   download_to "$(bundle_asset_url scripts/setup-common.sh setup-common.sh)" "$SCRIPT_DIR/scripts/setup-common.sh" || true

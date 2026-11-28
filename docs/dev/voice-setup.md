@@ -308,12 +308,16 @@ Enter these in **Settings → Channels → Voice**:
 - `channel.voice.livekit_url`
 - `channel.voice.livekit_api_key`
 - `channel.voice.livekit_api_secret`
+
+Cloud speech also needs these. Speech on this server ([Local speech](#local-speech))
+needs none of them:
+
 - `channel.voice.deepgram_api_key`
 - `channel.voice.cartesia_api_key`
-- `channel.voice.cartesia_voice_id` — the voice to speak in. Pick one from
-  [play.cartesia.ai](https://play.cartesia.ai) and copy its voice id (a UUID).
-  Required: Cartesia cannot synthesize a reply without it, so the channel stays
-  disabled until it is set.
+- `channel.voice.tts_voice` (shown as "Spoken voice") — the Cartesia voice id
+  (a UUID) to speak in. Pick one from [play.cartesia.ai](https://play.cartesia.ai).
+  Required for Cartesia, so the channel stays disabled until it is set. An older
+  install's `cartesia_voice_id` is still read when `tts_voice` is empty.
 
 Then install/enable the Voice channel and restart Curia. The runtime reads the
 vault values on startup; changing a key does not affect already-running calls.

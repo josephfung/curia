@@ -474,6 +474,9 @@ export function VoiceStep({ task, principal, fields, contactId, onSaved, onConti
   const reachable = health.check === 'ok' || (health.check === 'fail' && health.message !== 'speech service unreachable');
   const [speech, setSpeech] = useState<SpeechChoice | null>(null);
   const [speechError, setSpeechError] = useState('');
+  // Two picks must not interleave their PUTs, or the vault ends half one, half the other.
+  const [speechSaving, setSpeechSaving] = useState(false);
+  const speechSavingRef = useRef(false);
   useEffect(() => {
     if (health.check === 'loading') return;
     setSpeech((current) => current ?? speechChoice(stored, reachable));
@@ -481,6 +484,18 @@ export function VoiceStep({ task, principal, fields, contactId, onSaved, onConti
 
   async function pickSpeech(next: SpeechChoice): Promise<void> {
     if (next === 'local' && !reachable) return;
+    if (speechSavingRef.current) return;
+    speechSavingRef.current = true;
+    setSpeechSaving(true);
+    try {
+      await writeSpeech(next);
+    } finally {
+      speechSavingRef.current = false;
+      setSpeechSaving(false);
+    }
+  }
+
+  async function writeSpeech(next: SpeechChoice): Promise<void> {
     const writes: Array<[string, string]> = next === 'local'
       ? [['stt_provider', 'local'], ['tts_provider', 'local']]
       : [['stt_provider', 'deepgram'], ['tts_provider', 'cartesia']];
@@ -530,6 +545,7 @@ export function VoiceStep({ task, principal, fields, contactId, onSaved, onConti
           <ChoiceGroup<SpeechChoice>
             label="Where speech runs"
             value={speech}
+            disabled={speechSaving}
             onChange={(next) => { void pickSpeech(next); }}
             options={[
               {
