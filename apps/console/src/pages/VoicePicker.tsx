@@ -5,6 +5,7 @@
 // name, or a wav in the models volume. The speech service rejects a path.
 import { useEffect, useState, type JSX } from 'react';
 import { apiFetch } from '../api';
+import { CARTESIA_VOICE_HINT, isCartesiaVoiceId } from './cartesia-voice';
 import { ChoiceGroup } from './setup/setup-ui';
 
 interface VoiceCard {
@@ -43,8 +44,10 @@ export function VoicePicker(props: { allowOverride?: boolean; preferLocal?: bool
       if (voicesRes.ok) {
         const body = await voicesRes.json() as VoicesResponse;
         setVoices(body.voices);
-        setSelected(typeof body.selected === 'string' ? body.selected : '');
-        setVoiceId(typeof body.selected === 'string' ? body.selected : '');
+        const chosen = typeof body.selected === 'string' ? body.selected : '';
+        setSelected(chosen);
+        // A process that booted local reports alba. That is not a Cartesia id.
+        setVoiceId(isCartesiaVoiceId(chosen) ? chosen : '');
         boot = typeof body.provider === 'string' ? body.provider : null;
         setLoad('ready');
       } else {
@@ -113,12 +116,15 @@ export function VoicePicker(props: { allowOverride?: boolean; preferLocal?: bool
           <button
             type="button"
             className="btn"
-            disabled={voiceId.trim().length === 0}
+            disabled={!isCartesiaVoiceId(voiceId)}
             onClick={() => { void save(voiceId.trim()); }}
           >
             Save voice
           </button>
         </label>
+        {voiceId.trim().length > 0 && !isCartesiaVoiceId(voiceId) && (
+          <p className="setup-status">{CARTESIA_VOICE_HINT}</p>
+        )}
         {status && <p className="setup-status">{status}</p>}
       </div>
     );

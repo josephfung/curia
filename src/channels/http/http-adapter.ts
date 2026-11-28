@@ -163,7 +163,7 @@ export interface HttpAdapterConfig {
   speechPreview?: Omit<SpeechPreviewOptions, 'webAppBootstrapSecret' | 'sessions'>;
   /** A vault set or delete landed. Used to drop a cached spoken voice. */
   onVaultSecretChanged?: (name: string) => void;
-  /** The saved speech providers, read from the vault on each request. */
+  /** The speech providers this install resolves, read from the vault on each request. */
   speechSelection?: () => Promise<{ stt: string | null; tts: string | null }>;
   /** Backs /api/registry/principal-mailboxes/* (#2475). Absent in setup-required mode. */
   principalMailboxConsole?: Pick<

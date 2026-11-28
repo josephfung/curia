@@ -12,6 +12,7 @@ import { saveSetupFields, type MessagingRoute, type SetupFields, type VoiceRoute
 import { atSentenceStart, sharedLatestSaver, type ChecklistTask } from './setup-steps.js';
 import { ChoiceGroup, StatusLine, StepFooter } from './setup-ui.js';
 import { VoicePicker } from '../VoicePicker';
+import { CARTESIA_VOICE_HINT, isCartesiaVoiceId } from '../cartesia-voice';
 import {
   ChannelCredentialsForm,
   PrincipalIdentityField,
@@ -364,7 +365,13 @@ const CLOUD_STT: readonly FieldSpec[] = [
 ];
 const CLOUD_TTS: readonly FieldSpec[] = [
   { key: 'cartesia_api_key', label: 'Cartesia API key', hint: 'text to speech' },
-  { key: 'tts_voice', label: 'Curia’s voice', hint: 'a Cartesia voice ID, from play.cartesia.ai. A Pocket name such as alba is not one.', placeholder: 'a voice ID' },
+  {
+    key: 'tts_voice',
+    label: 'Curia’s voice',
+    hint: 'a Cartesia voice ID, from play.cartesia.ai. A Pocket name such as alba is not one.',
+    placeholder: 'a voice ID',
+    invalid: (value) => (isCartesiaVoiceId(value) ? null : CARTESIA_VOICE_HINT),
+  },
 ];
 
 type SpeechChoice = 'local' | 'cloud';
@@ -381,7 +388,8 @@ interface StoredSpeech {
   tts: string | null;
 }
 
-/** The radio follows the vault. Health only says whether local is available. */
+/** The radio follows what /api/speech/selection resolved. Health is the default
+ *  only when that resolution is neither side: nothing stored and no cloud key. */
 export function speechChoice(stored: StoredSpeech | null, reachable: boolean): SpeechChoice | null {
   if (!stored) return null;
   if (stored.stt === 'local' && stored.tts === 'local') return 'local';

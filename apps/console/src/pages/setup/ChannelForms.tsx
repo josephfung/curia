@@ -21,6 +21,8 @@ export interface FieldSpec {
   placeholder?: string;
   /** A phone number: saved as E.164 (see normalizePhone). */
   phone?: boolean;
+  /** Refuse a typed value. Save stays disabled, and the message says why. */
+  invalid?: (value: string) => string | null;
 }
 
 /**
@@ -144,6 +146,11 @@ export function ChannelCredentialsForm(props: {
       const submitted = valuesRef.current[f.key] ?? '';
       const raw = submitted.trim();
       if (!raw) continue;
+      const problem = f.invalid?.(raw) ?? null;
+      if (problem) {
+        setMessage({ kind: 'error', text: problem });
+        return false;
+      }
       if (!f.phone) { typed.push({ f, value: raw, submitted }); continue; }
       const phone = normalizePhone(raw);
       if ('error' in phone) {
@@ -232,6 +239,10 @@ export function ChannelCredentialsForm(props: {
   useImperativeHandle(props.ref, () => ({ flush }));
 
   const dirty = Object.values(values).some((v) => v.trim() !== '');
+  const blocked = fields.map((f) => {
+    const raw = (values[f.key] ?? '').trim();
+    return raw ? f.invalid?.(raw) ?? null : null;
+  }).find((msg): msg is string => msg !== null) ?? null;
   return (
     <form className="setup-fields" onSubmit={submitWith(flush)} noValidate>
       {fields.map((f) => (
@@ -253,7 +264,8 @@ export function ChannelCredentialsForm(props: {
           />
         </label>
       ))}
-      <SaveButton dirty={dirty} saving={saving} />
+      <SaveButton dirty={dirty && blocked === null} saving={saving} />
+      {blocked && <p className="setup-status attention" role="status">{blocked}</p>}
       {message && (
         <p className={`setup-status ${message.kind === 'ok' ? 'ok' : 'attention'}`} role={message.kind === 'error' ? 'alert' : 'status'}>
           {message.text}

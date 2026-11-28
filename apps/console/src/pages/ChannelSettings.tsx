@@ -4,6 +4,7 @@ import { MobileMenuContext } from '../context/MobileMenu.js';
 import { Sidebar } from '../components/Sidebar.js';
 import { Topbar } from '../components/Topbar.js';
 import { apiFetch } from '../api.js';
+import { CARTESIA_VOICE_HINT, isCartesiaVoiceId } from './cartesia-voice';
 import { useTheme } from '../hooks/useTheme.js';
 import { EmailAccountsSection } from '../components/EmailAccountsSection.js';
 
@@ -82,7 +83,15 @@ function CredentialRow({ channel, field, onSaved }: {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
+  const voiceProblem = channel === 'voice' && field.key === 'tts_voice' && value.trim().length > 0 && !isCartesiaVoiceId(value)
+    ? CARTESIA_VOICE_HINT
+    : null;
+
   const save = useCallback(async () => {
+    if (channel === 'voice' && field.key === 'tts_voice' && !isCartesiaVoiceId(value)) {
+      setErr(CARTESIA_VOICE_HINT);
+      return;
+    }
     setBusy(true);
     setErr(null);
     try {
@@ -124,12 +133,13 @@ function CredentialRow({ channel, field, onSaved }: {
         <button
           type="button"
           className="btn btn-secondary btn-sm"
-          disabled={busy || value.length === 0}
+          disabled={busy || value.length === 0 || voiceProblem !== null}
           onClick={() => void save()}
         >
           Save
         </button>
       </div>
+      {voiceProblem && <p className="autonomy-error" style={{ margin: 0 }}>{voiceProblem}</p>}
       {err && <p className="autonomy-error" style={{ margin: 0 }}>{err}</p>}
     </div>
   );

@@ -4586,11 +4586,21 @@ async function main(): Promise<void> {
       }
     },
     speechSelection: async () => {
-      const [stt, tts] = await Promise.all([
+      const [sttRaw, ttsRaw, deepgramKey, cartesiaKey] = await Promise.all([
         secretsService.get('channel.voice.stt_provider'),
         secretsService.get('channel.voice.tts_provider'),
+        secretsService.get('channel.voice.deepgram_api_key'),
+        secretsService.get('channel.voice.cartesia_api_key'),
       ]);
-      return { stt: stt?.trim() || null, tts: tts?.trim() || null };
+      // What this install will run, not the raw rows. Nothing stored plus a
+      // cloud key is cloud, which is what the Voice step's radio must show.
+      const selection = resolveSpeechSelection({
+        sttProvider: sttRaw ?? undefined,
+        ttsProvider: ttsRaw ?? undefined,
+        deepgramConfigured: Boolean(deepgramKey?.trim()),
+        cartesiaConfigured: Boolean(cartesiaKey?.trim()),
+      });
+      return { stt: selection.stt, tts: selection.tts };
     },
     executiveProfileService,
     contactService,

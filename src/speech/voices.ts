@@ -30,11 +30,6 @@ export function isVoiceName(value: string): boolean {
   return VOICE_NAME.test(value);
 }
 
-/** One of the six picker names. A Cartesia id is not one of these. */
-export function isCuratedVoice(value: string): boolean {
-  return CURATED_VOICES.some((voice) => voice.id === value);
-}
-
 /** Cartesia voice ids are UUIDs. A Pocket name is not. */
 export function isCartesiaVoiceId(value: string): boolean {
   return isUuid(value.trim());

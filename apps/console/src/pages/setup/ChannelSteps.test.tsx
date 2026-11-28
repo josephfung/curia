@@ -54,7 +54,7 @@ afterEach(() => {
 });
 
 describe('speech choice', () => {
-  it('follows the vault, and uses health only when nothing is stored', () => {
+  it('follows the resolved providers, and uses health only when neither side resolved', () => {
     expect(speechChoice({ stt: 'deepgram', tts: 'cartesia' }, true)).toBe('cloud');
     expect(speechChoice({ stt: 'local', tts: 'local' }, false)).toBe('local');
     expect(speechChoice({ stt: null, tts: null }, true)).toBe('local');
