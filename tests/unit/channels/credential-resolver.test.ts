@@ -82,4 +82,65 @@ describe('channelCredentialStatus', () => {
     expect(res.requiredResolvable).toBe(true);
     expect(res.fields).toEqual([]);
   });
+
+  const voice = getChannelDescriptor('voice')!;
+  const livekit = {
+    'channel.voice.livekit_url': 'ws://localhost:7880',
+    'channel.voice.livekit_api_key': 'key',
+    'channel.voice.livekit_api_secret': 'secret',
+  };
+
+  it('requires the cloud speech keys when no provider is chosen', async () => {
+    const res = await channelCredentialStatus({ secrets: fakeSecrets(livekit), env: {} }, voice);
+    expect(res.requiredResolvable).toBe(false);
+  });
+
+  it('treats saved cloud keys and no choice as cloud, and resolves', async () => {
+    const res = await channelCredentialStatus({
+      secrets: fakeSecrets({
+        ...livekit,
+        'channel.voice.deepgram_api_key': 'dg',
+        'channel.voice.cartesia_api_key': 'ca',
+        'channel.voice.cartesia_voice_id': 'voice',
+      }),
+      env: {},
+    }, voice);
+    expect(res.requiredResolvable).toBe(true);
+  });
+
+  it('does not require a cloud key for a side explicitly set to local', async () => {
+    const res = await channelCredentialStatus({
+      secrets: fakeSecrets({
+        ...livekit,
+        'channel.voice.stt_provider': 'local',
+        'channel.voice.tts_provider': 'local',
+      }),
+      env: {},
+    }, voice);
+    expect(res.requiredResolvable).toBe(true);
+  });
+
+  it('requires Cartesia when only STT is local and Cartesia is not saved', async () => {
+    const res = await channelCredentialStatus({
+      secrets: fakeSecrets({
+        ...livekit,
+        'channel.voice.stt_provider': 'local',
+      }),
+      env: {},
+    }, voice);
+    expect(res.requiredResolvable).toBe(false);
+  });
+
+  it('resolves a mixed install: local STT and saved Cartesia', async () => {
+    const res = await channelCredentialStatus({
+      secrets: fakeSecrets({
+        ...livekit,
+        'channel.voice.stt_provider': 'local',
+        'channel.voice.cartesia_api_key': 'ca',
+        'channel.voice.cartesia_voice_id': 'voice',
+      }),
+      env: {},
+    }, voice);
+    expect(res.requiredResolvable).toBe(true);
+  });
 });

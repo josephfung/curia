@@ -133,6 +133,11 @@ export interface SetupCheckDeps {
   browserReady: () => boolean;
   /** Asks LiveKit itself, with the saved keys, whether it answers. */
   livekitProbe: () => Promise<LiveKitProbeResult>;
+  /**
+   * Whether this install can place a voice call. Bedrock's LLM does not stream,
+   * so calls cannot run; the Voice task then does not block setup.
+   */
+  voiceCalls: () => 'available' | 'bedrock';
   logger: Logger;
 }
 
@@ -214,6 +219,12 @@ async function checkMessaging(deps: SetupCheckDeps, route: MessagingRoute | null
 }
 
 async function checkVoice(deps: SetupCheckDeps, route: VoiceRoute | null): Promise<CheckResult> {
+  // Bedrock cannot stream a call (bedrock.ts). Saying so, and not blocking, is
+  // the only way a Bedrock install reaches setup_complete: LiveKit is never
+  // seeded there, so the probe below would otherwise stay on no_keys.
+  if (deps.voiceCalls() === 'bedrock') {
+    return { done: true, detail: "Voice calls aren't available with Bedrock." };
+  }
   if (!route) return { done: false, detail: 'Choose how the principal will talk to Curia.' };
   // A started channel and saved keys do not mean LiveKit is up (#2357).
   const livekit = await deps.livekitProbe();
@@ -314,7 +325,8 @@ export async function evaluateChecklist(catalog: CatalogTask[], deps: SetupCheck
       status: r.done ? 'done' : 'pending',
       // Every pending task says why, for the Setup page and the setup guide alike. A check
       // that gives no reason gets a plain one rather than none.
-      ...(!r.done ? { detail: r.detail ?? 'Not set up yet.' } : {}),
+      // A done task can still carry a note (Bedrock: calls aren't available).
+      ...(!r.done ? { detail: r.detail ?? 'Not set up yet.' } : (r.detail ? { detail: r.detail } : {})),
       ...(r.restartRequired ? { restart_required: true as const } : {}),
       ...(check.type === 'vault_secrets_all' ? { vault_keys: check.keys, done_means: 'credentials_saved' as const } : {}),
     };

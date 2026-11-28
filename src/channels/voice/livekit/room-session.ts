@@ -55,6 +55,12 @@ export interface LiveKitRoomSessionConfig {
 
 const DEFAULT_INBOUND_SAMPLE_RATE = 16000;
 const DEFAULT_PUBLISH_SAMPLE_RATE = 24000;
+/**
+ * How long to hold the greeting for a caller subscription. Past this, publish
+ * anyway: a missed event must not mute the call. LiveKit otherwise drops
+ * frames that arrive before the browser subscribes (#2470).
+ */
+const CALLER_SUBSCRIBE_WAIT_MS = 5_000;
 
 /** Set by the console before a Mute-button press. An OS mute leaves it unset. */
 const USER_MUTE_ATTRIBUTE = 'curia.mute';
@@ -80,11 +86,41 @@ export class LiveKitRoomSession implements AudioTransport {
   private connected = false;
   private disconnecting = false;
   private closeEmitted = false;
+  private subscribedSettled = false;
+  private subscribeTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly callerSubscribed: Promise<void>;
+  private resolveSubscribed!: () => void;
 
   constructor(private readonly config: LiveKitRoomSessionConfig) {
     this.log = config.logger.child({ component: 'livekit-room-session' });
     this.inboundSampleRate = config.inboundSampleRate ?? DEFAULT_INBOUND_SAMPLE_RATE;
     this.publishSampleRate = config.publishSampleRate ?? DEFAULT_PUBLISH_SAMPLE_RATE;
+    this.callerSubscribed = new Promise(resolve => {
+      this.resolveSubscribed = resolve;
+    });
+  }
+
+  /** Resolves when the caller subscribes, or after the wait, or on disconnect. */
+  whenCallerSubscribed(): Promise<void> {
+    return this.callerSubscribed;
+  }
+
+  private settleCallerSubscription(how: 'subscribed' | 'timeout' | 'disconnect'): void {
+    if (this.subscribedSettled) return;
+    this.subscribedSettled = true;
+    if (this.subscribeTimer) {
+      clearTimeout(this.subscribeTimer);
+      this.subscribeTimer = null;
+    }
+    if (how === 'subscribed') {
+      this.log.info('caller subscribed to agent audio');
+    } else if (how === 'timeout') {
+      this.log.warn(
+        { waitMs: CALLER_SUBSCRIBE_WAIT_MS },
+        'caller did not subscribe to agent audio; publishing the greeting anyway',
+      );
+    }
+    this.resolveSubscribed();
   }
 
   private async loadRtc(): Promise<RtcModule> {
@@ -126,6 +162,12 @@ export class LiveKitRoomSession implements AudioTransport {
       room.on(rtc.RoomEvent.TrackSubscribed, (track: RemoteTrack) => {
         if (track.kind !== rtc.TrackKind.KIND_AUDIO) return;
         this.startConsuming(rtc, track);
+      });
+
+      // The browser drops agent audio that arrives before it subscribes.
+      // Registered before connect so a subscription during publishTrack is not missed.
+      room.on(rtc.RoomEvent.LocalTrackSubscribed, () => {
+        this.settleCallerSubscription('subscribed');
       });
 
       // Caller closed the console tab / lost WebRTC — tear the Curia session down
@@ -175,6 +217,13 @@ export class LiveKitRoomSession implements AudioTransport {
         track,
         new rtc.TrackPublishOptions({ source: rtc.TrackSource.SOURCE_MICROPHONE }),
       );
+
+      if (!this.subscribedSettled) {
+        this.subscribeTimer = setTimeout(() => {
+          this.settleCallerSubscription('timeout');
+        }, CALLER_SUBSCRIBE_WAIT_MS);
+        this.subscribeTimer.unref?.();
+      }
 
       this.seedCallerMute(rtc, room);
 
@@ -313,6 +362,8 @@ export class LiveKitRoomSession implements AudioTransport {
     if (this.disconnecting) return;
     this.disconnecting = true;
     this.connected = false;
+    // A greeting still waiting on subscription must not hang the turn.
+    this.settleCallerSubscription('disconnect');
 
     for (const reader of this.readers) {
       try {

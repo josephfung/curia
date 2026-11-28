@@ -15,6 +15,10 @@ export class FakeAudioTransport implements AudioTransport {
   private readonly remoteCallbacks: Array<(frame: PcmFrame) => void> = [];
   private readonly closeCallbacks: Array<(reason: AudioTransportCloseReason) => void> = [];
   private readonly callerMutedCallbacks: Array<(muted: boolean) => void> = [];
+  /** How many times the runtime waited on the caller's subscription. */
+  subscriptionWaits = 0;
+  private subscribedResolve: () => void = () => {};
+  private subscribed: Promise<void> = Promise.resolve();
 
   async connect(): Promise<void> {
     this.connected = true;
@@ -35,6 +39,25 @@ export class FakeAudioTransport implements AudioTransport {
 
   onCallerMuted(cb: (muted: boolean) => void): void {
     this.callerMutedCallbacks.push(cb);
+  }
+
+  /**
+   * Hold the greeting until markCallerSubscribed(). Default is already
+   * subscribed, so tests that do not care about the race are unchanged.
+   */
+  holdCallerSubscription(): void {
+    this.subscribed = new Promise(resolve => {
+      this.subscribedResolve = resolve;
+    });
+  }
+
+  markCallerSubscribed(): void {
+    this.subscribedResolve();
+  }
+
+  whenCallerSubscribed(): Promise<void> {
+    this.subscriptionWaits += 1;
+    return this.subscribed;
   }
 
   async publishAudio(frame: PcmFrame): Promise<void> {

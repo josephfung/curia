@@ -425,6 +425,60 @@ describe('VoiceRuntime', () => {
     expect(() => makeRuntime({ llm: nonStreaming })).toThrow(/stream/);
   });
 
+  it('holds the greeting until the caller has subscribed', async () => {
+    const llm = new FakeStreamProvider([replyScript('Good evening.')]);
+    const transport = new FakeAudioTransport();
+    transport.holdCallerSubscription();
+    const { runtime } = makeRuntime({ llm, tts: new SlowTtsProvider(1, 0), transport });
+
+    await runtime.startSession({
+      sessionId: 'greet-wait',
+      conversationId: 'voice:greet-wait',
+      roomName: 'voice-greet-wait',
+      agentToken: 'tok',
+      caller: principalCaller(),
+    });
+
+    await until(() => expect(transport.subscriptionWaits).toBeGreaterThan(0));
+    expect(transport.publishedFrames).toHaveLength(0);
+    transport.markCallerSubscribed();
+    await waitForPublishedFrame(transport);
+    await runtime.endSession('greet-wait', 'test');
+  });
+
+  it('logs voice.stt_final_ms from the final word timing', async () => {
+    const lines: Array<{ obj: unknown; msg?: string }> = [];
+    const cap = {
+      info(obj: unknown, msg?: string) { lines.push({ obj, msg }); },
+      warn() {},
+      error() {},
+      debug() {},
+      fatal() {},
+      trace() {},
+      child() { return cap; },
+    } as unknown as Logger;
+    const { runtime, stt } = makeRuntime({
+      llm: new FakeStreamProvider([]),
+      logger: cap,
+    });
+    await runtime.startSession({
+      sessionId: 'stt-final',
+      conversationId: 'voice:stt-final',
+      roomName: 'voice-stt-final',
+      agentToken: 'tok',
+      caller: principalCaller(),
+      openingGreeting: false,
+    });
+    stt.emit({ text: 'hello', isFinal: true, speechFinal: true, speechEndedAgoMs: 180 });
+    await until(() => {
+      expect(lines.some((line) => line.msg === 'voice STT final')).toBe(true);
+    });
+    expect(lines.find((line) => line.msg === 'voice STT final')?.obj).toMatchObject({
+      'voice.stt_final_ms': 180,
+    });
+    await runtime.endSession('stt-final', 'test');
+  });
+
   it('runs a full turn: publishes inbound.message and speaks TTS frames', async () => {
     const llm = new FakeStreamProvider([
       [

@@ -611,6 +611,8 @@ interface ActiveSession {
   /** Per-session resolved caller — drives prompt audience, senderId, liveTurn gates. */
   caller: VoiceCallerContext;
   transport: AudioTransport;
+  /** Resolves once the caller can hear Curia. The greeting waits on it (#2470). */
+  callerSubscribed: Promise<void>;
   stt: SttSession;
   publishSampleRate: number;
   history: Message[];
@@ -844,6 +846,7 @@ export class VoiceRuntime {
         roomName: params.roomName,
         caller: params.caller,
         transport,
+        callerSubscribed: transport.whenCallerSubscribed?.() ?? Promise.resolve(),
         stt,
         publishSampleRate,
         history: [],
@@ -1007,6 +1010,14 @@ export class VoiceRuntime {
         session.wordsSinceEndOfSpeech = false;
         session.pendingFragments += 1;
         session.turnStats.utterances += 1;
+      }
+      // End of the caller's speech to this final. Absent without word timings;
+      // a guessed clock would not be the latency the field documents.
+      if (closedWords && event.speechEndedAgoMs !== undefined) {
+        this.log.info(
+          { sessionId: session.sessionId, 'voice.stt_final_ms': event.speechEndedAgoMs },
+          'voice STT final',
+        );
       }
       if (session.pendingFinalText.trim().length === 0) return;
 
@@ -1761,6 +1772,11 @@ export class VoiceRuntime {
           sampleRate: session.publishSampleRate,
           signal: controller.signal,
         })) {
+          if (controller.signal.aborted || session.ending || session.callerMuted) break;
+          // LiveKit drops audio published before the caller subscribes, which
+          // clips the greeting. Later frames await an already-settled promise.
+          // The wait is before first-audio accounting so ttfa is what is heard.
+          await session.callerSubscribed;
           if (controller.signal.aborted || session.ending || session.callerMuted) break;
           opts.onFirstAudio?.();
           const arrivedAt = Date.now();

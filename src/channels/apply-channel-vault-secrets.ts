@@ -69,6 +69,8 @@ export async function applyChannelVaultSecrets(
     voiceDeepgramApiKey,
     voiceCartesiaApiKey,
     voiceCartesiaVoiceId,
+    voiceSttProvider,
+    voiceTtsProvider,
   ] = await Promise.all([
     resolve('channel.email.nylas_api_key', 'NYLAS_API_KEY', config.nylasApiKey),
     // Region precedence is applied below, per candidate: an invalid vault value must not
@@ -93,6 +95,8 @@ export async function applyChannelVaultSecrets(
     // Not a secret (a Cartesia voice id), but sits with the voice creds so the
     // console can set it; TTS cannot synthesize without it.
     readVaultKey(secrets, 'channel.voice.cartesia_voice_id', logger),
+    readVaultKey(secrets, 'channel.voice.stt_provider', logger),
+    readVaultKey(secrets, 'channel.voice.tts_provider', logger),
   ]);
 
   config.nylasApiKey = nylasApiKey;
@@ -136,6 +140,8 @@ export async function applyChannelVaultSecrets(
   config.voiceDeepgramApiKey = voiceDeepgramApiKey;
   config.voiceCartesiaApiKey = voiceCartesiaApiKey;
   config.voiceCartesiaVoiceId = voiceCartesiaVoiceId;
+  config.voiceSttProvider = voiceSttProvider;
+  config.voiceTtsProvider = voiceTtsProvider;
 
   // Names only — never values. Lets an operator confirm which channel creds the vault/env
   // supplied vs. which are absent (feature-off), the same debuggability win as applyVaultSecrets.
@@ -155,6 +161,8 @@ export async function applyChannelVaultSecrets(
     'channel.voice.deepgram_api_key': voiceDeepgramApiKey !== undefined,
     'channel.voice.cartesia_api_key': voiceCartesiaApiKey !== undefined,
     'channel.voice.cartesia_voice_id': voiceCartesiaVoiceId !== undefined,
+    'channel.voice.stt_provider': voiceSttProvider !== undefined,
+    'channel.voice.tts_provider': voiceTtsProvider !== undefined,
   };
   logger.info({ present }, 'Applied channel credentials onto config (vault ▸ env ▸ config)');
 }

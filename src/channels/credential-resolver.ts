@@ -4,6 +4,7 @@
 // Config resolution lives in the caller (index.ts) because it depends on already-parsed
 // config shapes (e.g. multi-account email); the caller passes the satisfied key names in.
 import type { ChannelDescriptor } from './catalog.js';
+import { voiceRequiredKeys } from '../speech/selection.js';
 
 export type CredentialSource = 'vault' | 'env' | 'config' | 'missing';
 
@@ -55,6 +56,8 @@ export async function channelCredentialStatus(
   const env = deps.env ?? process.env;
   const configKeys = deps.configResolvedKeys ?? new Set<string>();
   const fields: CredentialFieldStatus[] = [];
+  /** Cleaned vault/env value per field. Config-sourced keys have no value here. */
+  const valueByKey = new Map<string, string | undefined>();
 
   for (const field of descriptor.credentialFields) {
     // Vault read is isolated per field: a transient vault failure must not abort the
@@ -81,9 +84,21 @@ export async function channelCredentialStatus(
     else source = 'missing';
 
     fields.push({ key: field.key, label: field.label, secret: field.secret, configured: source !== 'missing', source });
+    valueByKey.set(field.key, vaultClean ?? envClean);
   }
 
   const byKey = new Map(fields.map(f => [f.key, f]));
-  const requiredResolvable = descriptor.requiredSecretKeys.every(k => byKey.get(k)?.configured === true);
+  const configured = (key: string): boolean => byKey.get(key)?.configured === true;
+  // Voice's cloud keys are required only for the provider actually in use.
+  // Every other channel keeps the static list on the descriptor.
+  const required = descriptor.name === 'voice'
+    ? voiceRequiredKeys({
+        sttProvider: valueByKey.get('stt_provider'),
+        ttsProvider: valueByKey.get('tts_provider'),
+        deepgramConfigured: configured('deepgram_api_key'),
+        cartesiaConfigured: configured('cartesia_api_key'),
+      })
+    : descriptor.requiredSecretKeys;
+  const requiredResolvable = required.every(k => configured(k));
   return { fields, requiredResolvable };
 }

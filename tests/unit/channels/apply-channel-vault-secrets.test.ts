@@ -49,6 +49,8 @@ function baseConfig(): Config {
     voiceDeepgramApiKey: undefined,
     voiceCartesiaApiKey: undefined,
     voiceCartesiaVoiceId: undefined,
+    voiceSttProvider: undefined,
+    voiceTtsProvider: undefined,
     voiceModel: undefined,
   };
 }
@@ -194,6 +196,8 @@ describe('applyChannelVaultSecrets', () => {
       'channel.voice.livekit_api_key',
       'channel.voice.livekit_api_secret',
       'channel.voice.livekit_url',
+      'channel.voice.stt_provider',
+      'channel.voice.tts_provider',
     ]);
     // No list() / listUserNames() method should even be invoked (the fake doesn't have them).
     expect('list' in secrets).toBe(false);

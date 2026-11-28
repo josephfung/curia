@@ -140,7 +140,7 @@ import { VoiceRuntime } from './channels/voice/voice-runtime.js';
 import { VOICE_TOOL_NAMES, withVoiceSpokenNotes } from './channels/voice/voice-tools.js';
 import { invokeVoiceToolAudited } from './channels/voice/voice-tool-audit.js';
 import { evaluateVoiceModelCapabilities } from './channels/voice/voice-model-capabilities.js';
-import { DeepgramSttProvider, CartesiaTtsProvider, SpeechMediaService } from './speech/index.js';
+import { createSpeechProviders, SpeechMediaService } from './speech/index.js';
 import { LiveKitRoomSession } from './channels/voice/livekit/room-session.js';
 import { deleteVoiceRoom, listVoiceRooms } from './channels/voice/livekit/token.js';
 import { liveKitJoinUrl } from './channels/voice/livekit/server-url.js';
@@ -1245,6 +1245,14 @@ async function main(): Promise<void> {
   // into the adapters; outbound voice notes (#1601) will too. Streaming voice
   // still builds its own STT/TTS providers below.
   let speechMediaService: SpeechMediaService | undefined;
+  // Built once and shared by voice notes and the voice runtime (#2470).
+  const speech = createSpeechProviders({
+    sttProvider: config.voiceSttProvider,
+    ttsProvider: config.voiceTtsProvider,
+    deepgramApiKey: config.voiceDeepgramApiKey,
+    cartesiaApiKey: config.voiceCartesiaApiKey,
+    cartesiaVoiceId: config.voiceCartesiaVoiceId,
+  }, logger);
   if (config.smsApiKey && config.smsFromNumber && config.smsWebhookPublicKey) {
     smsClient = new SmsClient({
       apiKey: config.smsApiKey,
@@ -1257,17 +1265,21 @@ async function main(): Promise<void> {
     logger.warn('SMS Telnyx credentials not fully configured — SMS channel disabled. Set them in the console (Settings → Channels → SMS); Telnyx credentials are vault-only (no env fallback).');
   }
 
-  if (config.voiceDeepgramApiKey && config.voiceCartesiaApiKey && config.voiceCartesiaVoiceId) {
+  if (speech.stt && speech.tts) {
     speechMediaService = new SpeechMediaService({
-      stt: new DeepgramSttProvider(config.voiceDeepgramApiKey, logger),
-      tts: new CartesiaTtsProvider(config.voiceCartesiaApiKey, logger, config.voiceCartesiaVoiceId),
+      stt: speech.stt,
+      tts: speech.tts,
       logger,
     });
-    logger.info('Speech media service ready (batch STT/TTS for voice notes)');
+    logger.info(
+      { stt: speech.selection.stt, tts: speech.selection.tts },
+      'Speech media service ready (batch STT/TTS for voice notes)',
+    );
   } else {
     logger.warn(
-      'Speech media credentials incomplete — batch STT/TTS unavailable. '
-      + 'Set Deepgram and Cartesia (including voice ID) under Settings → Channels → Voice.',
+      { stt: speech.selection.stt, tts: speech.selection.tts, missing: speech.missing },
+      'Speech providers incomplete — batch STT/TTS unavailable. '
+      + 'Choose providers under Settings → Channels → Voice.',
     );
   }
 
@@ -1275,13 +1287,18 @@ async function main(): Promise<void> {
     config.voiceLivekitUrl &&
     config.voiceLivekitApiKey &&
     config.voiceLivekitApiSecret &&
-    config.voiceDeepgramApiKey &&
-    config.voiceCartesiaApiKey &&
-    config.voiceCartesiaVoiceId
+    speech.stt &&
+    speech.tts
   ) {
-    logger.info({ hasVoiceModelOverride: config.voiceModel !== undefined }, 'Voice credentials configured (LiveKit + STT/TTS)');
+    logger.info(
+      { hasVoiceModelOverride: config.voiceModel !== undefined, stt: speech.selection.stt, tts: speech.selection.tts },
+      'Voice credentials configured (LiveKit + STT/TTS)',
+    );
   } else {
-    logger.warn('Voice credentials not fully configured — voice channel disabled. Set the LiveKit, Deepgram, and Cartesia values (including the Cartesia voice ID) in the console (Settings → Channels → Voice); credentials are vault-only (no env fallback).');
+    logger.warn(
+      { stt: speech.selection.stt, tts: speech.selection.tts, missing: speech.missing },
+      'Voice credentials not fully configured — voice channel disabled. Set LiveKit and the selected speech providers in the console (Settings → Channels → Voice); credentials are vault-only (no env fallback).',
+    );
   }
 
   // Calendar router (#2475, D7) — operates as the principal, not as Curia's mailbox.
@@ -2568,9 +2585,8 @@ async function main(): Promise<void> {
     config.voiceLivekitUrl &&
     config.voiceLivekitApiKey &&
     config.voiceLivekitApiSecret &&
-    config.voiceDeepgramApiKey &&
-    config.voiceCartesiaApiKey &&
-    config.voiceCartesiaVoiceId
+    speech.stt &&
+    speech.tts
   ) {
     // Voice turns use the 'fast' tier by default (ADR-037 §3), overridable via
     // channels.voice.model. Need both a provider that exposes stream() and a
@@ -2625,8 +2641,8 @@ async function main(): Promise<void> {
         bus,
         logger,
         sessionStore: voiceSessionStore,
-        stt: new DeepgramSttProvider(config.voiceDeepgramApiKey, logger),
-        tts: new CartesiaTtsProvider(config.voiceCartesiaApiKey, logger, config.voiceCartesiaVoiceId),
+        stt: speech.stt,
+        tts: speech.tts,
         llm: voiceLlmProvider,
         model: voiceModel,
         livekitUrl: voiceLivekitUrl,
@@ -2687,7 +2703,10 @@ async function main(): Promise<void> {
       }
     }
   } else if (channelShouldStart.has('voice')) {
-    logger.warn('channel voice is enabled + resolvable but runtime credentials are missing (LiveKit, Deepgram, Cartesia, or the Cartesia voice ID); no Voice adapter constructed — check vault credentials and restart');
+    logger.warn(
+      { stt: speech.selection.stt, tts: speech.selection.tts, missing: speech.missing },
+      'channel voice is enabled + resolvable but runtime credentials are missing (LiveKit or the selected speech providers); no Voice adapter constructed — check vault credentials and restart',
+    );
   }
 
   // Signal voice calls (#1672): bridge signal-cli callEvents into VoiceRuntime.
@@ -3397,6 +3416,10 @@ async function main(): Promise<void> {
     secretPresent: async (name) => (await secretsService.get(name)) !== null || !!process.env[name.toUpperCase()],
     browserReady: () => browserService?.browserContext != null,
     livekitProbe: () => probeLiveKit({ getSecret: (n) => secretsService.get(n), managementUrl: config.voiceLivekitManagementUrl, logger }),
+    voiceCalls: () => {
+      const model = config.voiceModel ?? modelRouter.resolve('fast').model;
+      return modelRegistry.getProvider(model) === 'bedrock' ? 'bedrock' : 'available';
+    },
     logger,
   };
   const setupChecklist = async (): Promise<SetupChecklist> => {

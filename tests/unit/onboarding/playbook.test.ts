@@ -3,7 +3,7 @@ import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import pino from 'pino';
 import type { Logger } from '../../../src/logger.js';
-import { PLAYBOOK_PATH, parsePlaybook, seedPlaybook } from '../../../src/onboarding/playbook.js';
+import { PLAYBOOK_PATH, gatePlaybook, parsePlaybook, seedPlaybook } from '../../../src/onboarding/playbook.js';
 import type { WorkingDocsRepo, WorkingDocRow } from '../../../src/db/working-docs-repo.js';
 
 const REAL_PLAYBOOK = path.resolve(import.meta.dirname, '../../../config/onboarding/playbook.md');
@@ -64,6 +64,14 @@ describe('parsePlaybook', () => {
     ]);
     expect(first.topics.find((t) => t.id === 'inbox-expectations')!.needsMailbox).toBe(true);
     expect(first.topics.find((t) => t.id === 'connect-mailbox')!.needsMailbox).toBe(false);
+  });
+
+  it('withholds the spoken-voice topic until the picker exists', () => {
+    const sessions = parsePlaybook(fs.readFileSync(REAL_PLAYBOOK, 'utf-8'));
+    const offered = gatePlaybook(sessions);
+    const ids = offered[0]!.topics.map((t) => t.id);
+    expect(sessions[0]!.topics.map((t) => t.id)).toContain('spoken-voice');
+    expect(ids).not.toContain('spoken-voice');
   });
 
   it('playbook review section has three document topics and next-step', () => {

@@ -71,7 +71,7 @@ export function SaveAndContinue(props: { save: ReturnType<typeof useSaveAndConti
 function TaskStatus({ task }: { task: ChecklistTask | undefined }): JSX.Element {
   return (
     <>
-      {task?.status === 'done' && <StatusLine kind="ok">Done.</StatusLine>}
+      {task?.status === 'done' && <StatusLine kind="ok">{task.detail ?? 'Done.'}</StatusLine>}
       {task && task.status !== 'done' && (
         <StatusLine kind={task.restart_required ? 'attention' : 'neutral'}>
           {task.restart_required ? 'Saved. Turns on when you apply and restart at the end.' : task.detail ?? 'Not set up yet.'}

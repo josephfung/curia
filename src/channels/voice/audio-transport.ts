@@ -32,6 +32,13 @@ export interface AudioTransport {
    * VoiceRuntime stops speaking and ends the call if the mute lasts the grace period.
    */
   onCallerMuted(cb: (muted: boolean) => void): void;
+  /**
+   * Resolves once the caller is subscribed to Curia's published audio.
+   * LiveKit drops frames that arrive before that subscription, which clips the
+   * greeting (#2470). A transport without this method (Signal's pipe) is ready
+   * when connect() resolves.
+   */
+  whenCallerSubscribed?(): Promise<void>;
   /** Publish an outbound (assistant / TTS) audio frame to the remote peer. */
   publishAudio(frame: PcmFrame): Promise<void>;
   /**

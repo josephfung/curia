@@ -38,6 +38,7 @@ function deps(overrides: Partial<SetupCheckDeps> = {}, state: Partial<SetupState
     secretPresent: async () => false,
     browserReady: () => false,
     livekitProbe: async () => 'ok',
+    voiceCalls: () => 'available',
     logger: createSilentLogger(),
     ...overrides,
   };
@@ -222,6 +223,16 @@ describe('evaluateChecklist', () => {
         channelStatus: async (c) => (c === 'voice' ? 'restart_required' : 'running'),
       }));
       expect(task(result, 'voice')).toMatchObject({ status: 'pending', restart_required: true });
+    });
+
+    it('bedrock: calls are not available, and the task does not block setup', async () => {
+      const result = await evaluateChecklist(catalog, deps({ voiceCalls: () => 'bedrock', livekitProbe: async () => 'no_keys' }, { voiceRoute: null }));
+      expect(task(result, 'voice')).toMatchObject({
+        status: 'done',
+        detail: "Voice calls aren't available with Bedrock.",
+      });
+      expect(result.setupComplete).toBe(true);
+      expect(result.missing).not.toContain('voice');
     });
 
     it('no route chosen: the probe is not called', async () => {
