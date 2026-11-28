@@ -136,7 +136,13 @@ export class CartesiaTtsProvider implements TextToSpeechProvider, BatchTextToSpe
     private readonly apiKey: string,
     private readonly logger: Logger,
     private readonly defaultVoiceId?: string,
+    private readonly options?: { resolveVoiceId?: () => Promise<string | undefined> },
   ) {}
+
+  /** The voice for this request. A saved change is read here, so the next call uses it. */
+  private async voiceFor(requested: string | undefined): Promise<string | undefined> {
+    return requested ?? await this.options?.resolveVoiceId?.() ?? this.defaultVoiceId;
+  }
 
   /**
    * Synthesize text into an encoded audio file (mp3/wav) by requesting that
@@ -144,7 +150,7 @@ export class CartesiaTtsProvider implements TextToSpeechProvider, BatchTextToSpe
    * Used for voice-note replies on text channels (Signal/Slack).
    */
   async synthesizeToFile(opts: SynthesizeToFileOptions): Promise<SynthesizeToFileResult> {
-    const voiceId = opts.voiceId ?? this.defaultVoiceId;
+    const voiceId = await this.voiceFor(opts.voiceId);
     if (!voiceId) {
       throw new Error('Cartesia TTS requires a voiceId or defaultVoiceId');
     }
@@ -198,7 +204,7 @@ export class CartesiaTtsProvider implements TextToSpeechProvider, BatchTextToSpe
   }
 
   async *synthesize(opts: TtsSynthesizeOptions): AsyncIterable<PcmFrame> {
-    const voiceId = opts.voiceId ?? this.defaultVoiceId;
+    const voiceId = await this.voiceFor(opts.voiceId);
     if (!voiceId) {
       throw new Error('Cartesia TTS requires a voiceId or defaultVoiceId');
     }

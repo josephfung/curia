@@ -1,0 +1,100 @@
+// VoicePicker — six cards, alba already chosen (#2470).
+//
+// The cards come from the server. A preview plays the fixed sentence for the
+// selected card. The override is only on the Personality page: another catalog
+// name, or a wav in the models volume. The speech service rejects a path.
+import { useEffect, useState, type JSX } from 'react';
+import { apiFetch } from '../api';
+import { ChoiceGroup } from './setup/setup-ui';
+
+interface VoiceCard {
+  id: string;
+  name: string;
+  credit: string;
+}
+
+interface VoicesResponse {
+  selected: string;
+  voices: VoiceCard[];
+}
+
+export function VoicePicker(props: { allowOverride?: boolean }): JSX.Element {
+  const [voices, setVoices] = useState<VoiceCard[]>([]);
+  const [selected, setSelected] = useState('alba');
+  const [override, setOverride] = useState('');
+  const [status, setStatus] = useState('');
+
+  useEffect(() => {
+    void apiFetch('/api/speech/voices').then(async (res) => {
+      if (!res.ok) return;
+      const body = await res.json() as VoicesResponse;
+      setVoices(body.voices);
+      setSelected(body.selected || 'alba');
+    }).catch(() => {
+      // The picker stays on alba. Saving still writes that choice.
+    });
+  }, []);
+
+  async function save(voice: string): Promise<void> {
+    setSelected(voice);
+    const res = await apiFetch('/api/vault/secrets/channel.voice.tts_voice', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ value: voice }),
+    });
+    setStatus(res.ok ? 'Saved. The next call uses this voice.' : 'Could not save the voice.');
+  }
+
+  async function preview(voice: string): Promise<void> {
+    setStatus('Playing a sample…');
+    const res = await apiFetch('/api/speech/preview', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ voice }),
+    });
+    if (!res.ok) {
+      setStatus('The sample is not ready yet.');
+      return;
+    }
+    const url = URL.createObjectURL(await res.blob());
+    const audio = new Audio(url);
+    audio.onended = () => URL.revokeObjectURL(url);
+    await audio.play().catch(() => setStatus('The browser blocked playback.'));
+    setStatus('');
+  }
+
+  const cards = voices.length > 0 ? voices : [{ id: 'alba', name: 'Alba', credit: 'Alba MacKenna, CC BY 4.0' }];
+
+  return (
+    <div className="voice-picker">
+      <h3>Voice</h3>
+      <p className="setup-lede">Alba is already selected. A change applies to the next call.</p>
+      <ChoiceGroup
+        label="Spoken voice"
+        value={selected}
+        onChange={(voice) => { void save(voice); }}
+        options={cards.map((voice) => ({ value: voice.id, title: voice.name, description: voice.credit }))}
+      />
+      <button type="button" className="btn" onClick={() => { void preview(selected); }}>Hear this voice</button>
+      {props.allowOverride && (
+        <label className="voice-override">
+          Another voice
+          <input
+            value={override}
+            placeholder="a catalog name, or a wav in the models volume"
+            onChange={(e) => setOverride(e.target.value)}
+          />
+          <button
+            type="button"
+            className="btn"
+            disabled={!/^[A-Za-z0-9_-]{1,64}$/.test(override)}
+            onClick={() => { void save(override); }}
+          >
+            Use this name
+          </button>
+        </label>
+      )}
+      {status && <p className="setup-status">{status}</p>}
+    </div>
+  );
+}

@@ -15,10 +15,9 @@ export type PlaybookTopic = { id: string; title: string; body: string; needsMail
 
 /**
  * The spoken-voice topic tells the principal the voice can be changed under
- * Behaviour → Personality. That picker does not exist yet, so the topic is
- * withheld from the agent until it does (#2470). Flip this when the picker ships.
+ * Behaviour → Personality. The picker is on the Personality page (#2470).
  */
-export const SPOKEN_VOICE_PICKER_READY = false;
+export const SPOKEN_VOICE_PICKER_READY = true;
 export const SPOKEN_VOICE_TOPIC_ID = 'spoken-voice';
 export type PlaybookSession = { id: string; title: string; topics: PlaybookTopic[] };
 

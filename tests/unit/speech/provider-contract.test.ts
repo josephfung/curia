@@ -10,6 +10,7 @@ import { createSilentLogger } from '../../../src/logger.js';
 import { CartesiaTtsProvider } from '../../../src/speech/cartesia-tts.js';
 import { DeepgramSttProvider } from '../../../src/speech/deepgram-stt.js';
 import { LocalSttProvider } from '../../../src/speech/local-stt.js';
+import { LocalTtsProvider } from '../../../src/speech/local-tts.js';
 import { FakeSttProvider } from '../../../src/speech/fake-stt.js';
 import { FakeTtsProvider } from '../../../src/speech/fake-tts.js';
 import type {
@@ -184,6 +185,15 @@ describe('speech provider contract', () => {
       }));
     });
     await assertBatchStt(provider, true);
+  });
+
+  it('local TTS', async () => {
+    const samples = pcmBytes([1, -2, 300, -400]);
+    const body = (): ArrayBuffer => samples.buffer.slice(samples.byteOffset, samples.byteOffset + samples.byteLength) as ArrayBuffer;
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(() => Promise.resolve(new Response(body(), { status: 200 }))));
+    const provider = new LocalTtsProvider('http://speech:8701', logger);
+    assertPcm(await collectFrames(provider));
+    await assertBatchTts(provider);
   });
 
   it('Cartesia', async () => {

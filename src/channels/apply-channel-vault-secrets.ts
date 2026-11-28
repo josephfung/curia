@@ -69,6 +69,7 @@ export async function applyChannelVaultSecrets(
     voiceDeepgramApiKey,
     voiceCartesiaApiKey,
     voiceCartesiaVoiceId,
+    voiceTtsVoice,
     voiceSttProvider,
     voiceTtsProvider,
   ] = await Promise.all([
@@ -95,6 +96,7 @@ export async function applyChannelVaultSecrets(
     // Not a secret (a Cartesia voice id), but sits with the voice creds so the
     // console can set it; TTS cannot synthesize without it.
     readVaultKey(secrets, 'channel.voice.cartesia_voice_id', logger),
+    readVaultKey(secrets, 'channel.voice.tts_voice', logger),
     readVaultKey(secrets, 'channel.voice.stt_provider', logger),
     readVaultKey(secrets, 'channel.voice.tts_provider', logger),
   ]);
@@ -140,6 +142,9 @@ export async function applyChannelVaultSecrets(
   config.voiceDeepgramApiKey = voiceDeepgramApiKey;
   config.voiceCartesiaApiKey = voiceCartesiaApiKey;
   config.voiceCartesiaVoiceId = voiceCartesiaVoiceId;
+  // The picker writes tts_voice. An install that only has the previous Cartesia
+  // voice id keeps that voice until the picker saves a new one.
+  config.voiceTtsVoice = voiceTtsVoice ?? voiceCartesiaVoiceId;
   config.voiceSttProvider = voiceSttProvider;
   config.voiceTtsProvider = voiceTtsProvider;
 
@@ -161,6 +166,7 @@ export async function applyChannelVaultSecrets(
     'channel.voice.deepgram_api_key': voiceDeepgramApiKey !== undefined,
     'channel.voice.cartesia_api_key': voiceCartesiaApiKey !== undefined,
     'channel.voice.cartesia_voice_id': voiceCartesiaVoiceId !== undefined,
+    'channel.voice.tts_voice': voiceTtsVoice !== undefined,
     'channel.voice.stt_provider': voiceSttProvider !== undefined,
     'channel.voice.tts_provider': voiceTtsProvider !== undefined,
   };

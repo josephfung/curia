@@ -1250,8 +1250,15 @@ async function main(): Promise<void> {
     ttsProvider: config.voiceTtsProvider,
     deepgramApiKey: config.voiceDeepgramApiKey,
     cartesiaApiKey: config.voiceCartesiaApiKey,
-    cartesiaVoiceId: config.voiceCartesiaVoiceId,
+    cartesiaVoiceId: config.voiceTtsVoice ?? config.voiceCartesiaVoiceId,
     speechServiceUrl: config.speechServiceUrl,
+    resolveVoice: async () => {
+      const saved = await secretsService.get('channel.voice.tts_voice');
+      const trimmed = saved?.trim();
+      if (trimmed) return trimmed;
+      const previous = await secretsService.get('channel.voice.cartesia_voice_id');
+      return previous?.trim() || config.voiceTtsVoice || config.voiceCartesiaVoiceId;
+    },
   }, logger);
   if (config.smsApiKey && config.smsFromNumber && config.smsWebhookPublicKey) {
     smsClient = new SmsClient({
@@ -1273,9 +1280,7 @@ async function main(): Promise<void> {
     });
     logger.info(
       { stt: speech.selection.stt, tts: speech.selection.tts },
-      speech.tts || speech.selection.tts !== 'local'
-        ? 'Speech media service ready (batch STT/TTS for voice notes)'
-        : 'Speech media service ready for transcription; local text-to-speech is not available yet',
+      'Speech media service ready (batch STT/TTS for voice notes)',
     );
   } else {
     logger.warn(
@@ -4518,6 +4523,17 @@ async function main(): Promise<void> {
     refusePeer: (address) => browserService?.isBrowserContainerAddress(address) ?? false,
     schedulerService,
     identityService: officeIdentityService,
+    speechPreview: speech.batchTts
+      ? {
+          provider: speech.selection.tts === 'local' ? 'local' : 'cartesia',
+          selectedVoice: async () => {
+            const saved = await secretsService.get('channel.voice.tts_voice');
+            return saved?.trim() || config.voiceTtsVoice;
+          },
+          speak: (opts) => speech.batchTts!.synthesizeToFile(opts),
+          assistantName: () => officeIdentityService.get().assistant.name,
+        }
+      : undefined,
     executiveProfileService,
     contactService,
     nodeMergeService,

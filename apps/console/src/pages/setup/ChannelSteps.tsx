@@ -10,6 +10,7 @@ import { GoogleWorkspaceSignIn } from '../../components/GoogleWorkspaceSignIn.js
 import { saveSetupFields, type MessagingRoute, type SetupFields, type VoiceRoute } from './setup-api.js';
 import { atSentenceStart, sharedLatestSaver, type ChecklistTask } from './setup-steps.js';
 import { ChoiceGroup, StatusLine, StepFooter } from './setup-ui.js';
+import { VoicePicker } from '../VoicePicker';
 import {
   ChannelCredentialsForm,
   PrincipalIdentityField,
@@ -388,6 +389,7 @@ export function VoiceStep({ task, principal, fields, contactId, onSaved, onConti
         ]}
       />
       {error && <p className="setup-status attention" role="alert">{error}</p>}
+      {route && <VoicePicker />}
       {route && (
         <ChannelCredentialsForm
           channel="voice"

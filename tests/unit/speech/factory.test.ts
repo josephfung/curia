@@ -33,6 +33,16 @@ describe('createSpeechProviders', () => {
     expect(speech.missing).toEqual([]);
   });
 
+  it('builds local TTS, so a both-local install can place a call', () => {
+    const speech = createSpeechProviders({
+      sttProvider: 'local',
+      ttsProvider: 'local',
+    }, logger);
+    expect(speech.tts?.id).toBe('local');
+    expect(speech.batchTts).toBe(speech.tts);
+    expect(speech.missing).toEqual([]);
+  });
+
   it('does not build Cartesia without a voice id', () => {
     const speech = createSpeechProviders({
       deepgramApiKey: 'dg',
@@ -40,6 +50,6 @@ describe('createSpeechProviders', () => {
     }, logger);
     expect(speech.stt?.id).toBe('deepgram');
     expect(speech.tts).toBeNull();
-    expect(speech.missing.some((line) => line.includes('cartesia_voice_id'))).toBe(true);
+    expect(speech.missing.some((line) => line.includes('spoken voice'))).toBe(true);
   });
 });

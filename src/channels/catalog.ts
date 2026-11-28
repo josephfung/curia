@@ -88,9 +88,10 @@ export const CHANNEL_CATALOG: ChannelDescriptor[] = [
       { key: 'livekit_api_secret', label: 'LiveKit API secret', secret: true },
       { key: 'deepgram_api_key', label: 'Deepgram API key', secret: true },
       { key: 'cartesia_api_key', label: 'Cartesia API key', secret: true },
-      // Not a secret — a voice id from the Cartesia library (play.cartesia.ai).
-      // Required when Cartesia is the TTS provider: it cannot synthesize without it.
-      { key: 'cartesia_voice_id', label: 'Cartesia voice ID', secret: false },
+      // The spoken voice. Replaces cartesia_voice_id, which is still read for an
+      // install that has not been switched by the picker.
+      { key: 'tts_voice', label: 'Spoken voice', secret: false },
+      { key: 'cartesia_voice_id', label: 'Cartesia voice ID (previous)', secret: false },
       // Optional. Absent + a saved cloud key means that cloud provider (existing
       // installs). `local` drops that side's cloud key from the enable gate.
       // The static requiredSecretKeys below are the cloud set; channelCredentialStatus
@@ -104,7 +105,7 @@ export const CHANNEL_CATALOG: ChannelDescriptor[] = [
       'livekit_api_secret',
       'deepgram_api_key',
       'cartesia_api_key',
-      'cartesia_voice_id',
+      'tts_voice',
     ],
   },
   {

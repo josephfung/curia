@@ -66,12 +66,11 @@ describe('parsePlaybook', () => {
     expect(first.topics.find((t) => t.id === 'connect-mailbox')!.needsMailbox).toBe(false);
   });
 
-  it('withholds the spoken-voice topic until the picker exists', () => {
+  it('offers the spoken-voice topic now that the picker exists', () => {
     const sessions = parsePlaybook(fs.readFileSync(REAL_PLAYBOOK, 'utf-8'));
     const offered = gatePlaybook(sessions);
     const ids = offered[0]!.topics.map((t) => t.id);
-    expect(sessions[0]!.topics.map((t) => t.id)).toContain('spoken-voice');
-    expect(ids).not.toContain('spoken-voice');
+    expect(ids).toContain('spoken-voice');
   });
 
   it('playbook review section has three document topics and next-step', () => {

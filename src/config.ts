@@ -116,6 +116,8 @@ export interface Config {
    * secret, but lives alongside the other voice credentials so it is console-settable.
    * Required when Cartesia is the selected TTS provider. */
   voiceCartesiaVoiceId: string | undefined;
+  /** Spoken voice (`channel.voice.tts_voice`), falling back to the previous Cartesia id. */
+  voiceTtsVoice: string | undefined;
   /** `deepgram` or `local`. Absent means cloud when the Deepgram key is saved. */
   voiceSttProvider: string | undefined;
   /** `cartesia` or `local`. Absent means cloud when the Cartesia key is saved. */
@@ -2171,6 +2173,7 @@ export function loadConfig(): Config {
     voiceDeepgramApiKey: undefined,
     voiceCartesiaApiKey: undefined,
     voiceCartesiaVoiceId: undefined,
+    voiceTtsVoice: undefined,
     voiceSttProvider: undefined,
     voiceTtsProvider: undefined,
     speechServiceUrl: process.env.SPEECH_SERVICE_URL?.trim() || undefined,

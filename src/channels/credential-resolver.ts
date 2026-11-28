@@ -97,6 +97,7 @@ export async function channelCredentialStatus(
         ttsProvider: valueByKey.get('tts_provider'),
         deepgramConfigured: configured('deepgram_api_key'),
         cartesiaConfigured: configured('cartesia_api_key'),
+        voiceConfigured: configured('tts_voice') || configured('cartesia_voice_id'),
       })
     : descriptor.requiredSecretKeys;
   const requiredResolvable = required.every(k => configured(k));

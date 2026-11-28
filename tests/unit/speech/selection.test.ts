@@ -51,13 +51,17 @@ describe('voiceRequiredKeys', () => {
       'livekit_api_secret',
       'deepgram_api_key',
       'cartesia_api_key',
-      'cartesia_voice_id',
+      'tts_voice',
     ]);
   });
 
   it('drops only the side that is explicitly local', () => {
     expect(voiceRequiredKeys({ ...none, sttProvider: 'local' })).not.toContain('deepgram_api_key');
     expect(voiceRequiredKeys({ ...none, sttProvider: 'local' })).toContain('cartesia_api_key');
-    expect(voiceRequiredKeys({ ...none, sttProvider: 'local', ttsProvider: 'local' })).not.toContain('cartesia_voice_id');
+    expect(voiceRequiredKeys({ ...none, sttProvider: 'local', ttsProvider: 'local' })).not.toContain('tts_voice');
+  });
+
+  it('accepts the previous Cartesia voice id as the spoken voice', () => {
+    expect(voiceRequiredKeys({ ...none, voiceConfigured: true })).not.toContain('tts_voice');
   });
 });

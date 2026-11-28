@@ -19,6 +19,8 @@ export interface SpeechSelectionInput {
   ttsProvider?: string;
   deepgramConfigured: boolean;
   cartesiaConfigured: boolean;
+  /** `tts_voice` or the older `cartesia_voice_id` is saved. */
+  voiceConfigured?: boolean;
 }
 
 export interface IgnoredSpeechProvider {
@@ -70,6 +72,9 @@ export function voiceRequiredKeys(input: SpeechSelectionInput): string[] {
   const { stt, tts } = resolveSpeechSelection(input);
   const keys: string[] = [...LIVEKIT_KEYS];
   if (stt !== 'local') keys.push('deepgram_api_key');
-  if (tts !== 'local') keys.push('cartesia_api_key', 'cartesia_voice_id');
+  if (tts !== 'local') {
+    keys.push('cartesia_api_key');
+    if (!input.voiceConfigured) keys.push('tts_voice');
+  }
   return keys;
 }
