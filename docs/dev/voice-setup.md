@@ -371,7 +371,8 @@ with Deepgram. Set `channel.voice.stt_provider` to `local` and start the
 and, once the models are downloaded, has no egress. `/api/health` reports it as
 `speech` (separate from the LiveKit `voice` check) and includes download
 progress while the models are still arriving. A voice note during that download
-fails with "voice is still being set up".
+fails: the sender is asked to send text instead, and the reason (still
+downloading, or failed to load) is recorded with the message for the operator.
 
 Streaming calls and local text-to-speech are not part of this yet. A `local`
 text-to-speech selection transcribes notes and does not speak them.
