@@ -186,16 +186,25 @@ export class LocalSttProvider extends LocalBatchSttProvider implements SpeechToT
     socket.binaryType = 'arraybuffer';
     const session = new LocalSttSession(socket, this.logger, opts.onError);
     await new Promise<void>((resolve, reject) => {
+      // onerror stays attached after open. A drop mid-call fires error and then
+      // close; only the close should tell VoiceRuntime, or the call never ends.
+      let settled = false;
       const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
         session.markConnectFailed();
         socket.close();
         reject(new Error('local STT connect timed out'));
       }, CONNECT_TIMEOUT_MS);
       socket.onopen = () => {
+        if (settled) return;
+        settled = true;
         clearTimeout(timer);
         resolve();
       };
       socket.onerror = () => {
+        if (settled) return;
+        settled = true;
         clearTimeout(timer);
         session.markConnectFailed();
         reject(new Error('local STT connect failed'));

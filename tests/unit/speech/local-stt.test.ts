@@ -111,4 +111,19 @@ describe('LocalSttProvider streaming', () => {
     await expect(pending).rejects.toThrow(/connect failed/);
     expect(onError).not.toHaveBeenCalled();
   });
+
+  it('reports a drop after open from the close, not from the error that precedes it', async () => {
+    vi.stubGlobal('WebSocket', MockWebSocket);
+    const provider = new LocalSttProvider('http://speech:8701', logger);
+    const onError = vi.fn();
+    const pending = provider.startSession({ sampleRate: 16000, onError });
+    const socket = MockWebSocket.instances[0]!;
+    socket.open();
+    await pending;
+    socket.onerror?.({});
+    socket.onclose?.({ code: 1006, reason: '' });
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError.mock.calls[0]?.[0]).toBeInstanceOf(Error);
+    expect(String(onError.mock.calls[0]?.[0])).toMatch(/closed unexpectedly \(1006\)/);
+  });
 });
