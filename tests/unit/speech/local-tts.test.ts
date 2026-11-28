@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createSilentLogger } from '../../../src/logger.js';
 import { LocalTtsProvider } from '../../../src/speech/local-tts.js';
+import type { PcmFrame } from '../../../src/speech/types.js';
 
 const logger = createSilentLogger();
 
@@ -58,7 +59,7 @@ describe('LocalTtsProvider', () => {
       return Promise.resolve({ ok: true, body: openBody(signal) });
     }));
     const provider = new LocalTtsProvider('http://speech:8701', logger);
-    const frames = [];
+    const frames: PcmFrame[] = [];
     const consuming = (async () => {
       for await (const frame of provider.synthesize({ text: 'Hello.', streamId: 'stop' })) frames.push(frame);
     })();
@@ -77,7 +78,7 @@ describe('LocalTtsProvider', () => {
     }));
     const provider = new LocalTtsProvider('http://speech:8701', logger);
     const caller = new AbortController();
-    const frames = [];
+    const frames: PcmFrame[] = [];
     const consuming = (async () => {
       for await (const frame of provider.synthesize({ text: 'Hello.', streamId: 'caller', signal: caller.signal })) {
         frames.push(frame);

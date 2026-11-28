@@ -4,6 +4,8 @@
 // wav in the models volume; the speech service resolves that name and rejects
 // a path. cosette and jean are non-commercial and are not in this list.
 
+import { isUuid } from '../util/uuid.js';
+
 export interface CuratedVoice {
   id: string;
   name: string;
@@ -29,10 +31,8 @@ export function isVoiceName(value: string): boolean {
 }
 
 /** Cartesia voice ids are UUIDs. A Pocket name is not. */
-const CARTESIA_VOICE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 export function isCartesiaVoiceId(value: string): boolean {
-  return CARTESIA_VOICE_ID.test(value.trim());
+  return isUuid(value.trim());
 }
 
 /**
