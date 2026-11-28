@@ -31,6 +31,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from decode import DecodeError, decode_to_pcm
 from download import read_ready
+from engine import or_fallback, tts_engine
 from limits import (
     ALLOWED_RATES,
     ASR_RATE,
@@ -51,7 +52,8 @@ from voices import CURATED_VOICES, UnknownVoice, resolve_voice
 MODELS_DIR = os.environ.get("MODELS_DIR", "/models")
 STATUS_PATH = os.environ.get("STATUS_PATH", "/status/progress.json")
 VOICES_DIR = os.path.join(MODELS_DIR, "voices")
-TTS_ENGINE = os.environ.get("SPEECH_TTS", "pocket")
+# The same spelling the downloader writes into .ready. A typo does not wait forever.
+TTS_ENGINE = tts_engine()
 NOT_READY = "voice is still being set up"
 LOAD_FAILED = "the speech models failed to load"
 log = logging.getLogger("speech")
@@ -88,6 +90,9 @@ ENGINES = Engines()
 # One Parakeet pass at a time. Each pass holds the model over the whole note,
 # and a burst would otherwise push the host into the OOM killer.
 PARAKEET = threading.Semaphore(1)
+# A live call waits this long, then keeps the streaming final. A voice note
+# holds the semaphore for the whole note and must not stall the call's reader.
+LIVE_PARAKEET_WAIT_S = 0.5
 app = FastAPI()
 
 
@@ -360,12 +365,14 @@ class _Session:
         if not self.audio:
             return fallback
         samples = np.concatenate(self.audio)
-        with PARAKEET:
+
+        def decode() -> str:
             stream = ENGINES.parakeet.create_stream()
             stream.accept_waveform(ASR_RATE, samples)
             ENGINES.parakeet.decode_stream(stream)
-            text = stream.result.text.strip()
-        return text or fallback
+            return stream.result.text
+
+        return or_fallback(PARAKEET, LIVE_PARAKEET_WAIT_S, decode, fallback)
 
     def _emit_final(self) -> None:
         text, start, end = self._timestamps()

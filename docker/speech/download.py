@@ -19,6 +19,7 @@ import time
 import urllib.request
 from typing import Any, Callable
 
+from engine import tts_engine
 from progress import write_progress
 
 # sherpa-onnx release `asr-models`. The digests are the GitHub asset digests.
@@ -293,9 +294,7 @@ def mark_ready(models_dir: str, status_path: str, engine: str) -> None:
 def main() -> None:
     models_dir = os.environ.get("MODELS_DIR", "/models")
     status_path = os.environ.get("STATUS_PATH", "/status/progress.json")
-    tts = os.environ.get("SPEECH_TTS", "pocket")
-    if tts not in ("pocket", "kokoro"):
-        tts = "pocket"
+    tts = tts_engine()
     # Before any rewrite. A server created by the same `compose up` waits
     # until this run finishes, instead of loading the previous marker.
     clear_ready(models_dir)

@@ -41,8 +41,9 @@ PY
 WORKDIR /app
 COPY docker/speech/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY docker/speech/decode.py docker/speech/download.py docker/speech/entrypoint.py \
-     docker/speech/limits.py docker/speech/normalize.py docker/speech/progress.py \
+COPY docker/speech/decode.py docker/speech/download.py docker/speech/engine.py \
+     docker/speech/entrypoint.py docker/speech/limits.py docker/speech/normalize.py \
+     docker/speech/progress.py \
      docker/speech/server.py docker/speech/voices.py ./
 
 RUN groupadd --gid 10001 speech \
