@@ -23,6 +23,15 @@ describe('resolveSpeechSelection', () => {
     })).toMatchObject({ stt: 'local', tts: 'cartesia' });
   });
 
+  it('matches a provider name without regard to case', () => {
+    expect(resolveSpeechSelection({
+      ...none,
+      sttProvider: 'Local',
+      ttsProvider: 'CARTESIA',
+    })).toMatchObject({ stt: 'local', tts: 'cartesia', ignored: [] });
+    expect(voiceRequiredKeys({ ...none, sttProvider: 'Local' })).not.toContain('deepgram_api_key');
+  });
+
   it('ignores an unknown stored value and falls back to the key', () => {
     const selection = resolveSpeechSelection({
       sttProvider: 'whisper',

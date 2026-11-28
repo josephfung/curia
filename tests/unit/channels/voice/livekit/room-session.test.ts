@@ -5,8 +5,9 @@
 // the real ParticipantDisconnected handler — the regression that previously
 // silently broke session teardown when LiveKit identity changed (#1598).
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import pino from 'pino';
+import type { Logger } from '../../../../../src/logger.js';
 import { LiveKitRoomSession } from '../../../../../src/channels/voice/livekit/room-session.js';
 
 const logger = pino({ level: 'silent' });
@@ -18,7 +19,11 @@ const { handlers } = vi.hoisted(() => ({
 
 vi.mock('@livekit/rtc-node', () => ({
   Room: class {
-    localParticipant = { publishTrack: vi.fn(async () => undefined) };
+    localParticipant = {
+      publishTrack: vi.fn(async () => {
+        handlers.get('onPublish')?.();
+      }),
+    };
     on(event: string, cb: (...args: unknown[]) => void) {
       handlers.set(event, cb);
       return this;
@@ -28,6 +33,7 @@ vi.mock('@livekit/rtc-node', () => ({
   },
   RoomEvent: {
     TrackSubscribed: 'TrackSubscribed',
+    LocalTrackSubscribed: 'LocalTrackSubscribed',
     ParticipantDisconnected: 'ParticipantDisconnected',
     Disconnected: 'Disconnected',
     TrackMuted: 'TrackMuted',
@@ -160,5 +166,69 @@ describe('LiveKitRoomSession — ParticipantDisconnected teardown (#1598)', () =
 
     handlers.get('TrackUnmuted')!(audio, phone);
     expect(muted).toEqual([true, false, false]);
+  });
+});
+
+describe('LiveKitRoomSession — caller subscription hold', () => {
+  const warns: string[] = [];
+  const logger = {
+    info() {},
+    warn(_obj: unknown, msg?: string) { warns.push(msg ?? ''); },
+    error() {},
+    debug() {},
+    fatal() {},
+    trace() {},
+    child() { return logger; },
+  } as unknown as Logger;
+
+  beforeEach(() => {
+    handlers.clear();
+    warns.length = 0;
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function session(): LiveKitRoomSession {
+    return new LiveKitRoomSession({
+      url: 'wss://livekit.test',
+      token: 'tok',
+      callerIdentity: '11111111-1111-1111-1111-111111111111',
+      logger,
+    });
+  }
+
+  it('resolves when the caller subscribes during publish and does not arm the timer', async () => {
+    handlers.set('onPublish', () => handlers.get('LocalTrackSubscribed')?.());
+    const room = session();
+    const subscribed = room.whenCallerSubscribed();
+    await room.connect();
+    await subscribed;
+    expect(warns).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('resolves after 5 seconds and warns when nobody subscribes', async () => {
+    const room = session();
+    const subscribed = room.whenCallerSubscribed();
+    await room.connect();
+    expect(vi.getTimerCount()).toBe(1);
+    await vi.advanceTimersByTimeAsync(5_000);
+    await subscribed;
+    expect(warns.some((line) => line.includes('did not subscribe'))).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('resolves on disconnect and clears the timer', async () => {
+    const room = session();
+    const subscribed = room.whenCallerSubscribed();
+    await room.connect();
+    expect(vi.getTimerCount()).toBe(1);
+    await room.disconnect();
+    await subscribed;
+    expect(warns).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

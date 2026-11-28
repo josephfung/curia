@@ -429,7 +429,8 @@ describe('VoiceRuntime', () => {
     const llm = new FakeStreamProvider([replyScript('Good evening.')]);
     const transport = new FakeAudioTransport();
     transport.holdCallerSubscription();
-    const { runtime } = makeRuntime({ llm, tts: new SlowTtsProvider(1, 0), transport });
+    const tts = new SlowTtsProvider(1, 0);
+    const { runtime } = makeRuntime({ llm, tts, transport });
 
     await runtime.startSession({
       sessionId: 'greet-wait',
@@ -439,7 +440,8 @@ describe('VoiceRuntime', () => {
       caller: principalCaller(),
     });
 
-    await until(() => expect(transport.subscriptionWaits).toBeGreaterThan(0));
+    await until(() => expect(tts.requests.length).toBeGreaterThan(0));
+    await delay(20);
     expect(transport.publishedFrames).toHaveLength(0);
     transport.markCallerSubscribed();
     await waitForPublishedFrame(transport);

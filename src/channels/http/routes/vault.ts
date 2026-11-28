@@ -297,6 +297,11 @@ export interface VaultRouteOptions {
   livePrincipalMailboxIds?: () => Promise<string[]>;
   /** Optional: last-read times for the Secrets page. When absent, lastUsedAt is null. */
   usage?: SecretUsagePort;
+  /**
+   * Vault keys the voice channel needs right now. When set, a local speech
+   * side is not marked required. Absent: the catalog's cloud set.
+   */
+  speechRequirements?: () => Promise<readonly string[]>;
   /** Every set and delete is published here as a secret.changed audit event (#2453). */
   bus: EventBus;
 }
@@ -645,12 +650,18 @@ export async function vaultRoutes(
     const enabledChannels = options.channelRegistryService
       ? await options.channelRegistryService.enabledChannelNames()
       : new Set<string>();
+    const speechRequired = options.speechRequirements
+      ? new Set(await options.speechRequirements())
+      : null;
     for (const descriptor of CHANNEL_CATALOG) {
       for (const field of descriptor.credentialFields) {
+        const required = descriptor.name === 'voice' && speechRequired
+          ? speechRequired.has(field.key)
+          : descriptor.requiredSecretKeys.includes(field.key);
         add(`channel.${descriptor.name}.${field.key}`, {
           kind: 'channel',
           name: descriptor.name,
-          required: descriptor.requiredSecretKeys.includes(field.key),
+          required,
           // Always-on channels (http, cli) have no registry row.
           enabled: enabledChannels.has(descriptor.name) || !descriptor.isToggleable,
         });

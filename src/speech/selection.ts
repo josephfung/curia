@@ -39,7 +39,7 @@ function pickProvider<T extends string>(
   field: IgnoredSpeechProvider['field'],
   ignored: IgnoredSpeechProvider[],
 ): T | undefined {
-  const trimmed = value?.trim();
+  const trimmed = value?.trim().toLowerCase();
   if (!trimmed) return undefined;
   if ((allowed as readonly string[]).includes(trimmed)) return trimmed as T;
   ignored.push({ field, value: trimmed });

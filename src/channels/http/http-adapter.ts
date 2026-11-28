@@ -60,6 +60,7 @@ import { registryRoutes } from './routes/registry.js';
 import { channelRegistryRoutes } from './routes/channel-registry.js';
 import { mcpRegistryRoutes } from './routes/mcp-registry.js';
 import { vaultRoutes } from './routes/vault.js';
+import { voiceRequiredKeys } from '../../speech/selection.js';
 import { emailAccountsRoutes } from './routes/email-accounts.js';
 import { nylasSetupRoutes } from './routes/nylas-setup.js';
 import { principalMailboxesRoutes } from './routes/principal-mailboxes.js';
@@ -643,6 +644,21 @@ export class HttpAdapter implements Channel {
     ) {
       await this.app.register(vaultRoutes, {
         secretsService: this.config.secretsService,
+        speechRequirements: async () => {
+          const secrets = this.config.secretsService;
+          if (!secrets) return [];
+          const [stt, tts, names] = await Promise.all([
+            secrets.get('channel.voice.stt_provider'),
+            secrets.get('channel.voice.tts_provider'),
+            secrets.list(),
+          ]);
+          return voiceRequiredKeys({
+            sttProvider: stt ?? undefined,
+            ttsProvider: tts ?? undefined,
+            deepgramConfigured: names.includes('channel.voice.deepgram_api_key'),
+            cartesiaConfigured: names.includes('channel.voice.cartesia_api_key'),
+          });
+        },
         registryService: this.config.registryService,
         mcpRegistryService: this.config.mcpRegistryService,
         channelRegistryService: this.config.channelRegistryService,
