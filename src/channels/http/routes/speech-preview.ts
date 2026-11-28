@@ -22,19 +22,22 @@ export interface SpeechPreviewOptions {
 }
 
 const PREVIEW_RATE = { config: { rateLimit: { max: 6, timeWindow: '1 minute' } } };
+// Listing voices does not synthesize. It must not share the preview's tight limit.
+const VOICES_RATE = { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } };
 
 export async function speechPreviewRoutes(app: FastifyInstance, options: SpeechPreviewOptions): Promise<void> {
   function requireAuth(request: FastifyRequest, reply: FastifyReply): boolean {
     return assertSecret(request, reply, options.webAppBootstrapSecret, options.sessions);
   }
 
-  app.get('/api/speech/voices', PREVIEW_RATE, async (request, reply) => {
+  app.get('/api/speech/voices', VOICES_RATE, async (request, reply) => {
     if (!requireAuth(request, reply)) return;
-    const selected = await options.selectedVoice() ?? DEFAULT_TTS_VOICE;
+    const selected = await options.selectedVoice();
+    const chosen = selected ?? (options.provider === 'local' ? DEFAULT_TTS_VOICE : '');
     const voices = options.provider === 'local'
       ? CURATED_VOICES
-      : [{ id: selected, name: selected, credit: 'Cartesia' }];
-    return { provider: options.provider, selected, voices };
+      : (chosen ? [{ id: chosen, name: chosen, credit: 'Cartesia' }] : []);
+    return { provider: options.provider, selected: chosen, voices };
   });
 
   app.post('/api/speech/preview', PREVIEW_RATE, async (request, reply) => {

@@ -43,6 +43,15 @@ describe('createSpeechProviders', () => {
     expect(speech.missing).toEqual([]);
   });
 
+  it('does not treat a voice resolver as a saved Cartesia voice', () => {
+    const speech = createSpeechProviders({
+      cartesiaApiKey: 'ca',
+      resolveVoice: async () => 'alba',
+    }, logger);
+    expect(speech.tts).toBeNull();
+    expect(speech.missing.some((line) => line.includes('spoken voice'))).toBe(true);
+  });
+
   it('does not build Cartesia without a voice id', () => {
     const speech = createSpeechProviders({
       deepgramApiKey: 'dg',

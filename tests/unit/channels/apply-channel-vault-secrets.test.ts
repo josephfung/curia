@@ -98,6 +98,7 @@ describe('applyChannelVaultSecrets', () => {
     expect(config.voiceDeepgramApiKey).toBe('dg_secret');
     expect(config.voiceCartesiaApiKey).toBe('cartesia_secret');
     expect(config.voiceCartesiaVoiceId).toBe('voice_abc123');
+    expect(config.voiceTtsVoice).toBeUndefined();
   });
 
   it('activates Signal from a console-only entry — channel.signal.phone_number alone, no flat bootstrap, no env', async () => {

@@ -20,18 +20,20 @@ interface VoicesResponse {
 
 export function VoicePicker(props: { allowOverride?: boolean }): JSX.Element {
   const [voices, setVoices] = useState<VoiceCard[]>([]);
-  const [selected, setSelected] = useState('alba');
+  const [selected, setSelected] = useState('');
   const [override, setOverride] = useState('');
   const [status, setStatus] = useState('');
+  const [load, setLoad] = useState<'loading' | 'ready' | 'failed'>('loading');
 
   useEffect(() => {
     void apiFetch('/api/speech/voices').then(async (res) => {
-      if (!res.ok) return;
+      if (!res.ok) { setLoad('failed'); return; }
       const body = await res.json() as VoicesResponse;
       setVoices(body.voices);
-      setSelected(body.selected || 'alba');
+      setSelected(typeof body.selected === 'string' ? body.selected : '');
+      setLoad('ready');
     }).catch(() => {
-      // The picker stays on alba. Saving still writes that choice.
+      setLoad('failed');
     });
   }, []);
 
@@ -63,17 +65,28 @@ export function VoicePicker(props: { allowOverride?: boolean }): JSX.Element {
     setStatus('');
   }
 
-  const cards = voices.length > 0 ? voices : [{ id: 'alba', name: 'Alba', credit: 'Alba MacKenna, CC BY 4.0' }];
+  if (load !== 'ready') {
+    return (
+      <div className="voice-picker">
+        <h3>Voice</h3>
+        <p className="setup-lede">{load === 'failed' ? 'Could not load voices.' : 'Loading voices…'}</p>
+      </div>
+    );
+  }
+
+  const named = voices.find((voice) => voice.id === selected);
 
   return (
     <div className="voice-picker">
       <h3>Voice</h3>
-      <p className="setup-lede">Alba is already selected. A change applies to the next call.</p>
+      <p className="setup-lede">
+        {named ? `${named.name} is already selected. A change applies to the next call.` : 'Choose a voice. A change applies to the next call.'}
+      </p>
       <ChoiceGroup
         label="Spoken voice"
         value={selected}
         onChange={(voice) => { void save(voice); }}
-        options={cards.map((voice) => ({ value: voice.id, title: voice.name, description: voice.credit }))}
+        options={voices.map((voice) => ({ value: voice.id, title: voice.name, description: voice.credit }))}
       />
       <button type="button" className="btn" onClick={() => { void preview(selected); }}>Hear this voice</button>
       {props.allowOverride && (

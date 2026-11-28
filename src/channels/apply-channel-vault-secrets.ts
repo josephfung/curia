@@ -142,9 +142,9 @@ export async function applyChannelVaultSecrets(
   config.voiceDeepgramApiKey = voiceDeepgramApiKey;
   config.voiceCartesiaApiKey = voiceCartesiaApiKey;
   config.voiceCartesiaVoiceId = voiceCartesiaVoiceId;
-  // The picker writes tts_voice. An install that only has the previous Cartesia
-  // voice id keeps that voice until the picker saves a new one.
-  config.voiceTtsVoice = voiceTtsVoice ?? voiceCartesiaVoiceId;
+  // Kept apart. A Cartesia id in tts_voice would be sent to Pocket, and a
+  // Pocket name there would be sent to Cartesia. Each provider reads its own.
+  config.voiceTtsVoice = voiceTtsVoice;
   config.voiceSttProvider = voiceSttProvider;
   config.voiceTtsProvider = voiceTtsProvider;
 

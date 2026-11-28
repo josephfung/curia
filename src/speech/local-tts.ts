@@ -1,12 +1,10 @@
 // local-tts.ts — Pocket (or Kokoro) through the local speech service (#2470).
 //
-// One request per sentence, matching the chunker. The text is normalised here
-// first. Cancel aborts the fetch, which closes the stream the service is writing.
-// The voice is read at the start of each request, so a change applies to the
-// next call without a restart.
+// One request per sentence, matching the chunker. The speech service
+// normalises the text. Cancel, or the caller stopping early, aborts the fetch
+// so Pocket stops generating. The voice is read at the start of each request.
 
 import type { Logger } from '../logger.js';
-import { normalizeSpeech } from './normalize.js';
 import { DEFAULT_TTS_VOICE, isVoiceName } from './voices.js';
 import {
   AUDIO_FILE_CONTENT_TYPE,
@@ -111,6 +109,9 @@ export class LocalTtsProvider implements TextToSpeechProvider, BatchTextToSpeech
       }
       throw err;
     } finally {
+      // A caller that stops reading (mute, hangup, a failed publish) must
+      // abort too. Abort after a finished sentence is a no-op.
+      controller.abort();
       this.controllers.delete(opts.streamId);
       opts.signal?.removeEventListener('abort', onAbort);
     }
@@ -133,10 +134,9 @@ export class LocalTtsProvider implements TextToSpeechProvider, BatchTextToSpeech
   }
 
   private async request(text: string, voiceId: string | undefined, sampleRate: number, signal: AbortSignal): Promise<Response> {
-    const spoken = normalizeSpeech(text);
     const voice = await this.voice(voiceId);
     const url = new URL('tts', this.baseUrl.endsWith('/') ? this.baseUrl : `${this.baseUrl}/`);
-    const body: Record<string, unknown> = { text: spoken, voice, sample_rate: sampleRate };
+    const body: Record<string, unknown> = { text, voice, sample_rate: sampleRate };
     // Both knobs stay off unless an operator set them.
     if (this.options.sentencePause === true) body.sentence_pause = true;
     if (this.options.temperature !== undefined) body.temperature = this.options.temperature;

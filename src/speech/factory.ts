@@ -80,15 +80,17 @@ export function createSpeechProviders(config: SpeechProviderConfig, logger: Logg
   }
 
   if (selection.tts === 'cartesia') {
-    if (config.cartesiaApiKey && (config.cartesiaVoiceId || config.resolveVoice)) {
+    if (!config.cartesiaApiKey) {
+      missing.push('Cartesia is selected but channel.voice.cartesia_api_key is not set');
+    } else if (!config.cartesiaVoiceId) {
+      // A resolver is not a voice. Prod always passes one, and that used to
+      // hide this gap until the first sentence failed.
+      missing.push('Cartesia is selected but no spoken voice is set');
+    } else {
       tts = new CartesiaTtsProvider(config.cartesiaApiKey, logger, config.cartesiaVoiceId, {
         resolveVoiceId: config.resolveVoice,
       });
       batchTts = tts;
-    } else if (!config.cartesiaApiKey) {
-      missing.push('Cartesia is selected but channel.voice.cartesia_api_key is not set');
-    } else {
-      missing.push('Cartesia is selected but no spoken voice is set');
     }
   } else if (selection.tts === 'local') {
     const local = new LocalTtsProvider(

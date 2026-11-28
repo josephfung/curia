@@ -141,6 +141,7 @@ import { VOICE_TOOL_NAMES, withVoiceSpokenNotes } from './channels/voice/voice-t
 import { invokeVoiceToolAudited } from './channels/voice/voice-tool-audit.js';
 import { evaluateVoiceModelCapabilities } from './channels/voice/voice-model-capabilities.js';
 import { createSpeechProviders, DEFAULT_SPEECH_SERVICE_URL, SpeechMediaService } from './speech/index.js';
+import { rememberVoice, voiceForProvider } from './speech/voices.js';
 import { LiveKitRoomSession } from './channels/voice/livekit/room-session.js';
 import { deleteVoiceRoom, listVoiceRooms } from './channels/voice/livekit/token.js';
 import { liveKitJoinUrl } from './channels/voice/livekit/server-url.js';
@@ -1245,20 +1246,28 @@ async function main(): Promise<void> {
   // into the adapters; outbound voice notes (#1601) will too.
   let speechMediaService: SpeechMediaService | undefined;
   // Built once and shared by voice notes and the voice runtime (#2470).
+  const ttsSide = config.voiceTtsProvider?.trim().toLowerCase() === 'local' ? 'local' : 'cartesia';
+  const readSpokenVoice = rememberVoice(async () => {
+    const [saved, previous] = await Promise.all([
+      secretsService.get('channel.voice.tts_voice'),
+      secretsService.get('channel.voice.cartesia_voice_id'),
+    ]);
+    return voiceForProvider(ttsSide, {
+      ttsVoice: saved ?? config.voiceTtsVoice,
+      cartesiaVoiceId: previous ?? config.voiceCartesiaVoiceId,
+    });
+  });
   const speech = createSpeechProviders({
     sttProvider: config.voiceSttProvider,
     ttsProvider: config.voiceTtsProvider,
     deepgramApiKey: config.voiceDeepgramApiKey,
     cartesiaApiKey: config.voiceCartesiaApiKey,
-    cartesiaVoiceId: config.voiceTtsVoice ?? config.voiceCartesiaVoiceId,
+    cartesiaVoiceId: voiceForProvider(ttsSide, {
+      ttsVoice: config.voiceTtsVoice,
+      cartesiaVoiceId: config.voiceCartesiaVoiceId,
+    }),
     speechServiceUrl: config.speechServiceUrl,
-    resolveVoice: async () => {
-      const saved = await secretsService.get('channel.voice.tts_voice');
-      const trimmed = saved?.trim();
-      if (trimmed) return trimmed;
-      const previous = await secretsService.get('channel.voice.cartesia_voice_id');
-      return previous?.trim() || config.voiceTtsVoice || config.voiceCartesiaVoiceId;
-    },
+    resolveVoice: readSpokenVoice,
   }, logger);
   if (config.smsApiKey && config.smsFromNumber && config.smsWebhookPublicKey) {
     smsClient = new SmsClient({
@@ -4526,10 +4535,7 @@ async function main(): Promise<void> {
     speechPreview: speech.batchTts
       ? {
           provider: speech.selection.tts === 'local' ? 'local' : 'cartesia',
-          selectedVoice: async () => {
-            const saved = await secretsService.get('channel.voice.tts_voice');
-            return saved?.trim() || config.voiceTtsVoice;
-          },
+          selectedVoice: () => readSpokenVoice(),
           speak: (opts) => speech.batchTts!.synthesizeToFile(opts),
           assistantName: () => officeIdentityService.get().assistant.name,
         }

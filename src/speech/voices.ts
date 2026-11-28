@@ -27,3 +27,52 @@ const VOICE_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 export function isVoiceName(value: string): boolean {
   return VOICE_NAME.test(value);
 }
+
+/** Cartesia voice ids are UUIDs. A Pocket name is not. */
+const CARTESIA_VOICE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isCartesiaVoiceId(value: string): boolean {
+  return CARTESIA_VOICE_ID.test(value.trim());
+}
+
+/**
+ * The voice one provider can speak. Local reads `tts_voice` when it is a
+ * Pocket name and never a Cartesia id. Cartesia reads a UUID from `tts_voice`,
+ * otherwise the older `cartesia_voice_id`.
+ */
+export function voiceForProvider(
+  provider: 'local' | 'cartesia',
+  fields: { ttsVoice?: string | null; cartesiaVoiceId?: string | null },
+): string | undefined {
+  const spoken = fields.ttsVoice?.trim() ?? '';
+  const legacy = fields.cartesiaVoiceId?.trim() ?? '';
+  if (provider === 'local') {
+    if (spoken.length > 0 && !isCartesiaVoiceId(spoken)) return spoken;
+    return undefined;
+  }
+  if (isCartesiaVoiceId(spoken)) return spoken;
+  return legacy.length > 0 ? legacy : undefined;
+}
+
+/** Reuse a vault voice for a short while, so a sentence does not read it again. */
+export function rememberVoice(
+  read: () => Promise<string | undefined>,
+  ttlMs = 30_000,
+  now: () => number = Date.now,
+): () => Promise<string | undefined> {
+  let cached: { at: number; value: string | undefined } | undefined;
+  let inflight: Promise<string | undefined> | undefined;
+  return () => {
+    if (cached && now() - cached.at < ttlMs) return Promise.resolve(cached.value);
+    if (inflight) return inflight;
+    inflight = read().then((value) => {
+      cached = { at: now(), value };
+      inflight = undefined;
+      return value;
+    }, (err: unknown) => {
+      inflight = undefined;
+      throw err;
+    });
+    return inflight;
+  };
+}
