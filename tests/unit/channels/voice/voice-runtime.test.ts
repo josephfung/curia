@@ -553,6 +553,33 @@ describe('VoiceRuntime', () => {
     expect(tts.requests).toHaveLength(1);
   });
 
+  it('barges in on a local interim that reports no confidence', async () => {
+    const llm = new FakeStreamProvider(
+      [[
+        { type: 'text_delta', text: 'This is a fairly long spoken answer. ' },
+        { type: 'message_end', content: 'This is a fairly long spoken answer.', usage, provenance },
+      ]],
+      3,
+    );
+    const tts = new HoldingTtsProvider();
+    const { runtime, stt, transport } = makeRuntime({ llm, tts });
+    await runtime.startSession({
+      sessionId: 'local-barge',
+      conversationId: 'voice:local-barge',
+      roomName: 'voice-local-barge',
+      agentToken: 'tok',
+      caller: principalCaller(),
+      openingGreeting: false,
+    });
+    stt.emit({ text: 'tell me a long story', isFinal: true, speechFinal: true });
+    await waitForPublishedFrame(transport);
+    // The recorded local sequence: an interim with no confidence score.
+    stt.emit({ text: 'call priya', isFinal: false });
+    await runtime.awaitIdle('local-barge');
+    expect(tts.cancelled.size).toBeGreaterThan(0);
+    await runtime.endSession('local-barge', 'test');
+  });
+
   it('ignores low-confidence / tiny interim transcripts for barge-in (echo guard)', async () => {
     const llm = new FakeStreamProvider(
       [
@@ -2973,6 +3000,35 @@ describe('VoiceRuntime turn-taking: hold, join, coalesce (#2240)', () => {
     await runtime.awaitIdle('hold-extend');
     expect(llm.seenMessages).toHaveLength(1);
     expect(inboundContents(events)).toEqual(['His school is Oakbridge Academy']);
+  });
+
+  it('lands a local second pass inside the hold, replacing the first draft', async () => {
+    takeOverHoldTimer();
+    const llm = new FakeStreamProvider([replyScript('On it.')]);
+    const { runtime, stt, events } = makeRuntime({ llm, tts: new SlowTtsProvider(2, 0), turnHoldMs: 350 });
+    await start(runtime, 'local-replace');
+
+    stt.emit({ text: 'call priya', isFinal: true, speechFinal: true, speechEndedAgoMs: 200 });
+    await advance(200);
+    expect(llm.seenMessages).toHaveLength(0);
+    stt.emit({
+      text: 'call Priya Raghunathan',
+      isFinal: true,
+      speechFinal: true,
+      replaces: true,
+      speechEndedAgoMs: 450,
+    });
+    // The replacement must not restart the 350ms hold.
+    await advance(149);
+    expect(llm.seenMessages).toHaveLength(0);
+    await advance(1);
+    await runtime.awaitIdle('local-replace');
+
+    expect(inboundContents(events)).toEqual(['call Priya Raghunathan']);
+    await runtime.endSession('local-replace', 'test');
+    expect(endedTurnStats(events)).toEqual({
+      utterances: 1, turns: 1, bargeInCancels: 0, joinedUtterances: 0, unbackedCompletionClaims: 0,
+    });
   });
 
   it('ignores echo-sized or low-confidence speech inside the hold window', async () => {

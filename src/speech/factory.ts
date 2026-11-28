@@ -1,14 +1,13 @@
 // factory.ts — build the STT and TTS providers an install selected (#2470).
 //
 // One construction site for voice notes and for the voice runtime, so the two
-// cannot drift. Local STT transcribes voice notes now. Streaming STT and local
-// TTS are not built yet: a call stays off, and an outbound voice note that
-// needs local TTS fails with a clear error until those providers exist.
+// cannot drift. Local STT streams and transcribes. Local TTS is not built yet:
+// an outbound voice note that needs it fails with a clear error until it exists.
 
 import type { Logger } from '../logger.js';
 import { CartesiaTtsProvider } from './cartesia-tts.js';
 import { DeepgramSttProvider } from './deepgram-stt.js';
-import { LocalBatchSttProvider } from './local-batch-stt.js';
+import { LocalSttProvider } from './local-stt.js';
 import { resolveSpeechSelection, type SpeechSelection } from './selection.js';
 import type {
   BatchSpeechToTextProvider,
@@ -43,7 +42,7 @@ export interface SpeechProviderConfig {
 
 export interface SpeechProviders {
   selection: SpeechSelection;
-  /** Streaming STT for calls. Null while local streaming is not built yet. */
+  /** Streaming STT for calls. */
   stt: (SpeechToTextProvider & BatchSpeechToTextProvider) | null;
   /** Streaming TTS for calls. Null while local TTS is not built yet. */
   tts: (TextToSpeechProvider & BatchTextToSpeechProvider) | null;
@@ -83,8 +82,9 @@ export function createSpeechProviders(config: SpeechProviderConfig, logger: Logg
       missing.push('Deepgram is selected but channel.voice.deepgram_api_key is not set');
     }
   } else if (selection.stt === 'local') {
-    batchStt = new LocalBatchSttProvider(config.speechServiceUrl ?? DEFAULT_SPEECH_SERVICE_URL, logger);
-    missing.push('local speech-to-text calls are not available yet');
+    const local = new LocalSttProvider(config.speechServiceUrl ?? DEFAULT_SPEECH_SERVICE_URL, logger);
+    stt = local;
+    batchStt = local;
   }
 
   if (selection.tts === 'cartesia') {

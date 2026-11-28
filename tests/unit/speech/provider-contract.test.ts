@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createSilentLogger } from '../../../src/logger.js';
 import { CartesiaTtsProvider } from '../../../src/speech/cartesia-tts.js';
 import { DeepgramSttProvider } from '../../../src/speech/deepgram-stt.js';
+import { LocalSttProvider } from '../../../src/speech/local-stt.js';
 import { FakeSttProvider } from '../../../src/speech/fake-stt.js';
 import { FakeTtsProvider } from '../../../src/speech/fake-tts.js';
 import type {
@@ -23,6 +24,9 @@ import { AUDIO_FILE_CONTENT_TYPE } from '../../../src/speech/types.js';
 const logger = createSilentLogger();
 
 class MockWebSocket {
+  static OPEN = 1;
+  static CONNECTING = 0;
+  static CLOSED = 3;
   static instances: MockWebSocket[] = [];
   readyState = 0;
   binaryType?: string;
@@ -158,6 +162,28 @@ describe('speech provider contract', () => {
 
     const batch = await provider.transcribeFile({ audio: new Uint8Array([1, 2]), contentType: 'audio/wav' });
     expect(batch.text).toBe('from file');
+  });
+
+  it('local STT', async () => {
+    vi.stubGlobal('WebSocket', MockWebSocket);
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ text: '' }), { status: 200 })));
+    const provider = new LocalSttProvider('http://speech:8701', logger);
+    await assertStreamingStt(async () => {
+      const pending = provider.startSession({ sampleRate: 16000 });
+      const socket = MockWebSocket.instances[0]!;
+      socket.open();
+      return pending;
+    }, () => {
+      MockWebSocket.instances[0]!.message(JSON.stringify({
+        type: 'Results',
+        text: 'hello there',
+        is_final: true,
+        speech_final: true,
+        start: 0.1,
+        end: 0.8,
+      }));
+    });
+    await assertBatchStt(provider, true);
   });
 
   it('Cartesia', async () => {

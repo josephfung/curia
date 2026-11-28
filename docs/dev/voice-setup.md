@@ -373,8 +373,11 @@ and, once the models are downloaded, has no egress. `/api/health` reports it as
 progress while the models are still arriving. A voice note during that download
 fails with "voice is still being set up".
 
-Streaming calls and local text-to-speech are not part of this yet. A `local`
-text-to-speech selection transcribes notes and does not speak them.
+A `local` speech-to-text selection also streams on a call: Silero ends the
+utterance, FastConformer drafts it, and Parakeet replaces that draft inside
+the turn hold. Neither engine reports a confidence, so the three-character
+barge-in gate is the only check on the words. A `local` text-to-speech
+selection transcribes and hears, and does not speak yet.
 
 The models and the default voice:
 

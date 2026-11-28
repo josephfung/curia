@@ -626,6 +626,8 @@ interface ActiveSession {
   markedActive: boolean;
   /** Final transcript text of the utterance still being spoken (or held). */
   pendingFinalText: string;
+  /** The last final fragment appended into `pendingFinalText`, so a second pass can replace it. */
+  lastFinalFragment: string;
   /** End-of-speech signals with words that `pendingFinalText` spans. */
   pendingFragments: number;
   /** Final words arrived since the last end-of-speech signal. */
@@ -857,6 +859,7 @@ export class VoiceRuntime {
         ttsActive: false,
         markedActive: false,
         pendingFinalText: '',
+        lastFinalFragment: '',
         pendingFragments: 0,
         wordsSinceEndOfSpeech: false,
         holdTimer: null,
@@ -948,8 +951,36 @@ export class VoiceRuntime {
     }
   }
 
+  /**
+   * Swap the previous final for the second-pass text. A replacement that
+   * arrives after the hold has already flushed is left alone: the turn is
+   * running on the first draft.
+   */
+  private replaceLastFinal(session: ActiveSession, event: SttTranscriptEvent): void {
+    const text = event.text.trim();
+    if (text.length === 0 || session.pendingFinalText.length === 0) return;
+    const previous = session.lastFinalFragment;
+    if (previous.length > 0 && session.pendingFinalText.endsWith(previous)) {
+      const stem = session.pendingFinalText.slice(0, -previous.length).trimEnd();
+      session.pendingFinalText = stem.length > 0 ? `${stem} ${text}` : text;
+    } else {
+      session.pendingFinalText = text;
+    }
+    session.lastFinalFragment = text;
+    if (event.speechEndedAgoMs !== undefined) {
+      session.pendingLastWordAt = Date.now() - event.speechEndedAgoMs;
+    }
+  }
+
   private handleTranscript(session: ActiveSession, event: SttTranscriptEvent): void {
     if (session.ending) return;
+    // The local second pass. It corrects the final already held; appending it
+    // would speak both drafts, and re-arming the hold would push it past the
+    // window it is meant to land in.
+    if (event.replaces) {
+      this.replaceLastFinal(session, event);
+      return;
+    }
     const text = event.text.trim();
 
     // Gate on length + confidence so speaker echo / noise neither interrupts
@@ -994,11 +1025,13 @@ export class VoiceRuntime {
           'voice utterance exceeded maxUtteranceBytes; dropping pending transcript',
         );
         session.pendingFinalText = '';
+        session.lastFinalFragment = '';
         session.pendingFragments = 0;
         session.wordsSinceEndOfSpeech = false;
         return;
       }
       session.pendingFinalText = next;
+      session.lastFinalFragment = text;
       session.wordsSinceEndOfSpeech = true;
     }
 
@@ -1060,6 +1093,7 @@ export class VoiceRuntime {
     const utterance = session.pendingFinalText.trim();
     const fragments = Math.max(session.pendingFragments, 1);
     session.pendingFinalText = '';
+    session.lastFinalFragment = '';
     session.pendingFragments = 0;
     if (utterance.length > 0) {
       this.enqueueUtterance(session, utterance, fragments, {

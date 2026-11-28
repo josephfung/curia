@@ -30,7 +30,7 @@ export class LocalBatchSttProvider implements BatchSpeechToTextProvider {
   readonly id = 'local';
 
   constructor(
-    private readonly baseUrl: string,
+    protected readonly baseUrl: string,
     private readonly logger: Logger,
   ) {}
 

@@ -26,11 +26,11 @@ describe('createSpeechProviders', () => {
       cartesiaApiKey: 'ca',
       cartesiaVoiceId: 'voice',
     }, logger);
-    expect(speech.stt).toBeNull();
-    expect(speech.batchStt?.id).toBe('local');
+    expect(speech.stt?.id).toBe('local');
+    expect(speech.batchStt).toBe(speech.stt);
     expect(speech.tts?.id).toBe('cartesia');
     expect(speech.batchTts).toBe(speech.tts);
-    expect(speech.missing.some((line) => line.includes('local speech-to-text'))).toBe(true);
+    expect(speech.missing).toEqual([]);
   });
 
   it('does not build Cartesia without a voice id', () => {
