@@ -6,6 +6,7 @@ import { EventBus } from '../../../src/bus/bus.js';
 import { createAgentResponse, createInboundMessage, type AgentTaskEvent, type OutboundMessageEvent } from '../../../src/bus/events.js';
 import type { ContactResolver } from '../../../src/contacts/contact-resolver.js';
 import { Dispatcher } from '../../../src/dispatch/dispatcher.js';
+import type { InjectableInput, TurnLanes } from '../../../src/dispatch/turn-lanes.js';
 import type { IntentCheckInput } from '../../../src/intent/intent-check.js';
 import { createLogger } from '../../../src/logger.js';
 
@@ -97,5 +98,46 @@ describe('Dispatcher — intent check (#2765)', () => {
     const run = await runTurn('Push my 2pm to Thursday', { hang: true });
     expect(run.checks).toHaveLength(1);
     expect(run.outbound).toHaveLength(1);
+  });
+
+  it('does not check the operator\'s chat with the setup guide', async () => {
+    const logger = createLogger('error');
+    const bus = new EventBus(logger);
+    const checks: IntentCheckInput[] = [];
+    new Dispatcher({ bus, logger, contactResolver: resolverFor('principal'), intentCheck: { check: async (i) => { checks.push(i); } } }).register();
+    const tasks: AgentTaskEvent[] = [];
+    bus.subscribe('agent.task', 'agent', (e) => { tasks.push(e as AgentTaskEvent); });
+    await bus.publish('channel', createInboundMessage({
+      conversationId: 'web-thread', channelId: 'web', senderId: 'ceo-web-user',
+      content: 'Move my 2pm to Friday', metadata: { trustLevel: 'medium', setupGuide: true },
+    }));
+    expect(tasks[0]!.payload.agentId).toBe('setup-wizard');
+    await bus.publish('agent', createAgentResponse({ agentId: 'setup-wizard', conversationId: 'web-thread', content: 'Ok.', parentEventId: tasks[0]!.id }));
+    expect(checks).toHaveLength(0);
+  });
+
+  it('labels a principal message drained into the turn together with the first', async () => {
+    const logger = createLogger('error');
+    const bus = new EventBus(logger);
+    let drained: ((host: string, input: InjectableInput) => void) | undefined;
+    // Lanes off, so only the drain hook matters (as in dispatcher-lane-drain.test.ts).
+    const turnLanes = {
+      enabled: false,
+      markIntakeSettled: () => undefined,
+      onDrained: (listener: (host: string, input: InjectableInput) => void) => { drained = listener; },
+    } as unknown as TurnLanes;
+    const checks: IntentCheckInput[] = [];
+    new Dispatcher({ bus, logger, contactResolver: resolverFor('principal'), turnLanes, intentCheck: { check: async (i) => { checks.push(i); } } }).register();
+    const tasks: AgentTaskEvent[] = [];
+    bus.subscribe('agent.task', 'agent', (e) => { tasks.push(e as AgentTaskEvent); });
+    await bus.publish('channel', createInboundMessage({
+      conversationId: 'signal:+15551234567', channelId: 'signal', senderId: '+15551234567',
+      content: 'Thanks for the summary', metadata: { isGroup: false },
+    }));
+    const host = tasks[0]!;
+    drained!(host.id, { liveTurn: true, channelId: 'signal', originalContent: 'and move my 3pm to Friday' } as InjectableInput);
+    await bus.publish('agent', createAgentResponse({ agentId: 'coordinator', conversationId: host.payload.conversationId, content: 'Done.', parentEventId: host.id }));
+    expect(checks).toHaveLength(1);
+    expect(checks[0]!.text).toBe('Thanks for the summary\n\nand move my 3pm to Friday');
   });
 });
