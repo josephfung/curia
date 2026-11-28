@@ -6,6 +6,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MessagingStep, VoiceStep, speechChoice, speechSaveError } from './ChannelSteps.js';
+import type { ChecklistTask } from './setup-steps.js';
 import type { MessagingRoute, SetupFields } from './setup-api.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -158,5 +159,22 @@ describe('VoiceStep speech choice', () => {
     await act(async () => { release(); });
     await settle();
     expect(writes).toEqual(['stt_provider=deepgram', 'tts_provider=cartesia']);
+  });
+});
+
+describe('VoiceStep status', () => {
+  it("shows a done voice task's note before any route is picked (Bedrock)", async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json(404, { error: 'not in this test' })));
+    const task: ChecklistTask = {
+      id: 'voice', label: 'Voice', optional: false, status: 'done',
+      detail: "Voice calls aren't available with Bedrock.", credential_how_to: null, docs_url: null,
+    };
+    const page = newPage();
+    page.root = createRoot(page.host);
+    await act(async () => {
+      page.root!.render(<VoiceStep task={task} principal="Dana" fields={{ ...fields(null), voiceRoute: null }} contactId={null} onSaved={async () => {}} onContinue={() => {}} />);
+    });
+    await settle();
+    expect(page.host.textContent).toContain("Voice calls aren't available with Bedrock.");
   });
 });
