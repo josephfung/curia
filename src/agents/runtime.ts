@@ -1358,6 +1358,15 @@ export class AgentRuntime {
     // report can tell these from the model's own activations.
     if (turnGuidanceKeys.some((k) => (SCHEDULING_SKILL_KEYS as readonly string[]).includes(k))) {
       await appendPreActivated(['scheduling'], 'trigger', 'Scheduling skill pre-activation skipped');
+      // The skill has no tools, so no tool call ever marks it used: touch it here, or the
+      // principal's follow-up ("actually make it Monday") would not carry it.
+      if (this.config.conversationActiveSkills && preActivatedThisTurn.has('scheduling')) {
+        try {
+          await this.config.conversationActiveSkills.touch(taskEvent.payload.conversationId, agentId, 'scheduling');
+        } catch (err) {
+          logger.warn({ err, agentId, conversationId: taskEvent.payload.conversationId }, 'Failed to record conversation active skill');
+        }
+      }
     }
 
     // Decay-warning turns: pre-activate memory-review so decay-warnings-list /

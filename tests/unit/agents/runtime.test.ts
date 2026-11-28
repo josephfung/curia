@@ -3709,6 +3709,7 @@ describe('AgentRuntime skill-activate (#1495)', () => {
       content?: string;
       turnGuidance?: string[];
       metadata?: Record<string, unknown>;
+      conversationActiveSkills?: { listActive: (...args: never[]) => Promise<string[]>; touch: (...args: never[]) => Promise<void> };
       skills: Array<{
         name: string;
         tools: string[];
@@ -3781,6 +3782,7 @@ describe('AgentRuntime skill-activate (#1495)', () => {
         executionLayer: mockExecution,
         skillToolDefs: [skillActivateToolDef],
         skillRegistry,
+        ...(opts.conversationActiveSkills ? { conversationActiveSkills: opts.conversationActiveSkills as never } : {}),
       }).register();
       await bus.publish('dispatch', createAgentTask({
         agentId: 'coordinator',
@@ -3942,6 +3944,30 @@ describe('AgentRuntime skill-activate (#1495)', () => {
         skills: [{ name: 'scheduling', tools: [], instructions: '## Scheduling\nRules.', toolDefs: [] }],
       });
       expect(r.activated).toEqual([{ skill: 'scheduling', by: 'trigger' }]);
+    });
+
+    it('records a trigger-loaded scheduling skill on the conversation, so the follow-up carries it (#2765)', async () => {
+      // No tool belongs to scheduling, so nothing else would ever mark it used.
+      const touch = vi.fn(async () => {});
+      await runPreActivateTurn({
+        channelId: 'signal',
+        content: 'Move my Thursday 2pm',
+        turnGuidance: ['reschedule'],
+        conversationActiveSkills: { listActive: async () => [], touch },
+        skills: [{ name: 'scheduling', tools: [], instructions: '## Scheduling\nRules.', toolDefs: [] }],
+      });
+      expect(touch).toHaveBeenCalledWith('conv-preact', 'coordinator', 'scheduling');
+    });
+
+    it('does not record scheduling on the conversation when no scheduling key fired (#2765)', async () => {
+      const touch = vi.fn(async () => {});
+      await runPreActivateTurn({
+        channelId: 'signal',
+        content: 'What is on today?',
+        conversationActiveSkills: { listActive: async () => [], touch },
+        skills: [{ name: 'scheduling', tools: [], instructions: '## Scheduling\nRules.', toolDefs: [] }],
+      });
+      expect(touch).not.toHaveBeenCalled();
     });
   });
 
