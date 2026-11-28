@@ -2448,6 +2448,35 @@ describe('VoiceRuntime opening greeting (#1596)', () => {
     expect(llm.seenMessages.length).toBeGreaterThanOrEqual(2);
   });
 
+  it('barge-in during the subscription wait releases the greeting, so the user turn runs', async () => {
+    const llm = new FakeStreamProvider([replyScript('Good afternoon.'), replyScript('Your calendar is clear.')], 3);
+    const tts = new SlowTtsProvider(1, 0);
+    const transport = new FakeAudioTransport();
+    transport.holdCallerSubscription();
+    const { runtime, stt, events } = makeRuntime({ llm, tts, transport });
+
+    await runtime.startSession({
+      sessionId: 'g-held',
+      conversationId: 'voice:g-held',
+      roomName: 'voice-g-held',
+      agentToken: 'tok',
+      caller: principalCaller(),
+      openingGreeting: true,
+    });
+
+    // The greeting has audio but is held: the caller has not subscribed.
+    await until(() => expect(tts.requests.length).toBeGreaterThan(0));
+    stt.emit({ text: 'what is on my calendar', isFinal: false, confidence: 0.9 });
+    stt.emit({ text: 'what is on my calendar', isFinal: true, speechFinal: true });
+
+    // Without the release the user turn queues behind the held greeting forever.
+    await until(() => expect(llm.seenMessages.length).toBeGreaterThanOrEqual(2));
+    expect(events.some(e => e.type === 'inbound.message')).toBe(true);
+    expect(transport.publishedFrames).toHaveLength(0);
+    transport.markCallerSubscribed();
+    await runtime.endSession('g-held', 'test');
+  });
+
   it('persists synthetic user cue + greeting so later turns stay user-first', async () => {
     const llm = new FakeStreamProvider([replyScript('Hey boss.')]);
     const addTurn = vi.fn(async () => {});

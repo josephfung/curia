@@ -412,7 +412,8 @@ export function VoiceStep({ task, principal, fields, contactId, onSaved, onConti
           onChanged={onSaved}
         />
       )}
-      {route && <TaskStatus task={task} />}
+      {/* A Bedrock install's voice task is done with a note before any route is picked. */}
+      {(route || task?.status === 'done') && <TaskStatus task={task} />}
       <SaveAndContinue save={save} onHelp={onHelp} />
     </div>
   );
