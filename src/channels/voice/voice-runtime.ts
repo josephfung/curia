@@ -988,12 +988,22 @@ export class VoiceRuntime {
       return;
     }
     const previous = session.lastFinalFragment;
+    let next = text;
     if (previous.length > 0 && session.pendingFinalText.endsWith(previous)) {
       const stem = session.pendingFinalText.slice(0, -previous.length).trimEnd();
-      session.pendingFinalText = stem.length > 0 ? `${stem} ${text}` : text;
-    } else {
-      session.pendingFinalText = text;
+      next = stem.length > 0 ? `${stem} ${text}` : text;
     }
+    // The same cap as a final. The held draft already fits it, so an
+    // over-long replacement keeps the draft rather than dropping the utterance.
+    const maxBytes = this.config.maxUtteranceBytes ?? DEFAULT_MAX_UTTERANCE_BYTES;
+    if (Buffer.byteLength(next, 'utf8') > maxBytes) {
+      this.log.warn(
+        { sessionId: session.sessionId, nextBytes: Buffer.byteLength(next, 'utf8'), maxBytes },
+        'voice STT replacement exceeded maxUtteranceBytes; keeping the streaming draft',
+      );
+      return;
+    }
+    session.pendingFinalText = next;
     session.lastFinalFragment = text;
     if (event.speechEndedAgoMs !== undefined) {
       session.pendingLastWordAt = Date.now() - event.speechEndedAgoMs;
