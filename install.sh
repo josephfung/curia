@@ -905,8 +905,9 @@ prompt_proxy_origin() {
 # Fresh-install path: generate secrets, prompt for keys, seed vault, mark done.
 # ---------------------------------------------------------------------------
 fresh_install() {
-  # Before any write: a host Docker reports under 8 GB cannot run local speech.
-  require_speech_host
+  # main runs the speech host gate before fetch_bundle writes anything; this
+  # covers a direct call (the test harness) that skipped main.
+  [[ -n "${SPEECH_PROFILE:-}" ]] || require_speech_host
   local env="$1"
 
   # Generate all secrets for this install. None of these are written to .env
@@ -1072,7 +1073,10 @@ fresh_install() {
   elif [[ "${SPEECH_PROFILE:-on}" == on ]]; then
     ensure_speech_profile "$env"
   fi
-  if [[ "${SPEECH_PROFILE:-on}" == on ]]; then
+  # Only when Compose will actually run the speech service: a shell
+  # COMPOSE_PROFILES without speech wins over .env, and local providers with no
+  # service would leave voice broken. Cloud setup stays available then.
+  if [[ "${SPEECH_PROFILE:-on}" == on && "$(speech_state "$env")" == on ]]; then
     lk_seed+=(-e SEED_STT_PROVIDER=local -e SEED_TTS_PROVIDER=local)
   fi
 
@@ -1260,6 +1264,13 @@ main() {
       hint "  pnpm run setup"
       exit 0
     fi
+  fi
+
+  # A host Docker reports under 8 GB cannot run local speech. A fresh install
+  # (no completed .env yet) stops here, before fetch_bundle or the .env copy
+  # write anything; a completed install takes the upgrade path ungated.
+  if ! install_is_complete "$INSTALL_DIR/.env"; then
+    require_speech_host
   fi
 
   fetch_bundle

@@ -55,12 +55,12 @@ afterEach(() => {
 });
 
 describe('speech choice', () => {
-  it('follows the resolved providers, and uses health only when neither side resolved', () => {
-    expect(speechChoice({ stt: 'deepgram', tts: 'cartesia' }, true)).toBe('cloud');
-    expect(speechChoice({ stt: 'local', tts: 'local' }, false)).toBe('local');
-    expect(speechChoice({ stt: null, tts: null }, true)).toBe('local');
-    expect(speechChoice({ stt: null, tts: null }, false)).toBe('cloud');
-    expect(speechChoice(null, true)).toBeNull();
+  it('follows the resolved providers, and checks nothing when neither side resolved', () => {
+    expect(speechChoice({ stt: 'deepgram', tts: 'cartesia' })).toBe('cloud');
+    expect(speechChoice({ stt: 'local', tts: 'local' })).toBe('local');
+    // Nothing saved: a checked radio would look set up while voice still needs a choice.
+    expect(speechChoice({ stt: null, tts: null })).toBeNull();
+    expect(speechChoice(null)).toBeNull();
   });
 
   it('names which side of the speech choice failed to save', () => {
@@ -176,5 +176,33 @@ describe('VoiceStep status', () => {
     });
     await settle();
     expect(page.host.textContent).toContain("Voice calls aren't available with Bedrock.");
+  });
+});
+
+describe('VoiceStep local speech', () => {
+  it('turns the voice channel on after local speech is picked', async () => {
+    const calls: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === '/api/health') return json(200, { checks: { speech: 'ok' }, details: { speech: { ready: true } } });
+      if (path === '/api/speech/selection') return json(200, { stt: null, tts: null });
+      if (path.startsWith('/api/vault/secrets/') && init?.method === 'PUT') return json(200, {});
+      if (path.startsWith('/api/registry/channels') && init?.method !== 'POST') {
+        return json(200, { channels: [{ name: 'voice', state: 'uninstalled', requiredResolvable: true }] });
+      }
+      if (init?.method === 'POST') { calls.push(path); return json(200, {}); }
+      return json(404, { error: 'not in this test' });
+    }));
+    const page = newPage();
+    page.root = createRoot(page.host);
+    await act(async () => {
+      page.root!.render(<VoiceStep task={undefined} principal="Dana" fields={fields('app')} contactId={null} onSaved={async () => {}} onContinue={() => {}} />);
+    });
+    await settle();
+    const g = page.host.querySelector('[role="radiogroup"][aria-label="Where speech runs"]')!;
+    const local = Array.from(g.querySelectorAll('[role="radio"]')).find((r) => r.textContent?.startsWith('On this server')) as HTMLElement;
+    expect(local.getAttribute('aria-checked')).toBe('false');
+    await act(async () => { local.click(); });
+    await settle();
+    expect(calls).toEqual(['/api/registry/channels/voice/install', '/api/registry/channels/voice/enable']);
   });
 });

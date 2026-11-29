@@ -388,13 +388,13 @@ interface StoredSpeech {
   tts: string | null;
 }
 
-/** The radio follows what /api/speech/selection resolved. Health is the default
- *  only when that resolution is neither side: nothing stored and no cloud key. */
-export function speechChoice(stored: StoredSpeech | null, reachable: boolean): SpeechChoice | null {
+/** The radio follows what /api/speech/selection resolved. With nothing stored and no
+ *  cloud key nothing is checked: a default the vault doesn't hold would look set up. */
+export function speechChoice(stored: StoredSpeech | null): SpeechChoice | null {
   if (!stored) return null;
   if (stored.stt === 'local' && stored.tts === 'local') return 'local';
   if (stored.stt === 'deepgram' || stored.tts === 'cartesia') return 'cloud';
-  return reachable ? 'local' : 'cloud';
+  return null;
 }
 
 /** Which write failed. The radio stays where it was. */
@@ -478,9 +478,28 @@ export function VoiceStep({ task, principal, fields, contactId, onSaved, onConti
   const [speechSaving, setSpeechSaving] = useState(false);
   const speechSavingRef = useRef(false);
   useEffect(() => {
-    if (health.check === 'loading') return;
-    setSpeech((current) => current ?? speechChoice(stored, reachable));
-  }, [health.check, reachable, stored]);
+    setSpeech((current) => current ?? speechChoice(stored));
+  }, [stored]);
+
+  // Local speech has no credential form, so nothing else turns the voice channel on.
+  async function turnOnLocalVoice(): Promise<boolean> {
+    try {
+      if (await turnOnChannelIfReady('voice')) await onSaved();
+      return true;
+    } catch (err) {
+      console.error('[VoiceStep] could not turn on the voice channel', err);
+      setSpeechError('Speech was saved, but the voice channel could not be turned on. Turn it on under Settings → Channels.');
+      return false;
+    }
+  }
+  const registerLocal = save.register('voice-local');
+  useEffect(() => {
+    if (speech !== 'local') return;
+    const handle: FieldGroupHandle = { flush: turnOnLocalVoice };
+    registerLocal(handle);
+    return () => registerLocal(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- registered once per choice; the handle reads current state
+  }, [speech]);
 
   async function pickSpeech(next: SpeechChoice): Promise<void> {
     if (next === 'local' && !reachable) return;
@@ -520,6 +539,7 @@ export function VoiceStep({ task, principal, fields, contactId, onSaved, onConti
     setSpeech(next);
     setSpeechError('');
     await onSaved();
+    if (next === 'local') await turnOnLocalVoice();
   }
 
   return (

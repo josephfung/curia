@@ -253,7 +253,7 @@ async function checkVoice(deps: SetupCheckDeps, route: VoiceRoute | null): Promi
       return { done: false, detail: "The speech service isn't part of this install. Add the speech profile, or choose cloud speech." };
     }
     if (service.result !== 'ok') {
-      const downloading = service.detail?.phase === 'download' || service.detail?.message?.toLowerCase().includes('download') === true;
+      const downloading = service.detail?.phase === 'downloading' || service.detail?.phase === 'download' || service.detail?.message?.toLowerCase().includes('download') === true;
       if (downloading) {
         const pct = typeof service.detail?.progress === 'number' ? ` (${Math.round(service.detail.progress * 100)}%)` : '';
         return { done: false, detail: `Speech models are downloading${pct}.` };

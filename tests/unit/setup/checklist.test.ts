@@ -240,7 +240,7 @@ describe('evaluateChecklist', () => {
       const downloading = await evaluateChecklist(catalog, deps({
         speechProviders: async () => ({
           stt: 'local', tts: 'local',
-          service: { result: 'fail', detail: { ready: false, phase: 'download', progress: 0.4 } },
+          service: { result: 'fail', detail: { ready: false, phase: 'downloading', progress: 0.4 } },
           deepgramKey: false, cartesiaKey: false, voiceKey: false,
         }),
       }));

@@ -1693,6 +1693,7 @@ _fi_run() {
       unset COMPOSE_FILE APP_ORIGIN HTTP_BIND DOMAIN COMPOSE_PROFILES LIVEKIT_KEYS LIVEKIT_COMMAND HTTP_PORT
       [[ -z "${_FI_SHELL_CMD+set}" ]] || export LIVEKIT_COMMAND="$_FI_SHELL_CMD"
       [[ -z "${_FI_SHELL_KEYS_EMPTY:-}" ]] || export LIVEKIT_KEYS=""
+      [[ -z "${_FI_SHELL_PROFILES+set}" ]] || export COMPOSE_PROFILES="$_FI_SHELL_PROFILES"
       docker() {
         printf '%s\n' "$*" >> "$_fi_calls"
         if [[ "$1" == info ]]; then printf '%s\n' "${_FI_MEM:-}"; return 0; fi
@@ -1762,6 +1763,51 @@ unset CURIA_ALLOW_SMALL_HOST _FI_MEM
 _assert_var "allow-small-host: continues" "$_fi_rc" "0"
 _assert_var "allow-small-host: voice without speech" "$(env_value "$_fi_env" COMPOSE_PROFILES)" "voice"
 _assert_var "allow-small-host: does not select local speech" "$(_has "$(_seed_line)" 'SEED_STT_PROVIDER')" no
+
+# A shell COMPOSE_PROFILES without speech wins in Compose, so the speech service
+# never starts: local providers are not seeded, and the Voice step stays cloud.
+_FI_SHELL_PROFILES=voice
+_fi_rc=0; _fi_run local "" '' || _fi_rc=$?
+unset _FI_SHELL_PROFILES
+_assert_var "shell profiles without speech: continues" "$_fi_rc" "0"
+_assert_var "shell profiles without speech: warns" "$(_has "$_fi_out" "without 'speech'")" yes
+_assert_var "shell profiles without speech: no local speech seeded" "$(_has "$(_seed_line)" 'SEED_STT_PROVIDER')" no
+_FI_SHELL_PROFILES=voice,speech
+_fi_rc=0; _fi_run local "" '' || _fi_rc=$?
+unset _FI_SHELL_PROFILES
+_assert_var "shell profiles with speech: seeds local speech" "$(_has "$(_seed_line)" '-e SEED_STT_PROVIDER=local ')" yes
+
+# install.sh main: the gate runs before fetch_bundle or the .env copy on a fresh
+# install, and a completed install takes the upgrade path ungated.
+_mn_dir="$(mktemp -d)"
+# $1 memory bytes. Leaves output in $_mn_out; returns main's status.
+_mn_run() {
+    local rc=0
+    _mn_out="$(
+      unset COMPOSE_PROFILES SPEECH_PROFILE CURIA_ALLOW_SMALL_HOST
+      _MN_MEM="$1"
+      docker() { if [[ "$1" == info ]]; then printf '%s\n' "$_MN_MEM"; fi; return 0; }
+      check_prereqs() { :; }; detect_source_checkout() { return 1; }
+      fetch_bundle() { touch "$INSTALL_DIR/fetched"; }
+      fresh_install() { echo "fresh_install ran"; }
+      existing_install() { echo "existing_install ran"; }
+      INSTALL_DIR="$_mn_dir"
+      main 2>&1
+    )" || rc=$?
+    return $rc
+}
+_mn_rc=0; _mn_run 4294967296 || _mn_rc=$?
+_assert_var "main, fresh 4 GiB: stops" "$([[ $_mn_rc -ne 0 ]] && echo yes || echo no)" yes
+_assert_var "main, fresh 4 GiB: bundle not fetched" "$([[ -e "$_mn_dir/fetched" ]] && echo yes || echo no)" no
+_assert_var "main, fresh 4 GiB: no .env created" "$([[ -e "$_mn_dir/.env" ]] && echo yes || echo no)" no
+_mn_rc=0; _mn_run 17179869184 || _mn_rc=$?
+_assert_var "main, fresh 16 GiB: installs" "$(_has "$_mn_out" 'fresh_install ran')" yes
+rm -f "$_mn_dir/fetched"
+printf 'DB_PASSWORD=x\n# SETUP_COMPLETE\n' > "$_mn_dir/.env"
+_mn_rc=0; _mn_run 4294967296 || _mn_rc=$?
+_assert_var "main, completed install on 4 GiB: upgrades" "$_mn_rc" "0"
+_assert_var "main, completed install on 4 GiB: upgrade path" "$(_has "$_mn_out" 'existing_install ran')" yes
+rm -rf "$_mn_dir"
 
 # Keys LiveKit's command hides (an operator --config without LIVEKIT_KEYS): URL only, with a warning.
 _FI_SHELL_CMD="--config /mine.yaml"
@@ -1982,6 +2028,49 @@ _fp_run anthropic
 _assert_var "old compose + anthropic: installs"       "$(_has "$(grep seed-vault "$_fp_calls")" 'ANTHROPIC_API_KEY=')" yes
 unset _FP_OLD_COMPOSE
 rm -rf "$_fp_dir"
+
+echo ""
+echo "=== setup.sh main: full reset keeps the speech profile ==="
+_sr_dir="$(mktemp -d)"
+_sr_env="$_sr_dir/.env"
+# $1 old .env contents ("" = no .env), $2 memory bytes, $3 stdin answers.
+# Runs setup.sh's main in its own bash (install.sh's main shadows it here).
+# Leaves output in $_sr_out; returns main's status.
+_sr_run() {
+    rm -f "$_sr_env"
+    [[ -z "$1" ]] || printf '%b' "$1" > "$_sr_env"
+    local rc=0
+    _sr_out="$(
+      unset COMPOSE_PROFILES LIVEKIT_KEYS LIVEKIT_COMMAND SPEECH_PROFILE CURIA_ALLOW_SMALL_HOST
+      _SR_MEM="$2" bash -c '
+        source "$1"
+        ENV_FILE="$2"
+        docker() { if [[ "$1" == info ]]; then printf "%s\n" "$_SR_MEM"; fi; return 0; }
+        check_prerequisites() { :; }
+        choose_provider_setup() { PROVIDER=anthropic; MODEL_FAST=; MODEL_STANDARD=; MODEL_POWERFUL=; MODEL_JUDGE=; }
+        write_model_config() { return 0; }
+        run_infra() { echo "run_infra speech=$SPEECH_PROFILE"; }
+        main
+      ' _ "$TEST_DIR/../../scripts/setup.sh" "$_sr_env" <<< "$3" 2>&1
+    )" || rc=$?
+    return $rc
+}
+_sr_old_cloud='SECRET_ENCRYPTION_KEY=keepme\nCOMPOSE_PROFILES=voice\n# SETUP_COMPLETE\n'
+_sr_rc=0; _sr_run "$_sr_old_cloud" 4294967296 $'3\nyes' || _sr_rc=$?
+_assert_var "reset, cloud install on 4 GiB: proceeds" "$_sr_rc" "0"
+_assert_var "reset, cloud install on 4 GiB: speech stays off" "$(env_value "$_sr_env" COMPOSE_PROFILES)" "voice"
+_assert_var "reset, cloud install on 4 GiB: key kept" "$(env_value "$_sr_env" SECRET_ENCRYPTION_KEY)" "keepme"
+_sr_rc=0; _sr_run "$_sr_old_cloud" 17179869184 $'3\nyes' || _sr_rc=$?
+_assert_var "reset, cloud install on 16 GiB: speech not added" "$(env_value "$_sr_env" COMPOSE_PROFILES)" "voice"
+_sr_rc=0; _sr_run 'SECRET_ENCRYPTION_KEY=keepme\nCOMPOSE_PROFILES=voice,speech\n# SETUP_COMPLETE\n' 4294967296 $'3\nyes' || _sr_rc=$?
+_assert_var "reset, local speech install: proceeds" "$_sr_rc" "0"
+_assert_var "reset, local speech install: speech kept" "$(env_value "$_sr_env" COMPOSE_PROFILES)" "voice,speech"
+_sr_rc=0; _sr_run "" 4294967296 "" || _sr_rc=$?
+_assert_var "fresh setup on 4 GiB: stops" "$([[ $_sr_rc -ne 0 ]] && echo yes || echo no)" yes
+_assert_var "fresh setup on 4 GiB: no .env written" "$([[ -e "$_sr_env" ]] && echo yes || echo no)" no
+_sr_rc=0; _sr_run "" 17179869184 "" || _sr_rc=$?
+_assert_var "fresh setup on 16 GiB: speech on" "$(env_value "$_sr_env" COMPOSE_PROFILES)" "voice,speech"
+rm -rf "$_sr_dir"
 
 # --- Results ---
 

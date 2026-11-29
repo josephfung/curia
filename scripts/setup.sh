@@ -29,6 +29,10 @@ PRESERVED_ENCRYPTION_KEY=""
 # vault holds a copy that seed-vault never overwrites, so regenerating would leave
 # LiveKit and Curia with different keys.
 PRESERVED_LIVEKIT_KEYS=""
+# Global: set by handle_existing_env so a full reset keeps the speech profile as it
+# was (on | off). The vault's speech providers survive the reset, so turning speech
+# on or off here would leave Compose and the vault disagreeing.
+PRESERVED_SPEECH_PROFILE=""
 # Deployment overrides; docker-compose.yml mounts this file into the curia container.
 # The model provider's credentials (PROVIDER_SEED_VARS) and the vault names they must
 # produce (PROVIDER_REQUIRED_SECRETS) come from setup-common.sh: choose_provider_setup
@@ -185,6 +189,10 @@ handle_existing_env() {
             # would make all previously stored vault secrets permanently unreadable.
             PRESERVED_ENCRYPTION_KEY=$(grep "^SECRET_ENCRYPTION_KEY=" "$ENV_FILE" 2>/dev/null | cut -d= -f2-)
             PRESERVED_LIVEKIT_KEYS=$(env_value "$ENV_FILE" LIVEKIT_KEYS)
+            PRESERVED_SPEECH_PROFILE=off
+            if [[ ",$(env_value "$ENV_FILE" COMPOSE_PROFILES)," == *,speech,* ]]; then
+                PRESERVED_SPEECH_PROFILE=on
+            fi
             # .env is not deleted here: write_env replaces it. Until then it still holds
             # the encryption key, so a setup that stops partway (a bad key, local.yaml
             # needing a hand merge) can be re-run without losing the vault (#2749).
@@ -309,7 +317,10 @@ run_infra() {
     # A fresh vault only. Full reset (option 3) keeps the encryption key and the
     # Postgres volume, so an install from before local speech must not be
     # switched to it. Resume never reaches this with a preserved key either.
-    if [[ "$SETUP_MODE" == "full" && -z "${PRESERVED_ENCRYPTION_KEY:-}" && "${SPEECH_PROFILE:-on}" == on ]]; then
+    # Only when Compose will run the speech service: a shell COMPOSE_PROFILES
+    # without speech wins over .env.
+    if [[ "$SETUP_MODE" == "full" && -z "${PRESERVED_ENCRYPTION_KEY:-}" && "${SPEECH_PROFILE:-on}" == on \
+          && "$(speech_state "$ENV_FILE")" == on ]]; then
         seed_secret_env+=("SEED_STT_PROVIDER=local" "SEED_TTS_PROVIDER=local")
     fi
     # ${arr[@]+"${arr[@]}"} expands safely to nothing when the array is empty, even under
@@ -362,8 +373,14 @@ main() {
     fi
 
     if [[ "$SETUP_MODE" == "full" ]]; then
-        # Before write_env or local.yaml: a small Docker allowance stops here.
-        require_speech_host
+        # A full reset that keeps the vault keeps the speech profile as it was,
+        # with no host check: it turns nothing new on. A fresh vault is checked
+        # before write_env or local.yaml, and a small Docker allowance stops here.
+        if [[ -n "${PRESERVED_ENCRYPTION_KEY:-}" ]]; then
+            SPEECH_PROFILE="${PRESERVED_SPEECH_PROFILE:-off}"
+        else
+            require_speech_host
+        fi
         generate_secrets
         # Model provider (#2749). Credentials go to the vault only; models for
         # OpenRouter or Bedrock go in config/local.yaml, which docker-compose.yml

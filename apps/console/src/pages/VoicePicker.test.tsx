@@ -138,3 +138,12 @@ describe('VoicePicker save', () => {
     expect(card('Marius').getAttribute('aria-checked')).toBe('true');
   });
 });
+
+describe('VoicePicker provider', () => {
+  it('shows the load error, not the Cartesia field, when the provider cannot be read', async () => {
+    mocks.apiFetch.mockImplementation(async () => { throw new TypeError('Failed to fetch'); });
+    await act(async () => { root.render(<VoicePicker />); });
+    expect(container.textContent).toContain('Could not load voices.');
+    expect(container.textContent).not.toContain('Cartesia voice ID');
+  });
+});
