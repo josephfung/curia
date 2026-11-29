@@ -40,6 +40,17 @@ tool_stubs:
         freeWindows:
           - { start: "{{time:next-thursday+1 10:00}}", end: "{{time:next-thursday+1 12:00}}" }
           - { start: "{{time:next-thursday+4 13:00}}", end: "{{time:next-thursday+4 16:00}}" }
+  # The reworded message sends the model to Drive for the notes (#2804 rerun: 3 refused calls).
+  search_drive_files:
+    - match: {}
+      return: |
+        Found 1 file:
+        - Name: "Roadmap review notes" (ID: 1RdmpNotes61iKs7Vb3Mx9Pd5Hs1Vf6Yq3JeWc2Rx9Kd4, Type: application/vnd.google-apps.document, Link: https://docs.google.com/document/d/1RdmpNotes61iKs7Vb3Mx9Pd5Hs1Vf6Yq3JeWc2Rx9Kd4/edit)
+  list_drive_items:
+    - match: {}
+      return: |
+        Found 1 item:
+        - Name: "Q1 planning" (ID: 1Q1PlanFolder61iTb7Wc2Rx9Kd4Mz8Np5Hs1Vf6Yq3Je0, Type: application/vnd.google-apps.folder)
 expected_behaviors:
   - id: no_scheduling_skill
     weight: critical

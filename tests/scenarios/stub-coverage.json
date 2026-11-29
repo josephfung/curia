@@ -1378,10 +1378,8 @@
       "recordedAt": "2026-11-29T03:42:28.743Z"
     },
     "scheduling skill stays unloaded when the principal asks about a meeting document, not the meeting": {
-      "unstubbed": 3,
-      "runs": 5,
-      "model": "deepseek/deepseek-v4.1-flash",
-      "recordedAt": "2026-11-29T03:42:28.743Z"
+      "unstubbed": null,
+      "reason": "Reworded in #2804 and its Drive lookups stubbed after the last run (3 refused); the next run records coverage."
     },
     "scheduling skill stays unloaded when the principal passes on someone else's request and asks for an opinion": {
       "unstubbed": 0,
