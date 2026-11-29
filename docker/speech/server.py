@@ -351,6 +351,9 @@ class _Session:
         self.received = 0.0
         self.audio: list[np.ndarray] = []
         self.audio_s = 0.0
+        # Set once the utterance outgrew the kept audio: Parakeet would hear only
+        # a prefix, so the streaming final stands.
+        self.clipped = False
         self.last_text = ""
 
     def _timestamps(self) -> tuple[str, float | None, float | None]:
@@ -383,7 +386,7 @@ class _Session:
                 "type": "Results", "text": text, "is_final": True, "speech_final": True,
                 "start": start, "end": end,
             })
-            replaced = self._second_pass(text)
+            replaced = text if self.clipped else self._second_pass(text)
             self.emit({
                 "type": "Results", "text": replaced, "is_final": True, "speech_final": True,
                 "replaces": True, "start": start, "end": end,
@@ -393,12 +396,15 @@ class _Session:
         self.offset = self.received
         self.audio = []
         self.audio_s = 0.0
+        self.clipped = False
 
     def feed(self, samples: np.ndarray, endpoint: bool) -> None:
         self.stream.accept_waveform(ASR_RATE, samples)
         if self.audio_s < 30:
             self.audio.append(samples.copy())
             self.audio_s += len(samples) / ASR_RATE
+        else:
+            self.clipped = True
         while self.recognizer.is_ready(self.stream):
             self.recognizer.decode_stream(self.stream)
         text, start, end = self._timestamps()
@@ -476,6 +482,9 @@ async def stt_socket(socket: WebSocket) -> None:
                 break
             data = message.get("bytes")
             if data is not None:
+                if not worker.is_alive():
+                    # The worker stopped (the session cap, or an error): nothing reads the inbox.
+                    break
                 if len(data) > MAX_FRAME_BYTES:
                     await socket.send_json({"type": "Error", "message": "frame too large"})
                     break
@@ -495,7 +504,16 @@ async def stt_socket(socket: WebSocket) -> None:
             if isinstance(payload, dict) and payload.get("type") == "CloseStream":
                 break
     finally:
-        inbox.put(None)
+        # Never block the event loop on a full inbox. A worker that has exited
+        # needs no end-of-stream; a live one gets it from a thread, bounded.
+        try:
+            inbox.put_nowait(None)
+        except queue.Full:
+            if worker.is_alive():
+                try:
+                    await asyncio.to_thread(inbox.put, None, True, 30)
+                except queue.Full:
+                    log.warning("speech worker did not drain its inbox; closing the socket anyway")
         await asyncio.to_thread(worker.join, 30)
         await outgoing.put(None)
         await sender

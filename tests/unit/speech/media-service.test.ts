@@ -62,6 +62,17 @@ describe('SpeechMediaService', () => {
     });
   });
 
+  it('transcribes without a TTS provider, and reports synthesis as unavailable', async () => {
+    const stt = new FakeSttProvider({ fileTranscript: { text: 'note', confidence: 0.9, durationSeconds: 1 } });
+    const service = new SpeechMediaService({ stt, logger: createSilentLogger() });
+
+    await expect(service.transcribe({ audio: new Uint8Array([1]) })).resolves.toMatchObject({ ok: true, value: { text: 'note' } });
+    const spoken = await service.synthesize({ text: 'hi', format: 'wav' });
+    expect(spoken.ok).toBe(false);
+    if (spoken.ok) return;
+    expect(spoken.error.source).toBe('tts:none');
+  });
+
   it('maps SttHttpError to a structured AgentError instead of dropping', async () => {
     const stt = new FakeSttProvider({
       fileError: new SttHttpError(401, 'Deepgram STT request failed with HTTP 401'),

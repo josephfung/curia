@@ -125,7 +125,8 @@ def normalize(text: str) -> str:
     t = re.sub(r"\b(\d+)(st|nd|rd|th)\b", lambda m: ordinal(int(m.group(1))), t)
     # "November 18" → "November eighteenth"
     t = re.sub(rf"\b({MONTHS})\.? (\d{{1,2}})\b", lambda m: m.group(1) + " " + ordinal(int(m.group(2))), t)
-    t = re.sub(r"\b(1[5-9]\d\d|20\d\d)\b", lambda m: year(int(m.group(1))), t)
+    # A year stands alone: not one side of a decimal (2026.5) or a grouped number (1,2026).
+    t = re.sub(r"(?<![\d.,])\b(1[5-9]\d\d|20\d\d)\b(?![.,]\d)", lambda m: year(int(m.group(1))), t)
     # Mixed letter/digit codes (Q3, K7F2Q9) are read character by character.
     t = re.sub(r"\b(?=\w*\d)(?=\w*[A-Za-z])[A-Za-z0-9]+\b",
                lambda m: " ".join(LETTERS[c.lower()] if c.isalpha() else ONES[int(c)] for c in m.group(0)), t)
