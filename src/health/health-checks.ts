@@ -593,8 +593,9 @@ export interface SpeechProbe {
  */
 export async function checkSpeech(baseUrl: string | undefined, logger: Logger): Promise<SpeechProbe> {
   if (!baseUrl) return { result: 'skipped' };
-  const url = new URL('health', baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`);
   try {
+    // Inside the try: a malformed SPEECH_SERVICE_URL fails this check, not /api/health.
+    const url = new URL('health', baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`);
     const response = await fetch(url, { signal: AbortSignal.timeout(3_000) });
     if (!response.ok) {
       try {

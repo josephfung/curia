@@ -12,11 +12,11 @@ from functools import wraps
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 from decode import DecodeError, decode_to_pcm, ffmpeg_command
-from limits import FFMPEG_PROTOCOL_WHITELIST
+from limits import FFMPEG_PROTOCOL_WHITELIST, MAX_BATCH_SECONDS
 
 
-def _wav() -> bytes:
-    samples = b"\x00\x00" * 1600
+def _wav(seconds: float = 0.1) -> bytes:
+    samples = b"\x00\x00" * int(16000 * seconds)
     header = struct.pack(
         "<4sI4s4sIHHIIHH4sI",
         b"RIFF", 36 + len(samples), b"WAVE", b"fmt ", 16,
@@ -67,6 +67,13 @@ class DecodeTests(unittest.TestCase):
         pcm = decode_to_pcm(_wav(), timeout=10)
         self.assertGreater(len(pcm), 0)
         self.assertEqual(len(pcm) % 2, 0)
+
+    @_require_ffmpeg
+    def test_ten_minutes_is_accepted_and_longer_is_refused(self) -> None:
+        pcm = decode_to_pcm(_wav(MAX_BATCH_SECONDS), timeout=30)
+        self.assertEqual(len(pcm), MAX_BATCH_SECONDS * 16000 * 2)
+        with self.assertRaisesRegex(DecodeError, "longer than"):
+            decode_to_pcm(_wav(MAX_BATCH_SECONDS + 0.5), timeout=30)
 
     @_require_ffmpeg
     def test_playlist_is_rejected_without_a_fetch(self) -> None:
