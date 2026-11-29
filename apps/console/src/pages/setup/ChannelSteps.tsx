@@ -494,13 +494,15 @@ export function VoiceStep({ task, principal, fields, contactId, onSaved, onConti
     return true;
   }
   const registerLocal = save.register('voice-local');
+  // Only with a route: the speech choice and its error show only then, and a route-less
+  // step (Bedrock's done voice task) has nothing to turn on.
   useEffect(() => {
-    if (speech !== 'local') return;
+    if (speech !== 'local' || !route) return;
     const handle: FieldGroupHandle = { flush: turnOnLocalVoice };
     registerLocal(handle);
     return () => registerLocal(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- registered once per choice; the handle reads current state
-  }, [speech]);
+  }, [speech, route]);
 
   async function pickSpeech(next: SpeechChoice): Promise<void> {
     if (next === 'local' && !reachable) return;

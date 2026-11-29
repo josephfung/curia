@@ -226,4 +226,26 @@ describe('VoiceStep local speech', () => {
     expect(onContinue).toHaveBeenCalledTimes(1);
     expect(page.host.textContent).toContain('the voice channel could not be turned on');
   });
+
+  it('does not try to turn voice on before a route is chosen', async () => {
+    const calls: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+      calls.push(path);
+      if (path === '/api/health') return json(200, { checks: { speech: 'ok' }, details: { speech: { ready: true } } });
+      if (path === '/api/speech/selection') return json(200, { stt: 'local', tts: 'local' });
+      return json(404, { error: 'not in this test' });
+    }));
+    const onContinue = vi.fn();
+    const page = newPage();
+    page.root = createRoot(page.host);
+    await act(async () => {
+      page.root!.render(<VoiceStep task={undefined} principal="Dana" fields={{ ...fields('app'), voiceRoute: null }} contactId={null} onSaved={async () => {}} onContinue={onContinue} />);
+    });
+    await settle();
+    const next = Array.from(page.host.querySelectorAll('button')).find((b) => b.textContent === 'Save and continue')!;
+    await act(async () => { next.click(); });
+    await settle();
+    expect(onContinue).toHaveBeenCalledTimes(1);
+    expect(calls.some((p) => p.startsWith('/api/registry/channels'))).toBe(false);
+  });
 });
