@@ -448,6 +448,41 @@ describe('VoiceRuntime', () => {
     await runtime.endSession('greet-wait', 'test');
   });
 
+  it('keeps the subscription wait out of voice.tts_first_byte_ms', async () => {
+    const lines: Array<{ obj: unknown; msg?: string }> = [];
+    const cap = {
+      info(obj: unknown, msg?: string) { lines.push({ obj, msg }); },
+      warn() {},
+      error() {},
+      debug() {},
+      fatal() {},
+      trace() {},
+      child() { return cap; },
+    } as unknown as Logger;
+    const llm = new FakeStreamProvider([replyScript('Good evening.')]);
+    const transport = new FakeAudioTransport();
+    transport.holdCallerSubscription();
+    const tts = new SlowTtsProvider(1, 0);
+    const { runtime } = makeRuntime({ llm, tts, transport, logger: cap });
+
+    await runtime.startSession({
+      sessionId: 'greet-ttfb',
+      conversationId: 'voice:greet-ttfb',
+      roomName: 'voice-greet-ttfb',
+      agentToken: 'tok',
+      caller: principalCaller(),
+    });
+
+    await until(() => expect(tts.requests.length).toBeGreaterThan(0));
+    await delay(150);
+    transport.markCallerSubscribed();
+    await until(() => expect(lines.some((line) => line.msg === 'voice TTS chunk delivered')).toBe(true));
+    const chunk = lines.find((line) => line.msg === 'voice TTS chunk delivered')!.obj as Record<string, number>;
+    expect(chunk['voice.tts_first_byte_ms']).toBeLessThan(100);
+    expect(chunk['voice.tts_total_ms']).toBeGreaterThanOrEqual(150);
+    await runtime.endSession('greet-ttfb', 'test');
+  });
+
   it('logs voice.stt_final_ms from the final word timing', async () => {
     const lines: Array<{ obj: unknown; msg?: string }> = [];
     const cap = {
