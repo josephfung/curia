@@ -7,7 +7,7 @@ import type { ListTasksFilters } from '../../../../src/db/task-repo.js';
 
 const logger = pino({ level: 'silent' });
 
-function makeWorld(inboxStatus: string, extraTags: string[] = [], parentStatus = 'open', principalMailboxes?: unknown) {
+function makeWorld(inboxStatus: string, extraTags: string[] = [], parentStatus = 'open', principalMailboxes?: unknown, countTimeoutMs?: number) {
   const tasks = [
     { id: 'parent', status: parentStatus, tags: ['onboarding'], parentTaskId: null, createdBy: 'onboarding' },
     {
@@ -32,7 +32,7 @@ function makeWorld(inboxStatus: string, extraTags: string[] = [], parentStatus =
     readState: vi.fn(async () => ({ taskId: 'parent' })),
   };
   const run = () =>
-    new OnboardingTriageReleaseHandler().execute({
+    new OnboardingTriageReleaseHandler(countTimeoutMs).execute({
       input: {},
       log: logger,
       onboardingService,
@@ -203,5 +203,22 @@ describe('onboarding-triage-release backlog', () => {
     expect(result.success).toBe(true);
     if (!result.success) return;
     expect(result.data).toEqual({ released: true, mailboxes: { count_error: 'The mailboxes could not be listed to count their backlog.' } });
+  });
+
+  it('stops a slow count at its own time limit and still reports the release', async () => {
+    let signal: AbortSignal | undefined;
+    const mailboxes = {
+      list: vi.fn(async () => [{ id: 'mb1', label: 'Work', triageStartAt: START }]),
+      ceoClient: vi.fn(async (_id: string, _log: unknown, budget: { signal: AbortSignal }) => {
+        signal = budget.signal;
+        return { listMessagesPage: vi.fn(() => new Promise<never>(() => {})) };
+      }),
+    };
+    const w = makeWorld('done', [], 'open', mailboxes, 20);
+    const result = await w.run();
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(result.data).toEqual({ released: true, mailboxes: { count_error: 'The unread backlog could not be counted in time.' } });
+    expect(signal?.aborted).toBe(true);
   });
 });

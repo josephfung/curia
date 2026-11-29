@@ -20,15 +20,20 @@ import { isTriageCandidate } from '../../../../src/principal-mailboxes/triage-ca
 import { grantSafeErrorFields } from '../../../../src/principal-mailboxes/error-fields.js';
 import { NYLAS_MAX_LIST_LIMIT } from '../../../_shared/ceo-nylas-client.js';
 import { curiaOwnAddresses } from '../../../_shared/curia-own-addresses.js';
+import type { CallBudget } from '../../../../src/util/call-budget.js';
 
 /** Backlog messages counted per mailbox, at most; past it the count reads "over". */
 export const BACKLOG_COUNT_CAP = 200;
 /** The short sweep onboarding offers, in days before the start line. */
 export const SWEEP_OFFER_DAYS = 14;
+/** How long the count may take, so it ends well inside the tool's 60 s and the release still reports. */
+export const BACKLOG_COUNT_TIMEOUT_MS = 25_000;
 /** Pages read per mailbox, at most: room for filtered (Curia's own) mail alongside the cap. */
 const BACKLOG_PAGE_CAP = Math.ceil(BACKLOG_COUNT_CAP / NYLAS_MAX_LIST_LIMIT) * 2;
 
 export class OnboardingTriageReleaseHandler implements ToolHandler {
+  constructor(private readonly countTimeoutMs = BACKLOG_COUNT_TIMEOUT_MS) {}
+
   async execute(ctx: ToolContext): Promise<ToolResult> {
     const svc = ctx.onboardingService;
     const repo = ctx.taskRepo;
@@ -52,7 +57,7 @@ export class OnboardingTriageReleaseHandler implements ToolHandler {
       }
       await svc.releaseTriageHold();
       ctx.log.info({ taskId: parent.id }, 'onboarding: triage hold released');
-      return { success: true, data: { released: true, mailboxes: await backlogCounts(ctx) } };
+      return { success: true, data: { released: true, mailboxes: await backlogCounts(ctx, this.countTimeoutMs) } };
     } catch (err) {
       ctx.log.error({ err }, 'onboarding-triage-release failed');
       return { success: false, error: err instanceof Error ? err.message : String(err) };
@@ -95,9 +100,37 @@ type BacklogEntry = {
  * Each live mailbox's unread backlog. Never throws: the hold is already lifted, so a mailbox that
  * cannot be counted says so in its entry and the release still stands.
  */
-async function backlogCounts(ctx: ToolContext): Promise<BacklogEntry[] | { count_error: string }> {
+async function backlogCounts(ctx: ToolContext, timeoutMs = BACKLOG_COUNT_TIMEOUT_MS): Promise<BacklogEntry[] | { count_error: string }> {
   const mailboxes = ctx.principalMailboxes;
   if (!mailboxes) return { count_error: 'No principal mailbox is available to count.' };
+  // The count's own budget: its page requests stop at it, and so do Retry-After waits.
+  const abort = new AbortController();
+  // Ten seconds inside the tool's own deadline, so the release result still gets back.
+  const deadline = Math.min(Date.now() + timeoutMs, (ctx.deadline ?? Infinity) - 10_000);
+  const budget = { signal: abort.signal, deadline };
+  const onToolAbort = () => abort.abort();
+  ctx.signal?.addEventListener('abort', onToolAbort, { once: true });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<{ count_error: string }>((resolve) => {
+    timer = setTimeout(() => {
+      abort.abort();
+      ctx.log.warn({ timeoutMs }, 'onboarding-triage-release: backlog count timed out; the release stands');
+      resolve({ count_error: 'The unread backlog could not be counted in time.' });
+    }, Math.max(0, deadline - Date.now()));
+  });
+  try {
+    return await Promise.race([countAll(ctx, mailboxes, budget), timedOut]);
+  } finally {
+    clearTimeout(timer);
+    ctx.signal?.removeEventListener('abort', onToolAbort);
+  }
+}
+
+async function countAll(
+  ctx: ToolContext,
+  mailboxes: NonNullable<ToolContext['principalMailboxes']>,
+  budget: CallBudget,
+): Promise<BacklogEntry[] | { count_error: string }> {
   try {
     const list = await mailboxes.list();
     const curiaEmails = await curiaOwnAddresses(ctx, 'onboarding-triage-release');
@@ -105,7 +138,7 @@ async function backlogCounts(ctx: ToolContext): Promise<BacklogEntry[] | { count
       const base = { mailbox: m.id, mailbox_label: m.label, triage_start_at: m.triageStartAt?.toISOString() ?? null };
       if (!m.triageStartAt) return base;
       try {
-        const client = await mailboxes.ceoClient(m.id, ctx.log, ctx);
+        const client = await mailboxes.ceoClient(m.id, ctx.log, budget);
         return { ...base, ...await countBacklog(client, curiaEmails, m.triageStartAt) };
       } catch (err) {
         ctx.log.warn({ mailboxId: m.id, ...grantSafeErrorFields(err) }, 'onboarding-triage-release: backlog count failed');
