@@ -475,10 +475,49 @@ describe('VoiceRuntime', () => {
     await until(() => {
       expect(lines.some((line) => line.msg === 'voice STT final')).toBe(true);
     });
-    expect(lines.find((line) => line.msg === 'voice STT final')?.obj).toMatchObject({
-      'voice.stt_final_ms': 180,
-    });
+    // Measured from the stored last-word time, so a millisecond tick can add to it.
+    const ms = (lines.find((line) => line.msg === 'voice STT final')?.obj as Record<string, number>)['voice.stt_final_ms'];
+    expect(ms).toBeGreaterThanOrEqual(180);
+    expect(ms).toBeLessThan(230);
     await runtime.endSession('stt-final', 'test');
+  });
+
+  it('logs voice.stt_final_ms once when an UtteranceEnd closes the words', async () => {
+    const lines: Array<{ obj: unknown; msg?: string }> = [];
+    const cap = {
+      info(obj: unknown, msg?: string) { lines.push({ obj, msg }); },
+      warn() {},
+      error() {},
+      debug() {},
+      fatal() {},
+      trace() {},
+      child() { return cap; },
+    } as unknown as Logger;
+    const { runtime, stt } = makeRuntime({
+      llm: new FakeStreamProvider([]),
+      logger: cap,
+    });
+    await runtime.startSession({
+      sessionId: 'stt-utt-end',
+      conversationId: 'voice:stt-utt-end',
+      roomName: 'voice-stt-utt-end',
+      agentToken: 'tok',
+      caller: principalCaller(),
+      openingGreeting: false,
+    });
+    // A word-bearing final without speech_final, then Deepgram's UtteranceEnd (no words, no timing), twice.
+    stt.emit({ text: 'hello', isFinal: true, speechEndedAgoMs: 120 });
+    stt.emit({ text: '', isFinal: true, speechFinal: true });
+    stt.emit({ text: '', isFinal: true, speechFinal: true });
+    await until(() => {
+      expect(lines.some((line) => line.msg === 'voice STT final')).toBe(true);
+    });
+    const finals = lines.filter((line) => line.msg === 'voice STT final');
+    expect(finals).toHaveLength(1);
+    const ms = (finals[0]!.obj as Record<string, number>)['voice.stt_final_ms'];
+    expect(ms).toBeGreaterThanOrEqual(120);
+    expect(ms).toBeLessThan(170);
+    await runtime.endSession('stt-utt-end', 'test');
   });
 
   it('runs a full turn: publishes inbound.message and speaks TTS frames', async () => {
