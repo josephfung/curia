@@ -479,6 +479,17 @@ const RETRY_BACKOFF_MS = [1000, 5000, 15000] as const;
 const MAX_GATE_REFUSALS = 10;
 
 /**
+ * Every working-memory write from a turn runs the summarization pass in the
+ * background (#2812). Inline, a threshold crossing put a condensation LLM call on the
+ * turn's critical path: 24s before the first model call in one prod turn, whose
+ * history had already been read, so the summary did not even shape that reply. An
+ * inline write also waits for any pass still queued, so the reply writes need it too,
+ * or a short turn waits at the end instead. The archive step is one transaction, so a
+ * concurrent history read sees the window before or after a pass, never half of it.
+ */
+const TURN_SUMMARIZE = 'background' as const;
+
+/**
  * A non-retryable delegation failure waiting for its reply at the end of the turn.
  * senderRecorded: the review task records an outside sender as waiting on a reply
  * (#1978). Only then may the reply promise them a follow-up.
@@ -2139,6 +2150,7 @@ export class AgentRuntime {
       await memory.addTurn(conversationId, agentId, { role: 'user', content: originalContent }, {
         senderContactId: attributedSenderContactId ?? null,
         channelId: turnChannelId,
+        summarize: TURN_SUMMARIZE,
         // Curia's own briefs re-enter through agent.task like any other turn and
         // are stored as role 'user'. Only the publisher knows which is which, so
         // it says so rather than having the reader guess from content (#1892).
@@ -2422,6 +2434,7 @@ export class AgentRuntime {
             await memory.addTurn(conversationId, agentId, { role: 'user', content: input.originalContent }, {
               senderContactId: input.senderContactId,
               channelId: input.channelId,
+              summarize: TURN_SUMMARIZE,
               synthetic: false,
               injectedIntoTaskId: taskEvent.id,
             });
@@ -2623,6 +2636,7 @@ export class AgentRuntime {
               if (memory) {
                 await memory.addTurn(conversationId, agentId, { role: 'assistant', content: clarificationContent }, {
                   channelId: turnChannelId,
+                  summarize: TURN_SUMMARIZE,
                 });
               }
 
@@ -2685,6 +2699,7 @@ export class AgentRuntime {
               if (memory) {
                 await memory.addTurn(conversationId, agentId, { role: 'assistant', content: escalationContent }, {
                   channelId: turnChannelId,
+                  summarize: TURN_SUMMARIZE,
                 });
               }
 
@@ -3915,6 +3930,7 @@ export class AgentRuntime {
       if (memory) {
         await memory.addTurn(conversationId, agentId, { role: 'assistant', content: prepared.content }, {
           channelId: turnChannelId,
+          summarize: TURN_SUMMARIZE,
         });
       }
     } catch (err) {
@@ -4793,6 +4809,7 @@ export class AgentRuntime {
     if (memory) {
       await memory.addTurn(conversationId, agentId, { role: 'assistant', content }, {
         channelId: taskEvent.payload.channelId,
+        summarize: TURN_SUMMARIZE,
       });
     }
 
@@ -5025,6 +5042,7 @@ export class AgentRuntime {
         content: llmFailureTurnContent(message),
       }, {
         channelId,
+        summarize: TURN_SUMMARIZE,
       });
     } catch (err) {
       logger.error(
