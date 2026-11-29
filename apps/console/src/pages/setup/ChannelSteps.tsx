@@ -494,15 +494,17 @@ export function VoiceStep({ task, principal, fields, contactId, onSaved, onConti
     return true;
   }
   const registerLocal = save.register('voice-local');
-  // Only with a route: the speech choice and its error show only then, and a route-less
-  // step (Bedrock's done voice task) has nothing to turn on.
+  // Only with a route, while the voice task is not done: the speech choice and its error
+  // show only with a route, and a done task (voice running, or Bedrock with no calls)
+  // has nothing to turn on.
+  const voiceDone = task?.status === 'done';
   useEffect(() => {
-    if (speech !== 'local' || !route) return;
+    if (speech !== 'local' || !route || voiceDone) return;
     const handle: FieldGroupHandle = { flush: turnOnLocalVoice };
     registerLocal(handle);
     return () => registerLocal(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- registered once per choice; the handle reads current state
-  }, [speech, route]);
+  }, [speech, route, voiceDone]);
 
   async function pickSpeech(next: SpeechChoice): Promise<void> {
     if (next === 'local' && !reachable) return;
