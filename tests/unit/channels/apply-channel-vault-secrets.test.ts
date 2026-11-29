@@ -49,6 +49,10 @@ function baseConfig(): Config {
     voiceDeepgramApiKey: undefined,
     voiceCartesiaApiKey: undefined,
     voiceCartesiaVoiceId: undefined,
+    voiceTtsVoice: undefined,
+    voiceSttProvider: undefined,
+    voiceTtsProvider: undefined,
+    speechServiceUrl: undefined,
     voiceModel: undefined,
   };
 }
@@ -94,6 +98,7 @@ describe('applyChannelVaultSecrets', () => {
     expect(config.voiceDeepgramApiKey).toBe('dg_secret');
     expect(config.voiceCartesiaApiKey).toBe('cartesia_secret');
     expect(config.voiceCartesiaVoiceId).toBe('voice_abc123');
+    expect(config.voiceTtsVoice).toBeUndefined();
   });
 
   it('activates Signal from a console-only entry — channel.signal.phone_number alone, no flat bootstrap, no env', async () => {
@@ -194,6 +199,9 @@ describe('applyChannelVaultSecrets', () => {
       'channel.voice.livekit_api_key',
       'channel.voice.livekit_api_secret',
       'channel.voice.livekit_url',
+      'channel.voice.stt_provider',
+      'channel.voice.tts_provider',
+      'channel.voice.tts_voice',
     ]);
     // No list() / listUserNames() method should even be invoked (the fake doesn't have them).
     expect('list' in secrets).toBe(false);

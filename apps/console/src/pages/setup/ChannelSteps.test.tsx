@@ -5,7 +5,8 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { MessagingStep } from './ChannelSteps.js';
+import { MessagingStep, VoiceStep, speechChoice, speechSaveError } from './ChannelSteps.js';
+import type { ChecklistTask } from './setup-steps.js';
 import type { MessagingRoute, SetupFields } from './setup-api.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -51,6 +52,21 @@ afterEach(() => {
     page.host.remove();
   }
   vi.unstubAllGlobals();
+});
+
+describe('speech choice', () => {
+  it('follows the resolved providers, and checks nothing when neither side resolved', () => {
+    expect(speechChoice({ stt: 'deepgram', tts: 'cartesia' })).toBe('cloud');
+    expect(speechChoice({ stt: 'local', tts: 'local' })).toBe('local');
+    // Nothing saved: a checked radio would look set up while voice still needs a choice.
+    expect(speechChoice({ stt: null, tts: null })).toBeNull();
+    expect(speechChoice(null)).toBeNull();
+  });
+
+  it('names which side of the speech choice failed to save', () => {
+    expect(speechSaveError(false)).toMatch(/speech to text/);
+    expect(speechSaveError(true)).toMatch(/Text to speech was not/);
+  });
 });
 
 describe('MessagingStep', () => {
@@ -109,5 +125,195 @@ describe('MessagingStep', () => {
     await act(async () => { release(); });
     await settle();
     expect(saves).toEqual(['signal', 'sms']);
+  });
+});
+
+describe('VoiceStep speech choice', () => {
+  it('ignores a second pick while the first is still saving, so the two never interleave', async () => {
+    const writes: string[] = [];
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => { release = r; });
+    vi.stubGlobal('fetch', vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === '/api/health') return json(200, { checks: { speech: 'ok' }, details: { speech: { ready: true } } });
+      if (path === '/api/speech/selection') return json(200, { stt: null, tts: null });
+      if (path.startsWith('/api/vault/secrets/channel.voice.') && init?.method === 'PUT') {
+        const key = path.slice('/api/vault/secrets/channel.voice.'.length);
+        writes.push(`${key}=${(JSON.parse(String(init.body)) as { value: string }).value}`);
+        if (writes.length === 1) await gate;
+        return json(200, {});
+      }
+      return json(404, { error: 'not in this test' });
+    }));
+    const page = newPage();
+    page.root = createRoot(page.host);
+    await act(async () => {
+      page.root!.render(<VoiceStep task={undefined} principal="Dana" fields={fields('app')} contactId={null} onSaved={async () => {}} onContinue={() => {}} />);
+    });
+    await settle();
+    const speechRadio = (title: string): HTMLElement => {
+      const g = page.host.querySelector('[role="radiogroup"][aria-label="Where speech runs"]')!;
+      return Array.from(g.querySelectorAll('[role="radio"]')).find((r) => r.textContent?.startsWith(title)) as HTMLElement;
+    };
+    await act(async () => { speechRadio('Use cloud speech').click(); });
+    await act(async () => { speechRadio('On this server').click(); });
+    await act(async () => { release(); });
+    await settle();
+    expect(writes).toEqual(['stt_provider=deepgram', 'tts_provider=cartesia']);
+  });
+});
+
+describe('VoiceStep status', () => {
+  it("shows a done voice task's note before any route is picked (Bedrock)", async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json(404, { error: 'not in this test' })));
+    const task: ChecklistTask = {
+      id: 'voice', label: 'Voice', optional: false, status: 'done',
+      detail: "Voice calls aren't available with Bedrock.", credential_how_to: null, docs_url: null,
+    };
+    const page = newPage();
+    page.root = createRoot(page.host);
+    await act(async () => {
+      page.root!.render(<VoiceStep task={task} principal="Dana" fields={{ ...fields(null), voiceRoute: null }} contactId={null} onSaved={async () => {}} onContinue={() => {}} />);
+    });
+    await settle();
+    expect(page.host.textContent).toContain("Voice calls aren't available with Bedrock.");
+  });
+});
+
+describe('VoiceStep local speech', () => {
+  it('turns the voice channel on after local speech is picked', async () => {
+    const calls: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === '/api/health') return json(200, { checks: { speech: 'ok' }, details: { speech: { ready: true } } });
+      if (path === '/api/speech/selection') return json(200, { stt: null, tts: null });
+      if (path.startsWith('/api/vault/secrets/') && init?.method === 'PUT') return json(200, {});
+      if (path.startsWith('/api/registry/channels') && init?.method !== 'POST') {
+        return json(200, { channels: [{ name: 'voice', state: 'uninstalled', requiredResolvable: true }] });
+      }
+      if (init?.method === 'POST') { calls.push(path); return json(200, {}); }
+      return json(404, { error: 'not in this test' });
+    }));
+    const page = newPage();
+    page.root = createRoot(page.host);
+    await act(async () => {
+      page.root!.render(<VoiceStep task={undefined} principal="Dana" fields={fields('app')} contactId={null} onSaved={async () => {}} onContinue={() => {}} />);
+    });
+    await settle();
+    const g = page.host.querySelector('[role="radiogroup"][aria-label="Where speech runs"]')!;
+    const local = Array.from(g.querySelectorAll('[role="radio"]')).find((r) => r.textContent?.startsWith('On this server')) as HTMLElement;
+    expect(local.getAttribute('aria-checked')).toBe('false');
+    await act(async () => { local.click(); });
+    await settle();
+    expect(calls).toEqual(['/api/registry/channels/voice/install', '/api/registry/channels/voice/enable']);
+  });
+
+  it('continues when turning voice on fails, and shows why', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+      if (path === '/api/health') return json(200, { checks: { speech: 'ok' }, details: { speech: { ready: true } } });
+      if (path === '/api/speech/selection') return json(200, { stt: 'local', tts: 'local' });
+      if (path.startsWith('/api/registry/channels')) return json(500, { error: 'down' });
+      return json(404, { error: 'not in this test' });
+    }));
+    const onContinue = vi.fn();
+    const page = newPage();
+    page.root = createRoot(page.host);
+    await act(async () => {
+      page.root!.render(<VoiceStep task={undefined} principal="Dana" fields={fields('app')} contactId={null} onSaved={async () => {}} onContinue={onContinue} />);
+    });
+    await settle();
+    const next = Array.from(page.host.querySelectorAll('button')).find((b) => b.textContent === 'Save and continue')!;
+    await act(async () => { next.click(); });
+    await settle();
+    expect(onContinue).toHaveBeenCalledTimes(1);
+    expect(page.host.textContent).toContain('the voice channel could not be turned on');
+  });
+
+  it('does not try to turn voice on before a route is chosen', async () => {
+    const calls: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+      calls.push(path);
+      if (path === '/api/health') return json(200, { checks: { speech: 'ok' }, details: { speech: { ready: true } } });
+      if (path === '/api/speech/selection') return json(200, { stt: 'local', tts: 'local' });
+      return json(404, { error: 'not in this test' });
+    }));
+    const onContinue = vi.fn();
+    const page = newPage();
+    page.root = createRoot(page.host);
+    await act(async () => {
+      page.root!.render(<VoiceStep task={undefined} principal="Dana" fields={{ ...fields('app'), voiceRoute: null }} contactId={null} onSaved={async () => {}} onContinue={onContinue} />);
+    });
+    await settle();
+    const next = Array.from(page.host.querySelectorAll('button')).find((b) => b.textContent === 'Save and continue')!;
+    await act(async () => { next.click(); });
+    await settle();
+    expect(onContinue).toHaveBeenCalledTimes(1);
+    expect(calls.some((p) => p.startsWith('/api/registry/channels'))).toBe(false);
+  });
+
+  it('does not try to turn voice on when the voice task is already done', async () => {
+    const calls: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+      calls.push(path);
+      if (path === '/api/health') return json(200, { checks: { speech: 'ok' }, details: { speech: { ready: true } } });
+      if (path === '/api/speech/selection') return json(200, { stt: 'local', tts: 'local' });
+      return json(404, { error: 'not in this test' });
+    }));
+    const task: ChecklistTask = {
+      id: 'voice', label: 'Voice', optional: false, status: 'done',
+      detail: "Voice calls aren't available with Bedrock.", credential_how_to: null, docs_url: null,
+    };
+    const onContinue = vi.fn();
+    const page = newPage();
+    page.root = createRoot(page.host);
+    await act(async () => {
+      page.root!.render(<VoiceStep task={task} principal="Dana" fields={fields('app')} contactId={null} onSaved={async () => {}} onContinue={onContinue} />);
+    });
+    await settle();
+    const next = Array.from(page.host.querySelectorAll('button')).find((b) => b.textContent === 'Save and continue')!;
+    await act(async () => { next.click(); });
+    await settle();
+    expect(onContinue).toHaveBeenCalledTimes(1);
+    expect(calls.some((p) => p.startsWith('/api/registry/channels'))).toBe(false);
+  });
+
+  it('a speech pick after coming back waits for the pair from before, so the pairs never interleave', async () => {
+    const writes: string[] = [];
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => { release = r; });
+    vi.stubGlobal('fetch', vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === '/api/health') return json(200, { checks: { speech: 'ok' }, details: { speech: { ready: true } } });
+      if (path === '/api/speech/selection') return json(200, { stt: null, tts: null });
+      if (path.startsWith('/api/vault/secrets/channel.voice.') && init?.method === 'PUT') {
+        const key = path.slice('/api/vault/secrets/channel.voice.'.length);
+        writes.push(`${key}=${(JSON.parse(String(init.body)) as { value: string }).value}`);
+        if (writes.length === 1) await gate;
+        return json(200, {});
+      }
+      return json(404, { error: 'not in this test' });
+    }));
+    const show = async (page: Page): Promise<void> => {
+      page.root = createRoot(page.host);
+      await act(async () => {
+        page.root!.render(<VoiceStep task={undefined} principal="Dana" fields={fields('app')} contactId={null} onSaved={async () => {}} onContinue={() => {}} />);
+      });
+      await settle();
+    };
+    const speechRadio = (page: Page, title: string): HTMLElement => {
+      const g = page.host.querySelector('[role="radiogroup"][aria-label="Where speech runs"]')!;
+      return Array.from(g.querySelectorAll('[role="radio"]')).find((r) => r.textContent?.startsWith(title)) as HTMLElement;
+    };
+    const before = newPage();
+    await show(before);
+    await act(async () => { speechRadio(before, 'Use cloud speech').click(); });
+    // Another step opens, then Voice again; on-server speech is picked.
+    act(() => before.root!.unmount());
+    before.root = null;
+    const after = newPage();
+    await show(after);
+    await act(async () => { speechRadio(after, 'On this server').click(); });
+    await settle();
+    expect(writes).toEqual(['stt_provider=deepgram']);
+    await act(async () => { release(); });
+    await settle();
+    expect(writes).toEqual(['stt_provider=deepgram', 'tts_provider=cartesia', 'stt_provider=local', 'tts_provider=local']);
   });
 });

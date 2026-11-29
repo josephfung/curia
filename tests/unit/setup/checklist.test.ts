@@ -38,6 +38,8 @@ function deps(overrides: Partial<SetupCheckDeps> = {}, state: Partial<SetupState
     secretPresent: async () => false,
     browserReady: () => false,
     livekitProbe: async () => 'ok',
+    voiceCalls: () => 'available',
+    speechProviders: async () => ({ stt: null, tts: null, service: null, deepgramKey: false, cartesiaKey: false, voiceKey: false }),
     logger: createSilentLogger(),
     ...overrides,
   };
@@ -222,6 +224,60 @@ describe('evaluateChecklist', () => {
         channelStatus: async (c) => (c === 'voice' ? 'restart_required' : 'running'),
       }));
       expect(task(result, 'voice')).toMatchObject({ status: 'pending', restart_required: true });
+    });
+
+    it('a local install with no speech keys is done once LiveKit and the speech service are healthy', async () => {
+      const result = await evaluateChecklist(catalog, deps({
+        speechProviders: async () => ({
+          stt: 'local', tts: 'local', service: { result: 'ok' }, deepgramKey: false, cartesiaKey: false, voiceKey: false,
+        }),
+      }));
+      expect(task(result, 'voice').status).toBe('done');
+      expect(result.setupComplete).toBe(true);
+    });
+
+    it('names a download, an unreachable service, and a missing cloud key', async () => {
+      const downloading = await evaluateChecklist(catalog, deps({
+        speechProviders: async () => ({
+          stt: 'local', tts: 'local',
+          service: { result: 'fail', detail: { ready: false, phase: 'downloading', progress: 0.4 } },
+          deepgramKey: false, cartesiaKey: false, voiceKey: false,
+        }),
+      }));
+      expect(task(downloading, 'voice').detail).toBe('Speech models are downloading (40%).');
+      const down = await evaluateChecklist(catalog, deps({
+        speechProviders: async () => ({
+          stt: 'local', tts: 'local',
+          service: { result: 'fail', detail: { ready: false, message: 'speech service unreachable' } },
+          deepgramKey: false, cartesiaKey: false, voiceKey: false,
+        }),
+      }));
+      expect(task(down, 'voice').detail).toBe("The speech service isn't reachable. Start it with the speech profile, or choose cloud speech.");
+      // Up, but its models failed to load: not a missing service.
+      const failed = await evaluateChecklist(catalog, deps({
+        speechProviders: async () => ({
+          stt: 'local', tts: 'local',
+          service: { result: 'fail', detail: { ready: false, phase: 'error', message: 'model load failed' } },
+          deepgramKey: false, cartesiaKey: false, voiceKey: false,
+        }),
+      }));
+      expect(task(failed, 'voice').detail).toBe("The speech service isn't reachable.");
+      const cloud = await evaluateChecklist(catalog, deps({
+        speechProviders: async () => ({
+          stt: 'deepgram', tts: 'cartesia', service: null, deepgramKey: false, cartesiaKey: true, voiceKey: true,
+        }),
+      }));
+      expect(task(cloud, 'voice').detail).toBe('Add the Deepgram API key.');
+    });
+
+    it('bedrock: calls are not available, and the task does not block setup', async () => {
+      const result = await evaluateChecklist(catalog, deps({ voiceCalls: () => 'bedrock', livekitProbe: async () => 'no_keys' }, { voiceRoute: null }));
+      expect(task(result, 'voice')).toMatchObject({
+        status: 'done',
+        detail: "Voice calls aren't available with Bedrock.",
+      });
+      expect(result.setupComplete).toBe(true);
+      expect(result.missing).not.toContain('voice');
     });
 
     it('no route chosen: the probe is not called', async () => {

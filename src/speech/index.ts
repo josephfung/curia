@@ -31,6 +31,16 @@ export {
 
 export { DeepgramSttProvider } from './deepgram-stt.js';
 export { CartesiaTtsProvider } from './cartesia-tts.js';
+export { createSpeechProviders, DEFAULT_SPEECH_SERVICE_URL } from './factory.js';
+export type { SpeechProviderConfig, SpeechProviders } from './factory.js';
+export { resolveSpeechSelection, voiceRequiredKeys, STT_PROVIDERS, TTS_PROVIDERS } from './selection.js';
+export type {
+  IgnoredSpeechProvider,
+  SpeechSelection,
+  SpeechSelectionInput,
+  SttProviderId,
+  TtsProviderId,
+} from './selection.js';
 export { FakeSttProvider, FakeSttSession } from './fake-stt.js';
 export type { FakeSttProviderOptions } from './fake-stt.js';
 export { FakeTtsProvider } from './fake-tts.js';

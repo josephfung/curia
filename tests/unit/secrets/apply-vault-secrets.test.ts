@@ -50,6 +50,10 @@ function baseConfig(): Config {
     voiceDeepgramApiKey: undefined,
     voiceCartesiaApiKey: undefined,
     voiceCartesiaVoiceId: undefined,
+    voiceTtsVoice: undefined,
+    voiceSttProvider: undefined,
+    voiceTtsProvider: undefined,
+    speechServiceUrl: undefined,
     voiceModel: undefined,
   };
 }

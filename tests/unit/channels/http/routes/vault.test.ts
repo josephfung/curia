@@ -162,7 +162,7 @@ function fakeRegistry(declared: string[] = [DECLARED_SECRET], tools: RegistryEnt
 async function build(
   secretsService: VaultSecretsPort,
   registryService: RegistryService,
-  extra: { usage?: SecretUsagePort; bus?: EventBus; mcp?: McpRegistryService; channels?: ChannelRegistryService; emailAccounts?: Array<{ name: string; enabled: boolean }>; principalFallbackActive?: () => Promise<boolean>; livePrincipalMailboxIds?: () => Promise<string[]> } = {},
+  extra: { usage?: SecretUsagePort; bus?: EventBus; mcp?: McpRegistryService; channels?: ChannelRegistryService; emailAccounts?: Array<{ name: string; enabled: boolean }>; principalFallbackActive?: () => Promise<boolean>; livePrincipalMailboxIds?: () => Promise<string[]>; speechRequirements?: () => Promise<readonly string[]> } = {},
 ): Promise<FastifyInstance> {
   const app = Fastify();
   await app.register(vaultRoutes, {
@@ -176,6 +176,7 @@ async function build(
       : undefined,
     principalFallbackActive: extra.principalFallbackActive,
     livePrincipalMailboxIds: extra.livePrincipalMailboxIds,
+    speechRequirements: extra.speechRequirements,
     bus: extra.bus ?? fakeBus().bus,
     webAppBootstrapSecret: BOOTSTRAP,
     sessions: new Map(),
@@ -588,6 +589,28 @@ describe('vault routes', () => {
     expect((await del(app, DECLARED_SECRET)).statusCode).toBe(500);
     expect(secrets.sets).toEqual([]);
     expect(secrets.deletes).toEqual([]);
+  });
+
+  it('does not mark a cloud speech key required when that side is local', async () => {
+    app = await build(fakeSecrets(), fakeRegistry(), {
+      speechRequirements: async () => ['livekit_url', 'livekit_api_key', 'livekit_api_secret'],
+    });
+    const res = await app.inject({ method: 'GET', url: '/api/vault/secrets', headers: auth });
+    const byName = new Map((res.json().secrets as Array<{ name: string; declaredBy: Array<{ required: boolean }> }>).map(x => [x.name, x]));
+    expect(byName.get('channel.voice.deepgram_api_key')?.declaredBy[0]?.required).toBe(false);
+    expect(byName.get('channel.voice.cartesia_api_key')?.declaredBy[0]?.required).toBe(false);
+    expect(byName.get('channel.voice.livekit_url')?.declaredBy[0]?.required).toBe(true);
+  });
+
+  it('lists secrets with the catalog default when the speech provider rows cannot be read', async () => {
+    app = await build(fakeSecrets(), fakeRegistry(), {
+      speechRequirements: async () => { throw new Error('decrypt failed'); },
+    });
+    const res = await app.inject({ method: 'GET', url: '/api/vault/secrets', headers: auth });
+    expect(res.statusCode).toBe(200);
+    const byName = new Map((res.json().secrets as Array<{ name: string; declaredBy: Array<{ required: boolean }> }>).map(x => [x.name, x]));
+    // Falls back to the catalog's static cloud set: the Deepgram key is required, as before the option existed.
+    expect(byName.get('channel.voice.deepgram_api_key')?.declaredBy[0]?.required).toBe(true);
   });
 
   it('does not count a disabled declarer as making a secret required', async () => {

@@ -114,8 +114,19 @@ export interface Config {
   voiceCartesiaApiKey: string | undefined;
   /** Cartesia voice to synthesize with (a voice id from the Cartesia library). Not a
    * secret, but lives alongside the other voice credentials so it is console-settable.
-   * TTS cannot synthesize without it, so the voice channel treats it as required. */
+   * Required when Cartesia is the selected TTS provider. */
   voiceCartesiaVoiceId: string | undefined;
+  /** Spoken voice (`channel.voice.tts_voice`), falling back to the previous Cartesia id. */
+  voiceTtsVoice: string | undefined;
+  /** `deepgram` or `local`. Absent means cloud when the Deepgram key is saved. */
+  voiceSttProvider: string | undefined;
+  /** `cartesia` or `local`. Absent means cloud when the Cartesia key is saved. */
+  voiceTtsProvider: string | undefined;
+  /**
+   * Base URL of the local speech service. Unset uses `http://speech:8701` when
+   * a side is `local`. Cloud-only installs leave it unset and do not probe it.
+   */
+  speechServiceUrl: string | undefined;
   /** Optional model override for voice turns; defaults to the fast tier when unset. */
   voiceModel?: string;
 }
@@ -2162,6 +2173,10 @@ export function loadConfig(): Config {
     voiceDeepgramApiKey: undefined,
     voiceCartesiaApiKey: undefined,
     voiceCartesiaVoiceId: undefined,
+    voiceTtsVoice: undefined,
+    voiceSttProvider: undefined,
+    voiceTtsProvider: undefined,
+    speechServiceUrl: process.env.SPEECH_SERVICE_URL?.trim() || undefined,
     voiceModel: undefined,
   };
 }

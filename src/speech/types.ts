@@ -20,6 +20,11 @@ export interface SttTranscriptEvent {
   isFinal: boolean;
   /** End-of-turn / utterance endpoint signal from the provider */
   speechFinal?: boolean;
+  /**
+   * This final replaces the previous final of the same utterance (the local
+   * second pass). It must not append, and it must not restart the turn hold.
+   */
+  replaces?: boolean;
   confidence?: number;
   /**
    * How long before this event arrived the first word started and the last

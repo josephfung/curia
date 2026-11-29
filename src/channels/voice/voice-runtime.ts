@@ -611,6 +611,8 @@ interface ActiveSession {
   /** Per-session resolved caller — drives prompt audience, senderId, liveTurn gates. */
   caller: VoiceCallerContext;
   transport: AudioTransport;
+  /** Resolves once the caller can hear Curia. The greeting waits on it (#2470). */
+  callerSubscribed: Promise<void>;
   stt: SttSession;
   publishSampleRate: number;
   history: Message[];
@@ -624,12 +626,16 @@ interface ActiveSession {
   markedActive: boolean;
   /** Final transcript text of the utterance still being spoken (or held). */
   pendingFinalText: string;
+  /** The last final fragment appended into `pendingFinalText`, so a second pass can replace it. */
+  lastFinalFragment: string;
   /** End-of-speech signals with words that `pendingFinalText` spans. */
   pendingFragments: number;
   /** Final words arrived since the last end-of-speech signal. */
   wordsSinceEndOfSpeech: boolean;
   /** Armed on end-of-speech; the utterance becomes a turn when it fires (#2240). */
   holdTimer: NodeJS.Timeout | null;
+  /** When the last utterance left the hold. A later replacement is already too late. */
+  utteranceFlushedAt: number | null;
   /** Finished utterances waiting for the running turn; they run as one turn. */
   queuedUtterance: string;
   queuedFragments: number;
@@ -739,6 +745,19 @@ interface EndingSession {
   done: Promise<VoiceSessionRecord | null>;
 }
 
+/** Resolves when `wait` settles or `signal` aborts, whichever is first. */
+function untilAborted(wait: Promise<void>, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const done = (): void => {
+      signal.removeEventListener('abort', done);
+      resolve();
+    };
+    signal.addEventListener('abort', done, { once: true });
+    void wait.then(done, done);
+  });
+}
+
 export class VoiceRuntime {
   private readonly log: Logger;
   private readonly sessions = new Map<string, ActiveSession>();
@@ -844,6 +863,7 @@ export class VoiceRuntime {
         roomName: params.roomName,
         caller: params.caller,
         transport,
+        callerSubscribed: transport.whenCallerSubscribed?.() ?? Promise.resolve(),
         stt,
         publishSampleRate,
         history: [],
@@ -854,9 +874,11 @@ export class VoiceRuntime {
         ttsActive: false,
         markedActive: false,
         pendingFinalText: '',
+        lastFinalFragment: '',
         pendingFragments: 0,
         wordsSinceEndOfSpeech: false,
         holdTimer: null,
+        utteranceFlushedAt: null,
         queuedUtterance: '',
         queuedFragments: 0,
         drainScheduled: false,
@@ -945,8 +967,58 @@ export class VoiceRuntime {
     }
   }
 
+  /**
+   * Swap the previous final for the second-pass text. A replacement that
+   * arrives after the hold has already flushed is left alone: the turn is
+   * running on the first draft.
+   */
+  private replaceLastFinal(session: ActiveSession, event: SttTranscriptEvent): void {
+    const text = event.text.trim();
+    if (text.length === 0) return;
+    if (session.pendingFinalText.length === 0) {
+      if (session.utteranceFlushedAt !== null) {
+        this.log.info(
+          {
+            sessionId: session.sessionId,
+            'voice.stt_replace_late_ms': Date.now() - session.utteranceFlushedAt,
+          },
+          'voice STT replacement arrived after the hold',
+        );
+      }
+      return;
+    }
+    const previous = session.lastFinalFragment;
+    let next = text;
+    if (previous.length > 0 && session.pendingFinalText.endsWith(previous)) {
+      const stem = session.pendingFinalText.slice(0, -previous.length).trimEnd();
+      next = stem.length > 0 ? `${stem} ${text}` : text;
+    }
+    // The same cap as a final. The held draft already fits it, so an
+    // over-long replacement keeps the draft rather than dropping the utterance.
+    const maxBytes = this.config.maxUtteranceBytes ?? DEFAULT_MAX_UTTERANCE_BYTES;
+    if (Buffer.byteLength(next, 'utf8') > maxBytes) {
+      this.log.warn(
+        { sessionId: session.sessionId, nextBytes: Buffer.byteLength(next, 'utf8'), maxBytes },
+        'voice STT replacement exceeded maxUtteranceBytes; keeping the streaming draft',
+      );
+      return;
+    }
+    session.pendingFinalText = next;
+    session.lastFinalFragment = text;
+    if (event.speechEndedAgoMs !== undefined) {
+      session.pendingLastWordAt = Date.now() - event.speechEndedAgoMs;
+    }
+  }
+
   private handleTranscript(session: ActiveSession, event: SttTranscriptEvent): void {
     if (session.ending) return;
+    // The local second pass. It corrects the final already held; appending it
+    // would speak both drafts, and re-arming the hold would push it past the
+    // window it is meant to land in.
+    if (event.replaces) {
+      this.replaceLastFinal(session, event);
+      return;
+    }
     const text = event.text.trim();
 
     // Gate on length + confidence so speaker echo / noise neither interrupts
@@ -991,11 +1063,13 @@ export class VoiceRuntime {
           'voice utterance exceeded maxUtteranceBytes; dropping pending transcript',
         );
         session.pendingFinalText = '';
+        session.lastFinalFragment = '';
         session.pendingFragments = 0;
         session.wordsSinceEndOfSpeech = false;
         return;
       }
       session.pendingFinalText = next;
+      session.lastFinalFragment = text;
       session.wordsSinceEndOfSpeech = true;
     }
 
@@ -1007,6 +1081,16 @@ export class VoiceRuntime {
         session.wordsSinceEndOfSpeech = false;
         session.pendingFragments += 1;
         session.turnStats.utterances += 1;
+      }
+      // End of the caller's speech to the event that closed it, whether a
+      // speech_final or an UtteranceEnd after the words. Once per utterance
+      // (closedWords). Absent without word timings; a guessed clock would not be
+      // the latency the field documents.
+      if (closedWords && session.pendingLastWordAt !== null) {
+        this.log.info(
+          { sessionId: session.sessionId, 'voice.stt_final_ms': Math.max(0, Date.now() - session.pendingLastWordAt) },
+          'voice STT final',
+        );
       }
       if (session.pendingFinalText.trim().length === 0) return;
 
@@ -1049,8 +1133,10 @@ export class VoiceRuntime {
     const utterance = session.pendingFinalText.trim();
     const fragments = Math.max(session.pendingFragments, 1);
     session.pendingFinalText = '';
+    session.lastFinalFragment = '';
     session.pendingFragments = 0;
     if (utterance.length > 0) {
+      session.utteranceFlushedAt = Date.now();
       this.enqueueUtterance(session, utterance, fragments, {
         lastWordAt: session.pendingLastWordAt,
         endOfSpeechAt: Date.now(),
@@ -1749,6 +1835,9 @@ export class VoiceRuntime {
       // dry after it means audio arrived slower than real time: choppy speech.
       const requestedAt = Date.now();
       let firstFrameAt: number | null = null;
+      // When the provider's first frame arrived, before any subscription wait:
+      // tts_first_byte_ms is the provider's latency, not the caller's join.
+      let providerFirstAt: number | null = null;
       let gapBeforeMs = 0;
       let chunkAudioMs = 0;
       let starvedMs = 0;
@@ -1761,6 +1850,13 @@ export class VoiceRuntime {
           sampleRate: session.publishSampleRate,
           signal: controller.signal,
         })) {
+          if (controller.signal.aborted || session.ending || session.callerMuted) break;
+          providerFirstAt ??= Date.now();
+          // LiveKit drops audio published before the caller subscribes, which
+          // clips the greeting. Later frames await an already-settled promise.
+          // The wait is before first-audio accounting so ttfa is what is heard.
+          // A barge-in releases it, so a cancelled greeting does not hold the next turn.
+          await untilAborted(session.callerSubscribed, controller.signal);
           if (controller.signal.aborted || session.ending || session.callerMuted) break;
           opts.onFirstAudio?.();
           const arrivedAt = Date.now();
@@ -1808,7 +1904,7 @@ export class VoiceRuntime {
           this.log.info(
             {
               sessionId: session.sessionId,
-              'voice.tts_first_byte_ms': firstFrameAt - requestedAt,
+              'voice.tts_first_byte_ms': (providerFirstAt ?? firstFrameAt) - requestedAt,
               'voice.tts_total_ms': Date.now() - requestedAt,
               'voice.tts_audio_ms': Math.round(chunkAudioMs),
               'voice.tts_gap_before_ms': Math.round(gapBeforeMs),

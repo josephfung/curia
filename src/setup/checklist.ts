@@ -6,6 +6,7 @@
 import { readFile } from 'node:fs/promises';
 import * as yaml from 'js-yaml';
 import type { Logger } from '../logger.js';
+import type { SpeechProbe } from '../health/health-checks.js';
 import type { EmailChannelStatus, PrincipalMailboxReadiness } from '../skills/types.js';
 import type { NylasSignInReadiness } from '../nylas/signin-readiness.js';
 import type { WorkspaceSignInStatus } from '../google/workspace-signin.js';
@@ -133,6 +134,23 @@ export interface SetupCheckDeps {
   browserReady: () => boolean;
   /** Asks LiveKit itself, with the saved keys, whether it answers. */
   livekitProbe: () => Promise<LiveKitProbeResult>;
+  /**
+   * Whether this install can place a voice call. Bedrock's LLM does not stream,
+   * so calls cannot run; the Voice task then does not block setup.
+   */
+  voiceCalls: () => 'available' | 'bedrock';
+  /**
+   * The speech providers this boot selected, and the speech service when a side
+   * is local. Cloud keys are read live, so a key saved on this page counts.
+   */
+  speechProviders: () => Promise<{
+    stt: 'local' | 'deepgram' | null;
+    tts: 'local' | 'cartesia' | null;
+    service: SpeechProbe | null;
+    deepgramKey: boolean;
+    cartesiaKey: boolean;
+    voiceKey: boolean;
+  }>;
   logger: Logger;
 }
 
@@ -214,6 +232,12 @@ async function checkMessaging(deps: SetupCheckDeps, route: MessagingRoute | null
 }
 
 async function checkVoice(deps: SetupCheckDeps, route: VoiceRoute | null): Promise<CheckResult> {
+  // Bedrock cannot stream a call (bedrock.ts). Saying so, and not blocking, is
+  // the only way a Bedrock install reaches setup_complete: LiveKit is never
+  // seeded there, so the probe below would otherwise stay on no_keys.
+  if (deps.voiceCalls() === 'bedrock') {
+    return { done: true, detail: "Voice calls aren't available with Bedrock." };
+  }
   if (!route) return { done: false, detail: 'Choose how the principal will talk to Curia.' };
   // A started channel and saved keys do not mean LiveKit is up (#2357).
   const livekit = await deps.livekitProbe();
@@ -222,6 +246,25 @@ async function checkVoice(deps: SetupCheckDeps, route: VoiceRoute | null): Promi
   }
   if (livekit === 'unreachable') return { done: false, detail: "LiveKit isn't running. On the server, run: docker compose up -d livekit" };
   if (livekit === 'rejected') return { done: false, detail: "LiveKit rejected the saved keys. They must match LIVEKIT_KEYS in the install's .env." };
+  const speech = await deps.speechProviders();
+  if (speech.stt === 'local' || speech.tts === 'local') {
+    const service = speech.service;
+    if (!service || service.result !== 'ok') {
+      const detail = service?.detail;
+      const downloading = detail?.phase === 'downloading' || detail?.phase === 'download' || detail?.message?.toLowerCase().includes('download') === true;
+      if (downloading) {
+        const pct = typeof detail?.progress === 'number' ? ` (${Math.round(detail.progress * 100)}%)` : '';
+        return { done: false, detail: `Speech models are downloading${pct}.` };
+      }
+      // Setup always probes a URL, so a service missing from the install reads as unreachable too.
+      return !service || detail?.message === 'speech service unreachable'
+        ? { done: false, detail: "The speech service isn't reachable. Start it with the speech profile, or choose cloud speech." }
+        : { done: false, detail: "The speech service isn't reachable." };
+    }
+  }
+  if (speech.stt === 'deepgram' && !speech.deepgramKey) return { done: false, detail: 'Add the Deepgram API key.' };
+  if (speech.tts === 'cartesia' && !speech.cartesiaKey) return { done: false, detail: 'Add the Cartesia API key.' };
+  if (speech.tts === 'cartesia' && !speech.voiceKey) return { done: false, detail: "Choose Curia's spoken voice." };
   const voice = channelResult(await deps.channelStatus('voice'), 'Voice');
   if (route === 'app') return voice ?? { done: true };
   // Signal calls run on the voice runtime too, so both channels must be up (#1672).
@@ -314,7 +357,8 @@ export async function evaluateChecklist(catalog: CatalogTask[], deps: SetupCheck
       status: r.done ? 'done' : 'pending',
       // Every pending task says why, for the Setup page and the setup guide alike. A check
       // that gives no reason gets a plain one rather than none.
-      ...(!r.done ? { detail: r.detail ?? 'Not set up yet.' } : {}),
+      // A done task can still carry a note (Bedrock: calls aren't available).
+      ...(!r.done ? { detail: r.detail ?? 'Not set up yet.' } : (r.detail ? { detail: r.detail } : {})),
       ...(r.restartRequired ? { restart_required: true as const } : {}),
       ...(check.type === 'vault_secrets_all' ? { vault_keys: check.keys, done_means: 'credentials_saved' as const } : {}),
     };

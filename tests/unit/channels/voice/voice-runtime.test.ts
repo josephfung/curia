@@ -425,6 +425,136 @@ describe('VoiceRuntime', () => {
     expect(() => makeRuntime({ llm: nonStreaming })).toThrow(/stream/);
   });
 
+  it('holds the greeting until the caller has subscribed', async () => {
+    const llm = new FakeStreamProvider([replyScript('Good evening.')]);
+    const transport = new FakeAudioTransport();
+    transport.holdCallerSubscription();
+    const tts = new SlowTtsProvider(1, 0);
+    const { runtime } = makeRuntime({ llm, tts, transport });
+
+    await runtime.startSession({
+      sessionId: 'greet-wait',
+      conversationId: 'voice:greet-wait',
+      roomName: 'voice-greet-wait',
+      agentToken: 'tok',
+      caller: principalCaller(),
+    });
+
+    await until(() => expect(tts.requests.length).toBeGreaterThan(0));
+    await delay(20);
+    expect(transport.publishedFrames).toHaveLength(0);
+    transport.markCallerSubscribed();
+    await waitForPublishedFrame(transport);
+    await runtime.endSession('greet-wait', 'test');
+  });
+
+  it('keeps the subscription wait out of voice.tts_first_byte_ms', async () => {
+    const lines: Array<{ obj: unknown; msg?: string }> = [];
+    const cap = {
+      info(obj: unknown, msg?: string) { lines.push({ obj, msg }); },
+      warn() {},
+      error() {},
+      debug() {},
+      fatal() {},
+      trace() {},
+      child() { return cap; },
+    } as unknown as Logger;
+    const llm = new FakeStreamProvider([replyScript('Good evening.')]);
+    const transport = new FakeAudioTransport();
+    transport.holdCallerSubscription();
+    const tts = new SlowTtsProvider(1, 0);
+    const { runtime } = makeRuntime({ llm, tts, transport, logger: cap });
+
+    await runtime.startSession({
+      sessionId: 'greet-ttfb',
+      conversationId: 'voice:greet-ttfb',
+      roomName: 'voice-greet-ttfb',
+      agentToken: 'tok',
+      caller: principalCaller(),
+    });
+
+    await until(() => expect(tts.requests.length).toBeGreaterThan(0));
+    await delay(150);
+    transport.markCallerSubscribed();
+    await until(() => expect(lines.some((line) => line.msg === 'voice TTS chunk delivered')).toBe(true));
+    const chunk = lines.find((line) => line.msg === 'voice TTS chunk delivered')!.obj as Record<string, number>;
+    expect(chunk['voice.tts_first_byte_ms']).toBeLessThan(100);
+    expect(chunk['voice.tts_total_ms']).toBeGreaterThanOrEqual(150);
+    await runtime.endSession('greet-ttfb', 'test');
+  });
+
+  it('logs voice.stt_final_ms from the final word timing', async () => {
+    const lines: Array<{ obj: unknown; msg?: string }> = [];
+    const cap = {
+      info(obj: unknown, msg?: string) { lines.push({ obj, msg }); },
+      warn() {},
+      error() {},
+      debug() {},
+      fatal() {},
+      trace() {},
+      child() { return cap; },
+    } as unknown as Logger;
+    const { runtime, stt } = makeRuntime({
+      llm: new FakeStreamProvider([]),
+      logger: cap,
+    });
+    await runtime.startSession({
+      sessionId: 'stt-final',
+      conversationId: 'voice:stt-final',
+      roomName: 'voice-stt-final',
+      agentToken: 'tok',
+      caller: principalCaller(),
+      openingGreeting: false,
+    });
+    stt.emit({ text: 'hello', isFinal: true, speechFinal: true, speechEndedAgoMs: 180 });
+    await until(() => {
+      expect(lines.some((line) => line.msg === 'voice STT final')).toBe(true);
+    });
+    // Measured from the stored last-word time, so a millisecond tick can add to it.
+    const ms = (lines.find((line) => line.msg === 'voice STT final')?.obj as Record<string, number>)['voice.stt_final_ms'];
+    expect(ms).toBeGreaterThanOrEqual(180);
+    expect(ms).toBeLessThan(230);
+    await runtime.endSession('stt-final', 'test');
+  });
+
+  it('logs voice.stt_final_ms once when an UtteranceEnd closes the words', async () => {
+    const lines: Array<{ obj: unknown; msg?: string }> = [];
+    const cap = {
+      info(obj: unknown, msg?: string) { lines.push({ obj, msg }); },
+      warn() {},
+      error() {},
+      debug() {},
+      fatal() {},
+      trace() {},
+      child() { return cap; },
+    } as unknown as Logger;
+    const { runtime, stt } = makeRuntime({
+      llm: new FakeStreamProvider([]),
+      logger: cap,
+    });
+    await runtime.startSession({
+      sessionId: 'stt-utt-end',
+      conversationId: 'voice:stt-utt-end',
+      roomName: 'voice-stt-utt-end',
+      agentToken: 'tok',
+      caller: principalCaller(),
+      openingGreeting: false,
+    });
+    // A word-bearing final without speech_final, then Deepgram's UtteranceEnd (no words, no timing), twice.
+    stt.emit({ text: 'hello', isFinal: true, speechEndedAgoMs: 120 });
+    stt.emit({ text: '', isFinal: true, speechFinal: true });
+    stt.emit({ text: '', isFinal: true, speechFinal: true });
+    await until(() => {
+      expect(lines.some((line) => line.msg === 'voice STT final')).toBe(true);
+    });
+    const finals = lines.filter((line) => line.msg === 'voice STT final');
+    expect(finals).toHaveLength(1);
+    const ms = (finals[0]!.obj as Record<string, number>)['voice.stt_final_ms'];
+    expect(ms).toBeGreaterThanOrEqual(120);
+    expect(ms).toBeLessThan(170);
+    await runtime.endSession('stt-utt-end', 'test');
+  });
+
   it('runs a full turn: publishes inbound.message and speaks TTS frames', async () => {
     const llm = new FakeStreamProvider([
       [
@@ -495,6 +625,33 @@ describe('VoiceRuntime', () => {
     // ...and every synthesis has returned, so nothing is left that could publish.
     expect(tts.open).toBe(0);
     expect(tts.requests).toHaveLength(1);
+  });
+
+  it('barges in on a local interim that reports no confidence', async () => {
+    const llm = new FakeStreamProvider(
+      [[
+        { type: 'text_delta', text: 'This is a fairly long spoken answer. ' },
+        { type: 'message_end', content: 'This is a fairly long spoken answer.', usage, provenance },
+      ]],
+      3,
+    );
+    const tts = new HoldingTtsProvider();
+    const { runtime, stt, transport } = makeRuntime({ llm, tts });
+    await runtime.startSession({
+      sessionId: 'local-barge',
+      conversationId: 'voice:local-barge',
+      roomName: 'voice-local-barge',
+      agentToken: 'tok',
+      caller: principalCaller(),
+      openingGreeting: false,
+    });
+    stt.emit({ text: 'tell me a long story', isFinal: true, speechFinal: true });
+    await waitForPublishedFrame(transport);
+    // The recorded local sequence: an interim with no confidence score.
+    stt.emit({ text: 'call priya', isFinal: false });
+    await runtime.awaitIdle('local-barge');
+    expect(tts.cancelled.size).toBeGreaterThan(0);
+    await runtime.endSession('local-barge', 'test');
   });
 
   it('ignores low-confidence / tiny interim transcripts for barge-in (echo guard)', async () => {
@@ -2392,6 +2549,35 @@ describe('VoiceRuntime opening greeting (#1596)', () => {
     expect(llm.seenMessages.length).toBeGreaterThanOrEqual(2);
   });
 
+  it('barge-in during the subscription wait releases the greeting, so the user turn runs', async () => {
+    const llm = new FakeStreamProvider([replyScript('Good afternoon.'), replyScript('Your calendar is clear.')], 3);
+    const tts = new SlowTtsProvider(1, 0);
+    const transport = new FakeAudioTransport();
+    transport.holdCallerSubscription();
+    const { runtime, stt, events } = makeRuntime({ llm, tts, transport });
+
+    await runtime.startSession({
+      sessionId: 'g-held',
+      conversationId: 'voice:g-held',
+      roomName: 'voice-g-held',
+      agentToken: 'tok',
+      caller: principalCaller(),
+      openingGreeting: true,
+    });
+
+    // The greeting has audio but is held: the caller has not subscribed.
+    await until(() => expect(tts.requests.length).toBeGreaterThan(0));
+    stt.emit({ text: 'what is on my calendar', isFinal: false, confidence: 0.9 });
+    stt.emit({ text: 'what is on my calendar', isFinal: true, speechFinal: true });
+
+    // Without the release the user turn queues behind the held greeting forever.
+    await until(() => expect(llm.seenMessages.length).toBeGreaterThanOrEqual(2));
+    expect(events.some(e => e.type === 'inbound.message')).toBe(true);
+    expect(transport.publishedFrames).toHaveLength(0);
+    transport.markCallerSubscribed();
+    await runtime.endSession('g-held', 'test');
+  });
+
   it('persists synthetic user cue + greeting so later turns stay user-first', async () => {
     const llm = new FakeStreamProvider([replyScript('Hey boss.')]);
     const addTurn = vi.fn(async () => {});
@@ -2917,6 +3103,90 @@ describe('VoiceRuntime turn-taking: hold, join, coalesce (#2240)', () => {
     await runtime.awaitIdle('hold-extend');
     expect(llm.seenMessages).toHaveLength(1);
     expect(inboundContents(events)).toEqual(['His school is Oakbridge Academy']);
+  });
+
+  it('lands a local second pass inside the hold, replacing the first draft', async () => {
+    takeOverHoldTimer();
+    const llm = new FakeStreamProvider([replyScript('On it.')]);
+    const { runtime, stt, events } = makeRuntime({ llm, tts: new SlowTtsProvider(2, 0), turnHoldMs: 350 });
+    await start(runtime, 'local-replace');
+
+    stt.emit({ text: 'call priya', isFinal: true, speechFinal: true, speechEndedAgoMs: 200 });
+    await advance(200);
+    expect(llm.seenMessages).toHaveLength(0);
+    stt.emit({
+      text: 'call Priya Raghunathan',
+      isFinal: true,
+      speechFinal: true,
+      replaces: true,
+      speechEndedAgoMs: 450,
+    });
+    // The replacement must not restart the 350ms hold.
+    await advance(149);
+    expect(llm.seenMessages).toHaveLength(0);
+    await advance(1);
+    await runtime.awaitIdle('local-replace');
+
+    expect(inboundContents(events)).toEqual(['call Priya Raghunathan']);
+    await runtime.endSession('local-replace', 'test');
+    expect(endedTurnStats(events)).toEqual({
+      utterances: 1, turns: 1, bargeInCancels: 0, joinedUtterances: 0, unbackedCompletionClaims: 0,
+    });
+  });
+
+  it('keeps the first draft when a second pass would exceed maxUtteranceBytes', async () => {
+    takeOverHoldTimer();
+    const llm = new FakeStreamProvider([replyScript('On it.')]);
+    const { runtime, stt, events } = makeRuntime({
+      llm, tts: new SlowTtsProvider(2, 0), turnHoldMs: 350, maxUtteranceBytes: 20,
+    });
+    await start(runtime, 'local-replace-cap');
+
+    stt.emit({ text: 'call priya', isFinal: true, speechFinal: true, speechEndedAgoMs: 200 });
+    stt.emit({ text: 'call Priya Raghunathan', isFinal: true, speechFinal: true, replaces: true });
+    await advance(350);
+    await runtime.awaitIdle('local-replace-cap');
+
+    expect(inboundContents(events)).toEqual(['call priya']);
+    await runtime.endSession('local-replace-cap', 'test');
+  });
+
+  it('logs a second pass that misses the hold and keeps the first draft', async () => {
+    takeOverHoldTimer();
+    const info = vi.fn();
+    const lateLogger = {
+      debug: vi.fn(),
+      info,
+      warn: vi.fn(),
+      error: vi.fn(),
+      fatal: vi.fn(),
+      trace: vi.fn(),
+      child: () => lateLogger,
+    } as unknown as Logger;
+    const llm = new FakeStreamProvider([replyScript('On it.')]);
+    const { runtime, stt, events } = makeRuntime({
+      llm, tts: new SlowTtsProvider(2, 0), turnHoldMs: 350, logger: lateLogger,
+    });
+    await start(runtime, 'local-replace-late');
+
+    stt.emit({ text: 'call priya', isFinal: true, speechFinal: true });
+    await advance(350);
+    await runtime.awaitIdle('local-replace-late');
+    expect(inboundContents(events)).toEqual(['call priya']);
+
+    stt.emit({
+      text: 'call Priya Raghunathan',
+      isFinal: true,
+      speechFinal: true,
+      replaces: true,
+    });
+    const late = info.mock.calls.find(([, message]) => message === 'voice STT replacement arrived after the hold');
+    expect(late?.[0]).toMatchObject({
+      sessionId: 'local-replace-late',
+      'voice.stt_replace_late_ms': expect.any(Number),
+    });
+    expect(inboundContents(events)).toEqual(['call priya']);
+    await runtime.endSession('local-replace-late', 'test');
   });
 
   it('ignores echo-sized or low-confidence speech inside the hold window', async () => {

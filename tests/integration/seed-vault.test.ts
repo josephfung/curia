@@ -12,6 +12,8 @@ const LIVEKIT_ENV = {
   SEED_LIVEKIT_URL: 'wss://curia.example.com',
   SEED_LIVEKIT_API_KEY: 'lk-key-new',
   SEED_LIVEKIT_API_SECRET: 'lk-secret-new',
+  SEED_STT_PROVIDER: 'local',
+  SEED_TTS_PROVIDER: 'local',
 };
 
 describeIf('seedVault', () => {
@@ -178,6 +180,8 @@ describeIf('seedVault', () => {
     await secrets.set('channel.voice.livekit_url', 'old-url');
     await secrets.set('channel.voice.livekit_api_key', 'old-key');
     await secrets.set('channel.voice.livekit_api_secret', 'old-secret');
+    await secrets.set('channel.voice.stt_provider', 'deepgram');
+    await secrets.set('channel.voice.tts_provider', 'cartesia');
     const { seeded, kept } = await seedVault(secrets, LIVEKIT_ENV, logger);
     expect(await secrets.get('channel.voice.livekit_url')).toBe('old-url');
     expect(await secrets.get('channel.voice.livekit_api_key')).toBe('old-key');
@@ -198,6 +202,8 @@ describeIf('seedVault', () => {
     await secrets.set('channel.voice.livekit_api_key', 'old-key');
     // Same secret as offered: kept, but not a difference.
     await secrets.set('channel.voice.livekit_api_secret', 'lk-secret-new');
+    await secrets.set('channel.voice.stt_provider', 'local');
+    await secrets.set('channel.voice.tts_provider', 'local');
     const { kept, keptDiffers } = await seedVault(secrets, LIVEKIT_ENV, spyLogger);
     expect([...kept].sort()).toEqual([...SEED_IF_ABSENT_NAMES].sort());
     expect([...keptDiffers].sort()).toEqual(['channel.voice.livekit_api_key', 'channel.voice.livekit_url']);

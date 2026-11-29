@@ -49,6 +49,7 @@ export async function healthRoutes(
           scheduler: 'fail' as const,
           principal_mailbox_triage: 'skipped' as const,
           knowledge_graph: 'skipped' as const,
+          speech: 'skipped' as const,
         },
       });
     }

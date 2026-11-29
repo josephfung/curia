@@ -7,9 +7,12 @@ import { ConnectWithGoogle } from '../../components/ConnectWithGoogle.js';
 import { EmailAccountsSection } from '../../components/EmailAccountsSection.js';
 import { NylasSignInSetupSection } from '../../components/NylasSignInSetupSection.js';
 import { GoogleWorkspaceSignIn } from '../../components/GoogleWorkspaceSignIn.js';
+import { apiFetch } from '../../api';
 import { saveSetupFields, type MessagingRoute, type SetupFields, type VoiceRoute } from './setup-api.js';
 import { atSentenceStart, sharedLatestSaver, type ChecklistTask } from './setup-steps.js';
 import { ChoiceGroup, StatusLine, StepFooter } from './setup-ui.js';
+import { VoicePicker } from '../VoicePicker';
+import { CARTESIA_VOICE_HINT, isCartesiaVoiceId } from '../cartesia-voice';
 import {
   ChannelCredentialsForm,
   PrincipalIdentityField,
@@ -71,7 +74,7 @@ export function SaveAndContinue(props: { save: ReturnType<typeof useSaveAndConti
 function TaskStatus({ task }: { task: ChecklistTask | undefined }): JSX.Element {
   return (
     <>
-      {task?.status === 'done' && <StatusLine kind="ok">Done.</StatusLine>}
+      {task?.status === 'done' && <StatusLine kind="ok">{task.detail ?? 'Done.'}</StatusLine>}
       {task && task.status !== 'done' && (
         <StatusLine kind={task.restart_required ? 'attention' : 'neutral'}>
           {task.restart_required ? 'Saved. Turns on when you apply and restart at the end.' : task.detail ?? 'Not set up yet.'}
@@ -357,18 +360,210 @@ export function MessagingStep({ task, principal, fields, contactId, onSaved, onC
   );
 }
 
-// LiveKit's keys come with Curia (seeded at install, #2689), so Voice asks only for these.
-const VOICE_FIELDS: readonly FieldSpec[] = [
+const CLOUD_STT: readonly FieldSpec[] = [
   { key: 'deepgram_api_key', label: 'Deepgram API key', hint: 'speech to text' },
-  { key: 'cartesia_api_key', label: 'Cartesia API key', hint: 'text to speech' },
-  { key: 'cartesia_voice_id', label: 'Curia’s voice', hint: 'a Cartesia voice ID, from play.cartesia.ai', placeholder: 'a voice ID' },
 ];
+const CLOUD_TTS: readonly FieldSpec[] = [
+  { key: 'cartesia_api_key', label: 'Cartesia API key', hint: 'text to speech' },
+  {
+    key: 'tts_voice',
+    label: 'Curia’s voice',
+    hint: 'a Cartesia voice ID, from play.cartesia.ai. A Pocket name such as alba is not one.',
+    placeholder: 'a voice ID',
+    invalid: (value) => (isCartesiaVoiceId(value) ? null : CARTESIA_VOICE_HINT),
+  },
+];
+
+type SpeechChoice = 'local' | 'cloud';
+
+interface SpeechHealthView {
+  check: 'loading' | 'ok' | 'fail' | 'skipped';
+  progress: number | null;
+  downloading: boolean;
+  message: string;
+}
+
+interface StoredSpeech {
+  stt: string | null;
+  tts: string | null;
+}
+
+/** The radio follows what /api/speech/selection resolved. With nothing stored and no
+ *  cloud key nothing is checked: a default the vault doesn't hold would look set up. */
+export function speechChoice(stored: StoredSpeech | null): SpeechChoice | null {
+  if (!stored) return null;
+  if (stored.stt === 'local' && stored.tts === 'local') return 'local';
+  if (stored.stt === 'deepgram' || stored.tts === 'cartesia') return 'cloud';
+  return null;
+}
+
+/** A paired provider save that stopped partway; `wroteSpeechToText` says which side landed. */
+class SpeechPairError extends Error {
+  constructor(readonly wroteSpeechToText: boolean) {
+    super('speech providers were not saved');
+  }
+}
+
+async function putSpeechPair(next: SpeechChoice): Promise<void> {
+  const writes: Array<[string, string]> = next === 'local'
+    ? [['stt_provider', 'local'], ['tts_provider', 'local']]
+    : [['stt_provider', 'deepgram'], ['tts_provider', 'cartesia']];
+  let wroteSpeechToText = false;
+  for (const [key, value] of writes) {
+    let ok = false;
+    try {
+      const res = await apiFetch(`/api/vault/secrets/channel.voice.${key}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ value }),
+      });
+      ok = res.ok;
+    } catch {
+      ok = false;
+    }
+    if (!ok) throw new SpeechPairError(wroteSpeechToText);
+    wroteSpeechToText = true;
+  }
+}
+
+/** Both providers in one queue shared by every visit of the step: a pair never interleaves
+ *  with an earlier one, and the latest choice is saved last. */
+const saveSpeechPair = sharedLatestSaver<SpeechChoice>('voice-speech', putSpeechPair);
+
+/** Which write failed. The radio stays where it was. */
+export function speechSaveError(wroteSpeechToText: boolean): string {
+  if (!wroteSpeechToText) return 'Could not save speech to text. The choice was not changed.';
+  return 'Speech to text was saved. Text to speech was not, so the choice was not changed.';
+}
+
+function useSpeechHealth(): SpeechHealthView {
+  const [view, setView] = useState<SpeechHealthView>({ check: 'loading', progress: null, downloading: false, message: '' });
+  useEffect(() => {
+    let stop = false;
+    async function tick(): Promise<void> {
+      try {
+        const res = await apiFetch('/api/health');
+        if (!res.ok || stop) return;
+        const body = await res.json() as {
+          checks?: Record<string, string>;
+          details?: { speech?: { progress?: number; phase?: string; message?: string; ready?: boolean } };
+        };
+        const check = body.checks?.speech;
+        const detail = body.details?.speech;
+        const known = check === 'ok' || check === 'fail' || check === 'skipped' ? check : 'skipped';
+        const message = typeof detail?.message === 'string' ? detail.message : '';
+        if (!stop) {
+          setView({
+            check: known,
+            progress: typeof detail?.progress === 'number' ? detail.progress : null,
+            downloading: detail?.phase === 'downloading' || detail?.phase === 'download'
+              || message.toLowerCase().includes('download'),
+            message,
+          });
+        }
+      } catch {
+        // Keep the last reading. The step retries on the next tick.
+      }
+    }
+    void tick();
+    const id = setInterval(() => { void tick(); }, 3000);
+    return () => { stop = true; clearInterval(id); };
+  }, []);
+  return view;
+}
+
+function useStoredSpeech(): StoredSpeech | null {
+  const [stored, setStored] = useState<StoredSpeech | null>(null);
+  useEffect(() => {
+    let stop = false;
+    void apiFetch('/api/speech/selection').then(async (res) => {
+      if (stop) return;
+      if (!res.ok) {
+        setStored({ stt: null, tts: null });
+        return;
+      }
+      const body = await res.json() as { stt?: unknown; tts?: unknown };
+      setStored({
+        stt: typeof body.stt === 'string' ? body.stt : null,
+        tts: typeof body.tts === 'string' ? body.tts : null,
+      });
+    }).catch(() => {
+      if (!stop) setStored({ stt: null, tts: null });
+    });
+    return () => { stop = true; };
+  }, []);
+  return stored;
+}
 
 export function VoiceStep({ task, principal, fields, contactId, onSaved, onContinue, onHelp }: RouteStepProps): JSX.Element {
   const { route, error, pick } = useRoute<VoiceRoute>('voice-route', fields.voiceRoute, async (next) => {
     await saveSetupFields({ voiceRoute: next });
   }, onSaved);
   const save = useSaveAndContinue(onContinue);
+  const health = useSpeechHealth();
+  const stored = useStoredSpeech();
+  // Unreachable (or not probed) is not "here but starting". A cloud boot still
+  // probes, so a running container stays selectable.
+  const reachable = health.check === 'ok' || (health.check === 'fail' && health.message !== 'speech service unreachable');
+  const [speech, setSpeech] = useState<SpeechChoice | null>(null);
+  const [speechError, setSpeechError] = useState('');
+  // Two picks must not interleave their PUTs, or the vault ends half one, half the other.
+  const [speechSaving, setSpeechSaving] = useState(false);
+  const speechSavingRef = useRef(false);
+  useEffect(() => {
+    setSpeech((current) => current ?? speechChoice(stored));
+  }, [stored]);
+
+  // Local speech has no credential form, so nothing else turns the voice channel on.
+  // A failure shows but never blocks Save and continue (a Bedrock install's voice task is
+  // done without calls, and must not be held here).
+  async function turnOnLocalVoice(): Promise<boolean> {
+    try {
+      if (await turnOnChannelIfReady('voice')) await onSaved();
+    } catch (err) {
+      console.error('[VoiceStep] could not turn on the voice channel', err);
+      setSpeechError('Speech was saved, but the voice channel could not be turned on. Turn it on under Settings → Channels.');
+    }
+    return true;
+  }
+  const registerLocal = save.register('voice-local');
+  // Only with a route, while the voice task is not done: the speech choice and its error
+  // show only with a route, and a done task (voice running, or Bedrock with no calls)
+  // has nothing to turn on.
+  const voiceDone = task?.status === 'done';
+  useEffect(() => {
+    if (speech !== 'local' || !route || voiceDone) return;
+    const handle: FieldGroupHandle = { flush: turnOnLocalVoice };
+    registerLocal(handle);
+    return () => registerLocal(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- registered once per choice; the handle reads current state
+  }, [speech, route, voiceDone]);
+
+  async function pickSpeech(next: SpeechChoice): Promise<void> {
+    if (next === 'local' && !reachable) return;
+    if (speechSavingRef.current) return;
+    speechSavingRef.current = true;
+    setSpeechSaving(true);
+    try {
+      await writeSpeech(next);
+    } finally {
+      speechSavingRef.current = false;
+      setSpeechSaving(false);
+    }
+  }
+
+  async function writeSpeech(next: SpeechChoice): Promise<void> {
+    try {
+      await saveSpeechPair(next);
+    } catch (err) {
+      setSpeechError(speechSaveError(err instanceof SpeechPairError && err.wroteSpeechToText));
+      return;
+    }
+    setSpeech(next);
+    setSpeechError('');
+    await onSaved();
+    if (next === 'local') await turnOnLocalVoice();
+  }
 
   return (
     <div>
@@ -389,13 +584,42 @@ export function VoiceStep({ task, principal, fields, contactId, onSaved, onConti
       />
       {error && <p className="setup-status attention" role="alert">{error}</p>}
       {route && (
-        <ChannelCredentialsForm
-          channel="voice"
-          ref={save.register('voice')}
-          fields={VOICE_FIELDS}
-          incompleteNote="Saved. Voice also needs LiveKit’s keys, which come with Curia’s install; this install doesn’t have them yet."
-          onChanged={onSaved}
-        />
+        <>
+          <ChoiceGroup<SpeechChoice>
+            label="Where speech runs"
+            value={speech}
+            disabled={speechSaving}
+            onChange={(next) => { void pickSpeech(next); }}
+            options={[
+              {
+                value: 'local',
+                title: 'On this server',
+                description: reachable
+                  ? 'Speech stays on this host. Alba is already selected.'
+                  : 'The speech service is not part of this install. Add speech to COMPOSE_PROFILES and start it (docs/dev/voice-setup.md).',
+                disabled: !reachable,
+              },
+              { value: 'cloud', title: 'Use cloud speech', description: 'Deepgram turns speech into text. Cartesia speaks. Each has its own key.' },
+            ]}
+          />
+          <p className="setup-lede">Switching between on this server and cloud speech starts after a restart.</p>
+          {speechError && <p className="setup-status attention" role="alert">{speechError}</p>}
+          {speech === 'local' && health.downloading && (
+            <p className="setup-status">
+              Speech models are downloading{health.progress != null ? ` (${Math.round(health.progress * 100)}%)` : ''}. This step keeps checking.
+            </p>
+          )}
+          {speech === 'local' && health.check === 'fail' && !health.downloading && (
+            <p className="setup-status">The speech service isn't reachable yet. This step keeps checking.</p>
+          )}
+          {speech === 'local' && <VoicePicker preferLocal />}
+          {speech === 'cloud' && (
+            <>
+              <ChannelCredentialsForm channel="voice" ref={save.register('voice-stt')} fields={CLOUD_STT} onChanged={onSaved} />
+              <ChannelCredentialsForm channel="voice" ref={save.register('voice-tts')} fields={CLOUD_TTS} onChanged={onSaved} />
+            </>
+          )}
+        </>
       )}
       {/* A Signal call needs the Signal channel itself; Messaging collects it when that is
           Signal too, so ask here only when it isn't. */}
@@ -412,7 +636,8 @@ export function VoiceStep({ task, principal, fields, contactId, onSaved, onConti
           onChanged={onSaved}
         />
       )}
-      {route && <TaskStatus task={task} />}
+      {/* A Bedrock install's voice task is done with a note before any route is picked. */}
+      {(route || task?.status === 'done') && <TaskStatus task={task} />}
       <SaveAndContinue save={save} onHelp={onHelp} />
     </div>
   );

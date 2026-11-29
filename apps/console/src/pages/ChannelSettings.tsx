@@ -4,6 +4,7 @@ import { MobileMenuContext } from '../context/MobileMenu.js';
 import { Sidebar } from '../components/Sidebar.js';
 import { Topbar } from '../components/Topbar.js';
 import { apiFetch } from '../api.js';
+import { CARTESIA_VOICE_HINT, isCartesiaVoiceId } from './cartesia-voice';
 import { useTheme } from '../hooks/useTheme.js';
 import { EmailAccountsSection } from '../components/EmailAccountsSection.js';
 
@@ -82,7 +83,15 @@ function CredentialRow({ channel, field, onSaved }: {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
+  const voiceProblem = channel === 'voice' && field.key === 'tts_voice' && value.trim().length > 0 && !isCartesiaVoiceId(value)
+    ? CARTESIA_VOICE_HINT
+    : null;
+
   const save = useCallback(async () => {
+    if (channel === 'voice' && field.key === 'tts_voice' && !isCartesiaVoiceId(value)) {
+      setErr(CARTESIA_VOICE_HINT);
+      return;
+    }
     setBusy(true);
     setErr(null);
     try {
@@ -124,12 +133,13 @@ function CredentialRow({ channel, field, onSaved }: {
         <button
           type="button"
           className="btn btn-secondary btn-sm"
-          disabled={busy || value.length === 0}
+          disabled={busy || value.length === 0 || voiceProblem !== null}
           onClick={() => void save()}
         >
           Save
         </button>
       </div>
+      {voiceProblem && <p className="autonomy-error" style={{ margin: 0 }}>{voiceProblem}</p>}
       {err && <p className="autonomy-error" style={{ margin: 0 }}>{err}</p>}
     </div>
   );
@@ -144,6 +154,18 @@ function ChannelDrawer({ entry, onClose, onChanged }: {
 }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [localTts, setLocalTts] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (entry.name !== 'voice') return;
+    let stop = false;
+    void apiFetch('/api/speech/selection').then(async (res) => {
+      if (stop) return;
+      if (!res.ok) { setLocalTts(false); return; }
+      const body = await res.json() as { tts?: unknown };
+      setLocalTts(body.tts === 'local');
+    }).catch(() => { if (!stop) setLocalTts(false); });
+    return () => { stop = true; };
+  }, [entry.name]);
 
   // Perform a mutating lifecycle call on the channel and refresh the list on success.
   // method+suffix mirrors the registry routes: POST .../install|enable|disable, DELETE base.
@@ -224,7 +246,20 @@ function ChannelDrawer({ entry, onClose, onChanged }: {
                 Saved credentials take effect on the next restart.
               </p>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                {entry.credentialFields.map(field => (
+                {entry.name === 'voice' && localTts === true && (
+                  <p className="settings-page-sub" style={{ margin: '0 0 4px' }}>
+                    The spoken voice is under Behaviour → Personality.
+                  </p>
+                )}
+                {entry.name === 'voice' && localTts === false && (
+                  <p className="settings-page-sub" style={{ margin: '0 0 4px' }}>
+                    Cartesia uses a voice ID from play.cartesia.ai, saved as the spoken voice. A Pocket name such as alba is not a Cartesia voice.
+                  </p>
+                )}
+                {entry.credentialFields.filter(field => {
+                  if (field.key === 'cartesia_voice_id') return false;
+                  return !(entry.name === 'voice' && localTts === true && field.key === 'tts_voice');
+                }).map(field => (
                   <CredentialRow
                     key={field.key}
                     channel={entry.name}

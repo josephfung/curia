@@ -140,7 +140,9 @@ import { VoiceRuntime } from './channels/voice/voice-runtime.js';
 import { VOICE_TOOL_NAMES, withVoiceSpokenNotes } from './channels/voice/voice-tools.js';
 import { invokeVoiceToolAudited } from './channels/voice/voice-tool-audit.js';
 import { evaluateVoiceModelCapabilities } from './channels/voice/voice-model-capabilities.js';
-import { DeepgramSttProvider, CartesiaTtsProvider, SpeechMediaService } from './speech/index.js';
+import { createSpeechProviders, DEFAULT_SPEECH_SERVICE_URL, SpeechMediaService } from './speech/index.js';
+import { resolveSpeechSelection } from './speech/selection.js';
+import { rememberVoice, voiceForProvider } from './speech/voices.js';
 import { LiveKitRoomSession } from './channels/voice/livekit/room-session.js';
 import { deleteVoiceRoom, listVoiceRooms } from './channels/voice/livekit/token.js';
 import { liveKitJoinUrl } from './channels/voice/livekit/server-url.js';
@@ -326,6 +328,7 @@ import { McpRegistryRepo } from './registry/mcp-registry-repo.js';
 import { McpRegistryService } from './registry/mcp-registry-service.js';
 import { reconcileMcpRegistry } from './registry/mcp-reconcile.js';
 import { HealthService } from './health/health-service.js';
+import { checkSpeech } from './health/health-checks.js';
 import { CanarySchedule } from './health/canary-schedule.js';
 import { MailboxOutageNotifier } from './health/mailbox-outage-notifier.js';
 
@@ -1242,9 +1245,33 @@ async function main(): Promise<void> {
   let voiceRuntimeRef: VoiceRuntime | undefined;
   // Batch STT/TTS for text-channel voice notes (#1597). Needs Deepgram + Cartesia
   // (+ voice id) only — not LiveKit. Signal/Slack inbound (#1600) injects this
-  // into the adapters; outbound voice notes (#1601) will too. Streaming voice
-  // still builds its own STT/TTS providers below.
+  // into the adapters; outbound voice notes (#1601) will too.
   let speechMediaService: SpeechMediaService | undefined;
+  // Built once and shared by voice notes and the voice runtime (#2470).
+  const ttsSide = config.voiceTtsProvider?.trim().toLowerCase() === 'local' ? 'local' : 'cartesia';
+  const readSpokenVoiceNow = async (): Promise<string | undefined> => {
+    const [saved, previous] = await Promise.all([
+      secretsService.get('channel.voice.tts_voice'),
+      secretsService.get('channel.voice.cartesia_voice_id'),
+    ]);
+    // The vault only. The boot config came from the same keys, so falling back
+    // to it would bring back a voice that was deleted since.
+    return voiceForProvider(ttsSide, { ttsVoice: saved, cartesiaVoiceId: previous });
+  };
+  // Per sentence only. The voice list reads the vault directly, and a save forgets this.
+  const readSpokenVoice = rememberVoice(readSpokenVoiceNow);
+  const speech = createSpeechProviders({
+    sttProvider: config.voiceSttProvider,
+    ttsProvider: config.voiceTtsProvider,
+    deepgramApiKey: config.voiceDeepgramApiKey,
+    cartesiaApiKey: config.voiceCartesiaApiKey,
+    cartesiaVoiceId: voiceForProvider(ttsSide, {
+      ttsVoice: config.voiceTtsVoice,
+      cartesiaVoiceId: config.voiceCartesiaVoiceId,
+    }),
+    speechServiceUrl: config.speechServiceUrl,
+    resolveVoice: readSpokenVoice,
+  }, logger);
   if (config.smsApiKey && config.smsFromNumber && config.smsWebhookPublicKey) {
     smsClient = new SmsClient({
       apiKey: config.smsApiKey,
@@ -1257,17 +1284,24 @@ async function main(): Promise<void> {
     logger.warn('SMS Telnyx credentials not fully configured — SMS channel disabled. Set them in the console (Settings → Channels → SMS); Telnyx credentials are vault-only (no env fallback).');
   }
 
-  if (config.voiceDeepgramApiKey && config.voiceCartesiaApiKey && config.voiceCartesiaVoiceId) {
+  // Transcription and synthesis are separate: a missing TTS still leaves voice notes transcribed.
+  if (speech.batchStt) {
     speechMediaService = new SpeechMediaService({
-      stt: new DeepgramSttProvider(config.voiceDeepgramApiKey, logger),
-      tts: new CartesiaTtsProvider(config.voiceCartesiaApiKey, logger, config.voiceCartesiaVoiceId),
+      stt: speech.batchStt,
+      ...(speech.batchTts ? { tts: speech.batchTts } : {}),
       logger,
     });
-    logger.info('Speech media service ready (batch STT/TTS for voice notes)');
+    logger.info(
+      { stt: speech.selection.stt, tts: speech.selection.tts, missing: speech.missing },
+      speech.batchTts
+        ? 'Speech media service ready (batch STT/TTS for voice notes)'
+        : 'Speech media service ready for transcription; text-to-speech is not configured',
+    );
   } else {
     logger.warn(
-      'Speech media credentials incomplete — batch STT/TTS unavailable. '
-      + 'Set Deepgram and Cartesia (including voice ID) under Settings → Channels → Voice.',
+      { stt: speech.selection.stt, tts: speech.selection.tts, missing: speech.missing },
+      'Speech providers incomplete — batch STT/TTS unavailable. '
+      + 'Choose providers under Settings → Channels → Voice.',
     );
   }
 
@@ -1275,13 +1309,18 @@ async function main(): Promise<void> {
     config.voiceLivekitUrl &&
     config.voiceLivekitApiKey &&
     config.voiceLivekitApiSecret &&
-    config.voiceDeepgramApiKey &&
-    config.voiceCartesiaApiKey &&
-    config.voiceCartesiaVoiceId
+    speech.stt &&
+    speech.tts
   ) {
-    logger.info({ hasVoiceModelOverride: config.voiceModel !== undefined }, 'Voice credentials configured (LiveKit + STT/TTS)');
+    logger.info(
+      { hasVoiceModelOverride: config.voiceModel !== undefined, stt: speech.selection.stt, tts: speech.selection.tts },
+      'Voice credentials configured (LiveKit + STT/TTS)',
+    );
   } else {
-    logger.warn('Voice credentials not fully configured — voice channel disabled. Set the LiveKit, Deepgram, and Cartesia values (including the Cartesia voice ID) in the console (Settings → Channels → Voice); credentials are vault-only (no env fallback).');
+    logger.warn(
+      { stt: speech.selection.stt, tts: speech.selection.tts, missing: speech.missing },
+      'Voice credentials not fully configured — voice channel disabled. Set LiveKit and the selected speech providers in the console (Settings → Channels → Voice); credentials are vault-only (no env fallback).',
+    );
   }
 
   // Calendar router (#2475, D7) — operates as the principal, not as Curia's mailbox.
@@ -2568,9 +2607,8 @@ async function main(): Promise<void> {
     config.voiceLivekitUrl &&
     config.voiceLivekitApiKey &&
     config.voiceLivekitApiSecret &&
-    config.voiceDeepgramApiKey &&
-    config.voiceCartesiaApiKey &&
-    config.voiceCartesiaVoiceId
+    speech.stt &&
+    speech.tts
   ) {
     // Voice turns use the 'fast' tier by default (ADR-037 §3), overridable via
     // channels.voice.model. Need both a provider that exposes stream() and a
@@ -2625,8 +2663,8 @@ async function main(): Promise<void> {
         bus,
         logger,
         sessionStore: voiceSessionStore,
-        stt: new DeepgramSttProvider(config.voiceDeepgramApiKey, logger),
-        tts: new CartesiaTtsProvider(config.voiceCartesiaApiKey, logger, config.voiceCartesiaVoiceId),
+        stt: speech.stt,
+        tts: speech.tts,
         llm: voiceLlmProvider,
         model: voiceModel,
         livekitUrl: voiceLivekitUrl,
@@ -2687,7 +2725,10 @@ async function main(): Promise<void> {
       }
     }
   } else if (channelShouldStart.has('voice')) {
-    logger.warn('channel voice is enabled + resolvable but runtime credentials are missing (LiveKit, Deepgram, Cartesia, or the Cartesia voice ID); no Voice adapter constructed — check vault credentials and restart');
+    logger.warn(
+      { stt: speech.selection.stt, tts: speech.selection.tts, missing: speech.missing },
+      'channel voice is enabled + resolvable but runtime credentials are missing (LiveKit or the selected speech providers); no Voice adapter constructed — check vault credentials and restart',
+    );
   }
 
   // Signal voice calls (#1672): bridge signal-cli callEvents into VoiceRuntime.
@@ -3084,6 +3125,14 @@ async function main(): Promise<void> {
     smsHealth: smsAdapter
       ? { isWebhookInstalled: () => smsWebhookBridge.getHandler() !== null }
       : undefined,
+    // Probe whenever the environment names the service, including after this
+    // boot switched to cloud, so Setup can switch back while the container is
+    // still up. A cloud boot does not fail the install when nothing answers.
+    speechServiceUrl: config.speechServiceUrl
+      ?? ((speech.selection.stt === 'local' || speech.selection.tts === 'local')
+        ? DEFAULT_SPEECH_SERVICE_URL
+        : undefined),
+    speechProbeRequired: speech.selection.stt === 'local' || speech.selection.tts === 'local',
     voiceLiveKit: voiceAdapter
       ? {
           listRooms: () => listVoiceRooms({
@@ -3397,6 +3446,44 @@ async function main(): Promise<void> {
     secretPresent: async (name) => (await secretsService.get(name)) !== null || !!process.env[name.toUpperCase()],
     browserReady: () => browserService?.browserContext != null,
     livekitProbe: () => probeLiveKit({ getSecret: (n) => secretsService.get(n), managementUrl: config.voiceLivekitManagementUrl, logger }),
+    voiceCalls: () => {
+      const model = config.voiceModel ?? modelRouter.resolve('fast').model;
+      return modelRegistry.getProvider(model) === 'bedrock' ? 'bedrock' : 'available';
+    },
+    speechProviders: async () => {
+      const [sttRaw, ttsRaw, deepgramKey, cartesiaKey, voice, previous] = await Promise.all([
+        secretsService.get('channel.voice.stt_provider'),
+        secretsService.get('channel.voice.tts_provider'),
+        secretsService.get('channel.voice.deepgram_api_key'),
+        secretsService.get('channel.voice.cartesia_api_key'),
+        secretsService.get('channel.voice.tts_voice'),
+        secretsService.get('channel.voice.cartesia_voice_id'),
+      ]);
+      const deepgram = Boolean(deepgramKey?.trim());
+      const cartesia = Boolean(cartesiaKey?.trim());
+      // The saved choice, not this boot's. A switch on the Voice step counts
+      // before the restart. A Pocket name does not satisfy Cartesia: it would
+      // be sent as a voice id and the call would fail.
+      const selection = resolveSpeechSelection({
+        sttProvider: sttRaw ?? undefined,
+        ttsProvider: ttsRaw ?? undefined,
+        deepgramConfigured: deepgram,
+        cartesiaConfigured: cartesia,
+      });
+      const voiceKey = selection.tts === 'local' || voiceForProvider('cartesia', {
+        ttsVoice: voice,
+        cartesiaVoiceId: previous,
+      }) !== undefined;
+      const local = selection.stt === 'local' || selection.tts === 'local';
+      return {
+        stt: selection.stt,
+        tts: selection.tts,
+        service: local ? await checkSpeech(config.speechServiceUrl ?? DEFAULT_SPEECH_SERVICE_URL, logger) : null,
+        deepgramKey: deepgram,
+        cartesiaKey: cartesia,
+        voiceKey,
+      };
+    },
     logger,
   };
   const setupChecklist = async (): Promise<SetupChecklist> => {
@@ -4487,6 +4574,36 @@ async function main(): Promise<void> {
     refusePeer: (address) => browserService?.isBrowserContainerAddress(address) ?? false,
     schedulerService,
     identityService: officeIdentityService,
+    speechPreview: speech.batchTts
+      ? {
+          provider: speech.selection.tts === 'local' ? 'local' : 'cartesia',
+          selectedVoice: () => readSpokenVoiceNow(),
+          speak: (opts) => speech.batchTts!.synthesizeToFile(opts),
+          assistantName: () => officeIdentityService.get().assistant.name,
+        }
+      : undefined,
+    onVaultSecretChanged: (name) => {
+      if (name === 'channel.voice.tts_voice' || name === 'channel.voice.cartesia_voice_id') {
+        readSpokenVoice.forget();
+      }
+    },
+    speechSelection: async () => {
+      const [sttRaw, ttsRaw, deepgramKey, cartesiaKey] = await Promise.all([
+        secretsService.get('channel.voice.stt_provider'),
+        secretsService.get('channel.voice.tts_provider'),
+        secretsService.get('channel.voice.deepgram_api_key'),
+        secretsService.get('channel.voice.cartesia_api_key'),
+      ]);
+      // What this install will run, not the raw rows. Nothing stored plus a
+      // cloud key is cloud, which is what the Voice step's radio must show.
+      const selection = resolveSpeechSelection({
+        sttProvider: sttRaw ?? undefined,
+        ttsProvider: ttsRaw ?? undefined,
+        deepgramConfigured: Boolean(deepgramKey?.trim()),
+        cartesiaConfigured: Boolean(cartesiaKey?.trim()),
+      });
+      return { stt: selection.stt, tts: selection.tts };
+    },
     executiveProfileService,
     contactService,
     nodeMergeService,

@@ -297,8 +297,15 @@ export interface VaultRouteOptions {
   livePrincipalMailboxIds?: () => Promise<string[]>;
   /** Optional: last-read times for the Secrets page. When absent, lastUsedAt is null. */
   usage?: SecretUsagePort;
+  /**
+   * Vault keys the voice channel needs right now. When set, a local speech
+   * side is not marked required. Absent: the catalog's cloud set.
+   */
+  speechRequirements?: () => Promise<readonly string[]>;
   /** Every set and delete is published here as a secret.changed audit event (#2453). */
   bus: EventBus;
+  /** After a set or delete has been stored. Names only, never values. */
+  onSecretChanged?: (name: string) => void;
 }
 
 /** The one allowlist check behind both PUT and DELETE (#2453): a name is accepted only if
@@ -645,12 +652,30 @@ export async function vaultRoutes(
     const enabledChannels = options.channelRegistryService
       ? await options.channelRegistryService.enabledChannelNames()
       : new Set<string>();
+    let speechRequired: Set<string> | null = null;
+    if (options.speechRequirements) {
+      try {
+        speechRequired = new Set(await options.speechRequirements());
+      } catch (err) {
+        // Deliberately fail-open: this only drives a "required" display marker. A provider row
+        // that won't decrypt must not take down the page an operator uses to fix or delete it,
+        // so fall back to the catalog's static cloud set (descriptor.requiredSecretKeys).
+        // errFields keeps the log to the message and code, never a secret value.
+        app.log.error(
+          { ...errFields(err), keys: ['channel.voice.stt_provider', 'channel.voice.tts_provider'] },
+          'vault speech requirements unreadable; using the catalog default',
+        );
+      }
+    }
     for (const descriptor of CHANNEL_CATALOG) {
       for (const field of descriptor.credentialFields) {
+        const required = descriptor.name === 'voice' && speechRequired
+          ? speechRequired.has(field.key)
+          : descriptor.requiredSecretKeys.includes(field.key);
         add(`channel.${descriptor.name}.${field.key}`, {
           kind: 'channel',
           name: descriptor.name,
-          required: descriptor.requiredSecretKeys.includes(field.key),
+          required,
           // Always-on channels (http, cli) have no registry row.
           enabled: enabledChannels.has(descriptor.name) || !descriptor.isToggleable,
         });
@@ -820,6 +845,7 @@ export async function vaultRoutes(
 
     try {
       await secretsService.set(name, value);
+      options.onSecretChanged?.(name);
       await auditCompleted(request, change);
       return reply.send({ ok: true });
     } catch (err) {
@@ -886,6 +912,7 @@ export async function vaultRoutes(
       // A delete that throws gets no outcome row: it may have committed first. A personal
       // key's sign-in details go in the same transaction (SecretsService.delete).
       await secretsService.delete(name);
+      options.onSecretChanged?.(name);
       await auditCompleted(request, change);
       return reply.send({ ok: true, removed: true });
     } catch (err) {

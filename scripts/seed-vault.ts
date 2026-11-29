@@ -62,6 +62,10 @@ const SEED_ENV_VARS: Readonly<Record<string, string>> = {
   'channel.voice.livekit_url': 'SEED_LIVEKIT_URL',
   'channel.voice.livekit_api_key': 'SEED_LIVEKIT_API_KEY',
   'channel.voice.livekit_api_secret': 'SEED_LIVEKIT_API_SECRET',
+  // Fresh installs select local speech. Absent on an upgrade, so an existing
+  // cloud choice is never replaced.
+  'channel.voice.stt_provider': 'SEED_STT_PROVIDER',
+  'channel.voice.tts_provider': 'SEED_TTS_PROVIDER',
 };
 
 // Vault values the installer writes only when the vault has none. Unlike SEED_SECRET_NAMES
@@ -70,6 +74,8 @@ export const SEED_IF_ABSENT_NAMES = [
   'channel.voice.livekit_url',
   'channel.voice.livekit_api_key',
   'channel.voice.livekit_api_secret',
+  'channel.voice.stt_provider',
+  'channel.voice.tts_provider',
 ] as const;
 
 /** The one SEED_IF_ABSENT_NAMES value that is not a secret, so it may appear in logs. */

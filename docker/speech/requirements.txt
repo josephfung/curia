@@ -1,0 +1,9 @@
+# Pinned. sherpa-onnx 2.0 is the GPL-free line and publishes an aarch64 wheel.
+# moonshine-voice 0.1.6 publishes manylinux aarch64, so Kokoro is not amd64-only.
+fastapi==0.121.3
+uvicorn==0.38.0
+numpy==2.2.6
+samplerate==0.2.4
+sherpa-onnx==2.0.3
+pocket-tts==4.0.1
+moonshine-voice==0.1.6

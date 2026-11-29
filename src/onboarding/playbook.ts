@@ -12,6 +12,13 @@ import type { Logger } from '../logger.js';
 import { EDITABLE_BY_CONSOLE, EDITABLE_BY_KEY, isConsoleOnlyMarked } from '../memory/console-only-docs.js';
 
 export type PlaybookTopic = { id: string; title: string; body: string; needsMailbox: boolean };
+
+/**
+ * The spoken-voice topic tells the principal the voice can be changed under
+ * Behaviour → Personality. The picker is on the Personality page (#2470).
+ */
+export const SPOKEN_VOICE_PICKER_READY = true;
+export const SPOKEN_VOICE_TOPIC_ID = 'spoken-voice';
 export type PlaybookSession = { id: string; title: string; topics: PlaybookTopic[] };
 
 export const PLAYBOOK_PATH = '/meetings/onboarding/playbook.md';
@@ -137,9 +144,21 @@ export async function seedPlaybook(
   return 'created';
 }
 
+/**
+ * Drop topics the running build must not offer. The markdown stays, so turning
+ * the picker on is one flag; an already-seeded playbook is filtered the same way.
+ */
+export function gatePlaybook(sessions: PlaybookSession[]): PlaybookSession[] {
+  if (SPOKEN_VOICE_PICKER_READY) return sessions;
+  return sessions.map((session) => ({
+    ...session,
+    topics: session.topics.filter((topic) => topic.id !== SPOKEN_VOICE_TOPIC_ID),
+  }));
+}
+
 /** The install's playbook, seeding it first if missing (or replacing an unmarked one). */
 export async function readPlaybook(repo: WorkingDocsRepo, logger: Logger): Promise<PlaybookSession[]> {
   await seedPlaybook(repo, logger);
   const row = await repo.read(PLAYBOOK_PATH);
-  return row ? parsePlaybook(row.body) : [];
+  return row ? gatePlaybook(parsePlaybook(row.body)) : [];
 }

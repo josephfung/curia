@@ -1,27 +1,33 @@
 # Voice channel setup (LiveKit console calls)
 
 Duplex spoken conversation from the Curia web console and Signal calls.
-Phase 1 uses a self-hosted LiveKit server for WebRTC transport, Deepgram for
-STT, and Cartesia for TTS. Signal calling is now available (experimental).
-PSTN/SIP are Phase 2.
+A fresh install speaks on the host: LiveKit carries the call, and the speech
+service transcribes and talks. Deepgram and Cartesia are optional. The host
+needs 4 vCPU and 8 GB for Docker. CPU is not checked; the memory is. Signal
+calling is available. PSTN/SIP are later.
 
 ## Prerequisites
 
 - A Curia host reachable from the browser running the console.
+- Docker reporting at least 8 GB (an 8 GB machine reports about 7.6 GiB). Below
+  that, `install.sh --allow-small-host` continues with cloud speech.
 - LiveKit server, either the bundled Docker Compose service or your own deploy.
-- Deepgram account and API key.
-- Cartesia account and API key.
+- The `speech` compose profile, on by default for a new install.
 - Host firewall/NAT access for LiveKit's RTC ports (and for signaling only if
   you publish it directly with `LIVEKIT_HTTP_BIND`).
 
 ## Fresh installs: LiveKit is on by default
 
-A fresh `install.sh` run starts LiveKit for you. It generates a LiveKit key and
-secret, writes `COMPOSE_PROFILES`, `LIVEKIT_KEYS` and `LIVEKIT_COMMAND` to `.env`,
-and seeds the vault with `channel.voice.livekit_url`, `channel.voice.livekit_api_key`
-and `channel.voice.livekit_api_secret`. You only add the Deepgram key, the Cartesia
-key and a Cartesia voice id (see "Vault keys and channel enablement"). Setup's
-Voice check reports "LiveKit isn't running" or a rejected key rather than done.
+A fresh `install.sh` run starts LiveKit and local speech. It generates a LiveKit
+key and secret, writes `COMPOSE_PROFILES=voice,speech`, `LIVEKIT_KEYS` and
+`LIVEKIT_COMMAND` to `.env`, and seeds the vault with the LiveKit values and
+`channel.voice.stt_provider=local`, `channel.voice.tts_provider=local`. It does
+not download models. The speech service does that on first start, and the Setup
+page shows the progress. Alba is the voice until the picker saves another.
+Deepgram and Cartesia are optional, chosen on the Voice step as "Use cloud speech".
+A Bedrock install leaves LiveKit off and still starts the speech service, so
+voice notes are transcribed. Setup's Voice check reports "LiveKit isn't running",
+a rejected key, a download, or an unreachable speech service rather than done.
 
 What the installer sets depends on the topology you pick:
 
@@ -95,10 +101,27 @@ pointing here. To turn it on for an install you already have:
 3. Start it: `docker compose up -d`.
 4. In **Settings → Channels → Voice**, enter `channel.voice.livekit_url`
    (`wss://<your-domain>`, or `ws://localhost:7880` on a local install),
-   `channel.voice.livekit_api_key`, `channel.voice.livekit_api_secret`, plus the
-   Deepgram and Cartesia values, then restart Curia.
+   `channel.voice.livekit_api_key` and `channel.voice.livekit_api_secret`.
+   The LiveKit values alone do not make calls work: the steps above start only
+   the `voice` profile. Either turn on local speech (next section), or enter a
+   Deepgram key, a Cartesia key and a Cartesia voice ID (a UUID, saved as
+   `channel.voice.tts_voice`). The spoken voice is under Behaviour →
+   Personality. Restart Curia after a provider change.
 5. On a domain or public proxy install, open `7881/tcp` and `7882/udp` on the host
    firewall.
+
+## Turn local speech on for an existing install
+
+Upgrades leave the speech profile off. `install.sh` prints the one step when it
+is off. Add `speech` beside `voice` in `COMPOSE_PROFILES` and start it:
+
+```bash
+docker compose --profile speech up -d
+```
+
+The models download on first start. Then set `channel.voice.stt_provider` and
+`channel.voice.tts_provider` to `local` under **Settings → Channels → Voice**
+and restart. A cloud-only install leaves the profile off and downloads nothing.
 
 ## Start LiveKit with Docker Compose
 
@@ -288,12 +311,16 @@ Enter these in **Settings → Channels → Voice**:
 - `channel.voice.livekit_url`
 - `channel.voice.livekit_api_key`
 - `channel.voice.livekit_api_secret`
+
+Cloud speech also needs these. Speech on this server ([Local speech](#local-speech))
+needs none of them:
+
 - `channel.voice.deepgram_api_key`
 - `channel.voice.cartesia_api_key`
-- `channel.voice.cartesia_voice_id` — the voice to speak in. Pick one from
-  [play.cartesia.ai](https://play.cartesia.ai) and copy its voice id (a UUID).
-  Required: Cartesia cannot synthesize a reply without it, so the channel stays
-  disabled until it is set.
+- `channel.voice.tts_voice` (shown as "Spoken voice") — the Cartesia voice id
+  (a UUID) to speak in. Pick one from [play.cartesia.ai](https://play.cartesia.ai).
+  Required for Cartesia, so the channel stays disabled until it is set. An older
+  install's `cartesia_voice_id` is still read when `tts_voice` is empty.
 
 Then install/enable the Voice channel and restart Curia. The runtime reads the
 vault values on startup; changing a key does not affect already-running calls.
@@ -362,3 +389,39 @@ changing `channels.voice.model`.
   hosts.
 - **High `voice.ttfa_ms`:** inspect `voice.llm_ttft_ms` versus
   `voice.tts_first_byte_ms`; change the voice model only if LLM latency dominates.
+
+## Local speech
+
+An install can transcribe Signal and Slack voice notes on the host instead of
+with Deepgram. Set `channel.voice.stt_provider` to `local` and start the
+`speech` compose profile. The compose service is `speech` (image `curia-speech`). It publishes no port
+and, once the models are downloaded, has no egress. `/api/health` reports it as
+`speech` (separate from the LiveKit `voice` check) and includes download
+progress while the models are still arriving. A voice note during that download
+fails: the sender is asked to send text instead, and the reason (still
+downloading, or failed to load) is recorded with the message for the operator.
+
+A `local` speech-to-text selection also streams on a call: Silero ends the
+utterance, FastConformer drafts it, and Parakeet replaces that draft inside
+the turn hold. Neither engine reports a confidence, so the three-character
+barge-in gate is the only check on the words. A `local` text-to-speech
+selection speaks with Pocket. The spoken voice is `channel.voice.tts_voice`;
+Pocket speaks Alba until the picker saves one, and Cartesia falls back to
+`cartesia_voice_id`. It is read
+at the start of each request, so a change applies to the next call. The picker
+is on Setup's Voice step and under Behaviour, Personality. A preview speaks one
+fixed sentence and rejects any text in the request. Pause after punctuation and
+Pocket's temperature stay off; there is no setting for either.
+
+The models and the default voice:
+
+- NVIDIA FastConformer and Parakeet TDT 0.6B v2, CC BY 4.0.
+- Silero VAD, MIT.
+- Kyutai Pocket TTS. The default voice, alba, is a recording by Alba MacKenna,
+  CC BY 4.0. eve, michael, george, and jane are VCTK voices, CC BY 4.0.
+  caro_davy is CC0.
+- Kokoro-82M (voice am_puck) is the lighter text-to-speech option, for a host
+  that cannot fit Pocket. `SPEECH_TTS=kokoro` selects it. moonshine-voice
+  publishes an aarch64 wheel, so this is not amd64-only.
+
+`docker/speech/NOTICE` carries the same credits in the image.

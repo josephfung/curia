@@ -1,0 +1,62 @@
+# Local speech: FastConformer, Parakeet, Silero VAD, Pocket TTS, and Kokoro.
+# No espeak-ng. ffmpeg is a static build so the image does not pull the
+# Debian ffmpeg dependency tree. The port is not published; compose attaches
+# the container to an internal network. See docker/speech/NOTICE.
+FROM python:3.12-slim-bookworm
+
+ARG TARGETARCH
+# johnvansickle static builds, ffmpeg 7.0.2. GPLv3; the licence file is copied
+# out of the archive below. Checksums are of those exact archives.
+ARG FFMPEG_AMD64_SHA=abda8d77ce8309141f83ab8edf0596834087c52467f6badf376a6a2a4c87cf67
+ARG FFMPEG_ARM64_SHA=f4149bb2b0784e30e99bdda85471c9b5930d3402014e934a5098b41d0f7201b1
+# ARG is visible to this RUN. Pin it into the environment so the checksum
+# script does not depend on that.
+ENV TARGETARCH=$TARGETARCH \
+    FFMPEG_AMD64_SHA=$FFMPEG_AMD64_SHA \
+    FFMPEG_ARM64_SHA=$FFMPEG_ARM64_SHA
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && python - <<'PY'
+import hashlib, os, tarfile, urllib.error, urllib.request
+arch = os.environ["TARGETARCH"]
+sha = os.environ["FFMPEG_AMD64_SHA"] if arch == "amd64" else os.environ["FFMPEG_ARM64_SHA"]
+name = f"ffmpeg-7.0.2-{arch}-static.tar.xz"
+path = "/tmp/ffmpeg.tar.xz"
+# The site keeps only its newest release under /releases/ and moves older ones
+# to /old-releases/. The checksum below pins the bytes either way.
+try:
+    urllib.request.urlretrieve(f"https://johnvansickle.com/ffmpeg/releases/{name}", path)
+except urllib.error.HTTPError:
+    urllib.request.urlretrieve(f"https://johnvansickle.com/ffmpeg/old-releases/{name}", path)
+digest = hashlib.sha256(open(path, "rb").read()).hexdigest()
+if digest != sha:
+    raise SystemExit(f"ffmpeg checksum mismatch: {digest}")
+with tarfile.open(path) as tar:
+    tar.extractall("/tmp/ffmpeg", filter="data")
+root = f"/tmp/ffmpeg/ffmpeg-7.0.2-{arch}-static"
+os.replace(f"{root}/ffmpeg", "/usr/local/bin/ffmpeg")
+os.chmod("/usr/local/bin/ffmpeg", 0o755)
+os.makedirs("/usr/local/share/ffmpeg", exist_ok=True)
+os.replace(f"{root}/GPLv3.txt", "/usr/local/share/ffmpeg/GPLv3.txt")
+os.remove(path)
+PY
+
+WORKDIR /app
+COPY docker/speech/requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY docker/speech/decode.py docker/speech/download.py docker/speech/engine.py \
+     docker/speech/entrypoint.py docker/speech/limits.py docker/speech/normalize.py \
+     docker/speech/progress.py \
+     docker/speech/server.py docker/speech/voices.py ./
+
+RUN groupadd --gid 10001 speech \
+    && useradd --uid 10001 --gid 10001 --create-home --shell /usr/sbin/nologin speech
+USER speech
+
+# Listened on inside the container only. Compose does not publish it.
+ENV SPEECH_PORT=8701
+EXPOSE 8701
+ENTRYPOINT ["python", "entrypoint.py"]
+CMD ["python", "server.py"]

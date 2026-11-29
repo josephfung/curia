@@ -60,6 +60,9 @@ import { registryRoutes } from './routes/registry.js';
 import { channelRegistryRoutes } from './routes/channel-registry.js';
 import { mcpRegistryRoutes } from './routes/mcp-registry.js';
 import { vaultRoutes } from './routes/vault.js';
+import { voiceRequiredKeys } from '../../speech/selection.js';
+import { voiceForProvider } from '../../speech/voices.js';
+import { speechPreviewRoutes, speechSelectionRoutes, type SpeechPreviewOptions } from './routes/speech-preview.js';
 import { emailAccountsRoutes } from './routes/email-accounts.js';
 import { nylasSetupRoutes } from './routes/nylas-setup.js';
 import { principalMailboxesRoutes } from './routes/principal-mailboxes.js';
@@ -157,6 +160,12 @@ export interface HttpAdapterConfig {
   /** Backs the /api/vault/* routes (secrets status + skill-secret entry). Mounted only
    *  alongside registryService, which scopes which secret names may be written. */
   secretsService?: import('../../secrets/secrets-service.js').SecretsService;
+  /** Hear the spoken voice. Absent when no TTS provider was built. */
+  speechPreview?: Omit<SpeechPreviewOptions, 'webAppBootstrapSecret' | 'sessions'>;
+  /** A vault set or delete landed. Used to drop a cached spoken voice. */
+  onVaultSecretChanged?: (name: string) => void;
+  /** The speech providers this install resolves, read from the vault on each request. */
+  speechSelection?: () => Promise<{ stt: string | null; tts: string | null }>;
   /** Backs /api/registry/principal-mailboxes/* (#2475). Absent in setup-required mode. */
   principalMailboxConsole?: Pick<
     import('./routes/principal-mailboxes.js').PrincipalMailboxesRouteOptions,
@@ -643,6 +652,25 @@ export class HttpAdapter implements Channel {
     ) {
       await this.app.register(vaultRoutes, {
         secretsService: this.config.secretsService,
+        speechRequirements: async () => {
+          const secrets = this.config.secretsService;
+          if (!secrets) return [];
+          const [stt, tts, ttsVoice, cartesiaVoiceId, names] = await Promise.all([
+            secrets.get('channel.voice.stt_provider'),
+            secrets.get('channel.voice.tts_provider'),
+            secrets.get('channel.voice.tts_voice'),
+            secrets.get('channel.voice.cartesia_voice_id'),
+            secrets.list(),
+          ]);
+          return voiceRequiredKeys({
+            sttProvider: stt ?? undefined,
+            ttsProvider: tts ?? undefined,
+            deepgramConfigured: names.includes('channel.voice.deepgram_api_key'),
+            cartesiaConfigured: names.includes('channel.voice.cartesia_api_key'),
+            // The same rule as the credential resolver: a legacy cartesia_voice_id counts.
+            voiceConfigured: voiceForProvider('cartesia', { ttsVoice, cartesiaVoiceId }) !== undefined,
+          });
+        },
         registryService: this.config.registryService,
         mcpRegistryService: this.config.mcpRegistryService,
         channelRegistryService: this.config.channelRegistryService,
@@ -651,6 +679,7 @@ export class HttpAdapter implements Channel {
         livePrincipalMailboxIds: this.config.livePrincipalMailboxIds,
         usage: new SecretUsageRepo(pool),
         bus,
+        onSecretChanged: this.config.onVaultSecretChanged,
         webAppBootstrapSecret,
         sessions,
       });
@@ -659,6 +688,22 @@ export class HttpAdapter implements Channel {
     // Channel registry routes — the channel install/enable lifecycle for the console UI.
     // Independent of the skill/agent registryService, so guarded only on the bootstrap
     // secret + its own service.
+    if (webAppBootstrapSecret && this.config.speechPreview) {
+      await this.app.register(speechPreviewRoutes, {
+        ...this.config.speechPreview,
+        webAppBootstrapSecret,
+        sessions,
+      });
+    }
+
+    if (webAppBootstrapSecret && this.config.speechSelection) {
+      await this.app.register(speechSelectionRoutes, {
+        selection: this.config.speechSelection,
+        webAppBootstrapSecret,
+        sessions,
+      });
+    }
+
     if (webAppBootstrapSecret && this.config.channelRegistryService) {
       await this.app.register(channelRegistryRoutes, {
         channelRegistryService: this.config.channelRegistryService,

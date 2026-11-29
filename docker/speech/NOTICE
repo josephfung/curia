@@ -1,0 +1,16 @@
+Speech models and the voice that speaks them.
+
+- NVIDIA FastConformer (streaming, 80 ms, int8) and Parakeet TDT 0.6B v2 (int8)
+  are used under CC BY 4.0. Credit: NVIDIA.
+- Silero VAD is used under the MIT licence.
+- Pocket TTS is Kyutai's model. The code is MIT. The default voice, alba, is a
+  recording by Alba MacKenna under CC BY 4.0. eve, michael, george, and jane
+  are VCTK voices under CC BY 4.0. caro_davy is CC0.
+- cosette and jean are in the Pocket catalog under non-commercial terms. The
+  picker does not offer them. An operator who names one is responsible for
+  that licence.
+- Kokoro-82M (voice am_puck) is the lighter text-to-speech option, on the
+  Moonshine runtime.
+- ffmpeg 7.0.2 is the johnvansickle static build, used as a separate program
+  under GPLv3. Its licence is at /usr/local/share/ffmpeg/GPLv3.txt and its
+  source is the ffmpeg-7.0.2 release that build was made from.

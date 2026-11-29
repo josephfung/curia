@@ -190,6 +190,11 @@ jobs:
       - name: Fetch embedder weights
         run: pnpm fetch:embedder
 
+      # The speech-service decode tests drive a real ffmpeg: a playlist and an
+      # ffconcat body must be rejected without a fetch. ubuntu-latest has none.
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
       - name: Run tests
         run: pnpm test --shard=${{ matrix.shard }}/3
         env:

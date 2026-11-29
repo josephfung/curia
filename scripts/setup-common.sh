@@ -141,23 +141,101 @@ livekit_command_for() {
   esac
 }
 
-# Enable the voice profile and give LiveKit generated keys in env file $1.
-# $2 = local|public. Existing operator values (shell or .env) are never replaced.
-ensure_livekit_env() {
-  local env="$1" mode="$2" profiles key
-  # A value the shell sets (even empty) wins in Compose, so never write .env then.
+# 7.5 GiB. An 8 GB machine reports about 7.6 GiB to Docker, so requiring 8 GiB
+# exactly would refuse a host that meets the minimum. CPU is not checked.
+SPEECH_MIN_BYTES=8053063680
+
+# Docker's own memory allowance, in bytes. Empty when it cannot be read.
+# This is not the host's RAM: Docker Desktop reports the VM limit.
+docker_memory_bytes() {
+  local raw
+  raw="$(docker info --format '{{.MemTotal}}' 2>/dev/null || true)"
+  [[ "$raw" =~ ^[0-9]+$ ]] || return 1
+  printf '%s' "$raw"
+}
+
+# Echoes ok, small, or unknown. Does not exit.
+speech_host_state() {
+  local bytes
+  if ! bytes="$(docker_memory_bytes)"; then
+    echo unknown
+    return 0
+  fi
+  if (( bytes < SPEECH_MIN_BYTES )); then echo small; else echo ok; fi
+}
+
+# A fresh install that cannot run local speech stops here, before it writes
+# anything. CURIA_ALLOW_SMALL_HOST=1 (install.sh --allow-small-host) continues
+# with speech off. Sets SPEECH_PROFILE to on or off.
+require_speech_host() {
+  local state bytes found
+  state="$(speech_host_state)"
+  case "$state" in
+    ok) SPEECH_PROFILE=on; return 0 ;;
+    unknown)
+      warn "Could not read Docker's memory, so local speech stays on."
+      hint "Local speech needs Docker to have at least 8 GB."
+      SPEECH_PROFILE=on
+      return 0
+      ;;
+  esac
+  bytes="$(docker_memory_bytes)"
+  found="$(awk -v b="$bytes" 'BEGIN { printf "%.1f GiB", b/1024/1024/1024 }')"
+  if [[ "${CURIA_ALLOW_SMALL_HOST:-}" == 1 ]]; then
+    warn "Docker reports ${found}. Local speech needs 8 GB, so it stays off."
+    hint "The Voice step will ask for Deepgram and Cartesia. Raise Docker Desktop's memory limit to turn local speech on."
+    SPEECH_PROFILE=off
+    return 0
+  fi
+  error "Docker reports ${found}. Local speech needs 8 GB, and that memory is what sets the minimum."
+  hint "Raise Docker Desktop's memory limit, or use a larger host, then re-run."
+  hint "To install anyway, with cloud speech: re-run with --allow-small-host, or set CURIA_ALLOW_SMALL_HOST=1."
+  hint "pnpm run setup -- --allow-small-host. A piped install.sh needs: bash -s -- --allow-small-host."
+  exit 1
+}
+
+# Add profile $2 to COMPOSE_PROFILES in env file $1. A value the shell sets
+# (even empty) wins in Compose, so .env is not written then and a missing
+# profile is named. An operator's other profiles are kept.
+append_compose_profile() {
+  local env="$1" name="$2" profiles
   if [[ -n "${COMPOSE_PROFILES+set}" ]]; then
-    if [[ ",${COMPOSE_PROFILES}," != *,voice,* ]]; then
-      warn "COMPOSE_PROFILES is set in your shell without 'voice'; LiveKit will not start."
-      hint "Add voice to COMPOSE_PROFILES (e.g. COMPOSE_PROFILES=${COMPOSE_PROFILES:+${COMPOSE_PROFILES},}voice)."
+    if [[ ",${COMPOSE_PROFILES}," != *,"${name}",* ]]; then
+      warn "COMPOSE_PROFILES is set in your shell without '${name}'; that service will not start."
+      hint "Add ${name} to COMPOSE_PROFILES (e.g. COMPOSE_PROFILES=${COMPOSE_PROFILES:+${COMPOSE_PROFILES},}${name})."
     fi
-  else
-    profiles="$(env_value "$env" COMPOSE_PROFILES)"
-    if [[ -z "$profiles" ]]; then
-      set_env_var "$env" COMPOSE_PROFILES voice
-    elif [[ ",$profiles," != *,voice,* ]]; then
-      set_env_var "$env" COMPOSE_PROFILES "${profiles},voice"
-    fi
+    return 0
+  fi
+  profiles="$(env_value "$env" COMPOSE_PROFILES)"
+  if [[ -z "$profiles" ]]; then
+    set_env_var "$env" COMPOSE_PROFILES "$name"
+  elif [[ ",${profiles}," != *,"${name}",* ]]; then
+    set_env_var "$env" COMPOSE_PROFILES "${profiles},${name}"
+  fi
+}
+
+# The speech profile, beside whatever is already listed. Never overwrites.
+ensure_speech_profile() {
+  append_compose_profile "$1" speech
+}
+
+# Echo "on" when that compose profile is enabled (shell, then .env), else "off".
+voice_state() {
+  if [[ ",$(compose_var "$1" COMPOSE_PROFILES)," == *,voice,* ]]; then echo on; else echo off; fi
+}
+
+speech_state() {
+  if [[ ",$(compose_var "$1" COMPOSE_PROFILES)," == *,speech,* ]]; then echo on; else echo off; fi
+}
+
+# Enable the voice profile and give LiveKit generated keys in env file $1.
+# $2 = local|public. $3 = on|off for the speech profile (default on).
+# Existing operator values (shell or .env) are never replaced.
+ensure_livekit_env() {
+  local env="$1" mode="$2" speech="${3:-on}" key
+  append_compose_profile "$env" voice
+  if [[ "$speech" == on ]]; then
+    append_compose_profile "$env" speech
   fi
   for key in LIVEKIT_KEYS LIVEKIT_COMMAND; do
     if [[ -n "${!key+set}" ]]; then
@@ -827,19 +905,26 @@ print_summary() {
 # the address print_summary showed), the docs guide, whether voice is on and,
 # for installs reached from other machines with voice on, the call ports (and a
 # proxy's forwarding rules).
-#   print_next_steps <topology: domain | proxy | local> <voice: on | off>
+#   print_next_steps <topology: domain | proxy | local> <voice: on | off> <speech: on | off>
 print_next_steps() {
-    local topology="$1" voice="${2:-on}"
+    local topology="$1" voice="${2:-on}" speech="${3:-off}"
     echo "Finish setting up Curia in your browser at the address above."
     echo "Guide: https://docs.meetcuria.com/get-started/check-your-setup"
     echo "When every step is done, choose Start onboarding."
     echo ""
     if [[ "$voice" != on ]]; then
         echo "Voice (LiveKit): off. See docs/dev/voice-setup.md to turn it on."
+        if [[ "$speech" == on ]]; then
+            echo "Local speech is on for voice notes. Its models download on first start."
+        fi
         echo ""
         return 0
     fi
-    echo "Voice (LiveKit): on."
+    if [[ "$speech" == on ]]; then
+        echo "Voice: on, with local speech. Its models download on first start; the Setup page shows progress."
+    else
+        echo "Voice (LiveKit): on."
+    fi
     case "$topology" in
         domain|proxy) echo "Open these ports for calls: 7881/tcp, 7882/udp" ;;
     esac
