@@ -12,6 +12,8 @@ describe('speech service python tests', () => {
   it('rejects a playlist, a path voice, and a bad checksum', () => {
     execFileSync('python3', ['-m', 'unittest', 'discover', '-s', SERVICE, '-p', 'test_*.py'], {
       stdio: 'pipe',
+      // Keep __pycache__ out of docker/speech/ (bytecode was committed once, dcf904e06).
+      env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' },
     });
   });
 });
