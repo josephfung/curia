@@ -650,9 +650,21 @@ export async function vaultRoutes(
     const enabledChannels = options.channelRegistryService
       ? await options.channelRegistryService.enabledChannelNames()
       : new Set<string>();
-    const speechRequired = options.speechRequirements
-      ? new Set(await options.speechRequirements())
-      : null;
+    let speechRequired: Set<string> | null = null;
+    if (options.speechRequirements) {
+      try {
+        speechRequired = new Set(await options.speechRequirements());
+      } catch (err) {
+        // Deliberately fail-open: this only drives a "required" display marker. A provider row
+        // that won't decrypt must not take down the page an operator uses to fix or delete it,
+        // so fall back to the catalog's static cloud set (descriptor.requiredSecretKeys).
+        // errFields keeps the log to the message and code, never a secret value.
+        app.log.error(
+          { ...errFields(err), keys: ['channel.voice.stt_provider', 'channel.voice.tts_provider'] },
+          'vault speech requirements unreadable; using the catalog default',
+        );
+      }
+    }
     for (const descriptor of CHANNEL_CATALOG) {
       for (const field of descriptor.credentialFields) {
         const required = descriptor.name === 'voice' && speechRequired
