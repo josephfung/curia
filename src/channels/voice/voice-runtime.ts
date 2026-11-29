@@ -1825,6 +1825,9 @@ export class VoiceRuntime {
       // dry after it means audio arrived slower than real time: choppy speech.
       const requestedAt = Date.now();
       let firstFrameAt: number | null = null;
+      // When the provider's first frame arrived, before any subscription wait:
+      // tts_first_byte_ms is the provider's latency, not the caller's join.
+      let providerFirstAt: number | null = null;
       let gapBeforeMs = 0;
       let chunkAudioMs = 0;
       let starvedMs = 0;
@@ -1838,6 +1841,7 @@ export class VoiceRuntime {
           signal: controller.signal,
         })) {
           if (controller.signal.aborted || session.ending || session.callerMuted) break;
+          providerFirstAt ??= Date.now();
           // LiveKit drops audio published before the caller subscribes, which
           // clips the greeting. Later frames await an already-settled promise.
           // The wait is before first-audio accounting so ttfa is what is heard.
@@ -1890,7 +1894,7 @@ export class VoiceRuntime {
           this.log.info(
             {
               sessionId: session.sessionId,
-              'voice.tts_first_byte_ms': firstFrameAt - requestedAt,
+              'voice.tts_first_byte_ms': (providerFirstAt ?? firstFrameAt) - requestedAt,
               'voice.tts_total_ms': Date.now() - requestedAt,
               'voice.tts_audio_ms': Math.round(chunkAudioMs),
               'voice.tts_gap_before_ms': Math.round(gapBeforeMs),
