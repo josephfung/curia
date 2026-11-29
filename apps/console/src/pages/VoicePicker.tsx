@@ -29,6 +29,8 @@ export function VoicePicker(props: { allowOverride?: boolean; preferLocal?: bool
   const [load, setLoad] = useState<'loading' | 'ready' | 'failed'>('loading');
   // null until we know. Cards that write Pocket names stay hidden until then.
   const [localVoice, setLocalVoice] = useState<boolean | null>(null);
+  // The provider the running process booted with; its catalogue is that provider's voices.
+  const [catalogue, setCatalogue] = useState<string | null>(null);
   // One save at a time: replies can arrive out of order, and the card must match the last write.
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
@@ -52,6 +54,7 @@ export function VoicePicker(props: { allowOverride?: boolean; preferLocal?: bool
         // A process that booted local reports alba. That is not a Cartesia id.
         setVoiceId(isCartesiaVoiceId(chosen) ? chosen : '');
         boot = typeof body.provider === 'string' ? body.provider : null;
+        setCatalogue(boot);
         setLoad('ready');
       } else {
         setLoad('failed');
@@ -191,6 +194,16 @@ export function VoicePicker(props: { allowOverride?: boolean; preferLocal?: bool
       <div className="voice-picker">
         <h3>Voice</h3>
         <p className="setup-lede">Could not load voices.</p>
+      </div>
+    );
+  }
+
+  // Local speech was chosen, but this process still runs Cartesia: its catalogue is not Pocket's.
+  if (catalogue === 'cartesia') {
+    return (
+      <div className="voice-picker">
+        <h3>Voice</h3>
+        <p className="setup-lede">On-server voices appear once Curia restarts with speech on this server. Alba is used until you choose another.</p>
       </div>
     );
   }

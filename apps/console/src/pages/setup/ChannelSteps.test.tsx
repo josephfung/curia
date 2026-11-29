@@ -205,4 +205,25 @@ describe('VoiceStep local speech', () => {
     await settle();
     expect(calls).toEqual(['/api/registry/channels/voice/install', '/api/registry/channels/voice/enable']);
   });
+
+  it('continues when turning voice on fails, and shows why', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+      if (path === '/api/health') return json(200, { checks: { speech: 'ok' }, details: { speech: { ready: true } } });
+      if (path === '/api/speech/selection') return json(200, { stt: 'local', tts: 'local' });
+      if (path.startsWith('/api/registry/channels')) return json(500, { error: 'down' });
+      return json(404, { error: 'not in this test' });
+    }));
+    const onContinue = vi.fn();
+    const page = newPage();
+    page.root = createRoot(page.host);
+    await act(async () => {
+      page.root!.render(<VoiceStep task={undefined} principal="Dana" fields={fields('app')} contactId={null} onSaved={async () => {}} onContinue={onContinue} />);
+    });
+    await settle();
+    const next = Array.from(page.host.querySelectorAll('button')).find((b) => b.textContent === 'Save and continue')!;
+    await act(async () => { next.click(); });
+    await settle();
+    expect(onContinue).toHaveBeenCalledTimes(1);
+    expect(page.host.textContent).toContain('the voice channel could not be turned on');
+  });
 });

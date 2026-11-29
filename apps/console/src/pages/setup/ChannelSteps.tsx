@@ -482,15 +482,16 @@ export function VoiceStep({ task, principal, fields, contactId, onSaved, onConti
   }, [stored]);
 
   // Local speech has no credential form, so nothing else turns the voice channel on.
+  // A failure shows but never blocks Save and continue (a Bedrock install's voice task is
+  // done without calls, and must not be held here).
   async function turnOnLocalVoice(): Promise<boolean> {
     try {
       if (await turnOnChannelIfReady('voice')) await onSaved();
-      return true;
     } catch (err) {
       console.error('[VoiceStep] could not turn on the voice channel', err);
       setSpeechError('Speech was saved, but the voice channel could not be turned on. Turn it on under Settings → Channels.');
-      return false;
     }
+    return true;
   }
   const registerLocal = save.register('voice-local');
   useEffect(() => {

@@ -156,4 +156,17 @@ describe('VoicePicker provider', () => {
     expect(container.textContent).toContain('Could not load voices.');
     expect(container.textContent).not.toContain('Cartesia voice ID');
   });
+
+  it('shows no local cards while the running process still serves the Cartesia catalogue', async () => {
+    mocks.apiFetch.mockImplementation(async (path: string) => {
+      if (path === '/api/speech/selection') return new Response(JSON.stringify({ stt: 'local', tts: 'local' }));
+      if (path === '/api/speech/voices') {
+        return new Response(JSON.stringify({ provider: 'cartesia', selected: 'a0e99841-438c-4a64-b679-ae501e7d6091', voices: [{ id: 'a0e99841-438c-4a64-b679-ae501e7d6091', name: 'a0e99841-438c-4a64-b679-ae501e7d6091', credit: '' }] }));
+      }
+      return new Response('{}', { status: 404 });
+    });
+    await act(async () => { root.render(<VoicePicker preferLocal />); });
+    expect(container.querySelectorAll('[role="radio"]')).toHaveLength(0);
+    expect(container.textContent).toContain('once Curia restarts');
+  });
 });
