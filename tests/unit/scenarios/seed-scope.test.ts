@@ -142,7 +142,7 @@ describe('scoped views with overlapping runs', () => {
   it('serve each run only its own pinned documents and settings, never the database\'s (#2339)', async () => {
     const real = {
       warnChars: 123,
-      readDoc: vi.fn(async () => ({ status: 'live' as const, version: 9, content: 'the database copy' })),
+      readDoc: vi.fn(async () => ({ status: 'live' as const, version: 9, content: 'the database copy', blank: false })),
       readConfig: vi.fn(async () => 'the database value'),
     };
     const view = scopedPinnedContextReader(real, currentScope);
@@ -164,7 +164,7 @@ describe('scoped views with overlapping runs', () => {
       })),
     ]);
     expect(a).toEqual({
-      inbox: { status: 'live', version: 1, content: '## Board mail' },
+      inbox: { status: 'live', version: 1, content: '## Board mail', blank: false },
       tagging: '{"enabled": true}',
       unseeded: null,
     });
