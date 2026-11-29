@@ -424,13 +424,25 @@ class _Session:
         self._emit_final()
 
 
-def _stt_worker(inbox: queue.Queue[bytes | None], emit: Callable[[dict[str, Any]], None], rate: int) -> None:
+def _stt_worker(
+    inbox: queue.Queue[bytes | None],
+    emit: Callable[[dict[str, Any]], None],
+    rate: int,
+    stop: threading.Event,
+) -> None:
     session = _Session(emit)
     vad = _Vad(emit)
     resampler = StreamResampler(rate, ASR_RATE)
     try:
         while session.received < MAX_STREAM_SECONDS:
-            item = inbox.get()
+            try:
+                item = inbox.get(timeout=1.0)
+            except queue.Empty:
+                # The socket closed. Its end-of-stream may not have fit in a full
+                # inbox, so the flag ends the loop once what was queued is read.
+                if stop.is_set():
+                    break
+                continue
             if item is None:
                 break
             samples = np.frombuffer(item, dtype="<i2").astype(np.float32) / 32768.0
@@ -473,7 +485,8 @@ async def stt_socket(socket: WebSocket) -> None:
             await socket.send_json(event)
 
     sender = asyncio.create_task(send())
-    worker = threading.Thread(target=_stt_worker, args=(inbox, emit, rate), daemon=True)
+    stop = threading.Event()
+    worker = threading.Thread(target=_stt_worker, args=(inbox, emit, rate, stop), daemon=True)
     worker.start()
     try:
         while True:
@@ -504,16 +517,13 @@ async def stt_socket(socket: WebSocket) -> None:
             if isinstance(payload, dict) and payload.get("type") == "CloseStream":
                 break
     finally:
-        # Never block the event loop on a full inbox. A worker that has exited
-        # needs no end-of-stream; a live one gets it from a thread, bounded.
+        # Never block the event loop on a full inbox. The stop flag reaches a
+        # live worker even when the end-of-stream does not fit.
+        stop.set()
         try:
             inbox.put_nowait(None)
         except queue.Full:
-            if worker.is_alive():
-                try:
-                    await asyncio.to_thread(inbox.put, None, True, 30)
-                except queue.Full:
-                    log.warning("speech worker did not drain its inbox; closing the socket anyway")
+            pass
         await asyncio.to_thread(worker.join, 30)
         await outgoing.put(None)
         await sender
