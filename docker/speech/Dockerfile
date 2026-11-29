@@ -46,6 +46,22 @@ PY
 WORKDIR /app
 COPY docker/speech/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
+# Fail the build, not the first call, if uvicorn found no WebSocket implementation.
+# Without one it answers /stt's upgrade with 404 while /tts still works (#2470).
+RUN python - <<'PY'
+from uvicorn.config import Config
+
+
+async def app(scope, receive, send):
+    pass
+
+
+config = Config(app=app)
+config.load()
+if config.ws_protocol_class is None:
+    raise SystemExit("uvicorn has no WebSocket implementation: /stt would answer 404")
+print("uvicorn WebSocket protocol:", config.ws_protocol_class.__module__)
+PY
 COPY docker/speech/decode.py docker/speech/download.py docker/speech/engine.py \
      docker/speech/entrypoint.py docker/speech/limits.py docker/speech/normalize.py \
      docker/speech/progress.py \
