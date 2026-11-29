@@ -19,12 +19,17 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
     && python - <<'PY'
-import hashlib, os, tarfile, urllib.request
+import hashlib, os, tarfile, urllib.error, urllib.request
 arch = os.environ["TARGETARCH"]
 sha = os.environ["FFMPEG_AMD64_SHA"] if arch == "amd64" else os.environ["FFMPEG_ARM64_SHA"]
-url = f"https://johnvansickle.com/ffmpeg/releases/ffmpeg-7.0.2-{arch}-static.tar.xz"
+name = f"ffmpeg-7.0.2-{arch}-static.tar.xz"
 path = "/tmp/ffmpeg.tar.xz"
-urllib.request.urlretrieve(url, path)
+# The site keeps only its newest release under /releases/ and moves older ones
+# to /old-releases/. The checksum below pins the bytes either way.
+try:
+    urllib.request.urlretrieve(f"https://johnvansickle.com/ffmpeg/releases/{name}", path)
+except urllib.error.HTTPError:
+    urllib.request.urlretrieve(f"https://johnvansickle.com/ffmpeg/old-releases/{name}", path)
 digest = hashlib.sha256(open(path, "rb").read()).hexdigest()
 if digest != sha:
     raise SystemExit(f"ffmpeg checksum mismatch: {digest}")
