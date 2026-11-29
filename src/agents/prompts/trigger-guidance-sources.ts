@@ -29,6 +29,8 @@ import {
   AUDIENCE_LEAK_REWRITE_LINES,
   CONTENT_BLOCK_REWRITE_INSTRUCTION_LINES,
 } from '../../dispatch/content-block-relay.js';
+import { LATE_WAKE_FRAMING, LATE_WAKE_KNOWN_TIER_AUTHORIZATION } from './late-wake-sender.js';
+import { BLOCKED_TIER_AUTHORIZATION, UNKNOWN_TIER_AUTHORIZATION } from './sender-line.js';
 import { PRIOR_TURN_ACTIONS_INTRO, PRIOR_TURN_NOT_SENT_LINES, PRIOR_TURN_UNREADABLE_LINE } from './prior-turn-actions.js';
 
 /** Newline-joined guidance texts, one marker per line once extracted. */
@@ -72,4 +74,10 @@ export const TRIGGER_GUIDANCE_MARKER_SOURCES: readonly string[] = [
   PRIOR_TURN_ACTIONS_INTRO,
   PRIOR_TURN_UNREADABLE_LINE,
   ...Object.values(PRIOR_TURN_NOT_SENT_LINES),
+  // The late-delegation wake's sender block: its framing line, the known/trusted authorization
+  // line, and the shared blocked/unknown tier lines it renders (#2811).
+  LATE_WAKE_FRAMING,
+  LATE_WAKE_KNOWN_TIER_AUTHORIZATION,
+  BLOCKED_TIER_AUTHORIZATION,
+  UNKNOWN_TIER_AUTHORIZATION,
 ];

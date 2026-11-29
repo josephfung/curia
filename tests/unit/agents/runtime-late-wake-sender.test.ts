@@ -36,6 +36,8 @@ async function wakeSystemMessages(opts: {
   syntheticTurn?: boolean;
   lateDelegation?: boolean;
   channelId?: string;
+  systemPrompt?: string;
+  logger?: ReturnType<typeof createLogger>;
 }): Promise<string> {
   const bus = new EventBus(createLogger('error'));
   const provider: LLMProvider & { chat: ReturnType<typeof vi.fn> } = {
@@ -49,11 +51,11 @@ async function wakeSystemMessages(opts: {
   };
   new AgentRuntime({
     agentId: 'coordinator',
-    systemPrompt: 'You are helpful.',
+    systemPrompt: opts.systemPrompt ?? 'You are helpful.',
     provider,
     resolvedModel: 'mock-model',
     bus,
-    logger: createLogger('error'),
+    logger: opts.logger ?? createLogger('error'),
   }).register();
 
   // Shaped like publishLateWake's event (src/agents/late-delegation.ts).
@@ -104,8 +106,35 @@ describe('late-delegation wake: sender block from the stored originator (#2811)'
     });
     expect(block).toContain(NOT_PRINCIPAL);
     expect(block).toContain('not re-evaluated');
+    // Report only: no further action until they or the principal ask again.
+    expect(block).toContain('take no further action on their behalf');
+    expect(block).toContain('waits until they or the principal ask again');
     expect(block).not.toContain('(principal)');
     expect(block).not.toContain(UNRESOLVED_SENDER_HEAD);
+  });
+
+  it('renders a trusted-tier contact originator report-only, like known', async () => {
+    const block = await wakeSystemMessages({
+      originator: originator({ contactId: 'contact-t', systemRole: null, tier: 'trusted' }),
+    });
+    expect(block).toContain('take no further action on their behalf');
+  });
+
+  it('drops the block with an error when the sender_context budget refuses it, without falling to LOW-TRUST', async () => {
+    const logger = createLogger('error');
+    const errorSpy = vi.spyOn(logger, 'error');
+    // A system prompt larger than the whole window leaves no room for sender context.
+    const block = await wakeSystemMessages({
+      originator: originator(),
+      systemPrompt: 'x'.repeat(2_000_000),
+      logger,
+    });
+    expect(block).not.toContain('LATE DELEGATION FOLLOW-UP');
+    expect(block).not.toContain(LOW_TRUST);
+    expect(errorSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationId: 'conv-late-wake' }),
+      expect.stringContaining('Late-wake sender block dropped by context budget'),
+    );
   });
 
   it('renders a blocked-tier contact originator as BLOCKED', async () => {

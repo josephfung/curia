@@ -1793,16 +1793,16 @@ export class AgentRuntime {
       // For any other internal-channel task that carries a validated originator
       // (voice off-ramp): identity only. Do not tell the coordinator authorization
       // was settled, and do not hand it the decline marker.
+      // For a late-delegation wake with a placeable originator (#2811): render that originator,
+      // as the principal or at the contact's own tier; otherwise it falls to (a).
       // Channel `internal` with neither signal still fail-closes to LOW-TRUST.
       // For (a): inject LOW-TRUST behavioral constraints so the coordinator acts safely.
       const SYSTEM_CHANNEL_IDS = new Set(['scheduler', 'bullpen']);
       const identity = originator ? harnessRequesterIdentity(originator) : undefined;
       // A late-delegation wake on a real channel (#2811): the audience comes from the
-      // harness-stamped originator. Undefined when it can't be placed, which falls through
-      // to the LOW-TRUST block below, as before.
-      const lateWakeBlock = !delegatedTask && isLateDelegationWake(taskEvent.payload.syntheticTurn, taskEvent.payload.metadata)
-        ? renderLateWakeSenderBlock(originator, taskEvent.payload.senderId)
-        : undefined;
+      // harness-stamped originator. Rendered only when the branches above it did not win;
+      // undefined when it can't be placed, which falls through to the LOW-TRUST block, as before.
+      let lateWakeBlock: string | undefined;
       if (delegatedTask) {
         // Channel `internal` used to fall through to the unresolved-sender LOW-TRUST
         // block, which tells the specialist not to share the principal's availability.
@@ -1850,7 +1850,10 @@ export class AgentRuntime {
         // Nothing to inject — the model operates on its system prompt without sender context.
         logger.debug({ agentId, conversationId, channelId: taskEvent.payload.channelId },
           'System-channel task — no sender context; skipping LOW-TRUST injection');
-      } else if (lateWakeBlock !== undefined) {
+      } else if (
+        isLateDelegationWake(taskEvent.payload.syntheticTurn, taskEvent.payload.metadata)
+        && (lateWakeBlock = renderLateWakeSenderBlock(originator, taskEvent.payload.senderId)) !== undefined
+      ) {
         if (ctxBudget.allocate('sender_context', [{ role: 'system', content: lateWakeBlock }])) {
           perTurnSystemMessages.push({ role: 'system', content: lateWakeBlock });
         } else {

@@ -38,6 +38,21 @@ export function isLateDelegationWake(
   return typeof marker === 'object' && marker !== null && !Array.isArray(marker);
 }
 
+/** Fixed framing line of the late-wake block. Registered as a marker source (#1959). */
+export const LATE_WAKE_FRAMING =
+  'LATE DELEGATION FOLLOW-UP. No one sent a new message. This turn delivers a delegated result '
+  + 'to the person who made the original request, identified by the harness when they asked.';
+
+/**
+ * known/trusted: the live turn showed an AuthorizationService permission set. The wake has none,
+ * and must not read as a blanket grant in its absence, so the turn only reports the result.
+ * Registered as a marker source (#1959).
+ */
+export const LATE_WAKE_KNOWN_TIER_AUTHORIZATION =
+  'AUTHORIZATION: their permission set was not re-evaluated for this follow-up. Report the result '
+  + 'of what they asked for and take no further action on their behalf; any new action waits until '
+  + 'they or the principal ask again.';
+
 /** Contact tiers a non-principal originator may render as. 'principal' is reserved for systemRole. */
 const CONTACT_TIERS = new Set<ContactTier>(['blocked', 'unknown', 'known', 'trusted']);
 
@@ -62,8 +77,7 @@ export function renderLateWakeSenderBlock(
 
   const lines: string[] = [
     // A follow-up for the person who asked earlier, not a new message from them.
-    'LATE DELEGATION FOLLOW-UP. No one sent a new message. This turn delivers a delegated result '
-      + 'to the person who made the original request, identified by the harness when they asked.',
+    LATE_WAKE_FRAMING,
   ];
   if (identity.initiatedAt) lines.push(identityLine('Original request at', identity.initiatedAt, 64));
 
@@ -90,11 +104,7 @@ export function renderLateWakeSenderBlock(
   } else {
     // known/trusted: the live turn showed an AuthorizationService permission set. The wake has
     // none, and must not read as a blanket grant in its absence.
-    lines.push(
-      '',
-      'AUTHORIZATION: their permission set was not re-evaluated for this follow-up. Share the result '
-        + 'of what they asked for; take no new action on their behalf that the original request did not cover.',
-    );
+    lines.push('', LATE_WAKE_KNOWN_TIER_AUTHORIZATION);
   }
   return lines.join('\n');
 }

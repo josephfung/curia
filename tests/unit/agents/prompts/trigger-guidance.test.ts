@@ -30,6 +30,8 @@ import {
   WEEKLY_DEBRIEF_RECAP_LINES,
 } from '../../../../src/agents/prompts/debrief-recap-instruction.js';
 import { NO_MATCHING_TOOL_NEXT_STEP_LINES, WEB_FETCH_NOT_FOUND_LINES } from '../../../../src/agents/prompts/dead-end-guidance.js';
+import { LATE_WAKE_FRAMING, LATE_WAKE_KNOWN_TIER_AUTHORIZATION } from '../../../../src/agents/prompts/late-wake-sender.js';
+import { BLOCKED_TIER_AUTHORIZATION, UNKNOWN_TIER_AUTHORIZATION } from '../../../../src/agents/prompts/sender-line.js';
 import { TRIGGER_GUIDANCE_MARKER_SOURCES } from '../../../../src/agents/prompts/trigger-guidance-sources.js';
 import {
   AUDIENCE_LEAK_REWRITE_LINES,
@@ -297,6 +299,10 @@ describe('prompt-exfiltration markers cover the moved guidance', () => {
     ['content-block rewrite prior-turn intro (#2615)', PRIOR_TURN_ACTIONS_INTRO],
     ['content-block rewrite prior record unreadable (#2615)', PRIOR_TURN_UNREADABLE_LINE],
     ['content-block rewrite audience-leak lines (#2615)', AUDIENCE_LEAK_REWRITE_LINES.join('\n')],
+    ['late-wake framing (#2811)', LATE_WAKE_FRAMING],
+    ['late-wake known/trusted authorization (#2811)', LATE_WAKE_KNOWN_TIER_AUTHORIZATION],
+    ['blocked-tier authorization (#2811)', BLOCKED_TIER_AUTHORIZATION],
+    ['unknown-tier authorization (#2811)', UNKNOWN_TIER_AUTHORIZATION],
   ];
 
   it.each(sources)('%s is a marker source', (_name, text) => {
