@@ -146,4 +146,14 @@ describe('VoicePicker provider', () => {
     expect(container.textContent).toContain('Could not load voices.');
     expect(container.textContent).not.toContain('Cartesia voice ID');
   });
+
+  it('keeps the provider unknown when the selection names none and the voices are missing', async () => {
+    mocks.apiFetch.mockImplementation(async (path: string) => {
+      if (path === '/api/speech/selection') return new Response(JSON.stringify({ stt: null, tts: null }));
+      return new Response('{}', { status: 404 });
+    });
+    await act(async () => { root.render(<VoicePicker />); });
+    expect(container.textContent).toContain('Could not load voices.');
+    expect(container.textContent).not.toContain('Cartesia voice ID');
+  });
 });

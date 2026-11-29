@@ -58,8 +58,8 @@ export function VoicePicker(props: { allowOverride?: boolean; preferLocal?: bool
       }
       // The saved provider wins. A Cartesia install must not be offered alba.
       // Setup passes preferLocal once the owner has chosen on-server speech.
-      // Neither read answered: the provider is unknown, so show the load error, not Cartesia's field.
-      const known = props.preferLocal === true || selectionRes.ok || voicesRes.ok;
+      // Neither read named a provider: it is unknown, so show the load error, not Cartesia's field.
+      const known = props.preferLocal === true || tts !== null || boot !== null;
       setLocalVoice(known ? props.preferLocal === true || tts === 'local' || (tts === null && boot === 'local') : null);
     }).catch(() => {
       setLoad('failed');
