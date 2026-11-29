@@ -86,7 +86,7 @@ describe('renderTurnGuidance', () => {
     expect(renderTurnGuidance([], line)).toBe(`${TURN_GUIDANCE_HEADER}\n\n${line}\n\n${TURN_GUIDANCE_FOOTER}`);
   });
 
-  it('renders no text for the scheduling keys: they load the scheduling skill instead (#2765)', () => {
+  it('renders no text for the scheduling keys: the coordinator loads the scheduling skill itself (#2765)', () => {
     for (const key of SCHEDULING_SKILL_KEYS) {
       expect(renderTurnGuidance([key])).toBeNull();
     }

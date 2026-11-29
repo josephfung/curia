@@ -3709,14 +3709,11 @@ describe('AgentRuntime skill-activate (#1495)', () => {
       content?: string;
       turnGuidance?: string[];
       metadata?: Record<string, unknown>;
-      conversationActiveSkills?: { listActive: (...args: never[]) => Promise<string[]>; touch: (...args: never[]) => Promise<void> };
       skills: Array<{
         name: string;
         tools: string[];
         instructions: string;
         toolDefs: Array<{ name: string; description: string; input_schema: { type: 'object'; properties: Record<string, never>; required: string[] } }>;
-        /** Reference file name → content, for reference pre-loads (#2765). */
-        referenceFiles?: Record<string, string>;
       }>;
     }) {
       const logger = createLogger('error');
@@ -3757,21 +3754,14 @@ describe('AgentRuntime skill-activate (#1495)', () => {
           `/tmp/${s.name}`,
         );
       }
-      const resolveSkillActivationForAgent = vi.fn((skill: string, _agentId?: string, reference?: string) => {
+      const resolveSkillActivationForAgent = vi.fn((skill: string) => {
         const found = opts.skills.find((s) => s.name === skill);
         if (!found) return { error: `unknown skill ${skill}` };
-        const files = found.referenceFiles ?? {};
-        if (reference !== undefined && files[reference] === undefined) return { error: `no reference ${reference}` };
         return {
           skill: found.name,
           tools: found.tools,
           skippedTools: [],
           instructions: found.instructions,
-          references: Object.keys(files).map((f) => `references/${f}`),
-          assets: [],
-          ...(reference !== undefined
-            ? { referenceContent: { path: `references/${reference}`, content: files[reference]!, truncated: false } }
-            : {}),
         };
       });
       const mockExecution = {
@@ -3791,7 +3781,6 @@ describe('AgentRuntime skill-activate (#1495)', () => {
         executionLayer: mockExecution,
         skillToolDefs: [skillActivateToolDef],
         skillRegistry,
-        ...(opts.conversationActiveSkills ? { conversationActiveSkills: opts.conversationActiveSkills as never } : {}),
       }).register();
       await bus.publish('dispatch', createAgentTask({
         agentId: 'coordinator',
@@ -3925,125 +3914,11 @@ describe('AgentRuntime skill-activate (#1495)', () => {
       expect(r.activated).toEqual([{ skill: 'digest', by: 'trigger' }]);
     });
 
-    it.each(['running-late', 'reschedule', 'make-room', 'booking-link', 'acquaintance-time-request'] as const)(
-      'pre-activates scheduling with by: trigger when turn guidance is %s (#2765)',
-      async (key) => {
-        const r = await runPreActivateTurn({
-          channelId: 'web',
-          content: 'Move my 2pm to Friday',
-          turnGuidance: [key],
-          skills: [{
-            name: 'scheduling',
-            tools: [],
-            instructions: '## Scheduling\nThe request is the approval.',
-            toolDefs: [],
-          }],
-        });
-        expect(r.resolveSkillActivationForAgent).toHaveBeenCalledWith('scheduling', 'coordinator');
-        expectSkillBodyAfterHistory(r, 'scheduling');
-        expect(r.activated).toEqual([{ skill: 'scheduling', by: 'trigger' }]);
-      },
-    );
-
-    it('pre-activates scheduling once when several scheduling keys fire (#2765)', async () => {
-      const r = await runPreActivateTurn({
-        channelId: 'web',
-        content: 'Running late, and push my 3pm',
-        turnGuidance: ['running-late', 'reschedule'],
-        skills: [{ name: 'scheduling', tools: [], instructions: '## Scheduling\nRules.', toolDefs: [] }],
-      });
-      expect(r.activated).toEqual([{ skill: 'scheduling', by: 'trigger' }]);
-    });
-
-    const SCHEDULING_WITH_REFS = {
-      name: 'scheduling',
-      tools: [],
-      instructions: '## Scheduling\nShared rules.',
-      toolDefs: [],
-      referenceFiles: {
-        'running-late.md': 'LATE RULES',
-        'reschedule.md': 'RESCHEDULE RULES',
-        'make-room.md': 'MAKE ROOM RULES',
-        'booking-page.md': 'BOOKING RULES',
-        'time-request.md': 'TIME REQUEST RULES',
-      },
-    };
-
-    it('pre-loads only the reference file for the trigger key with the skill (#2765)', async () => {
-      const r = await runPreActivateTurn({
-        channelId: 'web',
-        content: 'Free up Thursday afternoon',
-        turnGuidance: ['make-room'],
-        skills: [SCHEDULING_WITH_REFS],
-      });
-      const all = r.messages.map((m) => (typeof m.content === 'string' ? m.content : '')).join('\n');
-      expect(all).toContain('[Skill resource: scheduling → references/make-room.md]');
-      expect(all).toContain('MAKE ROOM RULES');
-      for (const other of ['LATE RULES', 'RESCHEDULE RULES', 'BOOKING RULES', 'TIME REQUEST RULES']) {
-        expect(all).not.toContain(other);
-      }
-      expect(r.activated).toEqual([{ skill: 'scheduling', by: 'trigger' }]);
-    });
-
-    it('pre-loads each key\'s file, running late first, when several keys fire (#2765)', async () => {
-      const r = await runPreActivateTurn({
-        channelId: 'web',
-        content: 'Running late, and push my 3pm',
-        turnGuidance: ['reschedule', 'running-late'],
-        skills: [SCHEDULING_WITH_REFS],
-      });
-      const all = r.messages.map((m) => (typeof m.content === 'string' ? m.content : '')).join('\n');
-      expect(all.indexOf('LATE RULES')).toBeGreaterThan(-1);
-      expect(all.indexOf('LATE RULES')).toBeLessThan(all.indexOf('RESCHEDULE RULES'));
-      expect(all).not.toContain('MAKE ROOM RULES');
-    });
-
-    it('pre-loads the trigger key\'s file when the skill came by conversation carry (#2765)', async () => {
-      const r = await runPreActivateTurn({
-        channelId: 'signal',
-        content: 'Actually make it Monday afternoon',
-        turnGuidance: ['reschedule'],
-        conversationActiveSkills: { listActive: async () => ['scheduling'], touch: vi.fn(async () => {}) },
-        skills: [SCHEDULING_WITH_REFS],
-      });
-      const all = r.messages.map((m) => (typeof m.content === 'string' ? m.content : '')).join('\n');
-      expect(all).toContain('RESCHEDULE RULES');
-      expect(r.activated).toEqual([{ skill: 'scheduling', by: 'conversation' }]);
-    });
-
-    it('still loads the skill body when a reference file fails to load (#2765)', async () => {
-      const r = await runPreActivateTurn({
-        channelId: 'web',
-        content: 'Free up Thursday afternoon',
-        turnGuidance: ['make-room'],
-        skills: [{ ...SCHEDULING_WITH_REFS, referenceFiles: {} }],
-      });
-      expectSkillBodyAfterHistory(r, 'scheduling');
-      expect(r.activated).toEqual([{ skill: 'scheduling', by: 'trigger' }]);
-    });
-
-    it('records a trigger-loaded scheduling skill on the conversation, so the follow-up carries it (#2765)', async () => {
-      // No tool belongs to scheduling, so nothing else would ever mark it used.
-      const touch = vi.fn(async () => {});
-      await runPreActivateTurn({
-        channelId: 'signal',
-        content: 'Move my Thursday 2pm',
-        turnGuidance: ['reschedule'],
-        conversationActiveSkills: { listActive: async () => [], touch },
-        skills: [{ name: 'scheduling', tools: [], instructions: '## Scheduling\nRules.', toolDefs: [] }],
-      });
-      expect(touch).toHaveBeenCalledWith('conv-preact', 'coordinator', 'scheduling');
-    });
-
-    it('does not record scheduling on the conversation when no scheduling key fired (#2765)', async () => {
-      const touch = vi.fn(async () => {});
-      await runPreActivateTurn({
-        channelId: 'signal',
-        content: 'What is on today?',
-        conversationActiveSkills: { listActive: async () => [], touch },
-        skills: [{ name: 'scheduling', tools: [], instructions: '## Scheduling\nRules.', toolDefs: [] }],
-      });
-      expect(touch).not.toHaveBeenCalled();
+    it('keeps by: trigger in the SkillActivationBy union for #2765', async () => {
+      const { SKILL_ACTIVATION_BY } = await import('../../../src/bus/events.js');
+      expect(SKILL_ACTIVATION_BY).toContain('trigger');
+      // Spot-check / decay-warning pre-activation already emit by: trigger (#2767 / #2770).
+      // #2765's scheduling skill will use the same value for fire-time pre-activation.
     });
   });
 

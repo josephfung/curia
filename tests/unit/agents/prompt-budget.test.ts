@@ -140,13 +140,17 @@ const AGENT_BUDGETS: AgentBudget[] = [
   // #2764 switch-on re-measured 2026-11-27 (on-demand); #2787 adjusts coordinator for listed folds.
   // ~3% headroom. Specialists match #2773; coordinator tools drop as files/secrets/job-report list.
   // coordinator (rem): prompt 2,021; tools 9,661 B / 10; skill list 881.
-  { agent: 'coordinator', alwaysOnPromptTokens: 2_100, localToolDefinitionBytes: 10_000, skillListTokens: 910, allowMcpPins: true, rosterTokens: 500 },
+  // #2765: the scheduling skill's description names each kind of request it covers, since the
+  // coordinator now loads it itself (no trigger pre-load): skill list 956.
+  { agent: 'coordinator', alwaysOnPromptTokens: 2_100, localToolDefinitionBytes: 10_000, skillListTokens: 985, allowMcpPins: true, rosterTokens: 500 },
   // calendar: prompt 5,652; tools 29,136 B / 20; skill list 85.
   { agent: 'calendar', alwaysOnPromptTokens: 5_850, localToolDefinitionBytes: 30_100, skillListTokens: 100, allowMcpPins: false },
   // ceo-inbox: prompt 12,964; tools 34,821 B / 29; skill list 244.
   { agent: 'ceo-inbox', alwaysOnPromptTokens: 13_400, localToolDefinitionBytes: 35_900, skillListTokens: 260, allowMcpPins: false },
   // contacts: prompt 2,926; tools 16,930 B / 16; skill list 289.
-  { agent: 'contacts', alwaysOnPromptTokens: 3_050, localToolDefinitionBytes: 17_450, skillListTokens: 300, allowMcpPins: false },
+  // #2765: a brief for acting toward someone researches who they are and records it (finesse 53c):
+  // briefing step 5 (+165 tokens) and web-search pinned (+500 B). Now prompt 3,091; tools 17,430 B / 17.
+  { agent: 'contacts', alwaysOnPromptTokens: 3_200, localToolDefinitionBytes: 17_950, skillListTokens: 300, allowMcpPins: false },
   // meeting-debrief: prompt 3,765; tools 18,334 B / 14; skill list 85.
   { agent: 'meeting-debrief', alwaysOnPromptTokens: 3_900, localToolDefinitionBytes: 18_900, skillListTokens: 100, allowMcpPins: false },
 ];

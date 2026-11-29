@@ -1,8 +1,10 @@
 ---
 name: scheduling
 description: >
-  Meeting rules. Load when the principal wants a meeting moved, cut, cancelled or set up, or
-  is late.
+  Rules for the principal's meetings: who writes, when to ask first. Load when they want a
+  meeting moved, cut, cancelled or set up, are running late, want time with someone or room
+  made in their calendar, or a message has a booking link or asks for their time. Not for
+  calendar questions.
 version: "0.1.0"
 tools: []
 ---
@@ -28,8 +30,8 @@ request without telling you to act on it, answer them: none of this applies.
 
 ### The rules for this request
 
-Each kind of request has its own file. If it is not already below, load the one that fits
-with skill-activate({ skill: "scheduling", reference: "<file>" }):
+Each kind of request has its own file. Load the one that fits, with
+skill-activate({ skill: "scheduling", reference: "<file>" }):
 
 - `running-late.md`: the principal is running late now.
 - `reschedule.md`: move, shorten or cancel a meeting, or get the principal time with someone.

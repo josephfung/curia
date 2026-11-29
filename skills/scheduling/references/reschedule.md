@@ -4,8 +4,8 @@ The principal asked you to move a meeting, cut one short, cancel one, or get the
 someone. Leaving early: keep the meeting, ask the others now whether the shorter time suits,
 then shorten the invite.
 
-Look the other person up first, since who they are decides who writes. If your record does
-not say who they are (only a name and an address), search the web:
+Who writes depends on who the other person is, so get a brief on them from the contacts
+specialist first (it researches anyone the record does not explain):
 
 - A direct report or the team, or a booking at a time the principal named: book or move it
   and tell them briefly.

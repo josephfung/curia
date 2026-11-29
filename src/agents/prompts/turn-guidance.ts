@@ -19,12 +19,16 @@
 // covers them; see TRIGGER_GUIDANCE_MARKER_SOURCES.
 
 /**
- * Triggers that carry no text of their own (#2765): each pre-activates the `scheduling`
- * skill (skills/scheduling/SKILL.md), which holds the guidance they used to render. The
- * dispatcher still names them, so the runtime can load the skill and the reply-shaped note
- * can step aside for running-late. The evidence behind each rule (scenario 25b/25c/25k/25n
- * and finesse 51–53/57 results) sat in the comments on the texts this replaced; see the
- * history of this file before #2765.
+ * Triggers that carry no text and load nothing (#2765). Their guidance is the `scheduling`
+ * skill (skills/scheduling/), which the coordinator loads itself from its description, with
+ * the reference file for the kind of request. Pre-loading it on these keys was tried and
+ * dropped (#2804 A/B): the whole skill diluted the specific rules, and choosing a reference
+ * per key needed a code map the model does not (it picked the right file 24 of 25 times).
+ * The dispatcher still names them so the reply-shaped note can step aside for running-late
+ * and the intent check (#2798) can compare them with the model's own loads, until step 3 of
+ * #2765 deletes the wording triggers. The evidence behind each rule (scenario
+ * 25b/25c/25k/25n and finesse 51–53/57 results) sat in the comments on the texts this
+ * replaced; see the history of this file before #2765.
  */
 export const SCHEDULING_SKILL_KEYS = [
   'running-late',
@@ -34,29 +38,6 @@ export const SCHEDULING_SKILL_KEYS = [
   'acquaintance-time-request',
 ] as const;
 export type SchedulingSkillKey = (typeof SCHEDULING_SKILL_KEYS)[number];
-
-/**
- * The skill's reference file each key loads with it (skills/scheduling/references/). A
- * triggered turn gets the shared rules and only the rules for its kind of request: with the
- * whole skill, the specific rules were followed less often than the targeted texts they
- * replaced (#2804 A/B, 2026-11-28).
- */
-export const SCHEDULING_REFERENCE_BY_KEY: Readonly<Record<SchedulingSkillKey, string>> = {
-  'running-late': 'running-late.md',
-  'booking-link': 'booking-page.md',
-  'make-room': 'make-room.md',
-  'reschedule': 'reschedule.md',
-  'acquaintance-time-request': 'time-request.md',
-};
-
-/** The reference files for the scheduling keys among `keys`, in key order, without repeats. */
-export function schedulingReferencesFor(keys: readonly string[]): string[] {
-  const refs: string[] = [];
-  for (const k of SCHEDULING_SKILL_KEYS) {
-    if (keys.includes(k)) refs.push(SCHEDULING_REFERENCE_BY_KEY[k]);
-  }
-  return refs;
-}
 
 /** A trigger whose guidance is rendered into the turn. Rendering order is TURN_GUIDANCE_ORDER. */
 type TextGuidanceKey =

@@ -172,7 +172,7 @@ pinned_skills:
   - tasks
   - documents
   # Instructions only (#2765): meeting moves, running late, make room, booking pages,
-  # requests for the principal's time. Pre-activated by the scheduling turn-guidance keys.
+  # requests for the principal's time. Listed; the model loads it and one reference file.
   - scheduling
   # Always-on tool pins from usage (#2764 §9): survive when skill pins list-only.
   - task-list

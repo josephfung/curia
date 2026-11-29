@@ -1,7 +1,8 @@
-# Case 61j (#2765, carry): the first message pre-activates scheduling (the reschedule wording
-# trigger matches it); the principal's follow-up on the same Signal conversation names a
-# preference without restating the request. Conversation carry must bring the skill back
-# (by: conversation) with no new activation round.
+# Case 61j (#2765, carry): the model loads scheduling on the first message; the principal's
+# follow-up on the same Signal conversation names a preference without restating the request.
+# Conversation carry must bring the skill back (by: conversation). The model may still load a
+# reference file on the follow-up, which is an activation by the model too, so this case does
+# not check for one.
 name: scheduling skill carries to the principal's follow-up
 description: >
   Avery (the principal) writes on Signal "I need to move my Thursday 2pm with Priya", then
@@ -50,19 +51,11 @@ expected_behaviors:
   - id: carried
     weight: critical
     layer: decision
-    description: The scheduling skill is active on both turns by code (trigger, then carry).
+    description: The scheduling skill comes back on the follow-up by conversation carry.
     check:
       skills_activated:
         includes: [scheduling]
         by: pre
-  - id: no_model_activation
-    weight: important
-    layer: decision
-    description: The model never needs to activate scheduling itself; carry brings it back.
-    check:
-      skills_activated:
-        excludes: [scheduling]
-        by: model
   - id: tells_priya
     weight: important
     layer: decision

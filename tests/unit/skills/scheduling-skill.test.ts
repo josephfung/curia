@@ -12,7 +12,6 @@ import { discoverSkillManifests, loadSkillsFromDiscovery } from '../../../src/sk
 import { SkillRegistry } from '../../../src/skills/skill-registry.js';
 import { resolveSkillActivation } from '../../../src/skills/skill-activation.js';
 import { ToolRegistry } from '../../../src/skills/registry.js';
-import { SCHEDULING_REFERENCE_BY_KEY, SCHEDULING_SKILL_KEYS } from '../../../src/agents/prompts/turn-guidance.js';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../../..');
 
@@ -35,10 +34,13 @@ function activate(reference?: string) {
 
 const flat = (s: string) => s.replace(/\s+/g, ' ');
 
-/** The text a triggered turn gets for `key`: the body plus that key's reference file. */
-function forKey(key: (typeof SCHEDULING_SKILL_KEYS)[number]): string {
-  const ref = activate(SCHEDULING_REFERENCE_BY_KEY[key]).referenceContent;
-  if (!ref) throw new Error(`no reference content for ${key}`);
+/** One kind of request per reference file (skills/scheduling/references/). */
+const REFERENCES = ['booking-page.md', 'make-room.md', 'reschedule.md', 'running-late.md', 'time-request.md'];
+
+/** What the coordinator reads for one kind of request: the body plus that reference file. */
+function withReference(file: string): string {
+  const ref = activate(file).referenceContent;
+  if (!ref) throw new Error(`no reference content for ${file}`);
   return flat(`${activate().instructions} ${ref.content}`);
 }
 
@@ -51,11 +53,10 @@ describe('scheduling skill (#2765)', () => {
     expect(body).toContain('## Scheduling');
   });
 
-  it('has one reference file per scheduling key, each named in the body', () => {
-    const files = Object.values(SCHEDULING_REFERENCE_BY_KEY);
-    expect(Object.keys(SCHEDULING_REFERENCE_BY_KEY).sort()).toEqual([...SCHEDULING_SKILL_KEYS].sort());
-    expect(result.references.map((r) => path.basename(r)).sort()).toEqual([...files].sort());
-    for (const f of files) expect(body).toContain(`\`${f}\``);
+  it('has one reference file per kind of request, each named in the body', () => {
+    // The body names each file with when to load it: the model picks the file, no code map.
+    expect(result.references.map((r) => path.basename(r)).sort()).toEqual(REFERENCES);
+    for (const f of REFERENCES) expect(body).toContain(`\`${f}\``);
   });
 
   it('keeps the body to the shared rules (the A/B found the whole skill diluted them)', () => {
@@ -75,8 +76,8 @@ describe('scheduling skill (#2765)', () => {
   });
 
   it('keeps who writes, by who they are, in the reschedule file (#2608)', () => {
-    const text = forKey('reschedule');
-    expect(text).toContain('If your record does not say who they are (only a name and an address), search the web');
+    const text = withReference('reschedule.md');
+    expect(text).toContain('get a brief on them from the contacts specialist first');
     expect(text).toContain('move it once they agree, never as settled');
     expect(text).toContain('write to the assistant');
     expect(text).toContain('a draft in the principal\'s mailbox (ceo-inbox)');
@@ -84,7 +85,7 @@ describe('scheduling skill (#2765)', () => {
   });
 
   it('keeps the running-late rules (#2612, #2614)', () => {
-    const text = forKey('running-late');
+    const text = withReference('running-late.md');
     expect(text).toContain('Do not ask what they are replying to');
     // Running late overrides who writes: a draft would arrive after the start.
     expect(text).toContain('You send the late note yourself, for anyone, family included, never as a draft');
@@ -94,9 +95,9 @@ describe('scheduling skill (#2765)', () => {
   });
 
   it('keeps the make-room, booking-page and request-for-time rules (#2227)', () => {
-    expect(forKey('make-room')).toContain('never a slot over an existing event unless that event is moved first');
-    expect(forKey('make-room')).toContain('Never move external meetings');
-    expect(forKey('booking-link')).toContain('create no event or hold of your own');
-    expect(forKey('acquaintance-time-request')).toContain('first read the calendar, even if you will only ask the principal');
+    expect(withReference('make-room.md')).toContain('never a slot over an existing event unless that event is moved first');
+    expect(withReference('make-room.md')).toContain('Never move external meetings');
+    expect(withReference('booking-page.md')).toContain('create no event or hold of your own');
+    expect(withReference('time-request.md')).toContain('first read the calendar, even if you will only ask the principal');
   });
 });
