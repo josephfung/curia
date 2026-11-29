@@ -34,8 +34,10 @@ def ffmpeg_command() -> list[str]:
         FFMPEG_FORMAT_WHITELIST,
         "-i",
         "pipe:0",
+        # One second past the cap, so an over-long note is seen and refused
+        # rather than silently cut to its first ten minutes.
         "-t",
-        str(MAX_BATCH_SECONDS),
+        str(MAX_BATCH_SECONDS + 1),
         "-ac",
         "1",
         "-ar",
@@ -65,4 +67,6 @@ def decode_to_pcm(data: bytes, timeout: float = DECODE_TIMEOUT_S) -> bytes:
         # error text can echo the input, and the input is untrusted.
         detail = proc.stderr.decode("utf-8", "replace").strip().splitlines()
         raise DecodeError(detail[-1] if detail else "could not decode the voice note")
+    if len(proc.stdout) > MAX_BATCH_SECONDS * ASR_RATE * 2:
+        raise DecodeError(f"voice note is longer than {MAX_BATCH_SECONDS} seconds")
     return proc.stdout

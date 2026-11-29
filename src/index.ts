@@ -1283,15 +1283,18 @@ async function main(): Promise<void> {
     logger.warn('SMS Telnyx credentials not fully configured — SMS channel disabled. Set them in the console (Settings → Channels → SMS); Telnyx credentials are vault-only (no env fallback).');
   }
 
-  if (speech.batchStt && speech.batchTts) {
+  // Transcription and synthesis are separate: a missing TTS still leaves voice notes transcribed.
+  if (speech.batchStt) {
     speechMediaService = new SpeechMediaService({
       stt: speech.batchStt,
-      tts: speech.batchTts,
+      ...(speech.batchTts ? { tts: speech.batchTts } : {}),
       logger,
     });
     logger.info(
-      { stt: speech.selection.stt, tts: speech.selection.tts },
-      'Speech media service ready (batch STT/TTS for voice notes)',
+      { stt: speech.selection.stt, tts: speech.selection.tts, missing: speech.missing },
+      speech.batchTts
+        ? 'Speech media service ready (batch STT/TTS for voice notes)'
+        : 'Speech media service ready for transcription; text-to-speech is not configured',
     );
   } else {
     logger.warn(
