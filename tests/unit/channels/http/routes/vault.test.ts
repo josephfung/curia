@@ -602,6 +602,17 @@ describe('vault routes', () => {
     expect(byName.get('channel.voice.livekit_url')?.declaredBy[0]?.required).toBe(true);
   });
 
+  it('lists secrets with the catalog default when the speech provider rows cannot be read', async () => {
+    app = await build(fakeSecrets(), fakeRegistry(), {
+      speechRequirements: async () => { throw new Error('decrypt failed'); },
+    });
+    const res = await app.inject({ method: 'GET', url: '/api/vault/secrets', headers: auth });
+    expect(res.statusCode).toBe(200);
+    const byName = new Map((res.json().secrets as Array<{ name: string; declaredBy: Array<{ required: boolean }> }>).map(x => [x.name, x]));
+    // Falls back to the catalog's static cloud set: the Deepgram key is required, as before the option existed.
+    expect(byName.get('channel.voice.deepgram_api_key')?.declaredBy[0]?.required).toBe(true);
+  });
+
   it('does not count a disabled declarer as making a secret required', async () => {
     // Slack is not enabled (no registry): its credentials are declared but not "missing".
     const secrets = fakeSecrets();
