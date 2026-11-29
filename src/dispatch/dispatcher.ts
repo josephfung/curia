@@ -268,7 +268,7 @@ export interface DispatcherConfig {
   /** Records a linked reply on its task as a progress note (#2312). Absent: no note. */
   taskProgress?: Pick<TaskRepo, 'updateTask'>;
   /**
-   * Labels each live principal turn's own words once the turn has replied (#2765). Absent:
+   * Labels each live principal turn's own words once the turn has finished (#2765). Absent:
    * no check. Fire and forget: it never delays or changes the reply.
    */
   intentCheck?: Pick<IntentChecker, 'check'>;
@@ -2211,8 +2211,9 @@ export class Dispatcher {
 
     this.taskRouting.delete(event.parentEventId!);
 
-    // The turn has replied: label the principal's words now (#2765). Not awaited, so the
-    // relay below never waits on it; check() never throws.
+    // The turn has finished: label the principal's words now (#2765). Not awaited, so the
+    // relay below never waits on it; check() never throws. It labels what the turn was asked,
+    // which the relay's outcome does not change, so a withheld reply is checked too.
     if (this.intentCheck && routing.intentText !== undefined) {
       void this.intentCheck.check({
         taskEventId: event.parentEventId!,

@@ -1,9 +1,9 @@
 // src/intent/intent-check.ts
 //
-// The after-the-turn intent check (#2765). Once a live principal turn has replied, one
+// The after-the-turn intent check (#2765). Once a live principal turn has finished, one
 // fast-tier call labels the principal's own words from a closed list (INTENT_LABELS), and
-// an `intent.checked` audit event records the labels. It never runs before the reply and
-// never changes the turn: it is a monitor. The report (scripts/sql/measure-2765-intent.sql)
+// an `intent.checked` audit event records the labels. It is never awaited, so it never
+// delays the reply, and it never changes the turn: it is a monitor. The report (scripts/sql/measure-2765-intent.sql)
 // joins its labels to `skill.activated` on the task id to find turns where the matching
 // skill was needed but not loaded, or loaded but not needed.
 //

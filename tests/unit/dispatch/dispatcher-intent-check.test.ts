@@ -1,5 +1,5 @@
 // The after-the-turn intent check through the dispatcher (#2765): a live principal turn's own
-// words are handed to the check once the turn has replied, and never before or for anyone else.
+// words are handed to the check once the turn has finished, and never before or for anyone else.
 
 import { describe, it, expect } from 'vitest';
 import { EventBus } from '../../../src/bus/bus.js';
@@ -71,7 +71,7 @@ async function runTurn(content: string, opts: { tier?: 'principal' | 'external';
 }
 
 describe('Dispatcher — intent check (#2765)', () => {
-  it("hands a live principal turn's own words to the check once the turn has replied", async () => {
+  it("hands a live principal turn's own words to the check once the turn has finished", async () => {
     const run = await runTurn('cant do 2, bump to fri?');
     expect(run.checksBeforeReply).toBe(0);
     expect(run.checks).toEqual([{
