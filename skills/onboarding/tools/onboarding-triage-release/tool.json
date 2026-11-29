@@ -1,16 +1,18 @@
 {
   "name": "onboarding-triage-release",
-  "description": "Start triaging the principal's inbox now that they know what to expect. Lifts the onboarding hold on inbox triage, live, with no restart. Refused until the inbox-expectations onboarding topic is marked done; a declined topic leaves triage held. Only when the principal is present and agrees.",
+  "description": "Start triaging the principal's inbox now that they know what to expect. Lifts the onboarding hold on inbox triage, live, with no restart, then counts each mailbox's unread backlog (older unread mail triage leaves alone). Refused until the inbox-expectations onboarding topic is marked done; a declined topic leaves triage held. Only when the principal is present and agrees.",
   "version": "0.1.0",
   "sensitivity": "elevated",
   "action_risk": "low",
   "inputs": {},
   "outputs": {
-    "released": "boolean (true when the hold was lifted)"
+    "released": "boolean (true when the hold was lifted)",
+    "mailboxes": "array of { mailbox, mailbox_label, triage_start_at (null: no start line, all unread mail is triaged), unread_before_start?, unread_in_sweep_window? (the 14 days before the start line), counts_over? (true: say \"over\" both counts), count_error? }, or { count_error } when no mailbox could be counted"
   },
   "permissions": [],
   "secrets": [],
-  "timeout": 15000,
+  "timeout": 60000,
   "capabilities": ["onboardingService", "taskRepo"],
+  "optional_capabilities": ["principalMailboxes", "curiaEmailAddresses"],
   "allowed_callers": ["coordinator"]
 }

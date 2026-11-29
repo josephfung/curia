@@ -1,13 +1,13 @@
 import { describe, it, expect, vi } from 'vitest';
 import pino from 'pino';
-import { OnboardingTriageReleaseHandler } from './handler.js';
+import { BACKLOG_COUNT_CAP, OnboardingTriageReleaseHandler, countBacklog } from './handler.js';
 import type { ToolContext } from '../../../../src/skills/types.js';
 import type { TaskRow } from '../../../../src/db/queries/tasks.js';
 import type { ListTasksFilters } from '../../../../src/db/task-repo.js';
 
 const logger = pino({ level: 'silent' });
 
-function makeWorld(inboxStatus: string, extraTags: string[] = [], parentStatus = 'open') {
+function makeWorld(inboxStatus: string, extraTags: string[] = [], parentStatus = 'open', principalMailboxes?: unknown) {
   const tasks = [
     { id: 'parent', status: parentStatus, tags: ['onboarding'], parentTaskId: null, createdBy: 'onboarding' },
     {
@@ -37,6 +37,7 @@ function makeWorld(inboxStatus: string, extraTags: string[] = [], parentStatus =
       log: logger,
       onboardingService,
       taskRepo,
+      principalMailboxes,
     } as unknown as ToolContext);
   return { run, onboardingService };
 }
@@ -83,5 +84,114 @@ describe('onboarding-triage-release', () => {
     const result = await w.run();
     expect(result.success).toBe(false);
     expect(w.onboardingService.releaseTriageHold).not.toHaveBeenCalled();
+  });
+});
+
+const START = new Date('2026-11-20T12:00:00Z');
+const startSec = Math.floor(START.getTime() / 1000);
+const DAY = 86_400;
+
+function msg(date: number, over: Partial<{ unread: boolean; folders: string[]; from: string }> = {}) {
+  return { unread: over.unread ?? true, folders: over.folders ?? ['INBOX'], from: [{ email: over.from ?? 'someone@example.com' }], date };
+}
+
+/** A client serving `all` in pages of 20, newest first, as Nylas does. */
+function pagedClient(all: ReturnType<typeof msg>[]) {
+  return {
+    listMessagesPage: vi.fn(async (o: { pageToken?: string; limit: number }) => {
+      const at = o.pageToken ? Number(o.pageToken) : 0;
+      const next = at + o.limit;
+      return { messages: all.slice(at, next), ...(next < all.length ? { nextCursor: String(next) } : {}) };
+    }),
+  };
+}
+
+describe('countBacklog', () => {
+  it('counts unread INBOX mail before the start line, and the part in the 14 days before it', async () => {
+    const client = pagedClient([
+      msg(startSec - 1 * DAY),
+      msg(startSec - 13 * DAY),
+      msg(startSec - 20 * DAY),
+      msg(startSec - 40 * DAY),
+    ]);
+    const counted = await countBacklog(client, new Set(), START);
+    expect(counted).toEqual({ unread_before_start: 4, unread_in_sweep_window: 2 });
+    expect(client.listMessagesPage).toHaveBeenCalledWith(expect.objectContaining({ folder: 'INBOX', unread: true, receivedBefore: startSec - 1 }));
+  });
+
+  it('skips Curia\'s own, read, non-INBOX and on-or-after-start mail', async () => {
+    const counted = await countBacklog(pagedClient([
+      msg(startSec + 10),
+      msg(startSec - DAY, { from: 'curia@example.com' }),
+      msg(startSec - DAY, { unread: false }),
+      msg(startSec - DAY, { folders: ['SENT'] }),
+      msg(startSec - DAY),
+    ]), new Set(['curia@example.com']), START);
+    expect(counted).toEqual({ unread_before_start: 1, unread_in_sweep_window: 1 });
+  });
+
+  it('stops past the cap and says the counts are "over"', async () => {
+    const all = Array.from({ length: BACKLOG_COUNT_CAP + 50 }, (_, i) => msg(startSec - 60 - i * 60));
+    const client = pagedClient(all);
+    const counted = await countBacklog(client, new Set(), START);
+    expect(counted).toEqual({ unread_before_start: BACKLOG_COUNT_CAP, unread_in_sweep_window: BACKLOG_COUNT_CAP, counts_over: true });
+    expect(client.listMessagesPage.mock.calls.length).toBeLessThan(all.length / 20);
+  });
+
+  it('stops on a cursor that does not move', async () => {
+    const client = { listMessagesPage: vi.fn(async () => ({ messages: [msg(startSec - DAY)], nextCursor: 'same' })) };
+    const counted = await countBacklog(client, new Set(), START);
+    expect(client.listMessagesPage).toHaveBeenCalledTimes(2);
+    expect(counted.unread_before_start).toBe(2);
+  });
+});
+
+describe('onboarding-triage-release backlog', () => {
+  it('returns each mailbox\'s backlog after releasing, and no count for a mailbox with no start line', async () => {
+    const client = pagedClient([msg(startSec - DAY), msg(startSec - 30 * DAY)]);
+    const mailboxes = {
+      list: vi.fn(async () => [
+        { id: 'mb1', label: 'Work', triageStartAt: START },
+        { id: 'legacy', label: 'Old', triageStartAt: null },
+      ]),
+      ceoClient: vi.fn(async () => client),
+    };
+    const w = makeWorld('done', [], 'open', mailboxes);
+    const result = await w.run();
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(result.data).toEqual({
+      released: true,
+      mailboxes: [
+        { mailbox: 'mb1', mailbox_label: 'Work', triage_start_at: START.toISOString(), unread_before_start: 2, unread_in_sweep_window: 1 },
+        { mailbox: 'legacy', mailbox_label: 'Old', triage_start_at: null },
+      ],
+    });
+    expect(mailboxes.ceoClient).toHaveBeenCalledTimes(1);
+  });
+
+  it('still releases when a mailbox cannot be counted', async () => {
+    const mailboxes = {
+      list: vi.fn(async () => [{ id: 'mb1', label: 'Work', triageStartAt: START }]),
+      ceoClient: vi.fn(async () => ({ listMessagesPage: vi.fn(async () => { throw new Error('nylas 503'); }) })),
+    };
+    const w = makeWorld('done', [], 'open', mailboxes);
+    const result = await w.run();
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(w.onboardingService.releaseTriageHold).toHaveBeenCalledTimes(1);
+    expect(result.data).toEqual({
+      released: true,
+      mailboxes: [{ mailbox: 'mb1', mailbox_label: 'Work', triage_start_at: START.toISOString(), count_error: 'The unread backlog could not be counted.' }],
+    });
+  });
+
+  it('still releases when the mailboxes cannot be listed', async () => {
+    const mailboxes = { list: vi.fn(async () => { throw new Error('db down'); }), ceoClient: vi.fn() };
+    const w = makeWorld('done', [], 'open', mailboxes);
+    const result = await w.run();
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(result.data).toEqual({ released: true, mailboxes: { count_error: 'The mailboxes could not be listed to count their backlog.' } });
   });
 });

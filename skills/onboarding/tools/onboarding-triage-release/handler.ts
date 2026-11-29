@@ -4,6 +4,10 @@
 // principal has heard what to expect: the inbox-expectations topic subtask (created by
 // onboarding) must be done, not declined. Marking that topic done can be what completes the
 // onboarding task (it was the last open topic), so a completed run's task counts too.
+//
+// Once released, it counts each mailbox's unread backlog: the unread INBOX mail before the start
+// line, which triage leaves alone (#2800). Counts only, never message content, so the coordinator
+// can tell the principal and offer a short sweep (ceo-inbox's sweep_since). Bounded per mailbox.
 
 import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skills/types.js';
 import type { TaskRepo } from '../../../../src/db/task-repo.js';
@@ -12,6 +16,17 @@ import type { OnboardingService } from '../../../../src/onboarding/onboarding-se
 import { ONBOARDING_CREATED_BY } from '../../../../src/onboarding/constants.js';
 import { findOpenOnboardingTask } from '../../../../src/onboarding/state.js';
 import { DECLINED_TAG, INBOX_EXPECTATIONS_TOPIC, listChildren, topicSubtasks } from '../../../../src/onboarding/subtasks.js';
+import { isTriageCandidate } from '../../../../src/principal-mailboxes/triage-candidate.js';
+import { grantSafeErrorFields } from '../../../../src/principal-mailboxes/error-fields.js';
+import { NYLAS_MAX_LIST_LIMIT } from '../../../_shared/ceo-nylas-client.js';
+import { curiaOwnAddresses } from '../../../_shared/curia-own-addresses.js';
+
+/** Backlog messages counted per mailbox, at most; past it the count reads "over". */
+export const BACKLOG_COUNT_CAP = 200;
+/** The short sweep onboarding offers, in days before the start line. */
+export const SWEEP_OFFER_DAYS = 14;
+/** Pages read per mailbox, at most: room for filtered (Curia's own) mail alongside the cap. */
+const BACKLOG_PAGE_CAP = Math.ceil(BACKLOG_COUNT_CAP / NYLAS_MAX_LIST_LIMIT) * 2;
 
 export class OnboardingTriageReleaseHandler implements ToolHandler {
   async execute(ctx: ToolContext): Promise<ToolResult> {
@@ -37,7 +52,7 @@ export class OnboardingTriageReleaseHandler implements ToolHandler {
       }
       await svc.releaseTriageHold();
       ctx.log.info({ taskId: parent.id }, 'onboarding: triage hold released');
-      return { success: true, data: { released: true } };
+      return { success: true, data: { released: true, mailboxes: await backlogCounts(ctx) } };
     } catch (err) {
       ctx.log.error({ err }, 'onboarding-triage-release failed');
       return { success: false, error: err instanceof Error ? err.message : String(err) };
@@ -59,4 +74,83 @@ async function completedRunTask(
   const task = await repo.getTask(state.taskId);
   if (!task || task.status !== 'done' || task.parentTaskId || task.createdBy !== ONBOARDING_CREATED_BY) return null;
   return task;
+}
+
+/** One mailbox's backlog, as the tool returns it. */
+type BacklogEntry = {
+  mailbox: string;
+  mailbox_label: string;
+  /** Null: a legacy mailbox with no start line, whose unread mail is all triaged. */
+  triage_start_at: string | null;
+  unread_before_start?: number;
+  /** In the SWEEP_OFFER_DAYS days before the start line. */
+  unread_in_sweep_window?: number;
+  /** True when counting stopped at BACKLOG_COUNT_CAP: both counts are "over". */
+  counts_over?: boolean;
+  count_error?: string;
+};
+
+/**
+ * Each live mailbox's unread backlog. Never throws: the hold is already lifted, so a mailbox that
+ * cannot be counted says so in its entry and the release still stands.
+ */
+async function backlogCounts(ctx: ToolContext): Promise<BacklogEntry[] | { count_error: string }> {
+  const mailboxes = ctx.principalMailboxes;
+  if (!mailboxes) return { count_error: 'No principal mailbox is available to count.' };
+  try {
+    const list = await mailboxes.list();
+    const curiaEmails = await curiaOwnAddresses(ctx, 'onboarding-triage-release');
+    return await Promise.all(list.map(async (m): Promise<BacklogEntry> => {
+      const base = { mailbox: m.id, mailbox_label: m.label, triage_start_at: m.triageStartAt?.toISOString() ?? null };
+      if (!m.triageStartAt) return base;
+      try {
+        const client = await mailboxes.ceoClient(m.id, ctx.log, ctx);
+        return { ...base, ...await countBacklog(client, curiaEmails, m.triageStartAt) };
+      } catch (err) {
+        ctx.log.warn({ mailboxId: m.id, ...grantSafeErrorFields(err) }, 'onboarding-triage-release: backlog count failed');
+        return { ...base, count_error: 'The unread backlog could not be counted.' };
+      }
+    }));
+  } catch (err) {
+    ctx.log.warn({ ...grantSafeErrorFields(err) }, 'onboarding-triage-release: could not list mailboxes to count');
+    return { count_error: 'The mailboxes could not be listed to count their backlog.' };
+  }
+}
+
+type BacklogPage = { messages: Array<Parameters<typeof isTriageCandidate>[0]>; nextCursor?: string };
+
+/**
+ * Unread INBOX mail before the start line, newest first, with the keep rule triage uses (so
+ * Curia's own mail is not counted), stopping at BACKLOG_COUNT_CAP. May throw.
+ */
+export async function countBacklog(
+  client: { listMessagesPage(o: { folder: string; unread: boolean; receivedBefore: number; limit: number; pageToken?: string }): Promise<BacklogPage> },
+  curiaEmails: ReadonlySet<string>,
+  startAt: Date,
+): Promise<{ unread_before_start: number; unread_in_sweep_window: number; counts_over?: true }> {
+  const startSec = Math.floor(startAt.getTime() / 1000);
+  const windowSec = startSec - SWEEP_OFFER_DAYS * 86_400;
+  let total = 0;
+  let inWindow = 0;
+  let cursor: string | undefined;
+  for (let page = 0; page < BACKLOG_PAGE_CAP; page++) {
+    const fetched = await client.listMessagesPage({
+      // received_before is inclusive: the start line's own second is triage's.
+      folder: 'INBOX', unread: true, receivedBefore: startSec - 1, limit: NYLAS_MAX_LIST_LIMIT,
+      ...(cursor ? { pageToken: cursor } : {}),
+    });
+    for (const m of fetched.messages) {
+      // Checked here too, so a provider that ignores received_before cannot count triaged mail.
+      if (!isTriageCandidate(m, curiaEmails) || m.date >= startSec) continue;
+      total += 1;
+      if (m.date >= windowSec) inWindow += 1;
+      if (total > BACKLOG_COUNT_CAP) {
+        return { unread_before_start: BACKLOG_COUNT_CAP, unread_in_sweep_window: Math.min(inWindow, BACKLOG_COUNT_CAP), counts_over: true };
+      }
+    }
+    // A cursor equal to the one just read would page in place forever.
+    if (!fetched.nextCursor || fetched.nextCursor === cursor) return { unread_before_start: total, unread_in_sweep_window: inWindow };
+    cursor = fetched.nextCursor;
+  }
+  return { unread_before_start: total, unread_in_sweep_window: inWindow, counts_over: true };
 }
