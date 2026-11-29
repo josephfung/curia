@@ -3239,7 +3239,7 @@ async function main(): Promise<void> {
   }
   const infraLlmRouter = new LLMProviderRouter(modelRegistry, providerRegistry);
   const infraLlmService = new InfraLlmService(infraLlmRouter, modelRouter, bus, logger, modelRegistry);
-  // After-the-turn intent check (#2765): labels each live principal turn once it has replied,
+  // After-the-turn intent check (#2765): labels each live principal turn once it has finished,
   // for the report on whether on-demand skills load when the principal's words call for them.
   const intentChecker = new IntentChecker({
     bus,
