@@ -180,7 +180,6 @@ describe('renderPinnedContextBlock', () => {
     );
   });
 
-  // The document's OKF text always holds frontmatter, so only its body can say it is empty (#2756).
   it.each([
     ['an empty body', ''],
     ['a whitespace-only body', '  \n\t\n'],
