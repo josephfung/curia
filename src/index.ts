@@ -1254,10 +1254,9 @@ async function main(): Promise<void> {
       secretsService.get('channel.voice.tts_voice'),
       secretsService.get('channel.voice.cartesia_voice_id'),
     ]);
-    return voiceForProvider(ttsSide, {
-      ttsVoice: saved ?? config.voiceTtsVoice,
-      cartesiaVoiceId: previous ?? config.voiceCartesiaVoiceId,
-    });
+    // The vault only. The boot config came from the same keys, so falling back
+    // to it would bring back a voice that was deleted since.
+    return voiceForProvider(ttsSide, { ttsVoice: saved, cartesiaVoiceId: previous });
   };
   // Per sentence only. The voice list reads the vault directly, and a save forgets this.
   const readSpokenVoice = rememberVoice(readSpokenVoiceNow);

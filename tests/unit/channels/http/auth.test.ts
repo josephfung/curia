@@ -55,6 +55,8 @@ describe('bypassesBearerAuth', () => {
     '/api/push/config',
     '/api/grant-recommendations',
     '/api/identity/me',
+    '/api/speech/voices',
+    '/api/speech/preview',
     '/api/setup/status',
     '/api/onboarding/status',
     '/api/onboarding/start',
@@ -82,6 +84,7 @@ describe('bypassesBearerAuth', () => {
     '/api/mailbox-signinx',
     '/api/onboarding-export',
     '/api/operators',
+    '/api/speechx',
     '/*',
   ])('enforces bearer auth on %s', (url) => {
     expect(bypassesBearerAuth(url)).toBe(false);
