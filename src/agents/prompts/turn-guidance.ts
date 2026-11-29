@@ -35,6 +35,29 @@ export const SCHEDULING_SKILL_KEYS = [
 ] as const;
 export type SchedulingSkillKey = (typeof SCHEDULING_SKILL_KEYS)[number];
 
+/**
+ * The skill's reference file each key loads with it (skills/scheduling/references/). A
+ * triggered turn gets the shared rules and only the rules for its kind of request: with the
+ * whole skill, the specific rules were followed less often than the targeted texts they
+ * replaced (#2804 A/B, 2026-11-28).
+ */
+export const SCHEDULING_REFERENCE_BY_KEY: Readonly<Record<SchedulingSkillKey, string>> = {
+  'running-late': 'running-late.md',
+  'booking-link': 'booking-page.md',
+  'make-room': 'make-room.md',
+  'reschedule': 'reschedule.md',
+  'acquaintance-time-request': 'time-request.md',
+};
+
+/** The reference files for the scheduling keys among `keys`, in key order, without repeats. */
+export function schedulingReferencesFor(keys: readonly string[]): string[] {
+  const refs: string[] = [];
+  for (const k of SCHEDULING_SKILL_KEYS) {
+    if (keys.includes(k)) refs.push(SCHEDULING_REFERENCE_BY_KEY[k]);
+  }
+  return refs;
+}
+
 /** A trigger whose guidance is rendered into the turn. Rendering order is TURN_GUIDANCE_ORDER. */
 type TextGuidanceKey =
   | 'principal-reply-shaped'

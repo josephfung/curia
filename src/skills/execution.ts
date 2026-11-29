@@ -2402,6 +2402,7 @@ export class ExecutionLayer {
   resolveSkillActivationForAgent(
     skillName: string,
     agentId: string,
+    reference?: string,
   ): import('./skill-activation.js').SkillActivationResult | import('./skill-activation.js').SkillActivationFailure {
     if (!this.skillRegistry) {
       return { error: 'skillRegistry not configured on ExecutionLayer' };
@@ -2411,6 +2412,7 @@ export class ExecutionLayer {
       skillRegistry: this.skillRegistry,
       toolRegistry: this.registry,
       agentId,
+      ...(reference !== undefined ? { reference } : {}),
     });
   }
 

@@ -56,7 +56,7 @@ import { sanitizeOutput } from '../skills/sanitize.js';
 import { prepareAgentResponseContent } from '../dispatch/no-reply.js';
 import { splitRelayNote } from './principal-note.js';
 import { stripOutboundContextPreamble } from '../dispatch/outbound-context.js';
-import { parseTurnGuidanceKeys, renderTurnGuidance, SCHEDULING_SKILL_KEYS, verificationCodeReceivedLines } from './prompts/turn-guidance.js';
+import { parseTurnGuidanceKeys, renderTurnGuidance, SCHEDULING_SKILL_KEYS, schedulingReferencesFor, verificationCodeReceivedLines } from './prompts/turn-guidance.js';
 import { turnLengthReminder } from '../identity/length.js';
 import { parsePrincipalBacklog, renderBacklogLine } from './prompts/backlog-line.js';
 import { parseAwaitingAnswers, renderAwaitingAnswers } from './prompts/awaiting-answers.js';
@@ -101,6 +101,7 @@ import {
   SKILL_ACTIVATE_TOOL_NAME,
   buildSkillActivationToolResult,
   formatActivatedSkillInstructionBlock,
+  formatSkillReferenceBlock,
   parseSkillActivationProtocol,
   selectActiveSkillsForWake,
   type SkillActivationResult,
@@ -695,6 +696,30 @@ export class AgentRuntime {
     return instructionBlocks;
   }
 
+  /**
+   * One block per reference file of `skillName`, for a trigger that pre-loads the rules for
+   * its kind of request with the skill (#2765). A file that fails to load is logged and
+   * skipped: the skill body lists the files, so the model can still load it.
+   */
+  private loadSkillReferenceBlocks(skillName: string, references: readonly string[]): string[] {
+    const { executionLayer, agentId, logger } = this.config;
+    if (!executionLayer) return [];
+    const blocks: string[] = [];
+    for (const reference of references) {
+      const resolved = executionLayer.resolveSkillActivationForAgent(skillName, agentId, reference);
+      if ('error' in resolved || !resolved.referenceContent) {
+        logger.warn(
+          { agentId, skill: skillName, reference, error: 'error' in resolved ? resolved.error : 'no content' },
+          'Skill reference pre-load skipped',
+        );
+        continue;
+      }
+      const { path, content, truncated } = resolved.referenceContent;
+      blocks.push(formatSkillReferenceBlock(resolved.skill, path, content, truncated));
+    }
+    return blocks;
+  }
+
   /** Apply one activation protocol into tools + append-only tool_result content. */
   private applySkillActivationToTurn(
     activation: SkillActivationResult,
@@ -1241,6 +1266,8 @@ export class AgentRuntime {
     // One set across every appendPreActivated call this turn — a skill named by two
     // paths (wake + carry, declared + learned) must not append its body twice.
     const preActivatedThisTurn = new Set<string>();
+    // Scheduling reference files pre-loaded this turn (#2765), so a drained follow-up adds only new ones.
+    const schedulingReferencesLoaded = new Set<string>();
     const appendPreActivated = async (
       names: string[],
       by: SkillActivationBy,
@@ -1358,6 +1385,13 @@ export class AgentRuntime {
     // report can tell these from the model's own activations.
     if (turnGuidanceKeys.some((k) => (SCHEDULING_SKILL_KEYS as readonly string[]).includes(k))) {
       await appendPreActivated(['scheduling'], 'trigger', 'Scheduling skill pre-activation skipped');
+      // With the skill, only the rules for this kind of request: its reference files. Also
+      // when the skill came by conversation carry, which loads the body alone.
+      if (preActivatedThisTurn.has('scheduling')) {
+        const refs = schedulingReferencesFor(turnGuidanceKeys);
+        for (const block of this.loadSkillReferenceBlocks('scheduling', refs)) preActivatedSkillBlocks.push(block);
+        for (const r of refs) schedulingReferencesLoaded.add(r);
+      }
       // The skill has no tools, so no tool call ever marks it used: touch it here, or the
       // principal's follow-up ("actually make it Monday") would not carry it.
       if (this.config.conversationActiveSkills && preActivatedThisTurn.has('scheduling')) {
@@ -2497,19 +2531,20 @@ export class AgentRuntime {
           // Its guidance used to ride the frame as text; now the skill body goes in, once,
           // ahead of the message, unless this turn already has the skill.
           const drainedKeys = parseTurnGuidanceKeys(input.turnGuidance);
-          if (
-            executionLayer
-            && drainedKeys.some((k) => (SCHEDULING_SKILL_KEYS as readonly string[]).includes(k))
-            && !preActivatedThisTurn.has('scheduling')
-            && !modelActivatedSkills.includes('scheduling')
-          ) {
-            preActivatedThisTurn.add('scheduling');
-            try {
-              const blocks = await this.preActivateSkills(['scheduling'], workingToolDefs ?? [], 'Scheduling skill pre-activation skipped', 'trigger', preActCtx);
-              for (const block of blocks) framed.push({ role: 'system', content: block });
-            } catch (err) {
-              logger.warn({ err, agentId, skill: 'scheduling' }, 'Scheduling skill pre-activation skipped');
+          if (executionLayer && drainedKeys.some((k) => (SCHEDULING_SKILL_KEYS as readonly string[]).includes(k))) {
+            if (!preActivatedThisTurn.has('scheduling') && !modelActivatedSkills.includes('scheduling')) {
+              preActivatedThisTurn.add('scheduling');
+              try {
+                const blocks = await this.preActivateSkills(['scheduling'], workingToolDefs ?? [], 'Scheduling skill pre-activation skipped', 'trigger', preActCtx);
+                for (const block of blocks) framed.push({ role: 'system', content: block });
+              } catch (err) {
+                logger.warn({ err, agentId, skill: 'scheduling' }, 'Scheduling skill pre-activation skipped');
+              }
             }
+            // The follow-up's kind of request may differ from the turn's: add its files only.
+            const refs = schedulingReferencesFor(drainedKeys).filter((r) => !schedulingReferencesLoaded.has(r));
+            for (const block of this.loadSkillReferenceBlocks('scheduling', refs)) framed.push({ role: 'system', content: block });
+            for (const r of refs) schedulingReferencesLoaded.add(r);
           }
           framed.push(frameInjectedInput(input, {
             exitDrain: drainPoint === 'exit',
