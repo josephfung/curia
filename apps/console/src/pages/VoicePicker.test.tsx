@@ -90,4 +90,51 @@ describe('VoicePicker save', () => {
     expect(card('Marius').getAttribute('aria-checked')).toBe('false');
     expect(container.textContent).toContain('Could not save the voice.');
   });
+
+  it('shows the voice the vault holds when a failed save had written it', async () => {
+    let stored = 'alba';
+    mocks.apiFetch.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === '/api/speech/voices') {
+        return new Response(JSON.stringify({ selected: stored, voices: [{ id: 'alba', name: 'Alba', credit: 'x' }, { id: 'marius', name: 'Marius', credit: 'y' }] }));
+      }
+      if (path === '/api/speech/selection') return new Response(JSON.stringify({ stt: 'local', tts: 'local' }));
+      if (init?.method === 'PUT') {
+        stored = (JSON.parse(String(init.body)) as { value: string }).value;
+        return new Response('{}', { status: 500 }); // written, then the audit failed
+      }
+      return new Response('{}', { status: 404 });
+    });
+    await act(async () => { root.render(<VoicePicker />); });
+    const card = (name: string): HTMLElement =>
+      [...container.querySelectorAll('[role="radio"]')].find((r) => r.textContent?.startsWith(name)) as HTMLElement;
+    await act(async () => { card('Marius').click(); });
+    expect(card('Marius').getAttribute('aria-checked')).toBe('true');
+    expect(container.textContent).toContain('Saved. The next call uses this voice.');
+  });
+
+  it('sends one save at a time', async () => {
+    const puts: string[] = [];
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => { release = r; });
+    mocks.apiFetch.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === '/api/speech/voices') {
+        return new Response(JSON.stringify({ selected: 'alba', voices: [{ id: 'alba', name: 'Alba', credit: 'x' }, { id: 'marius', name: 'Marius', credit: 'y' }, { id: 'jean', name: 'Jean', credit: 'z' }] }));
+      }
+      if (path === '/api/speech/selection') return new Response(JSON.stringify({ stt: 'local', tts: 'local' }));
+      if (init?.method === 'PUT') {
+        puts.push((JSON.parse(String(init.body)) as { value: string }).value);
+        await gate;
+        return new Response('{}', { status: 200 });
+      }
+      return new Response('{}', { status: 404 });
+    });
+    await act(async () => { root.render(<VoicePicker />); });
+    const card = (name: string): HTMLElement =>
+      [...container.querySelectorAll('[role="radio"]')].find((r) => r.textContent?.startsWith(name)) as HTMLElement;
+    await act(async () => { card('Marius').click(); });
+    await act(async () => { card('Jean').click(); });
+    await act(async () => { release(); });
+    expect(puts).toEqual(['marius']);
+    expect(card('Marius').getAttribute('aria-checked')).toBe('true');
+  });
 });

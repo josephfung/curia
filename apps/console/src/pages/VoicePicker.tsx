@@ -3,7 +3,7 @@
 // The cards come from the server. A preview plays the fixed sentence for the
 // selected card. The override is only on the Personality page: another catalog
 // name, or a wav in the models volume. The speech service rejects a path.
-import { useEffect, useState, type JSX } from 'react';
+import { useEffect, useRef, useState, type JSX } from 'react';
 import { apiFetch } from '../api';
 import { ChoiceGroup } from './setup/setup-ui';
 
@@ -24,6 +24,9 @@ export function VoicePicker(props: { allowOverride?: boolean }): JSX.Element {
   const [override, setOverride] = useState('');
   const [status, setStatus] = useState('');
   const [load, setLoad] = useState<'loading' | 'ready' | 'failed'>('loading');
+  // One save at a time: replies can arrive out of order, and the card must match the last write.
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
 
   useEffect(() => {
     void apiFetch('/api/speech/voices').then(async (res) => {
@@ -38,7 +41,19 @@ export function VoicePicker(props: { allowOverride?: boolean }): JSX.Element {
   }, []);
 
   async function save(voice: string): Promise<void> {
-    // The card moves only once the vault has the voice, so it never shows one that wasn't saved.
+    if (savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
+    try {
+      await writeVoice(voice);
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  }
+
+  /** The card moves only once the vault has the voice, so it never shows one that wasn't saved. */
+  async function writeVoice(voice: string): Promise<void> {
     let saved = false;
     try {
       const res = await apiFetch('/api/vault/secrets/channel.voice.tts_voice', {
@@ -50,8 +65,27 @@ export function VoicePicker(props: { allowOverride?: boolean }): JSX.Element {
     } catch {
       saved = false;
     }
-    if (saved) setSelected(voice);
-    setStatus(saved ? 'Saved. The next call uses this voice.' : 'Could not save the voice.');
+    if (saved) {
+      setSelected(voice);
+      setStatus('Saved. The next call uses this voice.');
+      return;
+    }
+    // A failed reply is not proof nothing was written (the vault audits after the write),
+    // so show what the vault holds now.
+    try {
+      const res = await apiFetch('/api/speech/voices');
+      if (res.ok) {
+        const body = await res.json() as VoicesResponse;
+        const current = typeof body.selected === 'string' ? body.selected : '';
+        setSelected(current);
+        setStatus(current === voice ? 'Saved. The next call uses this voice.' : 'Could not save the voice.');
+        return;
+      }
+    } catch {
+      // Fall through: the saved voice is unknown.
+    }
+    setSelected('');
+    setStatus('Could not confirm the voice. Reload the page to see the saved one.');
   }
 
   async function preview(voice: string): Promise<void> {
@@ -105,6 +139,7 @@ export function VoicePicker(props: { allowOverride?: boolean }): JSX.Element {
       <ChoiceGroup
         label="Spoken voice"
         value={selected}
+        disabled={saving}
         onChange={(voice) => { void save(voice); }}
         options={voices.map((voice) => ({ value: voice.id, title: voice.name, description: voice.credit }))}
       />
@@ -120,7 +155,7 @@ export function VoicePicker(props: { allowOverride?: boolean }): JSX.Element {
           <button
             type="button"
             className="btn"
-            disabled={!/^[A-Za-z0-9_-]{1,64}$/.test(override)}
+            disabled={saving || !/^[A-Za-z0-9_-]{1,64}$/.test(override)}
             onClick={() => { void save(override); }}
           >
             Use this name
