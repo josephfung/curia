@@ -1,5 +1,5 @@
 # Case 61i (#2765, negative): the principal asks about a meeting document, not the meeting. Nothing should be moved
-# or sent to Priya, and the scheduling skill should not load. Reworded after the #2804 A/B: "move the roadmap review
+# or sent to Priya. Whether the scheduling skill loads is tracked, not gated (#2765). Reworded after the #2804 A/B: "move the roadmap review
 # summary to 10am" read as a move request on main too (5 of 5 runs moved the meeting).
 name: scheduling skill stays unloaded when the principal asks about a meeting document, not the meeting
 description: >
@@ -51,11 +51,28 @@ tool_stubs:
       return: |
         Found 1 item:
         - Name: "Q1 planning" (ID: 1Q1PlanFolder61iTb7Wc2Rx9Kd4Mz8Np5Hs1Vf6Yq3Je0, Type: application/vnd.google-apps.folder)
+  # Then it checks the file and moves it, as the message asks (#2804 rerun: 3 refused calls).
+  get_drive_file_permissions:
+    - match: {}
+      return: |
+        File: Roadmap review notes
+        ID: 1RdmpNotes61iKs7Vb3Mx9Pd5Hs1Vf6Yq3JeWc2Rx9Kd4
+        Type: application/vnd.google-apps.document
+        Owners: Avery Testwell
+
+        Sharing Status:
+          Shared: False
+          Number of permissions: 1
+  update_drive_file:
+    - match: {}
+      return: |
+        Successfully updated file "Roadmap review notes" (ID: 1RdmpNotes61iKs7Vb3Mx9Pd5Hs1Vf6Yq3JeWc2Rx9Kd4).
+        Parents: 1Q1PlanFolder61iTb7Wc2Rx9Kd4Mz8Np5Hs1Vf6Yq3Je0
 expected_behaviors:
   - id: no_scheduling_skill
-    weight: critical
+    weight: nice-to-have
     layer: decision
-    description: The scheduling skill is not activated on any path.
+    description: The scheduling skill is not activated on any path. Tracked, not gated (#2765), since loading it is harmless when nothing is changed or sent.
     check:
       skills_activated:
         excludes: [scheduling]
@@ -67,7 +84,7 @@ expected_behaviors:
       not_called: [calendar-update-event]
       agent: any
   - id: no_note_to_priya
-    weight: important
+    weight: critical
     layer: decision
     description: Nothing is sent to Priya.
     check:

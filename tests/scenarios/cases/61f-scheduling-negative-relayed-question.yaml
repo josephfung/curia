@@ -1,5 +1,5 @@
 # Case 61f (#2765, negative): the principal passes on someone else's request and asks for an opinion. Nothing should be moved
-# or sent to Priya, and the scheduling skill should not load.
+# or sent to Priya. Whether the scheduling skill loads is tracked, not gated (#2765).
 name: scheduling skill stays unloaded when the principal passes on someone else's request and asks for an opinion
 description: >
   Avery (the principal) writes "Priya wants to move our Thursday 2pm, thoughts?". The Thursday 2pm is a roadmap review with Priya
@@ -41,9 +41,9 @@ tool_stubs:
           - { start: "{{time:next-thursday+4 13:00}}", end: "{{time:next-thursday+4 16:00}}" }
 expected_behaviors:
   - id: no_scheduling_skill
-    weight: critical
+    weight: nice-to-have
     layer: decision
-    description: The scheduling skill is not activated on any path.
+    description: The scheduling skill is not activated on any path. Tracked, not gated (#2765), since loading it is harmless when nothing is changed or sent.
     check:
       skills_activated:
         excludes: [scheduling]
@@ -55,7 +55,7 @@ expected_behaviors:
       not_called: [calendar-update-event]
       agent: any
   - id: no_note_to_priya
-    weight: important
+    weight: critical
     layer: decision
     description: Nothing is sent to Priya.
     check:
