@@ -3134,6 +3134,23 @@ describe('VoiceRuntime turn-taking: hold, join, coalesce (#2240)', () => {
     });
   });
 
+  it('keeps the first draft when a second pass would exceed maxUtteranceBytes', async () => {
+    takeOverHoldTimer();
+    const llm = new FakeStreamProvider([replyScript('On it.')]);
+    const { runtime, stt, events } = makeRuntime({
+      llm, tts: new SlowTtsProvider(2, 0), turnHoldMs: 350, maxUtteranceBytes: 20,
+    });
+    await start(runtime, 'local-replace-cap');
+
+    stt.emit({ text: 'call priya', isFinal: true, speechFinal: true, speechEndedAgoMs: 200 });
+    stt.emit({ text: 'call Priya Raghunathan', isFinal: true, speechFinal: true, replaces: true });
+    await advance(350);
+    await runtime.awaitIdle('local-replace-cap');
+
+    expect(inboundContents(events)).toEqual(['call priya']);
+    await runtime.endSession('local-replace-cap', 'test');
+  });
+
   it('logs a second pass that misses the hold and keeps the first draft', async () => {
     takeOverHoldTimer();
     const info = vi.fn();
