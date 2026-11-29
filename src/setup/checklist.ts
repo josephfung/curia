@@ -249,16 +249,17 @@ async function checkVoice(deps: SetupCheckDeps, route: VoiceRoute | null): Promi
   const speech = await deps.speechProviders();
   if (speech.stt === 'local' || speech.tts === 'local') {
     const service = speech.service;
-    if (!service || service.result === 'skipped') {
-      return { done: false, detail: "The speech service isn't part of this install. Add the speech profile, or choose cloud speech." };
-    }
-    if (service.result !== 'ok') {
-      const downloading = service.detail?.phase === 'downloading' || service.detail?.phase === 'download' || service.detail?.message?.toLowerCase().includes('download') === true;
+    if (!service || service.result !== 'ok') {
+      const detail = service?.detail;
+      const downloading = detail?.phase === 'downloading' || detail?.phase === 'download' || detail?.message?.toLowerCase().includes('download') === true;
       if (downloading) {
-        const pct = typeof service.detail?.progress === 'number' ? ` (${Math.round(service.detail.progress * 100)}%)` : '';
+        const pct = typeof detail?.progress === 'number' ? ` (${Math.round(detail.progress * 100)}%)` : '';
         return { done: false, detail: `Speech models are downloading${pct}.` };
       }
-      return { done: false, detail: "The speech service isn't reachable." };
+      // Setup always probes a URL, so a service missing from the install reads as unreachable too.
+      return !service || detail?.message === 'speech service unreachable'
+        ? { done: false, detail: "The speech service isn't reachable. Start it with the speech profile, or choose cloud speech." }
+        : { done: false, detail: "The speech service isn't reachable." };
     }
   }
   if (speech.stt === 'deepgram' && !speech.deepgramKey) return { done: false, detail: 'Add the Deepgram API key.' };

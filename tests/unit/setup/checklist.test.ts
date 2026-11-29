@@ -252,7 +252,16 @@ describe('evaluateChecklist', () => {
           deepgramKey: false, cartesiaKey: false, voiceKey: false,
         }),
       }));
-      expect(task(down, 'voice').detail).toBe("The speech service isn't reachable.");
+      expect(task(down, 'voice').detail).toBe("The speech service isn't reachable. Start it with the speech profile, or choose cloud speech.");
+      // Up, but its models failed to load: not a missing service.
+      const failed = await evaluateChecklist(catalog, deps({
+        speechProviders: async () => ({
+          stt: 'local', tts: 'local',
+          service: { result: 'fail', detail: { ready: false, phase: 'error', message: 'model load failed' } },
+          deepgramKey: false, cartesiaKey: false, voiceKey: false,
+        }),
+      }));
+      expect(task(failed, 'voice').detail).toBe("The speech service isn't reachable.");
       const cloud = await evaluateChecklist(catalog, deps({
         speechProviders: async () => ({
           stt: 'deepgram', tts: 'cartesia', service: null, deepgramKey: false, cartesiaKey: true, voiceKey: true,
