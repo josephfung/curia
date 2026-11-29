@@ -430,7 +430,7 @@ describe('WorkingMemory — context summarization', () => {
     expect(maxInFlightA).toBe(1);
   });
 
-  it('logs a failed background pass at warn and still returns the turn (#2266)', async () => {
+  it('logs a failed background pass at error and still returns the turn (#2266, #2812)', async () => {
     const provider: LLMProvider = {
       id: 'mock',
       chat: vi.fn().mockRejectedValue(new Error('summarizer down')),
@@ -457,12 +457,12 @@ describe('WorkingMemory — context summarization', () => {
       memory.addTurn(CONV, AGENT, { role: 'user', content: 'Message' }, { summarize: 'background' }),
     ).resolves.toBeUndefined();
 
-    await vi.waitFor(() => expect(warn).toHaveBeenCalledOnce());
-    expect(warn).toHaveBeenCalledWith(
+    await vi.waitFor(() => expect(error).toHaveBeenCalledOnce());
+    expect(error).toHaveBeenCalledWith(
       expect.objectContaining({ conversationId: CONV }),
       expect.stringContaining('background summarization failed'),
     );
-    expect(error).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
   });
 
   function overThresholdPool(): DbPool {

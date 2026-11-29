@@ -129,7 +129,7 @@ interface StorageBackend {
  *
  * When a `SummarizationConfig` is provided, the Postgres backend automatically
  * summarizes old turns once the active count exceeds `threshold`. A write that
- * passes `summarize: 'background'` (voice does) returns after the insert and
+ * passes `summarize: 'background'` (agent turns and voice do) returns after the insert and
  * runs that pass in the background; other writes wait for it. Passes for one
  * conversation and agent are serialized. Summarized turns are marked
  * `archived = true` in the DB (retained for audit) and replaced in active
@@ -343,8 +343,8 @@ export const CONTACT_RECENT_HISTORY_SQL = `SELECT role, content, conversation_id
 class PostgresBackend implements StorageBackend {
   /**
    * Tail of the summarization chain for one conversation and agent.
-   * The next pass starts only after the previous one settles, so two voice
-   * turns that both cross the threshold cannot archive at the same time (#2266).
+   * The next pass starts only after the previous one settles, so two background
+   * writes that both cross the threshold cannot archive at the same time (#2266).
    * The kept-row check in the archive transaction is the backstop for a writer
    * outside this process.
    */
@@ -433,12 +433,13 @@ class PostgresBackend implements StorageBackend {
 
     // After writing, check whether we've crossed the summarization threshold.
     // Summarization is best-effort: the turn row is already stored.
-    // `summarize: 'background'` (set by VoiceRuntime) returns here and runs
-    // the pass off this call — awaiting the condensation call is 4–5s of
-    // silence before a spoken reply (#2266). Other writes still wait.
+    // `summarize: 'background'` (set by AgentRuntime and VoiceRuntime) returns
+    // here and runs the pass off this call — awaiting the condensation call is
+    // seconds of delay before a reply (#2266, #2812). Inline writes (web push)
+    // still wait.
     // A failure of an inline pass is logged and swallowed here so the caller
     // is not failed for a condensation error; a background failure is logged
-    // at warn on the chain instead.
+    // on the chain instead.
     // DB retries for the post-LLM persistence half live inside maybeSummarize —
     // wrapping the whole call would re-bill the summarization LLM on a DB blip.
     if (this.summarization) {
@@ -479,7 +480,10 @@ class PostgresBackend implements StorageBackend {
       () => undefined,
       (err: unknown) => {
         if (!background) return;
-        this.logger.warn(
+        // Error, not warn: agent turns and voice both write in the background
+        // (#2812), so this is where nearly every failure lands. A persistent one
+        // (retired model, provider auth) means context grows every turn.
+        this.logger.error(
           { err, conversationId, agentId },
           'working_memory: background summarization failed — turn written, context window will grow until next successful pass',
         );
