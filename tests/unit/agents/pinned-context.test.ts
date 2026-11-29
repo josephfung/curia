@@ -4,7 +4,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { resolve } from 'node:path';
 import pino from 'pino';
 import { loadAgentConfig } from '../../../src/agents/loader.js';
-import type { WorkingDocsRepo } from '../../../src/db/working-docs-repo.js';
+import type { Pool } from 'pg';
+import { WorkingDocsRepo, type WorkingDocRow } from '../../../src/db/working-docs-repo.js';
 import {
   createPinnedContextReader,
   DEFAULT_PINNED_CONTEXT_WARN_CHARS,
@@ -15,6 +16,28 @@ import {
 } from '../../../src/agents/pinned-context.js';
 
 const silent = pino({ level: 'silent' });
+
+/**
+ * A reader over the real OKF serializer, so a test sees the `content` a live document
+ * really has: frontmatter first, whatever the body (#2756).
+ */
+function okfReader(body: string): PinnedContextReader {
+  const serializer = new WorkingDocsRepo({} as Pool, silent);
+  const row = {
+    path: '/shared/inbox/rules.md',
+    type: 'agent-settings',
+    frontmatter: { title: 'Inbox rules' },
+    body,
+    version: 2,
+    // Only the fields the reader and toOkf read; the rest of the row is irrelevant here.
+  } as unknown as WorkingDocRow;
+  const repo = {
+    read: vi.fn(async () => row),
+    existsAtPath: vi.fn(async () => true),
+    toOkf: (doc: WorkingDocRow) => serializer.toOkf(doc),
+  } as unknown as WorkingDocsRepo;
+  return createPinnedContextReader({ workingDocsRepo: repo, logger: silent });
+}
 
 function reader(overrides: Partial<PinnedContextReader> = {}): PinnedContextReader {
   return {
@@ -109,7 +132,7 @@ describe('renderPinnedContextBlock', () => {
   it('renders each doc with its path, version and full content, and each config value', async () => {
     const content = '---\ntype: agent-settings\n---\n## Board mail\n- Do: label BOARD';
     const block = await renderPinnedContextBlock(entries, reader({
-      readDoc: vi.fn(async () => ({ status: 'live' as const, version: 7, content })),
+      readDoc: vi.fn(async () => ({ status: 'live' as const, version: 7, content, blank: false })),
       readConfig: vi.fn(async () => 'on'),
     }), { agentId: 'a', logger: silent });
     expect(block).toContain('## Pinned context');
@@ -120,7 +143,9 @@ describe('renderPinnedContextBlock', () => {
 
   it('reads fresh on every call', async () => {
     let version = 1;
-    const r = reader({ readDoc: vi.fn(async () => ({ status: 'live' as const, version, content: `v${version}` })) });
+    const r = reader({
+      readDoc: vi.fn(async () => ({ status: 'live' as const, version, content: `v${version}`, blank: false })),
+    });
     const opts = { agentId: 'a', logger: silent };
     expect(await renderPinnedContextBlock(entries, r, opts)).toContain('(version 1)');
     version = 2;
@@ -155,14 +180,40 @@ describe('renderPinnedContextBlock', () => {
     );
   });
 
-  it('renders an empty document and a blank config value explicitly, without fences', async () => {
-    const block = await renderPinnedContextBlock(entries, reader({
-      readDoc: vi.fn(async () => ({ status: 'live' as const, version: 2, content: '  \n' })),
+  // The document's OKF text always holds frontmatter, so only its body can say it is empty (#2756).
+  it.each([
+    ['an empty body', ''],
+    ['a whitespace-only body', '  \n\t\n'],
+  ])('renders an existing document with %s as empty, with its version and no fence', async (_label, body) => {
+    const block = await renderPinnedContextBlock(entries.slice(0, 1), okfReader(body), { agentId: 'a', logger: silent });
+    expect(block).toContain('### Document /shared/inbox/rules.md (version 2)\n_Exists, but has no content yet._');
+    expect(block).not.toContain('```');
+    expect(block).not.toContain('type: agent-settings');
+  });
+
+  it('renders a document with a body as its full OKF text, frontmatter included', async () => {
+    const block = await renderPinnedContextBlock(
+      entries.slice(0, 1), okfReader('## Board mail\n- Do: label BOARD\n'), { agentId: 'a', logger: silent },
+    );
+    expect(block).toContain('### Document /shared/inbox/rules.md (version 2)\n```\n---\n');
+    expect(block).toContain('type: agent-settings');
+    expect(block).toContain('title: Inbox rules');
+    expect(block).toContain('## Board mail\n- Do: label BOARD\n```');
+  });
+
+  it('renders a blank config value explicitly, without a fence', async () => {
+    const block = await renderPinnedContextBlock(entries.slice(1), reader({
       readConfig: vi.fn(async () => '   '),
     }), { agentId: 'a', logger: silent });
-    expect(block).toContain('### Document /shared/inbox/rules.md (version 2)\n_Exists, but has no content yet._');
     expect(block).toContain('### Config ceo_inbox/decision_tagging\n_Set, but blank._');
     expect(block).not.toContain('```');
+  });
+
+  it('renders a live read with no blank flag as unavailable, not as content', async () => {
+    const block = await renderPinnedContextBlock(entries.slice(0, 1), reader({
+      readDoc: vi.fn(async () => ({ status: 'live', version: 1, content: 'x' }) as unknown as null),
+    }), { agentId: 'a', logger: silent });
+    expect(block).toContain('### Document /shared/inbox/rules.md\n_Unavailable this turn');
   });
 
   it('renders many entries when every one is missing, one block per entry', async () => {
@@ -189,7 +240,7 @@ describe('renderPinnedContextBlock', () => {
     const block = await renderPinnedContextBlock(many, reader({
       readDoc: vi.fn(async (path: string) => (path === '/shared/bad.md'
         ? ({ status: 'live', version: 1, content: 42 } as unknown as null)
-        : { status: 'live' as const, version: 1, content: 'ok' })),
+        : { status: 'live' as const, version: 1, content: 'ok', blank: false })),
       readConfig: vi.fn(async () => ({ not: 'a string' }) as unknown as string),
     }), { agentId: 'a', logger: silent });
     expect(block).toContain('### Document /shared/bad.md\n_Unavailable this turn');
@@ -225,7 +276,7 @@ describe('renderPinnedContextBlock', () => {
     const content = 'x'.repeat(50);
     const block = await renderPinnedContextBlock(entries.slice(0, 1), reader({
       warnChars: 10,
-      readDoc: vi.fn(async () => ({ status: 'live' as const, version: 1, content })),
+      readDoc: vi.fn(async () => ({ status: 'live' as const, version: 1, content, blank: false })),
     }), { agentId: 'a', logger });
     expect(block).toContain(content);
     expect(warn).toHaveBeenCalledTimes(1);
@@ -235,7 +286,7 @@ describe('renderPinnedContextBlock', () => {
   it('fences a document that contains its own code fence', async () => {
     const content = 'Rule\n```\ncode\n```';
     const block = await renderPinnedContextBlock(entries.slice(0, 1), reader({
-      readDoc: vi.fn(async () => ({ status: 'live' as const, version: 1, content })),
+      readDoc: vi.fn(async () => ({ status: 'live' as const, version: 1, content, blank: false })),
     }), { agentId: 'a', logger: silent });
     expect(block).toContain(`\`\`\`\`\n${content}\n\`\`\`\``);
   });
@@ -243,7 +294,7 @@ describe('renderPinnedContextBlock', () => {
 
 describe('createPinnedContextReader', () => {
   it('serializes a live document as OKF with its version, and tells archived from never written', async () => {
-    const row = { version: 4 };
+    const row = { version: 4, body: 'body' };
     const repo = {
       read: vi.fn(async (path: string) => (path === '/shared/a.md' ? row : null)),
       existsAtPath: vi.fn(async (path: string) => path === '/shared/archived.md'),
@@ -252,7 +303,7 @@ describe('createPinnedContextReader', () => {
     const r = createPinnedContextReader({ workingDocsRepo: repo, logger: silent });
     expect(r.warnChars).toBe(DEFAULT_PINNED_CONTEXT_WARN_CHARS);
     expect(await r.readDoc('/shared/a.md'))
-      .toEqual({ status: 'live', version: 4, content: '---\ntype: agent-settings\n---\nbody' });
+      .toEqual({ status: 'live', version: 4, content: '---\ntype: agent-settings\n---\nbody', blank: false });
     expect(await r.readDoc('/shared/archived.md')).toEqual({ status: 'archived' });
     expect(await r.readDoc('/shared/b.md')).toBeNull();
   });
