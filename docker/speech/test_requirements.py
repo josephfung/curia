@@ -53,6 +53,14 @@ class RequirementsTests(unittest.TestCase):
             "uvicorn needs websockets or wsproto to serve /stt; pin one in requirements.txt",
         )
 
+    def test_torch_is_the_cpu_build(self) -> None:
+        # The PyPI torch for linux x86_64 is the CUDA build: ~4GB of nvidia-* and
+        # triton in an image that only runs on CPU. The Dockerfile installs this pin
+        # from PyTorch's CPU index and asserts no CUDA package got in.
+        pins = pinned_packages()
+        self.assertIn("torch", pins, "pin torch explicitly so pocket-tts doesn't pull the CUDA build")
+        self.assertTrue(pins["torch"].endswith("+cpu"), f"torch=={pins['torch']} is not the CPU build")
+
     def test_every_line_is_an_exact_pin(self) -> None:
         # The file says "Pinned." Keep it true, so the image is reproducible.
         self.assertTrue(pinned_packages())
