@@ -76,7 +76,7 @@ describe('scheduling skill (#2765)', () => {
 
   it('keeps who writes, by who they are, in the reschedule file (#2608)', () => {
     const text = forKey('reschedule');
-    expect(text).toContain('with no record, search the web');
+    expect(text).toContain('If your record does not say who they are (only a name and an address), search the web');
     expect(text).toContain('move it once they agree, never as settled');
     expect(text).toContain('write to the assistant');
     expect(text).toContain('a draft in the principal\'s mailbox (ceo-inbox)');
