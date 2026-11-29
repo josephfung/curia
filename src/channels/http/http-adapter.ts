@@ -61,6 +61,7 @@ import { channelRegistryRoutes } from './routes/channel-registry.js';
 import { mcpRegistryRoutes } from './routes/mcp-registry.js';
 import { vaultRoutes } from './routes/vault.js';
 import { voiceRequiredKeys } from '../../speech/selection.js';
+import { voiceForProvider } from '../../speech/voices.js';
 import { speechPreviewRoutes, type SpeechPreviewOptions } from './routes/speech-preview.js';
 import { emailAccountsRoutes } from './routes/email-accounts.js';
 import { nylasSetupRoutes } from './routes/nylas-setup.js';
@@ -652,9 +653,11 @@ export class HttpAdapter implements Channel {
         speechRequirements: async () => {
           const secrets = this.config.secretsService;
           if (!secrets) return [];
-          const [stt, tts, names] = await Promise.all([
+          const [stt, tts, ttsVoice, cartesiaVoiceId, names] = await Promise.all([
             secrets.get('channel.voice.stt_provider'),
             secrets.get('channel.voice.tts_provider'),
+            secrets.get('channel.voice.tts_voice'),
+            secrets.get('channel.voice.cartesia_voice_id'),
             secrets.list(),
           ]);
           return voiceRequiredKeys({
@@ -662,6 +665,8 @@ export class HttpAdapter implements Channel {
             ttsProvider: tts ?? undefined,
             deepgramConfigured: names.includes('channel.voice.deepgram_api_key'),
             cartesiaConfigured: names.includes('channel.voice.cartesia_api_key'),
+            // The same rule as the credential resolver: a legacy cartesia_voice_id counts.
+            voiceConfigured: voiceForProvider('cartesia', { ttsVoice, cartesiaVoiceId }) !== undefined,
           });
         },
         registryService: this.config.registryService,

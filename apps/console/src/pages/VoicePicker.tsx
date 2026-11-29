@@ -38,27 +38,41 @@ export function VoicePicker(props: { allowOverride?: boolean }): JSX.Element {
   }, []);
 
   async function save(voice: string): Promise<void> {
-    setSelected(voice);
-    const res = await apiFetch('/api/vault/secrets/channel.voice.tts_voice', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ value: voice }),
-    });
-    setStatus(res.ok ? 'Saved. The next call uses this voice.' : 'Could not save the voice.');
+    // The card moves only once the vault has the voice, so it never shows one that wasn't saved.
+    let saved = false;
+    try {
+      const res = await apiFetch('/api/vault/secrets/channel.voice.tts_voice', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ value: voice }),
+      });
+      saved = res.ok;
+    } catch {
+      saved = false;
+    }
+    if (saved) setSelected(voice);
+    setStatus(saved ? 'Saved. The next call uses this voice.' : 'Could not save the voice.');
   }
 
   async function preview(voice: string): Promise<void> {
     setStatus('Playing a sample…');
-    const res = await apiFetch('/api/speech/preview', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ voice }),
-    });
-    if (!res.ok) {
-      setStatus('The sample is not ready yet.');
+    let sample: Blob;
+    try {
+      const res = await apiFetch('/api/speech/preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ voice }),
+      });
+      if (!res.ok) {
+        setStatus('The sample is not ready yet.');
+        return;
+      }
+      sample = await res.blob();
+    } catch {
+      setStatus('Could not load the sample.');
       return;
     }
-    const url = URL.createObjectURL(await res.blob());
+    const url = URL.createObjectURL(sample);
     const audio = new Audio(url);
     audio.onended = () => URL.revokeObjectURL(url);
     try {

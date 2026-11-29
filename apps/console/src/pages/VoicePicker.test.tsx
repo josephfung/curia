@@ -17,7 +17,7 @@ let root: Root;
 beforeEach(() => {
   mocks.apiFetch.mockImplementation(async (path: string) => {
     if (path === '/api/speech/voices') {
-      return new Response(JSON.stringify({ selected: 'alba', voices: [{ id: 'alba', name: 'Alba', credit: 'x' }] }));
+      return new Response(JSON.stringify({ selected: 'alba', voices: [{ id: 'alba', name: 'Alba', credit: 'x' }, { id: 'marius', name: 'Marius', credit: 'y' }] }));
     }
     if (path === '/api/speech/selection') return new Response(JSON.stringify({ stt: 'local', tts: 'local' }));
     if (path === '/api/speech/preview') return new Response(new Blob(['wav']));
@@ -56,5 +56,38 @@ describe('VoicePicker preview', () => {
     const revoke = await clickPreview(() => Promise.resolve());
     expect(container.textContent).not.toContain('Playing a sample');
     expect(revoke).not.toHaveBeenCalled();
+  });
+
+  it('shows a failure, not "Playing a sample…", when the preview request rejects', async () => {
+    mocks.apiFetch.mockImplementation(async (path: string) => {
+      if (path === '/api/speech/voices') {
+        return new Response(JSON.stringify({ selected: 'alba', voices: [{ id: 'alba', name: 'Alba', credit: 'x' }] }));
+      }
+      if (path === '/api/speech/selection') return new Response(JSON.stringify({ stt: 'local', tts: 'local' }));
+      throw new TypeError('Failed to fetch');
+    });
+    await clickPreview(() => Promise.resolve());
+    expect(container.textContent).toContain('Could not load the sample.');
+    expect(container.textContent).not.toContain('Playing a sample');
+  });
+});
+
+describe('VoicePicker save', () => {
+  it('keeps the saved card selected when the save fails', async () => {
+    mocks.apiFetch.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === '/api/speech/voices') {
+        return new Response(JSON.stringify({ selected: 'alba', voices: [{ id: 'alba', name: 'Alba', credit: 'x' }, { id: 'marius', name: 'Marius', credit: 'y' }] }));
+      }
+      if (path === '/api/speech/selection') return new Response(JSON.stringify({ stt: 'local', tts: 'local' }));
+      if (init?.method === 'PUT') return new Response('{}', { status: 500 });
+      return new Response('{}', { status: 404 });
+    });
+    await act(async () => { root.render(<VoicePicker />); });
+    const card = (name: string): HTMLElement =>
+      [...container.querySelectorAll('[role="radio"]')].find((r) => r.textContent?.startsWith(name)) as HTMLElement;
+    await act(async () => { card('Marius').click(); });
+    expect(card('Alba').getAttribute('aria-checked')).toBe('true');
+    expect(card('Marius').getAttribute('aria-checked')).toBe('false');
+    expect(container.textContent).toContain('Could not save the voice.');
   });
 });

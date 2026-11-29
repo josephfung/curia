@@ -384,7 +384,7 @@ Pocket speaks Alba until the picker saves one, and Cartesia falls back to
 at the start of each request, so a change applies to the next call. The picker
 is on Setup's Voice step and under Behaviour, Personality. A preview speaks one
 fixed sentence and rejects any text in the request. Pause after punctuation and
-Pocket's temperature stay off unless an operator sets them.
+Pocket's temperature stay off; there is no setting for either.
 
 The models and the default voice:
 
