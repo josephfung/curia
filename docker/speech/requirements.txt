@@ -2,6 +2,10 @@
 # moonshine-voice 0.1.6 publishes manylinux aarch64, so Kokoro is not amd64-only.
 fastapi==0.121.3
 uvicorn==0.38.0
+# uvicorn serves WebSockets only with one of these installed. Without it the /stt
+# upgrade every live call makes gets a 404 (#2470). Not uvicorn[standard]: that also
+# pulls uvloop, httptools and watchfiles, which this service doesn't need.
+websockets==15.0.1
 numpy==2.2.6
 samplerate==0.2.4
 sherpa-onnx==2.0.3
