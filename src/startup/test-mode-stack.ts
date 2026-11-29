@@ -104,6 +104,7 @@ import { discoverAgentManifests, type AgentYamlConfig } from '../agents/loader.j
 import { createPinnedContextReader, type PinnedContextReader } from '../agents/pinned-context.js';
 import type { OnboardingTurnContextSource } from '../onboarding/turn-context.js';
 import { WorkingDocsRepo } from '../db/working-docs-repo.js';
+import { PgConversationActiveSkillsStore, conversationActiveSkillsIdleTtlMs } from '../db/conversation-active-skills.js';
 import { AnthropicProvider } from '../agents/llm/anthropic.js';
 import { OpenRouterProvider } from '../agents/llm/openrouter.js';
 import { BedrockProvider } from '../agents/llm/bedrock.js';
@@ -1674,6 +1675,13 @@ export async function createTestModeStack(options: TestModeStackOptions = {}): P
         options.wrapBullpenService ? options.wrapBullpenService(bullpenService) : bullpenService,
       ),
       conversationEntities,
+      // Conversation carry (#2764), as production wires it: without it a follow-up in the
+      // same conversation never gets back a skill the first message loaded (61j, #2765).
+      conversationActiveSkills: new PgConversationActiveSkillsStore(pool, logger, {
+        idleTtlMs: conversationActiveSkillsIdleTtlMs(
+          (yamlConfig as { conversationActiveSkills?: { idleTtlHours?: number } }).conversationActiveSkills?.idleTtlHours,
+        ),
+      }),
       // No taskRepo or workingDocsRepo — see header.
       turnLanes,
       turnActivity,

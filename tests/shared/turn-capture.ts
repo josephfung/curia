@@ -248,7 +248,9 @@ export function createTurnCapture(bus: EventBus): TurnCapture {
  * principal, so a kept test turn shows up in the next prompt — the real instance's
  * included. audit_log stays — it is append-only by design.
  */
-export const CONVERSATION_TABLES = ['working_memory', 'conversation_checkpoints', 'conversation_resolved_entities'] as const;
+// conversation_active_skills: conversation carry (#2764). Left in place, a skill one run loaded
+// would come back on the next run in the same conversation (the principal's Signal DM, #2765).
+export const CONVERSATION_TABLES = ['working_memory', 'conversation_checkpoints', 'conversation_resolved_entities', 'conversation_active_skills'] as const;
 
 export async function cleanupConversation(pool: DbPool, conversationId: string): Promise<void> {
   for (const table of CONVERSATION_TABLES) {

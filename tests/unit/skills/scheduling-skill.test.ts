@@ -35,7 +35,7 @@ function activate(reference?: string) {
 const flat = (s: string) => s.replace(/\s+/g, ' ');
 
 /** One kind of request per reference file (skills/scheduling/references/). */
-const REFERENCES = ['booking-page.md', 'make-room.md', 'reschedule.md', 'running-late.md', 'time-request.md'];
+const REFERENCES = ['booking-page.md', 'reschedule.md', 'running-late.md', 'time-request.md'];
 
 /** What the coordinator reads for one kind of request: the body plus that reference file. */
 function withReference(file: string): string {
@@ -95,8 +95,8 @@ describe('scheduling skill (#2765)', () => {
   });
 
   it('keeps the make-room, booking-page and request-for-time rules (#2227)', () => {
-    expect(withReference('make-room.md')).toContain('never a slot over an existing event unless that event is moved first');
-    expect(withReference('make-room.md')).toContain('Never move external meetings');
+    expect(withReference('reschedule.md')).toContain('never a slot over an existing event unless that event is moved first');
+    expect(withReference('reschedule.md')).toContain('Never move external meetings');
     expect(withReference('booking-page.md')).toContain('create no event or hold of your own');
     expect(withReference('time-request.md')).toContain('first read the calendar, even if you will only ask the principal');
   });
