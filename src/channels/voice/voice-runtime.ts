@@ -1072,11 +1072,13 @@ export class VoiceRuntime {
         session.pendingFragments += 1;
         session.turnStats.utterances += 1;
       }
-      // End of the caller's speech to this final. Absent without word timings;
-      // a guessed clock would not be the latency the field documents.
-      if (closedWords && event.speechEndedAgoMs !== undefined) {
+      // End of the caller's speech to the event that closed it, whether a
+      // speech_final or an UtteranceEnd after the words. Once per utterance
+      // (closedWords). Absent without word timings; a guessed clock would not be
+      // the latency the field documents.
+      if (closedWords && session.pendingLastWordAt !== null) {
         this.log.info(
-          { sessionId: session.sessionId, 'voice.stt_final_ms': event.speechEndedAgoMs },
+          { sessionId: session.sessionId, 'voice.stt_final_ms': Math.max(0, Date.now() - session.pendingLastWordAt) },
           'voice STT final',
         );
       }
