@@ -43,7 +43,8 @@ export interface SpeechMediaSynthesizeOptions {
 
 export interface SpeechMediaServiceConfig {
   stt: BatchSpeechToTextProvider;
-  tts: BatchTextToSpeechProvider;
+  /** Absent when no text-to-speech is configured: transcription still works. */
+  tts?: BatchTextToSpeechProvider;
   logger: Logger;
 }
 
@@ -58,7 +59,7 @@ export interface SpeechMediaServiceConfig {
  */
 export class SpeechMediaService {
   private readonly stt: BatchSpeechToTextProvider;
-  private readonly tts: BatchTextToSpeechProvider;
+  private readonly tts: BatchTextToSpeechProvider | undefined;
   private readonly logger: Logger;
 
   constructor(config: SpeechMediaServiceConfig) {
@@ -89,8 +90,12 @@ export class SpeechMediaService {
 
   /** Synthesize text → an encoded audio file (mp3/wav). */
   async synthesize(opts: SpeechMediaSynthesizeOptions): Promise<SpeechMediaResult<SynthesizeToFileResult>> {
+    const tts = this.tts;
+    if (!tts) {
+      return { ok: false, error: classifyError(new Error('text-to-speech is not configured'), 'tts:none') };
+    }
     try {
-      const value = await this.tts.synthesizeToFile({
+      const value = await tts.synthesizeToFile({
         text: opts.text,
         format: opts.format,
         voiceId: opts.voiceId,
@@ -100,7 +105,7 @@ export class SpeechMediaService {
       });
       return { ok: true, value };
     } catch (err) {
-      const error = classifyError(err, `tts:${this.tts.id}`);
+      const error = classifyError(err, `tts:${tts.id}`);
       this.logger.warn(
         { err, errorType: error.type, status: error.context.status, format: opts.format },
         'speech media synthesis failed',

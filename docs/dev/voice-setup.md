@@ -391,7 +391,7 @@ changing `channels.voice.model`.
 
 An install can transcribe Signal and Slack voice notes on the host instead of
 with Deepgram. Set `channel.voice.stt_provider` to `local` and start the
-`speech` compose profile. The service is `curia-speech`. It publishes no port
+`speech` compose profile. The compose service is `speech` (image `curia-speech`). It publishes no port
 and, once the models are downloaded, has no egress. `/api/health` reports it as
 `speech` (separate from the LiveKit `voice` check) and includes download
 progress while the models are still arriving. A voice note during that download

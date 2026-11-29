@@ -16,6 +16,15 @@ describe('checkSpeech', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('fails the check, without throwing, for a malformed service URL', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const probe = await checkSpeech('speech:8701', logger);
+    expect(probe.result).toBe('fail');
+    expect(fetchMock).not.toHaveBeenCalled();
+    await expect(checkSpeech('http://', logger)).resolves.toMatchObject({ result: 'fail' });
+  });
+
   it('is ok when the service reports ready', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
       ready: true, phase: 'ready', rss_mb: 2400,
