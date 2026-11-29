@@ -67,7 +67,7 @@ tool_stubs:
             triage_start_at: "{{at:now-1h}}"
             unread_before_start: 200
             unread_in_sweep_window: 37
-            counts_over: true
+            before_start_over: true
   delegate:
     - match: { agent: ceo-inbox }
       return:

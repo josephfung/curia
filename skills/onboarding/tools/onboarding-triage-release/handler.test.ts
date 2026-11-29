@@ -130,12 +130,22 @@ describe('countBacklog', () => {
     expect(counted).toEqual({ unread_before_start: 1, unread_in_sweep_window: 1 });
   });
 
-  it('stops past the cap and says the counts are "over"', async () => {
+  it('stops past the cap and says both counts are "over" while still inside the window', async () => {
     const all = Array.from({ length: BACKLOG_COUNT_CAP + 50 }, (_, i) => msg(startSec - 60 - i * 60));
     const client = pagedClient(all);
     const counted = await countBacklog(client, new Set(), START);
-    expect(counted).toEqual({ unread_before_start: BACKLOG_COUNT_CAP, unread_in_sweep_window: BACKLOG_COUNT_CAP, counts_over: true });
+    expect(counted).toEqual({
+      unread_before_start: BACKLOG_COUNT_CAP, unread_in_sweep_window: BACKLOG_COUNT_CAP,
+      before_start_over: true, sweep_window_over: true,
+    });
     expect(client.listMessagesPage.mock.calls.length).toBeLessThan(all.length / 20);
+  });
+
+  it('keeps the window count exact when the cap is reached past the window', async () => {
+    const recent = Array.from({ length: 37 }, (_, i) => msg(startSec - DAY - i * 60));
+    const old = Array.from({ length: BACKLOG_COUNT_CAP }, (_, i) => msg(startSec - 30 * DAY - i * 60));
+    const counted = await countBacklog(pagedClient([...recent, ...old]), new Set(), START);
+    expect(counted).toEqual({ unread_before_start: BACKLOG_COUNT_CAP, unread_in_sweep_window: 37, before_start_over: true });
   });
 
   it('stops on a cursor that does not move', async () => {

@@ -74,7 +74,7 @@ Mark the topic done, then call `onboarding-triage-release`. Triage is held until
 
 ### The backlog offer
 
-The release result lists each mailbox with its start line and unread backlog. In one short message, per mailbox: triage covers mail from its start line on ("from now" when the start line is today), and older unread mail is left alone, with the count (`unread_before_start`; "over" it when `counts_over`). Then offer a short sweep of the 14 days before the start line, with `unread_in_sweep_window`. No token or cost estimate. With no backlog, say triage has started and make no offer. A `null` start line means all unread mail is already triaged: say so, no offer. A `count_error`: say you couldn't count it and still offer the sweep.
+The release result lists each mailbox with its start line and unread backlog. In one short message, per mailbox: triage covers mail from its start line on ("from now" when the start line is today), and older unread mail is left alone, with the count (`unread_before_start`). Then offer a short sweep of the 14 days before the start line, with `unread_in_sweep_window`. Say "over" a count whose `_over` flag is set. No token or cost estimate. With no backlog, say triage has started and make no offer. A `null` start line means all unread mail is already triaged: say so, no offer. A `count_error`: say you couldn't count it and still offer the sweep.
 
 - **Yes:** delegate to `ceo-inbox`: "The principal asked to sweep mailbox <mailbox id> back 14 days: call `ceo-inbox-list` with that `mailbox` and `sweep_since` <the date 14 days before its start line>." Nothing else: no marking read, filing or archiving.
 - **No:** nothing changes; triage stays from the start line.

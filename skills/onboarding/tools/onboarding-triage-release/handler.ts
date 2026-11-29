@@ -85,8 +85,9 @@ type BacklogEntry = {
   unread_before_start?: number;
   /** In the SWEEP_OFFER_DAYS days before the start line. */
   unread_in_sweep_window?: number;
-  /** True when counting stopped at BACKLOG_COUNT_CAP: both counts are "over". */
-  counts_over?: boolean;
+  /** True when counting stopped before the end: that count is "over". */
+  before_start_over?: true;
+  sweep_window_over?: true;
   count_error?: string;
 };
 
@@ -121,18 +122,26 @@ type BacklogPage = { messages: Array<Parameters<typeof isTriageCandidate>[0]>; n
 
 /**
  * Unread INBOX mail before the start line, newest first, with the keep rule triage uses (so
- * Curia's own mail is not counted), stopping at BACKLOG_COUNT_CAP. May throw.
+ * Curia's own mail is not counted), stopping past BACKLOG_COUNT_CAP. Pages are newest first, so
+ * the sweep window's count is exact once a message older than the window has been seen. May throw.
  */
 export async function countBacklog(
   client: { listMessagesPage(o: { folder: string; unread: boolean; receivedBefore: number; limit: number; pageToken?: string }): Promise<BacklogPage> },
   curiaEmails: ReadonlySet<string>,
   startAt: Date,
-): Promise<{ unread_before_start: number; unread_in_sweep_window: number; counts_over?: true }> {
+): Promise<Pick<BacklogEntry, 'unread_before_start' | 'unread_in_sweep_window' | 'before_start_over' | 'sweep_window_over'>> {
   const startSec = Math.floor(startAt.getTime() / 1000);
   const windowSec = startSec - SWEEP_OFFER_DAYS * 86_400;
   let total = 0;
   let inWindow = 0;
+  let pastWindow = false;
   let cursor: string | undefined;
+  const stopped = () => ({
+    unread_before_start: Math.min(total, BACKLOG_COUNT_CAP),
+    unread_in_sweep_window: Math.min(inWindow, BACKLOG_COUNT_CAP),
+    before_start_over: true as const,
+    ...(pastWindow ? {} : { sweep_window_over: true as const }),
+  });
   for (let page = 0; page < BACKLOG_PAGE_CAP; page++) {
     const fetched = await client.listMessagesPage({
       // received_before is inclusive: the start line's own second is triage's.
@@ -144,13 +153,12 @@ export async function countBacklog(
       if (!isTriageCandidate(m, curiaEmails) || m.date >= startSec) continue;
       total += 1;
       if (m.date >= windowSec) inWindow += 1;
-      if (total > BACKLOG_COUNT_CAP) {
-        return { unread_before_start: BACKLOG_COUNT_CAP, unread_in_sweep_window: Math.min(inWindow, BACKLOG_COUNT_CAP), counts_over: true };
-      }
+      else pastWindow = true;
+      if (total > BACKLOG_COUNT_CAP) return stopped();
     }
     // A cursor equal to the one just read would page in place forever.
     if (!fetched.nextCursor || fetched.nextCursor === cursor) return { unread_before_start: total, unread_in_sweep_window: inWindow };
     cursor = fetched.nextCursor;
   }
-  return { unread_before_start: total, unread_in_sweep_window: inWindow, counts_over: true };
+  return stopped();
 }

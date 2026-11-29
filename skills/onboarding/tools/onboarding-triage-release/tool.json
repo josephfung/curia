@@ -7,7 +7,7 @@
   "inputs": {},
   "outputs": {
     "released": "boolean (true when the hold was lifted)",
-    "mailboxes": "array of { mailbox, mailbox_label, triage_start_at (null: no start line, all unread mail is triaged), unread_before_start?, unread_in_sweep_window? (the 14 days before the start line), counts_over? (true: say \"over\" both counts), count_error? }, or { count_error } when no mailbox could be counted"
+    "mailboxes": "array of { mailbox, mailbox_label, triage_start_at (null: no start line, all unread mail is triaged), unread_before_start?, unread_in_sweep_window? (the 14 days before the start line), before_start_over?, sweep_window_over? (true: say \"over\" that count), count_error? }, or { count_error } when no mailbox could be counted"
   },
   "permissions": [],
   "secrets": [],
