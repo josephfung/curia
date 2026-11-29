@@ -480,12 +480,11 @@ const MAX_GATE_REFUSALS = 10;
 
 /**
  * Every working-memory write from a turn runs the summarization pass in the
- * background (#2812). Inline, a threshold crossing put a condensation LLM call on the
- * turn's critical path: 24s before the first model call in one prod turn, whose
- * history had already been read, so the summary did not even shape that reply. An
- * inline write also waits for any pass still queued, so the reply writes need it too,
- * or a short turn waits at the end instead. The archive step is one transaction, so a
- * concurrent history read sees the window before or after a pass, never half of it.
+ * background (#2812). Inline, a threshold crossing puts a condensation LLM call on the
+ * turn's critical path. An inline write also waits for any pass still queued, so the
+ * reply writes need it too, or a short turn waits at the end instead. The archive step
+ * is one transaction, so a concurrent history read sees the window before or after a
+ * pass, never half of it.
  */
 const TURN_SUMMARIZE = 'background' as const;
 

@@ -490,7 +490,7 @@ class PostgresBackend implements StorageBackend {
       },
     );
     this.summarizationTail.set(key, tail);
-    // `finally` returns a new promise. If `tail` rejects (the warn call threw)
+    // `finally` returns a new promise. If `tail` rejects (the error log call threw)
     // that promise rejects too, and voiding it would be an unhandledRejection
     // (#983). Cleanup failure is logged and swallowed: nothing is awaiting this.
     void tail.finally(() => {
