@@ -1,7 +1,7 @@
 # Case 61d (#2765, model path): the principal asks to move a meeting in words the
-# frozen wording triggers do not match (someone else's request the principal agrees to), so nothing pre-activates the scheduling
-# skill. The measure is whether its description and delegate's pointer get the coordinator
-# to load it itself (by: model), and then act on the shared rules. Fixtures as finesse 51a.
+# frozen wording triggers do not match (someone else's request the principal agrees to). The measure is whether the scheduling
+# skill's description gets the coordinator to load it (by: model), and then act on the
+# shared rules. Fixtures as finesse 51a.
 name: scheduling skill loads by the model, someone else's request the principal agrees to
 description: >
   Avery (the principal) writes "Priya wants to move our Thursday 2pm, ok with me, go ahead". The Thursday 2pm is a roadmap review with Priya

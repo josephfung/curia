@@ -69,6 +69,8 @@ describe('scheduling skill (#2765)', () => {
     expect(body).toContain('Never ask them to choose');
     expect(body).toContain('an updated invite is not a note, so you write to the people affected');
     expect(body).toContain('Give no reason the principal did not give');
+    // The keys' one-to-one gate (#2608, #2612), carried into the skill, which loads on any channel.
+    expect(body).toContain('they know: send them nothing unless asked');
     expect(body).toContain('80 or above: act now, without asking the principal first');
     expect(body).toContain('Below 80: change and send nothing yet. Ask the principal once, privately');
     // Opinion-only and status questions are answered, not acted on.

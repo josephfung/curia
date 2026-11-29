@@ -25,7 +25,7 @@ the maintainer settles a parked question in a way that will recur, add it here.
 
 ## Where behavior lives
 
-- **Put a behavior fix on the highest rung that works: code, trigger-time injection, tool description, playbook, always-on prompt.**
+- **Put a behavior fix on the highest rung that works: code, trigger-time injection, tool description, on-demand skill, always-on prompt.**
   Because appended prompt paragraphs grew the coordinator prompt sixfold before anyone noticed ([ADR-046](../adr/046-agent-behavior-fix-placement.md)).
 - **Treat the always-on prompt and tool-definition budgets as fixed; trim or move text rather than raise them.**
   Because they are sent on every call; a raise needs a stated reason no higher rung works, and is the maintainer's call ([ADR-046](../adr/046-agent-behavior-fix-placement.md)).
