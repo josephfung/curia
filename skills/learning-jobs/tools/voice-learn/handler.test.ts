@@ -10,6 +10,11 @@ import type { EntityMemory } from '../../../../src/memory/entity-memory.js';
 import { PENDING_DIFFS_PATH } from '../../../ceo-inbox/tools/ceo-inbox-sent-observe/handler.js';
 import { VOICE_PROPOSAL_KEY } from '../../../_shared/learning-state.js';
 
+/** A model reply proposing one new rule per line given. */
+function editsReply(...rules: string[]): string {
+  return JSON.stringify({ edits: rules.map((r) => ({ current: null, proposed: r, evidence: 'Cases 1-3' })) });
+}
+
 const DIFFS = `
 # Pending voice diffs
 
@@ -200,16 +205,19 @@ describe('VoiceLearnHandler', () => {
     const ctx = makeCtx({ entityMemory: mem });
     (ctx.infraLlm!.extract as ReturnType<typeof vi.fn>).mockResolvedValue({
       ok: true,
-      text: '- Writes short.\n- Dry humour.',
+      text: editsReply('- Writes short.', '- Dry humour.'),
     });
     const result = await handler.execute(ctx);
     expect(result.success).toBe(true);
     const stored = JSON.parse(mem.__values.get(VOICE_PROPOSAL_KEY)!) as {
       status: string;
-      guide: string;
+      edits: Array<{ current: string | null; proposed: string | null; evidence: string }>;
     };
     expect(stored.status).toBe('pending');
-    expect(stored.guide).toContain('Dry humour');
+    expect(stored.edits).toEqual([
+      { current: null, proposed: '- Writes short.', evidence: 'Cases 1-3' },
+      { current: null, proposed: '- Dry humour.', evidence: 'Cases 1-3' },
+    ]);
     // profile NOT written directly (human-in-the-loop)
     expect(ctx.__updates).toHaveLength(0);
   });
@@ -223,13 +231,13 @@ describe('VoiceLearnHandler', () => {
       JSON.stringify({
         status: 'pending',
         generatedAt: '2026-07-01T00:00:00.000Z',
-        guide: '- OLD stale guidance.',
+        edits: [{ current: null, proposed: '- OLD stale guidance.', evidence: 'old' }],
       }),
     );
     const ctx = makeCtx({ entityMemory: mem });
     (ctx.infraLlm!.extract as ReturnType<typeof vi.fn>).mockResolvedValue({
       ok: true,
-      text: '- Fresh guidance.',
+      text: editsReply('- Fresh guidance.'),
     });
 
     const result = await handler.execute(ctx);
@@ -237,13 +245,10 @@ describe('VoiceLearnHandler', () => {
     expect((result as { data: Record<string, unknown> }).data).toMatchObject({ proposed: true });
 
     // The whole-object config write supersedes the stale proposal — no accumulation, and the
-    // stale guide text is entirely gone (not just appended past).
-    const stored = JSON.parse(mem.__values.get(VOICE_PROPOSAL_KEY)!) as {
-      status: string;
-      guide: string;
-    };
-    expect(stored.guide).toContain('Fresh guidance.');
-    expect(stored.guide).not.toContain('OLD stale guidance.');
+    // stale edits are entirely gone (not just appended past).
+    const stored = mem.__values.get(VOICE_PROPOSAL_KEY)!;
+    expect(stored).toContain('Fresh guidance.');
+    expect(stored).not.toContain('OLD stale guidance.');
   });
 
   it('no pairs → no LLM call, no proposal', async () => {
@@ -257,12 +262,12 @@ describe('VoiceLearnHandler', () => {
 
   // Event-driven surfacing (#1466): a produced proposal notifies the CEO; a run that produces
   // nothing stays silent (no notification).
-  it('notifies the CEO with the inlined guide when a proposal is produced', async () => {
+  it('notifies the CEO with the edits (not a whole guide) when a proposal is produced', async () => {
     const mem = makeEntityMemory();
     const ctx = makeCtx({ entityMemory: mem });
     (ctx.infraLlm!.extract as ReturnType<typeof vi.fn>).mockResolvedValue({
       ok: true,
-      text: '- Writes short.\n- Dry humour.',
+      text: editsReply('- Writes short.', '- Dry humour.'),
     });
     const result = await handler.execute(ctx);
     expect(result.success).toBe(true);
@@ -271,8 +276,10 @@ describe('VoiceLearnHandler', () => {
     expect(payload.notificationType).toBe('learning_proposal');
     // Principal-routed (#2710): the gateway resolves the address; the handler names none.
     expect(payload).not.toHaveProperty('ceoEmail');
-    // The reviewable guide is inlined so the CEO can approve/dismiss straight from the email.
-    expect(payload.body).toContain('Dry humour');
+    // Each edit is listed so the CEO can approve/dismiss straight from the email.
+    expect(payload.body).toContain('1. New rule: - Writes short.');
+    expect(payload.body).toContain('2. New rule: - Dry humour.');
+    expect(payload.body).toContain('Why: Cases 1-3');
     expect(payload.body).toContain('Reply `approve voice` or `dismiss voice`.');
   });
 
@@ -299,7 +306,7 @@ describe('VoiceLearnHandler', () => {
     ctx.__sendNotification.mockResolvedValue(false);
     (ctx.infraLlm!.extract as ReturnType<typeof vi.fn>).mockResolvedValue({
       ok: true,
-      text: '- Writes short.',
+      text: editsReply('- Writes short.'),
     });
     const result = await handler.execute(ctx);
     expect(result.success).toBe(true);
@@ -319,6 +326,99 @@ describe('VoiceLearnHandler', () => {
     expect(mem.__values.has(VOICE_PROPOSAL_KEY)).toBe(false);
   });
 
+  // #2801: the model proposes specific edits, and may propose none.
+  describe('edit proposals (#2801)', () => {
+    function mockReply(ctx: ToolContext, text: string): void {
+      (ctx.infraLlm!.extract as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: true, text });
+    }
+    function storedEdits(mem: { __values: Map<string, string> }): unknown {
+      return (JSON.parse(mem.__values.get(VOICE_PROPOSAL_KEY)!) as { edits: unknown }).edits;
+    }
+
+    it('no edits → nothing queued, no notification, checkpoint advanced', async () => {
+      const mem = makeEntityMemory();
+      const ctx = makeCtx({ entityMemory: mem, voice: { guide: '- Signs off "Thanks".' } });
+      mockReply(ctx, '{"edits": []}');
+      const result = await handler.execute(ctx);
+      expect((result as { data: Record<string, unknown> }).data).toMatchObject({
+        proposed: false,
+        reason: 'no-edits',
+      });
+      expect(mem.__values.has(VOICE_PROPOSAL_KEY)).toBe(false);
+      expect(ctx.__sendNotification).not.toHaveBeenCalled();
+      expect(mem.__values.get(DIFFS_CHECKPOINT_KEY)).toBe('2026-07-03T12:00:00.000Z');
+    });
+
+    it('edits the guide already reflects count as no edits', async () => {
+      const mem = makeEntityMemory();
+      const ctx = makeCtx({ entityMemory: mem, voice: { guide: '- Signs off "Thanks".' } });
+      mockReply(ctx, JSON.stringify({
+        edits: [{ current: null, proposed: '- Signs off "Thanks".', evidence: 'Cases 1-3' }],
+      }));
+      const result = await handler.execute(ctx);
+      expect((result as { data: Record<string, unknown> }).data).toMatchObject({ reason: 'no-edits' });
+      expect(ctx.__sendNotification).not.toHaveBeenCalled();
+    });
+
+    it('queues a replacement of current guide text with its evidence', async () => {
+      const mem = makeEntityMemory();
+      const ctx = makeCtx({
+        entityMemory: mem,
+        voice: { guide: '- Writes short.\n- Signs off "Best regards".' },
+      });
+      const edit = { current: '- Signs off "Best regards".', proposed: '- Signs off "Thanks".', evidence: 'Cases 1-3' };
+      mockReply(ctx, '```json\n' + JSON.stringify({ edits: [edit] }) + '\n```');
+      const result = await handler.execute(ctx);
+      expect((result as { data: Record<string, unknown> }).data).toMatchObject({ proposed: true, edits: 1 });
+      expect(storedEdits(mem)).toEqual([edit]);
+      const body = ctx.__sendNotification.mock.calls[0]![0].body as string;
+      expect(body).toContain('1. Before: - Signs off "Best regards".');
+      expect(body).toContain('After: - Signs off "Thanks".');
+      // The notification lists edits, not the whole guide.
+      expect(body).not.toContain('Writes short.');
+      expect(ctx.__updates).toHaveLength(0);
+    });
+
+    it('drops an edit whose current text is not in the guide and keeps the rest', async () => {
+      const mem = makeEntityMemory();
+      const ctx = makeCtx({ entityMemory: mem, voice: { guide: '- Writes short.' } });
+      const good = { current: null, proposed: '- Dry humour.', evidence: 'Case 2' };
+      mockReply(ctx, JSON.stringify({
+        edits: [{ current: '- Never said this.', proposed: '- x', evidence: 'Case 1' }, good],
+      }));
+      await handler.execute(ctx);
+      expect(storedEdits(mem)).toEqual([good]);
+      expect(ctx.log.warn).toHaveBeenCalledWith(
+        expect.objectContaining({ unmatched: ['not-found'], kept: 1 }),
+        expect.stringContaining('dropped edits'),
+      );
+    });
+
+    it('every edit unmatched → no proposal and the checkpoint holds for a retry', async () => {
+      const mem = makeEntityMemory();
+      const ctx = makeCtx({ entityMemory: mem, voice: { guide: '- Writes short.' } });
+      mockReply(ctx, JSON.stringify({
+        edits: [{ current: '- Never said this.', proposed: '- x', evidence: 'Case 1' }],
+      }));
+      const result = await handler.execute(ctx);
+      expect((result as { data: Record<string, unknown> }).data).toMatchObject({ reason: 'edits-unmatched' });
+      expect(mem.__values.has(VOICE_PROPOSAL_KEY)).toBe(false);
+      expect(mem.__values.has(DIFFS_CHECKPOINT_KEY)).toBe(false);
+      expect(ctx.__sendNotification).not.toHaveBeenCalled();
+    });
+
+    it('a reply that is not an edit list → no proposal and the checkpoint holds', async () => {
+      const mem = makeEntityMemory();
+      const ctx = makeCtx({ entityMemory: mem });
+      mockReply(ctx, '- Writes short.\n- Dry humour.');
+      const result = await handler.execute(ctx);
+      expect((result as { data: Record<string, unknown> }).data).toMatchObject({ reason: 'malformed-edits' });
+      expect(mem.__values.has(VOICE_PROPOSAL_KEY)).toBe(false);
+      expect(mem.__values.has(DIFFS_CHECKPOINT_KEY)).toBe(false);
+      expect(ctx.__sendNotification).not.toHaveBeenCalled();
+    });
+  });
+
   // CodeRabbit finding #11: without a consumption checkpoint, the never-consumed
   // pending-diffs.md doc gets re-fed to the LLM in full on every weekly run — even after a
   // proposal from the SAME evidence was already approved/dismissed — producing a near-duplicate
@@ -330,7 +430,7 @@ describe('VoiceLearnHandler', () => {
       const ctx = makeCtx({ entityMemory: mem });
       (ctx.infraLlm!.extract as ReturnType<typeof vi.fn>).mockResolvedValue({
         ok: true,
-        text: '- Writes short.\n- Dry humour.',
+        text: editsReply('- Writes short.', '- Dry humour.'),
       });
 
       // First run: no checkpoint yet, so all 3 pairs in DIFFS are fed to the LLM. The newest
@@ -363,7 +463,7 @@ describe('VoiceLearnHandler', () => {
       const ctx = makeCtx({ entityMemory: mem });
       (ctx.infraLlm!.extract as ReturnType<typeof vi.fn>).mockResolvedValue({
         ok: true,
-        text: '- Writes short.',
+        text: editsReply('- Writes short.'),
       });
 
       const result = await handler.execute(ctx);
@@ -381,7 +481,7 @@ describe('VoiceLearnHandler', () => {
       const ctx = makeCtx({}); // no entityMemory
       (ctx.infraLlm!.extract as ReturnType<typeof vi.fn>).mockResolvedValue({
         ok: true,
-        text: '- Writes short.',
+        text: editsReply('- Writes short.'),
       });
       const result = await handler.execute(ctx);
       expect(result.success).toBe(true);
@@ -425,7 +525,7 @@ describe('VoiceLearnHandler', () => {
       const ctx = makeCtx({ entityMemory: mem, diffs: text });
       (ctx.infraLlm!.extract as ReturnType<typeof vi.fn>).mockResolvedValue({
         ok: true,
-        text: '- Writes short.',
+        text: editsReply('- Writes short.'),
       });
 
       const first = await handler.execute(ctx);
@@ -455,7 +555,7 @@ describe('VoiceLearnHandler', () => {
       const ctx = makeCtx({ entityMemory: mem });
       (ctx.infraLlm!.extract as ReturnType<typeof vi.fn>).mockResolvedValue({
         ok: true,
-        text: '- Writes short.',
+        text: editsReply('- Writes short.'),
       });
       const result = await handler.execute(ctx);
       expect(result.success).toBe(true);
@@ -483,7 +583,7 @@ describe('VoiceLearnHandler', () => {
       const ctx = makeCtx({ entityMemory: mem });
       (ctx.infraLlm!.extract as ReturnType<typeof vi.fn>).mockResolvedValue({
         ok: true,
-        text: '- Writes short.',
+        text: editsReply('- Writes short.'),
       });
       const result = await handler.execute(ctx);
       expect(result.success).toBe(true);
@@ -514,7 +614,7 @@ describe('VoiceLearnHandler', () => {
       const ctx = makeCtx({ entityMemory: mem });
       (ctx.infraLlm!.extract as ReturnType<typeof vi.fn>).mockResolvedValue({
         ok: true,
-        text: '- Writes short.',
+        text: editsReply('- Writes short.'),
       });
 
       const result = await handler.execute(ctx);

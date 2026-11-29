@@ -1,0 +1,183 @@
+// Writing-voice guide edits (#2801): the shape a voice proposal takes.
+//
+// A proposal is a list of specific edits to the current guide, not a rewritten guide, so the
+// principal sees exactly what would change and approving touches nothing else. Shared so any
+// producer (the weekly voice-learn job today, onboarding calibration later) proposes in the same
+// shape and resolve-learning-digest applies it the same way.
+
+import { extractFirstJsonObject, stripCodeFence } from '../../src/util/json-extract.js';
+
+export interface VoiceGuideEdit {
+  /** Text in the current guide this edit changes; null adds a new rule. */
+  current: string | null;
+  /** Replacement text; null removes `current`. */
+  proposed: string | null;
+  /** Which evidence supports the edit, briefly. */
+  evidence: string;
+}
+
+export type UnmatchedReason = 'not-found' | 'ambiguous';
+
+export interface ApplyVoiceGuideEditsResult {
+  guide: string;
+  applied: VoiceGuideEdit[];
+  /** Edits the guide already reflects (a rule it holds, a replacement made, a removal done); left as is. */
+  alreadyApplied: VoiceGuideEdit[];
+  unmatched: Array<{ edit: VoiceGuideEdit; reason: UnmatchedReason }>;
+}
+
+/** One line of text, null when blank; undefined when invalid. Each edit names a single rule line,
+ *  so a value can't carry extra lines that read as part of the notification (a fake "Why:"). */
+function optionalText(v: unknown): string | null | undefined {
+  if (v === null || v === undefined) return null;
+  if (typeof v !== 'string') return undefined;
+  const t = v.trim();
+  if (/[\r\n]/.test(t)) return undefined;
+  return t === '' ? null : t;
+}
+
+/** A stored or model-produced edit, normalized; null when the value is not a valid edit. */
+export function toVoiceGuideEdit(v: unknown): VoiceGuideEdit | null {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return null;
+  const o = v as Record<string, unknown>;
+  const current = optionalText(o.current);
+  const proposed = optionalText(o.proposed);
+  if (current === undefined || proposed === undefined) return null;
+  if (current === null && proposed === null) return null;
+  if (typeof o.evidence !== 'string') return null;
+  return { current, proposed, evidence: o.evidence.trim() };
+}
+
+/**
+ * Parse the model's `{"edits": [...]}` reply. Returns the edits (possibly empty: the model found
+ * nothing worth changing), or null when the reply is not that shape or any entry is malformed.
+ * All-or-nothing so a half-understood reply never becomes a partial proposal.
+ */
+export function parseVoiceGuideEdits(raw: string): VoiceGuideEdit[] | null {
+  const json = extractFirstJsonObject(stripCodeFence(raw));
+  if (!json) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(json);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== 'object' || parsed === null || !Array.isArray((parsed as { edits?: unknown }).edits)) {
+    return null;
+  }
+  const edits: VoiceGuideEdit[] = [];
+  for (const entry of (parsed as { edits: unknown[] }).edits) {
+    const edit = toVoiceGuideEdit(entry);
+    if (!edit) return null;
+    // An edit that keeps the wording changes nothing, so it is not worth the principal's review.
+    if (edit.current !== edit.proposed) edits.push(edit);
+  }
+  return edits;
+}
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Spans of `needle` in `haystack` that cover whole lines, tolerant of whitespace differences
+ * (line wraps, spacing). Edits name whole rules, so a match inside a longer line is not the rule:
+ * "- Avoid exclamation marks" must not match "- Avoid exclamation marks in subject lines".
+ */
+function findSpans(haystack: string, needle: string): Array<{ start: number; end: number }> {
+  const pattern = needle.trim().split(/\s+/).map(escapeRegExp).join('\\s+');
+  const spans: Array<{ start: number; end: number }> = [];
+  for (const m of haystack.matchAll(new RegExp(pattern, 'g'))) {
+    const span = { start: m.index, end: m.index + m[0].length };
+    if (isWholeLine(haystack, span)) spans.push(span);
+  }
+  return spans;
+}
+
+/** Whether the span covers whole lines (ignoring surrounding spaces). */
+function isWholeLine(text: string, span: { start: number; end: number }): boolean {
+  const lineStart = text.lastIndexOf('\n', span.start - 1) + 1;
+  const nl = text.indexOf('\n', span.end);
+  const lineEnd = nl === -1 ? text.length : nl;
+  return text.slice(lineStart, span.start).trim() === '' && text.slice(span.end, lineEnd).trim() === '';
+}
+
+const EMPTY_LINE = /^\s*(?:[-*+]|\d+[.)])?\s*$/;
+
+/** Replace `start..end` with `text`; a removal that leaves a blank or bare-bullet line drops the line. */
+function splice(guide: string, start: number, end: number, text: string | null): string {
+  if (text !== null) return guide.slice(0, start) + text + guide.slice(end);
+  const lineStart = guide.lastIndexOf('\n', start - 1) + 1;
+  const nl = guide.indexOf('\n', end);
+  const lineEnd = nl === -1 ? guide.length : nl;
+  const rest = guide.slice(lineStart, start) + guide.slice(end, lineEnd);
+  if (!EMPTY_LINE.test(rest)) return guide.slice(0, start) + guide.slice(end);
+  // Drop the whole line with one adjoining newline.
+  if (nl !== -1) return guide.slice(0, lineStart) + guide.slice(nl + 1);
+  return guide.slice(0, Math.max(0, lineStart - 1));
+}
+
+/**
+ * Apply edits in order to `guide`. Text is matched as whole lines. An edit whose `current` text is
+ * absent, or appears more than once, is not applied and is returned in `unmatched` with the reason; the others still apply.
+ * Callers decide what a mismatch means: the producer drops it, approval refuses the proposal.
+ * An edit the guide already reflects changes nothing and lands in `alreadyApplied`, so re-applying
+ * a proposal (an approval retried after its clear failed) never duplicates a rule. That is
+ * indistinguishable from a guide edited by hand since, so approval accepts it only when every
+ * edit is already reflected.
+ * Text no edit touches is left byte-for-byte unchanged.
+ */
+export function applyVoiceGuideEdits(guide: string, edits: VoiceGuideEdit[]): ApplyVoiceGuideEditsResult {
+  let out = guide;
+  const applied: VoiceGuideEdit[] = [];
+  const alreadyApplied: VoiceGuideEdit[] = [];
+  const unmatched: ApplyVoiceGuideEditsResult['unmatched'] = [];
+  for (const edit of edits) {
+    const proposedSpans = edit.proposed === null ? [] : findSpans(out, edit.proposed);
+    if (edit.current === null) {
+      if (proposedSpans.length > 0) {
+        alreadyApplied.push(edit);
+        continue;
+      }
+      // proposed is non-null for a valid new-rule edit.
+      const rule = edit.proposed!.trim();
+      out = out.trim() === '' ? rule : `${out.replace(/\s+$/, '')}\n${rule}`;
+      applied.push(edit);
+      continue;
+    }
+    const spans = findSpans(out, edit.current);
+    // The guide already holds what the edit wants: a removal whose text is gone, or a
+    // replacement whose proposed rule is there once and whose current rule is not.
+    if (spans.length === 0 && (edit.proposed === null || proposedSpans.length === 1)) {
+      alreadyApplied.push(edit);
+      continue;
+    }
+    if (spans.length !== 1) {
+      unmatched.push({ edit, reason: spans.length === 0 ? 'not-found' : 'ambiguous' });
+      continue;
+    }
+    out = splice(out, spans[0]!.start, spans[0]!.end, edit.proposed);
+    applied.push(edit);
+  }
+  return { guide: out, applied, alreadyApplied, unmatched };
+}
+
+/** Render edits as a numbered before → after list for the principal. */
+export function renderVoiceGuideEdits(edits: VoiceGuideEdit[]): string {
+  const pad = '   ';
+  return edits
+    .map((e, i) => {
+      const lines: string[] = [];
+      if (e.current === null) {
+        lines.push(`${i + 1}. New rule: ${e.proposed!}`);
+      } else if (e.proposed === null) {
+        lines.push(`${i + 1}. Remove: ${e.current}`);
+      } else {
+        lines.push(`${i + 1}. Before: ${e.current}`);
+        lines.push(`${pad}After: ${e.proposed}`);
+      }
+      if (e.evidence) lines.push(`${pad}Why: ${e.evidence.replace(/\s+/g, ' ')}`);
+      return lines.join('\n');
+    })
+    .join('\n');
+}
