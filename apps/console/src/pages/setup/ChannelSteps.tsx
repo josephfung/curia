@@ -397,6 +397,39 @@ export function speechChoice(stored: StoredSpeech | null): SpeechChoice | null {
   return null;
 }
 
+/** A paired provider save that stopped partway; `wroteSpeechToText` says which side landed. */
+class SpeechPairError extends Error {
+  constructor(readonly wroteSpeechToText: boolean) {
+    super('speech providers were not saved');
+  }
+}
+
+async function putSpeechPair(next: SpeechChoice): Promise<void> {
+  const writes: Array<[string, string]> = next === 'local'
+    ? [['stt_provider', 'local'], ['tts_provider', 'local']]
+    : [['stt_provider', 'deepgram'], ['tts_provider', 'cartesia']];
+  let wroteSpeechToText = false;
+  for (const [key, value] of writes) {
+    let ok = false;
+    try {
+      const res = await apiFetch(`/api/vault/secrets/channel.voice.${key}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ value }),
+      });
+      ok = res.ok;
+    } catch {
+      ok = false;
+    }
+    if (!ok) throw new SpeechPairError(wroteSpeechToText);
+    wroteSpeechToText = true;
+  }
+}
+
+/** Both providers in one queue shared by every visit of the step: a pair never interleaves
+ *  with an earlier one, and the latest choice is saved last. */
+const saveSpeechPair = sharedLatestSaver<SpeechChoice>('voice-speech', putSpeechPair);
+
 /** Which write failed. The radio stays where it was. */
 export function speechSaveError(wroteSpeechToText: boolean): string {
   if (!wroteSpeechToText) return 'Could not save speech to text. The choice was not changed.';
@@ -520,25 +553,10 @@ export function VoiceStep({ task, principal, fields, contactId, onSaved, onConti
   }
 
   async function writeSpeech(next: SpeechChoice): Promise<void> {
-    const writes: Array<[string, string]> = next === 'local'
-      ? [['stt_provider', 'local'], ['tts_provider', 'local']]
-      : [['stt_provider', 'deepgram'], ['tts_provider', 'cartesia']];
-    let wroteSpeechToText = false;
     try {
-      for (const [key, value] of writes) {
-        const res = await apiFetch(`/api/vault/secrets/channel.voice.${key}`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ value }),
-        });
-        if (!res.ok) {
-          setSpeechError(speechSaveError(wroteSpeechToText));
-          return;
-        }
-        wroteSpeechToText = true;
-      }
-    } catch {
-      setSpeechError(speechSaveError(wroteSpeechToText));
+      await saveSpeechPair(next);
+    } catch (err) {
+      setSpeechError(speechSaveError(err instanceof SpeechPairError && err.wroteSpeechToText));
       return;
     }
     setSpeech(next);

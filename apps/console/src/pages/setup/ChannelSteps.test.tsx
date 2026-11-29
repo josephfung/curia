@@ -274,4 +274,46 @@ describe('VoiceStep local speech', () => {
     expect(onContinue).toHaveBeenCalledTimes(1);
     expect(calls.some((p) => p.startsWith('/api/registry/channels'))).toBe(false);
   });
+
+  it('a speech pick after coming back waits for the pair from before, so the pairs never interleave', async () => {
+    const writes: string[] = [];
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => { release = r; });
+    vi.stubGlobal('fetch', vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === '/api/health') return json(200, { checks: { speech: 'ok' }, details: { speech: { ready: true } } });
+      if (path === '/api/speech/selection') return json(200, { stt: null, tts: null });
+      if (path.startsWith('/api/vault/secrets/channel.voice.') && init?.method === 'PUT') {
+        const key = path.slice('/api/vault/secrets/channel.voice.'.length);
+        writes.push(`${key}=${(JSON.parse(String(init.body)) as { value: string }).value}`);
+        if (writes.length === 1) await gate;
+        return json(200, {});
+      }
+      return json(404, { error: 'not in this test' });
+    }));
+    const show = async (page: Page): Promise<void> => {
+      page.root = createRoot(page.host);
+      await act(async () => {
+        page.root!.render(<VoiceStep task={undefined} principal="Dana" fields={fields('app')} contactId={null} onSaved={async () => {}} onContinue={() => {}} />);
+      });
+      await settle();
+    };
+    const speechRadio = (page: Page, title: string): HTMLElement => {
+      const g = page.host.querySelector('[role="radiogroup"][aria-label="Where speech runs"]')!;
+      return Array.from(g.querySelectorAll('[role="radio"]')).find((r) => r.textContent?.startsWith(title)) as HTMLElement;
+    };
+    const before = newPage();
+    await show(before);
+    await act(async () => { speechRadio(before, 'Use cloud speech').click(); });
+    // Another step opens, then Voice again; on-server speech is picked.
+    act(() => before.root!.unmount());
+    before.root = null;
+    const after = newPage();
+    await show(after);
+    await act(async () => { speechRadio(after, 'On this server').click(); });
+    await settle();
+    expect(writes).toEqual(['stt_provider=deepgram']);
+    await act(async () => { release(); });
+    await settle();
+    expect(writes).toEqual(['stt_provider=deepgram', 'tts_provider=cartesia', 'stt_provider=local', 'tts_provider=local']);
+  });
 });
