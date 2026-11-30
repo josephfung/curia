@@ -79,7 +79,8 @@ export const TRIGGER_GUIDANCE_MARKER_SOURCES: readonly string[] = [
   PRIOR_TURN_UNREADABLE_LINE,
   ...Object.values(PRIOR_TURN_NOT_SENT_LINES),
   // The late-delegation wake's sender block: its framing line, the known/trusted authorization
-  // line, and the shared blocked/unknown tier lines it renders (#2811).
+  // line, and the blocked tier line it renders (#2811). The unknown-tier line belongs to the
+  // live turn, which injects it.
   LATE_WAKE_FRAMING,
   LATE_WAKE_KNOWN_TIER_AUTHORIZATION,
   BLOCKED_TIER_AUTHORIZATION,

@@ -106,8 +106,6 @@ export function renderLateWakeSenderBlock(
   if (contactTier === 'blocked') {
     lines.push('', BLOCKED_TIER_AUTHORIZATION);
   } else {
-    // known/trusted: the live turn showed an AuthorizationService permission set. The wake has
-    // none, and must not read as a blanket grant in its absence.
     lines.push('', LATE_WAKE_KNOWN_TIER_AUTHORIZATION);
   }
   return lines.join('\n');

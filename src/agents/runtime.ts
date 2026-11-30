@@ -1794,7 +1794,8 @@ export class AgentRuntime {
       // (voice off-ramp): identity only. Do not tell the coordinator authorization
       // was settled, and do not hand it the decline marker.
       // For a late-delegation wake with a placeable originator (#2811): render that originator,
-      // as the principal or at the contact's own tier; otherwise it falls to (a).
+      // as the principal, or as a blocked/known/trusted contact; otherwise (including any
+      // tier=unknown stamp) it falls to (a).
       // Channel `internal` with neither signal still fail-closes to LOW-TRUST.
       // For (a): inject LOW-TRUST behavioral constraints so the coordinator acts safely.
       const SYSTEM_CHANNEL_IDS = new Set(['scheduler', 'bullpen']);
