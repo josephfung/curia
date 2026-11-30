@@ -202,7 +202,7 @@ export class ResolveLearningDigestHandler implements ToolHandler {
             .join('; ');
           return {
             success: false,
-            error: `The writing-voice guide changed since this proposal was made, so it was not applied: ${described}. Nothing was changed. Tell the principal; they can dismiss it, and next week's run proposes against the current guide.`,
+            error: `The writing-voice guide changed since this proposal was made, so it was not applied: ${described}. Nothing was changed. Tell the principal; they can dismiss the stale proposal.`,
           };
         }
         if (!allReflected) {

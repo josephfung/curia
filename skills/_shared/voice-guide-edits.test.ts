@@ -23,6 +23,30 @@ describe('parseVoiceGuideEdits', () => {
     expect(parseVoiceGuideEdits('{"edits":[{"current":"- a","proposed":"- a","evidence":"x"}]}')).toEqual([]);
   });
 
+  it('drops a spacing-only edit and applying one never removes the rule', () => {
+    const raw = '{"edits":[{"current":"- Signs off  \\"Thanks\\".","proposed":"- Signs off \\"Thanks\\".","evidence":"x"}]}';
+    expect(parseVoiceGuideEdits(raw)).toEqual([]);
+    const g = '- Signs off  "Thanks".';
+    const r = applyVoiceGuideEdits(g, [
+      { current: '- Signs off  "Thanks".', proposed: '- Signs off "Thanks".', evidence: 'x' },
+    ]);
+    expect(r.guide).toBe('- Signs off "Thanks".');
+  });
+
+  it('rejects blank evidence and edits chained on an earlier edit', () => {
+    expect(parseVoiceGuideEdits('{"edits":[{"current":"- a","proposed":null,"evidence":"  "}]}')).toBeNull();
+    expect(
+      parseVoiceGuideEdits(
+        '{"edits":[{"current":"- a","proposed":"- b","evidence":"x"},{"current":"- b","proposed":"- c","evidence":"x"}]}',
+      ),
+    ).toBeNull();
+    expect(
+      parseVoiceGuideEdits(
+        '{"edits":[{"current":null,"proposed":"- b","evidence":"x"},{"current":"- b","proposed":null,"evidence":"x"}]}',
+      ),
+    ).toBeNull();
+  });
+
   it('returns null for prose, a missing edits array, or any malformed entry', () => {
     expect(parseVoiceGuideEdits('- Writes short.')).toBeNull();
     expect(parseVoiceGuideEdits('{"guide":"- Writes short."}')).toBeNull();
@@ -166,5 +190,10 @@ describe('renderVoiceGuideEdits', () => {
         '3. Remove: - d',
       ].join('\n'),
     );
+  });
+
+  it('escapes Markdown so the email shows the literal text', () => {
+    const out = renderVoiceGuideEdits([{ current: null, proposed: '- see ![alt](u) *x*', evidence: 'a_b' }]);
+    expect(out).toBe('1. New rule: - see \\!\\[alt\\]\\(u\\) \\*x\\*\n   Why: a\\_b');
   });
 });

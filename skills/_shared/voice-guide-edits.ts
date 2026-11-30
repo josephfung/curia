@@ -70,13 +70,27 @@ export function parseVoiceGuideEdits(raw: string): VoiceGuideEdit[] | null {
     return null;
   }
   const edits: VoiceGuideEdit[] = [];
+  const proposedSoFar = new Set<string>();
   for (const entry of (parsed as { edits: unknown[] }).edits) {
     const edit = toVoiceGuideEdit(entry);
-    if (!edit) return null;
-    // An edit that keeps the wording changes nothing, so it is not worth the principal's review.
-    if (edit.current !== edit.proposed) edits.push(edit);
+    // The principal is shown why each edit is proposed, so blank evidence is a malformed reply.
+    if (!edit || edit.evidence === '') return null;
+    // Edits apply to the guide as earlier edits left it, so one that starts from what an earlier
+    // edit wrote (A→B, then B→C) could pass the stale check when the guide changed by hand. Each
+    // edit must start from the guide itself; the model can state A→C instead.
+    if (edit.current !== null && proposedSoFar.has(collapseSpaces(edit.current))) return null;
+    if (edit.proposed !== null) proposedSoFar.add(collapseSpaces(edit.proposed));
+    // An edit that keeps the wording (spacing aside) changes nothing, so it is not worth the
+    // principal's review, and applying it could only damage the guide.
+    if (edit.current === null || edit.proposed === null || collapseSpaces(edit.current) !== collapseSpaces(edit.proposed)) {
+      edits.push(edit);
+    }
   }
   return edits;
+}
+
+function collapseSpaces(s: string): string {
+  return s.replace(/\s+/g, ' ').trim();
 }
 
 function escapeRegExp(s: string): string {
@@ -85,8 +99,9 @@ function escapeRegExp(s: string): string {
 
 /**
  * Spans of `needle` in `haystack` that cover whole lines, tolerant of differences in spaces and
- * tabs within a line, never of line breaks. Edits name whole rules, so a match inside a longer line is not the rule:
- * "- Avoid exclamation marks" must not match "- Avoid exclamation marks in subject lines".
+ * tabs within a line, never of line breaks. Edits name whole rules, so a match inside a longer
+ * line is not the rule: "- Avoid exclamation marks" must not match
+ * "- Avoid exclamation marks in subject lines".
  */
 function findSpans(haystack: string, needle: string): Array<{ start: number; end: number }> {
   const pattern = needle.trim().split(/\s+/).map(escapeRegExp).join('[ \\t]+');
@@ -126,7 +141,8 @@ function splice(guide: string, start: number, end: number, text: string | null):
  * text is absent or appears more than once is returned in `unmatched` with the reason; the others
  * still apply. An edit the guide already reflects lands in `alreadyApplied`, so re-applying a
  * proposal never duplicates a rule. A replacement whose `proposed` line is already in the guide
- * removes `current` instead of duplicating it. Text no edit touches is left byte-for-byte unchanged.
+ * removes `current` instead of duplicating it. Text no edit touches is left byte-for-byte unchanged,
+ * except that an appended rule drops the guide's trailing whitespace.
  */
 export function applyVoiceGuideEdits(guide: string, edits: VoiceGuideEdit[]): ApplyVoiceGuideEditsResult {
   let out = guide;
@@ -157,12 +173,20 @@ export function applyVoiceGuideEdits(guide: string, edits: VoiceGuideEdit[]): Ap
       unmatched.push({ edit, reason: spans.length === 0 ? 'not-found' : 'ambiguous' });
       continue;
     }
-    // proposed is already a line of the guide: writing it again would duplicate the rule.
-    const text = proposedSpans.length > 0 ? null : edit.proposed;
-    out = splice(out, spans[0]!.start, spans[0]!.end, text);
+    // proposed is already another line of the guide: writing it again would duplicate the rule.
+    // (The same line, as for a spacing-only edit, is a rewrite, never a removal.)
+    const target = spans[0]!;
+    const duplicates = proposedSpans.some((p) => p.end <= target.start || p.start >= target.end);
+    const text = duplicates ? null : edit.proposed;
+    out = splice(out, target.start, target.end, text);
     applied.push(edit);
   }
   return { guide: out, applied, alreadyApplied, unmatched };
+}
+
+/** Backslash-escape Markdown syntax so the email shows the literal text approval will write. */
+function literal(s: string): string {
+  return s.replace(/[\\`*_[\]()!#~|]/g, '\\$&');
 }
 
 /** Render edits as a numbered before → after list for the principal. */
@@ -172,14 +196,14 @@ export function renderVoiceGuideEdits(edits: VoiceGuideEdit[]): string {
     .map((e, i) => {
       const lines: string[] = [];
       if (e.current === null) {
-        lines.push(`${i + 1}. New rule: ${e.proposed!}`);
+        lines.push(`${i + 1}. New rule: ${literal(e.proposed!)}`);
       } else if (e.proposed === null) {
-        lines.push(`${i + 1}. Remove: ${e.current}`);
+        lines.push(`${i + 1}. Remove: ${literal(e.current)}`);
       } else {
-        lines.push(`${i + 1}. Before: ${e.current}`);
-        lines.push(`${pad}After: ${e.proposed}`);
+        lines.push(`${i + 1}. Before: ${literal(e.current)}`);
+        lines.push(`${pad}After: ${literal(e.proposed)}`);
       }
-      if (e.evidence) lines.push(`${pad}Why: ${e.evidence.replace(/\s+/g, ' ')}`);
+      if (e.evidence) lines.push(`${pad}Why: ${literal(e.evidence.replace(/\s+/g, ' '))}`);
       return lines.join('\n');
     })
     .join('\n');
