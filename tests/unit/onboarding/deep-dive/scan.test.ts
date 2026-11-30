@@ -2,7 +2,8 @@ import { NylasSdkTimeoutError } from 'nylas';
 import pino from 'pino';
 import { describe, expect, it, vi } from 'vitest';
 import { scanHistory, type ScanDeps } from '../../../../src/onboarding/deep-dive/scan.js';
-import { MAX_REQUESTS, VOICE_SAMPLE_SIZE } from '../../../../src/onboarding/deep-dive/limits.js';
+import { summarise } from '../../../../src/onboarding/deep-dive/history-summary.js';
+import { MAX_REQUESTS, VOICE_PRE_AI_CUTOFF, VOICE_SAMPLE_SIZE } from '../../../../src/onboarding/deep-dive/limits.js';
 import {
   NylasApiError,
   type CeoNylasClient,
@@ -15,56 +16,108 @@ import type { PrincipalMailboxView } from '../../../../src/principal-mailboxes/s
 const logger = pino({ level: 'silent' });
 const NOW = new Date('2026-11-23T12:00:00.000Z');
 
-type ListOpts = Parameters<CeoNylasClient['listAllMessages']>[0];
+type ListOpts = NonNullable<Parameters<CeoNylasClient['listAllMessages']>[0]>;
 
-function message(id: string, folder: string, from: string, to: string): NylasMessageSummary {
+function message(id: string, folder: string, from: string, to: string, date = Math.floor(NOW.getTime() / 1000) - 3600): NylasMessageSummary {
   return {
     id, threadId: `t-${id}`, subject: 'hi', from: [{ email: from }], to: [{ email: to }], cc: [],
-    snippet: '', date: Math.floor(NOW.getTime() / 1000) - 3600, unread: false, folders: [folder], attachments: [],
+    snippet: '', date, unread: false, folders: [folder], attachments: [],
   };
 }
 
-/** A fake mailbox: `pages(folder)` yields pages; each page reports `requestsPerPage` requests. */
+function inRange(m: NylasMessageSummary, o: ListOpts): boolean {
+  return (o.receivedAfter === undefined || m.date >= o.receivedAfter)
+    && (o.receivedBefore === undefined || m.date <= o.receivedBefore);
+}
+
+/** A fake mailbox: `pages(folder, bounds)` yields pages; each page reports `requestsPerPage` requests. */
 function fakeMail(opts: {
-  pages: (folder: string) => NylasMessageSummary[][] | 'endless';
-  requestsPerPage?: number;
+  pages: (folder: string, bounds: ListOpts) => NylasMessageSummary[][] | 'endless';
+  requestsPerPage?: number | ((bounds: ListOpts) => number);
   pageSize?: number;
+  /** Date of every endless-mode message. Default: an hour before NOW, inside the 90-day window. */
+  endlessDate?: (page: number, index: number) => number;
+  endlessSubject?: (page: number, index: number) => string;
   listError?: unknown;
   getError?: unknown;
   /** The listing of this folder ('' = received) returns its first page, then ends on this error kind. */
   endsOn?: { folder: string; kind: 'rate_limited' | 'server_error' | 'network' };
 }) {
   const listCalls: ListOpts[] = [];
+  /** Pages actually served, one entry per listAllMessages call. */
+  const pageCounts: number[] = [];
   const getCalls: string[] = [];
+  const known = new Map<string, NylasMessageSummary>();
+  const remember = (batch: readonly NylasMessageSummary[]): void => {
+    for (const m of batch) known.set(m.id, m);
+  };
+  const requestsOf = (o: ListOpts): number =>
+    typeof opts.requestsPerPage === 'function' ? opts.requestsPerPage(o) : (opts.requestsPerPage ?? 1);
   const client = {
     listAllMessages: vi.fn(async (o: ListOpts = {}) => {
       listCalls.push(o);
       if (opts.listError !== undefined) throw opts.listError;
-      const src = opts.pages(o.folder ?? '');
+      const src = opts.pages(o.folder ?? '', o);
       if (opts.endsOn && opts.endsOn.folder === (o.folder ?? '') && src !== 'endless') {
         o.onPage?.({ requests: 1, rateLimited: false });
         return { messages: src[0] ?? [], truncated: true, endedOn: opts.endsOn.kind };
       }
-      const out: NylasMessageSummary[] = [];
       const maxScan = o.maxScan ?? 500;
+      const pageSize = opts.pageSize ?? 20;
+      // Static fixtures are filtered to the requested range and re-paged, as Nylas would.
+      if (src !== 'endless') {
+        const matched = src.flat().filter((m) => inRange(m, o));
+        const out: NylasMessageSummary[] = [];
+        let served = 0;
+        if (matched.length === 0) {
+          o.onPage?.({ requests: requestsOf(o), rateLimited: false, messages: [] });
+          pageCounts.push(1);
+          return { messages: [], truncated: false };
+        }
+        for (let i = 0; i < matched.length; i += pageSize) {
+          const page = matched.slice(i, i + pageSize);
+          remember(page);
+          out.push(...page);
+          served++;
+          const more = i + pageSize < matched.length;
+          const keepGoing = o.onPage?.({ requests: requestsOf(o), rateLimited: false, messages: page });
+          if (keepGoing === false || out.length >= maxScan) {
+            pageCounts.push(served);
+            return { messages: out.slice(0, maxScan), truncated: more || out.length > maxScan };
+          }
+        }
+        pageCounts.push(served);
+        return { messages: out.slice(0, maxScan), truncated: false };
+      }
+      const out: NylasMessageSummary[] = [];
       for (let i = 0; ; i++) {
-        const page = src === 'endless'
-          ? Array.from({ length: opts.pageSize ?? 20 }, (_, k) => message(`${o.folder}-${i}-${k}`, o.folder ?? '', 'ceo@acme.example.com', `p${i}-${k}@ext.example.com`))
-          : src[i] ?? (i === 0 ? [] : undefined); // an empty folder is one empty page
-        if (!page) return { messages: out, truncated: false };
+        const page = Array.from({ length: pageSize }, (_, k) => {
+          const m = message(`${o.folder}-${i}-${k}`, o.folder ?? '', 'ceo@acme.example.com', `p${i}-${k}@ext.example.com`, opts.endlessDate?.(i, k));
+          return opts.endlessSubject ? { ...m, subject: opts.endlessSubject(i, k) } : m;
+        }).filter((m) => inRange(m, o));
+        // Endless messages share one era. A page outside the range means the stream is too.
+        if (page.length === 0) {
+          o.onPage?.({ requests: requestsOf(o), rateLimited: false, messages: [] });
+          pageCounts.push(i + 1);
+          return { messages: out, truncated: false };
+        }
+        remember(page);
         out.push(...page);
-        const more = src === 'endless' || i + 1 < src.length;
-        const keepGoing = o.onPage?.({ requests: opts.requestsPerPage ?? 1, rateLimited: false });
-        if (keepGoing === false || out.length >= maxScan) return { messages: out.slice(0, maxScan), truncated: more };
+        const keepGoing = o.onPage?.({ requests: requestsOf(o), rateLimited: false, messages: page });
+        if (keepGoing === false || out.length >= maxScan) {
+          pageCounts.push(i + 1);
+          return { messages: out.slice(0, maxScan), truncated: true };
+        }
       }
     }),
     getMessage: vi.fn(async (id: string): Promise<NylasMessageFull> => {
       getCalls.push(id);
       if (opts.getError !== undefined) throw opts.getError;
-      return { ...message(id, 'SENT', 'ceo@acme.example.com', 'a@b.example.com'), bcc: [], body: '<p>hello</p>', labels: [] };
+      const base = known.get(id) ?? message(id, 'SENT', 'ceo@acme.example.com', 'a@b.example.com');
+      return { ...base, bcc: [], body: '<p>hello</p>', labels: [] };
     }),
   };
-  return { client: client as unknown as CeoNylasClient, listCalls, getCalls };
+  return { client: client as unknown as CeoNylasClient, listCalls, getCalls, pageCounts };
 }
 
 /** The Nylas SDK's error shape: `statusCode`, read by nylasStatus. */
@@ -165,8 +218,9 @@ describe('scanHistory', () => {
     for (let i = 1; i < cal.calls.length; i++) expect(cal.calls[i]!.timeMin).toBe(cal.calls[i - 1]!.timeMax);
     expect(result.events.map((e) => e.id)).toEqual(['e1']);
     expect(result.coverage).toMatchObject({ eventsRead: 1, truncated: false });
-    // listCalendars + 13 listings; the two empty mail folders take one request each.
-    expect(result.coverage.requests).toBe(16);
+    // listCalendars + 13 listings; the 90-day Sent and received folders, plus the pre-cutoff
+    // and gap probes (both empty), take one request each.
+    expect(result.coverage.requests).toBe(18);
   });
 
   it('reads only the given mailbox ids', async () => {
@@ -194,9 +248,10 @@ describe('scanHistory', () => {
 
     const result = await scanHistory(d, ['mb-1']);
 
-    // Each listing step ends on its own; the inbox is still tried after Sent gave up.
+    // Each listing step ends on its own. The older Sent listing is tried after the 90-day one
+    // gives up, and it throws before the gap probe; the inbox is still tried.
     expect(result.coverage.truncated).toBe(true);
-    expect(mail.listCalls.map((c) => c?.folder)).toEqual(['SENT', undefined]);
+    expect(mail.listCalls.map((c) => c?.folder)).toEqual(['SENT', 'SENT', undefined]);
   });
 
   describe('transient Nylas failures', () => {
@@ -222,9 +277,9 @@ describe('scanHistory', () => {
 
       const result = await scanHistory(d, ['mb-1']);
 
-      expect(mail.listCalls.map((c) => c?.folder)).toEqual(['SENT', undefined]);
+      expect(mail.listCalls.map((c) => c?.folder)).toEqual(['SENT', 'SENT', undefined]);
       expect(result.events.map((e) => e.id)).toEqual(['e1']);
-      expect(result.coverage).toMatchObject({ truncated: true, errors: 2 });
+      expect(result.coverage).toMatchObject({ truncated: true, errors: 3 });
     });
 
     it('a total outage (nothing read, steps failed) throws', async () => {
@@ -260,7 +315,7 @@ describe('scanHistory', () => {
 
       const result = await scanHistory(d, ['mb-1']);
 
-      expect(mail.listCalls[1]).not.toHaveProperty('folder');
+      expect(mail.listCalls.filter((c) => c.folder === undefined)).toHaveLength(1);
       expect(result.messages.map((m) => m.id)).toEqual(['arch', 'inb']);
     });
   });
@@ -294,7 +349,7 @@ describe('scanHistory', () => {
 
       expect(cal.calls).toHaveLength(3); // window 1, window 2, window 2 retried — then the step ends
       expect(result.events.map((e) => e.id)).toEqual(['e1']); // read before the storm, kept
-      expect(mail.listCalls.map((c) => c?.folder)).toEqual(['SENT', undefined]);
+      expect(mail.listCalls.map((c) => c?.folder)).toEqual(['SENT', 'SENT', 'SENT', undefined]);
       expect(result.messages.map((m) => m.id)).toEqual(['s1', 's2', 'i1']);
       expect(result.coverage).toMatchObject({ truncated: true, rateLimited: 1 });
     });
@@ -332,7 +387,7 @@ describe('scanHistory', () => {
       const result = await scanHistory(d, ['mb-1']);
 
       expect(cal.calls).toHaveLength(3);
-      expect(mail.listCalls.map((c) => c?.folder)).toEqual(['SENT', undefined]);
+      expect(mail.listCalls.map((c) => c?.folder)).toEqual(['SENT', 'SENT', 'SENT', undefined]);
       expect(result.coverage).toMatchObject({ truncated: true, errors: 1 });
     });
 
@@ -358,9 +413,9 @@ describe('scanHistory', () => {
 
       expect(result.coverage).toMatchObject({ truncated: false, rateLimited: 13 });
       expect(Math.max(...sleeps)).toBe(30_000);
-      // listCalendars, 13 windows, Sent, 2 bodies, received: 18 calls, 17 paced; plus 13 retry pauses.
-      expect(sleeps.filter((ms) => ms === 1000)).toHaveLength(17);
-      expect(sleeps).toHaveLength(17 + 13);
+      // listCalendars, 13 windows, Sent, pre-cutoff, gap, 2 bodies, received: 20 calls, 19 paced; plus 13 retry pauses.
+      expect(sleeps.filter((ms) => ms === 1000)).toHaveLength(19);
+      expect(sleeps).toHaveLength(19 + 13);
     });
 
     it('propagates a calendar auth failure', async () => {
@@ -380,7 +435,7 @@ describe('scanHistory', () => {
       const result = await scanHistory(d, ['mb-1']);
 
       expect(cal.calls).toEqual([]);
-      expect(mail.listCalls.map((c) => c?.folder)).toEqual(['SENT', undefined]);
+      expect(mail.listCalls.map((c) => c?.folder)).toEqual(['SENT', 'SENT', 'SENT', undefined]);
       expect(result.events).toEqual([]);
       expect(result.messages).toHaveLength(2);
       // An unread calendar is not complete coverage.
@@ -401,10 +456,10 @@ describe('scanHistory', () => {
 
       const result = await scanHistory(d, ['mb-1']);
 
-      // listCalendars + 25 pages + 12 one-page windows + 2 mail folders.
-      expect(result.coverage.requests).toBe(1 + 25 + 12 + 2);
-      // 15 calls paced by the scan, plus the window's 24 later pages.
-      expect(sleeps.filter((ms) => ms === 1000)).toHaveLength(15 + 24);
+      // listCalendars + 25 pages + 12 one-page windows + 90-day Sent, pre-cutoff, gap, received.
+      expect(result.coverage.requests).toBe(1 + 25 + 12 + 4);
+      // 17 calls paced by the scan, plus the window's 24 later pages.
+      expect(sleeps.filter((ms) => ms === 1000)).toHaveLength(17 + 24);
     });
 
     it('marks truncated when a calendar window reports an incomplete listing', async () => {
@@ -433,8 +488,8 @@ describe('scanHistory', () => {
 
       expect(result.coverage.truncated).toBe(true);
       expect(result.coverage.eventsRead).toBe(1000);
-      // 1 listCalendars + 5 pages for the full window + 12 empty windows + 2 mail folders.
-      expect(result.coverage.requests).toBe(20);
+      // 1 listCalendars + 5 pages for the full window + 12 empty windows + 4 mail listings.
+      expect(result.coverage.requests).toBe(22);
     });
 
     it('a voice-body 429 ends the voice step only: received mail is still read', async () => {
@@ -446,9 +501,9 @@ describe('scanHistory', () => {
 
       const result = await scanHistory(d, ['mb-1']);
 
-      expect(mail.getCalls).toEqual(['s1']); // newest first; the step stops at the first 429
+      expect(mail.getCalls).toEqual(['s1']); // same date, so oldest-first and newest-first agree; the step stops at the first 429
       expect(result.sentBodies).toEqual([]);
-      expect(mail.listCalls.map((c) => c?.folder)).toEqual(['SENT', undefined]);
+      expect(mail.listCalls.map((c) => c?.folder)).toEqual(['SENT', 'SENT', 'SENT', undefined]);
       expect(result.messages.map((m) => m.id)).toContain('i1');
       expect(result.coverage.truncated).toBe(true);
     });
@@ -460,7 +515,7 @@ describe('scanHistory', () => {
 
     const result = await scanHistory(d, ['mb-1', 'mb-gone']);
 
-    expect(mail.listCalls).toHaveLength(2); // the connected mailbox is still read
+    expect(mail.listCalls).toHaveLength(4); // 90-day Sent, pre-cutoff, gap, received
     expect(result.coverage.truncated).toBe(true);
   });
 
@@ -473,5 +528,167 @@ describe('scanHistory', () => {
 
     expect(result.messages.map((m) => m.id)).toEqual(['self-1']);
     expect(result.coverage.messagesRead).toBe(1);
+  });
+
+  describe('voice sample from before the AI cutoff', () => {
+    const at = (iso: string): number => Math.floor(Date.parse(iso) / 1000);
+    const sent = (id: string, to: string, date: number, subject = 'hi') => ({
+      ...message(id, 'SENT', 'ceo@acme.example.com', to, date),
+      subject,
+    });
+
+    function scan(
+      pages: (folder: string, bounds: ListOpts) => NylasMessageSummary[][] | 'endless',
+      extra: Partial<Omit<Parameters<typeof fakeMail>[0], 'pages'>> = {},
+    ) {
+      const mail = fakeMail({ pages, ...extra });
+      const d = deps([view('mb-1', 'ceo@acme.example.com')], { 'mb-1': mail.client }, { 'mb-1': fakeCalendar().client });
+      return { mail, run: () => scanHistory(d, ['mb-1']) };
+    }
+
+    it('uses the newest pre-cutoff mail and leaves the 90-day summary alone', async () => {
+      const old = [
+        sent('old-jan', 'ann@old.example.com', at('2022-01-15T12:00:00Z')),
+        sent('old-nov', 'bob@old.example.com', at('2022-11-01T12:00:00Z')),
+        sent('old-fwd', 'sam@old.example.com', at('2022-11-20T12:00:00Z'), 'Fwd: notes'),
+        sent('on-cutoff', 'edge@old.example.com', VOICE_PRE_AI_CUTOFF),
+      ];
+      const recent = sent('recent', 'new@recent.example.com', at('2026-11-01T12:00:00Z'));
+      const inbox = [message('inb', 'INBOX', 'new@recent.example.com', 'ceo@acme.example.com', at('2026-11-02T12:00:00Z'))];
+      const { mail, run } = scan((folder) => (folder === 'SENT' ? [[...old, recent]] : [inbox]));
+      const result = await run();
+
+      expect(mail.getCalls).toEqual(['old-nov', 'old-jan']);
+      expect(result.sentBodies.map((m) => m.date < VOICE_PRE_AI_CUTOFF)).toEqual([true, true]);
+      expect(result.messages.map((m) => m.id)).toEqual(['recent', 'inb']);
+      expect(result.coverage.truncated).toBe(false);
+
+      const summary = summarise({
+        messages: result.messages,
+        sentBodies: result.sentBodies,
+        events: result.events,
+        principalAddresses: result.principalAddresses,
+        window: { from: new Date(NOW.getTime() - 90 * 86_400_000), to: NOW },
+        coverage: result.coverage,
+        timezone: 'America/Toronto',
+      });
+      expect(summary.voiceSample.map((v) => v.messageId)).toEqual(['old-nov', 'old-jan']);
+      expect(summary.correspondents.map((c) => c.email)).toEqual(['new@recent.example.com']);
+      expect(summary.correspondents[0]).toMatchObject({ received: 1, sent: 1 });
+    });
+
+    it('uses the oldest sent mail in the window when nothing is older', async () => {
+      const rows = [
+        sent('newer', 'a@x.example.com', at('2026-11-20T12:00:00Z')),
+        sent('older', 'b@x.example.com', at('2026-09-01T12:00:00Z')),
+        sent('mid', 'a@x.example.com', at('2026-10-01T12:00:00Z')),
+      ];
+      const { mail, run } = scan((folder) => (folder === 'SENT' ? [rows] : []));
+      const result = await run();
+
+      expect(mail.getCalls).toEqual(['older', 'mid', 'newer']);
+      expect(result.coverage.truncated).toBe(false);
+    });
+
+    it('uses the oldest mail between the cutoff and the window when the gap is long', async () => {
+      // Newest first, more than one Nylas page, so the earliest date is not on the first page.
+      const gap = Array.from({ length: 25 }, (_, i) =>
+        sent(`gap-${i}`, `p${i}@old.example.com`, at('2025-06-01T12:00:00Z') - i * 30 * 86_400),
+      );
+      const recent = [sent('recent', 'new@recent.example.com', at('2026-11-01T12:00:00Z'))];
+      const { mail, run } = scan((folder) => (folder === 'SENT' ? [[...gap, ...recent]] : []));
+      const result = await run();
+
+      expect(mail.getCalls[0]).toBe('gap-24');
+      expect(mail.getCalls).toContain('gap-0');
+      expect(mail.getCalls).toContain('recent');
+      expect(result.messages.map((m) => m.id)).toEqual(['recent']);
+      expect(result.coverage.truncated).toBe(false);
+    });
+
+    it('reads an older mailbox before a newer one can fill the sample', async () => {
+      const later = Array.from({ length: 60 }, (_, i) =>
+        sent(`a-${i}`, `p${i}@a.example.com`, at('2025-01-01T12:00:00Z') + i * 86_400));
+      const forward = sent('a-fwd', 'x@a.example.com', at('2023-01-01T12:00:00Z'), 'Fwd: notes');
+      const older = [
+        sent('b-0', 'b0@b.example.com', at('2023-06-01T12:00:00Z')),
+        sent('b-1', 'b1@b.example.com', at('2023-06-02T12:00:00Z')),
+      ];
+      const mailA = fakeMail({ pages: (folder) => (folder === 'SENT' ? [[...later].reverse().concat(forward)] : []) });
+      const mailB = fakeMail({ pages: (folder) => (folder === 'SENT' ? [older] : []) });
+      const d = deps(
+        [view('mb-a', 'a@acme.example.com'), view('mb-b', 'b@acme.example.com')],
+        { 'mb-a': mailA.client, 'mb-b': mailB.client },
+        { 'mb-a': fakeCalendar().client, 'mb-b': fakeCalendar().client },
+      );
+
+      const result = await scanHistory(d, ['mb-a', 'mb-b']);
+
+      expect(result.sentBodies[0]?.id).toBe('b-0');
+      expect(result.sentBodies.map((m) => m.id)).toContain('b-1');
+      expect(result.sentBodies.map((m) => m.id)).not.toContain('a-fwd');
+      expect(result.coverage.truncated).toBe(false);
+    });
+
+    it('stops listing pre-cutoff mail once the sample is full', async () => {
+      const old = Array.from({ length: 200 }, (_, i) =>
+        sent(`old-${i}`, `r${i}@old.example.com`, VOICE_PRE_AI_CUTOFF - 1 - i * 60),
+      );
+      const { mail, run } = scan((folder) => (folder === 'SENT' ? [old] : []));
+      const result = await run();
+
+      expect(mail.pageCounts[1]).toBe(3); // 60 messages, one page of 20
+      expect(mail.getCalls).toHaveLength(VOICE_SAMPLE_SIZE);
+      expect(mail.getCalls[0]).toBe('old-0');
+      expect(result.coverage.truncated).toBe(false);
+    });
+
+    it('counts the older listing against the request cap and still fetches the reserved bodies', async () => {
+      const { mail, run } = scan(
+        (folder, bounds) => {
+          if (folder !== 'SENT') return [];
+          if (bounds.receivedBefore !== undefined && bounds.receivedBefore < VOICE_PRE_AI_CUTOFF) return 'endless';
+          return [[sent('recent', 'new@recent.example.com', at('2026-11-01T12:00:00Z'))]];
+        },
+        {
+          pageSize: 5,
+          endlessDate: () => VOICE_PRE_AI_CUTOFF - 86_400,
+          endlessSubject: (page) => (page === 0 ? 'hello' : 'Fwd: note'),
+        },
+      );
+      const result = await run();
+
+      // Calendar (14) + 90-day Sent (1) + older pages up to the reserved limit + 5 bodies + received.
+      const listed = 14 + 1;
+      const olderPages = MAX_REQUESTS - VOICE_SAMPLE_SIZE - listed;
+      expect(mail.getCalls).toEqual(['SENT-0-0', 'SENT-0-1', 'SENT-0-2', 'SENT-0-3', 'SENT-0-4']);
+      expect(result.messages.map((m) => m.id)).toEqual(['recent']);
+      expect(result.coverage.truncated).toBe(true);
+      expect(result.coverage.requests).toBe(listed + olderPages + mail.getCalls.length + 1);
+      expect(result.coverage.requests).toBeLessThanOrEqual(MAX_REQUESTS);
+    });
+
+    it('counts the older listing against the message cap without mixing it into the summary', async () => {
+      const { mail, run } = scan(
+        (folder, bounds) => {
+          if (folder !== 'SENT') return [];
+          if (bounds.receivedBefore !== undefined && bounds.receivedBefore < VOICE_PRE_AI_CUTOFF) return 'endless';
+          return [[sent('recent', 'new@recent.example.com', at('2026-11-01T12:00:00Z'))]];
+        },
+        {
+          pageSize: 20,
+          endlessDate: () => VOICE_PRE_AI_CUTOFF - 86_400,
+          endlessSubject: () => 'Fwd: note',
+        },
+      );
+      const result = await run();
+
+      expect(result.messages.map((m) => m.id)).toEqual(['recent']);
+      expect(result.coverage.messagesRead).toBe(1);
+      expect(result.coverage.truncated).toBe(true);
+      expect(mail.getCalls).toEqual([]);
+      expect(mail.listCalls.map((c) => c?.folder)).toEqual(['SENT', 'SENT']);
+      expect(result.coverage.requests).toBeLessThan(MAX_REQUESTS - VOICE_SAMPLE_SIZE);
+    });
   });
 });

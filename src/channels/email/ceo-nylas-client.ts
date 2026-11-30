@@ -312,15 +312,16 @@ export class CeoNylasClient {
       pageDelayMs?: number;
       /**
        * Called once per page with the HTTP requests it took (retries included) and whether any was
-       * a 429. Returning `false` stops paging after this page (`truncated` if a cursor remains), so
-       * a caller with a request budget keeps the messages read so far (#2362).
+       * a 429. A page that arrived includes its `messages`; a page that failed does not. Returning
+       * `false` stops paging after this page (`truncated` if a cursor remains), so a caller with a
+       * request budget keeps the messages read so far (#2362).
        *
        * Setting it also keeps what was read when a later page fails transiently (429 or 5xx
        * after retries, or a failed fetch): the listing returns those messages with
        * `truncated: true` and `endedOn` naming the error, instead of throwing. A failed page
        * is still reported to onPage (its requests count). A first page that fails still throws.
        */
-      onPage?: (info: { requests: number; rateLimited: boolean }) => boolean | void;
+      onPage?: (info: { requests: number; rateLimited: boolean; messages?: NylasMessageSummary[] }) => boolean | void;
     } = {},
   ): Promise<{ messages: NylasMessageSummary[]; truncated: boolean; endedOn?: ListingEndKind }> {
     const maxScan = options.maxScan ?? 500;
@@ -354,9 +355,10 @@ export class CeoNylasClient {
         return { messages: messages.slice(0, maxScan), truncated: true, endedOn };
       }
       const { data, nextCursor } = page;
-      const keepGoing = options.onPage?.({ requests: stats.requests, rateLimited: stats.rateLimited });
+      const pageMessages = data.map(normalizeMessageSummary);
+      const keepGoing = options.onPage?.({ requests: stats.requests, rateLimited: stats.rateLimited, messages: pageMessages });
       if (stats.rateLimited) pageDelayMs = Math.min(pageDelayMs * 2, NYLAS_MAX_BACKOFF_MS);
-      messages.push(...data.map(normalizeMessageSummary));
+      messages.push(...pageMessages);
       if (keepGoing === false) {
         truncated = Boolean(nextCursor);
         break;

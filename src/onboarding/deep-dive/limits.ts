@@ -13,6 +13,12 @@ export const MAX_REQUESTS = 1500;
 export const CALENDAR_WINDOW_DAYS = 7;
 /** Sent messages sampled for the writing-voice document. */
 export const VOICE_SAMPLE_SIZE = 60;
+/**
+ * Unix seconds of 2022-11-30T00:00:00Z, the morning ChatGPT was released. Sent mail
+ * strictly before this is the voice sample's source (#2799). Mail from that second on
+ * is not. Shadow-reply calibration (#2802) uses the same instant.
+ */
+export const VOICE_PRE_AI_CUTOFF = Math.trunc(Date.UTC(2022, 10, 30) / 1000);
 /** A correspondent needs this many messages in total, at least one each way, to count as two-way. */
 export const TWO_WAY_MIN_MESSAGES = 3;
 /** Most contacts backfilled from the scan. */

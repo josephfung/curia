@@ -239,18 +239,19 @@ describe('CeoNylasClient.listMessages — folder alias normalization', () => {
           .mockResolvedValueOnce(json({ data: [{ id: 'b' }], next_cursor: 'C3' }))
           .mockResolvedValueOnce(json({ data: [{ id: 'c' }] }));
         const client = new CeoNylasClient('key', 'grant', logger);
-        const pages: Array<{ requests: number; rateLimited: boolean }> = [];
+        const pages: Array<{ requests: number; rateLimited: boolean; messages?: { id: string }[] }> = [];
 
         const pending = client.listAllMessages({ pageDelayMs: 1000, onPage: (p) => { pages.push(p); } });
         await vi.runAllTimersAsync();
         await pending;
 
         expect(delays.filter((d) => d >= 1000)).toEqual([1000, 2000]);
-        expect(pages).toEqual([
+        expect(pages.map(({ requests, rateLimited }) => ({ requests, rateLimited }))).toEqual([
           { requests: 1, rateLimited: false },
           { requests: 2, rateLimited: true },
           { requests: 1, rateLimited: false },
         ]);
+        expect(pages.map((p) => p.messages?.map((m) => m.id))).toEqual([['a'], ['b'], ['c']]);
       } finally {
         vi.useRealTimers();
       }
@@ -322,7 +323,10 @@ describe('CeoNylasClient.listMessages — folder alias normalization', () => {
         expect(result.messages.map((m) => m.id)).toEqual(['a']);
         expect(result).toMatchObject({ truncated: true, endedOn: 'network' });
         // The attempt that got no response still went out, so it counts.
-        expect(pages).toEqual([{ requests: 1, rateLimited: false }, { requests: 1, rateLimited: false }]);
+        expect(pages.map(({ requests, rateLimited }) => ({ requests, rateLimited }))).toEqual([
+          { requests: 1, rateLimited: false },
+          { requests: 1, rateLimited: false },
+        ]);
       });
 
       it('still throws when the first page fails', async () => {

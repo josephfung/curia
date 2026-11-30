@@ -3,9 +3,11 @@
 // Reads WINDOW_DAYS of history from the given mailboxes, slowly and within a shared budget
 // (MAX_MESSAGES, MAX_REQUESTS), and returns the raw material for `summarise`. Order matters
 // because the budget is shared: calendars first (about 14 requests a mailbox), then every Sent
-// folder, then the voice-sample bodies, then all received mail (the bulk: every folder but Sent,
-// Drafts, Spam and Trash, so archived mail counts). So a busy mailbox can use up the budget
-// without starving the parts the two-way and voice heuristics need.
+// folder in the window, then the older Sent listing the voice sample is drawn from, then the
+// voice-sample bodies, then all received mail (the bulk: every folder but Sent, Drafts, Spam
+// and Trash, so archived mail counts). So a busy mailbox can use up the budget without starving
+// the parts the two-way and voice heuristics need. The older listing spends the same budget; it
+// does not join the 90-day summary.
 //
 // Hitting a cap ends that step early with `coverage.truncated = true`. So does a transient Nylas
 // failure that outlasts the retries: a 429, a 5xx, or status 0 (the fetch itself failed: DNS, a
@@ -17,6 +19,7 @@
 import type { Logger } from '../../logger.js';
 import type { PrincipalMailboxes } from '../../principal-mailboxes/service.js';
 import {
+  NYLAS_MAX_LIST_LIMIT,
   transientEndKind,
   type CeoNylasClient,
   type ListingEndKind,
@@ -35,17 +38,19 @@ import {
   MAX_MESSAGES,
   MAX_REQUESTS,
   PAGE_DELAY_MS,
+  VOICE_PRE_AI_CUTOFF,
   VOICE_SAMPLE_SIZE,
   WINDOW_DAYS,
 } from './limits.js';
 import { compareStrings, normaliseAddress } from './summary-util.js';
-import { pickVoiceCandidates } from './voice-sample.js';
+import { pickPreAiVoiceSample, pickVoiceCandidates } from './voice-sample.js';
 
 /** Nylas folder ids, as the Sent-folder sweep and triage listing name them. */
 const SENT_FOLDER = 'SENT';
 /** Not received mail: a message in any of these is left out of the received listing. */
 const NOT_RECEIVED_FOLDERS: ReadonlySet<string> = new Set([SENT_FOLDER, 'DRAFT', 'SPAM', 'TRASH']);
 const DAY_MS = 86_400_000;
+const DAY_S = DAY_MS / 1000;
 
 export interface ScanDeps {
   mailboxes: Pick<PrincipalMailboxes, 'list' | 'ceoClient' | 'calendarClient'>;
@@ -90,6 +95,12 @@ export async function scanHistory(deps: ScanDeps, mailboxIds: string[]): Promise
   /** Steps ended by a transient error of any kind (429 included); a total outage throws on it. */
   let stepsEndedOnError = 0;
   const messages: NylasMessageSummary[] = [];
+  /** Sent mail read only for the voice sample. Not part of the 90-day summary. */
+  const voiceSent: NylasMessageSummary[] = [];
+  /** How many of those are kept. They count toward MAX_MESSAGES; `messages` does not include them. */
+  let voiceListed = 0;
+  /** Pre-cutoff listing stopped on a cap or error, so an empty result does not prove there is no older mail. */
+  let preAiIncomplete = false;
   const sentBodies: NylasMessageFull[] = [];
   const events = new Map<string, NylasCalendarEvent>();
   const mailboxOf = new Map<string, string>();
@@ -216,7 +227,7 @@ export async function scanHistory(deps: ScanDeps, mailboxIds: string[]): Promise
   /** List one mailbox's mail: the Sent folder (`folder` set), or all received mail (`folder` null). */
   async function readFolder(id: string, folder: string | null, requestLimit: number): Promise<void> {
     const what = folder ?? 'received';
-    const maxScan = MAX_MESSAGES - messages.length;
+    const maxScan = MAX_MESSAGES - messages.length - voiceListed;
     if (maxScan <= 0) {
       capped(`message cap before ${what}`);
       return;
@@ -251,9 +262,166 @@ export async function scanHistory(deps: ScanDeps, mailboxIds: string[]): Promise
     else if (result.truncated) capped(`${what} listing hit a cap`, { mailboxId: id });
   }
 
+  // Listings for the voice sample stop here, so the body fetches keep their reserved requests.
+  const voiceRequestLimit = MAX_REQUESTS - VOICE_SAMPLE_SIZE;
+
+  function voiceRoom(): number {
+    return MAX_MESSAGES - messages.length - voiceListed;
+  }
+
+  function voiceSampleFull(batch: readonly NylasMessageSummary[], order: 'newest' | 'oldest' = 'newest'): boolean {
+    return pickVoiceCandidates(batch, principal, VOICE_SAMPLE_SIZE, order).length >= VOICE_SAMPLE_SIZE;
+  }
+
+  function keepVoice(id: string, batch: readonly NylasMessageSummary[]): void {
+    for (const m of batch) {
+      if (mailboxOf.has(m.id)) continue;
+      if (voiceRoom() <= 0) {
+        capped('message cap during older sent');
+        preAiIncomplete = true;
+        return;
+      }
+      voiceSent.push(m);
+      mailboxOf.set(m.id, id);
+      voiceListed++;
+      const sender = normaliseAddress(m.from[0]?.email);
+      if (sender !== '') principal.add(sender);
+    }
+  }
+
+  interface ListedSent {
+    messages: NylasMessageSummary[];
+    /** The range was fully read. False on a cap, an error, or a cursor left unread. */
+    complete: boolean;
+  }
+
+  /** One Sent listing inside the voice-sample budget. `stop` sees messages as each page arrives. */
+  async function listSent(
+    id: string,
+    bounds: { receivedAfter?: number; receivedBefore?: number },
+    opts: { maxScan?: number; stop?: (soFar: readonly NylasMessageSummary[]) => boolean } = {},
+  ): Promise<ListedSent> {
+    const maxScan = Math.min(opts.maxScan ?? voiceRoom(), voiceRoom());
+    if (maxScan <= 0) {
+      capped('message cap before older sent');
+      preAiIncomplete = true;
+      return { messages: [], complete: false };
+    }
+    if (!haveBudget(voiceRequestLimit, 'older sent')) {
+      preAiIncomplete = true;
+      return { messages: [], complete: false };
+    }
+    const client = await ceo(id);
+    await pace();
+    const soFar: NylasMessageSummary[] = [];
+    let stopNow = false;
+    const result = await client.listAllMessages({
+      folder: SENT_FOLDER,
+      ...bounds,
+      maxScan,
+      pageDelayMs: PAGE_DELAY_MS,
+      onPage: ({ requests, rateLimited, messages: page }) => {
+        coverage.requests += requests;
+        if (rateLimited) coverage.rateLimited++;
+        if (page) soFar.push(...page);
+        if (opts.stop?.(soFar)) stopNow = true;
+        return coverage.requests < voiceRequestLimit && !stopNow;
+      },
+    });
+    if (result.endedOn !== undefined) {
+      endedOnError(result.endedOn, 'older sent', { mailboxId: id, kept: result.messages.length });
+      return { messages: result.messages, complete: false };
+    }
+    // Stopping because the sample is full leaves older pages unread on purpose: not a truncation.
+    if (result.truncated && !stopNow) capped('older sent listing hit a cap', { mailboxId: id });
+    return { messages: result.messages, complete: !result.truncated };
+  }
+
+  /** Newest sent mail from before the cutoff. Enough to fill the sample, not the whole history. */
+  async function readPreAi(id: string): Promise<void> {
+    try {
+      if (voiceSampleFull(voiceSent.filter((m) => m.date < VOICE_PRE_AI_CUTOFF))) return;
+      const listed = await listSent(id, { receivedBefore: VOICE_PRE_AI_CUTOFF - 1 }, {
+        stop: (soFar) => voiceSampleFull([
+          ...voiceSent,
+          ...soFar.filter((m) => m.date < VOICE_PRE_AI_CUTOFF),
+        ]),
+      });
+      keepVoice(id, listed.messages.filter((m) => m.date < VOICE_PRE_AI_CUTOFF));
+      if (!listed.complete) preAiIncomplete = true;
+    } catch (err) {
+      preAiIncomplete = true;
+      throw err;
+    }
+  }
+
+  interface OldestSource {
+    id: string;
+    /** The whole gap fit in one page. */
+    all?: NylasMessageSummary[];
+    earliest?: number;
+  }
+
+  function sourceStart(s: OldestSource): number {
+    if (s.all && s.all.length > 0) return Math.min(...s.all.map((m) => m.date));
+    return s.earliest ?? Number.POSITIVE_INFINITY;
+  }
+
+  /**
+   * Earliest sent date in [low, high). Nylas lists newest first, so this probes by halving
+   * the range. A complete page's oldest message is the answer; a full page only narrows it.
+   * 'none' means the range was read and is empty. 'unknown' means a cap or error stopped the search.
+   */
+  async function findEarliest(id: string, low: number, high: number): Promise<number | 'none' | 'unknown'> {
+    let lo = low;
+    let hi = high;
+    for (let n = 0; n < 40 && lo < hi; n++) {
+      const span = hi - lo;
+      const probeAfter = span === 1 ? lo : lo;
+      const probeBefore = span === 1 ? lo : lo + Math.floor(span / 2) - 1;
+      if (probeBefore < probeAfter) return 'none';
+      const page = await listSent(id, { receivedAfter: probeAfter, receivedBefore: probeBefore }, {
+        maxScan: NYLAS_MAX_LIST_LIMIT,
+        stop: () => true,
+      });
+      const hit = page.messages.filter((m) => m.date >= probeAfter && m.date <= probeBefore);
+      if (hit.length === 0) {
+        if (!page.complete) return 'unknown';
+        lo = probeBefore + 1;
+        continue;
+      }
+      const oldest = Math.min(...hit.map((m) => m.date));
+      if (page.complete || oldest <= lo) return oldest;
+      // A full newest-first page: anything older than its oldest row is still unread.
+      hi = oldest;
+    }
+    return lo < hi ? 'unknown' : 'none';
+  }
+
+  /**
+   * Where this mailbox's oldest sent mail is, when nothing predates the cutoff. A gap that
+   * fits in one page is the whole answer; a longer one is found by probing, then read forward.
+   */
+  async function discoverOldest(id: string): Promise<OldestSource | null> {
+    if (receivedAfter <= VOICE_PRE_AI_CUTOFF) return null;
+    const probe = await listSent(id, { receivedAfter: VOICE_PRE_AI_CUTOFF, receivedBefore: receivedAfter - 1 }, {
+      maxScan: NYLAS_MAX_LIST_LIMIT,
+      stop: () => true,
+    });
+    const inGap = probe.messages.filter((m) => m.date >= VOICE_PRE_AI_CUTOFF && m.date < receivedAfter);
+    // `complete` means the first page had no further cursor, so it is the whole gap.
+    if (probe.complete) return inGap.length > 0 ? { id, all: inGap } : null;
+    if (inGap.length === 0) return null;
+    const upper = Math.min(...inGap.map((m) => m.date));
+    const earlier = await findEarliest(id, VOICE_PRE_AI_CUTOFF, upper);
+    if (earlier === 'unknown') return null;
+    if (earlier === 'none') return inGap.length > 0 ? { id, earliest: upper } : null;
+    return { id, earliest: earlier };
+  }
+
   async function readVoiceBodies(): Promise<void> {
     const sent = messages.filter((m) => m.folders.includes(SENT_FOLDER));
-    for (const m of pickVoiceCandidates(sent, principal, VOICE_SAMPLE_SIZE)) {
+    for (const m of pickPreAiVoiceSample([...voiceSent, ...sent], principal, VOICE_SAMPLE_SIZE)) {
       if (!haveBudget(MAX_REQUESTS, 'getMessage')) return;
       await pace();
       coverage.requests++;
@@ -268,9 +436,67 @@ export async function scanHistory(deps: ScanDeps, mailboxIds: string[]): Promise
   }
 
   for (const v of selected) await step('calendar', { mailboxId: v.id }, () => readCalendar(v.id));
-  // Leave room for the voice bodies after Sent.
+  // Leave room for the voice bodies after Sent and the older Sent listing.
   for (const v of selected) {
-    await step(SENT_FOLDER, { mailboxId: v.id }, () => readFolder(v.id, SENT_FOLDER, MAX_REQUESTS - VOICE_SAMPLE_SIZE));
+    await step(SENT_FOLDER, { mailboxId: v.id }, () => readFolder(v.id, SENT_FOLDER, voiceRequestLimit));
+  }
+  for (const v of selected) await step('older sent', { mailboxId: v.id }, () => readPreAi(v.id));
+  // No mail before the cutoff, and the listing actually finished: the oldest sent mail is the
+  // least likely to be AI-written. A cap leaves that unknown, so the 90-day sent mail stands.
+  if (!voiceSent.some((m) => m.date < VOICE_PRE_AI_CUTOFF) && !preAiIncomplete) {
+    const sources: OldestSource[] = [];
+    for (const v of selected) {
+      await step('oldest sent', { mailboxId: v.id }, async () => {
+        const found = await discoverOldest(v.id);
+        if (found) sources.push(found);
+      });
+    }
+    // Read the mailboxes in time order. One mailbox's later mail must not fill the sample
+    // while another's older mail is still unread (a long run of forwards, for instance).
+    interface Walk {
+      id: string;
+      cursor: number;
+      end: number;
+      span: number;
+      pending?: NylasMessageSummary[];
+    }
+    const walks: Walk[] = [];
+    for (const s of sources) {
+      if (s.all && s.all.length > 0) {
+        const at = sourceStart(s);
+        walks.push({ id: s.id, cursor: at, end: at, span: 0, pending: s.all });
+      } else if (s.earliest !== undefined) {
+        walks.push({ id: s.id, cursor: s.earliest, end: receivedAfter, span: 7 * DAY_S });
+      }
+    }
+    while (walks.length > 0 && !voiceSampleFull(voiceSent, 'oldest')) {
+      walks.sort((a, b) => a.cursor - b.cursor || compareStrings(a.id, b.id));
+      const w = walks[0]!;
+      if (w.pending) {
+        keepVoice(w.id, w.pending);
+        walks.shift();
+        continue;
+      }
+      if (w.cursor >= w.end) {
+        walks.shift();
+        continue;
+      }
+      const from = w.cursor;
+      const to = Math.min(from + w.span - 1, w.end - 1);
+      let stopWalk = false;
+      await step('oldest sent', { mailboxId: w.id }, async () => {
+        const listed = await listSent(w.id, { receivedAfter: from, receivedBefore: to });
+        keepVoice(w.id, listed.messages.filter((m) => m.date >= from && m.date <= to));
+        if (!listed.complete) {
+          stopWalk = true;
+          return;
+        }
+        const next = to + 1;
+        w.cursor = next <= from ? w.end : next;
+        w.span = Math.min(w.span * 2, 180 * DAY_S);
+      });
+      if (stopWalk || w.cursor === from) walks.shift();
+    }
   }
   await step('voice bodies', {}, readVoiceBodies);
   for (const v of selected) await step('received', { mailboxId: v.id }, () => readFolder(v.id, null, MAX_REQUESTS));
