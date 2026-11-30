@@ -81,7 +81,22 @@ describe('EmailCreateFolderHandler', () => {
       makeCtx({ name: 'SECURITY' }, { outboundGateway: gateway as never }),
     );
     expect(result.success).toBe(false);
-    if (!result.success) expect(result.error).toBe('Failed to create folder: Nylas 409');
+    if (!result.success) expect(result.error).toBe('Failed to create folder: the provider did not answer');
+  });
+
+  it('gives a fixed reason from the HTTP status, without a grant id', async () => {
+    const grant = '0b8f6a52-1c3d-4e7a-9a41-2f5d8c7e6b10';
+    const gateway = {
+      createEmailFolder: vi.fn().mockRejectedValue(Object.assign(new Error(`grant ${grant} not found`), { statusCode: 404 })),
+    };
+    const result = await handler.execute(
+      makeCtx({ name: 'SECURITY' }, { outboundGateway: gateway as never }),
+    );
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error).toContain('could not find');
+      expect(result.error).not.toContain(grant);
+    }
   });
 
   it('names the configured accounts when account is unknown (#2823)', async () => {

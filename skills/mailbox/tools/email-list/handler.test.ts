@@ -168,7 +168,22 @@ describe('EmailListHandler — error handling', () => {
     const handler = new EmailListHandler();
     const result = await handler.execute(makeCtx({ outboundGateway: gateway }));
     expect(result.success).toBe(false);
-    expect((result as { error: string }).error).toBe('Failed to list messages: API failure');
+    expect((result as { error: string }).error).toBe('Failed to list messages: the provider did not answer');
+  });
+
+  it('maps the HTTP status to a fixed reason and drops a grant id from the message', async () => {
+    const grant = '0b8f6a52-1c3d-4e7a-9a41-2f5d8c7e6b10';
+    const rateLimited = Object.assign(new Error(`grant ${grant} rate limited`), { statusCode: 429 });
+    const rejected = Object.assign(new Error(`invalid grant ${grant}`), { statusCode: 401 });
+    for (const [err, reason] of [[rateLimited, 'rate limiting'], [rejected, 'rejected the mailbox credentials']] as const) {
+      const gateway = {
+        listEmailMessages: vi.fn().mockRejectedValue(err),
+      } as unknown as ToolContext['outboundGateway'];
+      const result = await new EmailListHandler().execute(makeCtx({ outboundGateway: gateway }));
+      const error = (result as { error: string }).error;
+      expect(error).toContain(reason);
+      expect(error).not.toContain(grant);
+    }
   });
 
   it('names the configured accounts when account is unknown (#2823)', async () => {

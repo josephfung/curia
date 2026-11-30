@@ -1,3 +1,3 @@
 ### Fixed
 
-- **Mailbox tools** — unknown `account` errors now name the configured accounts; other failures include the provider's reason. (#2823)
+- **Mailbox tools** — unknown `account` errors now name the configured accounts; other failures give a status-based reason, never grant IDs. (#2823)

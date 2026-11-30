@@ -4,6 +4,8 @@
 // Read-only operation — no side effects.
 
 import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skills/types.js';
+import { grantSafeErrorFields } from '../../../../src/principal-mailboxes/error-fields.js';
+import { providerFailureReason } from '../../../_shared/provider-failure.js';
 import { UnknownEmailAccountError } from '../../../../src/skills/outbound-gateway.js';
 
 export class EmailListFoldersHandler implements ToolHandler {
@@ -31,13 +33,12 @@ export class EmailListFoldersHandler implements ToolHandler {
         },
       };
     } catch (err) {
-      ctx.log.error({ err, accountId }, 'email-list-folders: failed to list folders');
-      // A misspelled mailbox name is actionable: say which accounts exist (#2823).
+      ctx.log.error({ ...grantSafeErrorFields(err), accountId }, 'email-list-folders: failed to list folders');
+      // A misspelled mailbox name is actionable: say which accounts exist.
       if (err instanceof UnknownEmailAccountError) {
         return { success: false, error: err.message };
       }
-      const message = err instanceof Error ? err.message : String(err);
-      return { success: false, error: `Failed to list folders: ${message}` };
+      return { success: false, error: `Failed to list folders: ${providerFailureReason(err)}` };
     }
   }
 }

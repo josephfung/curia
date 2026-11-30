@@ -6,6 +6,8 @@
 
 import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skills/types.js';
 import { UnsupportedDraftsFilterError, type ListMessagesOptions } from '../../../../src/channels/email/nylas-client.js';
+import { grantSafeErrorFields } from '../../../../src/principal-mailboxes/error-fields.js';
+import { providerFailureReason } from '../../../_shared/provider-failure.js';
 import { UnknownEmailAccountError } from '../../../../src/skills/outbound-gateway.js';
 
 const MAX_LIMIT = 50;
@@ -89,14 +91,13 @@ export class EmailListHandler implements ToolHandler {
         ctx.log.warn({ accountId, filters: err.filters }, 'email-list: drafts listing with an unsupported filter');
         return { success: false, error: err.message };
       }
-      ctx.log.error({ err, accountId }, 'email-list: failed to list messages');
-      // A misspelled mailbox name is actionable: say which accounts exist (#2823).
+      ctx.log.error({ ...grantSafeErrorFields(err), accountId }, 'email-list: failed to list messages');
+      // A misspelled mailbox name is actionable: say which accounts exist.
       if (err instanceof UnknownEmailAccountError) {
         return { success: false, error: err.message };
       }
-      // Pass the provider's reason through so a rate limit reads differently from a dead grant.
-      const message = err instanceof Error ? err.message : String(err);
-      return { success: false, error: `Failed to list messages: ${message}` };
+      // The reason comes from the HTTP status, never the SDK's message (it can carry the grant id).
+      return { success: false, error: `Failed to list messages: ${providerFailureReason(err)}` };
     }
 
     return {

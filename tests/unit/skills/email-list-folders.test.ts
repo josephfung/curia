@@ -63,7 +63,22 @@ describe('EmailListFoldersHandler', () => {
       makeCtx({}, { outboundGateway: gateway as never }),
     );
     expect(result.success).toBe(false);
-    if (!result.success) expect(result.error).toBe('Failed to list folders: Nylas 500');
+    if (!result.success) expect(result.error).toBe('Failed to list folders: the provider did not answer');
+  });
+
+  it('gives a fixed reason from the HTTP status, without a grant id', async () => {
+    const grant = '0b8f6a52-1c3d-4e7a-9a41-2f5d8c7e6b10';
+    const gateway = {
+      listEmailFolders: vi.fn().mockRejectedValue(Object.assign(new Error(`grant ${grant} unavailable`), { statusCode: 503 })),
+    };
+    const result = await handler.execute(
+      makeCtx({}, { outboundGateway: gateway as never }),
+    );
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error).toContain('unavailable; retry');
+      expect(result.error).not.toContain(grant);
+    }
   });
 
   it('names the configured accounts when account is unknown (#2823)', async () => {
