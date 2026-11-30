@@ -36,49 +36,112 @@ function makeMem(): EntityMemory & { __values: Map<string, string> } {
   } as unknown as EntityMemory & { __values: Map<string, string> };
 }
 
+const CURRENT_GUIDE = '# Voice\n- Writes short.\n- Signs off "Best regards".\n- Never uses emoji.';
 const GUIDE_PROPOSAL = JSON.stringify({
   status: 'pending',
   generatedAt: '2026-07-16T00:00:00.000Z',
-  guide: '- Writes short.\n- Dry humour.',
+  edits: [
+    { current: '- Signs off "Best regards".', proposed: '- Signs off "Thanks".', evidence: 'Cases 1-3' },
+    { current: '- Never uses emoji.', proposed: null, evidence: 'Case 4' },
+    { current: null, proposed: '- Dry humour.', evidence: 'Case 5' },
+  ],
 });
 
+/** A voice ctx whose profile service persists updates, so a replay sees the applied guide. */
+function makeVoiceCtx(mem: EntityMemory, action: string, guide = CURRENT_GUIDE) {
+  const writingVoice = {
+    tone: [] as string[],
+    formality: 50,
+    patterns: [] as string[],
+    vocabulary: { prefer: [] as string[], avoid: [] as string[] },
+    signOff: '',
+    guide,
+  };
+  const profile = { writingVoice };
+  const update = vi.fn(async (next: { writingVoice: typeof writingVoice }) => {
+    profile.writingVoice = next.writingVoice;
+  });
+  const ctx = {
+    input: { action },
+    entityMemory: mem,
+    executiveProfileService: { get: () => profile, update },
+    taskRepo: { reopenTask: vi.fn(), completeTask: vi.fn(), getTask: vi.fn() },
+    log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+  } as unknown as ToolContext;
+  return { ctx, update, profile };
+}
+
 describe('ResolveLearningDigestHandler', () => {
-  it('approves a voice guide proposal and writes it into WritingVoice.guide', async () => {
+  it('approve_voice applies exactly the proposal\'s edits and leaves the rest of the guide unchanged', async () => {
     const mem = makeMem();
     mem.__values.set(VOICE_PROPOSAL_KEY, GUIDE_PROPOSAL);
-    const update = vi.fn();
-    const ctx = {
-      input: { action: 'approve_voice' },
-      entityMemory: mem,
-      executiveProfileService: {
-        get: () => ({
-          writingVoice: {
-            tone: [],
-            formality: 50,
-            patterns: [],
-            vocabulary: { prefer: [], avoid: [] },
-            signOff: '',
-            guide: '',
-          },
-        }),
-        update,
-      },
-      taskRepo: { reopenTask: vi.fn(), completeTask: vi.fn(), getTask: vi.fn() },
-      log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
-    } as unknown as ToolContext;
+    const { ctx, update, profile } = makeVoiceCtx(mem, 'approve_voice');
 
     const result = await new ResolveLearningDigestHandler().execute(ctx);
     expect(result.success).toBe(true);
-    expect(update).toHaveBeenCalledWith(
-      expect.objectContaining({
-        writingVoice: expect.objectContaining({ guide: expect.stringContaining('Dry humour') }),
-      }),
-      'tool',
-      expect.any(String),
-    );
+    expect((result as { data: { detail: string } }).data.detail).toBe('Applied 3 edits to the writing-voice guide');
+    expect(update).toHaveBeenCalledWith(expect.anything(), 'tool', expect.any(String));
+    // Replaced, removed (the whole line goes) and appended; untouched lines stay byte-for-byte.
+    expect(profile.writingVoice.guide).toBe('# Voice\n- Writes short.\n- Signs off "Thanks".\n- Dry humour.');
     // The resolved proposal is cleared from config (the approved guide now lives in the
     // versioned profile), so it doesn't stay "pending" and get re-surfaced in the digest.
     expect(mem.__values.get(VOICE_PROPOSAL_KEY)).toBe('null');
+  });
+
+  it('approve_voice tolerates spacing differences when locating an edit', async () => {
+    const mem = makeMem();
+    mem.__values.set(VOICE_PROPOSAL_KEY, GUIDE_PROPOSAL);
+    const { ctx, profile } = makeVoiceCtx(
+      mem,
+      'approve_voice',
+      '# Voice\n- Writes short.\n- Signs  off "Best regards".\n- Never uses emoji.',
+    );
+    const result = await new ResolveLearningDigestHandler().execute(ctx);
+    expect(result.success).toBe(true);
+    expect(profile.writingVoice.guide).toContain('- Signs off "Thanks".');
+  });
+
+  it('approve_voice reports stale edits when the guide changed since the proposal, and changes nothing', async () => {
+    const mem = makeMem();
+    mem.__values.set(VOICE_PROPOSAL_KEY, GUIDE_PROPOSAL);
+    // The principal rewrote the sign-off rule after the proposal was made.
+    const edited = '# Voice\n- Writes short.\n- Signs off "Cheers".\n- Never uses emoji.';
+    const { ctx, update, profile } = makeVoiceCtx(mem, 'approve_voice', edited);
+
+    const result = await new ResolveLearningDigestHandler().execute(ctx);
+    expect(result.success).toBe(false);
+    const error = (result as { error: string }).error;
+    expect(error).toContain('edit 1 ("- Signs off "Best regards"." is no longer in the guide)');
+    expect(error).not.toContain('edit 2');
+    // Nothing applied, not even the edits that still fit, and the proposal stays for dismissal.
+    expect(update).not.toHaveBeenCalled();
+    expect(profile.writingVoice.guide).toBe(edited);
+    expect(mem.__values.get(VOICE_PROPOSAL_KEY)).toBe(GUIDE_PROPOSAL);
+  });
+
+  it('approve_voice reports a hand-made change matching one edit as stale when the others still apply', async () => {
+    const mem = makeMem();
+    mem.__values.set(VOICE_PROPOSAL_KEY, GUIDE_PROPOSAL);
+    // The principal removed the emoji rule themselves; the other edits still fit.
+    const { ctx, update } = makeVoiceCtx(mem, 'approve_voice', '# Voice\n- Writes short.\n- Signs off "Best regards".');
+    const result = await new ResolveLearningDigestHandler().execute(ctx);
+    expect(result.success).toBe(false);
+    expect((result as { error: string }).error).toContain('edit 2 ("- Never uses emoji." was already changed by hand)');
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('approve_voice reports an edit whose text now appears twice as ambiguous', async () => {
+    const mem = makeMem();
+    mem.__values.set(VOICE_PROPOSAL_KEY, GUIDE_PROPOSAL);
+    const { ctx, update } = makeVoiceCtx(
+      mem,
+      'approve_voice',
+      CURRENT_GUIDE + '\n- Signs off "Best regards".',
+    );
+    const result = await new ResolveLearningDigestHandler().execute(ctx);
+    expect(result.success).toBe(false);
+    expect((result as { error: string }).error).toContain('appears more than once');
+    expect(update).not.toHaveBeenCalled();
   });
 
   it('reports failure (not success) when the proposal clear soft-rejects after a successful approve', async () => {
@@ -88,26 +151,7 @@ describe('ResolveLearningDigestHandler', () => {
     // reported success even though the proposal item would still be there next digest list.
     const mem = makeMem();
     mem.__values.set(VOICE_PROPOSAL_KEY, GUIDE_PROPOSAL);
-    const update = vi.fn();
-    const ctx = {
-      input: { action: 'approve_voice' },
-      entityMemory: mem,
-      executiveProfileService: {
-        get: () => ({
-          writingVoice: {
-            tone: [],
-            formality: 50,
-            patterns: [],
-            vocabulary: { prefer: [], avoid: [] },
-            signOff: '',
-            guide: '',
-          },
-        }),
-        update,
-      },
-      taskRepo: { reopenTask: vi.fn(), completeTask: vi.fn(), getTask: vi.fn() },
-      log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
-    } as unknown as ToolContext;
+    const { ctx, update } = makeVoiceCtx(mem, 'approve_voice');
 
     // Soft-reject only the proposal-clear write; the profile update above goes through
     // executiveProfileService, independent of storeFact.
@@ -126,33 +170,13 @@ describe('ResolveLearningDigestHandler', () => {
     expect(update).toHaveBeenCalled();
   });
 
-  it('approve_voice: replay after a soft-rejected clear converges without re-corrupting the profile (#1432)', async () => {
-    // Proves AC #2: replaying the action after a mid-saga failure (the clear soft-rejects)
-    // does not double-apply the profile mutation. Run 1's profile write is the primary side
-    // effect; the clear soft-rejects so the proposal survives for a retry. Run 2 (the replay)
-    // re-applies the identical guide (content-idempotent) and the clear now lands.
+  it('approve_voice: replay after a soft-rejected clear converges without re-applying edits (#1432)', async () => {
+    // Run 1's profile write lands; the clear soft-rejects so the proposal survives for a retry.
+    // Run 2 (the replay) sees a guide that already reflects every edit, so it writes the same
+    // guide again (no duplicated new rule, no stale error) and the clear now lands.
     const mem = makeMem();
     mem.__values.set(VOICE_PROPOSAL_KEY, GUIDE_PROPOSAL);
-    const update = vi.fn();
-    const ctx = {
-      input: { action: 'approve_voice' },
-      entityMemory: mem,
-      executiveProfileService: {
-        get: () => ({
-          writingVoice: {
-            tone: [],
-            formality: 50,
-            patterns: [],
-            vocabulary: { prefer: [], avoid: [] },
-            signOff: '',
-            guide: '',
-          },
-        }),
-        update,
-      },
-      taskRepo: { reopenTask: vi.fn(), completeTask: vi.fn(), getTask: vi.fn() },
-      log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
-    } as unknown as ToolContext;
+    const { ctx, update, profile } = makeVoiceCtx(mem, 'approve_voice');
 
     // The proposal clear soft-rejects on the first write, then lands on the second (replay).
     let clearCallCount = 0;
@@ -169,41 +193,33 @@ describe('ResolveLearningDigestHandler', () => {
 
     const handler = new ResolveLearningDigestHandler();
 
-    // Run 1 — profile updated, but the clear soft-rejects → success:false, proposal still pending.
     const r1 = await handler.execute(ctx);
     expect(r1.success).toBe(false);
     expect(update).toHaveBeenCalledTimes(1);
     expect(mem.__values.get(VOICE_PROPOSAL_KEY)).toBe(GUIDE_PROPOSAL);
+    const firstGuide = profile.writingVoice.guide;
 
-    // Run 2 (replay) — the proposal is still pending so it re-applies; the clear now lands.
     const r2 = await handler.execute(ctx);
     expect(r2.success).toBe(true);
-    expect((r2 as { data: { resolved: boolean } }).data.resolved).toBe(true);
-    expect(update).toHaveBeenCalledTimes(2);
-    // The guide written on replay equals the guide written on run 1 — content-idempotent, so
-    // the double `update()` call doesn't corrupt the profile with a different value.
-    const firstGuide = (update.mock.calls[0]![0] as { writingVoice: { guide: string } }).writingVoice.guide;
-    const secondGuide = (update.mock.calls[1]![0] as { writingVoice: { guide: string } }).writingVoice.guide;
-    expect(secondGuide).toBe(firstGuide);
+    expect((r2 as { data: { resolved: boolean; detail: string } }).data).toMatchObject({
+      resolved: true,
+      detail: 'The writing-voice guide needs none of these edits (already there, or the lines are gone); cleared the proposal',
+    });
+    // The replay writes nothing new.
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(profile.writingVoice.guide).toBe(firstGuide);
+    expect(profile.writingVoice.guide.match(/Dry humour/g)).toHaveLength(1);
     expect(mem.__values.get(VOICE_PROPOSAL_KEY)).toBe('null');
   });
 
   it('dismisses a voice guide proposal and writes dismissal guard', async () => {
     const mem = makeMem();
     mem.__values.set(VOICE_PROPOSAL_KEY, GUIDE_PROPOSAL);
-    const ctx = {
-      input: { action: 'dismiss_voice' },
-      entityMemory: mem,
-      executiveProfileService: {
-        get: () => ({ writingVoice: { tone: [], formality: 50, patterns: [], vocabulary: { prefer: [], avoid: [] }, signOff: '' } }),
-        update: vi.fn(),
-      },
-      taskRepo: { reopenTask: vi.fn(), completeTask: vi.fn(), getTask: vi.fn() },
-      log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
-    } as unknown as ToolContext;
+    const { ctx, update } = makeVoiceCtx(mem, 'dismiss_voice');
 
     const result = await new ResolveLearningDigestHandler().execute(ctx);
     expect(result.success).toBe(true);
+    expect(update).not.toHaveBeenCalled();
     // The dismissed proposal is cleared from config; the dismiss cooldown is what suppresses
     // re-proposal, and it lives in config too (asserted below).
     expect(mem.__values.get(VOICE_PROPOSAL_KEY)).toBe('null');

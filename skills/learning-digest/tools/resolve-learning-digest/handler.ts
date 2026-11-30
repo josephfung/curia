@@ -13,6 +13,7 @@ import {
   type CompletionDigestItem,
   type CompletionDigestMap,
 } from '../../../_shared/learning-state.js';
+import { applyVoiceGuideEdits } from '../../../_shared/voice-guide-edits.js';
 
 const ACTIONS = [
   'approve_voice',
@@ -175,11 +176,42 @@ export class ResolveLearningDigestHandler implements ToolHandler {
 
       if (action === 'approve_voice') {
         const current = ctx.executiveProfileService.get().writingVoice;
-        await ctx.executiveProfileService.update(
-          { writingVoice: { ...current, guide: proposal.guide } },
-          'tool',
-          'voice guide approved',
-        );
+        // Apply exactly the proposal's edits to the guide as it is now (#2801). An edit whose
+        // current text is gone or now ambiguous means the guide changed since the proposal was
+        // made: change nothing, keep the proposal, and say which edits no longer fit.
+        const result = applyVoiceGuideEdits(current.guide ?? '', proposal.edits);
+        // Every edit already reflected: an approval retried after its clear failed. Nothing to
+        // write; just clear below. Some but not all reflected means the guide was edited since,
+        // so those count as stale too.
+        const allReflected = result.alreadyApplied.length === proposal.edits.length;
+        const stale = [
+          ...result.unmatched,
+          ...(allReflected ? [] : result.alreadyApplied.map((edit) => ({ edit, reason: 'changed' as const }))),
+        ];
+        if (stale.length > 0) {
+          const described = stale
+            .map(({ edit, reason }) => {
+              const n = proposal.edits.indexOf(edit) + 1;
+              const quoted = edit.current ?? edit.proposed;
+              const why =
+                reason === 'ambiguous' ? 'appears more than once'
+                  : reason === 'changed' ? 'was already changed by hand'
+                    : 'is no longer in the guide';
+              return `edit ${n} ("${quoted}" ${why})`;
+            })
+            .join('; ');
+          return {
+            success: false,
+            error: `The writing-voice guide changed since this proposal was made, so it was not applied: ${described}. Nothing was changed. Tell the principal; they can dismiss the stale proposal.`,
+          };
+        }
+        if (!allReflected) {
+          await ctx.executiveProfileService.update(
+            { writingVoice: { ...current, guide: result.guide } },
+            'tool',
+            'voice guide edits approved',
+          );
+        }
 
         // Clear the resolved proposal so it doesn't stay "pending" forever — the approved
         // guide now lives in the versioned profile, which is the real audit trail.
@@ -188,9 +220,8 @@ export class ResolveLearningDigestHandler implements ToolHandler {
         // If the clear itself soft-rejects (stored:false — a dedup 'conflict'/'auto_rejected'
         // outcome, not a throw), we must NOT report success: the proposal item would still be
         // there next time the digest is listed, contradicting a "resolved: true" response. We
-        // surface that honestly instead. A retry is safe because the mutations here are
-        // idempotent — re-approving writes the identical guide text again, and re-clearing a
-        // proposal that's already gone is a no-op.
+        // surface that honestly instead. A retry is safe: the guide then reflects every edit, so
+        // the retry writes nothing and only clears.
         const cleared = await writeVoiceProposal(store, null);
         if (!cleared) {
           return {
@@ -198,7 +229,11 @@ export class ResolveLearningDigestHandler implements ToolHandler {
             error: 'Voice guide applied to the profile, but the pending proposal could not be cleared (transient) and may reappear — retry to clear it.',
           };
         }
-        return { success: true, data: { resolved: true, detail: 'Approved voice guide' } };
+        const n = result.applied.length;
+        const detail = allReflected
+          ? 'The writing-voice guide needs none of these edits (already there, or the lines are gone); cleared the proposal'
+          : `Applied ${n} edit${n === 1 ? '' : 's'} to the writing-voice guide`;
+        return { success: true, data: { resolved: true, detail } };
       }
 
       // dismiss: keep the existing DISMISSED_KEY cooldown write. There's only one guide

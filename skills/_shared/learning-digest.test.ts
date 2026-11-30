@@ -25,7 +25,10 @@ const COMPLETION_ITEMS: CompletionDigestItem[] = [
 describe('learning digest renderers', () => {
   it('renders the guide section only when present', () => {
     expect(renderVoiceGuideSection(null)).toBe('');
-    expect(renderVoiceGuideSection('- Writes short.')).toContain('### Proposed writing-voice update');
+    expect(renderVoiceGuideSection([])).toBe('');
+    expect(
+      renderVoiceGuideSection([{ current: null, proposed: '- Writes short.', evidence: 'Case 1' }]),
+    ).toContain('### Proposed writing-voice update');
   });
 
   it('renders completion section only when items exist (snapshot)', () => {
@@ -69,12 +72,18 @@ describe('numbered completion items (#2159 Phase 3)', () => {
 });
 
 describe('event-driven learning notification bodies (#1466)', () => {
-  it('voice proposal notification inlines the guide and the approve/dismiss reply commands', () => {
-    const { subject, body } = buildVoiceProposalNotification('- Writes short.\n- Dry humour.');
+  it('voice proposal notification shows each edit before → after and the approve/dismiss reply commands', () => {
+    const { subject, body } = buildVoiceProposalNotification([
+      { current: '- Signs off "Best regards".', proposed: '- Signs off "Thanks".', evidence: 'Cases 1-3' },
+      { current: null, proposed: '- Dry humour.', evidence: 'Case 4' },
+    ]);
     expect(subject).toBe('Writing-voice guide update to review');
-    // The reviewable content is inlined verbatim...
-    expect(body).toContain('- Writes short.');
-    expect(body).toContain('- Dry humour.');
+    expect(body).toContain('2 changes');
+    // Each edit is shown, not a whole guide...
+    expect(body).toContain('1. Before: - Signs off "Best regards".');
+    expect(body).toContain('After: - Signs off "Thanks".');
+    expect(body).toContain('Why: Cases 1-3');
+    expect(body).toContain('2. New rule: - Dry humour.');
     // ...along with the section heading and the reply instructions the CEO acts on.
     expect(body).toContain('### Proposed writing-voice update');
     expect(body).toContain('Reply `approve voice` or `dismiss voice`.');
