@@ -63,7 +63,7 @@ export function pickVoiceCandidates<T extends NylasMessageSummary>(
 }
 
 /**
- * The voice sample, preferring mail from before `cutoff` (default `VOICE_PRE_AI_CUTOFF`).
+ * The voice sample, preferring mail from before `VOICE_PRE_AI_CUTOFF`.
  * When any of `sent` is that old, the sample is the newest of it — closest to how the
  * principal writes now, still from before AI writing tools. Forwards and self-only mail in
  * that era do not fall through to later mail. When nothing is that old, the sample is the
@@ -73,9 +73,8 @@ export function pickPreAiVoiceSample<T extends NylasMessageSummary>(
   sent: readonly T[],
   principal: ReadonlySet<string>,
   n: number,
-  cutoff: number = VOICE_PRE_AI_CUTOFF,
 ): T[] {
-  const before = sent.filter((m) => m.date < cutoff);
+  const before = sent.filter((m) => m.date < VOICE_PRE_AI_CUTOFF);
   if (before.length > 0) return pickVoiceCandidates(before, principal, n);
   return pickVoiceCandidates(sent, principal, n, 'oldest');
 }

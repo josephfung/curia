@@ -84,8 +84,8 @@ same input — in any order — gives the same summary.
 
 **Evidence** on every item: up to 10 ids, newest first (ties by id).
 
-**Principal addresses** = the given addresses plus every sender of a `SENT`-folder message,
-lower-cased. A principal address is never a correspondent, attendee, `timeSpent` key or
+**Principal addresses** = the given addresses plus every sender of a `SENT`-folder message in
+the 90-day `messages`, lower-cased. The voice sample also counts the senders of the older sent bodies. A principal address is never a correspondent, attendee, `timeSpent` key or
 hand-off target: self-sent mail, CC to self and alias mailboxes all drop out. A message whose
 sender is a principal address is *principal-sent*; any other message is *received*.
 

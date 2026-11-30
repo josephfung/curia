@@ -99,6 +99,8 @@ export async function scanHistory(deps: ScanDeps, mailboxIds: string[]): Promise
   const voiceSent: NylasMessageSummary[] = [];
   /** How many of those are kept. They count toward MAX_MESSAGES; `messages` does not include them. */
   let voiceListed = 0;
+  // Rows the oldest-date probes read and did not keep: they still count toward MAX_MESSAGES.
+  let probeListed = 0;
   /** Pre-cutoff listing stopped on a cap or error, so an empty result does not prove there is no older mail. */
   let preAiIncomplete = false;
   const sentBodies: NylasMessageFull[] = [];
@@ -230,7 +232,7 @@ export async function scanHistory(deps: ScanDeps, mailboxIds: string[]): Promise
   /** List one mailbox's mail: the Sent folder (`folder` set), or all received mail (`folder` null). */
   async function readFolder(id: string, folder: string | null, requestLimit: number): Promise<void> {
     const what = folder ?? 'received';
-    const maxScan = MAX_MESSAGES - messages.length - voiceListed;
+    const maxScan = MAX_MESSAGES - messages.length - voiceListed - probeListed;
     if (maxScan <= 0) {
       capped(`message cap before ${what}`);
       return;
@@ -269,7 +271,7 @@ export async function scanHistory(deps: ScanDeps, mailboxIds: string[]): Promise
   const voiceRequestLimit = MAX_REQUESTS - VOICE_SAMPLE_SIZE;
 
   function voiceRoom(): number {
-    return MAX_MESSAGES - messages.length - voiceListed;
+    return MAX_MESSAGES - messages.length - voiceListed - probeListed;
   }
 
   /** `incoming`: pages not kept yet, whose senders count as the principal's, as final selection will. */
@@ -316,7 +318,7 @@ export async function scanHistory(deps: ScanDeps, mailboxIds: string[]): Promise
   async function listSent(
     id: string,
     bounds: { receivedAfter?: number; receivedBefore?: number },
-    opts: { maxScan?: number; stop?: (soFar: readonly NylasMessageSummary[]) => boolean } = {},
+    opts: { maxScan?: number; stop?: (soFar: readonly NylasMessageSummary[]) => boolean; probe?: boolean } = {},
   ): Promise<ListedSent> {
     const maxScan = Math.min(opts.maxScan ?? voiceRoom(), voiceRoom());
     if (maxScan <= 0) {
@@ -349,6 +351,8 @@ export async function scanHistory(deps: ScanDeps, mailboxIds: string[]): Promise
       endedOnError(result.endedOn, 'older sent', { mailboxId: id, kept: result.messages.length });
       return { messages: result.messages, complete: false };
     }
+    // Oldest-date probe rows count against the message cap; the caller refunds rows it keeps.
+    if (opts.probe) probeListed += result.messages.length;
     // Stopping because the sample is full leaves older pages unread on purpose: not a truncation.
     if (result.truncated && !stopNow) capped('older sent listing hit a cap', { mailboxId: id });
     return { messages: result.messages, complete: !result.truncated };
@@ -379,11 +383,6 @@ export async function scanHistory(deps: ScanDeps, mailboxIds: string[]): Promise
     earliest?: number;
   }
 
-  function sourceStart(s: OldestSource): number {
-    if (s.all && s.all.length > 0) return Math.min(...s.all.map((m) => m.date));
-    return s.earliest ?? Number.POSITIVE_INFINITY;
-  }
-
   /**
    * Earliest sent date in [low, high). Nylas lists newest first, so this probes by halving
    * the range. A complete page's oldest message is the answer; a full page only narrows it.
@@ -401,6 +400,7 @@ export async function scanHistory(deps: ScanDeps, mailboxIds: string[]): Promise
       const page = await listSent(id, { receivedAfter: probeAfter, receivedBefore: probeBefore }, {
         maxScan: NYLAS_MAX_LIST_LIMIT,
         stop: () => true,
+        probe: true,
       });
       const hit = page.messages.filter((m) => m.date >= probeAfter && m.date <= probeBefore);
       if (hit.length === 0) {
@@ -426,14 +426,26 @@ export async function scanHistory(deps: ScanDeps, mailboxIds: string[]): Promise
     const probe = await listSent(id, { receivedAfter: VOICE_PRE_AI_CUTOFF, receivedBefore: receivedAfter - 1 }, {
       maxScan: NYLAS_MAX_LIST_LIMIT,
       stop: () => true,
+      probe: true,
     });
     const inGap = probe.messages.filter((m) => m.date >= VOICE_PRE_AI_CUTOFF && m.date < receivedAfter);
     // `complete` means the first page had no further cursor, so it is the whole gap.
-    if (probe.complete) return inGap.length > 0 ? { id, all: inGap } : null;
-    if (inGap.length === 0) return null;
+    if (probe.complete) {
+      // The whole gap is now a candidate: those rows are charged when kept, not as probe rows.
+      probeListed -= inGap.length;
+      return inGap.length > 0 ? { id, all: inGap } : null;
+    }
+    if (inGap.length === 0) {
+      // A cursor is left but the page showed nothing: the oldest date is unknown, not absent.
+      capped('oldest sent probe returned no usable page', { mailboxId: id });
+      return null;
+    }
     const upper = Math.min(...inGap.map((m) => m.date));
     const earlier = await findEarliest(id, VOICE_PRE_AI_CUTOFF, upper);
-    if (earlier === 'unknown') return null;
+    if (earlier === 'unknown') {
+      capped('oldest sent search incomplete', { mailboxId: id });
+      return null;
+    }
     return { id, earliest: earlier === 'none' ? upper : earlier };
   }
 
@@ -488,7 +500,7 @@ export async function scanHistory(deps: ScanDeps, mailboxIds: string[]): Promise
     const walks: Walk[] = [];
     for (const s of sources) {
       if (s.all && s.all.length > 0) {
-        const at = sourceStart(s);
+        const at = Math.min(...s.all.map((m) => m.date));
         walks.push({ id: s.id, cursor: at, end: at, span: 0, pending: s.all });
       } else if (s.earliest !== undefined) {
         walks.push({ id: s.id, cursor: s.earliest, end: receivedAfter, span: 7 * DAY_S });
@@ -517,7 +529,10 @@ export async function scanHistory(deps: ScanDeps, mailboxIds: string[]): Promise
         continue;
       }
       const from = w.cursor;
-      const to = Math.min(from + w.span - 1, w.end - 1);
+      // Stop at the next mailbox's cursor too, so a widened window never reads past older mail
+      // that mailbox still has to offer.
+      const nextCursor = walks[1]?.cursor ?? Number.POSITIVE_INFINITY;
+      const to = Math.max(from, Math.min(from + w.span - 1, w.end - 1, nextCursor));
       let stopWalk = false;
       await step('oldest sent', { mailboxId: w.id }, async () => {
         const listed = await listSent(w.id, { receivedAfter: from, receivedBefore: to });

@@ -631,8 +631,8 @@ the mailbox. Code in `src/onboarding/deep-dive/` (its README documents each heur
   boot, and by the watcher when stalled, from its last finished stage. With no mailbox, no run.
 - **The scan.** Metadata only (participants, subjects, folders, event times), paced at one
   request a second with the Nylas backoff on a 429, and capped so it stays inside the free-tier
-  limits: 90 days (the voice sample comes from older sent mail), 15,000 messages, 1,500 requests, and a bounded sample of sent bodies for
-  voice (`limits.ts`). Hitting a cap ends that step as truncated, not failed; the coverage is
+  limits: 90 days (the voice sample comes from older sent mail), 15,000 messages, 1,500
+  requests, and a bounded sample of sent bodies for voice (`limits.ts`). Hitting a cap ends that step as truncated, not failed; the coverage is
   recorded and the drafts say so.
 - **The history summary.** `/meetings/onboarding/deep-dive/history-summary.md`: correspondents,
   unopened mail, hand-offs, recurring meetings, where time went, each item with evidence ids. It

@@ -40,6 +40,8 @@ function fakeMail(opts: {
   endlessSubject?: (page: number, index: number) => string;
   listError?: unknown;
   getError?: unknown;
+  /** A listing for which this returns true gets an empty first page that still has a cursor. */
+  emptyWithCursor?: (o: ListOpts) => boolean;
   /** The listing of this folder ('' = received) returns its first page, then ends on this error kind. */
   endsOn?: { folder: string; kind: 'rate_limited' | 'server_error' | 'network' };
 }) {
@@ -61,6 +63,10 @@ function fakeMail(opts: {
       if (opts.endsOn && opts.endsOn.folder === (o.folder ?? '') && src !== 'endless') {
         o.onPage?.({ requests: 1, rateLimited: false });
         return { messages: src[0] ?? [], truncated: true, endedOn: opts.endsOn.kind };
+      }
+      if (opts.emptyWithCursor?.(o)) {
+        o.onPage?.({ requests: 1, rateLimited: false, messages: [] });
+        return { messages: [], truncated: true };
       }
       const maxScan = o.maxScan ?? 500;
       const pageSize = opts.pageSize ?? 20;
@@ -628,6 +634,38 @@ describe('scanHistory', () => {
       expect(result.sentBodies.map((m) => m.id)).toContain('b-1');
       expect(result.sentBodies.map((m) => m.id)).not.toContain('a-fwd');
       expect(result.coverage.truncated).toBe(false);
+    });
+
+    it('does not let a widening window read past another mailbox\'s older mail', async () => {
+      const a = Array.from({ length: 60 }, (_, i) =>
+        sent(`a-${i}`, `p${i}@a.example.com`, at('2025-01-01T12:00:00Z') + i * 86_400));
+      const forward = sent('a-fwd', 'x@a.example.com', at('2023-01-01T12:00:00Z'), 'Fwd: notes');
+      const b = [sent('b-0', 'b0@b.example.com', at('2025-01-03T18:00:00Z'))];
+      const mailA = fakeMail({ pages: (folder) => (folder === 'SENT' ? [[...a].reverse().concat(forward)] : []) });
+      const mailB = fakeMail({ pages: (folder) => (folder === 'SENT' ? [b] : []) });
+      const d = deps(
+        [view('mb-a', 'a@acme.example.com'), view('mb-b', 'b@acme.example.com')],
+        { 'mb-a': mailA.client, 'mb-b': mailB.client },
+        { 'mb-a': fakeCalendar().client, 'mb-b': fakeCalendar().client },
+      );
+
+      const result = await scanHistory(d, ['mb-a', 'mb-b']);
+      const ids = result.sentBodies.map((m) => m.id);
+
+      expect(ids).toContain('b-0');
+      expect(ids.indexOf('a-2')).toBeLessThan(ids.indexOf('b-0'));
+      expect(ids.indexOf('b-0')).toBeLessThan(ids.indexOf('a-3'));
+    });
+
+    it('marks truncated when an oldest-date probe returns an empty page with a cursor left', async () => {
+      const { run } = scan(
+        (folder) => (folder === 'SENT' ? [[sent('recent', 'new@recent.example.com', at('2026-11-01T12:00:00Z'))]] : []),
+        // The probe of the cutoff-to-window gap gets an empty page with a cursor left.
+        { emptyWithCursor: (o) => o.receivedAfter === VOICE_PRE_AI_CUTOFF },
+      );
+      const result = await run();
+
+      expect(result.coverage.truncated).toBe(true);
     });
 
     it('lets 90-day mail fill only the slots the older fallback mail leaves', async () => {
