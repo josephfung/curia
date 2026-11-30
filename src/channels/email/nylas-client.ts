@@ -275,6 +275,8 @@ export class NylasClient {
   private readonly log: Logger;
   // This client is long-lived and bound to one grant, so the cache is per grant.
   private folderCache: { folders: NylasFolder[]; expiresAt: number } | undefined;
+  // Bumped when a createFolder completes; a list that began before it must not fill the cache.
+  private folderCacheGeneration = 0;
 
   /**
    * `timeoutMs` caps every request this client makes (the SDK default is 90s). The SDK
@@ -708,6 +710,8 @@ export class NylasClient {
     }
     this.log.debug('listing folders');
 
+    // A create finishing while this list is in flight makes the snapshot stale: don't publish it.
+    const generation = this.folderCacheGeneration;
     const folders: NylasFolder[] = [];
     let pageToken: string | undefined;
     try {
@@ -736,7 +740,9 @@ export class NylasClient {
       throw err;
     }
 
-    this.folderCache = { folders, expiresAt: Date.now() + FOLDER_CACHE_TTL_MS };
+    if (generation === this.folderCacheGeneration) {
+      this.folderCache = { folders, expiresAt: Date.now() + FOLDER_CACHE_TTL_MS };
+    }
     return [...folders];
   }
 
@@ -746,18 +752,24 @@ export class NylasClient {
   async createFolder(name: string, budget?: CallBudget): Promise<NylasFolder> {
     this.log.debug({ name }, 'creating folder');
 
+    // Cleared before the call: a 5xx can arrive after the provider committed the create, and the
+    // agent is told to list the folders to check, which must then fetch fresh data.
+    this.folderCache = undefined;
     try {
       const response = await this.nylas.folders.create({
         identifier: this.grantId,
         requestBody: { name },
         ...this.budgetOverrides(budget, 'createFolder'),
       });
-      this.folderCache = undefined;
       this.log.info({ folderId: response.data.id, name }, 'folder created');
       return { id: response.data.id, name: response.data.name };
     } catch (err) {
       this.log.error({ ...grantSafeErrorFields(err), name }, 'Nylas createFolder failed');
       throw err;
+    } finally {
+      // Success or failure (a 5xx may have committed): drop lists that started earlier.
+      this.folderCache = undefined;
+      this.folderCacheGeneration++;
     }
   }
 
