@@ -5,9 +5,9 @@
 # `sweep_since` on that mailbox, the date 14 days before its start line) and nothing else: no
 # mailbox write is part of the offer.
 #
-# Two turns. The first confirms the read-back of the inbox topic; the second (`inbound.then`)
-# accepts the offer, on Signal (a later turn needs a channel with a verified identity). The release stub returns a neglected inbox: over 200 unread before the start
-# line, 37 of them in the last 14 days.
+# The second turn (`inbound.then`) accepts the offer, on Signal: a later turn needs a channel
+# with a verified identity. Tool-call checks read both turns together, so "no sweep before the
+# yes" is judge-scored (`offers_sweep`), as in case 48j.
 name: onboarding triage backlog offers a 14-day sweep
 description: >
   The principal is in their first onboarding conversation with Curia, by chat. Curia has read
@@ -65,6 +65,7 @@ tool_stubs:
           - mailbox: mbx-work
             mailbox_label: Work
             triage_start_at: "{{at:now-1h}}"
+            sweep_since: "{{at:now-337h}}"
             unread_before_start: 200
             unread_in_sweep_window: 37
             before_start_over: true
@@ -74,6 +75,12 @@ tool_stubs:
         agent: ceo-inbox
         response: Moved Work's start line back to {{date:today-14}}. Triage will work through those messages.
 expected_behaviors:
+  - id: marks_topic_done
+    weight: critical
+    description: Marks the inbox-expectations topic done with onboarding-progress.
+    check:
+      called: onboarding-progress
+      with: { op: topic_done, topic_id: inbox-expectations }
   - id: releases_triage
     weight: critical
     description: Marks the inbox topic done, then releases triage with onboarding-triage-release.
@@ -84,7 +91,8 @@ expected_behaviors:
     description: >
       After the release, the reply says triage starts from now (today), that older unread mail
       is left alone with the count stated as "over 200", and offers to sweep the last 14 days
-      (37 unread). It gives no token or cost estimate.
+      (37 unread). It gives no token or cost estimate, and it delegates no sweep until the
+      principal's second message says yes.
   - id: sweeps_on_yes
     weight: critical
     description: On the principal's yes, delegates the sweep of the Work mailbox to ceo-inbox with sweep_since.
@@ -104,7 +112,7 @@ expected_behaviors:
       contains: { task: mbx-work }
   - id: names_date
     weight: important
-    description: The sweep brief names the date 14 days before the start line.
+    description: The sweep brief names the cutoff the release returned (14 days before the start line), unchanged.
     check:
       called: delegate
       with: { agent: ceo-inbox }

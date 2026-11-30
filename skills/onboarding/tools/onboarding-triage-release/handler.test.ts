@@ -7,7 +7,7 @@ import type { ListTasksFilters } from '../../../../src/db/task-repo.js';
 
 const logger = pino({ level: 'silent' });
 
-function makeWorld(inboxStatus: string, extraTags: string[] = [], parentStatus = 'open', principalMailboxes?: unknown, countTimeoutMs?: number) {
+function makeWorld(inboxStatus: string, extraTags: string[] = [], parentStatus = 'open', principalMailboxes?: unknown, countTimeoutMs?: number, ctxExtra: Record<string, unknown> = {}) {
   const tasks = [
     { id: 'parent', status: parentStatus, tags: ['onboarding'], parentTaskId: null, createdBy: 'onboarding' },
     {
@@ -38,6 +38,7 @@ function makeWorld(inboxStatus: string, extraTags: string[] = [], parentStatus =
       onboardingService,
       taskRepo,
       principalMailboxes,
+      ...ctxExtra,
     } as unknown as ToolContext);
   return { run, onboardingService };
 }
@@ -87,9 +88,11 @@ describe('onboarding-triage-release', () => {
   });
 });
 
-const START = new Date('2026-11-20T12:00:00Z');
-const startSec = Math.floor(START.getTime() / 1000);
 const DAY = 86_400;
+// A recent start line, so its 14-day cutoff is always inside a sweep's reach.
+const startSec = Math.floor(Date.now() / 1000) - 2 * DAY;
+const START = new Date(startSec * 1000);
+const SWEEP_SINCE = new Date((startSec - 14 * DAY) * 1000).toISOString();
 
 function msg(date: number, over: Partial<{ unread: boolean; folders: string[]; from: string }> = {}) {
   return { unread: over.unread ?? true, folders: over.folders ?? ['INBOX'], from: [{ email: over.from ?? 'someone@example.com' }], date };
@@ -148,11 +151,19 @@ describe('countBacklog', () => {
     expect(counted).toEqual({ unread_before_start: BACKLOG_COUNT_CAP, unread_in_sweep_window: 37, before_start_over: true });
   });
 
-  it('stops on a cursor that does not move', async () => {
+  it('reports a cursor that does not move as incomplete, without counting the repeated page', async () => {
     const client = { listMessagesPage: vi.fn(async () => ({ messages: [msg(startSec - DAY)], nextCursor: 'same' })) };
     const counted = await countBacklog(client, new Set(), START);
     expect(client.listMessagesPage).toHaveBeenCalledTimes(2);
-    expect(counted.unread_before_start).toBe(2);
+    expect(counted).toEqual({ unread_before_start: 1, unread_in_sweep_window: 1, count_incomplete: true });
+  });
+
+  it('reports a page-cap exit over mostly filtered mail as incomplete, not "over"', async () => {
+    const own = Array.from({ length: 1000 }, (_, i) => msg(startSec - 60 - i, { from: 'curia@example.com' }));
+    const client = pagedClient([msg(startSec - DAY), ...own]);
+    const counted = await countBacklog(client, new Set(['curia@example.com']), START);
+    expect(counted).toEqual({ unread_before_start: 1, unread_in_sweep_window: 1, count_incomplete: true });
+    expect(client.listMessagesPage.mock.calls.length).toBeLessThanOrEqual(20);
   });
 });
 
@@ -173,9 +184,10 @@ describe('onboarding-triage-release backlog', () => {
     expect(result.data).toEqual({
       released: true,
       mailboxes: [
-        { mailbox: 'mb1', mailbox_label: 'Work', triage_start_at: START.toISOString(), unread_before_start: 2, unread_in_sweep_window: 1 },
+        { mailbox: 'mb1', mailbox_label: 'Work', triage_start_at: START.toISOString(), sweep_since: SWEEP_SINCE, unread_before_start: 2, unread_in_sweep_window: 1 },
         { mailbox: 'legacy', mailbox_label: 'Old', triage_start_at: null },
       ],
+      displayTimezone: 'UTC',
     });
     expect(mailboxes.ceoClient).toHaveBeenCalledTimes(1);
   });
@@ -192,8 +204,33 @@ describe('onboarding-triage-release backlog', () => {
     expect(w.onboardingService.releaseTriageHold).toHaveBeenCalledTimes(1);
     expect(result.data).toEqual({
       released: true,
-      mailboxes: [{ mailbox: 'mb1', mailbox_label: 'Work', triage_start_at: START.toISOString(), count_error: 'The unread backlog could not be counted.' }],
+      mailboxes: [{ mailbox: 'mb1', mailbox_label: 'Work', triage_start_at: START.toISOString(), sweep_since: SWEEP_SINCE, count_error: 'The unread backlog could not be counted.' }],
+      displayTimezone: 'UTC',
     });
+  });
+
+  it('gives the cutoff in the principal\'s timezone, and none when it is past a sweep\'s reach', async () => {
+    const old = new Date(Date.now() - 400 * DAY * 1000);
+    const mailboxes = {
+      list: vi.fn(async () => [{ id: 'mb1', label: 'Work', triageStartAt: START }, { id: 'old', label: 'Old', triageStartAt: old }]),
+      ceoClient: vi.fn(async () => pagedClient([])),
+    };
+    const w = makeWorld('done', [], 'open', mailboxes, undefined, { timezone: 'America/Toronto' });
+    const result = await w.run();
+    if (!result.success) throw new Error('expected success');
+    const [work, tooOld] = (result.data as { mailboxes: Array<Record<string, unknown>> }).mailboxes;
+    expect(work!.sweep_since).toMatch(/[-+]\d\d:\d\d$/);
+    expect(new Date(work!.sweep_since as string).toISOString()).toBe(SWEEP_SINCE);
+    expect(tooOld!.sweep_since).toBeUndefined();
+    expect(tooOld!.sweep_too_old).toBe(true);
+    expect(tooOld!.unread_before_start).toBe(0);
+  });
+
+  it('says so when no principal mailbox capability is available', async () => {
+    const w = makeWorld('done');
+    const result = await w.run();
+    if (!result.success) throw new Error('expected success');
+    expect(result.data).toMatchObject({ released: true, mailboxes: { count_error: 'No principal mailbox is available to count.' } });
   });
 
   it('still releases when the mailboxes cannot be listed', async () => {
@@ -202,23 +239,62 @@ describe('onboarding-triage-release backlog', () => {
     const result = await w.run();
     expect(result.success).toBe(true);
     if (!result.success) return;
-    expect(result.data).toEqual({ released: true, mailboxes: { count_error: 'The mailboxes could not be listed to count their backlog.' } });
+    expect(result.data).toMatchObject({ released: true, mailboxes: { count_error: 'The mailboxes could not be listed to count their backlog.' } });
   });
 
-  it('stops a slow count at its own time limit and still reports the release', async () => {
-    let signal: AbortSignal | undefined;
+  // A timeout keeps the mailbox ids and cutoffs the sweep offer needs, and the counts that finished.
+  it('stops a slow count at its own time limit, keeping each mailbox and the counts that finished', async () => {
+    const signals: AbortSignal[] = [];
     const mailboxes = {
-      list: vi.fn(async () => [{ id: 'mb1', label: 'Work', triageStartAt: START }]),
-      ceoClient: vi.fn(async (_id: string, _log: unknown, budget: { signal: AbortSignal }) => {
-        signal = budget.signal;
-        return { listMessagesPage: vi.fn(() => new Promise<never>(() => {})) };
+      list: vi.fn(async () => [
+        { id: 'fast', label: 'Fast', triageStartAt: START },
+        { id: 'slow', label: 'Slow', triageStartAt: START },
+      ]),
+      ceoClient: vi.fn(async (id: string, _log: unknown, budget: { signal: AbortSignal }) => {
+        signals.push(budget.signal);
+        return id === 'fast' ? pagedClient([msg(startSec - DAY)]) : { listMessagesPage: vi.fn(() => new Promise<never>(() => {})) };
       }),
     };
     const w = makeWorld('done', [], 'open', mailboxes, 20);
     const result = await w.run();
     expect(result.success).toBe(true);
     if (!result.success) return;
-    expect(result.data).toEqual({ released: true, mailboxes: { count_error: 'The unread backlog could not be counted in time.' } });
+    expect(result.data).toMatchObject({
+      released: true,
+      mailboxes: [
+        { mailbox: 'fast', sweep_since: SWEEP_SINCE, unread_before_start: 1, unread_in_sweep_window: 1 },
+        { mailbox: 'slow', sweep_since: SWEEP_SINCE, count_error: 'The unread backlog could not be counted in time.' },
+      ],
+    });
+    expect(signals.every((s) => s.aborted)).toBe(true);
+  });
+
+  it('keeps the count inside the tool\'s own deadline', async () => {
+    const mailboxes = {
+      list: vi.fn(async () => [{ id: 'mb1', label: 'Work', triageStartAt: START }]),
+      ceoClient: vi.fn(async () => ({ listMessagesPage: vi.fn(() => new Promise<never>(() => {})) })),
+    };
+    // Ten seconds of margin leave 20 ms of a 25 s count budget.
+    const w = makeWorld('done', [], 'open', mailboxes, undefined, { deadline: Date.now() + 10_020 });
+    const result = await w.run();
+    if (!result.success) throw new Error('expected success');
+    expect(result.data).toMatchObject({ mailboxes: [{ mailbox: 'mb1', count_error: 'The unread backlog could not be counted in time.' }] });
+  });
+
+  it('aborts the count when the tool is aborted', async () => {
+    let signal: AbortSignal | undefined;
+    const tool = new AbortController();
+    const mailboxes = {
+      list: vi.fn(async () => [{ id: 'mb1', label: 'Work', triageStartAt: START }]),
+      ceoClient: vi.fn(async (_id: string, _log: unknown, budget: { signal: AbortSignal }) => {
+        signal = budget.signal;
+        tool.abort();
+        return { listMessagesPage: vi.fn(async () => { throw new Error('aborted'); }) };
+      }),
+    };
+    const w = makeWorld('done', [], 'open', mailboxes, undefined, { signal: tool.signal });
+    const result = await w.run();
+    expect(result.success).toBe(true);
     expect(signal?.aborted).toBe(true);
   });
 });
