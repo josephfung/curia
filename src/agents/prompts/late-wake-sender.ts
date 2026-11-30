@@ -45,13 +45,12 @@ export const LATE_WAKE_FRAMING =
 
 /**
  * known/trusted: the live turn showed an AuthorizationService permission set. The wake has none,
- * and must not read as a blanket grant in its absence, so the turn only reports the result.
- * Registered as a marker source (#1959).
+ * and must not read as a blanket grant in its absence: the turn may finish what the original
+ * request covered, but takes no new action. Registered as a marker source (#1959).
  */
 export const LATE_WAKE_KNOWN_TIER_AUTHORIZATION =
-  'AUTHORIZATION: their permission set was not re-evaluated for this follow-up. Report the result '
-  + 'of what they asked for and take no further action on their behalf; any new action waits until '
-  + 'they or the principal ask again.';
+  'AUTHORIZATION: their permission set was not re-evaluated for this follow-up. Share the result '
+  + 'of what they asked for; take no new action on their behalf that the original request did not cover.';
 
 /** Contact tiers a non-principal originator may render as. 'principal' is reserved for systemRole. */
 const CONTACT_TIERS = new Set<ContactTier>(['blocked', 'unknown', 'known', 'trusted']);
