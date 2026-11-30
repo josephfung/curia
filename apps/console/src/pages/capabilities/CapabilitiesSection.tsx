@@ -251,7 +251,7 @@ function DeepDiveRerun(props: { principal: string; confirm: (text: string) => bo
   const [message, setMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
 
   async function rerun(): Promise<void> {
-    if (!confirm(`Run the deep dive again? Curia re-reads about 90 days of ${principal}’s mail and calendar and redrafts the documents for review.`)) return;
+    if (!confirm(`Run the deep dive again? Curia re-reads about 90 days of ${principal}’s mail and calendar, takes the writing-voice sample from older sent mail, and redrafts the documents for review.`)) return;
     setPosting(true);
     setMessage(null);
     try {

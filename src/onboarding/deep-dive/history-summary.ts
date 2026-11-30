@@ -24,7 +24,7 @@ import {
   type Dated,
   type Evidence,
 } from './summary-util.js';
-import { firstOutsideRecipient, isForward, pickVoiceCandidates, voiceBody } from './voice-sample.js';
+import { firstOutsideRecipient, isForward, pickPreAiVoiceSample, voiceBody } from './voice-sample.js';
 
 export type { Evidence } from './summary-util.js';
 
@@ -74,6 +74,8 @@ export interface SummariseInput {
   sentBodies: NylasMessageFull[];
   events: NylasCalendarEvent[];
   principalAddresses: string[];
+  /** Senders seen on older Sent mail whose bodies were not all fetched: voice sample only. */
+  voiceAddresses?: string[];
   window: { from: Date; to: Date };
   coverage: HistorySummary['coverage'];
   /** The principal's IANA timezone: kept-clear blocks and buffers are read in local time. */
@@ -271,7 +273,7 @@ function timeSpentOf(
 function voiceSampleOf(sentBodies: readonly NylasMessageFull[], principal: ReadonlySet<string>): HistorySummary['voiceSample'] {
   const own = sentBodies.filter((m) => principal.has(senderOf(m)));
   const out: HistorySummary['voiceSample'] = [];
-  for (const m of pickVoiceCandidates(own, principal, own.length)) {
+  for (const m of pickPreAiVoiceSample(own, principal, own.length)) {
     const body = voiceBody(m.body);
     if (body === '') continue;
     out.push({ messageId: m.id, to: firstOutsideRecipient(m, principal), subject: m.subject, body });
@@ -286,7 +288,10 @@ export function summarise(input: SummariseInput): HistorySummary {
   if (!isValidTimezone(input.timezone)) throw new Error(`summarise: not a usable IANA timezone: ${input.timezone}`);
   const messages = dedupeMessages(input.messages);
   const sentBodies = dedupeMessages(input.sentBodies);
-  const principal = principalSet(input.principalAddresses, [...messages, ...sentBodies]);
+  // The summary covers the window, so a send-as address seen only in older sent bodies must not
+  // reclassify recent mail; the voice sample alone takes those senders as the principal's.
+  const principal = principalSet(input.principalAddresses, messages);
+  const voicePrincipal = principalSet([...input.principalAddresses, ...(input.voiceAddresses ?? [])], [...messages, ...sentBodies]);
 
   const correspondents = [...correspondentsOf(messages, principal).values()]
     .map(toCorrespondent)
@@ -305,6 +310,6 @@ export function summarise(input: SummariseInput): HistorySummary {
     recurringMeetings: calendar.recurringMeetings,
     meetingShape: calendar.meetingShape,
     timeSpent: timeSpentOf(correspondents, messages, principal, calendar),
-    voiceSample: voiceSampleOf(sentBodies, principal),
+    voiceSample: voiceSampleOf(sentBodies, voicePrincipal),
   };
 }
