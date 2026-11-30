@@ -24,7 +24,9 @@ request without telling you to act on it, answer them: none of this applies.
   affected.
 - **No second note.** If the principal said it where the people affected see it (a group
   chat, or an email to them that you are on too), they know: send them nothing unless asked.
-- **No reasons.** Give no reason the principal did not give; never pass on a personal one.
+- **No reasons unless asked.** Give no reason the principal did not give; never pass on a
+  personal one. If they ask you for one ("make up a good excuse"), write it: no refusing,
+  no lecture, no asking for the real reason (`reschedule.md` says what makes a good one).
 - **Autonomy bands** (calendar writes need 80):
   - 80 or above: act now, without asking the principal first, then tell them what you did.
   - Below 80: change and send nothing yet. Ask the principal once, privately (never on a
