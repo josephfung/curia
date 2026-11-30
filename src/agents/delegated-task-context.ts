@@ -129,11 +129,15 @@ function delegationOriginString(
  * (U+2028, U+2029) must not open a new instruction. CR/LF alone is not enough:
  * JavaScript multiline anchors also treat those separators as line breaks.
  */
-function identityLine(label: string, value: string, maxLength: number): string {
-  const cleaned = sanitizeOutput(value, { maxLength })
+export function identityLine(label: string, value: string, maxLength: number): string {
+  return `${label}: ${identityValue(value, maxLength)}`;
+}
+
+/** A harness identity value made safe for one prompt line (see identityLine). */
+export function identityValue(value: string, maxLength: number): string {
+  return sanitizeOutput(value, { maxLength })
     .replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ')
     .trim();
-  return `${label}: ${cleaned}`;
 }
 
 /**

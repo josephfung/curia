@@ -546,7 +546,7 @@ confirmed in one line; a vague "later" gets two concrete times, once.
 |---|---|---|
 | `onboarding-progress` | `status` (open and done topics with their playbook text, mailbox connected, greeting sent, who Setup was for, the operator's name); `open_session` (create a later session's topics; idempotent); `topic_done` (done or declined, with a note); `greeting_sent`; `operator_notice`. Onboarding completes when the Ongoing rhythm topics exist and every topic subtask is closed, checked after each `topic_done` and on every `status` | low |
 | `office-tone-update` | Writes `tone.style` and/or `tone.verbosity` (0 to 100). No other agent writes tone | low |
-| `onboarding-triage-release` | Lifts the triage hold, live. Refused until the inbox topic is done; a declined topic leaves triage held | low |
+| `onboarding-triage-release` | Lifts the triage hold, live, then counts each mailbox's unread backlog before its start line ([backlog offer](#the-backlog-offer)). Refused until the inbox topic is done; a declined topic leaves triage held | low |
 | `onboarding-start` | A start the principal asked for | low |
 
 All four are the coordinator's only (`allowed_callers`). While an onboarding task is open,
@@ -585,6 +585,21 @@ instead of switching it on mid-conversation.
   on in Capabilities lifts it too (`DELETE /api/onboarding/triage-hold`). Both are live.
 - A stalled or cancelled onboarding keeps the hold: the safe state. Start can run again and
   creates a new task.
+
+### The backlog offer
+
+A mailbox's triage covers unread INBOX mail from its start line on, which is set when the
+mailbox is added, so a neglected inbox's backlog is not triaged (and does not cost tokens)
+unless the principal asks (#2800). Once the hold is lifted, `onboarding-triage-release`
+counts, per mailbox, the unread INBOX mail before the start line and the part of it in the 14
+days before, with triage's keep rule and stopping past 200 ("over 200"). Counts only: no
+message content reaches the coordinator. The coordinator states where triage starts, gives the
+count and offers a 14-day sweep. On a yes it delegates to `ceo-inbox`, whose `ceo-inbox-list`
+`sweep_since` moves that mailbox's start line back (a live principal turn only, up to a year).
+The offer writes nothing to the mailbox. A mailbox with no start line (the legacy migrated
+row) already triages all unread mail and gets no offer. A mailbox whose count fails or times
+out is listed with a `count_error` (the offer still stands); a partial count is a lower bound
+("at least"); a cutoff more than a year back is counted but not offered.
 
 ### Sessions on the calendar
 

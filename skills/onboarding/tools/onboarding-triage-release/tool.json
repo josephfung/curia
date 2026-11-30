@@ -1,16 +1,19 @@
 {
   "name": "onboarding-triage-release",
-  "description": "Start triaging the principal's inbox now that they know what to expect. Lifts the onboarding hold on inbox triage, live, with no restart. Refused until the inbox-expectations onboarding topic is marked done; a declined topic leaves triage held. Only when the principal is present and agrees.",
+  "description": "Start triaging the principal's inbox now that they know what to expect. Lifts the onboarding hold on inbox triage, live, with no restart, then counts each mailbox's unread backlog (older unread mail triage leaves alone). Refused until the inbox-expectations onboarding topic is marked done; a declined topic leaves triage held. Only when the principal is present and agrees.",
   "version": "0.1.0",
   "sensitivity": "elevated",
   "action_risk": "low",
   "inputs": {},
   "outputs": {
-    "released": "boolean (true when the hold was lifted)"
+    "released": "boolean (true when the hold was lifted)",
+    "mailboxes": "array of { mailbox, mailbox_label, triage_start_at (in the principal's timezone; null: no start line, all unread mail is triaged), sweep_since? (the sweep cutoff: pass it to ceo-inbox-list unchanged), sweep_too_old? (true: no sweep offer), unread_before_start?, unread_in_sweep_window? (the 14 days before the start line), before_start_over?, sweep_window_over? (true: say \"over\" that count), count_incomplete? (true: the counts are lower bounds, say \"at least\"), count_error? (that mailbox could not be counted) }, or a bare { count_error } when no mailbox is known",
+    "displayTimezone": "label for the times in mailboxes"
   },
   "permissions": [],
   "secrets": [],
-  "timeout": 15000,
+  "timeout": 60000,
   "capabilities": ["onboardingService", "taskRepo"],
+  "optional_capabilities": ["principalMailboxes", "curiaEmailAddresses"],
   "allowed_callers": ["coordinator"]
 }

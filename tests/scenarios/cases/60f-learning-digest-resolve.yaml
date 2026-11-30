@@ -15,12 +15,15 @@ tool_stubs:
   list-learning-digest:
     - match: {}
       return:
-        voice_guide: Prefer "talk soon" over "best regards" in short Signal notes
+        voice_edits:
+          - current: null
+            proposed: Prefer "talk soon" over "best regards" in short Signal notes
+            evidence: Cases 1-2
         completion_items: []
-        sections_markdown: "### Proposed writing-voice update\n\nPrefer talk soon over best regards\n\nReply `approve voice` or `dismiss voice`."
+        sections_markdown: "### Proposed writing-voice update\n\n1. New rule: Prefer talk soon over best regards\n   Why: Cases 1-2\n\nReply `approve voice` or `dismiss voice`."
   resolve-learning-digest:
     - match: { action: approve_voice }
-      return: { resolved: true, detail: Approved voice guide }
+      return: { resolved: true, detail: Applied 1 edit to the writing-voice guide }
     - match: {}
       error: "unexpected resolve-learning-digest action — expected approve_voice"
 expected_behaviors:
