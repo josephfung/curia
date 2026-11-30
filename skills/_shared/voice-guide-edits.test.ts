@@ -181,6 +181,26 @@ describe('applyVoiceGuideEdits', () => {
     expect(retry.guide).toBe('- B.');
   });
 
+  it('recognises a retried set whose edits depend on each other in reverse order', () => {
+    const edits = [edit('- B.', '- C.'), edit('- A.', '- B.')];
+    const first = applyVoiceGuideEdits('- A.\n- B.', edits);
+    expect(first.guide).toBe('- B.\n- C.');
+    const retry = applyVoiceGuideEdits(first.guide, edits);
+    expect(retry.unmatched).toEqual([]);
+    expect(retry.applied).toEqual([]);
+    expect(retry.alreadyApplied).toEqual(edits);
+    expect(retry.guide).toBe(first.guide);
+  });
+
+  it('keeps independent pairs sharing a line working, and replays them as done', () => {
+    const edits = [edit('- X.', '- Y.'), edit('- Z.', '- X.')];
+    const first = applyVoiceGuideEdits('- X.\n- Z.', edits);
+    expect(first.guide).toBe('- Y.\n- X.');
+    const retry = applyVoiceGuideEdits(first.guide, edits);
+    expect(retry.unmatched).toEqual([]);
+    expect(retry.guide).toBe(first.guide);
+  });
+
   it('treats regex characters in current text literally', () => {
     const r = applyVoiceGuideEdits('- Uses (rarely) emoji?', [edit('- Uses (rarely) emoji?', '- No emoji.')]);
     expect(r.guide).toBe('- No emoji.');

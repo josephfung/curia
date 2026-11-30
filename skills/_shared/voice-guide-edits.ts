@@ -138,6 +138,18 @@ function splice(guide: string, start: number, end: number, text: string | null):
   return guide.slice(0, Math.max(0, lineStart - 1));
 }
 
+/** Whether every edit's result is in `guide`: a rule added or replaced is there once, a removed or
+ *  replaced rule is gone unless another edit in the set writes that same line. */
+function reflectsAll(guide: string, edits: VoiceGuideEdit[]): boolean {
+  const written = new Set(edits.flatMap((e) => (e.proposed === null ? [] : [collapseSpaces(e.proposed)])));
+  return edits.every((e) => {
+    if (e.proposed !== null && findSpans(guide, e.proposed).length !== 1) return false;
+    if (e.current === null) return true;
+    if (e.proposed !== null && collapseSpaces(e.current) === collapseSpaces(e.proposed)) return false;
+    return written.has(collapseSpaces(e.current)) || findSpans(guide, e.current).length === 0;
+  });
+}
+
 /**
  * Apply edits in order to `guide`, matching text as whole single lines. An edit whose `current`
  * text is absent or appears more than once is returned in `unmatched` with the reason; the others
@@ -151,6 +163,12 @@ export function applyVoiceGuideEdits(guide: string, edits: VoiceGuideEdit[]): Ap
   const applied: VoiceGuideEdit[] = [];
   const alreadyApplied: VoiceGuideEdit[] = [];
   const unmatched: ApplyVoiceGuideEditsResult['unmatched'] = [];
+  // A replay of a set already written (approval wrote the guide but the proposal was not cleared).
+  // Edits read in order can't see this when one's proposed line is another's current line (B→C then
+  // A→B leaves B and C, and replaying B→C would drop B), so check the finished guide as a whole.
+  if (edits.length > 0 && reflectsAll(guide, edits)) {
+    return { guide, applied, alreadyApplied: [...edits], unmatched };
+  }
   for (const edit of edits) {
     const proposedSpans = edit.proposed === null ? [] : findSpans(out, edit.proposed);
     if (edit.current === null) {
