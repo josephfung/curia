@@ -49,8 +49,11 @@ export const CALIBRATION_MAX_REQUESTS = 400;
 export const CALIBRATION_POOL_SIZE = 80;
 /** With no sent mail before the cutoff, how many days from the oldest voice-sample message are listed. */
 export const CALIBRATION_FALLBACK_SPAN_DAYS = 365;
-/** Output token cap for a shadow reply (standard tier, as triage drafts). */
-export const CALIBRATION_DRAFT_MAX_TOKENS = 4000;
+/**
+ * Output token cap for a shadow reply (standard tier, as triage drafts). Room for a thinking
+ * model's reasoning too: a standard model that reasons past a small cap returns no text (#2224).
+ */
+export const CALIBRATION_DRAFT_MAX_TOKENS = 8000;
 /** Output token cap for the edits call and for each judgement (powerful tier). */
 export const CALIBRATION_REVIEW_MAX_TOKENS = 8000;
 /** Failed model calls (errors, empty or unreadable replies) a run tolerates before it stops. */
