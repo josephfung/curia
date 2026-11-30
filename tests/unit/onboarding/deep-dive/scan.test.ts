@@ -3,7 +3,7 @@ import pino from 'pino';
 import { describe, expect, it, vi } from 'vitest';
 import { scanHistory, type ScanDeps } from '../../../../src/onboarding/deep-dive/scan.js';
 import { summarise } from '../../../../src/onboarding/deep-dive/history-summary.js';
-import { MAX_REQUESTS, VOICE_PRE_AI_CUTOFF, VOICE_SAMPLE_SIZE } from '../../../../src/onboarding/deep-dive/limits.js';
+import { MAX_MESSAGES, MAX_REQUESTS, VOICE_PRE_AI_CUTOFF, VOICE_SAMPLE_SIZE } from '../../../../src/onboarding/deep-dive/limits.js';
 import {
   NylasApiError,
   type CeoNylasClient,
@@ -811,6 +811,42 @@ describe('scanHistory', () => {
       expect(result.coverage.truncated).toBe(true);
       expect(result.coverage.requests).toBe(listed + olderPages + mail.getCalls.length + 1);
       expect(result.coverage.requests).toBeLessThanOrEqual(MAX_REQUESTS);
+    });
+
+    it('keeps whole-gap probe rows no mailbox consumed charged against the message cap', async () => {
+      // Four mailboxes, each with one complete page of gap mail. The first fills the sample,
+      // so the other three's pending rows are never kept and stay charged.
+      const month = ['2025-01', '2025-02', '2025-03', '2025-04'];
+      const boxes = month.map((m, b) => {
+        const rows = Array.from({ length: 20 }, (_, i) =>
+          sent(`m${b}-${i}`, `p${b}-${i}@old.example.com`, at(`${m}-01T12:00:00Z`) + i * 3600));
+        return fakeMail({ pages: (folder) => (folder === 'SENT' ? [rows] : 'endless') });
+      });
+      const d = deps(
+        boxes.map((_, b) => view(`mb-${b}`, 'ceo@acme.example.com')),
+        Object.fromEntries(boxes.map((m, b) => [`mb-${b}`, m.client])),
+        Object.fromEntries(boxes.map((_, b) => [`mb-${b}`, fakeCalendar().client])),
+      );
+      const result = await scanHistory(d, boxes.map((_, b) => `mb-${b}`));
+
+      expect(result.sentBodies).toHaveLength(VOICE_SAMPLE_SIZE);
+      expect(result.sentBodies.some((m) => m.id.startsWith('m3-'))).toBe(false);
+      const received = boxes.flatMap((m) => m.listCalls).filter((c) => c.folder === undefined);
+      // 60 kept from the first three + the fourth's 20 still charged = 80 rows off the cap, none refunded.
+      expect(received.length).toBeGreaterThan(0);
+      for (const c of received) expect(c.maxScan).toBeLessThanOrEqual(MAX_MESSAGES - 80);
+      expect(result.messages.length + 80).toBeLessThanOrEqual(MAX_MESSAGES);
+    });
+
+    it('charges a kept whole-gap row once, not as a probe row and a voice row', async () => {
+      const rows = Array.from({ length: 20 }, (_, i) =>
+        sent(`gap-${i}`, `p${i}@old.example.com`, at('2025-01-01T12:00:00Z') + i * 3600));
+      const { mail, run } = scan((folder) => (folder === 'SENT' ? [rows] : 'endless'));
+      await run();
+
+      const received = mail.listCalls.filter((c) => c.folder === undefined);
+      expect(received.length).toBeGreaterThan(0);
+      for (const c of received) expect(c.maxScan).toBe(MAX_MESSAGES - 20);
     });
 
     it('counts the older listing against the message cap without mixing it into the summary', async () => {
