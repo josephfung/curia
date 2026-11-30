@@ -651,6 +651,37 @@ describe('scanHistory', () => {
       expect(result.principalAddresses).toEqual(['ceo@acme.example.com']);
     });
 
+    it('does not fail an empty 90-day scan because a historical body fetch failed', async () => {
+      const old = sent('old-1', 'ann@old.example.com', at('2022-01-15T12:00:00Z'));
+      const { mail, run } = scan((folder) => (folder === 'SENT' ? [[old]] : []), {
+        getError: new NylasApiError(503, 'getMessage', 'unavailable'),
+      });
+      const result = await run();
+
+      expect(mail.getCalls).toEqual(['old-1']);
+      expect(result.sentBodies).toEqual([]);
+      expect(result.coverage.truncated).toBe(true);
+    });
+
+    it('keeps a historical send-as address from reclassifying recent mail in the summary', async () => {
+      const former = { ...sent('gap-0', 'a@old.example.com', at('2025-01-01T12:00:00Z')), from: [{ email: 'former@old.example.com' }] };
+      const recent = message('in-1', 'INBOX', 'former@old.example.com', 'ceo@acme.example.com');
+      const { run } = scan((folder) => (folder === 'SENT' ? [[former]] : [[recent]]));
+      const result = await run();
+
+      const summary = summarise({
+        messages: result.messages,
+        sentBodies: result.sentBodies,
+        events: result.events,
+        principalAddresses: result.principalAddresses,
+        window: { from: new Date(NOW.getTime() - 90 * 86_400_000), to: NOW },
+        coverage: result.coverage,
+        timezone: 'America/Toronto',
+      });
+      expect(summary.principalAddresses).toEqual(['ceo@acme.example.com']);
+      expect(summary.correspondents.map((c) => c.email)).toContain('former@old.example.com');
+    });
+
     it('does not fail an empty 90-day scan because the older Sent listing failed', async () => {
       const { run } = scan((_folder, bounds) => {
         if (bounds.receivedBefore === VOICE_PRE_AI_CUTOFF - 1) throw new NylasApiError(503, 'listAllMessages', 'unavailable');

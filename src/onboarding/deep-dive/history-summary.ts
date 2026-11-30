@@ -286,7 +286,10 @@ export function summarise(input: SummariseInput): HistorySummary {
   if (!isValidTimezone(input.timezone)) throw new Error(`summarise: not a usable IANA timezone: ${input.timezone}`);
   const messages = dedupeMessages(input.messages);
   const sentBodies = dedupeMessages(input.sentBodies);
-  const principal = principalSet(input.principalAddresses, [...messages, ...sentBodies]);
+  // The summary covers the window, so a send-as address seen only in older sent bodies must not
+  // reclassify recent mail; the voice sample alone takes those senders as the principal's.
+  const principal = principalSet(input.principalAddresses, messages);
+  const voicePrincipal = principalSet(input.principalAddresses, [...messages, ...sentBodies]);
 
   const correspondents = [...correspondentsOf(messages, principal).values()]
     .map(toCorrespondent)
@@ -305,6 +308,6 @@ export function summarise(input: SummariseInput): HistorySummary {
     recurringMeetings: calendar.recurringMeetings,
     meetingShape: calendar.meetingShape,
     timeSpent: timeSpentOf(correspondents, messages, principal, calendar),
-    voiceSample: voiceSampleOf(sentBodies, principal),
+    voiceSample: voiceSampleOf(sentBodies, voicePrincipal),
   };
 }

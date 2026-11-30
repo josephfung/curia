@@ -180,12 +180,12 @@ through to later mail.
 When the pre-cutoff listing finishes empty, the sample is the oldest sent mail available
 instead (the least likely to have been written with an AI tool). The scan looks between the
 cutoff and the 90-day window — Nylas is newest-first, so it probes for the earliest date,
-then reads forward from it, oldest mailbox first — and `pickPreAiVoiceSample` fills from the oldest of the 90-day
-sent mail if that is not enough. The same skip and spread rules apply, oldest first. A
+then reads forward from it, oldest mailbox first. `pickPreAiVoiceSample` picks from that older mail, and the scan
+then fills any remaining slots from the 90-day sent mail, oldest first, with `pickVoiceCandidates`. The same skip and spread rules apply, oldest first. A
 pre-cutoff listing that stopped on a cap does not prove the mailbox has no older mail, so
 this fallback does not run; the 90-day sent mail is used and the scan is truncated.
 
-`pickPreAiVoiceSample` (`voice-sample.ts`) is that choice. The scan fetches bodies for exactly the messages it returns. Bodies are HTML-stripped
+`pickPreAiVoiceSample` (`voice-sample.ts`) is that choice. The scan fetches bodies for the messages it picks (in the fallback, the older picks plus the fill). Bodies are HTML-stripped
 with the repo's `htmlToPlainText`, then quoted history is cut (at the first `On … wrote:`,
 `-----Original Message-----`, `---------- Forwarded message`, or an Outlook `From:` line
 followed by `Sent:`/`Date:`; lines starting with `>` are dropped), then capped at 2,000

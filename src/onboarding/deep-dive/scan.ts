@@ -144,8 +144,8 @@ export async function scanHistory(deps: ScanDeps, mailboxIds: string[]): Promise
   // stops, the scan is marked truncated, and the remaining steps still run.
   const endedOnError = (kind: ListingEndKind, what: string, fields: Record<string, unknown>, err?: unknown): void => {
     coverage.truncated = true;
-    // A failed historical lookup only costs the voice sample, so it is not evidence of an outage.
-    if (what !== 'older sent' && what !== 'oldest sent') stepsEndedOnError++;
+    // A failed historical lookup or body fetch only costs the voice sample, so it is not evidence of an outage.
+    if (what !== 'older sent' && what !== 'oldest sent' && what !== 'voice bodies') stepsEndedOnError++;
     if (kind !== 'rate_limited') coverage.errors++;
     logger.warn(
       { ...(err !== undefined ? { err } : {}), kind, what, ...fields, requests: coverage.requests, rateLimited: coverage.rateLimited },
@@ -272,8 +272,18 @@ export async function scanHistory(deps: ScanDeps, mailboxIds: string[]): Promise
     return MAX_MESSAGES - messages.length - voiceListed;
   }
 
-  function voiceSampleFull(batch: readonly NylasMessageSummary[], order: 'newest' | 'oldest' = 'newest'): boolean {
-    return pickVoiceCandidates(batch, voiceOwn(), VOICE_SAMPLE_SIZE, order).length >= VOICE_SAMPLE_SIZE;
+  /** `incoming`: pages not kept yet, whose senders count as the principal's, as final selection will. */
+  function voiceSampleFull(
+    batch: readonly NylasMessageSummary[],
+    order: 'newest' | 'oldest' = 'newest',
+    incoming: readonly NylasMessageSummary[] = [],
+  ): boolean {
+    const own = voiceOwn();
+    for (const m of incoming) {
+      const sender = normaliseAddress(m.from[0]?.email);
+      if (sender !== '') own.add(sender);
+    }
+    return pickVoiceCandidates(batch, own, VOICE_SAMPLE_SIZE, order).length >= VOICE_SAMPLE_SIZE;
   }
 
   function voiceOwn(): Set<string> {
@@ -349,10 +359,10 @@ export async function scanHistory(deps: ScanDeps, mailboxIds: string[]): Promise
     try {
       if (voiceSampleFull(voiceSent.filter((m) => m.date < VOICE_PRE_AI_CUTOFF))) return;
       const listed = await listSent(id, { receivedBefore: VOICE_PRE_AI_CUTOFF - 1 }, {
-        stop: (soFar) => voiceSampleFull([
-          ...voiceSent,
-          ...soFar.filter((m) => m.date < VOICE_PRE_AI_CUTOFF),
-        ]),
+        stop: (soFar) => {
+          const pre = soFar.filter((m) => m.date < VOICE_PRE_AI_CUTOFF);
+          return voiceSampleFull([...voiceSent, ...pre], 'newest', pre);
+        },
       });
       keepVoice(id, listed.messages.filter((m) => m.date < VOICE_PRE_AI_CUTOFF));
       if (!listed.complete) preAiIncomplete = true;
@@ -388,7 +398,6 @@ export async function scanHistory(deps: ScanDeps, mailboxIds: string[]): Promise
       const span = hi - lo;
       const probeAfter = lo;
       const probeBefore = span === 1 ? lo : lo + Math.floor(span / 2) - 1;
-      if (probeBefore < probeAfter) return found ?? 'none';
       const page = await listSent(id, { receivedAfter: probeAfter, receivedBefore: probeBefore }, {
         maxScan: NYLAS_MAX_LIST_LIMIT,
         stop: () => true,
@@ -489,8 +498,18 @@ export async function scanHistory(deps: ScanDeps, mailboxIds: string[]): Promise
       walks.sort((a, b) => a.cursor - b.cursor || compareStrings(a.id, b.id));
       const w = walks[0]!;
       if (w.pending) {
-        keepVoice(w.id, w.pending);
-        walks.shift();
+        // Keep only what is older than the next walk starts, so a whole-gap page's later mail
+        // does not fill the sample ahead of older mail from another mailbox.
+        const until = walks[1]?.cursor ?? Number.POSITIVE_INFINITY;
+        const take = w.pending.filter((m) => m.date <= until);
+        const rest = w.pending.filter((m) => m.date > until);
+        keepVoice(w.id, take.length > 0 ? take : w.pending);
+        if (take.length === 0 || rest.length === 0) {
+          walks.shift();
+        } else {
+          w.pending = rest;
+          w.cursor = Math.min(...rest.map((m) => m.date));
+        }
         continue;
       }
       if (w.cursor >= w.end) {
