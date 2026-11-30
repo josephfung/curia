@@ -175,8 +175,8 @@ export interface AddTurnAttribution {
   channelId?: string | null;
   /**
    * `background` returns once the row is stored and runs the condensation pass
-   * off the caller's critical path. Set it where a
-   * threshold crossing would delay the reply (#2266, #2812). Omitted means `inline`.
+   * off the caller's critical path. Set it where a threshold crossing would
+   * delay the reply (#2266, #2812). Omitted means `inline`.
    */
   summarize?: AddTurnSummarize;
   /**
