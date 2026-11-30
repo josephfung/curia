@@ -32,9 +32,9 @@ function optionalText(v: unknown): string | null | undefined {
   if (v === null) return null;
   if (typeof v !== 'string') return undefined;
   const t = v.trim();
-  // No line breaks (a fake "Why:") and no angle brackets: a tag would make the notification body
-  // render as raw HTML instead of markdown.
-  if (/[\r\n<>]/.test(t)) return undefined;
+  // No line breaks (a fake "Why:"). Angle brackets are legal: a guide line can hold `->`, and the
+  // edit must quote it exactly. `literal()` neutralises them when the edit is rendered.
+  if (/[\r\n]/.test(t)) return undefined;
   return t === '' ? null : t;
 }
 
@@ -49,7 +49,7 @@ export function toVoiceGuideEdit(v: unknown): VoiceGuideEdit | null {
   if (current === undefined || proposed === undefined) return null;
   if (current === null && proposed === null) return null;
   if (typeof o.evidence !== 'string') return null;
-  return { current, proposed, evidence: o.evidence.replace(/[<>]/g, '').trim() };
+  return { current, proposed, evidence: o.evidence.trim() };
 }
 
 /**
@@ -104,7 +104,9 @@ function escapeRegExp(s: string): string {
  * "- Avoid exclamation marks in subject lines".
  */
 function findSpans(haystack: string, needle: string): Array<{ start: number; end: number }> {
-  const pattern = needle.trim().split(/\s+/).map(escapeRegExp).join('[ \\t]+');
+  // Any whitespace but a line break, so a non-breaking space matches itself and a match can't
+  // cross lines.
+  const pattern = needle.trim().split(/\s+/).map(escapeRegExp).join('[^\\S\\r\\n]+');
   const spans: Array<{ start: number; end: number }> = [];
   for (const m of haystack.matchAll(new RegExp(pattern, 'g'))) {
     const span = { start: m.index, end: m.index + m[0].length };
@@ -184,9 +186,13 @@ export function applyVoiceGuideEdits(guide: string, edits: VoiceGuideEdit[]): Ap
   return { guide: out, applied, alreadyApplied, unmatched };
 }
 
-/** Backslash-escape Markdown syntax so the email shows the literal text approval will write. */
+/** Escape Markdown and HTML syntax so the email shows the literal text approval will write. */
 function literal(s: string): string {
-  return s.replace(/[\\`*_[\]()!#~|]/g, '\\$&');
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/[\\`*_[\]()!#~|]/g, '\\$&');
 }
 
 /** Render edits as a numbered before → after list for the principal. */

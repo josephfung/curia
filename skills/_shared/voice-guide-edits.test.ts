@@ -62,12 +62,26 @@ describe('parseVoiceGuideEdits', () => {
     expect(parseVoiceGuideEdits('{"edits":[{"proposed":"- a","evidence":"x"}]}')).toBeNull();
   });
 
-  it('rejects angle brackets in an edit and strips them from the evidence', () => {
-    expect(parseVoiceGuideEdits('{"edits":[{"current":null,"proposed":"- a<br>b","evidence":"x"}]}')).toBeNull();
-    expect(parseVoiceGuideEdits('{"edits":[{"current":"<b>- a","proposed":null,"evidence":"x"}]}')).toBeNull();
-    expect(parseVoiceGuideEdits('{"edits":[{"current":null,"proposed":"- a","evidence":"x<br>y"}]}')).toEqual([
-      { current: null, proposed: '- a', evidence: 'xbry' },
+  it('accepts angle brackets and ampersands, rendering them as literal text', () => {
+    const edits = parseVoiceGuideEdits(
+      '{"edits":[{"current":"- Use -> for steps","proposed":"- Use <b>&nbsp; for steps","evidence":"x<br>y"}]}',
+    );
+    expect(edits).toEqual([
+      { current: '- Use -> for steps', proposed: '- Use <b>&nbsp; for steps', evidence: 'x<br>y' },
     ]);
+    const out = renderVoiceGuideEdits(edits!);
+    expect(out).toContain('Before: - Use -&gt; for steps');
+    expect(out).toContain('After: - Use &lt;b&gt;&amp;nbsp; for steps');
+    expect(out).not.toMatch(/<|>/);
+  });
+
+  it('matches a rule with a non-breaking space against itself, so a replay finds it', () => {
+    const rule = '- Keep it short';
+    const r = applyVoiceGuideEdits(`- a\n${rule}`, [{ current: null, proposed: rule, evidence: 'x' }]);
+    expect(r.alreadyApplied).toHaveLength(1);
+    expect(r.guide).toBe(`- a\n${rule}`);
+    const q = applyVoiceGuideEdits(`- a\n${rule}`, [{ current: '- Keep it short', proposed: null, evidence: 'x' }]);
+    expect(q.applied).toHaveLength(1);
   });
 });
 

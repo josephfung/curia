@@ -203,7 +203,7 @@ describe('ResolveLearningDigestHandler', () => {
     expect(r2.success).toBe(true);
     expect((r2 as { data: { resolved: boolean; detail: string } }).data).toMatchObject({
       resolved: true,
-      detail: 'The writing-voice guide already had these edits; cleared the proposal',
+      detail: 'The writing-voice guide needs none of these edits (already there, or the lines are gone); cleared the proposal',
     });
     // The replay writes nothing new.
     expect(update).toHaveBeenCalledTimes(1);

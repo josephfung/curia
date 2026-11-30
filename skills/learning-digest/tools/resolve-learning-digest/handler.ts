@@ -231,7 +231,7 @@ export class ResolveLearningDigestHandler implements ToolHandler {
         }
         const n = result.applied.length;
         const detail = allReflected
-          ? 'The writing-voice guide already had these edits; cleared the proposal'
+          ? 'The writing-voice guide needs none of these edits (already there, or the lines are gone); cleared the proposal'
           : `Applied ${n} edit${n === 1 ? '' : 's'} to the writing-voice guide`;
         return { success: true, data: { resolved: true, detail } };
       }
