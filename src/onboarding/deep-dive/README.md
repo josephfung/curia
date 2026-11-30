@@ -299,5 +299,13 @@ Rounds already kept are kept. Calls run 4 at a time.
   `calibration` record, the spend is added to the run's `spendUsd`, and one line logs them,
   `voice calibration: finished`.
 
+**Accepted gaps.** A superseded run that finishes its calibration still writes the pairs doc (a
+record nothing reads), and a process exit between storing the calibrated draft and recording it
+leaves the record `failed: interrupted` while the draft holds the calibrated guide.
+
+**Trial runs.** `pnpm voice-calibration-trial` runs this calibration once against an instance's
+database and mailbox, read-only, and writes the result to a local directory (see the script's
+header for the flags and cost).
+
 **Worst case.** 3 × (35 learning drafts + 1 edits call + 15 held-back drafts + 15 judgements),
 plus 15 round-1 baseline drafts: 213 calls.

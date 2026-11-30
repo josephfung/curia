@@ -821,6 +821,17 @@ describe('runDeepDive voice calibration stage (#2802)', () => {
     expect((await t.read())?.calibration).toMatchObject({ status: 'unchanged', reason: 'the draft changed during calibration', spendUsd: 2.25 });
   });
 
+  it('does not overwrite a draft edited between the check and the write', async () => {
+    const t = setup({ openTask: true, docs: { [SUMMARY_PATH]: summaryDoc() }, calibrate: calibrated('# calibrated voice') });
+    const update = t.workingDocsRepo.update.getMockImplementation()!;
+    t.workingDocsRepo.update.mockImplementation(async (path, p) =>
+      (path === VOICE && p.body === '# calibrated voice' ? { ok: false } : update(path, p)) as never);
+    await t.seed(drafting);
+    await runDeepDive(t.deps, drafting);
+    expect(t.docs.get(VOICE)?.body).toBe('# writing-voice');
+    expect((await t.read())?.calibration).toMatchObject({ status: 'unchanged', reason: 'the draft changed during calibration' });
+  });
+
   it('a resumed run never re-runs an interrupted calibration', async () => {
     const calibrate = calibrated('# calibrated voice');
     const t = setup({ openTask: true, docs: { [SUMMARY_PATH]: summaryDoc(), [VOICE]: { path: VOICE, body: '# writing-voice', version: 1 } }, calibrate });

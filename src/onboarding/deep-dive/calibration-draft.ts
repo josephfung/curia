@@ -17,7 +17,8 @@ export interface DraftGuide {
   after: string;
 }
 
-const isHeading = (line: string): boolean => /^#{1,2}\s/.test(line.trim());
+/** Any heading ends the guide: its lines are bullets, so a heading is the next section (or a model's sub-heading). */
+const isHeading = (line: string): boolean => /^#{1,6}\s/.test(line.trim());
 
 /** The guide section of a draft, or null when the draft has no GUIDE_HEADING line. */
 export function findDraftGuide(body: string): DraftGuide | null {

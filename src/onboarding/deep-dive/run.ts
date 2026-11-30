@@ -354,12 +354,24 @@ async function calibrateStage(
   let record = result.record;
   if (result.body !== null) {
     try {
+      // Replaced only at the version that still holds the calibrated text's source, so an edit
+      // that lands between this read and the write is kept, not overwritten.
       const current = await deps.workingDocsRepo.read(path);
-      if (current?.body !== written.body) {
+      const replaced =
+        current !== null &&
+        current.body === written.body &&
+        (
+          await deps.workingDocsRepo.update(path, {
+            type: DRAFT_DOC_TYPE,
+            frontmatter: { title: DRAFT_TITLES['writing-voice'], [EDITABLE_BY_KEY]: EDITABLE_BY_CONSOLE },
+            body: result.body,
+            taskId: null,
+            expectedVersion: current.version,
+          })
+        ).ok;
+      if (!replaced) {
         logger.warn({ path }, 'deep-dive: the writing-voice draft changed during calibration; keeping it');
         record = { ...record, status: 'unchanged', reason: 'the draft changed during calibration' };
-      } else {
-        await writeConsoleOnlyDoc(deps, path, DRAFT_DOC_TYPE, DRAFT_TITLES['writing-voice'], result.body);
       }
     } catch (err) {
       // The calibrated draft is lost, not the run: the written draft is still there to review.
