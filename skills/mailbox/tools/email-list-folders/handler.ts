@@ -4,6 +4,7 @@
 // Read-only operation — no side effects.
 
 import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skills/types.js';
+import { UnknownEmailAccountError } from '../../../../src/skills/outbound-gateway.js';
 
 export class EmailListFoldersHandler implements ToolHandler {
   async execute(ctx: ToolContext): Promise<ToolResult> {
@@ -31,7 +32,12 @@ export class EmailListFoldersHandler implements ToolHandler {
       };
     } catch (err) {
       ctx.log.error({ err, accountId }, 'email-list-folders: failed to list folders');
-      return { success: false, error: 'Failed to list folders' };
+      // A misspelled mailbox name is actionable: say which accounts exist (#2823).
+      if (err instanceof UnknownEmailAccountError) {
+        return { success: false, error: err.message };
+      }
+      const message = err instanceof Error ? err.message : String(err);
+      return { success: false, error: `Failed to list folders: ${message}` };
     }
   }
 }

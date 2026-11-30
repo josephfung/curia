@@ -5,6 +5,7 @@ import { EmailListHandler } from './handler.js';
 import type { ToolContext } from '../../../../src/skills/types.js';
 import { createSilentLogger } from '../../../../src/logger.js';
 import { UnsupportedDraftsFilterError, type NylasMessage } from '../../../../src/channels/email/nylas-client.js';
+import { UnknownEmailAccountError } from '../../../../src/skills/outbound-gateway.js';
 
 // ---------------------------------------------------------------------------
 // Fixture helpers
@@ -167,7 +168,17 @@ describe('EmailListHandler — error handling', () => {
     const handler = new EmailListHandler();
     const result = await handler.execute(makeCtx({ outboundGateway: gateway }));
     expect(result.success).toBe(false);
-    expect((result as { error: string }).error).toContain('Failed to list messages');
+    expect((result as { error: string }).error).toBe('Failed to list messages: API failure');
+  });
+
+  it('names the configured accounts when account is unknown (#2823)', async () => {
+    const gateway = {
+      listEmailMessages: vi.fn().mockRejectedValue(new UnknownEmailAccountError('dana', ['curia', 'joseph'])),
+    } as unknown as ToolContext['outboundGateway'];
+    const handler = new EmailListHandler();
+    const result = await handler.execute(makeCtx({ outboundGateway: gateway, input: { account: 'dana' } }));
+    expect(result.success).toBe(false);
+    expect((result as { error: string }).error).toBe("unknown account 'dana'; available: [curia, joseph]");
   });
 
   it('tells the model which drafts filter to drop (#2262)', async () => {

@@ -6,6 +6,7 @@
 
 import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skills/types.js';
 import { UnsupportedDraftsFilterError, type ListMessagesOptions } from '../../../../src/channels/email/nylas-client.js';
+import { UnknownEmailAccountError } from '../../../../src/skills/outbound-gateway.js';
 
 const MAX_LIMIT = 50;
 const DEFAULT_LIMIT = 20;
@@ -89,7 +90,13 @@ export class EmailListHandler implements ToolHandler {
         return { success: false, error: err.message };
       }
       ctx.log.error({ err, accountId }, 'email-list: failed to list messages');
-      return { success: false, error: 'Failed to list messages' };
+      // A misspelled mailbox name is actionable: say which accounts exist (#2823).
+      if (err instanceof UnknownEmailAccountError) {
+        return { success: false, error: err.message };
+      }
+      // Pass the provider's reason through so a rate limit reads differently from a dead grant.
+      const message = err instanceof Error ? err.message : String(err);
+      return { success: false, error: `Failed to list messages: ${message}` };
     }
 
     return {

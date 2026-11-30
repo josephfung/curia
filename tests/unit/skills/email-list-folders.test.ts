@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { EmailListFoldersHandler } from '../../../skills/mailbox/tools/email-list-folders/handler.js';
 import type { ToolContext } from '../../../src/skills/types.js';
+import { UnknownEmailAccountError } from '../../../src/skills/outbound-gateway.js';
 import pino from 'pino';
 
 const logger = pino({ level: 'silent' });
@@ -62,5 +63,17 @@ describe('EmailListFoldersHandler', () => {
       makeCtx({}, { outboundGateway: gateway as never }),
     );
     expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toBe('Failed to list folders: Nylas 500');
+  });
+
+  it('names the configured accounts when account is unknown (#2823)', async () => {
+    const gateway = {
+      listEmailFolders: vi.fn().mockRejectedValue(new UnknownEmailAccountError('dana', ['curia', 'joseph'])),
+    };
+    const result = await handler.execute(
+      makeCtx({ account: 'dana' }, { outboundGateway: gateway as never }),
+    );
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toBe("unknown account 'dana'; available: [curia, joseph]");
   });
 });
