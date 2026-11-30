@@ -72,6 +72,22 @@ Build it from the current settings so you never promise behaviour you will not s
 
 Mark the topic done, then call `onboarding-triage-release`. Triage is held until then: never label, archive, draft or send in the principal's mailbox on your own before it. If the principal declines the topic, triage stays held; tell them they can switch Email triage on in Settings whenever they like.
 
+### The backlog offer
+
+The release result lists each mailbox with its start line (in their timezone, `displayTimezone`) and unread backlog. In one short message, per mailbox: triage covers mail from its start line on ("from <local time> today" when the start line is today: it is set when the mailbox is connected, so earlier unread mail that day is left alone unless the principal accepts a sweep), and older unread mail is left alone, with the count (`unread_before_start`). Then offer a short sweep of the 14 days before the start line, with `unread_in_sweep_window`. Say "over" a count whose `_over` flag is set, and "at least" one with `count_incomplete`. No token or cost estimate. Per mailbox, the first rule that applies decides the offer:
+
+1. A `null` start line: triage covers all unread inbox mail, whatever its age. Say so, no offer.
+2. No `sweep_since` (`sweep_too_old`): no offer. Give the count, or with `count_error` say you couldn't count it.
+3. `count_error`: say you couldn't count it and still offer the sweep.
+4. `unread_in_sweep_window` is 0 without `count_incomplete`: give the older count if any, say triage has started, no offer. Only this count decides; `unread_before_start` does not.
+5. Otherwise offer the sweep. A zero with `count_incomplete` is not "no backlog": say you couldn't confirm it.
+
+`mailboxes` as a bare `{ count_error }` (no mailbox listed): say you couldn't count the backlog, make no offer. With more than one mailbox offered, ask which on a yes.
+
+- **Yes:** delegate to `ceo-inbox`: "The principal asked to sweep mailbox <mailbox id> back 14 days: call `ceo-inbox-list` with that `mailbox` and `sweep_since` <that mailbox's `sweep_since`, unchanged>." Nothing else: no marking read, filing or archiving. If the id and `sweep_since` are no longer in front of you (a later turn, another channel), call `onboarding-triage-release` again: it is safe to repeat and returns them. Its `sweep_since` is counted from the mailbox's current start line, so if that start line is not the one you offered from, or a sweep may already have run, say the new range and get a yes before delegating.
+- **No:** nothing changes; triage stays from the start line.
+- Either way, tell them they can ask for a longer sweep later (up to a year).
+
 ## First look
 
 Once the mailbox is connected, look at the last 7 days of email and the next 7 days of calendar: threads waiting on the principal for more than a day or two, anything that looks urgent, double bookings, back-to-backs with no gap, meetings with no agenda, meetings outside their working hours. Present three or four findings at the end of the conversation, each a fact with an offer ("want me to…?"). No advice about how they run their week, and no inference stated as fact. Run each accepted offer as its own action at the band they chose. Write nothing durable.

@@ -181,6 +181,40 @@ describe('AgentRuntime', () => {
     expect(responses[0]?.payload.isError).toBe(true);
   });
 
+  // #2812: an inline pass blocked a Signal turn for 24s before its first LLM call, and
+  // the reply write would wait again for any pass still running. Every runtime write
+  // must leave summarization off the turn's critical path.
+  it('persists the user and assistant turns with background summarization', async () => {
+    const provider = createMockProvider('Reply');
+    const memory = WorkingMemory.createInMemory();
+    const addTurn = vi.spyOn(memory, 'addTurn');
+    const runtime = new AgentRuntime({
+      agentId: 'coordinator',
+      systemPrompt: 'You are helpful.',
+      provider,
+      resolvedModel: 'mock-model',
+      bus,
+      logger: createLogger('error'),
+      memory,
+    });
+    runtime.register();
+
+    await bus.publish('dispatch', createAgentTask({
+      agentId: 'coordinator',
+      conversationId: 'conv-bg',
+      channelId: 'signal',
+      senderId: 'user',
+      content: 'Hello',
+      senderContext: CONFIRMED_SENDER_CONTEXT,
+      parentEventId: 'parent-1',
+    }));
+
+    expect(addTurn.mock.calls.map(c => c[2].role)).toEqual(['user', 'assistant']);
+    for (const call of addTurn.mock.calls) {
+      expect(call[3]?.summarize).toBe('background');
+    }
+  });
+
   it('includes conversation history in LLM context', async () => {
     const provider = createMockProvider('Response 2');
     const memory = WorkingMemory.createInMemory();
