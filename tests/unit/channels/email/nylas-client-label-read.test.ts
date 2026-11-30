@@ -192,6 +192,25 @@ describe('NylasClient.createFolder', () => {
 
     expect(mockFolders.list).toHaveBeenCalledTimes(2);
   });
+
+  it.each([
+    ['succeeds', () => mockFolders.create.mockResolvedValue({ data: { id: 'L9', name: 'New' } })],
+    ['fails', () => mockFolders.create.mockRejectedValue(new Error('Nylas API 503'))],
+  ])('does not cache a list that began before a create that %s', async (_label, arrange) => {
+    arrange();
+    let release!: (v: unknown) => void;
+    mockFolders.list.mockReturnValueOnce(new Promise((resolve) => { release = resolve; }));
+    mockFolders.list.mockResolvedValue({ data: [{ id: 'INBOX', name: 'INBOX' }, { id: 'L9', name: 'New' }] });
+
+    const staleList = client.listFolders();
+    await client.createFolder('New').catch(() => undefined);
+    release({ data: [{ id: 'INBOX', name: 'INBOX' }] });
+    await staleList;
+
+    const fresh = await client.listFolders();
+    expect(mockFolders.list).toHaveBeenCalledTimes(2);
+    expect(fresh.map((f) => f.id)).toEqual(['INBOX', 'L9']);
+  });
 });
 
 describe('NylasClient.updateMessageFolders', () => {

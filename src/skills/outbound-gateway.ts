@@ -1137,10 +1137,15 @@ export function hasTransientErrorSignal(err: unknown): boolean {
  * Gate C returns this message to the agent instead of escalating (#1832).
  */
 export class UnknownEmailAccountError extends Error {
-  readonly accountId: string;
+  readonly accountId: string | undefined;
 
-  constructor(accountId: string, available: readonly string[]) {
-    super(`unknown account '${accountId}'; available: [${available.join(', ')}]`);
+  // No clients at all is a configuration problem, not a misspelled name: say so.
+  constructor(accountId: string | undefined, available: readonly string[]) {
+    super(
+      available.length === 0
+        ? 'no email account is configured'
+        : `unknown account '${accountId ?? 'primary'}'; available: [${available.join(', ')}]`,
+    );
     this.name = 'UnknownEmailAccountError';
     this.accountId = accountId;
   }
@@ -6316,7 +6321,8 @@ export class OutboundGateway {
       if (accountId && this.nylasClients.size > 0) {
         throw new UnknownEmailAccountError(accountId, this.listAccountIds());
       }
-      throw new Error(`outbound-gateway: createEmailFolder called but no nylasClient is configured`);
+      // Nothing was sent to a provider, so this is not an unknown-outcome write failure.
+      throw new UnknownEmailAccountError(accountId, []);
     }
     return client.createFolder(name);
   }

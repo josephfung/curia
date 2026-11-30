@@ -123,4 +123,18 @@ describe('EmailCreateFolderHandler', () => {
     expect(result.success).toBe(false);
     if (!result.success) expect(result.error).toBe("unknown account 'dana'; available: [curia, joseph]");
   });
+
+  it('reports a configuration error, not an unknown outcome, when no account is configured', async () => {
+    const gateway = {
+      createEmailFolder: vi.fn().mockRejectedValue(new UnknownEmailAccountError(undefined, [])),
+    };
+    const result = await handler.execute(
+      makeCtx({ name: 'SECURITY' }, { outboundGateway: gateway as never }),
+    );
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error).toBe('no email account is configured');
+      expect(result.error).not.toContain('outcome is unknown');
+    }
+  });
 });
