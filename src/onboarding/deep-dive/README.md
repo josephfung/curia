@@ -218,8 +218,9 @@ summary (principal addresses, voice-sample ids) and makes its own paced Nylas re
   listed newest first, until 2 × `CALIBRATION_POOL_SIZE` replies or `CALIBRATION_MAX_LISTED`
   messages.
 - **Oldest-mail fallback.** It runs only when those listings finish with nothing before the
-  cutoff. A listing that ended early runs no fallback, as in the scan. It lists Sent mail from the
-  earliest date among the first voice-sample messages, for `CALIBRATION_FALLBACK_SPAN_DAYS`.
+  cutoff. A listing that ended early runs no fallback, as in the scan. It lists Sent mail forward
+  from the earliest date among the first voice-sample messages in 30-day spans, up to
+  `CALIBRATION_FALLBACK_SPAN_DAYS`, until enough replies are listed.
 - **Replies.** A reply has a `Re:` subject and a thread. Replies are ordered by
   `pickPreAiVoiceSample`: newest pre-cutoff first, else oldest first, distinct first recipients
   first, forwards and self-only mail skipped.
@@ -233,7 +234,11 @@ summary (principal addresses, voice-sample ids) and makes its own paced Nylas re
 - **The sample.** `CALIBRATION_SAMPLE_SIZE` (50) cases are taken one type at a time in turn,
   keeping the picker's order within each type.
 - **Too few.** Fewer than `CALIBRATION_HOLDOUT_SIZE` + `CALIBRATION_MIN_LEARN` (30) cases skips
-  the run with a logged reason, before any model call. Onboarding is unaffected.
+  the run with a logged reason, before any model call. Onboarding is unaffected. When the read was
+  cut short (Nylas errors or caps), the run is recorded `failed` instead: the shortfall says nothing
+  about the mailbox.
+- **No guide.** A profile with an empty guide (the import did not happen) skips the run before
+  any model call.
 - **Budget.** `CALIBRATION_MAX_REQUESTS`. The listings stop early enough to leave 3 requests per
   pooled case. A 404 skips a case. Transient Nylas failures skip a case, and 5 of them end the
   read. Any other error (auth) fails the run before it spends on models.
@@ -250,7 +255,8 @@ the edits call.
    - Voice: given as `executive-profile-get` returns it, the summary (`writingVoiceSummary`) plus
      the profile object, with the guide under test in the profile.
    - It is one call per email, not a full agent turn.
-2. **Edits.** One **powerful**-tier call over (received, draft, sent) for the learning set. It
+2. **Edits.** One **powerful**-tier call over (draft, sent) for the learning set; the email each
+   answers is left out, as in voice-learn, so an outsider's text cannot steer the proposed rules. It
    returns edits in the #2801 shape (`parseVoiceGuideEdits`). Edits that change nothing, or quote
    text the guide does not hold, are dropped, as voice-learn drops them.
    - Each round's edits are composed onto the edits already kept (`composeEdits`: A→B then B→C is
@@ -264,7 +270,8 @@ the edits call.
 5. **Keep or stop.** The round is kept only when the candidate wins more judgements than it
    loses, with at least two thirds of the held-back set judged. Otherwise the loop stops.
 
-The loop also stops when there are no usable edits or too few learning drafts. A run whose failed
+The loop also stops when there are no usable edits, when a round only reverts kept edits, or when
+fewer than two thirds of the learning drafts were written. A run whose failed
 model calls (errors, empty or unreadable replies) pass `CALIBRATION_MAX_FAILED_CALLS` stops too.
 Rounds already kept are kept. Calls run 4 at a time.
 
@@ -279,6 +286,8 @@ Rounds already kept are kept. Calls run 4 at a time.
   - `approve voice` applies exactly those edits (`resolve-learning-digest`). `dismiss voice`
     leaves the guide unchanged.
   - Nothing here writes the profile.
+- **No kept round.** `no-change`, unless failures stopped the loop (too many failed calls, a failed
+  edits call, too few learning drafts): then `failed`.
 - **Guide edited during the run.** If the guide changed while the run went on, nothing is
   proposed.
 - **Spend.** Every call publishes `llm.call` (agent `system:onboarding-voice-calibration`). The

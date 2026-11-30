@@ -161,9 +161,22 @@ describe('gatherCalibrationCases', () => {
     const result = await run(['v1']);
 
     expect(result.era).toBe('oldest');
-    expect(listCalls[1]).toMatchObject({ folder: 'SENT', receivedAfter: anchor, receivedBefore: anchor + 365 * DAY });
+    // Forward from the anchor in 30-day spans, up to a year.
+    expect(listCalls[1]).toMatchObject({ folder: 'SENT', receivedAfter: anchor, receivedBefore: anchor + 30 * DAY - 1 });
+    expect(listCalls[2]).toMatchObject({ receivedAfter: anchor + 30 * DAY });
+    expect(listCalls.at(-1)!.receivedBefore).toBe(anchor + 365 * DAY);
     // Oldest first, as the voice picker orders the fallback; the third is past the span.
     expect(result.pool.map((c) => c.messageId)).toEqual(['re1', 're2']);
+  });
+
+  it('in the fallback, stops walking forward once enough replies are listed', async () => {
+    const anchor = POST + 100 * DAY;
+    // 200 replies in the first 30 days: the oldest span alone fills the pool.
+    const mail = [msg({ id: 'v1', date: anchor, to: [{ email: 'z@ext.example.com' }] }), ...Array.from({ length: 200 }, (_, i) => exchange(i, anchor + 60 + i * 600)).flat()];
+    const { run, listCalls } = setup(mail);
+    const result = await run(['v1']);
+    expect(listCalls).toHaveLength(2);
+    expect(result.pool[0]!.messageId).toBe('re0');
   });
 
   it('does not fall back when the pre-cutoff listing ended early', async () => {

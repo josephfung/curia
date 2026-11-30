@@ -82,7 +82,15 @@ function scripted(opts: { edits?: unknown[]; judge?: 'skip' | 'hello' | 'garbage
   };
 }
 
-function setup(over: { chat?: Chat; pool?: CalibrationCase[]; gather?: CalibrationDeps['gather']; guideAfter?: string; summary?: string | null } = {}) {
+function setup(over: {
+  chat?: Chat;
+  pool?: CalibrationCase[];
+  gather?: CalibrationDeps['gather'];
+  truncated?: boolean;
+  startGuide?: string;
+  guideAfter?: string;
+  summary?: string | null;
+} = {}) {
   const logger = createSilentLogger();
   const info = vi.spyOn(logger, 'info');
   const modelRegistry = new ModelRegistry(logger);
@@ -125,11 +133,11 @@ function setup(over: { chat?: Chat; pool?: CalibrationCase[]; gather?: Calibrati
   });
   const executiveProfile = {
     // The first read is the start guide; later reads see `guideAfter` when set (an edit mid-run).
-    get: () => profile(reads++ === 0 || over.guideAfter === undefined ? START_GUIDE : over.guideAfter),
+    get: () => profile(reads++ === 0 || over.guideAfter === undefined ? (over.startGuide ?? START_GUIDE) : over.guideAfter),
   };
   const notifyPrincipal = vi.fn(async (_n: { subject: string; body: string }) => true);
   const pool = over.pool ?? Array.from({ length: 50 }, (_, i) => makeCase(i));
-  const gatherResult: GatherResult = { pool, era: 'pre-cutoff', requests: 160, listed: 400, truncated: false, dropped: {} };
+  const gatherResult: GatherResult = { pool, era: 'pre-cutoff', requests: 160, listed: 400, truncated: over.truncated ?? false, dropped: {} };
   const gather = vi.fn(over.gather ?? (async () => gatherResult));
 
   const deps: CalibrationDeps = {
@@ -218,6 +226,20 @@ describe('runVoiceCalibration', () => {
     expect(t.chat).not.toHaveBeenCalled();
   });
 
+  it('records a read cut short by Nylas as failed, not as too few replies', async () => {
+    const t = setup({ pool: Array.from({ length: 10 }, (_, i) => makeCase(i)), truncated: true });
+    const state = await t.run();
+    expect(state!.status).toBe('failed');
+    expect(state!.reason).toContain('cut short');
+    expect(t.chat).not.toHaveBeenCalled();
+  });
+
+  it('skips without spending when the profile has no guide', async () => {
+    const t = setup({ startGuide: '  ' });
+    expect(await t.run()).toMatchObject({ status: 'skipped', reason: 'no writing-voice guide in the profile', calls: 0 });
+    expect(t.chat).not.toHaveBeenCalled();
+  });
+
   it('runs with the minimum: the 15 held back plus 15 to learn from', async () => {
     const t = setup({ pool: Array.from({ length: 30 }, (_, i) => makeCase(i)) });
     const state = await t.run();
@@ -234,7 +256,7 @@ describe('runVoiceCalibration', () => {
     const failing: LLMResponse = { type: 'error', error: { type: 'provider', message: 'down' } } as unknown as LLMResponse;
     const t = setup({ chat: scripted({ draft: () => failing }) });
     const state = await t.run();
-    expect(state).toMatchObject({ status: 'no-change', reason: 'too-many-failures' });
+    expect(state).toMatchObject({ status: 'failed', reason: 'too-many-failures' });
     // No call starts after the limit is crossed; only the ones already in flight (CALL_CONCURRENCY) finish.
     expect(state!.failedCalls).toBeGreaterThan(CALIBRATION_MAX_FAILED_CALLS);
     expect(t.chat.mock.calls.length).toBeLessThanOrEqual(CALIBRATION_MAX_FAILED_CALLS + CALL_CONCURRENCY);
@@ -245,7 +267,7 @@ describe('runVoiceCalibration', () => {
   it('counts unreadable judgements as no votes, and keeps no round on them', async () => {
     const t = setup({ chat: scripted({ judge: 'garbage' }) });
     const state = await t.run();
-    expect(state!.status).toBe('no-change');
+    expect(state).toMatchObject({ status: 'failed', reason: 'too-many-failures' });
     expect(state!.failedCalls).toBeGreaterThan(CALIBRATION_MAX_FAILED_CALLS);
   });
 

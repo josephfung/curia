@@ -292,7 +292,8 @@ export async function runVoiceCalibration(deps: CalibrationDeps, startedAt: stri
 
   async function calibrate(): Promise<Outcome> {
     const profileService = deps.executiveProfile;
-    if (!profileService) return skipped('the executive profile service is unavailable');
+    // A wiring failure, not a property of the mailbox: recorded as failed, before any spend.
+    if (!profileService) return { status: 'failed', reason: 'the executive profile service is unavailable' };
     const stored = await deps.workingDocsRepo.read(SUMMARY_PATH);
     if (stored === null) return skipped('no stored history summary');
     const summary = parseStoredSummary(stored.body);
@@ -314,6 +315,11 @@ export async function runVoiceCalibration(deps: CalibrationDeps, startedAt: stri
     const sample = pickCalibrationSample(gathered.pool, CALIBRATION_SAMPLE_SIZE);
     const needed = CALIBRATION_HOLDOUT_SIZE + CALIBRATION_MIN_LEARN;
     if (sample.length < needed) {
+      // A read cut short by Nylas errors or caps does not show the mailbox lacks replies: failed, not skipped.
+      if (gathered.truncated) {
+        logger.warn({ sample: sample.length, needed, era: gathered.era, dropped: gathered.dropped }, 'voice calibration: the mail read was cut short; too few replies');
+        return { status: 'failed', reason: `the mail read was cut short (Nylas errors or caps): ${sample.length} replies, need ${needed}` };
+      }
       return skipped(`too few replied-to emails from the voice sample's era: ${sample.length}, need ${needed}`, {
         era: gathered.era,
         truncated: gathered.truncated,
@@ -322,6 +328,9 @@ export async function runVoiceCalibration(deps: CalibrationDeps, startedAt: stri
     const { learn, heldBack } = splitHoldout(sample, CALIBRATION_HOLDOUT_SIZE);
     const profile = profileService.get();
     const startGuide = profile.writingVoice.guide ?? '';
+    // Fail closed on spend: with no guide in the profile (the import did not happen), there is
+    // nothing to calibrate.
+    if (startGuide.trim() === '') return skipped('no writing-voice guide in the profile');
     logger.info(
       { era: gathered.era, sample: sample.length, learn: learn.length, heldBack: heldBack.length, types: countTypes(sample) },
       'voice calibration: sample picked',
@@ -345,7 +354,11 @@ export async function runVoiceCalibration(deps: CalibrationDeps, startedAt: stri
       logger.error({ err, path: CALIBRATION_PAIRS_PATH }, 'voice calibration: could not store the shadow pairs');
     }
 
-    if (loop.edits.length === 0) return { status: 'no-change', reason: loop.stopReason };
+    if (loop.edits.length === 0) {
+      // Failures that kept every round from being scored are a failed run, not a guide that tested fine.
+      const failedRun = loop.stopReason === 'too-many-failures' || loop.stopReason === 'edits-failed' || loop.stopReason === 'too-few-drafts';
+      return { status: failedRun ? 'failed' : 'no-change', reason: loop.stopReason };
+    }
     // The principal may have edited the guide while the run went on: edits quoting the old text
     // would be reported stale at approval, so none are proposed.
     if ((profileService.get().writingVoice.guide ?? '') !== startGuide) {

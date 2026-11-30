@@ -5,8 +5,8 @@
 //      are listed (2 × CALIBRATION_POOL_SIZE) or CALIBRATION_MAX_LISTED.
 //   2. Nothing listed before the cutoff, and every listing finished: the oldest-mail fallback. The
 //      anchor is the earliest date among the stored voice sample's first messages (in that era the
-//      sample is the oldest sent mail, oldest first); Sent mail from the anchor to
-//      CALIBRATION_FALLBACK_SPAN_DAYS later is listed. A pre-cutoff listing that ended early does
+//      sample is the oldest sent mail, oldest first); Sent mail from the anchor is listed forward in
+//      30-day spans, up to CALIBRATION_FALLBACK_SPAN_DAYS later, until enough replies are listed. A pre-cutoff listing that ended early does
 //      not prove there is no older mail, so the fallback does not run then (as in the scan).
 //   3. Replies (`Re:` subject, a thread) are ordered by the voice picker (pickPreAiVoiceSample),
 //      which also drops forwards and mail to no one but the principal. For each, in that order:
@@ -50,6 +50,8 @@ const REQUESTS_PER_CASE = 3;
 const ANCHOR_TRIES = 3;
 /** Thread messages read before a reply, newest first: enough to reach the one it answers. */
 const THREAD_LIMIT = 20;
+/** Days each fallback listing covers, walking forward from the anchor. */
+const FALLBACK_STEP_DAYS = 30;
 /** Transient Nylas failures tolerated before the read stops with what it has. */
 const TRANSIENT_ERRORS_MAX = 5;
 
@@ -136,8 +138,16 @@ export async function gatherCalibrationCases(deps: GatherDeps, input: GatherInpu
   const replyCount = (ms: readonly NylasMessageSummary[]): number =>
     ms.filter((m) => isReplySubject(m.subject) && m.threadId !== '').length;
 
-  /** One mailbox's Sent listing in a window, inside the listing budget. Keeps what it reads. */
-  const listSent = async (id: string, window: { receivedAfter?: number; receivedBefore: number }): Promise<void> => {
+  /**
+   * One mailbox's Sent listing in a window, inside the listing budget. Keeps what it reads.
+   * `stopAtReplies`: stop paging once enough replies are listed. Nylas lists newest first, so the
+   * fallback's short spans read each span whole and stop between spans instead.
+   */
+  const listSent = async (
+    id: string,
+    window: { receivedAfter?: number; receivedBefore: number },
+    stopAtReplies = true,
+  ): Promise<void> => {
     if (listed >= CALIBRATION_MAX_LISTED || requests >= listingRequestLimit) {
       truncated = true;
       return;
@@ -153,7 +163,7 @@ export async function gatherCalibrationCases(deps: GatherDeps, input: GatherInpu
         onPage: (page) => {
           requests += page.requests;
           if (page.messages) replies += replyCount(page.messages);
-          return requests < listingRequestLimit && replies < CALIBRATION_POOL_SIZE * 2;
+          return requests < listingRequestLimit && (!stopAtReplies || replies < CALIBRATION_POOL_SIZE * 2);
         },
       });
       if (result.truncated || result.endedOn) truncated = true;
@@ -164,7 +174,11 @@ export async function gatherCalibrationCases(deps: GatherDeps, input: GatherInpu
         listed++;
       }
     } catch (err) {
-      transient(err, 'sent listing', { mailboxId: id });
+      if (!transient(err, 'sent listing', { mailboxId: id })) {
+        // A 404 on a listing: the mailbox or folder is gone. Logged; the read goes on without it.
+        truncated = true;
+        logger.warn({ mailboxId: id }, 'voice calibration: the Sent listing was not found; skipping this mailbox');
+      }
     }
   };
 
@@ -180,8 +194,14 @@ export async function gatherCalibrationCases(deps: GatherDeps, input: GatherInpu
     const anchor = await anchorDate();
     if (anchor !== null) {
       era = 'oldest';
-      const before = Math.min(anchor + CALIBRATION_FALLBACK_SPAN_DAYS * DAY_S, nowS);
-      for (const id of mailboxIds) await listSent(id, { receivedAfter: anchor, receivedBefore: before });
+      // Forward from the anchor in FALLBACK_STEP_DAYS spans, so the sample is the oldest mail, not
+      // the newest end of a long window (as the scan's oldest-mail fallback walks forward).
+      const end = Math.min(anchor + CALIBRATION_FALLBACK_SPAN_DAYS * DAY_S, nowS);
+      for (let from = anchor; from <= end && replyCount(sent) < CALIBRATION_POOL_SIZE * 2; from += FALLBACK_STEP_DAYS * DAY_S) {
+        const to = Math.min(from + FALLBACK_STEP_DAYS * DAY_S - 1, end);
+        for (const id of mailboxIds) await listSent(id, { receivedAfter: from, receivedBefore: to }, false);
+        if (listed >= CALIBRATION_MAX_LISTED || requests >= listingRequestLimit) break;
+      }
     }
   }
 

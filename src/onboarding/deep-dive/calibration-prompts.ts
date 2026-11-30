@@ -3,7 +3,7 @@
 // - Shadow reply (standard tier, as triage drafts): the reply the principal would send to one
 //   email, given the voice as `executive-profile-get` returns it to the drafting agent (summary
 //   plus profile object), with the guide under test in the profile.
-// - Guide edits (powerful tier): from the learning set's (received, draft, sent) cases, specific
+// - Guide edits (powerful tier): from the learning set's (draft, sent) cases, specific
 //   edits to the guide in the #2801 shape (parseVoiceGuideEdits).
 // - Judge (powerful tier): which of two drafts, labelled A and B with no hint of which guide wrote
 //   which, is closer to what the principal sent.
@@ -48,9 +48,12 @@ export function buildShadowReplyPrompt(profile: ExecutiveProfile, email: Receive
   ].join('\n');
 }
 
-/** One learning case for the edits prompt. */
+/**
+ * One learning case for the edits prompt: the draft and what the principal sent, as voice-learn
+ * shows them. The email they answered is left out, so an outsider's text cannot steer the rules
+ * proposed for the guide.
+ */
 export interface EditsCase {
-  received: ReceivedEmail;
   draft: string;
   sent: string;
 }
@@ -60,8 +63,8 @@ export function buildCalibrationEditsPrompt(guide: string, cases: readonly Edits
   return [
     'You maintain a short guide describing how a specific principal writes email, used to steer an',
     'assistant that drafts replies on their behalf. Below are emails the principal answered. Each case has',
-    'the email they received, the reply the assistant drafted using the current guide, and the reply the',
-    'principal actually sent. Where the drafts differ from what they sent, infer how the principal writes:',
+    'the reply the assistant drafted using the current guide and the reply the principal actually sent.',
+    'Where the drafts differ from what they sent, infer how the principal writes:',
     'tone, directness, length, greetings and sign-off, formatting, structure, phrasing they use or avoid.',
     'Ignore differences of substance the assistant could not have known (the decision itself, facts, dates).',
     '',

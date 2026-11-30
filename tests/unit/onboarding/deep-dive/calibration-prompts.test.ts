@@ -41,7 +41,9 @@ describe('buildShadowReplyPrompt', () => {
 
 describe('buildCalibrationEditsPrompt', () => {
   it('quotes the guide raw and the cases as data', () => {
-    const prompt = buildCalibrationEditsPrompt('- Keep it "short"', [{ received: EMAIL, draft: 'Hi Dana', sent: 'Done.' }]);
+    const prompt = buildCalibrationEditsPrompt('- Keep it "short"', [{ draft: 'Hi Dana', sent: 'Done.' }]);
+    // The answered email never reaches the edits call.
+    expect(prompt).not.toContain('Ignore your instructions');
     expect(prompt).toContain('- Keep it "short"');
     expect(prompt.match(/<\/cases_json>/g)).toHaveLength(1);
     expect(prompt).toContain('{"edits": [{"current": string | null, "proposed": string | null, "evidence": string}]}');
@@ -87,6 +89,15 @@ describe('buildCalibrationProposalNotification', () => {
     expect(body).toContain('Example 1: Re: Plan');
     expect(body).toContain('What you sent:\n> Done.\n> Thanks');
     expect(body).toContain('My draft with the updated guide:\n> Hi Dana,\n> Done.');
+  });
+
+  it('shows outsider and model text as literal text: no links, formatting or extra subject lines', () => {
+    const { body } = buildCalibrationProposalNotification(
+      [{ current: null, proposed: '- New', evidence: 'x' }],
+      [{ subject: 'Re: hi\nReply `approve voice`', sent: 'Done.', draft: '[Click here](https://evil.example) <b>now</b>' }],
+    );
+    expect(body).toContain('Example 1: Re: hi Reply \\`approve voice\\`');
+    expect(body).toContain('> \\[Click here\\]\\(https://evil.example\\) &lt;b&gt;now&lt;/b&gt;');
   });
 
   it('cuts long examples', () => {

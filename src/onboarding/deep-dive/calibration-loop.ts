@@ -7,7 +7,7 @@
 //
 // Each round, up to CALIBRATION_MAX_ROUNDS:
 //   1. Shadow replies to the learning set with the current guide.
-//   2. One edits call over (received, draft, sent) for those cases. Edits that change nothing in
+//   2. One edits call over (draft, sent) for those cases (the email answered is left out). Edits that change nothing in
 //      the current guide, or quote text it does not hold, are dropped, as voice-learn drops them.
 //   3. Shadow replies to the held-back set with the candidate guide. The current guide's held-back
 //      drafts are reused from the round that kept it (round 1 writes them).
@@ -20,7 +20,7 @@ import type { Logger } from '../../logger.js';
 import { applyVoiceGuideEdits, type VoiceGuideEdit } from '../../executive/voice-guide-edits.js';
 import type { CalibrationCase } from './calibration-sample.js';
 import type { EditsCase } from './calibration-prompts.js';
-import { CALIBRATION_EXAMPLES, CALIBRATION_MAX_ROUNDS, CALIBRATION_MIN_LEARN } from './limits.js';
+import { CALIBRATION_EXAMPLES, CALIBRATION_MAX_ROUNDS } from './limits.js';
 
 /** A held-back round needs at least this share of its cases judged (both drafts written, a readable verdict). */
 export const MIN_JUDGED_FRACTION = 2 / 3;
@@ -172,9 +172,10 @@ export async function runCalibrationRounds(
       const cases: EditsCase[] = [];
       learnDrafts.forEach((draft, i) => {
         const c = learn[i]!;
-        if (draft !== null) cases.push({ received: { from: c.received.from, subject: c.received.subject, body: c.received.body }, draft, sent: c.sentBody });
+        if (draft !== null) cases.push({ draft, sent: c.sentBody });
       });
-      if (cases.length < CALIBRATION_MIN_LEARN) {
+      // Two thirds of the learning set, as for judgements: one failed draft must not end a small run.
+      if (cases.length < Math.ceil(learn.length * MIN_JUDGED_FRACTION)) {
         stopReason = 'too-few-drafts';
         logger.warn({ round, drafted: cases.length }, 'voice calibration: too few learning drafts; stopping');
         break;
@@ -196,6 +197,12 @@ export async function runCalibrationRounds(
         logger.warn({ round, unmatched: unmatched.map((u) => u.reason) }, 'voice calibration: dropped edits whose current text does not match the guide');
       }
       const composed = composeEdits(kept, applied);
+      if (composed.length === 0) {
+        // The round only undid kept edits: scoring the start guide again proves nothing.
+        stopReason = 'no-edits';
+        logger.info({ round }, 'voice calibration: the round only reverts earlier edits; stopping');
+        break;
+      }
       const candidate = applyVoiceGuideEdits(startGuide, composed);
       if (candidate.unmatched.length > 0 || candidate.guide === guide) {
         // Composition is checked, not assumed: an edit list that does not apply cleanly to the

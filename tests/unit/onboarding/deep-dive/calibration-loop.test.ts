@@ -130,10 +130,10 @@ describe('runCalibrationRounds', () => {
   it('never shows the held-back cases to the edits call', async () => {
     const { d, proposeEdits } = deps({ edits: [[rule('- A')], [rule('- B')], [rule('- C')]] });
     await runCalibrationRounds(d, START, LEARN, HELD);
-    const held = new Set(HELD.map((c) => c.received.body));
+    const held = new Set(HELD.map((c) => c.sentBody));
     for (const [, cases] of proposeEdits.mock.calls) {
       expect(cases).toHaveLength(35);
-      expect(cases.some((c: EditsCase) => held.has(c.received.body))).toBe(false);
+      expect(cases.some((c: EditsCase) => held.has(c.sent))).toBe(false);
     }
   });
 
@@ -153,6 +153,23 @@ describe('runCalibrationRounds', () => {
     const candidateFirst = judge.mock.calls.map(([, a, b]) => size(a) > size(b));
     expect(candidateFirst.filter(Boolean).length).toBeGreaterThan(0);
     expect(candidateFirst.filter((x) => !x).length).toBeGreaterThan(0);
+  });
+
+  it('stops when a round only reverts the kept edits, without scoring it', async () => {
+    const { d, judge } = deps({
+      edits: [[rule('- Skip the greeting')], [{ current: '- Skip the greeting', proposed: null, evidence: 'back again' }]],
+    });
+    const result = await runCalibrationRounds(d, START, LEARN, HELD);
+    expect(result.stopReason).toBe('no-edits');
+    expect(result.edits).toEqual([rule('- Skip the greeting')]);
+    expect(judge).toHaveBeenCalledTimes(15);
+  });
+
+  it('carries on when a few learning drafts fail', async () => {
+    let n = 0;
+    const { d, proposeEdits } = deps({ edits: [[rule('- A')]], draft: async (c, guide) => (n++ < 5 ? null : draftOf(c, guide)) });
+    await runCalibrationRounds(d, START, LEARN, HELD);
+    expect(proposeEdits.mock.calls[0]![1]).toHaveLength(30);
   });
 
   it('stops when the edits call fails', async () => {

@@ -216,7 +216,7 @@ export function applyVoiceGuideEdits(guide: string, edits: VoiceGuideEdit[]): Ap
 }
 
 /** Escape Markdown and HTML syntax so the email shows the literal text approval will write. */
-function literal(s: string): string {
+export function literal(s: string): string {
   return s
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
