@@ -3,6 +3,7 @@
 // weekly LLM pass; see #1423 history for the old design if it needs to be resurrected.
 
 import { escapeRegExp } from '../../src/util/escape-regexp.js';
+import { VOICE_GUIDE_EDITS_REPLY_FORMAT } from '../../src/executive/voice-guide-edits.js';
 
 export interface ParsedDiffPair {
   draftId: string;
@@ -115,12 +116,7 @@ export function buildVoiceGuideEditsPrompt(currentGuide: string, pairs: ParsedDi
     'Do not reword a rule that already says what the evidence shows. If nothing needs to change,',
     'return no edits.',
     '',
-    'Reply with JSON only, no prose:',
-    '{"edits": [{"current": string | null, "proposed": string | null, "evidence": string}]}',
-    '- current: one whole line copied exactly from the current guide that this edit changes, or',
-    '  null to add a new rule.',
-    '- proposed: the replacement line, or null to remove `current`. A new rule is one markdown',
-    '  bullet line ("- ...").',
+    ...VOICE_GUIDE_EDITS_REPLY_FORMAT,
     '- evidence: which cases support it, briefly (e.g. "Cases 2, 5: cut the greeting").',
     'Return {"edits": []} when nothing should change.',
     '',

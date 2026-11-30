@@ -11,9 +11,15 @@ import type { Logger } from '../../src/logger.js';
 import type { MatchConfidence } from './sent-observe-match.js';
 import { readScoped, writeScoped, scopedKey, type MailboxStateScope } from './mailbox-state.js';
 import { toVoiceGuideEdit, type VoiceGuideEdit } from './voice-guide-edits.js';
+import {
+  LEARNING_STATE_NAMESPACE,
+  VOICE_PROPOSAL_KEY,
+  writeVoiceProposal,
+  type VoiceGuideProposal,
+} from '../../src/executive/voice-proposal.js';
 
-/** Same namespace as the watermark/idle-backoff/checkpoint/dismiss-cooldown keys. */
-export const LEARNING_STATE_NAMESPACE = 'ceo_inbox';
+// The voice proposal's slot lives in src so the onboarding calibration (#2802) shares it.
+export { LEARNING_STATE_NAMESPACE, VOICE_PROPOSAL_KEY, writeVoiceProposal, type VoiceGuideProposal };
 
 // Per-mailbox keys (#2475, D8): the constants below name the PRE-#2475 global key. Pass a
 // MailboxStateScope to a reader/writer to reach `sent_observe.<mailbox>.<name>` instead (the
@@ -25,7 +31,6 @@ export const COMPLETION_CANDIDATES_KEY = 'sent_observe.completion_candidates';
 export const COMPLETION_DIGEST_KEY = 'sent_observe.completion_digest';
 /** Highest digest item number handed out since the digest was last empty (#2159 Phase 3). */
 export const COMPLETION_DIGEST_HIGH_WATER_KEY = 'sent_observe.completion_digest_high_water';
-export const VOICE_PROPOSAL_KEY = 'voice_learn.proposal';
 export const MATCHED_DRAFT_IDS_KEY = 'sent_observe.matched_draft_ids';
 export const ASKED_TASK_IDS_KEY = 'sent_observe.asked_task_ids';
 
@@ -93,12 +98,6 @@ export function usableCompletionDigestCreatedAt(value: unknown): string | undefi
 }
 export type CompletionDigestMap = Record<string, CompletionDigestItem>;
 
-/** A pending writing-voice proposal: specific edits to the guide, not a whole guide (#2801). */
-export interface VoiceGuideProposal {
-  status: string;
-  generatedAt: string;
-  edits: VoiceGuideEdit[];
-}
 
 /** Parse a stored JSON value, treating unset/garbage as absent — data loss (a dropped item) is
  *  worse than over-retention, and a parse throw must never escape into a skill failure. A
@@ -379,9 +378,6 @@ export async function readVoiceProposal(store: ConfigStore, log?: Logger): Promi
     return null;
   }
   return { status: parsed.status, generatedAt: parsed.generatedAt, edits: edits as VoiceGuideEdit[] };
-}
-export async function writeVoiceProposal(store: ConfigStore, proposal: VoiceGuideProposal | null): Promise<boolean> {
-  return (await store.set(LEARNING_STATE_NAMESPACE, VOICE_PROPOSAL_KEY, JSON.stringify(proposal))).stored;
 }
 
 export async function readIdSet(store: ConfigStore, key: string, log?: Logger, scope?: MailboxStateScope): Promise<Set<string>> {

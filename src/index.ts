@@ -3693,6 +3693,9 @@ async function main(): Promise<void> {
     timezone: principalHomeTz,
     logger,
     notifyOperator: operatorNotifier,
+    // The voice calibration's proposal (#2802), the same principal notification voice-learn sends.
+    notifyPrincipal: async ({ subject, body }) =>
+      outboundGateway ? outboundGateway.sendNotification({ notificationType: 'learning_proposal', subject, body }) : false,
   });
   const onboardingService: OnboardingService = new OnboardingService({
     pool,
@@ -4967,6 +4970,10 @@ async function main(): Promise<void> {
   // A scanning/drafting run at boot was orphaned by the restart (Start may schedule one): resume it.
   void deepDive.resumeAtBoot().catch((err: unknown) => {
     logger.error({ err }, 'deep-dive: boot resume failed; the watcher retries once the run looks stalled');
+  });
+  // A voice calibration still running at boot lost its process: marked failed, never re-run (#2802).
+  void deepDive.abandonInterruptedCalibration().catch((err: unknown) => {
+    logger.error({ err }, 'voice calibration: could not check for an interrupted run at boot');
   });
 
   // Historical Signal 1:1 and SMS senders. Migration 090 only stamps seven

@@ -4,6 +4,7 @@
 // plus a human-readable summary. Read-only, no special sensitivity.
 
 import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skills/types.js';
+import { writingVoiceSummary } from '../../../../src/executive/voice-summary.js';
 
 export class ExecutiveProfileGetHandler implements ToolHandler {
   async execute(ctx: ToolContext): Promise<ToolResult> {
@@ -13,39 +14,11 @@ export class ExecutiveProfileGetHandler implements ToolHandler {
 
     try {
       const profile = ctx.executiveProfileService.get();
-      const voice = profile.writingVoice;
-
-      // Build a readable summary for display in conversation.
-      const lines: string[] = [];
-
-      if (voice.tone.length > 0) {
-        lines.push(`Tone: ${voice.tone.join(', ')}`);
-      }
-      lines.push(`Formality: ${voice.formality}/100`);
-
-      if (voice.patterns.length > 0) {
-        lines.push('', 'Writing patterns:');
-        for (const p of voice.patterns) {
-          lines.push(`  - ${p}`);
-        }
-      }
-
-      if (voice.vocabulary.prefer.length > 0) {
-        lines.push(``, `Preferred words: ${voice.vocabulary.prefer.join(', ')}`);
-      }
-      if (voice.vocabulary.avoid.length > 0) {
-        lines.push(`Words to avoid: ${voice.vocabulary.avoid.join(', ')}`);
-      }
-
-      if (voice.signOff) {
-        lines.push(``, `Sign-off: ${voice.signOff}`);
-      }
-
       return {
         success: true,
         data: {
           profile,
-          summary: lines.join('\n'),
+          summary: writingVoiceSummary(profile.writingVoice),
         },
       };
     } catch (err) {

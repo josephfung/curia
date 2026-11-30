@@ -39,15 +39,10 @@ export interface TaskMatchCandidate {
   priority: number;
 }
 
-export interface DraftMatch {
-  messageId: string;
-  draftId: string;
-  threadId: string;
-  draftBody: string;
-  sentSubject: string;
-  sentRecipients: string[];
-  sentAt: string;
-}
+// The (draft, sent) pair and its evidence-doc format live in src so the onboarding calibration
+// (#2802) writes its shadow pairs in the same format.
+export { formatDiffBlock, type DraftMatch } from '../../src/executive/voice-diffs.js';
+import type { DraftMatch } from '../../src/executive/voice-diffs.js';
 
 /** Match strength for a sent-mail → task completion candidate. The single confidence vocabulary
  *  shared by matchTasksToSent, the completion-candidate block format, and the parser. */
@@ -306,30 +301,6 @@ export function isCuriaSend(
   return false;
 }
 
-/** Format a (draft, sent) pair for the rolling evidence doc. */
-export function formatDiffBlock(match: DraftMatch, sentBody: string, mailbox?: string): string {
-  return [
-    '',
-    `## Diff — draft ${match.draftId} ↔ sent ${match.messageId}`,
-    '',
-    ...(mailbox ? [`- mailbox: ${mailbox}`] : []),
-    `- thread_id: ${match.threadId || '(none)'}`,
-    `- sent_at: ${match.sentAt}`,
-    `- subject: ${match.sentSubject}`,
-    `- recipients: ${match.sentRecipients.join(', ')}`,
-    '',
-    '### Draft',
-    '',
-    match.draftBody.trim() || '_(empty)_',
-    '',
-    '### Sent',
-    '',
-    sentBody.trim() || '_(empty)_',
-    '',
-    '---',
-    '',
-  ].join('\n');
-}
 
 /**
  * Bound calendar-time retention of the rolling evidence doc (pending-diffs.md) by dropping

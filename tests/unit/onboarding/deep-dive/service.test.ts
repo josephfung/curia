@@ -3,6 +3,11 @@ import pino from 'pino';
 import { DeepDiveService } from '../../../../src/onboarding/deep-dive/service.js';
 import { STALL_MINUTES } from '../../../../src/onboarding/deep-dive/limits.js';
 import {
+  newCalibrationState,
+  readCalibrationState,
+  writeCalibrationState,
+} from '../../../../src/onboarding/deep-dive/calibration.js';
+import {
   readDeepDiveState,
   writeDeepDiveState,
   type DeepDiveState,
@@ -26,7 +31,7 @@ const base: DeepDiveState = {
   error: null,
 };
 
-function setup(opts: { mailboxIds?: string[]; run?: (s: DeepDiveState) => Promise<void> } = {}) {
+function setup(opts: { mailboxIds?: string[]; run?: (s: DeepDiveState) => Promise<void>; calibrate?: (startedAt: string) => Promise<void> } = {}) {
   const data = new Map<string, string>();
   const configStore = {
     get: async (ns: string, k: string) => data.get(`${ns}/${k}`) ?? null,
@@ -36,6 +41,7 @@ function setup(opts: { mailboxIds?: string[]; run?: (s: DeepDiveState) => Promis
     },
   };
   const run = vi.fn(opts.run ?? (async () => undefined));
+  const calibrate = vi.fn(opts.calibrate ?? (async () => undefined));
   const mailboxes = {
     list: async () => (opts.mailboxIds ?? ['personal']).map((id) => ({ id })),
   };
@@ -60,10 +66,11 @@ function setup(opts: { mailboxIds?: string[]; run?: (s: DeepDiveState) => Promis
     logger,
     now: () => NOW,
     run,
+    calibrate,
   });
   const read = () => readDeepDiveState(configStore);
   const seed = (s: Partial<DeepDiveState>) => writeDeepDiveState(configStore, { ...base, ...s });
-  return { svc, run, read, seed, configStore };
+  return { svc, run, calibrate, read, seed, configStore };
 }
 
 const minutesAgo = (m: number) => new Date(NOW.getTime() - m * 60_000).toISOString();
@@ -212,5 +219,47 @@ describe('DeepDiveService.resumeAtBoot', () => {
     await t.seed({ status: 'failed' });
     expect(await t.svc.resumeAtBoot()).toBe(false);
     expect(t.run).not.toHaveBeenCalled();
+  });
+});
+
+describe('DeepDiveService voice calibration (#2802)', () => {
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+  it('starts once per install: a second start, running or finished, does not run again', async () => {
+    const t = setup();
+    expect(await t.svc.startCalibration()).toEqual({ started: true });
+    await settle();
+    expect(t.calibrate).toHaveBeenCalledWith(NOW.toISOString());
+    expect(await readCalibrationState(t.configStore)).toMatchObject({ status: 'running', startedAt: NOW.toISOString() });
+    expect(await t.svc.startCalibration()).toEqual({ started: false, reason: 'running' });
+
+    await writeCalibrationState(t.configStore, { ...newCalibrationState(NOW.toISOString()), status: 'skipped', reason: 'too few' });
+    expect(await t.svc.startCalibration()).toEqual({ started: false, reason: 'already_ran' });
+    await settle();
+    expect(t.calibrate).toHaveBeenCalledTimes(1);
+  });
+
+  it('marks the run failed when it throws past its own handling', async () => {
+    const t = setup({ calibrate: async () => { throw new Error('boom'); } });
+    await t.svc.startCalibration();
+    await settle();
+    await settle();
+    expect(await readCalibrationState(t.configStore)).toMatchObject({ status: 'failed', reason: 'boom' });
+  });
+
+  it('at boot, marks a run another process left running as failed, and never re-runs it', async () => {
+    const t = setup();
+    await writeCalibrationState(t.configStore, newCalibrationState('2026-11-22T00:00:00.000Z'));
+    expect(await t.svc.abandonInterruptedCalibration()).toBe(true);
+    expect(await readCalibrationState(t.configStore)).toMatchObject({ status: 'failed', reason: 'interrupted by a restart; not re-run' });
+    expect(t.calibrate).not.toHaveBeenCalled();
+    expect(await t.svc.startCalibration()).toEqual({ started: false, reason: 'already_ran' });
+  });
+
+  it('at boot, leaves this process\'s own run alone', async () => {
+    const t = setup({ calibrate: () => new Promise(() => {}) });
+    await t.svc.startCalibration();
+    expect(await t.svc.abandonInterruptedCalibration()).toBe(false);
+    expect(await readCalibrationState(t.configStore)).toMatchObject({ status: 'running' });
   });
 });

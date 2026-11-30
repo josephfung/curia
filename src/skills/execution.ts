@@ -443,7 +443,7 @@ export class ExecutionLayer {
    *  depends on registryService, which is built after the ExecutionLayer. */
   private onboardingService?: import('../onboarding/onboarding-service.js').OnboardingService;
   /** Deep dive (#2362) — injected post-construction via setDeepDiveService(), built with onboarding. */
-  private deepDiveService?: Pick<import('../onboarding/deep-dive/service.js').DeepDiveService, 'startOnce'>;
+  private deepDiveService?: Pick<import('../onboarding/deep-dive/service.js').DeepDiveService, 'startOnce' | 'startCalibration'>;
   private browserService?: BrowserService;
   private bullpenService?: import('../memory/bullpen.js').BullpenService;
   private approvalTrigger?: ApprovalTriggerService;
@@ -936,7 +936,7 @@ export class ExecutionLayer {
   }
 
   /** Inject the deep-dive service after construction (#2362), alongside the onboarding service. */
-  setDeepDiveService(svc: Pick<import('../onboarding/deep-dive/service.js').DeepDiveService, 'startOnce'>): void {
+  setDeepDiveService(svc: Pick<import('../onboarding/deep-dive/service.js').DeepDiveService, 'startOnce' | 'startCalibration'>): void {
     this.deepDiveService = svc;
   }
 

@@ -126,6 +126,7 @@ Only when a "Deep-dive drafts ready" note is on the task (the onboarding task, o
   - Writing voice: `executive-profile-update` with `guide` and `note: "deep dive, confirmed by the principal"`.
   - Then add "This has moved to Curia: console Documents page, <path>" at the top of the Doc (the imported document's path, else the draft's; no URL), and send a receipt naming where each now lives and the contacts count from the note. Don't wait for a reply.
 - **Outcome.** `topic_done` with a note that starts with the outcome word: confirmed or corrected → `done`; set aside → `declined`, and nothing is imported.
+- **Voice calibration.** `review-voice` closed `done` returns `voiceCalibration: started`: Curia is testing the imported guide on replies they sent before AI tools, once. Tell them in one line that any suggested changes arrive by email to approve or dismiss.
 
 ## Operator notices
 

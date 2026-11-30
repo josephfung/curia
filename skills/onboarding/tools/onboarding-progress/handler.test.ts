@@ -425,6 +425,48 @@ describe('onboarding-progress', () => {
       expect(w.sub('next-step').status).toBe('cancelled');
     });
 
+    describe('the writing-voice calibration (#2802)', () => {
+      const withDeepDive = (startCalibration: () => Promise<unknown>) =>
+        ({ deepDiveService: { startOnce: vi.fn(), startCalibration: vi.fn(startCalibration) } }) as unknown as Partial<ToolContext>;
+
+      it('starts when the voice review closes as done', async () => {
+        const w = reviewWorld();
+        await w.run({ op: 'open_session', session_id: 'review' }, w.bound('dd'));
+        const ctx = withDeepDive(async () => ({ started: true }));
+        const result = await w.run({ op: 'topic_done', topic_id: 'review-voice', outcome: 'done', note: 'Confirmed.' }, { ...w.bound('dd'), ...ctx });
+        expect(result).toMatchObject({ success: true, data: { topicId: 'review-voice', voiceCalibration: 'started' } });
+        expect(ctx.deepDiveService!.startCalibration).toHaveBeenCalledTimes(1);
+      });
+
+      it('does not start when the voice review is set aside, or for another topic', async () => {
+        const w = reviewWorld();
+        await w.run({ op: 'open_session', session_id: 'review' }, w.bound('dd'));
+        const ctx = withDeepDive(async () => ({ started: true }));
+        await w.run({ op: 'topic_done', topic_id: 'review-rules', outcome: 'done', note: 'Confirmed.' }, { ...w.bound('dd'), ...ctx });
+        const declined = await w.run({ op: 'topic_done', topic_id: 'review-voice', outcome: 'declined', note: 'Set aside.' }, { ...w.bound('dd'), ...ctx });
+        expect(ctx.deepDiveService!.startCalibration).not.toHaveBeenCalled();
+        expect((declined.success && declined.data) as Record<string, unknown>).not.toHaveProperty('voiceCalibration');
+      });
+
+      it('closes the topic whether the calibration ran before or fails to start', async () => {
+        for (const start of [async () => ({ started: false, reason: 'already_ran' }), async () => { throw new Error('store down'); }]) {
+          const w = reviewWorld();
+          await w.run({ op: 'open_session', session_id: 'review' }, w.bound('dd'));
+          const result = await w.run({ op: 'topic_done', topic_id: 'review-voice', outcome: 'done', note: 'Confirmed.' }, { ...w.bound('dd'), ...withDeepDive(start) });
+          expect(result.success).toBe(true);
+          expect((result.success && result.data) as Record<string, unknown>).not.toHaveProperty('voiceCalibration');
+          expect(w.sub('review-voice').status).toBe('done');
+        }
+      });
+
+      it('closes the topic with no deep-dive service', async () => {
+        const w = reviewWorld();
+        await w.run({ op: 'open_session', session_id: 'review' }, w.bound('dd'));
+        const result = await w.run({ op: 'topic_done', topic_id: 'review-voice', outcome: 'done', note: 'Confirmed.' }, w.bound('dd'));
+        expect(result.success).toBe(true);
+      });
+    });
+
     it('offers only the review session: status lists it alone and open_session refuses the others', async () => {
       const w = reviewWorld();
       const status = await w.run({ op: 'status' }, w.bound('dd'));
