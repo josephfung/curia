@@ -4854,7 +4854,7 @@ async function main(): Promise<void> {
     }
     // A background summarization pass may still be inside its LLM call. Wait
     // for it to persist before pool.end(), or the persist fails and logs a
-    // warn on every deploy (#2266).
+    // failure log on every deploy (#2266).
     try {
       await memory.drainSummarization();
     } catch (err) {
