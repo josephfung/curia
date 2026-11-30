@@ -17,6 +17,7 @@ import type {
   UpdateEventQueryParams,
 } from 'nylas';
 import type { Logger } from '../../logger.js';
+import { grantSafeErrorFields } from '../../principal-mailboxes/error-fields.js';
 import { ATTENDEE_RSVP_STATUS_KEYS } from './attendee-input.js';
 import type { CalendarAttendeeInput } from './attendee-input.js';
 
@@ -476,7 +477,7 @@ export class NylasCalendarClient {
       });
       return this.normalizeEvent(response.data);
     } catch (err) {
-      this.log.error({ err, calendarId, eventId }, 'Nylas getEvent failed');
+      this.log.error({ ...grantSafeErrorFields(err), calendarId, eventId }, 'Nylas getEvent failed');
       throw err;
     }
   }

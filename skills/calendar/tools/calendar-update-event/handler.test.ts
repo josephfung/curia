@@ -266,6 +266,20 @@ describe('CalendarUpdateEventHandler -- one-sided time changes (#2824)', () => {
     expect(updateEvent).not.toHaveBeenCalled();
   });
 
+  it('refuses a start-only change on a series master, since it would move the whole series', async () => {
+    const updateEvent = vi.fn();
+    const ctx = makeCtx({ calendarId: 'cal-work', eventId: 'master', start: '2026-11-03T16:00:00Z' }, { updateEvent });
+
+    const result = await new CalendarUpdateEventHandler().execute(ctx);
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error).toContain('a new start alone cannot be applied');
+      expect(result.error).toContain('Pass both start and end');
+    }
+    expect(updateEvent).not.toHaveBeenCalled();
+  });
+
   it('refuses an end-only change on a series master alongside a rule change too', async () => {
     const updateEvent = vi.fn();
     const ctx = makeCtx(
@@ -290,7 +304,10 @@ describe('CalendarUpdateEventHandler -- one-sided time changes (#2824)', () => {
     const result = await new CalendarUpdateEventHandler().execute(ctx);
 
     expect(result.success).toBe(false);
-    if (!result.success) expect(result.error).toContain('Pass both start and end');
+    if (!result.success) {
+      expect(result.error).toContain('a new end alone is ambiguous');
+      expect(result.error).not.toContain('recurring series');
+    }
     expect(updateEvent).not.toHaveBeenCalled();
   });
 

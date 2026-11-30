@@ -139,7 +139,7 @@ export class CalendarUpdateEventHandler implements ToolHandler {
           // Read failed, so nothing was attempted: keep raw provider text (it can carry a
           // grant ID) out of the reply, and keep the update-only notify hint away from it.
           ctx.log.error({ ...grantSafeErrorFields(err), eventId }, 'Failed to read event before update');
-          return { success: false, error: `Could not read event '${eventId}' to complete the time change. Nothing was changed.` };
+          return { success: false, error: `Could not read event '${eventId}' before updating it. Nothing was changed.` };
         }
         // The rule lives on the series master. An instance id here would at best
         // detach that one occurrence, so refuse and name the master instead.
@@ -158,14 +158,23 @@ export class CalendarUpdateEventHandler implements ToolHandler {
               : `Event '${eventId}' is ${kind}, so a timed ${changes.start === undefined ? 'start' : 'end'} cannot be taken from it. Pass both start and end. Nothing was changed.`,
           };
         }
-        // A series master's times are its first occurrence's, so keeping its start
-        // under a new end would stretch every occurrence from that first date. The same
-        // holds for a one-off event that is being given a rule in this call.
-        if (changes.start === undefined && changes.end !== undefined && (target.recurrence || shape)) {
-          const firstStart = toLocalIso(target.startTime, ctx.timezone) ?? new Date(target.startTime * 1000).toISOString();
+        // A series master's times are its first occurrence's: a new end alone would
+        // stretch every occurrence from that first date, and a new start alone would
+        // re-anchor the whole series. Agents get master ids from calendar-list-events,
+        // so refuse any one-sided change on a master unless this call also carries a
+        // rule (the start-plus-rule path). The same holds for end-only on a one-off
+        // event that is being given a rule in this call.
+        if (oneSided && ((target.recurrence && !shape) || (changes.start === undefined && shape))) {
+          if (target.recurrence) {
+            const firstStart = toLocalIso(target.startTime, ctx.timezone) ?? new Date(target.startTime * 1000).toISOString();
+            return {
+              success: false,
+              error: `Event '${eventId}' is a recurring series whose first occurrence starts ${firstStart}, so a new ${changes.start === undefined ? 'end' : 'start'} alone cannot be applied to it. Pass both start and end for the series, or use one occurrence's own id to change only that occurrence. Nothing was changed.`,
+            };
+          }
           return {
             success: false,
-            error: `Event '${eventId}' is a recurring series whose first occurrence starts ${firstStart}, so a new end alone cannot be applied to it. Pass both start and end for the series, or use one occurrence's own id to change only that occurrence. Nothing was changed.`,
+            error: `Event '${eventId}' is being given a recurrence rule, and a new end alone is ambiguous there. Pass both start and end. Nothing was changed.`,
           };
         }
         // A new end keeps the current start (shorten/extend); a new start keeps the duration (move).
