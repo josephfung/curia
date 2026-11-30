@@ -82,7 +82,7 @@ The release result lists each mailbox with its start line (in their timezone, `d
 4. `unread_in_sweep_window` is 0 without `count_incomplete`: give the older count if any, say triage has started, no offer. Only this count decides; `unread_before_start` does not.
 5. Otherwise offer the sweep. A zero with `count_incomplete` is not "no backlog": say you couldn't confirm it.
 
-A bare top-level `count_error` (no mailboxes listed): say you couldn't count the backlog, make no offer. With more than one mailbox offered, ask which on a yes.
+`mailboxes` as a bare `{ count_error }` (no mailbox listed): say you couldn't count the backlog, make no offer. With more than one mailbox offered, ask which on a yes.
 
 - **Yes:** delegate to `ceo-inbox`: "The principal asked to sweep mailbox <mailbox id> back 14 days: call `ceo-inbox-list` with that `mailbox` and `sweep_since` <that mailbox's `sweep_since`, unchanged>." Nothing else: no marking read, filing or archiving. If the id and `sweep_since` are no longer in front of you (a later turn, another channel), call `onboarding-triage-release` again: it is safe to repeat and returns them. Its `sweep_since` is counted from the mailbox's current start line, so if that start line is not the one you offered from, or a sweep may already have run, say the new range and get a yes before delegating.
 - **No:** nothing changes; triage stays from the start line.

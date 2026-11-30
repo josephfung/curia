@@ -131,7 +131,7 @@ type BacklogEntry = {
  * Each live mailbox's unread backlog. Never throws: the hold is already lifted, so a mailbox that
  * cannot be counted says so in its entry and the release still stands. On a timeout the mailboxes
  * stay listed, with the counts that finished and a `count_error` on the rest, so an offer still
- * has its mailbox ids and cutoffs. Only when no mailbox is known is the result a bare `count_error`.
+ * has its mailbox ids and cutoffs. Only when no mailbox is known is `mailboxes` a bare `{ count_error }`.
  */
 async function backlogCounts(ctx: ToolContext, timezone: string, timeoutMs: number): Promise<BacklogEntry[] | { count_error: string }> {
   const mailboxes = ctx.principalMailboxes;
