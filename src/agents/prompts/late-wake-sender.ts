@@ -21,7 +21,6 @@ import {
   BLOCKED_TIER_AUTHORIZATION,
   renderSenderLine,
   UNAUTHENTICATED_PRINCIPAL_LINE,
-  UNKNOWN_TIER_AUTHORIZATION,
 } from './sender-line.js';
 
 /**
@@ -52,8 +51,15 @@ export const LATE_WAKE_KNOWN_TIER_AUTHORIZATION =
   'AUTHORIZATION: their permission set was not re-evaluated for this follow-up. Share the result '
   + 'of what they asked for; take no new action on their behalf that the original request did not cover.';
 
-/** Contact tiers a non-principal originator may render as. 'principal' is reserved for systemRole. */
-const CONTACT_TIERS = new Set<ContactTier>(['blocked', 'unknown', 'known', 'trusted']);
+/**
+ * Contact tiers a non-principal originator may render as. 'principal' is reserved for systemRole.
+ * 'unknown' is left out on purpose: stampOriginator stamps an UNRESOLVED sender as tier 'unknown'
+ * with the raw channel sender id as contactId, indistinguishable from a resolved unknown-tier
+ * contact. Both fall to the unresolved-sender LOW-TRUST block, the stricter reading.
+ * The tier is the one stamped when the request arrived; it is not re-read at wake time, so a
+ * contact demoted since then still renders at the old tier. Gates at execution are unchanged.
+ */
+const CONTACT_TIERS = new Set<ContactTier>(['blocked', 'known', 'trusted']);
 
 /**
  * The follow-up framing, then the sender block for the originator's actual role and tier.
@@ -68,7 +74,8 @@ export function renderLateWakeSenderBlock(
   // Allowlists systemRole and tier before anything reaches the prompt.
   const identity = harnessRequesterIdentity(originator);
 
-  const isPrincipal = identity.systemRole === 'principal';
+  // A principal stamp with no tier is incomplete: fail closed rather than trust systemRole alone.
+  const isPrincipal = identity.systemRole === 'principal' && !!identity.tier;
   const contactTier = identity.systemRole === null && identity.tier && CONTACT_TIERS.has(identity.tier)
     ? identity.tier
     : undefined;
@@ -98,8 +105,6 @@ export function renderLateWakeSenderBlock(
   lines.push(`tier: ${contactTier}`);
   if (contactTier === 'blocked') {
     lines.push('', BLOCKED_TIER_AUTHORIZATION);
-  } else if (contactTier === 'unknown') {
-    lines.push('', UNKNOWN_TIER_AUTHORIZATION);
   } else {
     // known/trusted: the live turn showed an AuthorizationService permission set. The wake has
     // none, and must not read as a blanket grant in its absence.

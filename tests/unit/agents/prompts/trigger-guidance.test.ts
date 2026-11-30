@@ -31,7 +31,11 @@ import {
 } from '../../../../src/agents/prompts/debrief-recap-instruction.js';
 import { NO_MATCHING_TOOL_NEXT_STEP_LINES, WEB_FETCH_NOT_FOUND_LINES } from '../../../../src/agents/prompts/dead-end-guidance.js';
 import { LATE_WAKE_FRAMING, LATE_WAKE_KNOWN_TIER_AUTHORIZATION } from '../../../../src/agents/prompts/late-wake-sender.js';
-import { BLOCKED_TIER_AUTHORIZATION, UNKNOWN_TIER_AUTHORIZATION } from '../../../../src/agents/prompts/sender-line.js';
+import {
+  BLOCKED_TIER_AUTHORIZATION,
+  UNAUTHENTICATED_PRINCIPAL_LINE,
+  UNKNOWN_TIER_AUTHORIZATION,
+} from '../../../../src/agents/prompts/sender-line.js';
 import { TRIGGER_GUIDANCE_MARKER_SOURCES } from '../../../../src/agents/prompts/trigger-guidance-sources.js';
 import {
   AUDIENCE_LEAK_REWRITE_LINES,
@@ -303,6 +307,7 @@ describe('prompt-exfiltration markers cover the moved guidance', () => {
     ['late-wake known/trusted authorization (#2811)', LATE_WAKE_KNOWN_TIER_AUTHORIZATION],
     ['blocked-tier authorization (#2811)', BLOCKED_TIER_AUTHORIZATION],
     ['unknown-tier authorization (#2811)', UNKNOWN_TIER_AUTHORIZATION],
+    ['unauthenticated-principal line (#2811)', UNAUTHENTICATED_PRINCIPAL_LINE],
   ];
 
   it.each(sources)('%s is a marker source', (_name, text) => {

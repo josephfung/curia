@@ -30,7 +30,11 @@ import {
   CONTENT_BLOCK_REWRITE_INSTRUCTION_LINES,
 } from '../../dispatch/content-block-relay.js';
 import { LATE_WAKE_FRAMING, LATE_WAKE_KNOWN_TIER_AUTHORIZATION } from './late-wake-sender.js';
-import { BLOCKED_TIER_AUTHORIZATION, UNKNOWN_TIER_AUTHORIZATION } from './sender-line.js';
+import {
+  BLOCKED_TIER_AUTHORIZATION,
+  UNAUTHENTICATED_PRINCIPAL_LINE,
+  UNKNOWN_TIER_AUTHORIZATION,
+} from './sender-line.js';
 import { PRIOR_TURN_ACTIONS_INTRO, PRIOR_TURN_NOT_SENT_LINES, PRIOR_TURN_UNREADABLE_LINE } from './prior-turn-actions.js';
 
 /** Newline-joined guidance texts, one marker per line once extracted. */
@@ -80,4 +84,5 @@ export const TRIGGER_GUIDANCE_MARKER_SOURCES: readonly string[] = [
   LATE_WAKE_KNOWN_TIER_AUTHORIZATION,
   BLOCKED_TIER_AUTHORIZATION,
   UNKNOWN_TIER_AUTHORIZATION,
+  UNAUTHENTICATED_PRINCIPAL_LINE,
 ];

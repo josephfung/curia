@@ -91,15 +91,6 @@ describe('late-delegation wake: sender block from the stored originator (#2811)'
     expect(block).toContain('2026-11-28T14:00:00.000Z');
   });
 
-  it("renders an unknown-tier contact originator with that tier's read-only constraints", async () => {
-    const block = await wakeSystemMessages({
-      originator: originator({ contactId: 'contact-x', systemRole: null, tier: 'unknown', authenticated: true }),
-    });
-    expect(block).toContain('AUTHORIZATION: LOW-TRUST SENDER (tier=unknown)');
-    expect(block).toContain(NOT_PRINCIPAL);
-    expect(block).not.toContain('(principal)');
-  });
-
   it('renders a known-tier contact originator as not the principal, without an authorization grant', async () => {
     const block = await wakeSystemMessages({
       originator: originator({ contactId: 'contact-k', systemRole: null, tier: 'known' }),
@@ -158,7 +149,11 @@ describe('late-delegation wake: sender block from the stored originator (#2811)'
     ['a malformed originator', { channel: 'signal' }],
     ['an originator with an unrecognised tier', originator({ systemRole: null, tier: 'vip' })],
     ['a non-principal originator with no tier', originator({ systemRole: null, tier: null })],
-    ['an agent originator', originator({ systemRole: 'agent', tier: null })],
+    // stampOriginator's unresolved-sender shape: raw channel id as contactId, tier 'unknown'.
+    ['an unresolved-sender stamp', originator({ contactId: '+15555550100', systemRole: null, tier: 'unknown' })],
+    ['a resolved unknown-tier contact', originator({ contactId: 'contact-x', systemRole: null, tier: 'unknown' })],
+    ['a principal originator with a null tier', originator({ tier: null })],
+    ['an agent originator',originator({ systemRole: 'agent', tier: null })],
     ['a non-principal role claiming the principal tier', originator({ systemRole: null, tier: 'principal' })],
   ])('still fails closed to LOW-TRUST with %s', async (_label, orig) => {
     const block = await wakeSystemMessages({ originator: orig });
