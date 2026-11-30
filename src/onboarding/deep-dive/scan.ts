@@ -114,6 +114,8 @@ export async function scanHistory(deps: ScanDeps, mailboxIds: string[]): Promise
     logger.warn({ missing }, 'deep-dive scan: mailboxes no longer connected; scanning the rest');
     coverage.truncated = true;
   }
+  // Senders seen only on older Sent mail: voice eligibility only, never the summary's principal.
+  const voiceSenders = new Set<string>();
   const principal = new Set(selected.map((v) => normaliseAddress(v.address)).filter((a) => a !== ''));
 
   const clients = new Map<string, CeoNylasClient>();
@@ -142,7 +144,8 @@ export async function scanHistory(deps: ScanDeps, mailboxIds: string[]): Promise
   // stops, the scan is marked truncated, and the remaining steps still run.
   const endedOnError = (kind: ListingEndKind, what: string, fields: Record<string, unknown>, err?: unknown): void => {
     coverage.truncated = true;
-    stepsEndedOnError++;
+    // A failed historical lookup only costs the voice sample, so it is not evidence of an outage.
+    if (what !== 'older sent' && what !== 'oldest sent') stepsEndedOnError++;
     if (kind !== 'rate_limited') coverage.errors++;
     logger.warn(
       { ...(err !== undefined ? { err } : {}), kind, what, ...fields, requests: coverage.requests, rateLimited: coverage.rateLimited },
@@ -270,7 +273,11 @@ export async function scanHistory(deps: ScanDeps, mailboxIds: string[]): Promise
   }
 
   function voiceSampleFull(batch: readonly NylasMessageSummary[], order: 'newest' | 'oldest' = 'newest'): boolean {
-    return pickVoiceCandidates(batch, principal, VOICE_SAMPLE_SIZE, order).length >= VOICE_SAMPLE_SIZE;
+    return pickVoiceCandidates(batch, voiceOwn(), VOICE_SAMPLE_SIZE, order).length >= VOICE_SAMPLE_SIZE;
+  }
+
+  function voiceOwn(): Set<string> {
+    return new Set([...principal, ...voiceSenders]);
   }
 
   function keepVoice(id: string, batch: readonly NylasMessageSummary[]): void {
@@ -285,7 +292,7 @@ export async function scanHistory(deps: ScanDeps, mailboxIds: string[]): Promise
       mailboxOf.set(m.id, id);
       voiceListed++;
       const sender = normaliseAddress(m.from[0]?.email);
-      if (sender !== '') principal.add(sender);
+      if (sender !== '') voiceSenders.add(sender);
     }
   }
 
@@ -375,11 +382,13 @@ export async function scanHistory(deps: ScanDeps, mailboxIds: string[]): Promise
   async function findEarliest(id: string, low: number, high: number): Promise<number | 'none' | 'unknown'> {
     let lo = low;
     let hi = high;
+    // The smallest date a full page has shown: mail exists there even if every probe below it is empty.
+    let found: number | undefined;
     for (let n = 0; n < 40 && lo < hi; n++) {
       const span = hi - lo;
-      const probeAfter = span === 1 ? lo : lo;
+      const probeAfter = lo;
       const probeBefore = span === 1 ? lo : lo + Math.floor(span / 2) - 1;
-      if (probeBefore < probeAfter) return 'none';
+      if (probeBefore < probeAfter) return found ?? 'none';
       const page = await listSent(id, { receivedAfter: probeAfter, receivedBefore: probeBefore }, {
         maxScan: NYLAS_MAX_LIST_LIMIT,
         stop: () => true,
@@ -393,9 +402,10 @@ export async function scanHistory(deps: ScanDeps, mailboxIds: string[]): Promise
       const oldest = Math.min(...hit.map((m) => m.date));
       if (page.complete || oldest <= lo) return oldest;
       // A full newest-first page: anything older than its oldest row is still unread.
+      found = oldest;
       hi = oldest;
     }
-    return lo < hi ? 'unknown' : 'none';
+    return lo < hi ? 'unknown' : (found ?? 'none');
   }
 
   /**
@@ -415,13 +425,19 @@ export async function scanHistory(deps: ScanDeps, mailboxIds: string[]): Promise
     const upper = Math.min(...inGap.map((m) => m.date));
     const earlier = await findEarliest(id, VOICE_PRE_AI_CUTOFF, upper);
     if (earlier === 'unknown') return null;
-    if (earlier === 'none') return inGap.length > 0 ? { id, earliest: upper } : null;
-    return { id, earliest: earlier };
+    return { id, earliest: earlier === 'none' ? upper : earlier };
   }
 
   async function readVoiceBodies(): Promise<void> {
     const sent = messages.filter((m) => m.folders.includes(SENT_FOLDER));
-    for (const m of pickPreAiVoiceSample([...voiceSent, ...sent], principal, VOICE_SAMPLE_SIZE)) {
+    const own = voiceOwn();
+    const chosen = pickPreAiVoiceSample(voiceSent, own, VOICE_SAMPLE_SIZE);
+    // Fallback (no pre-cutoff mail): the older mail comes first; the 90-day mail only fills what is left.
+    if (!voiceSent.some((m) => m.date < VOICE_PRE_AI_CUTOFF) && chosen.length < VOICE_SAMPLE_SIZE) {
+      const taken = new Set(chosen.map((m) => m.id));
+      chosen.push(...pickVoiceCandidates(sent.filter((m) => !taken.has(m.id)), own, VOICE_SAMPLE_SIZE - chosen.length, 'oldest'));
+    }
+    for (const m of chosen) {
       if (!haveBudget(MAX_REQUESTS, 'getMessage')) return;
       await pace();
       coverage.requests++;

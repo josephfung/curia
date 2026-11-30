@@ -68,7 +68,6 @@ export function pickVoiceCandidates<T extends NylasMessageSummary>(
  * principal writes now, still from before AI writing tools. Forwards and self-only mail in
  * that era do not fall through to later mail. When nothing is that old, the sample is the
  * oldest mail in `sent` instead. Same recipient spread as `pickVoiceCandidates`.
- * Shadow-reply calibration (#2802) uses this same choice.
  */
 export function pickPreAiVoiceSample<T extends NylasMessageSummary>(
   sent: readonly T[],

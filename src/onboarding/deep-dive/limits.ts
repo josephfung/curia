@@ -16,7 +16,7 @@ export const VOICE_SAMPLE_SIZE = 60;
 /**
  * Unix seconds of 2022-11-30T00:00:00Z, the morning ChatGPT was released. Sent mail
  * strictly before this is the voice sample's source (#2799). Mail from that second on
- * is not. Shadow-reply calibration (#2802) uses the same instant.
+ * is not.
  */
 export const VOICE_PRE_AI_CUTOFF = Math.trunc(Date.UTC(2022, 10, 30) / 1000);
 /** A correspondent needs this many messages in total, at least one each way, to count as two-way. */

@@ -185,8 +185,7 @@ sent mail if that is not enough. The same skip and spread rules apply, oldest fi
 pre-cutoff listing that stopped on a cap does not prove the mailbox has no older mail, so
 this fallback does not run; the 90-day sent mail is used and the scan is truncated.
 
-`pickPreAiVoiceSample` (`voice-sample.ts`) is that choice. Shadow-reply calibration uses it
-too. The scan fetches bodies for exactly the messages it returns. Bodies are HTML-stripped
+`pickPreAiVoiceSample` (`voice-sample.ts`) is that choice. The scan fetches bodies for exactly the messages it returns. Bodies are HTML-stripped
 with the repo's `htmlToPlainText`, then quoted history is cut (at the first `On … wrote:`,
 `-----Original Message-----`, `---------- Forwarded message`, or an Outlook `From:` line
 followed by `Sent:`/`Date:`; lines starting with `>` are dropped), then capped at 2,000

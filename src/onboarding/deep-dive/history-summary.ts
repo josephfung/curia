@@ -24,7 +24,7 @@ import {
   type Dated,
   type Evidence,
 } from './summary-util.js';
-import { firstOutsideRecipient, isForward, pickVoiceCandidates, voiceBody } from './voice-sample.js';
+import { firstOutsideRecipient, isForward, pickPreAiVoiceSample, voiceBody } from './voice-sample.js';
 
 export type { Evidence } from './summary-util.js';
 
@@ -271,7 +271,7 @@ function timeSpentOf(
 function voiceSampleOf(sentBodies: readonly NylasMessageFull[], principal: ReadonlySet<string>): HistorySummary['voiceSample'] {
   const own = sentBodies.filter((m) => principal.has(senderOf(m)));
   const out: HistorySummary['voiceSample'] = [];
-  for (const m of pickVoiceCandidates(own, principal, own.length)) {
+  for (const m of pickPreAiVoiceSample(own, principal, own.length)) {
     const body = voiceBody(m.body);
     if (body === '') continue;
     out.push({ messageId: m.id, to: firstOutsideRecipient(m, principal), subject: m.subject, body });

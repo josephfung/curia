@@ -630,6 +630,37 @@ describe('scanHistory', () => {
       expect(result.coverage.truncated).toBe(false);
     });
 
+    it('lets 90-day mail fill only the slots the older fallback mail leaves', async () => {
+      const gap = Array.from({ length: VOICE_SAMPLE_SIZE }, (_, i) =>
+        sent(`gap-${i}`, 'same@old.example.com', at('2025-01-01T12:00:00Z') + i * 86_400));
+      const recent = sent('recent', 'new@recent.example.com', at('2026-11-01T12:00:00Z'));
+      const { mail, run } = scan((folder) => (folder === 'SENT' ? [[...gap].reverse().concat(recent)] : []));
+      await run();
+
+      expect(mail.getCalls).toHaveLength(VOICE_SAMPLE_SIZE);
+      expect(mail.getCalls).not.toContain('recent');
+      expect(mail.getCalls[0]).toBe('gap-0');
+    });
+
+    it('keeps a historical send-as address out of the summary principal', async () => {
+      const former = { ...sent('gap-0', 'a@old.example.com', at('2025-01-01T12:00:00Z')), from: [{ email: 'former@old.example.com' }] };
+      const { run } = scan((folder) => (folder === 'SENT' ? [[former]] : []));
+      const result = await run();
+
+      expect(result.sentBodies.map((m) => m.id)).toEqual(['gap-0']);
+      expect(result.principalAddresses).toEqual(['ceo@acme.example.com']);
+    });
+
+    it('does not fail an empty 90-day scan because the older Sent listing failed', async () => {
+      const { run } = scan((_folder, bounds) => {
+        if (bounds.receivedBefore === VOICE_PRE_AI_CUTOFF - 1) throw new NylasApiError(503, 'listAllMessages', 'unavailable');
+        return [];
+      });
+      const result = await run();
+
+      expect(result.coverage.truncated).toBe(true);
+    });
+
     it('stops listing pre-cutoff mail once the sample is full', async () => {
       const old = Array.from({ length: 200 }, (_, i) =>
         sent(`old-${i}`, `r${i}@old.example.com`, VOICE_PRE_AI_CUTOFF - 1 - i * 60),
@@ -637,7 +668,7 @@ describe('scanHistory', () => {
       const { mail, run } = scan((folder) => (folder === 'SENT' ? [old] : []));
       const result = await run();
 
-      expect(mail.pageCounts[1]).toBe(3); // 60 messages, one page of 20
+      expect(mail.pageCounts[1]).toBe(3); // 60 messages, three pages of 20
       expect(mail.getCalls).toHaveLength(VOICE_SAMPLE_SIZE);
       expect(mail.getCalls[0]).toBe('old-0');
       expect(result.coverage.truncated).toBe(false);

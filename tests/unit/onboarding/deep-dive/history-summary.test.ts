@@ -209,7 +209,7 @@ describe('summarise', () => {
 
   it('builds the voice sample from distinct recipients first, HTML and quotes stripped', () => {
     const s = summarise(input());
-    expect(s.voiceSample.map((v) => v.messageId)).toEqual(['m14', 'm12', 'm08', 'm04', 'm02']);
+    expect(s.voiceSample.map((v) => v.messageId)).toEqual(['m02', 'm08', 'm12', 'm14', 'm04']) // none is pre-AI, so oldest first;
     const m02 = s.voiceSample.find((v) => v.messageId === 'm02')!;
     expect(m02).toMatchObject({ to: 'alice.smith@partner.example.com', subject: 'Re: t-alice' });
     expect(m02.body).toBe('Works for me, Alice.\nThursday it is.');
