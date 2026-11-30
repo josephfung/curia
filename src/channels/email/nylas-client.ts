@@ -746,13 +746,15 @@ export class NylasClient {
   async createFolder(name: string, budget?: CallBudget): Promise<NylasFolder> {
     this.log.debug({ name }, 'creating folder');
 
+    // Cleared before the call: a 5xx can arrive after the provider committed the create, and the
+    // agent is told to list the folders to check, which must then fetch fresh data.
+    this.folderCache = undefined;
     try {
       const response = await this.nylas.folders.create({
         identifier: this.grantId,
         requestBody: { name },
         ...this.budgetOverrides(budget, 'createFolder'),
       });
-      this.folderCache = undefined;
       this.log.info({ folderId: response.data.id, name }, 'folder created');
       return { id: response.data.id, name: response.data.name };
     } catch (err) {

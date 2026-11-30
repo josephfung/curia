@@ -33,11 +33,12 @@ export class EmailListFoldersHandler implements ToolHandler {
         },
       };
     } catch (err) {
-      ctx.log.error({ ...grantSafeErrorFields(err), accountId }, 'email-list-folders: failed to list folders');
       // A misspelled mailbox name is actionable: say which accounts exist.
       if (err instanceof UnknownEmailAccountError) {
+        ctx.log.warn({ accountId }, 'email-list-folders: unknown account');
         return { success: false, error: err.message };
       }
+      ctx.log.error({ ...grantSafeErrorFields(err), accountId }, 'email-list-folders: failed to list folders');
       return { success: false, error: `Failed to list folders: ${providerFailureReason(err)}` };
     }
   }

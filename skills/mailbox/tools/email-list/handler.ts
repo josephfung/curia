@@ -91,11 +91,12 @@ export class EmailListHandler implements ToolHandler {
         ctx.log.warn({ accountId, filters: err.filters }, 'email-list: drafts listing with an unsupported filter');
         return { success: false, error: err.message };
       }
-      ctx.log.error({ ...grantSafeErrorFields(err), accountId }, 'email-list: failed to list messages');
       // A misspelled mailbox name is actionable: say which accounts exist.
       if (err instanceof UnknownEmailAccountError) {
+        ctx.log.warn({ accountId }, 'email-list: unknown account');
         return { success: false, error: err.message };
       }
+      ctx.log.error({ ...grantSafeErrorFields(err), accountId }, 'email-list: failed to list messages');
       // The reason comes from the HTTP status, never the SDK's message (it can carry the grant id).
       return { success: false, error: `Failed to list messages: ${providerFailureReason(err)}` };
     }

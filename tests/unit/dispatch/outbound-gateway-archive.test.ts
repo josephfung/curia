@@ -78,7 +78,7 @@ describe('OutboundGateway.archiveEmailMessage', () => {
   });
 });
 
-// #2823: the folder methods throw the same typed error as listEmailMessages, so
+// The folder methods throw the same typed error as listEmailMessages, so
 // the handlers can name the configured accounts instead of a bare failure.
 describe('OutboundGateway folder methods — unknown account', () => {
   it('listEmailFolders throws UnknownEmailAccountError naming the configured accounts', async () => {
