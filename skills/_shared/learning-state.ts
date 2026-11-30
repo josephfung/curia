@@ -358,15 +358,14 @@ export async function readVoiceProposal(store: ConfigStore, log?: Logger): Promi
   const parsed = parseJson<unknown>(raw, raw ? corruptionLogger(VOICE_PROPOSAL_KEY, raw, log) : undefined);
   if (parsed === null) return null;
   // A proposal from before #2801 holds a whole rewritten guide, which approval no longer applies.
-  // Drop it by name rather than as corruption. Its evidence is not re-proposed (the checkpoint
-  // already passed it); a one-off loss at the #2801 deploy, accepted.
+  // Drop it by name rather than as corruption.
   if (isPlainObject(parsed) && typeof parsed.guide === 'string' && !('edits' in parsed)) {
     log?.warn({ key: VOICE_PROPOSAL_KEY }, 'learning-state: discarding a pre-#2801 full-guide voice proposal');
     return null;
   }
   // Validate every field of the (small, fixed) proposal contract, not just the consumed ones: our
   // writer always emits all three, so a proposal missing one is genuinely malformed — dropping it
-  // (voice-learn re-proposes next run) is safer than casting an incomplete object.
+  // is safer than casting an incomplete object.
   const edits = isPlainObject(parsed) && Array.isArray(parsed.edits) ? parsed.edits.map(toVoiceGuideEdit) : null;
   if (
     !isPlainObject(parsed) ||

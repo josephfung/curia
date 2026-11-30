@@ -29,10 +29,12 @@ export interface ApplyVoiceGuideEditsResult {
 /** One line of text, null when blank; undefined when invalid. Each edit names a single rule line,
  *  so a value can't carry extra lines that read as part of the notification (a fake "Why:"). */
 function optionalText(v: unknown): string | null | undefined {
-  if (v === null || v === undefined) return null;
+  if (v === null) return null;
   if (typeof v !== 'string') return undefined;
   const t = v.trim();
-  if (/[\r\n]/.test(t)) return undefined;
+  // No line breaks (a fake "Why:") and no angle brackets: a tag would make the notification body
+  // render as raw HTML instead of markdown.
+  if (/[\r\n<>]/.test(t)) return undefined;
   return t === '' ? null : t;
 }
 
@@ -40,12 +42,14 @@ function optionalText(v: unknown): string | null | undefined {
 export function toVoiceGuideEdit(v: unknown): VoiceGuideEdit | null {
   if (typeof v !== 'object' || v === null || Array.isArray(v)) return null;
   const o = v as Record<string, unknown>;
+  // An omitted key is malformed, not an addition (no current) or a removal (no proposed).
+  if (!('current' in o) || !('proposed' in o)) return null;
   const current = optionalText(o.current);
   const proposed = optionalText(o.proposed);
   if (current === undefined || proposed === undefined) return null;
   if (current === null && proposed === null) return null;
   if (typeof o.evidence !== 'string') return null;
-  return { current, proposed, evidence: o.evidence.trim() };
+  return { current, proposed, evidence: o.evidence.replace(/[<>]/g, '').trim() };
 }
 
 /**
@@ -80,12 +84,12 @@ function escapeRegExp(s: string): string {
 }
 
 /**
- * Spans of `needle` in `haystack` that cover whole lines, tolerant of whitespace differences
- * (line wraps, spacing). Edits name whole rules, so a match inside a longer line is not the rule:
+ * Spans of `needle` in `haystack` that cover whole lines, tolerant of differences in spaces and
+ * tabs within a line, never of line breaks. Edits name whole rules, so a match inside a longer line is not the rule:
  * "- Avoid exclamation marks" must not match "- Avoid exclamation marks in subject lines".
  */
 function findSpans(haystack: string, needle: string): Array<{ start: number; end: number }> {
-  const pattern = needle.trim().split(/\s+/).map(escapeRegExp).join('\\s+');
+  const pattern = needle.trim().split(/\s+/).map(escapeRegExp).join('[ \\t]+');
   const spans: Array<{ start: number; end: number }> = [];
   for (const m of haystack.matchAll(new RegExp(pattern, 'g'))) {
     const span = { start: m.index, end: m.index + m[0].length };
@@ -118,14 +122,11 @@ function splice(guide: string, start: number, end: number, text: string | null):
 }
 
 /**
- * Apply edits in order to `guide`. Text is matched as whole lines. An edit whose `current` text is
- * absent, or appears more than once, is not applied and is returned in `unmatched` with the reason; the others still apply.
- * Callers decide what a mismatch means: the producer drops it, approval refuses the proposal.
- * An edit the guide already reflects changes nothing and lands in `alreadyApplied`, so re-applying
- * a proposal (an approval retried after its clear failed) never duplicates a rule. That is
- * indistinguishable from a guide edited by hand since, so approval accepts it only when every
- * edit is already reflected.
- * Text no edit touches is left byte-for-byte unchanged.
+ * Apply edits in order to `guide`, matching text as whole single lines. An edit whose `current`
+ * text is absent or appears more than once is returned in `unmatched` with the reason; the others
+ * still apply. An edit the guide already reflects lands in `alreadyApplied`, so re-applying a
+ * proposal never duplicates a rule. A replacement whose `proposed` line is already in the guide
+ * removes `current` instead of duplicating it. Text no edit touches is left byte-for-byte unchanged.
  */
 export function applyVoiceGuideEdits(guide: string, edits: VoiceGuideEdit[]): ApplyVoiceGuideEditsResult {
   let out = guide;
@@ -156,7 +157,9 @@ export function applyVoiceGuideEdits(guide: string, edits: VoiceGuideEdit[]): Ap
       unmatched.push({ edit, reason: spans.length === 0 ? 'not-found' : 'ambiguous' });
       continue;
     }
-    out = splice(out, spans[0]!.start, spans[0]!.end, edit.proposed);
+    // proposed is already a line of the guide: writing it again would duplicate the rule.
+    const text = proposedSpans.length > 0 ? null : edit.proposed;
+    out = splice(out, spans[0]!.start, spans[0]!.end, text);
     applied.push(edit);
   }
   return { guide: out, applied, alreadyApplied, unmatched };

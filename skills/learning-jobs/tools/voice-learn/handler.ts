@@ -175,7 +175,13 @@ export class VoiceLearnHandler implements ToolHandler {
     // Keep only edits that change the current guide. One that quotes text the guide doesn't hold
     // (or holds twice) would fail at approval, so it is the model's error, not the principal's;
     // one the guide already reflects changes nothing.
-    const { applied: edits, unmatched, alreadyApplied } = applyVoiceGuideEdits(currentGuide, parsedEdits);
+    const { applied: edits, unmatched: missed, alreadyApplied } = applyVoiceGuideEdits(currentGuide, parsedEdits);
+    // An edit with a `current` that is already reflected quoted a line the guide does not hold
+    // (a removal of an absent line, or a replacement whose old text is gone): the model's error too.
+    const unmatched = [
+      ...missed,
+      ...alreadyApplied.filter((e) => e.current !== null).map((edit) => ({ edit, reason: 'not-found' as const })),
+    ];
     if (unmatched.length > 0) {
       ctx.log.warn(
         { unmatched: unmatched.map((u) => u.reason), alreadyApplied: alreadyApplied.length, kept: edits.length },

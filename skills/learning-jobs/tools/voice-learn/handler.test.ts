@@ -200,7 +200,7 @@ function makeCtx(opts: {
 describe('VoiceLearnHandler', () => {
   const handler = new VoiceLearnHandler();
 
-  it('proposes an updated guide from the diff corpus via the LLM', async () => {
+  it('proposes guide edits from the diff corpus via the LLM', async () => {
     const mem = makeEntityMemory();
     const ctx = makeCtx({ entityMemory: mem });
     (ctx.infraLlm!.extract as ReturnType<typeof vi.fn>).mockResolvedValue({
@@ -405,6 +405,15 @@ describe('VoiceLearnHandler', () => {
       expect(mem.__values.has(VOICE_PROPOSAL_KEY)).toBe(false);
       expect(mem.__values.has(DIFFS_CHECKPOINT_KEY)).toBe(false);
       expect(ctx.__sendNotification).not.toHaveBeenCalled();
+    });
+
+    it('a removal of a line the guide does not hold is the model\'s error: checkpoint holds', async () => {
+      const mem = makeEntityMemory();
+      const ctx = makeCtx({ entityMemory: mem, voice: { guide: '- Writes short.' } });
+      mockReply(ctx, JSON.stringify({ edits: [{ current: '- Never said this.', proposed: null, evidence: 'Case 1' }] }));
+      const result = await handler.execute(ctx);
+      expect((result as { data: Record<string, unknown> }).data).toMatchObject({ reason: 'edits-unmatched' });
+      expect(mem.__values.has(DIFFS_CHECKPOINT_KEY)).toBe(false);
     });
 
     it('a reply that is not an edit list → no proposal and the checkpoint holds', async () => {

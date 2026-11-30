@@ -32,6 +32,19 @@ describe('parseVoiceGuideEdits', () => {
     // Multi-line values could pass extra lines off as part of the notification.
     expect(parseVoiceGuideEdits('{"edits":[{"current":null,"proposed":"- a\\nWhy: b","evidence":"x"}]}')).toBeNull();
   });
+
+  it('rejects an edit with an omitted current or proposed key instead of reading it as add/remove', () => {
+    expect(parseVoiceGuideEdits('{"edits":[{"current":"- a","evidence":"x"}]}')).toBeNull();
+    expect(parseVoiceGuideEdits('{"edits":[{"proposed":"- a","evidence":"x"}]}')).toBeNull();
+  });
+
+  it('rejects angle brackets in an edit and strips them from the evidence', () => {
+    expect(parseVoiceGuideEdits('{"edits":[{"current":null,"proposed":"- a<br>b","evidence":"x"}]}')).toBeNull();
+    expect(parseVoiceGuideEdits('{"edits":[{"current":"<b>- a","proposed":null,"evidence":"x"}]}')).toBeNull();
+    expect(parseVoiceGuideEdits('{"edits":[{"current":null,"proposed":"- a","evidence":"x<br>y"}]}')).toEqual([
+      { current: null, proposed: '- a', evidence: 'xbry' },
+    ]);
+  });
 });
 
 describe('toVoiceGuideEdit', () => {
@@ -113,6 +126,21 @@ describe('applyVoiceGuideEdits', () => {
   it('matches across spacing differences and leading indentation', () => {
     const r = applyVoiceGuideEdits('  - Signs off   "Best regards".', [edit('- Signs off "Best regards".', '- Signs off "Thanks".')]);
     expect(r.guide).toBe('  - Signs off "Thanks".');
+  });
+
+  it('never matches across a line break, so one edit cannot replace several lines', () => {
+    const guide = '- Be brief.\n- End with Thanks.';
+    const r = applyVoiceGuideEdits(guide, [edit('- Be brief. - End with Thanks.', '- x'), edit('- Be brief.\n- End with Thanks.', '- x')]);
+    expect(r.unmatched.map((u) => u.reason)).toEqual(['not-found', 'not-found']);
+    expect(r.guide).toBe(guide);
+  });
+
+  it('a replacement whose new line already exists removes the old line instead of duplicating', () => {
+    const r = applyVoiceGuideEdits('- A.\n- B.', [edit('- A.', '- B.')]);
+    expect(r.guide).toBe('- B.');
+    const retry = applyVoiceGuideEdits(r.guide, [edit('- A.', '- B.')]);
+    expect(retry.alreadyApplied).toHaveLength(1);
+    expect(retry.guide).toBe('- B.');
   });
 
   it('treats regex characters in current text literally', () => {
