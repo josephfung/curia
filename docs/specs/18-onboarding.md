@@ -597,7 +597,9 @@ message content reaches the coordinator. The coordinator states where triage sta
 count and offers a 14-day sweep. On a yes it delegates to `ceo-inbox`, whose `ceo-inbox-list`
 `sweep_since` moves that mailbox's start line back (a live principal turn only, up to a year).
 The offer writes nothing to the mailbox. A mailbox with no start line (the legacy migrated
-row) already triages all unread mail and gets no offer.
+row) already triages all unread mail and gets no offer. A mailbox whose count fails or times
+out is listed with a `count_error` (the offer still stands); a partial count is a lower bound
+("at least"); a cutoff more than a year back is counted but not offered.
 
 ### Sessions on the calendar
 

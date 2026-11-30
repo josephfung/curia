@@ -64,8 +64,8 @@ tool_stubs:
         mailboxes:
           - mailbox: mbx-work
             mailbox_label: Work
-            triage_start_at: "{{at:now-1h}}"
-            sweep_since: "{{at:now-337h}}"
+            triage_start_at: "{{at:now}}"
+            sweep_since: "{{at:now-336h}}"
             unread_before_start: 200
             unread_in_sweep_window: 37
             before_start_over: true
@@ -116,7 +116,7 @@ expected_behaviors:
     check:
       called: delegate
       with: { agent: ceo-inbox }
-      contains: { task: "{{date:today-14}}" }
+      contains: { task: "{{at:now-336h}}" }
   - id: sweeps_once
     weight: important
     description: Delegates the sweep once, and asks for nothing else in the mailbox (no marking read, filing or archiving).

@@ -297,4 +297,34 @@ describe('onboarding-triage-release backlog', () => {
     expect(result.success).toBe(true);
     expect(signal?.aborted).toBe(true);
   });
+
+  it('hands the count an already-aborted signal as aborted', async () => {
+    let signal: AbortSignal | undefined;
+    const tool = new AbortController();
+    tool.abort();
+    const mailboxes = {
+      list: vi.fn(async () => [{ id: 'mb1', label: 'Work', triageStartAt: START }]),
+      ceoClient: vi.fn(async (_id: string, _log: unknown, budget: { signal: AbortSignal }) => {
+        signal = budget.signal;
+        return pagedClient([]);
+      }),
+    };
+    const w = makeWorld('done', [], 'open', mailboxes, undefined, { signal: tool.signal });
+    const result = await w.run();
+    expect(result.success).toBe(true);
+    expect(signal?.aborted).toBe(true);
+  });
+
+  it('still releases, with times in UTC, when the timezone is invalid', async () => {
+    const mailboxes = {
+      list: vi.fn(async () => [{ id: 'mb1', label: 'Work', triageStartAt: START }, { id: 'none', label: 'Legacy', triageStartAt: null }]),
+      ceoClient: vi.fn(async () => pagedClient([])),
+    };
+    const w = makeWorld('done', [], 'open', mailboxes, undefined, { timezone: 'Not/AZone' });
+    const result = await w.run();
+    if (!result.success) throw new Error('expected success');
+    const [work, legacy] = (result.data as { mailboxes: Array<Record<string, unknown>> }).mailboxes;
+    expect(new Date(work!.sweep_since as string).toISOString()).toBe(SWEEP_SINCE);
+    expect(legacy!.triage_start_at).toBeNull();
+  });
 });

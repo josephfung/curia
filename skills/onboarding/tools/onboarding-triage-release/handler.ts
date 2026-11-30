@@ -63,13 +63,24 @@ export class OnboardingTriageReleaseHandler implements ToolHandler {
       }
       await svc.releaseTriageHold();
       ctx.log.info({ taskId: parent.id }, 'onboarding: triage hold released');
-      const timezone = ctx.timezone ?? 'UTC';
+      // The hold is lifted: an invalid timezone (the formatters throw on one) falls back to UTC
+      // rather than reporting the release as failed.
+      let timezone = ctx.timezone ?? 'UTC';
+      let displayTimezone: string;
+      try {
+        displayTimezone = formatDisplayTimezone(timezone, new Date());
+        toLocalIso(0, timezone);
+      } catch (err) {
+        ctx.log.warn({ err, timezone }, 'onboarding-triage-release: invalid timezone; using UTC');
+        timezone = 'UTC';
+        displayTimezone = formatDisplayTimezone(timezone, new Date());
+      }
       return {
         success: true,
         data: {
           released: true,
           mailboxes: await backlogCounts(ctx, timezone, this.countTimeoutMs),
-          displayTimezone: formatDisplayTimezone(timezone, new Date()),
+          displayTimezone,
         },
       };
     } catch (err) {
@@ -130,6 +141,8 @@ async function backlogCounts(ctx: ToolContext, timezone: string, timeoutMs: numb
   const deadline = Math.min(Date.now() + timeoutMs, (ctx.deadline ?? Infinity) - DEADLINE_MARGIN_MS);
   const budget = { signal: abort.signal, deadline };
   const onToolAbort = () => abort.abort();
+  // An already-aborted signal never fires its listener: forward it now.
+  if (ctx.signal?.aborted) abort.abort();
   ctx.signal?.addEventListener('abort', onToolAbort, { once: true });
   const entries: BacklogEntry[] = [];
   const counted = new Set<BacklogEntry>();
@@ -152,7 +165,7 @@ async function backlogCounts(ctx: ToolContext, timezone: string, timeoutMs: numb
   }
 }
 
-/** A mailbox's start line and sweep cutoff, in the principal's timezone. */
+/** A mailbox's start line and sweep cutoff, in the principal's timezone (already checked valid). */
 function startLineFields(startAt: Date | null, timezone: string): Pick<BacklogEntry, 'triage_start_at' | 'sweep_since' | 'sweep_too_old'> {
   if (!startAt) return { triage_start_at: null };
   const startSec = Math.floor(startAt.getTime() / 1000);
@@ -180,7 +193,7 @@ async function countAll(
   }
   const startLines = new Map<BacklogEntry, Date>();
   for (const m of list) {
-    const entry: BacklogEntry = { mailbox: m.id, mailbox_label: m.label, ...startLineFields(m.triageStartAt, timezone) } as BacklogEntry;
+    const entry: BacklogEntry = { mailbox: m.id, mailbox_label: m.label, ...startLineFields(m.triageStartAt, timezone) };
     entries.push(entry);
     if (m.triageStartAt) startLines.set(entry, m.triageStartAt);
     else counted.add(entry);
