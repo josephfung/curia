@@ -74,6 +74,8 @@ export interface SummariseInput {
   sentBodies: NylasMessageFull[];
   events: NylasCalendarEvent[];
   principalAddresses: string[];
+  /** Senders seen on older Sent mail whose bodies were not all fetched: voice sample only. */
+  voiceAddresses?: string[];
   window: { from: Date; to: Date };
   coverage: HistorySummary['coverage'];
   /** The principal's IANA timezone: kept-clear blocks and buffers are read in local time. */
@@ -289,7 +291,7 @@ export function summarise(input: SummariseInput): HistorySummary {
   // The summary covers the window, so a send-as address seen only in older sent bodies must not
   // reclassify recent mail; the voice sample alone takes those senders as the principal's.
   const principal = principalSet(input.principalAddresses, messages);
-  const voicePrincipal = principalSet(input.principalAddresses, [...messages, ...sentBodies]);
+  const voicePrincipal = principalSet([...input.principalAddresses, ...(input.voiceAddresses ?? [])], [...messages, ...sentBodies]);
 
   const correspondents = [...correspondentsOf(messages, principal).values()]
     .map(toCorrespondent)

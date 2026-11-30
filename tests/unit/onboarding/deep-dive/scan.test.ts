@@ -680,6 +680,51 @@ describe('scanHistory', () => {
       expect(mail.getCalls[0]).toBe('gap-0');
     });
 
+    it('reads every mailbox\'s newest pre-cutoff mail before choosing the sample', async () => {
+      const a = Array.from({ length: VOICE_SAMPLE_SIZE }, (_, i) =>
+        sent(`a-${i}`, `p${i}@a.example.com`, at('2020-01-01T12:00:00Z') + i * 86_400));
+      const b = [sent('b-new', 'bn@b.example.com', at('2022-11-01T12:00:00Z'))];
+      const mailA = fakeMail({ pages: (folder) => (folder === 'SENT' ? [[...a].reverse()] : []) });
+      const mailB = fakeMail({ pages: (folder) => (folder === 'SENT' ? [b] : []) });
+      const d = deps(
+        [view('mb-a', 'ceo@acme.example.com'), view('mb-b', 'ceo@acme.example.com')],
+        { 'mb-a': mailA.client, 'mb-b': mailB.client },
+        { 'mb-a': fakeCalendar().client, 'mb-b': fakeCalendar().client },
+      );
+
+      const result = await scanHistory(d, ['mb-a', 'mb-b']);
+      const ids = result.sentBodies.map((m) => m.id);
+
+      expect(ids[0]).toBe('b-new');
+      expect(ids).toHaveLength(VOICE_SAMPLE_SIZE);
+      expect(ids).not.toContain('a-0');
+    });
+
+    it('keeps an unfetched historical alias in the voice principal, not the summary one', async () => {
+      const alias = { ...sent('gap-0', 'client@outside.example.com', at('2025-01-01T12:00:00Z')), from: [{ email: 'alias@acme.example.com' }] };
+      const second = {
+        ...sent('gap-1', 'x@outside.example.com', at('2025-01-02T12:00:00Z')),
+        to: [{ email: 'alias@acme.example.com' }, { email: 'client@outside.example.com' }],
+      };
+      const { run } = scan((folder) => (folder === 'SENT' ? [[second, alias]] : []));
+      const result = await run();
+
+      expect(result.principalAddresses).toEqual(['ceo@acme.example.com']);
+      expect(result.voiceAddresses).toContain('alias@acme.example.com');
+      const summary = summarise({
+        messages: result.messages,
+        sentBodies: result.sentBodies.filter((m) => m.id === 'gap-1'),
+        events: result.events,
+        principalAddresses: result.principalAddresses,
+        voiceAddresses: result.voiceAddresses ?? [],
+        window: { from: new Date(NOW.getTime() - 90 * 86_400_000), to: NOW },
+        coverage: result.coverage,
+        timezone: 'America/Toronto',
+      });
+      expect(summary.voiceSample[0]?.to).toBe('client@outside.example.com');
+      expect(summary.principalAddresses).toEqual(['ceo@acme.example.com']);
+    });
+
     it('keeps a historical send-as address out of the summary principal', async () => {
       const former = { ...sent('gap-0', 'a@old.example.com', at('2025-01-01T12:00:00Z')), from: [{ email: 'former@old.example.com' }] };
       const { run } = scan((folder) => (folder === 'SENT' ? [[former]] : []));

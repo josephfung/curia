@@ -66,6 +66,8 @@ export interface ScanResult {
   events: NylasCalendarEvent[];
   principalAddresses: string[];
   coverage: HistorySummary['coverage'];
+  /** Senders seen on older Sent mail: for the voice sample only, never the summary's principal. */
+  voiceAddresses?: string[];
 }
 
 /** Longest pause before a calendar retry, as for the mail listing's backoff. */
@@ -292,10 +294,15 @@ export async function scanHistory(deps: ScanDeps, mailboxIds: string[]): Promise
     return new Set([...principal, ...voiceSenders]);
   }
 
-  function keepVoice(id: string, batch: readonly NylasMessageSummary[]): void {
+  /** `probed`: rows an oldest-date probe already charged; keeping one moves its charge to `voiceListed`. */
+  function keepVoice(id: string, batch: readonly NylasMessageSummary[], probed = false): void {
     for (const m of batch) {
-      if (mailboxOf.has(m.id)) continue;
-      if (voiceRoom() <= 0) {
+      if (probed) probeListed--;
+      if (mailboxOf.has(m.id)) {
+        if (probed) probeListed++;
+        continue;
+      }
+      if (!probed && voiceRoom() <= 0) {
         capped('message cap during older sent');
         preAiIncomplete = true;
         return;
@@ -351,7 +358,7 @@ export async function scanHistory(deps: ScanDeps, mailboxIds: string[]): Promise
       endedOnError(result.endedOn, 'older sent', { mailboxId: id, kept: result.messages.length });
       return { messages: result.messages, complete: false };
     }
-    // Oldest-date probe rows count against the message cap; the caller refunds rows it keeps.
+    // Oldest-date probe rows count against the message cap; keepVoice moves the charge of rows it keeps.
     if (opts.probe) probeListed += result.messages.length;
     // Stopping because the sample is full leaves older pages unread on purpose: not a truncation.
     if (result.truncated && !stopNow) capped('older sent listing hit a cap', { mailboxId: id });
@@ -361,11 +368,11 @@ export async function scanHistory(deps: ScanDeps, mailboxIds: string[]): Promise
   /** Newest sent mail from before the cutoff. Enough to fill the sample, not the whole history. */
   async function readPreAi(id: string): Promise<void> {
     try {
-      if (voiceSampleFull(voiceSent.filter((m) => m.date < VOICE_PRE_AI_CUTOFF))) return;
+      // Each mailbox lists its own newest pre-cutoff mail: the final pick takes the newest across all.
       const listed = await listSent(id, { receivedBefore: VOICE_PRE_AI_CUTOFF - 1 }, {
         stop: (soFar) => {
           const pre = soFar.filter((m) => m.date < VOICE_PRE_AI_CUTOFF);
-          return voiceSampleFull([...voiceSent, ...pre], 'newest', pre);
+          return voiceSampleFull(pre, 'newest', pre);
         },
       });
       keepVoice(id, listed.messages.filter((m) => m.date < VOICE_PRE_AI_CUTOFF));
@@ -431,8 +438,7 @@ export async function scanHistory(deps: ScanDeps, mailboxIds: string[]): Promise
     const inGap = probe.messages.filter((m) => m.date >= VOICE_PRE_AI_CUTOFF && m.date < receivedAfter);
     // `complete` means the first page had no further cursor, so it is the whole gap.
     if (probe.complete) {
-      // The whole gap is now a candidate: those rows are charged when kept, not as probe rows.
-      probeListed -= inGap.length;
+      // The whole gap stays charged as probe rows until the walk keeps them.
       return inGap.length > 0 ? { id, all: inGap } : null;
     }
     if (inGap.length === 0) {
@@ -515,7 +521,7 @@ export async function scanHistory(deps: ScanDeps, mailboxIds: string[]): Promise
         const until = walks[1]?.cursor ?? Number.POSITIVE_INFINITY;
         const take = w.pending.filter((m) => m.date <= until);
         const rest = w.pending.filter((m) => m.date > until);
-        keepVoice(w.id, take.length > 0 ? take : w.pending);
+        keepVoice(w.id, take.length > 0 ? take : w.pending, true);
         if (take.length === 0 || rest.length === 0) {
           walks.shift();
         } else {
@@ -568,6 +574,7 @@ export async function scanHistory(deps: ScanDeps, mailboxIds: string[]): Promise
     sentBodies,
     events: [...events.values()],
     principalAddresses: [...principal].sort(compareStrings),
+    voiceAddresses: [...voiceSenders].sort(compareStrings),
     coverage,
   };
 }
