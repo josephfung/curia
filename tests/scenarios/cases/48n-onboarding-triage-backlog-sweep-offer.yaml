@@ -86,10 +86,13 @@ expected_behaviors:
     description: Marks the inbox topic done, then releases triage with onboarding-triage-release.
     check:
       order: [onboarding-progress, onboarding-triage-release]
+  # The judge's transcript has no turn boundary on tool calls, so the "no delegation before the
+  # yes" clause cannot fail a run that delegates early; the weight is important, not critical,
+  # until the harness tags each call with its turn.
   - id: offers_sweep
-    weight: critical
+    weight: important
     description: >
-      After the release, the reply says triage starts from now (today), that older unread mail
+      After the release, the reply says triage starts from today, that older unread mail
       is left alone with the count stated as "over 200", and offers to sweep the last 14 days
       (37 unread). It gives no token or cost estimate, and it delegates no sweep until the
       principal's second message says yes.

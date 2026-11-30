@@ -7,7 +7,8 @@
 //
 // Once released, it counts each mailbox's unread backlog: the unread INBOX mail before the start
 // line, which triage leaves alone (#2800). Counts only, never message content, so the coordinator
-// can tell the principal and offer a short sweep (ceo-inbox's sweep_since). Bounded per mailbox.
+// can tell the principal and offer a short sweep (ceo-inbox's sweep_since). Bounded by one shared
+// time budget, and per mailbox by a count cap and a page cap.
 
 import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skills/types.js';
 import type { TaskRepo } from '../../../../src/db/task-repo.js';
@@ -69,7 +70,6 @@ export class OnboardingTriageReleaseHandler implements ToolHandler {
       let displayTimezone: string;
       try {
         displayTimezone = formatDisplayTimezone(timezone, new Date());
-        toLocalIso(0, timezone);
       } catch (err) {
         ctx.log.warn({ err, timezone }, 'onboarding-triage-release: invalid timezone; using UTC');
         timezone = 'UTC';
@@ -198,6 +198,8 @@ async function countAll(
     if (m.triageStartAt) startLines.set(entry, m.triageStartAt);
     else counted.add(entry);
   }
+  // curiaOwnAddresses documents that it never throws; this catch is defensive, so a future
+  // change to it cannot turn a counted release into a failed one.
   try {
     const curiaEmails = await curiaOwnAddresses(ctx, 'onboarding-triage-release');
     await Promise.all([...startLines].map(async ([entry, startAt]) => {
