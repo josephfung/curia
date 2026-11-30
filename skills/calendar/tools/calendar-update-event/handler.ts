@@ -132,7 +132,15 @@ export class CalendarUpdateEventHandler implements ToolHandler {
             };
           }
         }
-        const target = await client.getEvent(targetCalendarId, eventId);
+        let target: Awaited<ReturnType<typeof client.getEvent>>;
+        try {
+          target = await client.getEvent(targetCalendarId, eventId);
+        } catch (err) {
+          // Read failed, so nothing was attempted: keep raw provider text (it can carry a
+          // grant ID) out of the reply, and keep the update-only notify hint away from it.
+          ctx.log.error({ ...grantSafeErrorFields(err), eventId }, 'Failed to read event before update');
+          return { success: false, error: `Could not read event '${eventId}' to complete the time change. Nothing was changed.` };
+        }
         // The rule lives on the series master. An instance id here would at best
         // detach that one occurrence, so refuse and name the master instead.
         if (shape && target.masterEventId) {
@@ -146,13 +154,14 @@ export class CalendarUpdateEventHandler implements ToolHandler {
           return {
             success: false,
             error: shape
-              ? `Event '${eventId}' is ${kind}; recurring all-day events are not supported. Nothing was changed.`
+              ? `Event '${eventId}' is ${kind}; recurring events need a timed start and end. Nothing was changed.`
               : `Event '${eventId}' is ${kind}, so a timed ${changes.start === undefined ? 'start' : 'end'} cannot be taken from it. Pass both start and end. Nothing was changed.`,
           };
         }
         // A series master's times are its first occurrence's, so keeping its start
-        // under a new end would stretch every occurrence from that first date.
-        if (changes.start === undefined && changes.end !== undefined && target.recurrence) {
+        // under a new end would stretch every occurrence from that first date. The same
+        // holds for a one-off event that is being given a rule in this call.
+        if (changes.start === undefined && changes.end !== undefined && (target.recurrence || shape)) {
           const firstStart = toLocalIso(target.startTime, ctx.timezone) ?? new Date(target.startTime * 1000).toISOString();
           return {
             success: false,

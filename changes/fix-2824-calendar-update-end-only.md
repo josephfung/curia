@@ -1,3 +1,3 @@
 ### Fixed
 
-- **`calendar-update-event`** — an end-only or start-only time change keeps the other time instead of failing. (#2824)
+- **`calendar-update-event`** — a one-sided time change completes the other time; start-only keeps duration. (#2824)

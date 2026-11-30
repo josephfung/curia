@@ -279,6 +279,50 @@ describe('CalendarUpdateEventHandler -- one-sided time changes (#2824)', () => {
     expect(updateEvent).not.toHaveBeenCalled();
   });
 
+  it('refuses an end-only change that adds a rule to a one-off event', async () => {
+    const getEvent = vi.fn().mockResolvedValue(makeEvent({ id: 'evt' }));
+    const updateEvent = vi.fn();
+    const ctx = makeCtx(
+      { calendarId: 'cal-work', eventId: 'evt', end: '2026-11-09T09:15:00-05:00', recurrence: UNTIL_RULE },
+      { getEvent, updateEvent },
+    );
+
+    const result = await new CalendarUpdateEventHandler().execute(ctx);
+
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toContain('Pass both start and end');
+    expect(updateEvent).not.toHaveBeenCalled();
+  });
+
+  it('says a rule change needs a timed start and end on a point-in-time event', async () => {
+    const getEvent = vi.fn().mockResolvedValue(makeEvent({ id: 'evt', endTime: null }));
+    const ctx = makeCtx({ calendarId: 'cal-work', eventId: 'evt', recurrence: UNTIL_RULE }, { getEvent });
+
+    const result = await new CalendarUpdateEventHandler().execute(ctx);
+
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toContain('recurring events need a timed start and end');
+  });
+
+  it('returns a safe read error, with no provider text or notify hint, when the event lookup fails', async () => {
+    const getEvent = vi.fn().mockRejectedValue(new Error('timeout https://api.nylas.com/v3/grants/GRANT123/events'));
+    const updateEvent = vi.fn();
+    const ctx = makeCtx(
+      { calendarId: 'cal-work', eventId: 'evt', end: '2026-11-02T14:45:00Z', notifyAttendees: false },
+      { getEvent, updateEvent },
+    );
+
+    const result = await new CalendarUpdateEventHandler().execute(ctx);
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error).toContain('Could not read event');
+      expect(result.error).not.toContain('GRANT123');
+      expect(result.error).not.toContain('Microsoft');
+    }
+    expect(updateEvent).not.toHaveBeenCalled();
+  });
+
   it('keeps an occurrence\'s own start when only its end changes', async () => {
     const getEvent = vi.fn().mockResolvedValue(makeEvent({ id: 'master_20261109T140000Z', masterEventId: 'master', startTime: 1794232800, endTime: 1794233700 }));
     const updateEvent = vi.fn().mockResolvedValue(makeEvent({ id: 'master_20261109T140000Z' }));
