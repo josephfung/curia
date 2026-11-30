@@ -104,7 +104,7 @@ describe('buildPromptInputsSnapshot', () => {
       warnChars: 16_000,
       readDoc: async (path) => {
         reads.push([agentId, path]);
-        return path === '/shared/inbox/rules.md' ? { status: 'live', version: 3, content: '## Board mail' } : null;
+        return path === '/shared/inbox/rules.md' ? { status: 'live', version: 3, content: '## Board mail', blank: false } : null;
       },
       readConfig: async (namespace, key) => {
         reads.push([agentId, `${namespace}/${key}`]);
@@ -124,7 +124,7 @@ describe('buildPromptInputsSnapshot', () => {
     ];
     const snapshot = await buildPromptInputsSnapshot(stackWith(coordinatorConfig(), { agents }), '0.44.0', DISCOVERED);
     expect(snapshot.pinned_context).toEqual({
-      docs: { '/shared/calendar/rules.md': null, '/shared/inbox/rules.md': { status: 'live', version: 3, content: '## Board mail' } },
+      docs: { '/shared/calendar/rules.md': null, '/shared/inbox/rules.md': { status: 'live', version: 3, content: '## Board mail', blank: false } },
       configs: { 'ceo_inbox/decision_tagging': '{"enabled": true}', 'debrief/config': null },
     });
     expect(Object.keys(snapshot.pinned_context.docs)).toEqual(['/shared/calendar/rules.md', '/shared/inbox/rules.md']);

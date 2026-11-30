@@ -129,7 +129,7 @@ interface StorageBackend {
  *
  * When a `SummarizationConfig` is provided, the Postgres backend automatically
  * summarizes old turns once the active count exceeds `threshold`. A write that
- * passes `summarize: 'background'` (voice does) returns after the insert and
+ * passes `summarize: 'background'` returns after the insert and
  * runs that pass in the background; other writes wait for it. Passes for one
  * conversation and agent are serialized. Summarized turns are marked
  * `archived = true` in the DB (retained for audit) and replaced in active
@@ -343,8 +343,8 @@ export const CONTACT_RECENT_HISTORY_SQL = `SELECT role, content, conversation_id
 class PostgresBackend implements StorageBackend {
   /**
    * Tail of the summarization chain for one conversation and agent.
-   * The next pass starts only after the previous one settles, so two voice
-   * turns that both cross the threshold cannot archive at the same time (#2266).
+   * The next pass starts only after the previous one settles, so two background
+   * writes that both cross the threshold cannot archive at the same time (#2266).
    * The kept-row check in the archive transaction is the backstop for a writer
    * outside this process.
    */
@@ -433,12 +433,12 @@ class PostgresBackend implements StorageBackend {
 
     // After writing, check whether we've crossed the summarization threshold.
     // Summarization is best-effort: the turn row is already stored.
-    // `summarize: 'background'` (set by VoiceRuntime) returns here and runs
-    // the pass off this call — awaiting the condensation call is 4–5s of
-    // silence before a spoken reply (#2266). Other writes still wait.
+    // `summarize: 'background'` returns here and runs the pass off this call —
+    // awaiting the condensation call is seconds of delay before a reply
+    // (#2266, #2812). A write that omits the option still waits.
     // A failure of an inline pass is logged and swallowed here so the caller
     // is not failed for a condensation error; a background failure is logged
-    // at warn on the chain instead.
+    // on the chain instead.
     // DB retries for the post-LLM persistence half live inside maybeSummarize —
     // wrapping the whole call would re-bill the summarization LLM on a DB blip.
     if (this.summarization) {
@@ -479,14 +479,17 @@ class PostgresBackend implements StorageBackend {
       () => undefined,
       (err: unknown) => {
         if (!background) return;
-        this.logger.warn(
+        // Error, not warn: nearly every write summarizes in the background
+        // (#2812), so this is where nearly every failure lands. A persistent one
+        // (retired model, provider auth) means context grows every turn.
+        this.logger.error(
           { err, conversationId, agentId },
           'working_memory: background summarization failed — turn written, context window will grow until next successful pass',
         );
       },
     );
     this.summarizationTail.set(key, tail);
-    // `finally` returns a new promise. If `tail` rejects (the warn call threw)
+    // `finally` returns a new promise. If `tail` rejects (the error log call threw)
     // that promise rejects too, and voiding it would be an unhandledRejection
     // (#983). Cleanup failure is logged and swallowed: nothing is awaiting this.
     void tail.finally(() => {
@@ -747,7 +750,7 @@ class PostgresBackend implements StorageBackend {
    *
    * Failures propagate to {@link scheduleSummarization}. An inline caller logs
    * them and continues; a background caller has already returned, and the chain
-   * logs them at warn. The next add() retries. A failed pass is preferable to
+   * logs them at error. The next add() retries. A failed pass is preferable to
    * failing the turn: the row is already stored.
    */
   private async maybeSummarize(
@@ -849,7 +852,7 @@ class PostgresBackend implements StorageBackend {
     });
 
     if (response.type === 'error') {
-      // Propagates to scheduleSummarization (inline: add()'s error log; background: chain warn).
+      // Propagates to scheduleSummarization (inline: add()'s error log; background: the chain's error log).
       // The full AgentError struct is preserved on the thrown error for that log.
       throw Object.assign(
         new Error(`working_memory: summarization LLM call failed — ${response.error.message}`),
@@ -958,7 +961,7 @@ class PostgresBackend implements StorageBackend {
           'working_memory: ROLLBACK failed after transaction error — connection may be in bad state',
         );
       }
-      // Propagate to scheduleSummarization (inline: add()'s error log; background: chain warn).
+      // Propagate to scheduleSummarization (inline: add()'s error log; background: the chain's error log).
       throw err;
     } finally {
       // Guard release() so it cannot replace the original error with its own exception.

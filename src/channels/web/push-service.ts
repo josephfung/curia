@@ -41,7 +41,7 @@ export interface WebThreadWriter {
     conversationId: string,
     agentId: string,
     turn: { role: 'assistant'; content: string },
-    meta?: { channelId?: string },
+    meta?: { channelId?: string; summarize?: 'background' },
   ): Promise<void>;
 }
 
@@ -375,7 +375,9 @@ export class WebPushService {
         conversationId,
         'coordinator',
         { role: 'assistant', content: message },
-        { channelId: 'web' },
+        // Background: web-send runs inside a tool timeout, and an inline write would wait
+        // for a pass the turn's own writes left queued on this thread (#2812).
+        { channelId: 'web', summarize: 'background' },
       );
       return true;
     } catch (err) {

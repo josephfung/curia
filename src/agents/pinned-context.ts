@@ -161,10 +161,11 @@ function pinnedEntryLabel(entry: PinnedContextEntry): string {
 /**
  * A pinned document's state: live (serialized as OKF markdown, frontmatter + body,
  * with its version), archived (a row exists but none is live), or null when no row
- * has ever existed at the path.
+ * has ever existed at the path. `blank` says whether the body is empty; `content`
+ * cannot say it, because OKF always carries the frontmatter (#2756).
  */
 export type PinnedDocRead =
-  | { status: 'live'; version: number; content: string }
+  | { status: 'live'; version: number; content: string; blank: boolean }
   | { status: 'archived' }
   | null;
 
@@ -196,7 +197,14 @@ export function createPinnedContextReader(deps: {
     async readDoc(path) {
       if (!deps.workingDocsRepo) throw new Error('document workspace not configured');
       const doc = await deps.workingDocsRepo.read(path);
-      if (doc) return { status: 'live', version: doc.version, content: deps.workingDocsRepo.toOkf(doc) };
+      if (doc) {
+        return {
+          status: 'live',
+          version: doc.version,
+          content: deps.workingDocsRepo.toOkf(doc),
+          blank: doc.body.trim() === '',
+        };
+      }
       // read() skips archived rows. An archived document is not a missing one: telling
       // the agent to create it would put a live row over the principal's archive.
       return (await deps.workingDocsRepo.existsAtPath(path)) ? { status: 'archived' } : null;
@@ -265,11 +273,14 @@ export async function renderPinnedContextBlock(
     const doc = await reader.readDoc(entry.path);
     if (doc === null || doc === undefined) return `${header(heading, entry.description)}\n${NOT_YET_CREATED_DOC}`;
     if (doc.status === 'archived') return `${header(heading, entry.description)}\n${ARCHIVED_DOC}`;
-    if (doc.status !== 'live' || typeof doc.content !== 'string' || !Number.isInteger(doc.version)) {
+    if (
+      doc.status !== 'live' || typeof doc.content !== 'string' || typeof doc.blank !== 'boolean'
+      || !Number.isInteger(doc.version)
+    ) {
       throw new Error('reader returned a malformed document');
     }
     const versioned = header(`${heading} (version ${doc.version})`, entry.description);
-    if (doc.content.trim() === '') return `${versioned}\n${EMPTY_DOC}`;
+    if (doc.blank) return `${versioned}\n${EMPTY_DOC}`;
     warnIfLarge(pinnedEntryLabel(entry), doc.content.length);
     return `${versioned}\n${fenced(doc.content)}`;
   };
