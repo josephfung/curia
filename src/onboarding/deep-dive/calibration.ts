@@ -1,22 +1,21 @@
-// calibration.ts — the one-time writing-voice calibration with shadow replies (#2802).
+// calibration.ts — the writing-voice calibration with shadow replies (#2802), a deep-dive stage.
 //
-// Started once per install, when the deep-dive Review's writing-voice topic closes as done, which
-// is after the reviewed guide was imported into the executive profile (DeepDiveService.startCalibration).
-// The run:
-//   1. reads the stored history summary (principal addresses, the voice sample's ids);
+// After the three drafts are written and before the hand-off, the writing-voice draft's guide is
+// tested against the principal's own replies and refined, so the principal reviews the tested
+// guide once, in the deep-dive Review (run.ts calibrateStage). The run:
+//   1. takes the draft's guide (the lines under GUIDE_HEADING); a draft without one is skipped;
 //   2. gathers replied-to emails from the voice sample's era (calibration-gather.ts) and picks the
 //      sample, spread across reply types (calibration-sample.ts). Too few replies skips the run;
 //   3. runs the rounds (calibration-loop.ts): shadow replies on the standard tier with the tier's
-//      reasoning setting, as triage drafts; edits and judgements on the powerful tier;
+//      reasoning setting, as triage drafts, with the voice the profile will hold once the guide is
+//      imported; edits and judgements on the powerful tier;
 //   4. stores every shadow pair in the voice-learn diff format (CALIBRATION_PAIRS_PATH);
-//   5. when a round was kept, queues the kept edits as the voice proposal (the #2801 shape, the slot
-//      voice-learn uses) and notifies the principal with side-by-side examples. `approve voice`
-//      applies the edits through resolve-learning-digest; `dismiss voice` leaves the guide as it is.
-//      Nothing here writes the profile.
+//   5. when a round was kept, returns the draft with the calibrated guide and a section on how it
+//      was tested (calibration-draft.ts). Nothing here writes the profile: the Review imports it.
 //
-// Every model call publishes llm.call; the run's spend, calls and outcome are kept in the
-// calibration state and logged in one summary line. A run cut off by a restart is marked failed at
-// the next boot and never re-run, so a crash cannot turn into repeated paid runs.
+// It never throws: a failure is returned as a `failed` record, and the deep dive hands off the
+// draft as it was. Every model call publishes llm.call; the outcome, calls and spend are returned
+// for the run state and logged in one summary line.
 import type { EventBus } from '../../bus/bus.js';
 import type { LLMProvider } from '../../agents/llm/provider.js';
 import type { ModelRouter } from '../../agents/llm/model-router.js';
@@ -24,20 +23,18 @@ import type { ModelRegistry } from '../../agents/llm/model-registry.js';
 import type { WorkingDocsRepo } from '../../db/working-docs-repo.js';
 import type { ExecutiveProfileService } from '../../executive/service.js';
 import type { Logger } from '../../logger.js';
-import type { ConfigStore } from '../../memory/config-store.js';
+import { EDITABLE_BY_CONSOLE, EDITABLE_BY_KEY } from '../../memory/console-only-docs.js';
 import type { PrincipalMailboxes } from '../../principal-mailboxes/service.js';
 import { formatDiffBlock } from '../../executive/voice-diffs.js';
 import { parseVoiceGuideEdits } from '../../executive/voice-guide-edits.js';
-import { writeVoiceProposal } from '../../executive/voice-proposal.js';
-import { ONBOARDING_NAMESPACE, type OnboardingStateLock } from '../state.js';
-import { gatherCalibrationCases, type GatherDeps, type GatherResult } from './calibration-gather.js';
+import { findDraftGuide, renderTestedSection, rewriteDraft } from './calibration-draft.js';
+import { gatherCalibrationCases, type GatherDeps } from './calibration-gather.js';
 import {
   CalibrationAborted,
   runCalibrationRounds,
   type LoopDeps,
   type LoopResult,
   type ShadowPair,
-  type StopReason,
 } from './calibration-loop.js';
 import {
   buildCalibrationEditsPrompt,
@@ -46,9 +43,9 @@ import {
   parseJudgeVerdict,
   withGuide,
 } from './calibration-prompts.js';
-import { buildCalibrationProposalNotification } from './calibration-notify.js';
 import { pickCalibrationSample, splitHoldout } from './calibration-sample.js';
 import { publishLlmCall, type DraftDeps } from './draft.js';
+import type { HistorySummary } from './history-summary.js';
 import {
   CALIBRATION_DRAFT_MAX_TOKENS,
   CALIBRATION_HOLDOUT_SIZE,
@@ -58,33 +55,13 @@ import {
   CALIBRATION_SAMPLE_SIZE,
 } from './limits.js';
 import { CALIBRATION_PAIRS_PATH } from './paths.js';
-import { parseStoredSummary, SUMMARY_PATH, writeConsoleOnlyDoc } from './run.js';
-import { readDeepDiveState } from './state.js';
+import type { VoiceCalibrationRecord } from './state.js';
 
-export const CALIBRATION_KEY = 'deep_dive_voice_calibration';
 /** agentId on the llm.call events the calibration publishes. */
 export const CALIBRATION_AGENT_ID = 'system:onboarding-voice-calibration';
 const PAIRS_DOC_TYPE = 'voice-calibration-pairs';
 
-export type CalibrationStatus = 'running' | 'proposed' | 'no-change' | 'skipped' | 'failed';
-const STATUSES: readonly CalibrationStatus[] = ['running', 'proposed', 'no-change', 'skipped', 'failed'];
-
-export type CalibrationState = {
-  status: CalibrationStatus;
-  startedAt: string;
-  updatedAt: string;
-  /** Why it was skipped or failed, or the loop's stop reason. */
-  reason: string | null;
-  spendUsd: number;
-  calls: number;
-  failedCalls: number;
-  requests: number;
-  rounds: Array<{ round: number; edits: number; wins: number; losses: number; noVotes: number; kept: boolean }>;
-};
-
 export interface CalibrationDeps {
-  configStore: Pick<ConfigStore, 'get' | 'set'>;
-  stateLock: OnboardingStateLock;
   mailboxes: Pick<PrincipalMailboxes, 'list' | 'ceoClient'>;
   workingDocsRepo: Pick<WorkingDocsRepo, 'read' | 'create' | 'update'>;
   providerRouter: LLMProvider;
@@ -92,10 +69,8 @@ export interface CalibrationDeps {
   bus: EventBus;
   estimateCost: DraftDeps['estimateCost'];
   modelRegistry: ModelRegistry;
-  /** The guide under calibration. Absent when the service failed to start: the run is skipped. */
+  /** The rest of the voice the shadow replies are written in. Absent when the service failed to start: the run fails. */
   executiveProfile?: Pick<ExecutiveProfileService, 'get'>;
-  /** Sends the principal the proposal (a learning_proposal notification); false when not delivered. */
-  notifyPrincipal?: (notification: { subject: string; body: string }) => Promise<boolean>;
   logger: Logger;
   now?: () => Date;
   sleep?: (ms: number) => Promise<void>;
@@ -105,55 +80,18 @@ export interface CalibrationDeps {
   rounds?: typeof runCalibrationRounds;
 }
 
-const isCount = (v: unknown): boolean => typeof v === 'number' && Number.isFinite(v);
-
-/** Read the calibration state. Missing → null; malformed → warn and null. */
-export async function readCalibrationState(store: Pick<ConfigStore, 'get'>, logger?: Logger): Promise<CalibrationState | null> {
-  const raw = await store.get(ONBOARDING_NAMESPACE, CALIBRATION_KEY);
-  if (raw === null) return null;
-  try {
-    const o = JSON.parse(raw) as Record<string, unknown> | null;
-    const ok =
-      typeof o === 'object' && o !== null &&
-      typeof o.status === 'string' && (STATUSES as readonly string[]).includes(o.status) &&
-      typeof o.startedAt === 'string' && typeof o.updatedAt === 'string' &&
-      (o.reason === null || typeof o.reason === 'string') &&
-      isCount(o.spendUsd) && isCount(o.calls) && isCount(o.failedCalls) && isCount(o.requests) &&
-      Array.isArray(o.rounds);
-    if (!ok) throw new Error('voice calibration state has an unexpected shape');
-    // Shape checked above.
-    return o as unknown as CalibrationState;
-  } catch (err) {
-    // A malformed record reads as absent with a warning, like the deep-dive state. A missing
-    // record lets a calibration start, so a garbled one could allow a second paid run; that needs
-    // someone to garble the console-only config by hand, and is logged here when it happens.
-    logger?.warn({ err }, 'voice calibration: state is malformed, treating as absent');
-    return null;
-  }
+export interface CalibrationInput {
+  /** The writing-voice draft as written. */
+  draftBody: string;
+  summary: HistorySummary;
+  mailboxIds: string[];
 }
 
-export async function writeCalibrationState(store: Pick<ConfigStore, 'set'>, s: CalibrationState): Promise<void> {
-  const { stored } = await store.set(ONBOARDING_NAMESPACE, CALIBRATION_KEY, JSON.stringify(s));
-  if (!stored) throw new Error('voice calibration: the config store rejected the state write');
-}
-
-/** A fresh running state. */
-export function newCalibrationState(at: string): CalibrationState {
-  return { status: 'running', startedAt: at, updatedAt: at, reason: null, spendUsd: 0, calls: 0, failedCalls: 0, requests: 0, rounds: [] };
-}
-
-/** Finish the run that started at `startedAt`, only while it is still running. Returns false when it was not. */
-export async function finishCalibration(
-  deps: Pick<CalibrationDeps, 'configStore' | 'stateLock' | 'logger'>,
-  startedAt: string,
-  change: (s: CalibrationState) => CalibrationState,
-): Promise<boolean> {
-  return deps.stateLock(async () => {
-    const current = await readCalibrationState(deps.configStore, deps.logger);
-    if (current === null || current.startedAt !== startedAt || current.status !== 'running') return false;
-    await writeCalibrationState(deps.configStore, change(current));
-    return true;
-  });
+export interface CalibrationResult {
+  /** The outcome for the run state; never `running`. */
+  record: VoiceCalibrationRecord;
+  /** The draft with the calibrated guide and the tested section; null when the draft stays as it was. */
+  body: string | null;
 }
 
 /** Model-call bookkeeping for one run. */
@@ -165,8 +103,9 @@ interface Ledger {
 
 /**
  * One model call: `tier` resolved as an agent turn resolves it (model and reasoning), llm.call
- * published, spend added. Returns the text, or null on a failed, empty or (by `parse`) unreadable
- * reply, which counts toward CALIBRATION_MAX_FAILED_CALLS; past that it throws CalibrationAborted.
+ * published, spend added. Returns the parsed text, or null on a failed, empty or (by `parse`)
+ * unreadable reply, which counts toward CALIBRATION_MAX_FAILED_CALLS; past that it throws
+ * CalibrationAborted, which the loop turns into a stop.
  */
 async function callModel<T>(
   deps: CalibrationDeps,
@@ -236,69 +175,62 @@ export function pairsDocBody(pairs: readonly ShadowPair[]): string {
   );
 }
 
-/** The outcome a finished run records. */
-type Outcome = { status: Exclude<CalibrationStatus, 'running'>; reason: string | null };
+/** Stop reasons caused by failures rather than by the evidence: the run failed, it did not test the guide. */
+const FAILURE_STOPS: ReadonlySet<string> = new Set(['too-many-failures', 'edits-failed', 'too-few-drafts']);
 
-/**
- * The run. Never throws: every failure is recorded in the state (failed) and logged. `startedAt`
- * names the running state DeepDiveService.startCalibration wrote.
- */
-export async function runVoiceCalibration(deps: CalibrationDeps, startedAt: string): Promise<void> {
+/** Calibrate the writing-voice draft. Never throws. */
+export async function calibrateVoiceDraft(deps: CalibrationDeps, input: CalibrationInput): Promise<CalibrationResult> {
   const { logger } = deps;
   const now = deps.now ?? (() => new Date());
   const ledger: Ledger = { calls: 0, failedCalls: 0, spendUsd: 0 };
   let requests = 0;
   // Assigned inside calibrate(); typed wide so the summary below reads it after the call.
   let loop = null as LoopResult | null;
+
+  type Outcome = { status: Exclude<VoiceCalibrationRecord['status'], 'running'>; reason: string | null; body: string | null };
   let outcome: Outcome;
   try {
     outcome = await calibrate();
   } catch (err) {
-    logger.error({ err, startedAt }, 'voice calibration: run failed');
-    outcome = { status: 'failed', reason: err instanceof Error ? err.message : String(err) };
+    logger.error({ err }, 'voice calibration: run failed; the writing-voice draft is handed off as written');
+    outcome = { status: 'failed', reason: err instanceof Error ? err.message : String(err), body: null };
   }
 
+  const record: VoiceCalibrationRecord = {
+    status: outcome.status,
+    reason: outcome.reason,
+    spendUsd: ledger.spendUsd,
+    calls: ledger.calls,
+    failedCalls: ledger.failedCalls,
+    requests,
+    rounds: (loop?.rounds ?? []).map((r) => ({ round: r.round, edits: r.edits.length, wins: r.wins, losses: r.losses, noVotes: r.noVotes, kept: r.kept })),
+  };
   logger.info(
     {
-      startedAt,
-      outcome: outcome.status,
-      reason: outcome.reason,
-      rounds: loop?.rounds.length ?? 0,
-      keptRounds: loop?.rounds.filter((r) => r.kept).length ?? 0,
+      outcome: record.status,
+      reason: record.reason,
+      rounds: record.rounds.length,
+      keptRounds: record.rounds.filter((r) => r.kept).length,
       edits: loop?.edits.length ?? 0,
-      calls: ledger.calls,
-      failedCalls: ledger.failedCalls,
-      spendUsd: ledger.spendUsd,
+      calls: record.calls,
+      failedCalls: record.failedCalls,
+      spendUsd: record.spendUsd,
       requests,
     },
     'voice calibration: finished',
   );
-  try {
-    const written = await finishCalibration(deps, startedAt, (s) => ({
-      ...s,
-      status: outcome.status,
-      reason: outcome.reason,
-      updatedAt: now().toISOString(),
-      spendUsd: ledger.spendUsd,
-      calls: ledger.calls,
-      failedCalls: ledger.failedCalls,
-      requests,
-      rounds: (loop?.rounds ?? []).map((r) => ({ round: r.round, edits: r.edits.length, wins: r.wins, losses: r.losses, noVotes: r.noVotes, kept: r.kept })),
-    }));
-    if (!written) logger.warn({ startedAt }, 'voice calibration: the run was no longer running; outcome not recorded');
-  } catch (err) {
-    logger.error({ err, startedAt, outcome: outcome.status }, 'voice calibration: could not record the outcome');
-  }
+  return { record, body: outcome.body };
 
   async function calibrate(): Promise<Outcome> {
     const profileService = deps.executiveProfile;
-    // A wiring failure, not a property of the mailbox: recorded as failed, before any spend.
-    if (!profileService) return { status: 'failed', reason: 'the executive profile service is unavailable' };
-    const stored = await deps.workingDocsRepo.read(SUMMARY_PATH);
-    if (stored === null) return skipped('no stored history summary');
-    const summary = parseStoredSummary(stored.body);
-    const deepDive = await readDeepDiveState(deps.configStore, logger);
-    const mailboxIds = deepDive?.mailboxIds ?? (await deps.mailboxes.list()).map((m) => m.id);
+    // A wiring failure, not a property of the mailbox: failed, before any spend.
+    if (!profileService) return { status: 'failed', reason: 'the executive profile service is unavailable', body: null };
+    const parts = findDraftGuide(input.draftBody);
+    if (parts === null) {
+      logger.warn('voice calibration: the writing-voice draft has no guide section');
+      return skipped('the writing-voice draft has no guide section');
+    }
+    if (parts.guide === '') return skipped('the writing-voice draft\'s guide is empty');
 
     const gatherDeps: GatherDeps = {
       mailboxes: deps.mailboxes,
@@ -306,10 +238,10 @@ export async function runVoiceCalibration(deps: CalibrationDeps, startedAt: stri
       now: now(),
       ...(deps.sleep ? { sleep: deps.sleep } : {}),
     };
-    const gathered: GatherResult = await (deps.gather ?? gatherCalibrationCases)(gatherDeps, {
-      mailboxIds,
-      principalAddresses: summary.principalAddresses,
-      voiceSampleIds: summary.voiceSample.map((v) => v.messageId),
+    const gathered = await (deps.gather ?? gatherCalibrationCases)(gatherDeps, {
+      mailboxIds: input.mailboxIds,
+      principalAddresses: input.summary.principalAddresses,
+      voiceSampleIds: input.summary.voiceSample.map((v) => v.messageId),
     });
     requests = gathered.requests;
     const sample = pickCalibrationSample(gathered.pool, CALIBRATION_SAMPLE_SIZE);
@@ -318,19 +250,13 @@ export async function runVoiceCalibration(deps: CalibrationDeps, startedAt: stri
       // A read cut short by Nylas errors or caps does not show the mailbox lacks replies: failed, not skipped.
       if (gathered.truncated) {
         logger.warn({ sample: sample.length, needed, era: gathered.era, dropped: gathered.dropped }, 'voice calibration: the mail read was cut short; too few replies');
-        return { status: 'failed', reason: `the mail read was cut short (Nylas errors or caps): ${sample.length} replies, need ${needed}` };
+        return { status: 'failed', reason: `the mail read was cut short (Nylas errors or caps): ${sample.length} replies, need ${needed}`, body: null };
       }
-      return skipped(`too few replied-to emails from the voice sample's era: ${sample.length}, need ${needed}`, {
-        era: gathered.era,
-        truncated: gathered.truncated,
-      });
+      return skipped(`too few replied-to emails from the voice sample's era: ${sample.length}, need ${needed}`, { era: gathered.era });
     }
     const { learn, heldBack } = splitHoldout(sample, CALIBRATION_HOLDOUT_SIZE);
+    // The shadow replies see the voice the profile will hold once the Review imports this guide.
     const profile = profileService.get();
-    const startGuide = profile.writingVoice.guide ?? '';
-    // Fail closed on spend: with no guide in the profile (the import did not happen), there is
-    // nothing to calibrate.
-    if (startGuide.trim() === '') return skipped('no writing-voice guide in the profile');
     logger.info(
       { era: gathered.era, sample: sample.length, learn: learn.length, heldBack: heldBack.length, types: countTypes(sample) },
       'voice calibration: sample picked',
@@ -345,57 +271,50 @@ export async function runVoiceCalibration(deps: CalibrationDeps, startedAt: stri
       judge: (c, a, b) =>
         callModel(deps, ledger, 'powerful', buildJudgePrompt(c.received, c.sentBody, a, b), CALIBRATION_REVIEW_MAX_TOKENS, parseJudgeVerdict, 'judgement'),
     };
-    loop = await (deps.rounds ?? runCalibrationRounds)(loopDeps, startGuide, learn, heldBack);
-
-    try {
-      await writeConsoleOnlyDoc(deps, CALIBRATION_PAIRS_PATH, PAIRS_DOC_TYPE, 'Voice calibration pairs', pairsDocBody(loop.pairs));
-    } catch (err) {
-      // The pairs are a record of the run, not its result: the proposal still goes out.
-      logger.error({ err, path: CALIBRATION_PAIRS_PATH }, 'voice calibration: could not store the shadow pairs');
-    }
+    loop = await (deps.rounds ?? runCalibrationRounds)(loopDeps, parts.guide, learn, heldBack);
+    await storePairs(loop.pairs);
 
     if (loop.edits.length === 0) {
       // Failures that kept every round from being scored are a failed run, not a guide that tested fine.
-      const failedRun = loop.stopReason === 'too-many-failures' || loop.stopReason === 'edits-failed' || loop.stopReason === 'too-few-drafts';
-      return { status: failedRun ? 'failed' : 'no-change', reason: loop.stopReason };
+      return { status: FAILURE_STOPS.has(loop.stopReason) ? 'failed' : 'unchanged', reason: loop.stopReason, body: null };
     }
-    // The principal may have edited the guide while the run went on: edits quoting the old text
-    // would be reported stale at approval, so none are proposed.
-    if ((profileService.get().writingVoice.guide ?? '') !== startGuide) {
-      return { status: 'no-change', reason: 'the guide changed during calibration' };
+    const kept = loop.rounds.filter((r) => r.kept);
+    const lastKept = kept[kept.length - 1]!;
+    const tested = renderTestedSection(
+      { sample: sample.length, heldBack: heldBack.length, keptRounds: kept.length, wins: lastKept.wins, judged: lastKept.wins + lastKept.losses },
+      loop.examples.map((e) => ({ subject: e.case.subject, sent: e.case.sentBody, draft: e.draft })),
+    );
+    return { status: 'calibrated', reason: `stopped: ${loop.stopReason}`, body: rewriteDraft(parts, loop.guide, tested) };
+  }
+
+  /** Best-effort: the pairs are a record of the run, not its result; a failed write is logged and the run goes on. */
+  async function storePairs(pairs: readonly ShadowPair[]): Promise<void> {
+    try {
+      // Console-only, like the summary and the drafts: no agent's doc-write may rewrite it.
+      const frontmatter = { title: 'Voice calibration pairs', [EDITABLE_BY_KEY]: EDITABLE_BY_CONSOLE };
+      const body = pairsDocBody(pairs);
+      const existing = await deps.workingDocsRepo.read(CALIBRATION_PAIRS_PATH);
+      if (existing === null) {
+        await deps.workingDocsRepo.create({ path: CALIBRATION_PAIRS_PATH, type: PAIRS_DOC_TYPE, frontmatter, body, taskId: null });
+        return;
+      }
+      const written = await deps.workingDocsRepo.update(CALIBRATION_PAIRS_PATH, {
+        type: PAIRS_DOC_TYPE,
+        frontmatter,
+        body,
+        taskId: null,
+        expectedVersion: existing.version,
+      });
+      if (!written.ok) logger.error({ path: CALIBRATION_PAIRS_PATH }, 'voice calibration: the shadow pairs doc changed while it was being replaced; not stored');
+    } catch (err) {
+      logger.error({ err, path: CALIBRATION_PAIRS_PATH }, 'voice calibration: could not store the shadow pairs');
     }
-    const proposed = await writeVoiceProposal(deps.configStore, { status: 'pending', generatedAt: now().toISOString(), edits: loop.edits });
-    if (!proposed) return { status: 'failed', reason: 'the config store rejected the voice proposal' };
-    await notify(loop);
-    return { status: 'proposed', reason: stopNote(loop.stopReason) };
   }
 
   function skipped(reason: string, fields: Record<string, unknown> = {}): Outcome {
     logger.info({ reason, ...fields }, 'voice calibration: skipped');
-    return { status: 'skipped', reason };
+    return { status: 'skipped', reason, body: null };
   }
-
-  /** Best-effort: the proposal is stored, so a failed notification is logged and the run still succeeds. */
-  async function notify(result: LoopResult): Promise<void> {
-    if (!deps.notifyPrincipal) {
-      logger.warn('voice calibration: no notifier; the proposal is stored but the principal was not told');
-      return;
-    }
-    const notification = buildCalibrationProposalNotification(
-      result.edits,
-      result.examples.map((e) => ({ subject: e.case.subject, sent: e.case.sentBody, draft: e.draft })),
-    );
-    try {
-      const sent = await deps.notifyPrincipal(notification);
-      if (!sent) logger.warn('voice calibration: the proposal notification was not delivered; the proposal is stored');
-    } catch (err) {
-      logger.error({ err }, 'voice calibration: the proposal notification failed; the proposal is stored');
-    }
-  }
-}
-
-function stopNote(reason: StopReason): string {
-  return `stopped: ${reason}`;
 }
 
 function countTypes(sample: ReadonlyArray<{ type: string }>): Record<string, number> {

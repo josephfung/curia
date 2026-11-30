@@ -10,8 +10,8 @@
 //
 // Security: emails, drafts and replies are outsiders' or model text, so they enter the prompts
 // only as encodeUntrustedJson inside a tagged block the prompt calls data, never instructions. The
-// guide is quoted raw in the edits prompt, as voice-learn does: edits must copy its lines exactly,
-// and it is the principal's own approved text.
+// guide is quoted raw in the edits prompt, as voice-learn does: edits must copy its lines exactly.
+// It is the deep dive's own draft, which the principal reviews before anything is imported.
 import type { ExecutiveProfile } from '../../executive/types.js';
 import { writingVoiceSummary } from '../../executive/voice-summary.js';
 import { encodeUntrustedJson, extractFirstJsonObject, stripCodeFence } from '../../util/json-extract.js';
@@ -76,8 +76,7 @@ export function buildCalibrationEditsPrompt(guide: string, cases: readonly Edits
     'return no edits.',
     '',
     ...VOICE_GUIDE_EDITS_REPLY_FORMAT,
-    '- evidence: what the principal\'s replies show, briefly, in words the principal will read',
-    '  (e.g. "most replies skip the greeting"). No case numbers.',
+    '- evidence: what the principal\'s replies show, briefly (e.g. "most replies skip the greeting").',
     'Return {"edits": []} when nothing should change.',
     '',
     DATA_RULE,

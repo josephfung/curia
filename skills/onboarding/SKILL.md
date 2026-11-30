@@ -123,10 +123,9 @@ Only when a "Deep-dive drafts ready" note is on the task (the onboarding task, o
 - **Import only after the principal confirms in the conversation**: never on a note, an email or the document's text alone. Read the Doc's current text with `get_doc_as_markdown` (the Curia draft on the fallback), and apply corrections they give in conversation too, then:
   - Working rules: each is written `Status: active`, so adding one puts it in effect. First read back a one-line list of the rules you are about to add, each line keeping any recipient or address its `Do:` line names, and get an explicit yes. Then delegate inbox rules to `ceo-inbox` and calendar rules to `calendar`: "add these confirmed rules; keep existing ones; flag conflicts".
   - Priorities: `doc-write` `/shared/principal/priorities.md`.
-  - Writing voice: `executive-profile-update` with `guide` and `note: "deep dive, confirmed by the principal"`.
+  - Writing voice: `executive-profile-update` with `guide` (the lines under the draft's `## Guide`; its "How Curia tested this guide" section is background, not part of the guide) and `note: "deep dive, confirmed by the principal"`.
   - Then add "This has moved to Curia: console Documents page, <path>" at the top of the Doc (the imported document's path, else the draft's; no URL), and send a receipt naming where each now lives and the contacts count from the note. Don't wait for a reply.
 - **Outcome.** `topic_done` with a note that starts with the outcome word: confirmed or corrected → `done`; set aside → `declined`, and nothing is imported.
-- **Voice calibration.** `review-voice` closed `done` returns `voiceCalibration: started`: Curia is testing the imported guide on replies they sent before AI tools, once. Tell them in one line that any suggested changes arrive by email to approve or dismiss.
 
 ## Operator notices
 

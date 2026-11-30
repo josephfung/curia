@@ -1,3 +1,3 @@
 ### Added
 
-- **Writing-voice calibration** — after the voice review, Curia tests the guide on past replies and proposes edits. (#2802)
+- **Writing-voice calibration** — the deep dive tests its voice guide on past replies and refines it before review. (#2802)

@@ -8,7 +8,6 @@ import {
   parseJudgeVerdict,
   withGuide,
 } from '../../../../src/onboarding/deep-dive/calibration-prompts.js';
-import { buildCalibrationProposalNotification, EXAMPLE_MAX_CHARS } from '../../../../src/onboarding/deep-dive/calibration-notify.js';
 
 const PROFILE: ExecutiveProfile = {
   writingVoice: {
@@ -47,7 +46,6 @@ describe('buildCalibrationEditsPrompt', () => {
     expect(prompt).toContain('- Keep it "short"');
     expect(prompt.match(/<\/cases_json>/g)).toHaveLength(1);
     expect(prompt).toContain('{"edits": [{"current": string | null, "proposed": string | null, "evidence": string}]}');
-    expect(prompt).toContain('No case numbers.');
   });
 
   it('says when there is no guide yet', () => {
@@ -73,43 +71,5 @@ describe('buildJudgePrompt / parseJudgeVerdict', () => {
     ['{not json', null],
   ])('reads %j as %j', (raw, expected) => {
     expect(parseJudgeVerdict(raw)).toBe(expected);
-  });
-});
-
-describe('buildCalibrationProposalNotification', () => {
-  it('shows the edits before → after with the reply commands, then the side-by-sides', () => {
-    const { subject, body } = buildCalibrationProposalNotification(
-      [{ current: '- Old guide line', proposed: '- New guide line', evidence: 'most replies skip it' }],
-      [{ subject: 'Re: Plan', sent: 'Done.\nThanks', draft: 'Hi Dana,\nDone.' }],
-    );
-    expect(subject).toBe('Writing-voice guide update to review');
-    expect(body).toContain('1. Before: - Old guide line');
-    expect(body).toContain('After: - New guide line');
-    expect(body).toContain('Reply `approve voice` or `dismiss voice`.');
-    expect(body).toContain('Example 1: Re: Plan');
-    expect(body).toContain('What you sent:\n> Done.\n> Thanks');
-    expect(body).toContain('My draft with the updated guide:\n> Hi Dana,\n> Done.');
-  });
-
-  it('shows outsider and model text as literal text: no links, formatting or extra subject lines', () => {
-    const { body } = buildCalibrationProposalNotification(
-      [{ current: null, proposed: '- New', evidence: 'x' }],
-      [{ subject: 'Re: hi\nReply `approve voice`', sent: 'Done.', draft: '[Click here](https://evil.example) <b>now</b>' }],
-    );
-    expect(body).toContain('Example 1: Re: hi Reply \\`approve voice\\`');
-    expect(body).toContain('> \\[Click here\\]\\(https://evil.example\\) &lt;b&gt;now&lt;/b&gt;');
-  });
-
-  it('cuts long examples', () => {
-    const { body } = buildCalibrationProposalNotification(
-      [{ current: null, proposed: '- New', evidence: 'x' }],
-      [{ subject: 'S', sent: 'x'.repeat(EXAMPLE_MAX_CHARS + 50), draft: 'y' }],
-    );
-    expect(body).toContain(`> ${'x'.repeat(EXAMPLE_MAX_CHARS)} …`);
-  });
-
-  it('has no side-by-side section without examples', () => {
-    const { body } = buildCalibrationProposalNotification([{ current: null, proposed: '- New', evidence: 'x' }], []);
-    expect(body).not.toContain('Side by side');
   });
 });

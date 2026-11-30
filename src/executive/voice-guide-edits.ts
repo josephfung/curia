@@ -1,10 +1,10 @@
 // Writing-voice guide edits (#2801): the shape a voice proposal takes.
 //
 // A proposal is a list of specific edits to the current guide, not a rewritten guide, so the
-// principal sees exactly what would change and approving touches nothing else. Shared so every
-// producer (the weekly voice-learn job, the onboarding calibration in src/onboarding/deep-dive,
-// #2802) proposes in the same shape and resolve-learning-digest applies it the same way. It lives in
-// src so the calibration can use it; skills/_shared/voice-guide-edits.ts re-exports it.
+// principal sees exactly what would change and approving touches nothing else. The onboarding
+// calibration (src/onboarding/deep-dive, #2802) refines the deep dive's draft guide with the same
+// edits, parsed and applied the same way. It lives in src so the calibration can use it;
+// skills/_shared/voice-guide-edits.ts re-exports it.
 
 import { extractFirstJsonObject, stripCodeFence } from '../util/json-extract.js';
 
@@ -242,17 +242,4 @@ export function renderVoiceGuideEdits(edits: VoiceGuideEdit[]): string {
       return lines.join('\n');
     })
     .join('\n');
-}
-
-/** The proposal's section: the edits, then how to answer. Empty string when there are none. */
-export function renderVoiceGuideSection(edits: VoiceGuideEdit[] | null): string {
-  if (!edits || edits.length === 0) return '';
-  return [
-    '### Proposed writing-voice update',
-    '',
-    renderVoiceGuideEdits(edits),
-    '',
-    'Reply `approve voice` or `dismiss voice`.',
-    '',
-  ].join('\n');
 }

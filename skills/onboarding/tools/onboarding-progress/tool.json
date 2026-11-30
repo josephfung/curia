@@ -31,6 +31,6 @@
   "secrets": [],
   "timeout": 15000,
   "capabilities": ["onboardingService", "taskRepo"],
-  "optional_capabilities": ["mailboxDirectory", "deepDiveService"],
+  "optional_capabilities": ["mailboxDirectory"],
   "allowed_callers": ["coordinator"]
 }

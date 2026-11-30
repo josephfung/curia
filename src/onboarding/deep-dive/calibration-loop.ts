@@ -1,9 +1,9 @@
 // calibration-loop.ts — the writing-voice calibration rounds (#2802). No I/O of its own: the model
 // calls come in through LoopDeps, so the round logic is tested without a model.
 //
-// Every candidate guide is the start guide with an edit list applied (applyVoiceGuideEdits), the
-// same list the principal is later asked to approve. A round's new edits are composed onto the
-// edits already kept, so what the held-back set scores is exactly what approving would write.
+// Every candidate guide is the start guide with an edit list applied (applyVoiceGuideEdits). A
+// round's new edits are composed onto the edits already kept, so what the held-back set scores is
+// exactly the guide that goes into the draft.
 //
 // Each round, up to CALIBRATION_MAX_ROUNDS:
 //   1. Shadow replies to the learning set with the current guide.
@@ -206,7 +206,7 @@ export async function runCalibrationRounds(
       const candidate = applyVoiceGuideEdits(startGuide, composed);
       if (candidate.unmatched.length > 0 || candidate.guide === guide) {
         // Composition is checked, not assumed: an edit list that does not apply cleanly to the
-        // start guide is not what the principal would approve, so the round is not scored.
+        // start guide is not the guide that would go into the draft, so the round is not scored.
         stopReason = 'edits-unmatched';
         logger.warn({ round, unmatched: candidate.unmatched.length }, 'voice calibration: the composed edits do not apply to the start guide; stopping');
         break;

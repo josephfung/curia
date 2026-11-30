@@ -312,13 +312,6 @@ async function topicDone(deps: Deps, input: Record<string, unknown>): Promise<To
   if (tags.length !== sub.task.tags.length) await repo.updateTask(sub.task.id, { tags }, ctx.agentId);
   await repo.completeTask(sub.task.id, outcome === 'declined' ? `Declined: ${text}` : text, ctx.agentId);
 
-  // A confirmed writing-voice review means the reviewed guide is in the profile: test it against
-  // the principal's own replies, once per install (#2802). Never fails the topic.
-  const voiceCalibration =
-    !declined && sub.topicId === REVIEW_VOICE_TOPIC && sub.sessionId === REVIEW_SESSION
-      ? await startVoiceCalibration(ctx)
-      : undefined;
-
   // The topic is closed whatever happens next: a failed completion is retried on the next status.
   let onboardingComplete = false;
   try {
@@ -329,38 +322,11 @@ async function topicDone(deps: Deps, input: Record<string, unknown>): Promise<To
       success: true,
       data: {
         topicId, sessionId: sub.sessionId, outcome, onboardingComplete: false,
-        ...(voiceCalibration ? { voiceCalibration } : {}),
         completionPending: 'Every topic is closed, but the onboarding task could not be completed. Call op status to retry.',
       },
     };
   }
-  return {
-    success: true,
-    data: { topicId, sessionId: sub.sessionId, outcome, onboardingComplete, ...(voiceCalibration ? { voiceCalibration } : {}) },
-  };
-}
-
-/** The Review topic that reviews the writing-voice draft. */
-const REVIEW_VOICE_TOPIC: (typeof REVIEW_DOCUMENT_TOPICS)[number] = 'review-voice';
-
-/**
- * Start the one-time voice calibration. 'started' when it starts now; undefined otherwise (it ran
- * before, or the service is missing or failed, which is logged), so the turn has nothing to relay.
- */
-async function startVoiceCalibration(ctx: ToolContext): Promise<'started' | undefined> {
-  if (!ctx.deepDiveService) {
-    ctx.log.warn('onboarding: no deep-dive service; the writing-voice calibration does not run');
-    return undefined;
-  }
-  try {
-    const result = await ctx.deepDiveService.startCalibration();
-    if (result.started) return 'started';
-    ctx.log.info({ reason: result.reason }, 'onboarding: writing-voice calibration not started');
-    return undefined;
-  } catch (err) {
-    ctx.log.error({ err }, 'onboarding: could not start the writing-voice calibration');
-    return undefined;
-  }
+  return { success: true, data: { topicId, sessionId: sub.sessionId, outcome, onboardingComplete } };
 }
 
 /** Whether any principal mailbox is connected. A directory error reads as not connected. */

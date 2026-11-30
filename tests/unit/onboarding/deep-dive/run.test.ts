@@ -14,7 +14,9 @@ import {
   readDeepDiveState,
   writeDeepDiveState,
   type DeepDiveState,
+  type VoiceCalibrationRecord,
 } from '../../../../src/onboarding/deep-dive/state.js';
+import type { CalibrationDeps, CalibrationInput, CalibrationResult } from '../../../../src/onboarding/deep-dive/calibration.js';
 import { ONBOARDING_CREATED_BY } from '../../../../src/onboarding/constants.js';
 import type { WorkingDocRow } from '../../../../src/db/working-docs-repo.js';
 import type { TaskRow } from '../../../../src/db/queries/tasks.js';
@@ -93,6 +95,7 @@ function setup(opts: {
   now?: () => Date;
   heartbeatMs?: number;
   draft?: RunDeps['draft'];
+  calibrate?: RunDeps['calibrate'];
 } = {}) {
   const data = new Map<string, string>();
   const written: DeepDiveState[] = [];
@@ -190,6 +193,7 @@ function setup(opts: {
     now: opts.now ?? (() => NOW),
     scan,
     draft,
+    ...(opts.calibrate ? { calibrate: opts.calibrate } : {}),
     ...(opts.heartbeatMs !== undefined ? { heartbeatMs: opts.heartbeatMs } : {}),
   };
   const seed = (s: Partial<DeepDiveState> = {}) => writeDeepDiveState(configStore, { ...running, ...s });
@@ -763,5 +767,96 @@ describe('DeepDiveService with the real pipeline', () => {
     // A delivered run is finished: neither boot nor the watcher fires it again.
     expect(await svc.resumeAtBoot()).toBe(false);
     expect(await svc.resumeIfStalled(new Date(NOW.getTime() + 24 * 3_600_000))).toBe(false);
+  });
+});
+
+describe('runDeepDive voice calibration stage (#2802)', () => {
+  const VOICE = `${DIR}writing-voice.md`;
+  const record = (over: Partial<VoiceCalibrationRecord> = {}): VoiceCalibrationRecord => ({
+    status: 'calibrated', reason: 'stopped: no-edits', spendUsd: 2.25, calls: 100, failedCalls: 0, requests: 160, rounds: [], ...over,
+  });
+  const calibrated = (body: string | null, over: Partial<VoiceCalibrationRecord> = {}) =>
+    vi.fn(async (_d: CalibrationDeps, _i: CalibrationInput): Promise<CalibrationResult> => ({ record: record(over), body }));
+
+  it('calibrates the written voice draft before the hand-off, and records the outcome and spend', async () => {
+    const calibrate = calibrated('# calibrated voice');
+    const t = setup({ openTask: true, docs: { [SUMMARY_PATH]: summaryDoc() }, calibrate });
+    t.onboardingService.openSession.mockImplementation(async () => {
+      // The review is opened only after the calibrated draft is stored.
+      expect(t.docs.get(VOICE)?.body).toBe('# calibrated voice');
+      return { ok: true as const, session: { id: 'review' }, createdSubtasks: 3 };
+    });
+    await t.seed(drafting);
+    await runDeepDive(t.deps, drafting);
+
+    expect(calibrate).toHaveBeenCalledTimes(1);
+    expect(calibrate.mock.calls[0]![1]).toMatchObject({ draftBody: '# writing-voice', mailboxIds: running.mailboxIds });
+    expect(t.docs.get(VOICE)?.body).toBe('# calibrated voice');
+    // 1.5 for the three drafts, 2.25 for the calibration.
+    expect(await t.read()).toMatchObject({ status: 'delivered', spendUsd: 3.75, calibration: record() });
+    // The record is `running` before the calibration spends anything.
+    const firstWithCalibration = t.written.find((w) => w.calibration);
+    expect(firstWithCalibration?.calibration?.status).toBe('running');
+  });
+
+  it('hands off the draft as written when calibration fails or changes nothing', async () => {
+    for (const calibrate of [calibrated(null, { status: 'failed', reason: 'too-many-failures', spendUsd: 0.4 }), calibrated(null, { status: 'unchanged' })]) {
+      const t = setup({ openTask: true, docs: { [SUMMARY_PATH]: summaryDoc() }, calibrate });
+      await t.seed(drafting);
+      await runDeepDive(t.deps, drafting);
+      expect(t.docs.get(VOICE)?.body).toBe('# writing-voice');
+      expect((await t.read())?.status).toBe('delivered');
+    }
+  });
+
+  it('does not overwrite a draft that changed during calibration', async () => {
+    const t = setup({ openTask: true, docs: { [SUMMARY_PATH]: summaryDoc() } });
+    t.deps.calibrate = vi.fn(async () => {
+      t.docs.set(VOICE, { ...t.docs.get(VOICE)!, body: '# edited by hand' });
+      return { record: record(), body: '# calibrated voice' };
+    });
+    await t.seed(drafting);
+    await runDeepDive(t.deps, drafting);
+    expect(t.docs.get(VOICE)?.body).toBe('# edited by hand');
+    expect((await t.read())?.calibration).toMatchObject({ status: 'unchanged', reason: 'the draft changed during calibration', spendUsd: 2.25 });
+  });
+
+  it('a resumed run never re-runs an interrupted calibration', async () => {
+    const calibrate = calibrated('# calibrated voice');
+    const t = setup({ openTask: true, docs: { [SUMMARY_PATH]: summaryDoc(), [VOICE]: { path: VOICE, body: '# writing-voice', version: 1 } }, calibrate });
+    const resumed = { ...drafting, backfilled: 2, draftPaths: ALL_DRAFTS, spendUsd: 3, calibration: record({ status: 'running', spendUsd: 0, calls: 0 }) };
+    for (const kind of ['working-rules', 'time-and-priorities']) t.docs.set(`${DIR}${kind}.md`, { path: `${DIR}${kind}.md`, body: `# ${kind}`, version: 1 });
+    await t.seed(resumed);
+    await runDeepDive(t.deps, resumed);
+
+    expect(calibrate).not.toHaveBeenCalled();
+    expect(await t.read()).toMatchObject({
+      status: 'delivered',
+      calibration: { status: 'failed', reason: 'interrupted by a restart; not re-run' },
+    });
+  });
+
+  it('a resumed run skips a finished calibration', async () => {
+    const calibrate = calibrated('# again');
+    const t = setup({ openTask: true, docs: { [SUMMARY_PATH]: summaryDoc(), [VOICE]: { path: VOICE, body: '# calibrated voice', version: 2 } }, calibrate });
+    const resumed = { ...drafting, backfilled: 2, draftPaths: ALL_DRAFTS, calibration: record() };
+    for (const kind of ['working-rules', 'time-and-priorities']) t.docs.set(`${DIR}${kind}.md`, { path: `${DIR}${kind}.md`, body: `# ${kind}`, version: 1 });
+    await t.seed(resumed);
+    await runDeepDive(t.deps, resumed);
+    expect(calibrate).not.toHaveBeenCalled();
+    expect(t.docs.get(VOICE)?.body).toBe('# calibrated voice');
+  });
+
+  it('a superseded run does not write its calibrated draft', async () => {
+    const t = setup({ openTask: true, docs: { [SUMMARY_PATH]: summaryDoc() } });
+    t.deps.calibrate = vi.fn(async () => {
+      // A forced re-run starts while this one calibrates.
+      await writeDeepDiveState(t.configStore, { ...running, startedAt: '2026-11-23T11:59:00.000Z' });
+      return { record: record(), body: '# calibrated voice' };
+    });
+    await t.seed(drafting);
+    await runDeepDive(t.deps, drafting);
+    expect(t.docs.get(VOICE)?.body).toBe('# writing-voice');
+    expect(t.onboardingService.openSession).not.toHaveBeenCalled();
   });
 });

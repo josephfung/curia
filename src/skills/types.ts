@@ -287,7 +287,7 @@ export interface ToolContext {
   onboardingService?: import('../onboarding/onboarding-service.js').OnboardingService;
   /** Deep dive (#2362) — available to skills declaring 'deepDiveService' in capabilities.
    *  Starts a re-run of the mail and calendar history read. */
-  deepDiveService?: Pick<import('../onboarding/deep-dive/service.js').DeepDiveService, 'startOnce' | 'startCalibration'>;
+  deepDiveService?: Pick<import('../onboarding/deep-dive/service.js').DeepDiveService, 'startOnce'>;
   /** Browser service — available to skills declaring 'browserService' in capabilities.
    *  Provides a warm Playwright Chromium instance with session management.
    *  Skills use this to interact with JS-rendered pages and web forms. */

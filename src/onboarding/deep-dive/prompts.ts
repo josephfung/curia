@@ -16,6 +16,8 @@ import type { HistorySummary } from './history-summary.js';
 
 /** Every draft opens with this line. */
 export const DRAFT_PREAMBLE = "Nothing in this document is in effect yet. Edit it directly, then tell Curia when it's done.";
+/** The writing-voice draft's guide section heading; the voice calibration (#2802) edits the lines under it. */
+export const GUIDE_HEADING = '## Guide';
 /** The time-and-priorities draft ends with this question. */
 export const PRIORITIES_QUESTION = 'What are you actually trying to move?';
 /** Heading every draft puts its contradictions and conflicts under. */
@@ -100,7 +102,7 @@ const KIND_INSTRUCTIONS: Record<DraftKind, string[]> = {
   'writing-voice': [
     'Draft the "writing-voice" document: how the principal writes, from the sent-mail sample.',
     'Give the writing-voice fields: tone (1–3 descriptors), formality (0–100, 0 casual, 100 board letter), patterns (short bullets, most important first), vocabulary (prefer and avoid), signOff.',
-    'Then a `guide`: free-form markdown on how the principal actually writes.',
+    `Then the guide, under a heading line that is exactly \`${GUIDE_HEADING}\`: how the principal actually writes, one rule per \`- \` bullet line, no sub-headings. Curia tests and refines these lines against the principal's own replies before the review.`,
     'Then 2–3 sample replies in the principal\'s voice, to messages like those in the sample.',
     'Quote nothing from the sample at length: describe the voice, and write the samples fresh.',
   ],
