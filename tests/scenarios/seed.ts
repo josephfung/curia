@@ -746,7 +746,8 @@ export function scopedPinnedContextReader(real: PinnedContextReader, currentScop
       const pinned = currentScope()?.pinned;
       if (pinned?.unavailable.includes(path)) throw new Error(`scenario seed: the read of ${path} fails`);
       return pinned && Object.hasOwn(pinned.docs, path)
-        ? { status: 'live', version: 1, content: pinned.docs[path]! }
+        // The seeded text is the body alone, with no frontmatter, so it decides blankness itself.
+        ? { status: 'live', version: 1, content: pinned.docs[path]!, blank: pinned.docs[path]!.trim() === '' }
         : null;
     },
     async readConfig(namespace, key) {
