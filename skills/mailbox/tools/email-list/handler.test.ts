@@ -168,7 +168,7 @@ describe('EmailListHandler — error handling', () => {
     const handler = new EmailListHandler();
     const result = await handler.execute(makeCtx({ outboundGateway: gateway }));
     expect(result.success).toBe(false);
-    expect((result as { error: string }).error).toBe('Failed to list messages: the provider did not answer');
+    expect((result as { error: string }).error).toBe('Failed to list messages: the call failed without a provider status');
   });
 
   it('maps the HTTP status to a fixed reason and drops a grant id from the message', async () => {

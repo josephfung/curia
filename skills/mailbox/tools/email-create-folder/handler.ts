@@ -47,7 +47,7 @@ export class EmailCreateFolderHandler implements ToolHandler {
       if (err instanceof UnknownEmailAccountError) {
         return { success: false, error: err.message };
       }
-      return { success: false, error: `Failed to create folder: ${providerFailureReason(err)}` };
+      return { success: false, error: `Failed to create folder: ${providerFailureReason(err, { write: true })}` };
     }
   }
 }

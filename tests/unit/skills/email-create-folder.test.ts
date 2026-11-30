@@ -81,7 +81,21 @@ describe('EmailCreateFolderHandler', () => {
       makeCtx({ name: 'SECURITY' }, { outboundGateway: gateway as never }),
     );
     expect(result.success).toBe(false);
-    if (!result.success) expect(result.error).toBe('Failed to create folder: the provider did not answer');
+    if (!result.success) expect(result.error).toContain('the outcome is unknown');
+  });
+
+  it('does not advise a blind retry after a 5xx on create', async () => {
+    const gateway = {
+      createEmailFolder: vi.fn().mockRejectedValue(Object.assign(new Error('bad gateway'), { statusCode: 502 })),
+    };
+    const result = await handler.execute(
+      makeCtx({ name: 'SECURITY' }, { outboundGateway: gateway as never }),
+    );
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error).toContain('list the folders');
+      expect(result.error).not.toContain('retry in a moment');
+    }
   });
 
   it('gives a fixed reason from the HTTP status, without a grant id', async () => {

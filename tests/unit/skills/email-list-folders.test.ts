@@ -63,7 +63,7 @@ describe('EmailListFoldersHandler', () => {
       makeCtx({}, { outboundGateway: gateway as never }),
     );
     expect(result.success).toBe(false);
-    if (!result.success) expect(result.error).toBe('Failed to list folders: the provider did not answer');
+    if (!result.success) expect(result.error).toBe('Failed to list folders: the call failed without a provider status');
   });
 
   it('gives a fixed reason from the HTTP status, without a grant id', async () => {

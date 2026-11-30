@@ -6293,7 +6293,7 @@ export class OutboundGateway {
     const client = this.getNylasClient(accountId);
     if (!client) {
       // Same split as listEmailMessages: name the configured mailboxes so the
-      // model can fix a misspelled account (#2823).
+      // model can fix a misspelled account.
       if (accountId && this.nylasClients.size > 0) {
         throw new UnknownEmailAccountError(accountId, this.listAccountIds());
       }
@@ -6312,7 +6312,7 @@ export class OutboundGateway {
     const client = this.getNylasClient(accountId);
     if (!client) {
       // Same split as listEmailMessages: name the configured mailboxes so the
-      // model can fix a misspelled account (#2823).
+      // model can fix a misspelled account.
       if (accountId && this.nylasClients.size > 0) {
         throw new UnknownEmailAccountError(accountId, this.listAccountIds());
       }
@@ -6516,7 +6516,7 @@ export class OutboundGateway {
 
   /**
    * Error text for a mailbox method that found no client. A misspelled account
-   * gets UnknownEmailAccountError's text, which lists the configured ones (#2823).
+   * gets UnknownEmailAccountError's text, which lists the configured ones.
    */
   private missingEmailClientMessage(accountId?: string): string {
     if (accountId && this.nylasClients.size > 0) {
