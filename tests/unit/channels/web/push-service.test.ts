@@ -78,12 +78,14 @@ function fail(statusCode: number, extra: { body?: string; retryAfterMs?: number 
   return Object.assign(new Error(`status ${statusCode}`), { statusCode, ...extra });
 }
 
-function memory(): WebThreadWriter & { calls: Array<{ conversationId: string; content: string; channelId?: string }> } {
-  const calls: Array<{ conversationId: string; content: string; channelId?: string }> = [];
+type RecordedTurn = { conversationId: string; content: string; channelId?: string; summarize?: string };
+
+function memory(): WebThreadWriter & { calls: RecordedTurn[] } {
+  const calls: RecordedTurn[] = [];
   return {
     calls,
     async addTurn(conversationId, _agentId, turn, meta) {
-      calls.push({ conversationId, content: turn.content, channelId: meta?.channelId });
+      calls.push({ conversationId, content: turn.content, channelId: meta?.channelId, summarize: meta?.summarize });
     },
   };
 }
@@ -189,7 +191,7 @@ describe('WebPushService', () => {
     push.setBroadcast(broadcast);
     await expect(push.deliver('The board moved.')).resolves.toEqual({ outcome: 'visible' });
     expect(sender.send).not.toHaveBeenCalled();
-    expect(thread.calls).toEqual([{ conversationId: 'conv-1', content: 'The board moved.', channelId: 'web' }]);
+    expect(thread.calls).toEqual([{ conversationId: 'conv-1', content: 'The board moved.', channelId: 'web', summarize: 'background' }]);
     expect(broadcast).toHaveBeenCalledWith('conv-1', expect.objectContaining({
       type: 'message',
       conversation_id: 'conv-1',
