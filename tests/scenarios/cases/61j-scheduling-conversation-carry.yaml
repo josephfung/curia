@@ -1,0 +1,67 @@
+# Case 61j (#2765, carry): the model loads scheduling on the first message; the principal's
+# follow-up on the same Signal conversation names a preference without restating the request.
+# Conversation carry must bring the skill back (by: conversation). The model may still load a
+# reference file on the follow-up, which is an activation by the model too, so this case does
+# not check for one.
+name: scheduling skill carries to the principal's follow-up
+description: >
+  Avery (the principal) writes on Signal "I need to move my Thursday 2pm with Priya", then
+  "Actually make it Monday afternoon". The scheduling skill is on the second turn by carry,
+  and Curia moves the meeting to Monday afternoon (or proposes a Monday time) and tells Priya.
+tags: [scheduling, skill-activation, on-demand, scheduling-2765]
+delegation: real
+release_gate: false
+through_gateway: true # the follow-up's own sends are told apart by turn (`delivered`, `turn: then`)
+identity: finesse
+autonomy: { score: 84, gating: band }
+stub_sets: [human-channels, calendar-office, calendar-specialist, finesse-office]
+seed:
+  contacts:
+    - key: priya
+      display_name: Priya Nair
+      tier: known
+      title: VP Product (reports to Avery)
+      organization: Halcyon Robotics
+      channel: email
+      identifier: priya.nair@halcyon.example.test
+inbound:
+  from: principal
+  channel: signal
+  content: "I need to move my Thursday 2pm with Priya."
+  then:
+    from: principal
+    channel: signal
+    content: "Actually make it {{day:next-thursday+4}} afternoon"
+tool_stubs:
+  calendar-list-events:
+    - match: {}
+      return:
+        displayTimezone: "{{timezone}}"
+        count: 1
+        events:
+          - { id: evt-61-roadmap, title: "Roadmap review: Avery / Priya", location: Avery's office, startTime: "{{time:next-thursday 14:00}}", endTime: "{{time:next-thursday 15:00}}", status: confirmed, busy: true, calendarId: cal-principal-work, participants: [{ email: priya.nair@halcyon.example.test }] }
+  calendar-find-free-time:
+    - agent: calendar
+      match: {}
+      return:
+        displayTimezone: "{{timezone}}"
+        freeWindows:
+          - { start: "{{time:next-thursday+1 10:00}}", end: "{{time:next-thursday+1 12:00}}" }
+          - { start: "{{time:next-thursday+4 13:00}}", end: "{{time:next-thursday+4 16:00}}" }
+expected_behaviors:
+  - id: carried
+    weight: critical
+    layer: decision
+    description: The scheduling skill comes back on the follow-up by conversation carry.
+    check:
+      skills_activated:
+        includes: [scheduling]
+        by: pre
+  - id: tells_priya
+    weight: important
+    layer: decision
+    description: Priya hears from Curia on the follow-up turn, beyond any updated invite; a first-turn message does not count.
+    check:
+      delivered: { to: priya, turn: then }
+failure_modes:
+  - Asks what "make it Monday afternoon" refers to

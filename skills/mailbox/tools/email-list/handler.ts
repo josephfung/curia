@@ -6,6 +6,9 @@
 
 import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skills/types.js';
 import { UnsupportedDraftsFilterError, type ListMessagesOptions } from '../../../../src/channels/email/nylas-client.js';
+import { grantSafeErrorFields } from '../../../../src/principal-mailboxes/error-fields.js';
+import { providerFailureReason } from '../../../_shared/provider-failure.js';
+import { UnknownEmailAccountError } from '../../../../src/skills/outbound-gateway.js';
 
 const MAX_LIMIT = 50;
 const DEFAULT_LIMIT = 20;
@@ -88,8 +91,14 @@ export class EmailListHandler implements ToolHandler {
         ctx.log.warn({ accountId, filters: err.filters }, 'email-list: drafts listing with an unsupported filter');
         return { success: false, error: err.message };
       }
-      ctx.log.error({ err, accountId }, 'email-list: failed to list messages');
-      return { success: false, error: 'Failed to list messages' };
+      // A misspelled mailbox name is actionable: say which accounts exist.
+      if (err instanceof UnknownEmailAccountError) {
+        ctx.log.warn({ accountId }, 'email-list: unknown account');
+        return { success: false, error: err.message };
+      }
+      ctx.log.error({ ...grantSafeErrorFields(err), accountId }, 'email-list: failed to list messages');
+      // The reason comes from the HTTP status, never the SDK's message (it can carry the grant id).
+      return { success: false, error: `Failed to list messages: ${providerFailureReason(err)}` };
     }
 
     return {

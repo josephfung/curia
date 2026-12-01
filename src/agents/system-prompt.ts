@@ -85,6 +85,8 @@ export function formatSkillsListBlock(
   const lines = [
     '## Skills',
     'Load a skill with skill-activate before using its tools. Its tools and rules arrive with it.',
+    // Instruction-only skills (#2765): with no tools to reach for, nothing else prompts the load.
+    'A skill can hold rules and no tools: before acting on a request, load every skill whose description fits it.',
     'Activate every skill you need in one call, alongside your other first calls.',
   ];
   for (const s of skills) {

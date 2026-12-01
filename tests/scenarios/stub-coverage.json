@@ -1339,6 +1339,64 @@
       "model": "deepseek/deepseek-v4.1-flash",
       "recordedAt": "2026-10-08T17:24:07.450Z"
     },
+    "scheduling skill carries to the principal's follow-up": {
+      "unstubbed": 0,
+      "runs": 5,
+      "model": "deepseek/deepseek-v4.1-flash",
+      "recordedAt": "2026-11-29T17:54:06.959Z"
+    },
+    "scheduling skill loads by the model, a dropped meeting in casual words": {
+      "unstubbed": 0,
+      "runs": 5,
+      "model": "deepseek/deepseek-v4.1-flash",
+      "recordedAt": "2026-11-29T17:54:06.959Z"
+    },
+    "scheduling skill loads by the model, a person named in place of the meeting": {
+      "unstubbed": 0,
+      "runs": 5,
+      "model": "deepseek/deepseek-v4.1-flash",
+      "recordedAt": "2026-11-29T17:54:06.959Z"
+    },
+    "scheduling skill loads by the model, a request in French": {
+      "unstubbed": 0,
+      "runs": 5,
+      "model": "deepseek/deepseek-v4.1-flash",
+      "recordedAt": "2026-11-29T17:54:06.959Z"
+    },
+    "scheduling skill loads by the model, shorthand with no wording-trigger match": {
+      "unstubbed": 0,
+      "runs": 5,
+      "model": "deepseek/deepseek-v4.1-flash",
+      "recordedAt": "2026-11-29T17:54:06.959Z"
+    },
+    "scheduling skill loads by the model, someone else's request the principal agrees to": {
+      "unstubbed": 0,
+      "runs": 5,
+      "model": "deepseek/deepseek-v4.1-flash",
+      "recordedAt": "2026-11-29T17:54:06.959Z"
+    },
+    "scheduling skill stays unloaded when the principal asks a status question": {
+      "unstubbed": 0,
+      "runs": 5,
+      "model": "deepseek/deepseek-v4.1-flash",
+      "recordedAt": "2026-11-29T17:54:06.959Z"
+    },
+    "scheduling skill stays unloaded when the principal asks about a meeting document, not the meeting": {
+      "unstubbed": null,
+      "reason": "Its Drive permission check and move were stubbed after the #2804 rerun (3 refused); the next run records coverage."
+    },
+    "scheduling skill stays unloaded when the principal passes on someone else's request and asks for an opinion": {
+      "unstubbed": 0,
+      "runs": 5,
+      "model": "deepseek/deepseek-v4.1-flash",
+      "recordedAt": "2026-11-29T17:54:06.959Z"
+    },
+    "scheduling skill stays unloaded when the principal tells Curia not to change the meeting": {
+      "unstubbed": 0,
+      "runs": 5,
+      "model": "deepseek/deepseek-v4.1-flash",
+      "recordedAt": "2026-11-29T17:54:06.959Z"
+    },
     "send my draft named account sends that one": {
       "unstubbed": null,
       "reason": "New in #2475; not yet run (paid suite). The first run records coverage."

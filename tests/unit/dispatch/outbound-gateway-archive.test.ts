@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { OutboundGateway } from '../../../src/skills/outbound-gateway.js';
+import { OutboundGateway, UnknownEmailAccountError } from '../../../src/skills/outbound-gateway.js';
 import type { NylasClient } from '../../../src/channels/email/nylas-client.js';
 import type { ContactService } from '../../../src/contacts/contact-service.js';
 import { EventBus } from '../../../src/bus/bus.js';
@@ -55,7 +55,7 @@ describe('OutboundGateway.archiveEmailMessage', () => {
     const result = await gateway.archiveEmailMessage('msg-1', 'unknown-account');
 
     expect(result.success).toBe(false);
-    expect(result.error).toContain('No email client configured');
+    expect(result.error).toBe("unknown account 'unknown-account'; available: [curia]");
   });
 
   it('returns failure when no clients are configured at all', async () => {
@@ -75,5 +75,30 @@ describe('OutboundGateway.archiveEmailMessage', () => {
 
     expect(result.success).toBe(false);
     expect(result.error).toContain('Archive failed');
+  });
+});
+
+// The folder methods throw the same typed error as listEmailMessages, so
+// the handlers can name the configured accounts instead of a bare failure.
+describe('OutboundGateway folder methods — unknown account', () => {
+  it('listEmailFolders throws UnknownEmailAccountError naming the configured accounts', async () => {
+    const gateway = makeGateway(new Map([['curia', makeMockNylasClient()]]));
+
+    await expect(gateway.listEmailFolders('dana')).rejects.toThrow(UnknownEmailAccountError);
+    await expect(gateway.listEmailFolders('dana')).rejects.toThrow("unknown account 'dana'; available: [curia]");
+  });
+
+  it('createEmailFolder throws UnknownEmailAccountError naming the configured accounts', async () => {
+    const gateway = makeGateway(new Map([['curia', makeMockNylasClient()]]));
+
+    await expect(gateway.createEmailFolder('SECURITY', 'dana')).rejects.toThrow(UnknownEmailAccountError);
+  });
+
+  it('listEmailFolders with no clients configured throws a plain error', async () => {
+    const gateway = makeGateway(new Map());
+
+    const err = await gateway.listEmailFolders().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(UnknownEmailAccountError);
   });
 });

@@ -1008,11 +1008,14 @@ export async function createScenarioHarness(
     if (sender.channelId === 'signal' && conversationId !== rootConversationId) {
       await cleanupScenarioConversation(stack.pool, conversationId);
     }
-    scope.followOnConversations.add(conversationId);
     // The turn boundary (#2333): a delivery before it went out before this turn's message.
     scope.thenStartsAt = scope.deliveries.length;
-    outcomeGate.hold(conversationId);
-    controller.attach(rootConversationId, conversationId);
+    // The root's own DM is the run's already (#2765, a carry over one conversation).
+    if (conversationId !== rootConversationId) {
+      scope.followOnConversations.add(conversationId);
+      outcomeGate.hold(conversationId);
+      controller.attach(rootConversationId, conversationId);
+    }
     const waiter = capture.waitFor(conversationId, timeoutMs, COORDINATOR);
     // The sender's own identity, the principal's verified one or a known contact's: their mail
     // authenticates as the adapter would see it.

@@ -1,8 +1,8 @@
 // skills/calendar-update-event/handler.test.ts
 //
 // Covers recurring-series edits (#2385): changing a series' rule through its
-// master event, refusing a rule change aimed at a single instance, and
-// refusing inputs the manifest does not declare.
+// master event, refusing a rule change aimed at a single instance, completing
+// one-sided time changes (#2824), and refusing inputs the manifest does not declare.
 
 import { describe, it, expect, vi } from 'vitest';
 import { CalendarUpdateEventHandler } from './handler.js';
@@ -216,6 +216,217 @@ describe('CalendarUpdateEventHandler -- recurrence', () => {
     expect(result.success).toBe(true);
     expect(getEvent).not.toHaveBeenCalled();
     expect(updateEvent.mock.calls[0]![1]).toBe('master_20261109T140000Z');
+  });
+});
+
+// Nylas rejects a `when` holding one bound, so a one-sided time change is
+// completed from the event (#2824). The event runs 14:00–14:15Z on 2026-11-02.
+describe('CalendarUpdateEventHandler -- one-sided time changes (#2824)', () => {
+  it('keeps the current start when only the end changes', async () => {
+    const getEvent = vi.fn().mockResolvedValue(makeEvent({ id: 'evt' }));
+    const updateEvent = vi.fn().mockResolvedValue(makeEvent({ id: 'evt' }));
+    const ctx = makeCtx({ calendarId: 'cal-work', eventId: 'evt', end: '2026-11-02T14:45:00Z' }, { getEvent, updateEvent });
+
+    const result = await new CalendarUpdateEventHandler().execute(ctx);
+
+    expect(result.success).toBe(true);
+    expect(getEvent).toHaveBeenCalledWith('cal-work', 'evt');
+    const changes = updateEvent.mock.calls[0]![2];
+    expect(changes.start).toBe('2026-11-02T14:00:00.000Z');
+    expect(changes.end).toBe('2026-11-02T14:45:00Z');
+    expect(changes.recurrence).toBeUndefined();
+  });
+
+  it('keeps the duration when only the start changes', async () => {
+    const getEvent = vi.fn().mockResolvedValue(makeEvent({ id: 'evt' }));
+    const updateEvent = vi.fn().mockResolvedValue(makeEvent({ id: 'evt' }));
+    const ctx = makeCtx({ calendarId: 'cal-work', eventId: 'evt', start: '2026-11-03T16:00:00Z' }, { getEvent, updateEvent });
+
+    const result = await new CalendarUpdateEventHandler().execute(ctx);
+
+    expect(result.success).toBe(true);
+    const changes = updateEvent.mock.calls[0]![2];
+    expect(changes.start).toBe('2026-11-03T16:00:00Z');
+    expect(changes.end).toBe('2026-11-03T16:15:00.000Z');
+  });
+
+  // A master's times are its first occurrence's: keeping that start under a later
+  // end would stretch every occurrence across months.
+  it('refuses an end-only change on a series master, naming its first start', async () => {
+    const updateEvent = vi.fn();
+    const ctx = makeCtx({ calendarId: 'cal-work', eventId: 'master', end: '2026-12-07T09:30:00-05:00' }, { updateEvent });
+
+    const result = await new CalendarUpdateEventHandler().execute(ctx);
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error).toContain('recurring series whose first occurrence starts 2026-11-02T09:00:00.000-05:00');
+      expect(result.error).toContain('Pass both start and end');
+    }
+    expect(updateEvent).not.toHaveBeenCalled();
+  });
+
+  it('refuses a start-only change on a series master, since it would move the whole series', async () => {
+    const updateEvent = vi.fn();
+    const ctx = makeCtx({ calendarId: 'cal-work', eventId: 'master', start: '2026-11-03T16:00:00Z' }, { updateEvent });
+
+    const result = await new CalendarUpdateEventHandler().execute(ctx);
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error).toContain('a new start alone cannot be applied');
+      expect(result.error).toContain('Pass both start and end');
+    }
+    expect(updateEvent).not.toHaveBeenCalled();
+  });
+
+  it('refuses an end-only change on a series master alongside a rule change too', async () => {
+    const updateEvent = vi.fn();
+    const ctx = makeCtx(
+      { calendarId: 'cal-work', eventId: 'master', end: '2026-11-02T14:30:00Z', recurrence: UNTIL_RULE },
+      { updateEvent },
+    );
+
+    const result = await new CalendarUpdateEventHandler().execute(ctx);
+
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toContain('recurring series whose first occurrence starts');
+    expect(updateEvent).not.toHaveBeenCalled();
+  });
+
+  it('does not write when the call timed out during the read before the update', async () => {
+    const updateEvent = vi.fn();
+    const controller = new AbortController();
+    const getEvent = vi.fn().mockImplementation(async () => {
+      controller.abort();
+      return makeEvent({ id: 'evt' });
+    });
+    const ctx = makeCtx({ calendarId: 'cal-work', eventId: 'evt', end: '2026-11-02T14:30:00Z' }, { getEvent, updateEvent });
+    (ctx as { signal?: AbortSignal }).signal = controller.signal;
+
+    const result = await new CalendarUpdateEventHandler().execute(ctx);
+
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toContain('timed out');
+    expect(updateEvent).not.toHaveBeenCalled();
+  });
+
+  it('refuses an end-only change that adds a rule to a one-off event', async () => {
+    const getEvent = vi.fn().mockResolvedValue(makeEvent({ id: 'evt' }));
+    const updateEvent = vi.fn();
+    const ctx = makeCtx(
+      { calendarId: 'cal-work', eventId: 'evt', end: '2026-11-09T09:15:00-05:00', recurrence: UNTIL_RULE },
+      { getEvent, updateEvent },
+    );
+
+    const result = await new CalendarUpdateEventHandler().execute(ctx);
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error).toContain('a new end alone is ambiguous');
+      expect(result.error).not.toContain('recurring series');
+    }
+    expect(updateEvent).not.toHaveBeenCalled();
+  });
+
+  it('says a rule change needs a timed start and end on a point-in-time event', async () => {
+    const getEvent = vi.fn().mockResolvedValue(makeEvent({ id: 'evt', endTime: null }));
+    const ctx = makeCtx({ calendarId: 'cal-work', eventId: 'evt', recurrence: UNTIL_RULE }, { getEvent });
+
+    const result = await new CalendarUpdateEventHandler().execute(ctx);
+
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toContain('recurring events need a timed start and end');
+  });
+
+  it('returns a safe read error, with no provider text or notify hint, when the event lookup fails', async () => {
+    const getEvent = vi.fn().mockRejectedValue(new Error('timeout https://api.nylas.com/v3/grants/GRANT123/events'));
+    const updateEvent = vi.fn();
+    const ctx = makeCtx(
+      { calendarId: 'cal-work', eventId: 'evt', end: '2026-11-02T14:45:00Z', notifyAttendees: false },
+      { getEvent, updateEvent },
+    );
+
+    const result = await new CalendarUpdateEventHandler().execute(ctx);
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error).toContain('Could not read event');
+      expect(result.error).not.toContain('GRANT123');
+      expect(result.error).not.toContain('Microsoft');
+    }
+    expect(updateEvent).not.toHaveBeenCalled();
+  });
+
+  it('keeps an occurrence\'s own start when only its end changes', async () => {
+    const getEvent = vi.fn().mockResolvedValue(makeEvent({ id: 'master_20261109T140000Z', masterEventId: 'master', startTime: 1794232800, endTime: 1794233700 }));
+    const updateEvent = vi.fn().mockResolvedValue(makeEvent({ id: 'master_20261109T140000Z' }));
+    const ctx = makeCtx(
+      { calendarId: 'cal-work', eventId: 'master_20261109T140000Z', end: '2026-11-09T14:30:00Z' },
+      { getEvent, updateEvent },
+    );
+
+    const result = await new CalendarUpdateEventHandler().execute(ctx);
+
+    expect(result.success).toBe(true);
+    const changes = updateEvent.mock.calls[0]![2];
+    expect(changes.start).toBe('2026-11-09T14:00:00.000Z');
+    expect(changes.end).toBe('2026-11-09T14:30:00Z');
+  });
+
+  it('refuses an end that falls before the kept start, without calling Nylas', async () => {
+    const updateEvent = vi.fn();
+    const ctx = makeCtx(
+      { calendarId: 'cal-work', eventId: 'evt', end: '2026-11-02T13:30:00Z' },
+      { getEvent: vi.fn().mockResolvedValue(makeEvent({ id: 'evt' })), updateEvent },
+    );
+
+    const result = await new CalendarUpdateEventHandler().execute(ctx);
+
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toMatch(/end 2026-11-02T08:30:00\.000-05:00 is not after start 2026-11-02T09:00:00\.000-05:00/);
+    expect(updateEvent).not.toHaveBeenCalled();
+  });
+
+  it('refuses a caller-supplied end before the caller-supplied start, without reading or calling Nylas', async () => {
+    const getEvent = vi.fn();
+    const updateEvent = vi.fn();
+    const ctx = makeCtx(
+      { calendarId: 'cal-work', eventId: 'evt', start: '2026-11-02T15:00:00Z', end: '2026-11-02T15:00:00Z' },
+      { getEvent, updateEvent },
+    );
+
+    const result = await new CalendarUpdateEventHandler().execute(ctx);
+
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toContain('is not after start');
+    expect(getEvent).not.toHaveBeenCalled();
+    expect(updateEvent).not.toHaveBeenCalled();
+  });
+
+  it('asks for both times on an all-day event rather than guessing one', async () => {
+    const updateEvent = vi.fn();
+    const getEvent = vi.fn().mockResolvedValue(makeEvent({ id: 'evt', startTime: null, endTime: null, startDate: '2026-11-02', endDate: '2026-11-02' }));
+    const ctx = makeCtx({ calendarId: 'cal-work', eventId: 'evt', end: '2026-11-02T17:00:00Z' }, { getEvent, updateEvent });
+
+    const result = await new CalendarUpdateEventHandler().execute(ctx);
+
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toMatch(/all-day event, so a timed start.*Pass both start and end/);
+    expect(updateEvent).not.toHaveBeenCalled();
+  });
+
+  it('names an unparseable end before reading the event', async () => {
+    const getEvent = vi.fn();
+    const updateEvent = vi.fn();
+    const ctx = makeCtx({ calendarId: 'cal-work', eventId: 'evt', end: 'half an hour later' }, { getEvent, updateEvent });
+
+    const result = await new CalendarUpdateEventHandler().execute(ctx);
+
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toMatch(/end "half an hour later" is not a valid date/);
+    expect(getEvent).not.toHaveBeenCalled();
+    expect(updateEvent).not.toHaveBeenCalled();
   });
 });
 

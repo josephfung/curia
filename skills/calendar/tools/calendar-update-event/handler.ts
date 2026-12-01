@@ -15,12 +15,13 @@ import {
   collectGuestListMismatches,
   guestListMismatchWarnings,
 } from '../../../../src/channels/calendar/attendee-input.js';
-import { formatDisplayTimezone } from '../../../../src/time/timestamp.js';
+import { formatDisplayTimezone, toLocalIso } from '../../../../src/time/timestamp.js';
 import { localizeEventTimes } from '../../../../src/channels/calendar/event-display.js';
 import { parseRecurrence } from '../../../../src/channels/calendar/recurrence-input.js';
 import { parseConferencing } from '../../../../src/channels/calendar/conferencing-input.js';
 import { undeclaredInputError } from '../../../../src/skills/_shared/undeclared-input-guard.js';
 import { gateCalendarWrite, readCalendarMailbox } from '../../../_shared/calendar-route.js';
+import { budgetExpired } from '../../../../src/util/call-budget.js';
 import { grantSafeErrorFields } from '../../../../src/principal-mailboxes/error-fields.js';
 
 // Mirrors tool.json `inputs`. Anything else is refused rather than silently dropped (#2385).
@@ -103,59 +104,121 @@ export class CalendarUpdateEventHandler implements ToolHandler {
         if (!parsed.ok) return { success: false, error: parsed.error };
         changes.conferencing = parsed.conferencing;
       }
-      if (recurrence !== undefined) {
-        if (!ctx.timezone) {
-          return { success: false, error: 'Cannot change a recurrence rule: no timezone is configured for Curia' };
+      for (const [name, value] of [['start', changes.start], ['end', changes.end]] as const) {
+        if (value !== undefined && Number.isNaN(Date.parse(value))) {
+          return { success: false, error: `Invalid input: ${name} "${value}" is not a valid date` };
         }
-        // Validate shape first so a malformed rule costs no Nylas call.
-        const shape = parseRecurrence(recurrence, { timezone: ctx.timezone });
-        if (!shape.ok) return { success: false, error: shape.error };
-        // An update replaces the series' rule lines, and nothing here confirms an
-        // EXDATE/RDATE took effect. Cancelling one occurrence is a delete by its id.
-        if (shape.recurrence.some((line) => !line.startsWith('RRULE:'))) {
-          return {
-            success: false,
-            error: 'On update, recurrence takes the RRULE line only. To cancel one occurrence, use calendar-delete-event with that occurrence\'s id. Nothing was changed.',
-          };
+      }
+
+      // Nylas accepts a timespan `when` only whole (both times), so a one-sided time
+      // change is completed from the event as it stands (#2824). A rule change needs
+      // the whole `when` too, even when neither time changes.
+      const oneSided = (changes.start === undefined) !== (changes.end === undefined);
+      if (oneSided || recurrence !== undefined) {
+        let shape: string[] | undefined;
+        if (recurrence !== undefined) {
+          if (!ctx.timezone) {
+            return { success: false, error: 'Cannot change a recurrence rule: no timezone is configured for Curia' };
+          }
+          // Validate shape first so a malformed rule costs no Nylas call.
+          const parsedShape = parseRecurrence(recurrence, { timezone: ctx.timezone });
+          if (!parsedShape.ok) return { success: false, error: parsedShape.error };
+          shape = parsedShape.recurrence;
+          // An update replaces the series' rule lines, and nothing here confirms an
+          // EXDATE/RDATE took effect. Cancelling one occurrence is a delete by its id.
+          if (shape.some((line) => !line.startsWith('RRULE:'))) {
+            return {
+              success: false,
+              error: 'On update, recurrence takes the RRULE line only. To cancel one occurrence, use calendar-delete-event with that occurrence\'s id. Nothing was changed.',
+            };
+          }
+        }
+        let target: Awaited<ReturnType<typeof client.getEvent>>;
+        try {
+          target = await client.getEvent(targetCalendarId, eventId);
+        } catch (err) {
+          // Read failed, so nothing was attempted: keep raw provider text (it can carry a
+          // grant ID) out of the reply, and keep the update-only notify hint away from it.
+          ctx.log.error({ ...grantSafeErrorFields(err), eventId }, 'Failed to read event before update');
+          return { success: false, error: `Could not read event '${eventId}' before updating it. Nothing was changed.` };
         }
         // The rule lives on the series master. An instance id here would at best
         // detach that one occurrence, so refuse and name the master instead.
-        const target = await client.getEvent(targetCalendarId, eventId);
-        if (target.masterEventId) {
+        if (shape && target.masterEventId) {
           return {
             success: false,
             error: `Event '${eventId}' is one occurrence of a recurring series. Change the rule on the series by passing its master event id '${target.masterEventId}' as eventId. Nothing was changed.`,
           };
         }
         if (target.startTime === null || target.endTime === null) {
-          return { success: false, error: `Event '${eventId}' is an all-day event; recurring all-day events are not supported. Nothing was changed.` };
+          const kind = target.startDate !== null ? 'an all-day event' : 'a point-in-time event with no end';
+          return {
+            success: false,
+            error: shape
+              ? `Event '${eventId}' is ${kind}; recurring events need a timed start and end. Nothing was changed.`
+              : `Event '${eventId}' is ${kind}, so a timed ${changes.start === undefined ? 'start' : 'end'} cannot be taken from it. Pass both start and end. Nothing was changed.`,
+          };
         }
-        // Nylas needs a complete `when` (both times plus timezones) alongside a rule,
-        // so fill whichever bound the caller left out, keeping the event's duration.
-        const durationMs = (target.endTime - target.startTime) * 1000;
-        for (const [name, value] of [['start', changes.start], ['end', changes.end]] as const) {
-          if (value !== undefined && Number.isNaN(Date.parse(value))) {
-            return { success: false, error: `Invalid input: ${name} "${value}" is not a valid date` };
+        // A series master's times are its first occurrence's: a new end alone would
+        // stretch every occurrence from that first date, and a new start alone would
+        // re-anchor the whole series. Agents get master ids from calendar-list-events,
+        // so refuse any one-sided change on a master unless this call also carries a
+        // rule (the start-plus-rule path). The same holds for end-only on a one-off
+        // event that is being given a rule in this call.
+        const oneSidedOnMaster = target.recurrence && !shape;
+        const endOnlyWithRule = changes.start === undefined && shape;
+        if (oneSided && (oneSidedOnMaster || endOnlyWithRule)) {
+          if (target.recurrence) {
+            const firstStart = toLocalIso(target.startTime, ctx.timezone) ?? new Date(target.startTime * 1000).toISOString();
+            return {
+              success: false,
+              error: `Event '${eventId}' is a recurring series whose first occurrence starts ${firstStart}, so a new ${changes.start === undefined ? 'end' : 'start'} alone cannot be applied to it. Pass both start and end for the series, or use one occurrence's own id to change only that occurrence. Nothing was changed.`,
+            };
           }
+          return {
+            success: false,
+            error: `Event '${eventId}' is being given a recurrence rule, and a new end alone is ambiguous there. Pass both start and end. Nothing was changed.`,
+          };
         }
+        // A new end keeps the current start (shorten/extend); a new start keeps the duration (move).
         if (changes.start === undefined && changes.end === undefined) {
           changes.start = new Date(target.startTime * 1000).toISOString();
           changes.end = new Date(target.endTime * 1000).toISOString();
         } else if (changes.end === undefined) {
+          const durationMs = (target.endTime - target.startTime) * 1000;
           changes.end = new Date(Date.parse(changes.start!) + durationMs).toISOString();
         } else if (changes.start === undefined) {
-          changes.start = new Date(Date.parse(changes.end) - durationMs).toISOString();
+          changes.start = new Date(target.startTime * 1000).toISOString();
         }
+      }
+
+      if (changes.start !== undefined && changes.end !== undefined && Date.parse(changes.end) <= Date.parse(changes.start)) {
+        // The start may have come from the event, so show both in the principal's zone.
+        const local = (iso: string) => toLocalIso(Date.parse(iso) / 1000, ctx.timezone) ?? iso;
+        return {
+          success: false,
+          error: `Invalid time range: end ${local(changes.end)} is not after start ${local(changes.start)}. Nothing was changed.`,
+        };
+      }
+
+      if (recurrence !== undefined) {
         // Check the rule against the start the series will have after this write.
-        const parsed = parseRecurrence(recurrence, { start: changes.start, timezone: ctx.timezone });
+        // ctx.timezone was checked above, before the rule's shape was parsed.
+        const parsed = parseRecurrence(recurrence, { start: changes.start, timezone: ctx.timezone! });
         if (!parsed.ok) return { success: false, error: parsed.error };
         changes.recurrence = parsed.recurrence;
-        changes.timezone = ctx.timezone;
+        changes.timezone = ctx.timezone!;
       }
 
       // Guard against silent no-ops — require at least one field to update.
       if (Object.keys(changes).length === 0) {
         return { success: false, error: 'No fields provided to update — at least one of title, start, end, description, location, attendees, conferencing, or recurrence is required' };
+      }
+
+      // The read above can outlast the tool's timeout, which the agent has then been
+      // told about; a write now would move the event and email attendees after that.
+      if (budgetExpired(ctx)) {
+        return { success: false, error: 'The call timed out before the update was sent. Nothing was changed.' };
       }
 
       const event = await client.updateEvent(
