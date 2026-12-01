@@ -15,7 +15,7 @@ export type PlaybookTopic = { id: string; title: string; body: string; needsMail
 
 /**
  * The spoken-voice topic tells the principal the voice can be changed under
- * Behaviour → Personality. The picker is on the Personality page (#2470).
+ * Behaviour → Spoken voice, the picker's own page (#2470, #2834).
  */
 export const SPOKEN_VOICE_PICKER_READY = true;
 export const SPOKEN_VOICE_TOPIC_ID = 'spoken-voice';

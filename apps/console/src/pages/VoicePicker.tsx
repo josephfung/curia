@@ -1,8 +1,11 @@
-// VoicePicker — six cards, alba already chosen (#2470).
+// VoicePicker — Curia's spoken voice (#2470, #2834).
 //
-// The cards come from the server. A preview plays the fixed sentence for the
-// selected card. The override is only on the Personality page: another catalog
-// name, or a wav in the models volume. The speech service rejects a path.
+// The cards come from the server, each with its own play button, so any voice can be
+// heard without choosing it. Two variants:
+// - setup: picking a card saves it, as every Setup choice does.
+// - settings (Behaviour → Spoken voice): picking only changes the form; Save voice writes
+//   it. Also takes a custom voice (another catalog name, or a wav in the models volume;
+//   the speech service rejects a path), and a Cartesia voice ID when TTS is Cartesia.
 import { useEffect, useRef, useState, type JSX } from 'react';
 import { apiFetch } from '../api';
 import { CARTESIA_VOICE_HINT, isCartesiaVoiceId } from './cartesia-voice';
@@ -20,10 +23,38 @@ interface VoicesResponse {
   voices: VoiceCard[];
 }
 
-export function VoicePicker(props: { allowOverride?: boolean; preferLocal?: boolean }): JSX.Element {
+const CUSTOM_VOICE = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** A tenth of a second of silence. Played inside the click, it lets the same player start
+ *  the real sample once synthesis finishes, which can be seconds later (Safari, Chrome). */
+const SILENCE = (() => {
+  const samples = 800;
+  const view = new DataView(new ArrayBuffer(44 + samples * 2));
+  const text = (at: number, value: string) => { for (let i = 0; i < value.length; i++) view.setUint8(at + i, value.charCodeAt(i)); };
+  text(0, 'RIFF'); view.setUint32(4, 36 + samples * 2, true); text(8, 'WAVEfmt ');
+  view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+  view.setUint32(24, 8000, true); view.setUint32(28, 16000, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+  text(36, 'data'); view.setUint32(40, samples * 2, true);
+  let binary = '';
+  for (const byte of new Uint8Array(view.buffer)) binary += String.fromCharCode(byte);
+  return `data:audio/wav;base64,${btoa(binary)}`;
+})();
+
+/** A fetched sample: the player shows it, and the browser plays it on the owner's press if autoplay is refused. */
+interface Sample {
+  voice: string;
+  label: string;
+  url: string;
+}
+
+export function VoicePicker(props: { variant: 'setup' | 'settings' }): JSX.Element {
+  const inSettings = props.variant === 'settings';
   const [voices, setVoices] = useState<VoiceCard[]>([]);
-  const [selected, setSelected] = useState('');
-  const [override, setOverride] = useState('');
+  // What the vault holds, and (settings only) what the form shows before Save.
+  const [saved, setSaved] = useState('');
+  const [choice, setChoice] = useState('');
+  const [custom, setCustom] = useState('');
+  const [customOpen, setCustomOpen] = useState(false);
   const [voiceId, setVoiceId] = useState('');
   const [status, setStatus] = useState('');
   const [load, setLoad] = useState<'loading' | 'ready' | 'failed'>('loading');
@@ -34,6 +65,10 @@ export function VoicePicker(props: { allowOverride?: boolean; preferLocal?: bool
   // One save at a time: replies can arrive out of order, and the card must match the last write.
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
+  const [sample, setSample] = useState<Sample | null>(null);
+  const [sampleStatus, setSampleStatus] = useState('');
+  const [fetchingSample, setFetchingSample] = useState(false);
+  const audioRef = useRef<HTMLAudioElement>(null);
 
   useEffect(() => {
     void Promise.all([
@@ -50,7 +85,13 @@ export function VoicePicker(props: { allowOverride?: boolean; preferLocal?: bool
         const body = await voicesRes.json() as VoicesResponse;
         setVoices(body.voices);
         const chosen = typeof body.selected === 'string' ? body.selected : '';
-        setSelected(chosen);
+        setSaved(chosen);
+        setChoice(chosen);
+        // A saved voice that is no card is a custom one: show it in the custom field.
+        if (chosen && !isCartesiaVoiceId(chosen) && !body.voices.some((voice) => voice.id === chosen)) {
+          setCustom(chosen);
+          setCustomOpen(true);
+        }
         // A process that booted local reports alba. That is not a Cartesia id.
         setVoiceId(isCartesiaVoiceId(chosen) ? chosen : '');
         boot = typeof body.provider === 'string' ? body.provider : null;
@@ -59,16 +100,24 @@ export function VoicePicker(props: { allowOverride?: boolean; preferLocal?: bool
       } else {
         setLoad('failed');
       }
-      // The saved provider wins. A Cartesia install must not be offered alba.
-      // Setup passes preferLocal once the owner has chosen on-server speech.
-      // Neither read named a provider: it is unknown, so show the load error, not Cartesia's field.
-      const known = props.preferLocal === true || tts !== null || boot !== null;
-      setLocalVoice(known ? props.preferLocal === true || tts === 'local' || (tts === null && boot === 'local') : null);
-    }).catch(() => {
+      // Setup offers on-server speech only. Elsewhere the saved provider wins: a Cartesia
+      // install must not be offered alba. Neither read named a provider: it is unknown, so
+      // show the load error, not Cartesia's field.
+      if (!inSettings) {
+        setLocalVoice(true);
+        return;
+      }
+      const known = tts !== null || boot !== null;
+      setLocalVoice(known ? tts === 'local' || (tts === null && boot === 'local') : null);
+    }).catch((err: unknown) => {
+      console.error('[VoicePicker] could not load voices', err);
       setLoad('failed');
-      setLocalVoice(props.preferLocal === true ? true : null);
+      setLocalVoice(inSettings ? null : true);
     });
-  }, [props.preferLocal]);
+  }, [inSettings]);
+
+  // Free the sample's blob when it is replaced, and when the page closes.
+  useEffect(() => () => { if (sample) URL.revokeObjectURL(sample.url); }, [sample]);
 
   async function save(voice: string): Promise<void> {
     if (savingRef.current) return;
@@ -82,21 +131,22 @@ export function VoicePicker(props: { allowOverride?: boolean; preferLocal?: bool
     }
   }
 
-  /** The card moves only once the vault has the voice, so it never shows one that wasn't saved. */
+  /** The saved voice moves only once the vault has it, so it never shows one that wasn't saved. */
   async function writeVoice(voice: string): Promise<void> {
-    let saved = false;
+    let ok = false;
     try {
       const res = await apiFetch('/api/vault/secrets/channel.voice.tts_voice', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ value: voice }),
       });
-      saved = res.ok;
-    } catch {
-      saved = false;
+      ok = res.ok;
+    } catch (err) {
+      console.error('[VoicePicker] could not save the voice', err);
+      ok = false;
     }
-    if (saved) {
-      setSelected(voice);
+    if (ok) {
+      commit(voice);
       setStatus('Saved. The next call uses this voice.');
       return;
     }
@@ -107,20 +157,32 @@ export function VoicePicker(props: { allowOverride?: boolean; preferLocal?: bool
       if (res.ok) {
         const body = await res.json() as VoicesResponse;
         const current = typeof body.selected === 'string' ? body.selected : '';
-        setSelected(current);
+        commit(current);
         setStatus(current === voice ? 'Saved. The next call uses this voice.' : 'Could not save the voice.');
         return;
       }
-    } catch {
-      // Fall through: the saved voice is unknown.
+    } catch (err) {
+      console.error('[VoicePicker] could not re-read the saved voice', err);
     }
-    setSelected('');
+    commit('');
     setStatus('Could not confirm the voice. Reload the page to see the saved one.');
   }
 
-  async function preview(voice: string): Promise<void> {
-    setStatus('Playing a sample…');
-    let sample: Blob;
+  /** Record what the vault holds. In setup the card is the saved voice; in settings the form keeps the owner's pick. */
+  function commit(voice: string): void {
+    setSaved(voice);
+    if (!inSettings) setChoice(voice);
+  }
+
+  async function preview(voice: string, label: string): Promise<void> {
+    const audio = audioRef.current;
+    if (audio) {
+      audio.src = SILENCE;
+      // Only unlocks the player; the sample's own play() below reports any refusal.
+      audio.play().catch(() => undefined);
+    }
+    setFetchingSample(true);
+    setSampleStatus(`Loading a sample of ${label}…`);
     try {
       const res = await apiFetch('/api/speech/preview', {
         method: 'POST',
@@ -128,119 +190,175 @@ export function VoicePicker(props: { allowOverride?: boolean; preferLocal?: bool
         body: JSON.stringify({ voice }),
       });
       if (!res.ok) {
-        setStatus('The sample is not ready yet.');
+        // The player now holds the unlocking silence, not the last sample: hide it.
+        setSample(null);
+        setSampleStatus(res.status === 429
+          ? 'Too many samples in a minute. Try again shortly.'
+          : `Could not make a sample of ${label} (${res.status}).`);
         return;
       }
-      sample = await res.blob();
-    } catch {
-      setStatus('Could not load the sample.');
-      return;
-    }
-    const url = URL.createObjectURL(sample);
-    const audio = new Audio(url);
-    audio.onended = () => URL.revokeObjectURL(url);
-    try {
-      await audio.play();
-      setStatus('');
-    } catch {
-      // Autoplay refused: onended never fires, so free the blob here.
-      URL.revokeObjectURL(url);
-      setStatus('The browser blocked playback.');
+      const url = URL.createObjectURL(await res.blob());
+      setSample({ voice, label, url });
+      setSampleStatus('');
+      if (!audio) return;
+      audio.src = url;
+      try {
+        await audio.play();
+      } catch (err) {
+        // The player stays on screen, so its own play button still works.
+        console.error('[VoicePicker] the browser did not start the sample', err);
+        setSampleStatus(err instanceof DOMException && err.name === 'NotAllowedError'
+          ? 'Press play on the player to hear it.'
+          : `Could not play the sample${err instanceof DOMException ? ` (${err.name})` : ''}.`);
+      }
+    } catch (err) {
+      console.error('[VoicePicker] could not load the sample', err);
+      setSample(null);
+      setSampleStatus('Could not load the sample.');
+    } finally {
+      setFetchingSample(false);
     }
   }
 
-  if (localVoice === null) {
+  function playButton(voice: string, label: string): JSX.Element {
     return (
-      <div className="voice-picker">
-        <h3>Voice</h3>
-        <p className="setup-lede">{load === 'failed' ? 'Could not load voices.' : 'Loading voices…'}</p>
-      </div>
+      <button
+        type="button"
+        className="btn btn-secondary btn-sm voice-play"
+        aria-label={`Hear ${label}`}
+        disabled={fetchingSample || voice.length === 0}
+        onClick={() => { void preview(voice, label); }}
+      >
+        ▶ Play
+      </button>
     );
   }
 
-  const named = voices.find((voice) => voice.id === selected);
+  const player = (
+    <>
+      {/* Always mounted, so a click can unlock it before the sample exists. */}
+      <div className="voice-sample" hidden={!sample}>
+        {sample && <span>{sample.label}</span>}
+        <audio
+          ref={audioRef}
+          controls
+          onError={(e) => {
+            const code = e.currentTarget.error?.code;
+            console.error('[VoicePicker] the sample did not play', e.currentTarget.error);
+            setSampleStatus(`This browser could not play the sample${code ? ` (media error ${code})` : ''}.`);
+          }}
+        />
+      </div>
+      {sampleStatus && <p className="setup-status" role="status">{sampleStatus}</p>}
+    </>
+  );
+
+  const heading = inSettings ? null : <h3>Curia’s voice</h3>;
+  const notice = (text: string): JSX.Element => (
+    <div className="voice-picker">
+      {heading}
+      <p className="setup-status" role="status">{text}</p>
+    </div>
+  );
+
+  if (localVoice === null) return notice(load === 'failed' ? 'Could not load voices.' : 'Loading voices…');
 
   if (localVoice !== true) {
+    const trimmed = voiceId.trim();
     return (
       <div className="voice-picker">
-        <h3>Voice</h3>
         <p className="setup-lede">Cartesia speaks with a voice ID from play.cartesia.ai. A Pocket name such as alba is not one.</p>
-        <label className="voice-override">
+        <label className="setup-field voice-field">
           Cartesia voice ID
-          <input
-            value={voiceId}
-            placeholder="a voice ID"
-            onChange={(e) => setVoiceId(e.target.value)}
-          />
-          <button
-            type="button"
-            className="btn"
-            disabled={saving || !isCartesiaVoiceId(voiceId)}
-            onClick={() => { void save(voiceId.trim()); }}
-          >
-            Save voice
-          </button>
+          <span className="voice-input-row">
+            <input value={voiceId} placeholder="a voice ID" onChange={(e) => setVoiceId(e.target.value)} />
+            {playButton(isCartesiaVoiceId(trimmed) ? trimmed : '', 'this voice')}
+          </span>
         </label>
-        {voiceId.trim().length > 0 && !isCartesiaVoiceId(voiceId) && (
-          <p className="setup-status">{CARTESIA_VOICE_HINT}</p>
-        )}
-        {status && <p className="setup-status">{status}</p>}
+        {trimmed.length > 0 && !isCartesiaVoiceId(trimmed) && <p className="setup-status">{CARTESIA_VOICE_HINT}</p>}
+        {player}
+        <SaveRow
+          disabled={saving || !isCartesiaVoiceId(trimmed) || trimmed === saved}
+          status={status}
+          onSave={() => { void save(trimmed); }}
+        />
       </div>
     );
   }
 
-  if (load !== 'ready') {
-    return (
-      <div className="voice-picker">
-        <h3>Voice</h3>
-        <p className="setup-lede">Could not load voices.</p>
-      </div>
-    );
-  }
+  if (load !== 'ready') return notice('Could not load voices.');
 
   // Local speech was chosen, but this process still runs Cartesia: its catalogue is not Pocket's.
   if (catalogue === 'cartesia') {
-    return (
-      <div className="voice-picker">
-        <h3>Voice</h3>
-        <p className="setup-lede">On-server voices appear once Curia restarts with speech on this server. Alba is used until you choose another.</p>
-      </div>
-    );
+    return notice('On-server voices appear once Curia restarts with speech on this server. Alba is used until you choose another.');
   }
+
+  const customVoice = customOpen ? custom.trim() : '';
+  const pending = customVoice || choice;
+  const named = voices.find((voice) => voice.id === saved);
 
   return (
     <div className="voice-picker">
-      <h3>Voice</h3>
-      <p className="setup-lede">
-        {named ? `${named.name} is already selected. A change applies to the next call.` : 'Choose a voice. A change applies to the next call.'}
-      </p>
+      {heading}
+      {!inSettings && (
+        <p className="setup-lede">
+          {named ? `${named.name} is already selected. A change applies to the next call.` : 'Choose a voice. A change applies to the next call.'}
+        </p>
+      )}
       <ChoiceGroup
         label="Spoken voice"
-        value={selected}
+        value={customVoice ? null : choice}
         disabled={saving}
-        onChange={(voice) => { void save(voice); }}
-        options={voices.map((voice) => ({ value: voice.id, title: voice.name, description: voice.credit }))}
+        onChange={(voice) => {
+          if (inSettings) {
+            setChoice(voice);
+            setCustom('');
+            setStatus('');
+          } else {
+            void save(voice);
+          }
+        }}
+        options={voices.map((voice) => ({
+          value: voice.id,
+          title: voice.name,
+          description: voice.credit,
+          trailing: playButton(voice.id, voice.name),
+        }))}
       />
-      <button type="button" className="btn" onClick={() => { void preview(selected); }}>Hear this voice</button>
-      {props.allowOverride && (
-        <label className="voice-override">
-          Another voice
-          <input
-            value={override}
-            placeholder="a catalog name, or a wav in the models volume"
-            onChange={(e) => setOverride(e.target.value)}
+      {player}
+      {inSettings && (
+        <>
+          <details className="voice-custom" open={customOpen} onToggle={(e) => setCustomOpen(e.currentTarget.open)}>
+            <summary>Use a custom voice…</summary>
+            <label className="setup-field voice-field">
+              Voice name
+              <span className="setup-hint">Another catalog name, or the name of a wav in the models volume.</span>
+              <span className="voice-input-row">
+                <input value={custom} placeholder="e.g. my-voice" onChange={(e) => { setCustom(e.target.value); setStatus(''); }} />
+                {playButton(CUSTOM_VOICE.test(customVoice) ? customVoice : '', customVoice || 'this voice')}
+              </span>
+            </label>
+            {customVoice.length > 0 && !CUSTOM_VOICE.test(customVoice) && (
+              <p className="setup-status">Letters, numbers, - and _ only, up to 64.</p>
+            )}
+          </details>
+          <SaveRow
+            disabled={saving || pending === saved || pending.length === 0 || (customVoice.length > 0 && !CUSTOM_VOICE.test(customVoice))}
+            status={status}
+            onSave={() => { void save(pending); }}
           />
-          <button
-            type="button"
-            className="btn"
-            disabled={saving || !/^[A-Za-z0-9_-]{1,64}$/.test(override)}
-            onClick={() => { void save(override); }}
-          >
-            Use this name
-          </button>
-        </label>
+        </>
       )}
-      {status && <p className="setup-status">{status}</p>}
+      {!inSettings && status && <p className="setup-status">{status}</p>}
+    </div>
+  );
+}
+
+function SaveRow(props: { disabled: boolean; status: string; onSave: () => void }): JSX.Element {
+  return (
+    <div className="autonomy-save-row">
+      <button type="button" className="btn btn-primary" disabled={props.disabled} onClick={props.onSave}>Save voice</button>
+      {props.status && <span className="autonomy-save-status" role="status">{props.status}</span>}
     </div>
   );
 }

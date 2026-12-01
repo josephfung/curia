@@ -24,7 +24,9 @@ key and secret, writes `COMPOSE_PROFILES=voice,speech`, `LIVEKIT_KEYS` and
 `channel.voice.stt_provider=local`, `channel.voice.tts_provider=local`. It does
 not download models. The speech service does that on first start, and the Setup
 page shows the progress. Alba is the voice until the picker saves another.
-Deepgram and Cartesia are optional, chosen on the Voice step as "Use cloud speech".
+Deepgram and Cartesia are optional and are not offered by Setup: set their keys and
+providers under Settings → Channels → Voice, and the Cartesia voice ID under
+Settings → Behaviour → Spoken voice.
 A Bedrock install leaves LiveKit off and still starts the speech service, so
 voice notes are transcribed. Setup's Voice check reports "LiveKit isn't running",
 a rejected key, a download, or an unreachable speech service rather than done.
