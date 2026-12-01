@@ -17,6 +17,7 @@
  * and the audit logger must be connected before events start flowing.
  */
 
+import { migrateWritingStyleFromProfile } from './writing-style/migrate-profile.js';
 import * as path from 'node:path';
 import { createRequire } from 'node:module';
 import { runner } from 'node-pg-migrate';
@@ -2112,6 +2113,13 @@ async function main(): Promise<void> {
 
   // TaskRepo — used by task-create, task-list, task-update, task-complete skills.
   const workingDocsRepo = new WorkingDocsRepo(pool, logger);
+  // Convert the executive profile's writing voice into the pinned writing-style document (#2837).
+  // A boot step, not a SQL migration: it writes through WorkingDocsRepo. Idempotent: any document
+  // at the path means it already ran. ExecutiveProfileService seeds the shipped default on a fresh
+  // install, which this correctly reports as 'default'.
+  // TODO(#2839): remove with the executive_profile tables
+  const writingStyleOutcome = await migrateWritingStyleFromProfile({ pool, docs: workingDocsRepo, logger });
+  logger.info({ outcome: writingStyleOutcome }, 'Writing-style conversion from executive profile');
   // #2322: parked agendas and the post-call pipeline share this store.
   const agendaStore = new AgendaStore(workingDocsRepo, logger);
   // Who Curia contacted for a task (#2312): tools write it, and a task's rows close when it ends.
