@@ -22,14 +22,19 @@ describeIf('writing-style conversion from the executive profile', () => {
   // cleanup must never touch a database the guard rejected.
   let guardPassed = false;
   let savedCurrentVersionId: number | null = null;
+  // The shared directory log's body before the test (null = it did not exist).
+  let savedLogBody: string | null = null;
 
   async function cleanDocs(): Promise<void> {
     await pool.query('DELETE FROM working_documents WHERE path = $1', [WRITING_STYLE_PATH]);
-    // The directory log this conversion wrote (only if it carries our entry).
-    await pool.query(
-      `DELETE FROM working_documents WHERE path = $1 AND body LIKE '%Converted the executive profile%'`,
-      [logPathForDocument(WRITING_STYLE_PATH)],
-    );
+    // The directory log is shared and may predate this test: put it back exactly as it was
+    // (delete it only if the test created it) instead of dropping other entries.
+    const logPath = logPathForDocument(WRITING_STYLE_PATH);
+    if (savedLogBody === null) {
+      await pool.query('DELETE FROM working_documents WHERE path = $1', [logPath]);
+    } else {
+      await pool.query('UPDATE working_documents SET body = $2 WHERE path = $1', [logPath, savedLogBody]);
+    }
   }
 
   async function seedProfile(writingVoice: unknown): Promise<void> {
@@ -49,6 +54,11 @@ describeIf('writing-style conversion from the executive profile', () => {
     docs = new WorkingDocsRepo(pool, logger);
     const { rows } = await pool.query<{ version_id: number }>('SELECT version_id FROM executive_profile_current');
     savedCurrentVersionId = rows[0]?.version_id ?? null;
+    const log = await pool.query<{ body: string }>(
+      'SELECT body FROM working_documents WHERE path = $1',
+      [logPathForDocument(WRITING_STYLE_PATH)],
+    );
+    savedLogBody = log.rows[0]?.body ?? null;
   });
 
   beforeEach(async () => {

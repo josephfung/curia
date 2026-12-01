@@ -17,7 +17,6 @@
  * and the audit logger must be connected before events start flowing.
  */
 
-import { migrateWritingStyleFromProfile } from './writing-style/migrate-profile.js';
 import * as path from 'node:path';
 import { createRequire } from 'node:module';
 import { runner } from 'node-pg-migrate';
@@ -210,6 +209,7 @@ import { IntentChecker } from './intent/intent-check.js';
 import { principalOrgDomainSet } from './contacts/non-org-domains.js';
 import { TaskOutreachService, taskLookupFrom } from './dispatch/task-outreach-capability.js';
 import { WorkingDocsRepo } from './db/working-docs-repo.js';
+import { migrateWritingStyleFromProfile } from './writing-style/migrate-profile.js';
 import { ApprovalTriggerService } from './autonomy/approval-trigger.js';
 import { ApprovalDelivery } from './autonomy/approval-delivery.js';
 import { ReactionApprovalMapper } from './autonomy/reaction-approval-mapper.js';
