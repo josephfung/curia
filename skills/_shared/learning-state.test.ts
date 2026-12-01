@@ -94,9 +94,10 @@ describe('learning-state config accessors', () => {
 
   it('supersedes a pending voice proposal by whole-object write', async () => {
     const { store } = fakeStore();
-    await writeVoiceProposal(store, { status: 'pending', generatedAt: 'g1', guide: 'first' });
-    await writeVoiceProposal(store, { status: 'pending', generatedAt: 'g2', guide: 'second' });
-    expect(await readVoiceProposal(store)).toEqual({ status: 'pending', generatedAt: 'g2', guide: 'second' });
+    const edit = (proposed: string) => ({ current: null, proposed, evidence: 'Case 1' });
+    await writeVoiceProposal(store, { status: 'pending', generatedAt: 'g1', edits: [edit('- first')] });
+    await writeVoiceProposal(store, { status: 'pending', generatedAt: 'g2', edits: [edit('- second')] });
+    expect(await readVoiceProposal(store)).toEqual({ status: 'pending', generatedAt: 'g2', edits: [edit('- second')] });
     await writeVoiceProposal(store, null);
     expect(await readVoiceProposal(store)).toBeNull();
   });
@@ -210,12 +211,39 @@ describe('learning-state config accessors', () => {
 
   it('rejects a voice proposal missing generatedAt (incomplete contract)', async () => {
     const { store } = fakeStore({
-      [VOICE_PROPOSAL_KEY]: JSON.stringify({ status: 'pending', guide: 'g' }),
+      [VOICE_PROPOSAL_KEY]: JSON.stringify({
+        status: 'pending',
+        edits: [{ current: null, proposed: '- x', evidence: 'e' }],
+      }),
     });
     const { logger, warnCalls } = fakeLogger();
     expect(await readVoiceProposal(store, logger)).toBeNull();
     expect(warnCalls).toHaveLength(1);
     expect(warnCalls[0]![0]).toMatchObject({ key: VOICE_PROPOSAL_KEY });
+  });
+
+  it('rejects a voice proposal holding a malformed edit', async () => {
+    const { store } = fakeStore({
+      [VOICE_PROPOSAL_KEY]: JSON.stringify({
+        status: 'pending',
+        generatedAt: 'g',
+        edits: [{ current: null, proposed: null, evidence: 'e' }],
+      }),
+    });
+    const { logger, warnCalls } = fakeLogger();
+    expect(await readVoiceProposal(store, logger)).toBeNull();
+    expect(warnCalls[0]![1]).toMatch(/failed to parse/);
+  });
+
+  it('discards a pre-#2801 full-guide proposal by name, not as corruption', async () => {
+    const { store } = fakeStore({
+      [VOICE_PROPOSAL_KEY]: JSON.stringify({ status: 'pending', generatedAt: 'g', guide: '- old' }),
+    });
+    const { logger, warnCalls } = fakeLogger();
+    expect(await readVoiceProposal(store, logger)).toBeNull();
+    expect(warnCalls).toHaveLength(1);
+    expect(warnCalls[0]![0]).toMatchObject({ key: VOICE_PROPOSAL_KEY });
+    expect(warnCalls[0]![1]).toMatch(/pre-#2801/);
   });
 
   it('keeps a digest item written before createdAt existed, and does not write', async () => {

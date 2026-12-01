@@ -17,6 +17,7 @@ import type {
   UpdateEventQueryParams,
 } from 'nylas';
 import type { Logger } from '../../logger.js';
+import { grantSafeErrorFields } from '../../principal-mailboxes/error-fields.js';
 import { ATTENDEE_RSVP_STATUS_KEYS } from './attendee-input.js';
 import type { CalendarAttendeeInput } from './attendee-input.js';
 
@@ -476,7 +477,7 @@ export class NylasCalendarClient {
       });
       return this.normalizeEvent(response.data);
     } catch (err) {
-      this.log.error({ err, calendarId, eventId }, 'Nylas getEvent failed');
+      this.log.error({ ...grantSafeErrorFields(err), calendarId, eventId }, 'Nylas getEvent failed');
       throw err;
     }
   }
@@ -545,9 +546,13 @@ export class NylasCalendarClient {
       if (changes.description !== undefined) requestBody.description = changes.description;
       if (changes.location !== undefined) requestBody.location = changes.location;
       if (changes.start !== undefined || changes.end !== undefined) {
+        // Nylas rejects a timespan holding one bound ("`when` object has invalid keys", #2824).
+        if (!changes.start || !changes.end) {
+          throw new Error(`Event time change needs both start and end; ${changes.start ? 'end' : 'start'} is missing`);
+        }
         requestBody.when = {
-          ...(changes.start ? { start_time: this.toUnixSeconds(changes.start, 'start') } : {}),
-          ...(changes.end ? { end_time: this.toUnixSeconds(changes.end, 'end') } : {}),
+          start_time: this.toUnixSeconds(changes.start, 'start'),
+          end_time: this.toUnixSeconds(changes.end, 'end'),
           ...(changes.recurrence && changes.timezone
             ? { start_timezone: changes.timezone, end_timezone: changes.timezone }
             : {}),

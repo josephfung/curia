@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildVoiceGuidePrompt, parsePendingDiffs } from './voice-learn-logic.js';
+import { buildVoiceGuideEditsPrompt, parsePendingDiffs } from './voice-learn-logic.js';
 
 const SAMPLE_DIFFS = `
 # Pending voice diffs
@@ -171,16 +171,17 @@ Congratulations again; dinner reservation confirmed for eight guests.
   });
 });
 
-describe('buildVoiceGuidePrompt', () => {
-  it('includes the current guide and the draft/sent pairs and asks for an updated guide', () => {
+describe('buildVoiceGuideEditsPrompt', () => {
+  it('includes the current guide and the draft/sent pairs and asks for edits, allowing none', () => {
     const pairs = parsePendingDiffs(SAMPLE_DIFFS);
-    const prompt = buildVoiceGuidePrompt('Existing guide: writes short.', pairs);
+    const prompt = buildVoiceGuideEditsPrompt('Existing guide: writes short.', pairs);
     expect(prompt).toContain('Existing guide: writes short.');
     expect(prompt).toContain('Best regards'); // from a draft body
     expect(prompt).toMatch(/how a specific principal writes/i);
+    expect(prompt).toContain('{"edits": []}');
   });
 
   it('handles an empty current guide', () => {
-    expect(buildVoiceGuidePrompt('', parsePendingDiffs(SAMPLE_DIFFS))).toMatch(/how a specific principal writes/i);
+    expect(buildVoiceGuideEditsPrompt('', parsePendingDiffs(SAMPLE_DIFFS))).toMatch(/how a specific principal writes/i);
   });
 });

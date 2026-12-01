@@ -1133,6 +1133,25 @@ interface SkillActivatedPayload {
   conversationId: string;
 }
 
+// Intent labels the after-the-turn intent check can give a live principal turn (#2765).
+// A closed list: each label but `none` names an on-demand skill whose need shows in the
+// principal's own words. Grow it only alongside the check's prompt and evaluation set.
+export const INTENT_LABELS = ['scheduling', 'none'] as const;
+export type IntentLabel = (typeof INTENT_LABELS)[number];
+
+// IntentCheckedPayload — the intent check's labels for one live principal turn (#2765).
+// Ids and labels only, never the message text. Whether the turn activated the matching
+// skill is in skill.activated (same taskEventId), so agreement is computed by the report.
+interface IntentCheckedPayload {
+  /** The agent.task the turn ran as; on voice, the turn's inbound.message. */
+  taskEventId: string;
+  conversationId: string;
+  channelId: string;
+  labels: IntentLabel[];
+  /** The model that labelled the turn. */
+  model: string;
+}
+
 // SecretAccessedPayload — emitted by the execution layer whenever a skill calls ctx.secret().
 // Records which skill accessed which secret, from which agent/task — never the secret value.
 // This is the primary audit trail for secrets isolation (spec 06, Secrets Isolation).
@@ -2072,6 +2091,14 @@ export interface SkillActivatedEvent extends BaseEvent {
   payload: SkillActivatedPayload;
 }
 
+// IntentCheckedEvent — published by the system layer's intent check after a live principal
+// turn has replied (#2765). parentEventId is the turn's taskEventId.
+export interface IntentCheckedEvent extends BaseEvent {
+  type: 'intent.checked';
+  sourceLayer: 'system';
+  payload: IntentCheckedPayload;
+}
+
 // HumanDecisionEvent — published by the dispatch layer when a human resolves an approval gate.
 // parentEventId references the event (e.g., outbound.message, message.held) that triggered the gate.
 export interface HumanDecisionEvent extends BaseEvent {
@@ -2563,6 +2590,7 @@ export type BusEvent =
   | ModelFallbackEngagedEvent  // #813: primary tier model unavailable, routing to fallback tier
   | ContextBudgetEvent        // #24: context budget utilization per LLM call
   | SkillActivatedEvent       // #2764: skill body + tools entered the turn (by path)
+  | IntentCheckedEvent        // #2765: after-the-turn intent labels for a live principal turn
   | HumanDecisionEvent       // Spec 10: human-in-the-loop decision record (approve/deny/etc.)
   | AuthorizationDecisionEvent // Spec 09 / #1379: authorization gate allow/deny/escalate audit
   | SecretAccessedEvent      // Spec 06: secrets isolation audit trail (name only, never value)
@@ -3203,6 +3231,17 @@ export function createSkillActivated(
     sourceLayer: 'agent',
     payload: rest,
     parentEventId,
+  };
+}
+
+export function createIntentChecked(payload: IntentCheckedPayload): IntentCheckedEvent {
+  return {
+    id: randomUUID(),
+    timestamp: new Date(),
+    type: 'intent.checked',
+    sourceLayer: 'system',
+    payload,
+    parentEventId: payload.taskEventId,
   };
 }
 

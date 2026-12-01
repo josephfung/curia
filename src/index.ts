@@ -205,6 +205,7 @@ import { TaskRepo } from './db/task-repo.js';
 import { TaskOutreachRepo } from './dispatch/task-outreach.js';
 import { DisclosureDecisionRecorder, DisclosureDecisionsRepo } from './autonomy/disclosure-decisions.js';
 import { OutreachMatcher } from './dispatch/outreach-matcher.js';
+import { IntentChecker } from './intent/intent-check.js';
 import { principalOrgDomainSet } from './contacts/non-org-domains.js';
 import { TaskOutreachService, taskLookupFrom } from './dispatch/task-outreach-capability.js';
 import { WorkingDocsRepo } from './db/working-docs-repo.js';
@@ -3238,6 +3239,15 @@ async function main(): Promise<void> {
   }
   const infraLlmRouter = new LLMProviderRouter(modelRegistry, providerRegistry);
   const infraLlmService = new InfraLlmService(infraLlmRouter, modelRouter, bus, logger, modelRegistry);
+  // After-the-turn intent check (#2765): labels each live principal turn once it has finished,
+  // for the report on whether on-demand skills load when the principal's words call for them.
+  const intentChecker = new IntentChecker({
+    bus,
+    logger,
+    infraLlm: (scope) => infraLlmService.scoped(scope),
+    fastModel: () => modelRouter.resolve('fast').model,
+  });
+  voiceRuntimeRef?.setIntentCheck(intentChecker);
 
   // Execution layer — services wired here are injected per-skill based on their
   // capability-gated declarations. outboundGateway gives email skills their send path.
@@ -4292,6 +4302,7 @@ async function main(): Promise<void> {
       taskStatus: (id) => taskRepo.getTask(id).then((t) => t?.status ?? null),
     }),
     taskProgress: taskRepo,
+    intentCheck: intentChecker,
   });
   dispatcher.register();
   // Deferred delegations wake in the originating conversation (#1893). The
@@ -4843,7 +4854,7 @@ async function main(): Promise<void> {
     }
     // A background summarization pass may still be inside its LLM call. Wait
     // for it to persist before pool.end(), or the persist fails and logs a
-    // warn on every deploy (#2266).
+    // failure log on every deploy (#2266).
     try {
       await memory.drainSummarization();
     } catch (err) {

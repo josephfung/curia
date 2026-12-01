@@ -47,6 +47,26 @@ describe('normalizeTimestamp', () => {
     expect(() => normalizeTimestamp('not-a-date', tz)).toThrow('Invalid timestamp');
   });
 
+  it('rejects an impossible day on an offset-aware string instead of rolling it over', () => {
+    expect(() => normalizeTimestamp('2027-02-30T14:00:00Z', 'America/Toronto')).toThrow(/Invalid timestamp/);
+    expect(() => normalizeTimestamp('2027-04-31T14:00:00-04:00', 'America/Toronto')).toThrow(/Invalid timestamp/);
+    expect(() => normalizeTimestamp('2027-02-29T14:00:00+0100', 'America/Toronto')).toThrow(/Invalid timestamp/);
+  });
+
+  it('accepts a real leap day on an offset-aware string', () => {
+    expect(normalizeTimestamp('2028-02-29T14:00:00Z', 'America/Toronto')).toBe('2028-02-29T14:00:00.000Z');
+  });
+
+  it('checks the calendar date on an expanded-year string', () => {
+    expect(() => normalizeTimestamp('+002027-02-30T14:00:00Z', tz)).toThrow(/Invalid timestamp/);
+    expect(normalizeTimestamp('+002027-03-02T14:00:00Z', tz)).toBe('2027-03-02T14:00:00.000Z');
+  });
+
+  it('rejects an offset-aware string that is not an ISO 8601 date', () => {
+    expect(() => normalizeTimestamp('Feb 30 2027 14:00 GMT+0000', tz)).toThrow(/Invalid timestamp/);
+    expect(() => normalizeTimestamp('Tue, 02 Mar 2027 14:00:00 GMT', tz)).toThrow(/Invalid timestamp/);
+  });
+
   it('throws on empty string after trim', () => {
     expect(() => normalizeTimestamp('   ', tz)).toThrow('Invalid timestamp');
   });

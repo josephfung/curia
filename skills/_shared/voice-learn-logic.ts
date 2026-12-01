@@ -91,15 +91,15 @@ function isNearTotalRewrite(draft: string, sent: string): boolean {
 
 /**
  * Build the prompt for the weekly LLM voice-learning pass: given the current voice guide and
- * the parsed (draft, sent) diff pairs since the last run, ask the model to return an updated
- * guide. Replaces the old heuristic scoring/threshold machinery — the LLM now does the
- * inference over tone, phrasing, structure, etc. directly from the raw diffs.
+ * the parsed (draft, sent) diff pairs since the last run, ask the model for specific edits to the
+ * guide as `{"edits": [...]}` (parsed by parseVoiceGuideEdits). An empty list is a valid answer,
+ * so a run whose evidence changes nothing proposes nothing (#2801).
  */
-export function buildVoiceGuidePrompt(currentGuide: string, pairs: ParsedDiffPair[]): string {
+export function buildVoiceGuideEditsPrompt(currentGuide: string, pairs: ParsedDiffPair[]): string {
   const diffs = pairs
     .map(
       (p, i) =>
-        `### Edit ${i + 1}\nDRAFT (assistant wrote):\n${p.draftBody.trim()}\n\nSENT (principal actually sent):\n${p.sentBody.trim()}`,
+        `### Case ${i + 1}\nDRAFT (assistant wrote):\n${p.draftBody.trim()}\n\nSENT (principal actually sent):\n${p.sentBody.trim()}`,
     )
     .join('\n\n---\n\n');
   return [
@@ -111,11 +111,20 @@ export function buildVoiceGuidePrompt(currentGuide: string, pairs: ParsedDiffPai
     'Current guide (may be empty):',
     currentGuide.trim() || '(none yet)',
     '',
-    'Return an UPDATED guide as concise markdown bullet guidance (no preamble). Fold in the new',
-    'evidence; keep still-valid points; drop nothing without reason. Focus on durable, general',
-    'patterns, not one-off wording.',
+    'Propose only the changes this evidence supports: durable, general patterns, not one-off wording.',
+    'Do not reword a rule that already says what the evidence shows. If nothing needs to change,',
+    'return no edits.',
     '',
-    '## Recent edits',
+    'Reply with JSON only, no prose:',
+    '{"edits": [{"current": string | null, "proposed": string | null, "evidence": string}]}',
+    '- current: one whole line copied exactly from the current guide that this edit changes, or',
+    '  null to add a new rule.',
+    '- proposed: the replacement line, or null to remove `current`. A new rule is one markdown',
+    '  bullet line ("- ...").',
+    '- evidence: which cases support it, briefly (e.g. "Cases 2, 5: cut the greeting").',
+    'Return {"edits": []} when nothing should change.',
+    '',
+    '## Recent cases',
     diffs,
   ].join('\n');
 }

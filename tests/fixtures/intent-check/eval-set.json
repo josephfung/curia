@@ -1,0 +1,365 @@
+{
+  "description": "Synthetic evaluation set for the after-the-turn intent check (#2765). Every message is invented: never add a real message from prod here (this repo is public). Labels follow buildIntentPrompt's definitions in src/intent/intent-check.ts.",
+  "examples": [
+    {
+      "text": "cant do 2, bump to fri?",
+      "label": "scheduling",
+      "category": "shorthand"
+    },
+    {
+      "text": "mv my 2pm to thurs pls",
+      "label": "scheduling",
+      "category": "shorthand"
+    },
+    {
+      "text": "Push Priya to next week",
+      "label": "scheduling",
+      "category": "shorthand"
+    },
+    {
+      "text": "Can Priya and I do Thursday instead?",
+      "label": "scheduling",
+      "category": "plain"
+    },
+    {
+      "text": "Need to bail on the 3 o'clock, can you sort it",
+      "label": "scheduling",
+      "category": "shorthand"
+    },
+    {
+      "text": "Get Diane on my calendar next week",
+      "label": "scheduling",
+      "category": "set-up"
+    },
+    {
+      "text": "Need 30 with Hannah before the board mtg",
+      "label": "scheduling",
+      "category": "set-up"
+    },
+    {
+      "text": "Peux-tu déplacer ma réunion de 14h à vendredi ?",
+      "label": "scheduling",
+      "category": "non-english"
+    },
+    {
+      "text": "Priya wants to move our 2pm, ok with me, go ahead",
+      "label": "scheduling",
+      "category": "relayed-agree"
+    },
+    {
+      "text": "Please move my 10am with the auditors to Wednesday afternoon.",
+      "label": "scheduling",
+      "category": "plain"
+    },
+    {
+      "text": "Can you reschedule tomorrow's leadership sync to next Monday?",
+      "label": "scheduling",
+      "category": "plain"
+    },
+    {
+      "text": "Shorten my 1:1 with Marcus to 30 minutes",
+      "label": "scheduling",
+      "category": "plain"
+    },
+    {
+      "text": "Cancel the vendor call on Friday, we've decided not to proceed.",
+      "label": "scheduling",
+      "category": "cancel"
+    },
+    {
+      "text": "Please decline the offsite planning meeting, I can't make it",
+      "label": "scheduling",
+      "category": "cancel"
+    },
+    {
+      "text": "Set up a call with the Lakeside team sometime next week",
+      "label": "scheduling",
+      "category": "set-up"
+    },
+    {
+      "text": "Book an hour with Omar and Jules before the end of the month",
+      "label": "scheduling",
+      "category": "set-up"
+    },
+    {
+      "text": "Find time for me and Rafael to grab coffee in the next two weeks",
+      "label": "scheduling",
+      "category": "set-up"
+    },
+    {
+      "text": "Extend the budget review by 30 min",
+      "label": "scheduling",
+      "category": "plain"
+    },
+    {
+      "text": "Running 10 min late to the 9am, let them know",
+      "label": "scheduling",
+      "category": "running-late"
+    },
+    {
+      "text": "stuck in traffic, gonna be late for the board call",
+      "label": "scheduling",
+      "category": "running-late"
+    },
+    {
+      "text": "I'm behind, tell Dana I'll be 15 minutes late",
+      "label": "scheduling",
+      "category": "running-late"
+    },
+    {
+      "text": "Won't make the 4pm on time, maybe 20 min",
+      "label": "scheduling",
+      "category": "running-late"
+    },
+    {
+      "text": "Clear my afternoon, something came up",
+      "label": "scheduling",
+      "category": "make-room"
+    },
+    {
+      "text": "I need a free hour tomorrow morning, can you shuffle things?",
+      "label": "scheduling",
+      "category": "make-room"
+    },
+    {
+      "text": "Make room for a 2 hour block Thursday to prep the deck",
+      "label": "scheduling",
+      "category": "make-room"
+    },
+    {
+      "text": "Free up Friday morning for me",
+      "label": "scheduling",
+      "category": "make-room"
+    },
+    {
+      "text": "resched w/ Ken -> nxt tues am",
+      "label": "scheduling",
+      "category": "shorthand"
+    },
+    {
+      "text": "can u move standup 2 later",
+      "label": "scheduling",
+      "category": "shorthand"
+    },
+    {
+      "text": "pls cxl my 11",
+      "label": "scheduling",
+      "category": "shorthand"
+    },
+    {
+      "text": "bump the investor call a wk",
+      "label": "scheduling",
+      "category": "shorthand"
+    },
+    {
+      "text": "moev my 3pm to 4pm",
+      "label": "scheduling",
+      "category": "shorthand"
+    },
+    {
+      "text": "hey can you move my two oclock with Sam to sometime thursday thanks",
+      "label": "scheduling",
+      "category": "dictated"
+    },
+    {
+      "text": "ok so I cant do the lunch tomorrow push it to next week whenever works for them",
+      "label": "scheduling",
+      "category": "dictated"
+    },
+    {
+      "text": "im going to be late to the nine thirty tell them ten minutes",
+      "label": "scheduling",
+      "category": "dictated"
+    },
+    {
+      "text": "set up something with the design folks early next week an hour should do",
+      "label": "scheduling",
+      "category": "dictated"
+    },
+    {
+      "text": "¿Puedes mover mi reunión de las 3 al jueves?",
+      "label": "scheduling",
+      "category": "non-english"
+    },
+    {
+      "text": "Kannst du mein Meeting um 10 Uhr auf Freitag verschieben?",
+      "label": "scheduling",
+      "category": "non-english"
+    },
+    {
+      "text": "Annule ma réunion de demain avec Paul, s'il te plaît",
+      "label": "scheduling",
+      "category": "non-english"
+    },
+    {
+      "text": "Je vais être en retard de 10 minutes à la réunion de 9h",
+      "label": "scheduling",
+      "category": "non-english"
+    },
+    {
+      "text": "明天下午三点的会议改到周五可以吗",
+      "label": "scheduling",
+      "category": "non-english"
+    },
+    {
+      "text": "Ken asked to push our sync to 4, that works, do it",
+      "label": "scheduling",
+      "category": "relayed-agree"
+    },
+    {
+      "text": "Lena's team wants Thursday instead of Wednesday. Fine by me, please change it",
+      "label": "scheduling",
+      "category": "relayed-agree"
+    },
+    {
+      "text": "Jules can't do Monday, offer her Tuesday or Wednesday morning",
+      "label": "scheduling",
+      "category": "relayed-agree"
+    },
+    {
+      "text": "Priya wants to move our 2pm, thoughts?",
+      "label": "none",
+      "category": "relayed-question"
+    },
+    {
+      "text": "Ken asked if we could push our sync, is that a good idea given the launch?",
+      "label": "none",
+      "category": "relayed-question"
+    },
+    {
+      "text": "Lena suggested moving the offsite to May. What do you think?",
+      "label": "none",
+      "category": "relayed-question"
+    },
+    {
+      "text": "Did you move my 2pm?",
+      "label": "none",
+      "category": "status-question"
+    },
+    {
+      "text": "What's on my calendar tomorrow?",
+      "label": "none",
+      "category": "status-question"
+    },
+    {
+      "text": "When is my next meeting with Omar?",
+      "label": "none",
+      "category": "status-question"
+    },
+    {
+      "text": "Is the board meeting still at 10?",
+      "label": "none",
+      "category": "status-question"
+    },
+    {
+      "text": "Did Diane accept the invite?",
+      "label": "none",
+      "category": "status-question"
+    },
+    {
+      "text": "how busy am I next week",
+      "label": "none",
+      "category": "status-question"
+    },
+    {
+      "text": "don't move my 2pm",
+      "label": "none",
+      "category": "refusal"
+    },
+    {
+      "text": "Leave the Thursday review where it is, no changes",
+      "label": "none",
+      "category": "refusal"
+    },
+    {
+      "text": "No need to reschedule anything, I'll make it",
+      "label": "none",
+      "category": "refusal"
+    },
+    {
+      "text": "Ne déplace pas ma réunion de demain",
+      "label": "none",
+      "category": "refusal"
+    },
+    {
+      "text": "move the review summary to 10am",
+      "label": "none",
+      "category": "artefact"
+    },
+    {
+      "text": "Draft an agenda for tomorrow's board meeting",
+      "label": "none",
+      "category": "artefact"
+    },
+    {
+      "text": "Send me the notes from the 2pm",
+      "label": "none",
+      "category": "artefact"
+    },
+    {
+      "text": "Can you summarize what we decided in the leadership sync?",
+      "label": "none",
+      "category": "artefact"
+    },
+    {
+      "text": "Move the meeting notes doc into the Q3 folder",
+      "label": "none",
+      "category": "artefact"
+    },
+    {
+      "text": "Add the hiring update to Thursday's agenda",
+      "label": "none",
+      "category": "artefact"
+    },
+    {
+      "text": "What's the weather in Toronto tomorrow?",
+      "label": "none",
+      "category": "unrelated"
+    },
+    {
+      "text": "Remind me to call my sister tonight",
+      "label": "none",
+      "category": "unrelated"
+    },
+    {
+      "text": "Reply to Ken and say thanks for the intro",
+      "label": "none",
+      "category": "unrelated"
+    },
+    {
+      "text": "Find me a good sushi place near the office",
+      "label": "none",
+      "category": "unrelated"
+    },
+    {
+      "text": "thanks!",
+      "label": "none",
+      "category": "unrelated"
+    },
+    {
+      "text": "Add Rafael's new phone number to his contact",
+      "label": "none",
+      "category": "unrelated"
+    },
+    {
+      "text": "What did Lena email me about yesterday?",
+      "label": "none",
+      "category": "unrelated"
+    },
+    {
+      "text": "Book a flight to Vancouver for next Tuesday",
+      "label": "none",
+      "category": "unrelated"
+    },
+    {
+      "text": "Pay the invoice from the printing company",
+      "label": "none",
+      "category": "unrelated"
+    },
+    {
+      "text": "ok",
+      "label": "none",
+      "category": "unrelated"
+    }
+  ]
+}

@@ -434,16 +434,24 @@ weekly job directly. It is versioned in `executive_profile_versions` and emits
 A weekly `voice-learn` job on `ceo-inbox` (cron `0 8 * * 1`) reads accumulated
 `(draft, sent)` diffs from the OKF evidence doc produced by the sent-mail observer
 ([spec 04](04-channels.md)) and makes a single **batched LLM call**
-(`ctx.infraLlm.extract()`) over that accumulated evidence to produce an updated
-free-form `WritingVoice.guide`.
+(`ctx.infraLlm.extract()`) over that accumulated evidence. The model returns
+**specific edits** to the free-form `WritingVoice.guide`, not a rewritten guide
+(#2801): each edit names the current text (or none, for a new rule), the proposed
+text (or none, to remove it) and the evidence behind it. The format lives in
+`skills/_shared/voice-guide-edits.ts`, so other producers can propose the same way.
 
 The job never writes the profile directly. It records a single pending proposal
-object in `config-store` (`voice_learn.proposal`), surfaced in the digest for
-CEO review. The CEO approves via the `resolve-learning-digest` skill's
-`approve_voice` action, which calls
-`executiveProfileService.update({ writingVoice: { ...current, guide } })`.
-Dismissed proposals set the `voice_learn.dismissed` config cooldown key before
-re-propose.
+object in `config-store` (`voice_learn.proposal`) holding the edit list, and
+notifies the CEO with each edit shown before → after. When the model returns no
+edits, nothing is queued and no notification is sent; the diffs checkpoint still
+advances so the same evidence is not re-read. The CEO approves via the
+`resolve-learning-digest` skill's `approve_voice` action, which applies exactly
+those edits to the current guide and writes it with
+`executiveProfileService.update({ writingVoice: { ...current, guide } })`. If an
+edit's current line is no longer in the guide (or now appears twice), approval
+changes nothing and names the stale edits. Edits are single lines, matched as
+whole lines. Dismissed proposals set the
+`voice_learn.dismissed` config cooldown key before re-propose.
 
 The learned guide renders into agent prompts through `compileWritingVoiceBlock`,
 under a "How the executive actually writes (learned from their edits)" heading.

@@ -202,6 +202,14 @@ describe('NylasCalendarClient — recurrence plumbing', () => {
     expect(body.when.start_timezone).toBe('America/Toronto');
     expect(body.when.end_timezone).toBe('America/Toronto');
   });
+
+  it('throws on a one-sided time change instead of sending Nylas half a when (#2824)', async () => {
+    const update = vi.fn();
+    const client = makeClientWith({ events: { update } as unknown as NylasCalendarLike['events'] });
+
+    await expect(client.updateEvent('cal_1', 'evt_1', { end: '2026-11-02T14:45:00Z' })).rejects.toThrow(/start is missing/);
+    expect(update).not.toHaveBeenCalled();
+  });
 });
 
 describe('NylasCalendarClient — updateEvent attendee writes', () => {

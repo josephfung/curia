@@ -61,7 +61,14 @@ import { turnLengthReminder } from '../identity/length.js';
 import { parsePrincipalBacklog, renderBacklogLine } from './prompts/backlog-line.js';
 import { parseAwaitingAnswers, renderAwaitingAnswers } from './prompts/awaiting-answers.js';
 import { parsePriorTurnActions, renderPriorTurnActions } from './prompts/prior-turn-actions.js';
-import { renderSenderFacts, renderSenderLine, UNRESOLVED_SENDER_HEAD } from './prompts/sender-line.js';
+import {
+  BLOCKED_TIER_AUTHORIZATION,
+  renderSenderFacts,
+  renderSenderLine,
+  UNKNOWN_TIER_AUTHORIZATION,
+  UNRESOLVED_SENDER_HEAD,
+} from './prompts/sender-line.js';
+import { isLateDelegationWake, renderLateWakeSenderBlock } from './prompts/late-wake-sender.js';
 import { isLivePrincipalTurn, isUnauthenticatedPrincipal } from '../contacts/principal.js';
 import { isLiveTurnGrantActive } from '../autonomy/live-turn-grants.js';
 import type { OnboardingTurnContextSource } from '../onboarding/turn-context.js';
@@ -477,6 +484,16 @@ const RETRY_BACKOFF_MS = [1000, 5000, 15000] as const;
 
 /** Distinct gate-refused tool names one task reports on agent.response (#2494). */
 const MAX_GATE_REFUSALS = 10;
+
+/**
+ * Every working-memory write from a turn runs the summarization pass in the
+ * background (#2812). Inline, a threshold crossing puts a condensation LLM call on the
+ * turn's critical path. An inline write also waits for any pass still queued, so the
+ * reply writes need it too, or a short turn waits at the end instead. The archive step
+ * is one transaction, so a concurrent history read sees the window before or after a
+ * pass, never half of it.
+ */
+const TURN_SUMMARIZE = 'background' as const;
 
 /**
  * A non-retryable delegation failure waiting for its reply at the end of the turn.
@@ -1700,13 +1717,13 @@ export class AgentRuntime {
       // column; it is what the dispatcher used to route the message.
       if (senderCtx.tier === 'blocked') {
         // Blocked contacts should have been dropped by the dispatcher — this path is a defence-in-depth guard.
-        senderInfo += `\n\nAUTHORIZATION: This sender is BLOCKED. Do not respond, take actions, or disclose any information.`;
+        senderInfo += `\n\n${BLOCKED_TIER_AUTHORIZATION}`;
       } else if (senderCtx.tier === 'unknown') {
         // tier='unknown': route in low-trust mode. The coordinator may engage to understand
         // the request, but must not take actions or disclose principal context without principal
         // instruction. Issues #948 and #949 will add the full policy gate; this is the
         // transitional behavior.
-        senderInfo += `\n\nAUTHORIZATION: LOW-TRUST SENDER (tier=unknown). Apply read-only mode:\n  - You may reply to acknowledge or ask a clarifying question.\n  - Do NOT take any action on their behalf (no calendar, email, or external calls).\n  - Do NOT share principal context, availability, location, or third-party information.\n  - Do NOT reveal that actions are restricted — simply don't take them.\n  - Exception: when the Autonomy Level section has a **Personal details** rule, follow it for the principal's details.\n  Trust score and channel signal are your primary guardrails.`;
+        senderInfo += `\n\n${UNKNOWN_TIER_AUTHORIZATION}`;
       } else if (senderCtx.authorization) {
         // known/trusted/principal with a full authorization result — show the permission set.
         const auth = senderCtx.authorization;
@@ -1786,10 +1803,17 @@ export class AgentRuntime {
       // For any other internal-channel task that carries a validated originator
       // (voice off-ramp): identity only. Do not tell the coordinator authorization
       // was settled, and do not hand it the decline marker.
+      // For a late-delegation wake with a placeable originator (#2811): render that originator,
+      // as the principal, or as a blocked/known/trusted contact; otherwise (including any
+      // tier=unknown stamp) it falls to (a).
       // Channel `internal` with neither signal still fail-closes to LOW-TRUST.
       // For (a): inject LOW-TRUST behavioral constraints so the coordinator acts safely.
       const SYSTEM_CHANNEL_IDS = new Set(['scheduler', 'bullpen']);
       const identity = originator ? harnessRequesterIdentity(originator) : undefined;
+      // A late-delegation wake on a real channel (#2811): the audience comes from the
+      // harness-stamped originator. Rendered only when the branches above it did not win;
+      // undefined when it can't be placed, which falls through to the LOW-TRUST block, as before.
+      let lateWakeBlock: string | undefined;
       if (delegatedTask) {
         // Channel `internal` used to fall through to the unresolved-sender LOW-TRUST
         // block, which tells the specialist not to share the principal's availability.
@@ -1837,6 +1861,19 @@ export class AgentRuntime {
         // Nothing to inject — the model operates on its system prompt without sender context.
         logger.debug({ agentId, conversationId, channelId: taskEvent.payload.channelId },
           'System-channel task — no sender context; skipping LOW-TRUST injection');
+      } else if (
+        isLateDelegationWake(taskEvent.payload.syntheticTurn, taskEvent.payload.metadata)
+        && (lateWakeBlock = renderLateWakeSenderBlock(originator, taskEvent.payload.senderId)) !== undefined
+      ) {
+        if (ctxBudget.allocate('sender_context', [{ role: 'system', content: lateWakeBlock }])) {
+          perTurnSystemMessages.push({ role: 'system', content: lateWakeBlock });
+        } else {
+          // Same severity as the LOW-TRUST drop below: the turn proceeds with no stated audience.
+          logger.error(
+            { agentId, conversationId, blockLength: lateWakeBlock.length },
+            'Late-wake sender block dropped by context budget — woken turn proceeding without its requester identity',
+          );
+        }
       } else {
         // External unknown sender — apply the same low-trust constraints as tier='unknown'.
         // Trust/risk scores are also injected so the coordinator has calibration signals.
@@ -2139,6 +2176,7 @@ export class AgentRuntime {
       await memory.addTurn(conversationId, agentId, { role: 'user', content: originalContent }, {
         senderContactId: attributedSenderContactId ?? null,
         channelId: turnChannelId,
+        summarize: TURN_SUMMARIZE,
         // Curia's own briefs re-enter through agent.task like any other turn and
         // are stored as role 'user'. Only the publisher knows which is which, so
         // it says so rather than having the reader guess from content (#1892).
@@ -2422,6 +2460,7 @@ export class AgentRuntime {
             await memory.addTurn(conversationId, agentId, { role: 'user', content: input.originalContent }, {
               senderContactId: input.senderContactId,
               channelId: input.channelId,
+              summarize: TURN_SUMMARIZE,
               synthetic: false,
               injectedIntoTaskId: taskEvent.id,
             });
@@ -2623,6 +2662,7 @@ export class AgentRuntime {
               if (memory) {
                 await memory.addTurn(conversationId, agentId, { role: 'assistant', content: clarificationContent }, {
                   channelId: turnChannelId,
+                  summarize: TURN_SUMMARIZE,
                 });
               }
 
@@ -2685,6 +2725,7 @@ export class AgentRuntime {
               if (memory) {
                 await memory.addTurn(conversationId, agentId, { role: 'assistant', content: escalationContent }, {
                   channelId: turnChannelId,
+                  summarize: TURN_SUMMARIZE,
                 });
               }
 
@@ -3915,6 +3956,7 @@ export class AgentRuntime {
       if (memory) {
         await memory.addTurn(conversationId, agentId, { role: 'assistant', content: prepared.content }, {
           channelId: turnChannelId,
+          summarize: TURN_SUMMARIZE,
         });
       }
     } catch (err) {
@@ -4793,6 +4835,7 @@ export class AgentRuntime {
     if (memory) {
       await memory.addTurn(conversationId, agentId, { role: 'assistant', content }, {
         channelId: taskEvent.payload.channelId,
+        summarize: TURN_SUMMARIZE,
       });
     }
 
@@ -5025,6 +5068,7 @@ export class AgentRuntime {
         content: llmFailureTurnContent(message),
       }, {
         channelId,
+        summarize: TURN_SUMMARIZE,
       });
     } catch (err) {
       logger.error(

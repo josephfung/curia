@@ -45,7 +45,29 @@ PY
 
 WORKDIR /app
 COPY docker/speech/requirements.txt .
+# torch first, from PyTorch's CPU-only index (see requirements.txt). --index-url, not
+# --extra-index-url, so no other requirements.txt line can resolve from that index.
+# torch's own unpinned dependencies (filelock, sympy, jinja2, ...) do come from it.
+RUN grep -E '^torch==' requirements.txt > /tmp/torch.txt \
+    && pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu -r /tmp/torch.txt \
+    && rm /tmp/torch.txt
 RUN pip install --no-cache-dir -r requirements.txt
+# Fail the build if a CUDA torch, or any CUDA runtime package, got in anyway (e.g. a
+# dependency bump that pins a torch the CPU line above no longer satisfies).
+RUN python - <<'PY'
+from importlib.metadata import distributions, version
+
+cuda = sorted(
+    d.metadata["Name"]
+    for d in distributions()
+    if d.metadata["Name"].lower().startswith(("nvidia-", "triton"))
+)
+if cuda:
+    raise SystemExit(f"CUDA packages in a CPU-only image: {cuda}")
+if not version("torch").endswith("+cpu"):
+    raise SystemExit(f"torch {version('torch')} is not the CPU build")
+print("torch:", version("torch"))
+PY
 # Fail the build, not the first call, if uvicorn found no WebSocket implementation.
 # Without one it answers /stt's upgrade with 404 while /tts still works (#2470).
 RUN python - <<'PY'

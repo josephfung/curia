@@ -9,5 +9,10 @@ websockets==15.0.1
 numpy==2.2.6
 samplerate==0.2.4
 sherpa-onnx==2.0.3
+# CPU-only torch, for pocket-tts. The PyPI torch wheel for linux x86_64 is the CUDA
+# build and drags in ~4GB of nvidia-* and triton this CPU-only service never loads.
+# The +cpu build exists only on PyTorch's index, so the Dockerfile installs this line
+# from there first; the plain install below then finds it already satisfied.
+torch==2.15.0+cpu
 pocket-tts==4.0.1
 moonshine-voice==0.1.6

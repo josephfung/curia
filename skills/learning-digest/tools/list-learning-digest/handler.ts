@@ -28,10 +28,10 @@ export class ListLearningDigestHandler implements ToolHandler {
             pruneExpiredCompletionDigest((await readNumberedCompletionDigest(store, ctx.log)).map),
           )
         : [];
-      const guideText = guide?.status === 'pending' ? guide.guide : null;
+      const voiceEdits = guide?.status === 'pending' ? guide.edits : null;
 
       const sections = [
-        renderVoiceGuideSection(guideText),
+        renderVoiceGuideSection(voiceEdits),
         renderCompletionSection(completion_items),
       ]
         .filter(Boolean)
@@ -40,11 +40,11 @@ export class ListLearningDigestHandler implements ToolHandler {
       return {
         success: true,
         data: {
-          voice_guide: guideText,
+          voice_edits: voiceEdits,
           completion_items,
           sections_markdown: sections,
           message:
-            !guideText && completion_items.length === 0
+            !voiceEdits && completion_items.length === 0
               ? 'No pending learning-digest items.'
               : undefined,
         },

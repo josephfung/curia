@@ -31,6 +31,7 @@ How reviewers weigh findings, including what not to raise, is in `docs/dev/revie
 ## Tests, docs and migrations
 
 - **Test each new branch:** assert returned values and audit rows, not just that a call happened. *(missing or weak tests)*
+- **Tests can fail:** no test that passes with the behaviour wrong (assertions only behind an `if` or `catch`, a `try` that swallows the failure); each negative case's fixture passes every guard except the one under test. Disable the guard under test (or restore the old behaviour) and watch the assertion fail, not an import. *(tests that can't fail)*
 - **Own your rows:** integration tests clean up and count only rows they created; never assert on table-wide counts. *(test isolation)*
 - **Scenario checks:** each critical check must fail a wrong run and pass a correct one; bind it to the specific tool call or task. *(scenario / smoke precision)*
 - **PR size against the issue's `size:` label:** count production lines (tests and docs excluded); split or relabel before opening. *(scope creep)*
