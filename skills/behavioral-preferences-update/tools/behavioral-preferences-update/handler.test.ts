@@ -2,8 +2,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { BehavioralPreferencesUpdateHandler } from './handler.js';
-import type { ToolContext } from '../../src/skills/types.js';
-import type { OfficeIdentity } from '../../src/identity/types.js';
+import type { ToolContext } from '../../../../src/skills/types.js';
+import type { OfficeIdentity } from '../../../../src/identity/types.js';
 
 function makeContext(overrides: Partial<ToolContext> = {}): ToolContext {
   return {

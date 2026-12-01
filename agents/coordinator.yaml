@@ -180,8 +180,6 @@ pinned_skills:
   # Learning review surface only (producers stay on ceo-inbox via learning-jobs)
   - learning-digest
   # Narrow / standalone pins (polymorphic — do not pull sibling tools)
-  # behavioral-preferences-update: standing office preferences (#2837).
-  - behavioral-preferences-update
   # bullpen: reply to inter-agent threads on the thread itself — the correct,
   # visible tool for acknowledging a mention, so it is never mis-routed to a
   # human channel (#1609).
@@ -205,6 +203,8 @@ pinned_skills:
   # Sign-in code screens / task outreach (#2764 §2): listed single-tool skills.
   - verification
   - record-outreach
+  # behavioral-preferences-update: standing office preferences, split out of executive-profile (#2837).
+  - behavioral-preferences-update
   # Channel sends (#2764): messaging bundle covers the principal-reach channels.
   - messaging
   - config-store
