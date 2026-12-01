@@ -4,7 +4,6 @@ import { DocWriteHandler } from './handler.js';
 import type { ToolContext } from '../../../../src/skills/types.js';
 import type { WorkingDocsRepo, WorkingDocRow } from '../../../../src/db/working-docs-repo.js';
 import { AgentRegistry } from '../../../../src/agents/agent-registry.js';
-import { WRITING_STYLE_PATH } from '../../../../src/writing-style/document.js';
 
 const silentLog = pino({ level: 'silent' });
 
@@ -722,52 +721,6 @@ describe('DocWriteHandler', () => {
       (ctx as { humanApproved?: boolean }).humanApproved = true;
       expect((await new DocWriteHandler().execute(ctx)).success).toBe(true);
       expect(create).toHaveBeenCalled();
-    });
-
-    // #2837 (R9): ceo-inbox pins the writing style document to read it, and pinning grants
-    // write. Drain turns carry untrusted mail, so only the coordinator may change the voice.
-    describe('writing style document (#2837)', () => {
-      function styleCtx(agentId: string, input: Record<string, unknown>, repo: WorkingDocsRepo): ToolContext {
-        const registry = new AgentRegistry();
-        registry.register('ceo-inbox', { role: 'specialist', description: 'inbox', pinnedDocPaths: [SHARED, WRITING_STYLE_PATH] });
-        registry.register('coordinator', { role: 'coordinator', description: 'coord', pinnedDocPaths: [WRITING_STYLE_PATH] });
-        const ctx = makeCtx(input, repo) as unknown as Record<string, unknown>;
-        ctx.agentId = agentId;
-        ctx.agentRegistry = registry;
-        return ctx as unknown as ToolContext;
-      }
-
-      it('refuses ceo-inbox in every mode, without touching the repo', async () => {
-        for (const input of [
-          { path: WRITING_STYLE_PATH, mode: 'create', type: 'agent-settings', body: 'x' },
-          { path: WRITING_STYLE_PATH, mode: 'section-edit', section: 'Sign-off', body: 'x' },
-        ]) {
-          const repo = makeRepo();
-          const result = await new DocWriteHandler().execute(styleCtx('ceo-inbox', input, repo));
-          expect(result.success, input.mode).toBe(false);
-          if (!result.success) expect(result.error).toMatch(/writing style/i);
-          expect(repo.read).not.toHaveBeenCalled();
-        }
-      });
-
-      it('lets the coordinator write it', async () => {
-        const create = vi.fn().mockResolvedValue(makeDoc({ path: WRITING_STYLE_PATH }));
-        const repo = makeRepo({ read: vi.fn().mockResolvedValue(null), create });
-        const result = await new DocWriteHandler().execute(styleCtx('coordinator', {
-          path: WRITING_STYLE_PATH, mode: 'create', type: 'agent-settings', body: 'x',
-        }, repo));
-        expect(result.success).toBe(true);
-        expect(create).toHaveBeenCalled();
-      });
-
-      it('still lets ceo-inbox write its other /shared/ documents', async () => {
-        const create = vi.fn().mockResolvedValue(makeDoc({ path: SHARED }));
-        const repo = makeRepo({ read: vi.fn().mockResolvedValue(null), create });
-        const result = await new DocWriteHandler().execute(styleCtx('ceo-inbox', {
-          path: SHARED, mode: 'create', type: 'agent-settings', body: 'x',
-        }, repo));
-        expect(result.success).toBe(true);
-      });
     });
   });
 

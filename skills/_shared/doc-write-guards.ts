@@ -7,16 +7,6 @@ import type { WorkingDocRow } from '../../src/db/working-docs-repo.js';
 import { isSharedDocPath } from '../../src/memory/durable-doc-prefixes.js';
 import { PRINCIPAL_SEND_LEDGER_PREFIX } from '../../src/skills/principal-send/send-ledger.js';
 import { EDITABLE_BY_KEY, editableBy } from '../../src/memory/console-only-docs.js';
-import { WRITING_STYLE_PATH } from '../../src/writing-style/document.js';
-
-/**
- * The one agent allowed to change the principal's writing style (#2837, R9). ceo-inbox pins
- * the document so it can draft in the principal's voice, and pinning normally grants write;
- * but its drain turns read untrusted mail, so a pin there must stay read-only. Before the
- * document existed only the coordinator could change the voice (executive-profile-update);
- * this keeps that boundary. Deliberately narrow: one path, not an access-mode feature.
- */
-const WRITING_STYLE_WRITER = 'coordinator';
 
 /**
  * `/shared/` write guard (#2338): declaring a path in `pinned_context` is the
@@ -24,19 +14,11 @@ const WRITING_STYLE_WRITER = 'coordinator';
  * call with no agent (or no roster to check) is refused. Two writers bypass it:
  * the console, which does not go through doc-write, and a principal-approved
  * re-execution (ADR-018), which carries no agentId and is the principal's own
- * decision. The writing style document is narrower still: only the coordinator may write it,
- * whoever else declares it (see WRITING_STYLE_WRITER). Returns an error, or null to allow.
+ * decision. Returns an error, or null to allow.
  */
 export function sharedPathWriteError(ctx: ToolContext, normalizedPath: string, tool = 'doc-write'): string | null {
   if (!isSharedDocPath(normalizedPath)) return null;
   if (ctx.humanApproved) return null;
-  if (normalizedPath === WRITING_STYLE_PATH && ctx.agentId !== WRITING_STYLE_WRITER) {
-    ctx.log.warn(
-      { path: normalizedPath, agentId: ctx.agentId ?? null },
-      `${tool}: refused a writing style write from an agent other than the coordinator`,
-    );
-    return `${normalizedPath} is the principal's writing style, and only the principal's chief of staff (the coordinator) changes it, on the principal's request. Leave it unchanged.`;
-  }
   const declared = ctx.agentId ? ctx.agentRegistry?.get(ctx.agentId)?.pinnedDocPaths : undefined;
   if (declared?.includes(normalizedPath)) return null;
   ctx.log.warn(
