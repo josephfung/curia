@@ -6,7 +6,6 @@ import { createEstimateCostUsd } from '../../../../src/agents/llm/pricing.js';
 import type { EventBus } from '../../../../src/bus/bus.js';
 import type { LLMProvider, LLMResponse } from '../../../../src/agents/llm/provider.js';
 import type { ExecutiveProfile } from '../../../../src/executive/types.js';
-import { parsePendingDiffs } from '../../../../skills/_shared/voice-learn-logic.js';
 import {
   CALIBRATION_AGENT_ID,
   calibrateVoiceDraft,
@@ -18,7 +17,6 @@ import { CALL_CONCURRENCY } from '../../../../src/onboarding/deep-dive/calibrati
 import type { CalibrationCase } from '../../../../src/onboarding/deep-dive/calibration-sample.js';
 import type { HistorySummary } from '../../../../src/onboarding/deep-dive/history-summary.js';
 import { CALIBRATION_MAX_FAILED_CALLS } from '../../../../src/onboarding/deep-dive/limits.js';
-import { CALIBRATION_PAIRS_PATH } from '../../../../src/onboarding/deep-dive/paths.js';
 import { CHECK_WITH_YOU_HEADING, DRAFT_PREAMBLE, GUIDE_HEADING } from '../../../../src/onboarding/deep-dive/prompts.js';
 
 const STANDARD = 'claude-sonnet-4-6';
@@ -93,16 +91,6 @@ function setup(over: {
   const published: Array<Record<string, unknown>> = [];
   const bus = { publish: vi.fn(async (_layer: string, event: Record<string, unknown>) => void published.push(event)) } as unknown as EventBus;
 
-  const docs = new Map<string, { body: string; version: number; frontmatter?: Record<string, unknown> }>();
-  const workingDocsRepo = {
-    read: vi.fn(async (path: string) => docs.get(path) ?? null),
-    create: vi.fn(async (d: { path: string; body: string; frontmatter: Record<string, unknown> }) =>
-      void docs.set(d.path, { body: d.body, version: 1, frontmatter: d.frontmatter })),
-    update: vi.fn(async (path: string, d: { body: string }) => {
-      docs.set(path, { body: d.body, version: 2 });
-      return { ok: true };
-    }),
-  };
   // The profile's own guide is not what is tested: the draft's is.
   const executiveProfile = {
     get: (): ExecutiveProfile => ({
@@ -115,7 +103,6 @@ function setup(over: {
 
   const deps: CalibrationDeps = {
     mailboxes: { list: async () => [{ id: 'mb1' }] as never, ceoClient: async () => ({}) as never },
-    workingDocsRepo: workingDocsRepo as never,
     providerRouter: { id: 'fake', chat } as unknown as LLMProvider,
     modelRouter,
     bus,
@@ -128,7 +115,7 @@ function setup(over: {
   };
   const run = (draftBody = DRAFT) => calibrateVoiceDraft(deps, { draftBody, summary: SUMMARY, mailboxIds: ['mb1'] });
   const summaryLine = () => info.mock.calls.find((c) => c[1] === 'voice calibration: finished')?.[0] as Record<string, unknown> | undefined;
-  return { run, chat, published, docs, gather, summaryLine };
+  return { run, chat, published, gather, summaryLine };
 }
 
 describe('calibrateVoiceDraft', () => {
@@ -166,18 +153,6 @@ describe('calibrateVoiceDraft', () => {
     const firstDraft = t.chat.mock.calls[0]![0].messages[0]!.content as string;
     expect(firstDraft).toContain('Keep it short');
     expect(firstDraft).not.toContain('An older guide');
-  });
-
-  it('stores every shadow pair, console-only, in the voice-learn diff format', async () => {
-    const t = setup();
-    await t.run();
-    const doc = t.docs.get(CALIBRATION_PAIRS_PATH)!;
-    expect(doc.frontmatter).toMatchObject({ editable_by: 'console' });
-    expect(doc.body.match(/^## Diff — draft calibration-r\d-(learn|current|candidate) ↔ sent re\d+$/gm)).toHaveLength(100);
-    expect(doc.body).toContain('### Draft\n\nHELLO draft\n\n### Sent\n\nDone 0.');
-    // parsePendingDiffs reads the format; it drops these fixtures' pairs as total rewrites (no shared
-    // words), so give the drafts words in common with the replies first.
-    expect(parsePendingDiffs(doc.body.replace(/HELLO draft|SKIP draft/g, 'Done 0. thanks'))).not.toHaveLength(0);
   });
 
   it('leaves the draft as it was when no round beats its guide', async () => {

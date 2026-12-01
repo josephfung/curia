@@ -5,7 +5,7 @@ import {
   renderVoiceGuideEdits,
   toVoiceGuideEdit,
   type VoiceGuideEdit,
-} from './voice-guide-edits.js';
+} from '../../src/executive/voice-guide-edits.js';
 
 const GUIDE = '- Writes short.\n- Signs off "Best regards".\n- Never uses emoji.';
 

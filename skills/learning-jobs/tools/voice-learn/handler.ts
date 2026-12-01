@@ -8,7 +8,7 @@
 import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skills/types.js';
 import { ConfigStore } from '../../../../src/memory/config-store.js';
 import { buildVoiceGuideEditsPrompt, parsePendingDiffs } from '../../../_shared/voice-learn-logic.js';
-import { applyVoiceGuideEdits, parseVoiceGuideEdits } from '../../../_shared/voice-guide-edits.js';
+import { applyVoiceGuideEdits, parseVoiceGuideEdits } from '../../../../src/executive/voice-guide-edits.js';
 import { PENDING_DIFFS_PATH } from '../../../ceo-inbox/tools/ceo-inbox-sent-observe/handler.js';
 import { writeVoiceProposal } from '../../../_shared/learning-state.js';
 import { buildVoiceProposalNotification } from '../../../_shared/learning-digest.js';

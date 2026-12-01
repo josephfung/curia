@@ -333,7 +333,6 @@ async function calibrateStage(
   // Built field by field, as for drafting: no wider bag is spread into it.
   const calibrationDeps: CalibrationDeps = {
     mailboxes: deps.mailboxes,
-    workingDocsRepo: deps.workingDocsRepo,
     providerRouter: deps.providerRouter,
     modelRouter: deps.modelRouter,
     bus: deps.bus,
@@ -412,7 +411,7 @@ async function storeSummary(deps: RunDeps, summary: HistorySummary): Promise<voi
  * Create a durable doc owned by no task, or replace an earlier run's. Console-only: agents read
  * untrusted mail, so no agent's doc-write may rewrite what later stages and the principal trust.
  */
-export async function writeConsoleOnlyDoc(deps: Pick<RunDeps, 'workingDocsRepo'>, path: string, type: string, title: string, body: string): Promise<void> {
+async function writeConsoleOnlyDoc(deps: RunDeps, path: string, type: string, title: string, body: string): Promise<void> {
   const frontmatter = { title, [EDITABLE_BY_KEY]: EDITABLE_BY_CONSOLE };
   const existing = await deps.workingDocsRepo.read(path);
   if (existing === null) {

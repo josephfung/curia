@@ -1,9 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createSilentLogger } from '../../../../src/logger.js';
-import { applyVoiceGuideEdits, type VoiceGuideEdit } from '../../../../src/executive/voice-guide-edits.js';
+import type { VoiceGuideEdit } from '../../../../src/executive/voice-guide-edits.js';
 import {
   CalibrationAborted,
-  composeEdits,
   runCalibrationRounds,
   type LoopDeps,
 } from '../../../../src/onboarding/deep-dive/calibration-loop.js';
@@ -57,7 +56,6 @@ describe('runCalibrationRounds', () => {
 
     expect(result.stopReason).toBe('no-edits');
     expect(result.rounds).toEqual([{ round: 1, edits: [rule('- Skip the greeting')], wins: 15, losses: 0, noVotes: 0, kept: true }]);
-    expect(result.edits).toEqual([rule('- Skip the greeting')]);
     expect(result.guide).toBe(`${START}\n- Skip the greeting`);
     // Round 1: 35 learn + 15 current + 15 candidate; round 2: 35 learn, then no edits.
     expect(draft).toHaveBeenCalledTimes(100);
@@ -74,7 +72,6 @@ describe('runCalibrationRounds', () => {
     expect(result.stopReason).toBe('not-better');
     expect(result.rounds).toHaveLength(1);
     expect(result.rounds[0]).toMatchObject({ kept: false, wins: 0, losses: 15 });
-    expect(result.edits).toEqual([]);
     expect(result.guide).toBe(START);
     expect(result.examples).toEqual([]);
     expect(proposeEdits).toHaveBeenCalledTimes(1);
@@ -104,7 +101,7 @@ describe('runCalibrationRounds', () => {
     expect(result.rounds[0]).toMatchObject({ wins: 9, losses: 0, noVotes: 6, kept: false });
   });
 
-  it('stops after at most three rounds, composing every kept edit against the start guide', async () => {
+  it('stops after at most three rounds, each building on the guide the last one kept', async () => {
     const { d, proposeEdits } = deps({
       edits: [
         [rule('- Skip the greeting')],
@@ -118,12 +115,6 @@ describe('runCalibrationRounds', () => {
     expect(result.stopReason).toBe('max-rounds');
     expect(result.rounds.map((r) => r.kept)).toEqual([true, true, true]);
     expect(proposeEdits).toHaveBeenCalledTimes(3);
-    expect(result.edits).toEqual([
-      { current: null, proposed: '- Skip the greeting unless it is a first contact', evidence: 'replies show it; first contacts get one' },
-      { current: '- Keep it short', proposed: '- Keep it under five lines', evidence: 'replies are short' },
-    ]);
-    // The proposal, applied to the start guide, is exactly the guide the last round scored.
-    expect(applyVoiceGuideEdits(START, result.edits).guide).toBe(result.guide);
     expect(result.guide).toBe('- Keep it under five lines\n- Sign off with "Best"\n- Skip the greeting unless it is a first contact');
   });
 
@@ -142,9 +133,7 @@ describe('runCalibrationRounds', () => {
     const result = await runCalibrationRounds(d, START, LEARN, HELD);
     // Round 1: 35 + 15 + 15; round 2: 35 + 15 (no current redraft); round 3: 35 learn, then no edits.
     expect(draft).toHaveBeenCalledTimes(65 + 50 + 35);
-    expect(result.pairs.filter((p) => p.role === 'current')).toHaveLength(15);
-    expect(result.pairs.filter((p) => p.role === 'candidate')).toHaveLength(30);
-    expect(result.pairs.filter((p) => p.role === 'learn')).toHaveLength(105);
+    expect(result.rounds.map((r) => r.kept)).toEqual([true, true]);
   });
 
   it('shows the judge the candidate as A on some cases and as B on others', async () => {
@@ -161,7 +150,7 @@ describe('runCalibrationRounds', () => {
     });
     const result = await runCalibrationRounds(d, START, LEARN, HELD);
     expect(result.stopReason).toBe('no-edits');
-    expect(result.edits).toEqual([rule('- Skip the greeting')]);
+    expect(result.guide).toBe(`${START}\n- Skip the greeting`);
     expect(judge).toHaveBeenCalledTimes(15);
   });
 
@@ -204,36 +193,11 @@ describe('runCalibrationRounds', () => {
     });
     const result = await runCalibrationRounds(d, START, LEARN, HELD);
     expect(result.stopReason).toBe('too-many-failures');
-    expect(result.edits).toEqual([rule('- A')]);
     expect(result.guide).toBe(`${START}\n- A`);
   });
 
   it('propagates any other error', async () => {
     const { d } = deps({ draft: async () => { throw new Error('bug'); } });
     await expect(runCalibrationRounds(d, START, LEARN, HELD)).rejects.toThrow('bug');
-  });
-});
-
-describe('composeEdits', () => {
-  const e = (current: string | null, proposed: string | null, evidence = 'x'): VoiceGuideEdit => ({ current, proposed, evidence });
-
-  it('folds a change to a line an earlier edit wrote into that edit', () => {
-    expect(composeEdits([e('- A', '- B', 'one')], [e('- B', '- C', 'two')])).toEqual([e('- A', '- C', 'one; two')]);
-  });
-
-  it('drops a rule added and then removed', () => {
-    expect(composeEdits([e(null, '- New')], [e('- New', null)])).toEqual([]);
-  });
-
-  it('drops a change that is undone', () => {
-    expect(composeEdits([e('- A', '- B')], [e('- B', '- A')])).toEqual([]);
-  });
-
-  it('turns a replaced line that is then removed into a removal', () => {
-    expect(composeEdits([e('- A', '- B', 'one')], [e('- B', null, 'two')])).toEqual([e('- A', null, 'one; two')]);
-  });
-
-  it('adds edits to untouched lines as they are', () => {
-    expect(composeEdits([e('- A', '- B')], [e('- C', '- D'), e(null, '- E')])).toEqual([e('- A', '- B'), e('- C', '- D'), e(null, '- E')]);
   });
 });

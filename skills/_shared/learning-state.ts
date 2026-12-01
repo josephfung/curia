@@ -10,7 +10,7 @@ import type { ConfigStore } from '../../src/memory/config-store.js';
 import type { Logger } from '../../src/logger.js';
 import type { MatchConfidence } from './sent-observe-match.js';
 import { readScoped, writeScoped, scopedKey, type MailboxStateScope } from './mailbox-state.js';
-import { toVoiceGuideEdit, type VoiceGuideEdit } from './voice-guide-edits.js';
+import { toVoiceGuideEdit, type VoiceGuideEdit } from '../../src/executive/voice-guide-edits.js';
 
 /** Same namespace as the watermark/idle-backoff/checkpoint/dismiss-cooldown keys. */
 export const LEARNING_STATE_NAMESPACE = 'ceo_inbox';

@@ -9,8 +9,7 @@
 //   3. runs the rounds (calibration-loop.ts): shadow replies on the standard tier with the tier's
 //      reasoning setting, as triage drafts, with the voice the profile will hold once the guide is
 //      imported; edits and judgements on the powerful tier;
-//   4. stores every shadow pair in the voice-learn diff format (CALIBRATION_PAIRS_PATH);
-//   5. when a round was kept, returns the draft with the calibrated guide and a section on how it
+//   4. when a round was kept, returns the draft with the calibrated guide and a section on how it
 //      was tested (calibration-draft.ts). Nothing here writes the profile: the Review imports it.
 //
 // It never throws: a failure is returned as a `failed` record, and the deep dive hands off the
@@ -20,12 +19,9 @@ import type { EventBus } from '../../bus/bus.js';
 import type { LLMProvider } from '../../agents/llm/provider.js';
 import type { ModelRouter } from '../../agents/llm/model-router.js';
 import type { ModelRegistry } from '../../agents/llm/model-registry.js';
-import type { WorkingDocsRepo } from '../../db/working-docs-repo.js';
 import type { ExecutiveProfileService } from '../../executive/service.js';
 import type { Logger } from '../../logger.js';
-import { EDITABLE_BY_CONSOLE, EDITABLE_BY_KEY } from '../../memory/console-only-docs.js';
 import type { PrincipalMailboxes } from '../../principal-mailboxes/service.js';
-import { formatDiffBlock } from '../../executive/voice-diffs.js';
 import { parseVoiceGuideEdits } from '../../executive/voice-guide-edits.js';
 import { findDraftGuide, renderTestedSection, rewriteDraft } from './calibration-draft.js';
 import { gatherCalibrationCases, type GatherDeps } from './calibration-gather.js';
@@ -34,7 +30,6 @@ import {
   runCalibrationRounds,
   type LoopDeps,
   type LoopResult,
-  type ShadowPair,
 } from './calibration-loop.js';
 import {
   buildCalibrationEditsPrompt,
@@ -54,16 +49,13 @@ import {
   CALIBRATION_REVIEW_MAX_TOKENS,
   CALIBRATION_SAMPLE_SIZE,
 } from './limits.js';
-import { CALIBRATION_PAIRS_PATH } from './paths.js';
 import type { VoiceCalibrationRecord } from './state.js';
 
 /** agentId on the llm.call events the calibration publishes. */
 export const CALIBRATION_AGENT_ID = 'system:onboarding-voice-calibration';
-const PAIRS_DOC_TYPE = 'voice-calibration-pairs';
 
 export interface CalibrationDeps {
   mailboxes: Pick<PrincipalMailboxes, 'list' | 'ceoClient'>;
-  workingDocsRepo: Pick<WorkingDocsRepo, 'read' | 'create' | 'update'>;
   providerRouter: LLMProvider;
   modelRouter: ModelRouter;
   bus: EventBus;
@@ -150,31 +142,6 @@ async function callModel<T>(
   return parsed;
 }
 
-/** The pairs doc: every shadow reply against what was sent, in the voice-learn diff format. */
-export function pairsDocBody(pairs: readonly ShadowPair[]): string {
-  return (
-    'Shadow replies from the onboarding writing-voice calibration (#2802), each against the reply the principal sent. ' +
-    'Draft ids name the round and the guide: learn (the round\'s starting guide), current and candidate (held-back drafts).\n' +
-    pairs
-      .map((p) =>
-        formatDiffBlock(
-          {
-            messageId: p.case.messageId,
-            draftId: `calibration-r${p.round}-${p.role}`,
-            threadId: p.case.threadId,
-            draftBody: p.draft,
-            sentSubject: p.case.subject,
-            sentRecipients: p.case.recipients,
-            sentAt: p.case.sentAt,
-          },
-          p.case.sentBody,
-          p.case.mailboxId,
-        ),
-      )
-      .join('')
-  );
-}
-
 /** Stop reasons caused by failures rather than by the evidence: the run failed, it did not test the guide. */
 const FAILURE_STOPS: ReadonlySet<string> = new Set(['too-many-failures', 'edits-failed', 'too-few-drafts']);
 
@@ -211,7 +178,7 @@ export async function calibrateVoiceDraft(deps: CalibrationDeps, input: Calibrat
       reason: record.reason,
       rounds: record.rounds.length,
       keptRounds: record.rounds.filter((r) => r.kept).length,
-      edits: loop?.edits.length ?? 0,
+      edits: record.rounds.filter((r) => r.kept).reduce((n, r) => n + r.edits, 0),
       calls: record.calls,
       failedCalls: record.failedCalls,
       spendUsd: record.spendUsd,
@@ -272,9 +239,8 @@ export async function calibrateVoiceDraft(deps: CalibrationDeps, input: Calibrat
         callModel(deps, ledger, 'powerful', buildJudgePrompt(c.received, c.sentBody, a, b), CALIBRATION_REVIEW_MAX_TOKENS, parseJudgeVerdict, 'judgement'),
     };
     loop = await (deps.rounds ?? runCalibrationRounds)(loopDeps, parts.guide, learn, heldBack);
-    await storePairs(loop.pairs);
 
-    if (loop.edits.length === 0) {
+    if (!loop.rounds.some((r) => r.kept)) {
       // Failures that kept every round from being scored are a failed run, not a guide that tested fine.
       return { status: FAILURE_STOPS.has(loop.stopReason) ? 'failed' : 'unchanged', reason: loop.stopReason, body: null };
     }
@@ -285,30 +251,6 @@ export async function calibrateVoiceDraft(deps: CalibrationDeps, input: Calibrat
       loop.examples.map((e) => ({ subject: e.case.subject, sent: e.case.sentBody, draft: e.draft })),
     );
     return { status: 'calibrated', reason: `stopped: ${loop.stopReason}`, body: rewriteDraft(parts, loop.guide, tested) };
-  }
-
-  /** Best-effort: the pairs are a record of the run, not its result; a failed write is logged and the run goes on. */
-  async function storePairs(pairs: readonly ShadowPair[]): Promise<void> {
-    try {
-      // Console-only, like the summary and the drafts: no agent's doc-write may rewrite it.
-      const frontmatter = { title: 'Voice calibration pairs', [EDITABLE_BY_KEY]: EDITABLE_BY_CONSOLE };
-      const body = pairsDocBody(pairs);
-      const existing = await deps.workingDocsRepo.read(CALIBRATION_PAIRS_PATH);
-      if (existing === null) {
-        await deps.workingDocsRepo.create({ path: CALIBRATION_PAIRS_PATH, type: PAIRS_DOC_TYPE, frontmatter, body, taskId: null });
-        return;
-      }
-      const written = await deps.workingDocsRepo.update(CALIBRATION_PAIRS_PATH, {
-        type: PAIRS_DOC_TYPE,
-        frontmatter,
-        body,
-        taskId: null,
-        expectedVersion: existing.version,
-      });
-      if (!written.ok) logger.error({ path: CALIBRATION_PAIRS_PATH }, 'voice calibration: the shadow pairs doc changed while it was being replaced; not stored');
-    } catch (err) {
-      logger.error({ err, path: CALIBRATION_PAIRS_PATH }, 'voice calibration: could not store the shadow pairs');
-    }
   }
 
   function skipped(reason: string, fields: Record<string, unknown> = {}): Outcome {

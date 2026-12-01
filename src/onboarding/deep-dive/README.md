@@ -198,114 +198,49 @@ a cap marks `coverage.truncated`.
 
 ## Writing-voice calibration (#2802)
 
-The voice draft describes how the principal writes; the calibration tests that description
-before the principal sees it. It writes shadow replies to emails the principal actually answered,
-compares them with what they sent, and refines the draft's guide, so the principal reviews a tested
-guide once, in the Review, and is not asked to review it again afterwards.
+A deep-dive stage between drafting and the hand-off (`run.ts` `calibrateStage`, logic in
+`calibration.ts`). It tests the writing-voice draft's guide (the lines under `## Guide`) on emails
+the principal actually answered and refines it, so the principal reviews a tested guide once, in
+the Review. Nothing writes the profile: the Review imports the guide as before.
 
-**When.** A deep-dive stage between drafting and the hand-off (`run.ts` `calibrateStage`, logic in
-`calibration.ts`). It works on the writing-voice draft's guide: the lines under `## Guide`, a
-heading the drafting prompt fixes. A draft without that section, or with an empty one, is skipped.
+**Once per run.** The run state's `calibration` record is set `running` before anything is spent. A
+resumed run that finds it still `running` marks it `failed` and hands off the draft as written, so
+an interrupted calibration is never paid for twice. **A calibration failure never fails the deep
+dive.**
 
-**Once per run.** The run state's `calibration` record is set `running` before anything is spent.
-A resumed run (the watcher or boot, after a crash) that finds it still `running` marks it `failed`
-and hands off the draft as written: an interrupted calibration is never paid for twice. A finished
-record (`calibrated`, `unchanged`, `skipped`, `failed`) is skipped on resume. A forced re-run of
-the deep dive is a new run and calibrates its new draft. The stage touches `updatedAt` while it
-runs, as the scan does, so it never looks stalled. **A calibration failure never fails the deep
-dive:** the draft goes to the Review as it was written.
+**Sample** (`calibration-gather.ts`, `calibration-sample.ts`). A paced Nylas read of the
+principal's `Re:` replies from before `VOICE_PRE_AI_CUTOFF`, ordered by `pickPreAiVoiceSample`.
+When nothing predates the cutoff, it reads forward from the voice sample's oldest mail instead. For
+each reply, its thread gives the email it answered, which must come from a person. Replies are
+classed by a text heuristic (decline, scheduling, acknowledgement, substantive, other) and 50 are
+taken one type at a time. Fewer than 30 skips the run before any model call; a read cut short by
+Nylas errors or caps is recorded `failed` instead. 15 cases, evenly spaced, are held back for the
+whole run and never reach the edits call.
 
-**Sample** (`calibration-gather.ts`, `calibration-sample.ts`). The run reads the stored history
-summary (principal addresses, voice-sample ids) and makes its own paced Nylas read.
+**Rounds** (`calibration-loop.ts`), at most 3:
 
-- **Pre-cutoff replies.** Each mailbox's Sent folder strictly before `VOICE_PRE_AI_CUTOFF` is
-  listed newest first, until 2 × `CALIBRATION_POOL_SIZE` replies or `CALIBRATION_MAX_LISTED`
-  messages.
-- **Oldest-mail fallback.** It runs only when those listings finish with nothing before the
-  cutoff. A listing that ended early runs no fallback, as in the scan. It lists Sent mail forward
-  from the earliest date among the first voice-sample messages in 30-day spans, up to
-  `CALIBRATION_FALLBACK_SPAN_DAYS`, until enough replies are listed.
-- **Replies.** A reply has a `Re:` subject and a thread. Replies are ordered by
-  `pickPreAiVoiceSample`: newest pre-cutoff first, else oldest first, distinct first recipients
-  first, forwards and self-only mail skipped.
-- **The email each reply answers.** Read in that order. The thread up to the reply
-  (`listMessages` with `threadId`, 1 request) gives the latest message from someone else. Its
-  sender must be a person (`classifyEmailSender`). Then both bodies are fetched (2 requests), with
-  quoted history cut and capped as for the voice sample (`voiceBody`). This stops at
-  `CALIBRATION_POOL_SIZE` cases.
-- **Reply types.** Each reply is classed by a heuristic on its text, first match wins: decline,
-  scheduling, acknowledgement (≤ 25 words), substantive (≥ 120 words), other.
-- **The sample.** `CALIBRATION_SAMPLE_SIZE` (50) cases are taken one type at a time in turn,
-  keeping the picker's order within each type.
-- **Too few.** Fewer than `CALIBRATION_HOLDOUT_SIZE` + `CALIBRATION_MIN_LEARN` (30) cases skips
-  the run with a logged reason, before any model call; the draft is handed off as written. When the read was
-  cut short (Nylas errors or caps), the run is recorded `failed` instead: the shortfall says nothing
-  about the mailbox.
-- **Budget.** `CALIBRATION_MAX_REQUESTS`. The listings stop early enough to leave 3 requests per
-  pooled case. A 404 skips a case. Transient Nylas failures skip a case, and 5 of them end the
-  read. Any other error (auth) fails the run before it spends on models.
+1. Shadow replies to the 35 learning cases with the current guide, on the **standard** tier with
+   its reasoning setting, given the voice as `executive-profile-get` returns it with the guide under
+   test in place.
+2. One **powerful**-tier edits call over (draft, sent) pairs, returning #2801 edits applied with
+   `applyVoiceGuideEdits`. The answered emails are left out, so an outsider's text cannot steer the
+   rules.
+3. Shadow replies to the held-back cases with the candidate guide (the current guide's come from the
+   round that kept it).
+4. One blind **powerful**-tier judgement per held-back case; the candidate alternates between A and B.
+5. The round is kept only when the candidate wins more than it loses, with at least two thirds
+   judged. Otherwise the loop stops.
 
-**Split.** `CALIBRATION_HOLDOUT_SIZE` (15) cases, evenly spaced through the sample, are held back.
-The rest are the learning set. The split is fixed for the run, and held-back cases never reach
-the edits call.
+It also stops on no usable edits, edits that only undo kept ones, too few learning drafts, or more
+than `CALIBRATION_MAX_FAILED_CALLS` failed calls (kept rounds stay kept). Worst case: 213 calls.
 
-**Rounds** (`calibration-loop.ts`), at most `CALIBRATION_MAX_ROUNDS` (3):
+**Result.** After a kept round the draft's guide is replaced and a `## How Curia tested this guide`
+section (the held-back score and up to 3 escaped side-by-sides) goes before `## Check with you`.
+The write is version-checked and skipped if the run was superseded. Otherwise the record is
+`unchanged`, or `failed` when failures stopped the loop. Every call publishes `llm.call` (agent
+`system:onboarding-voice-calibration`); the outcome, calls, requests and spend go in the
+`calibration` record and one `voice calibration: finished` log line, and the spend joins the run's
+`spendUsd`.
 
-1. **Learning drafts.** Shadow replies to the learning set with the current guide.
-   - Model: the **standard** tier with the tier's reasoning setting, as the ceo-inbox agent's
-     triage turn resolves it.
-   - Voice: given as `executive-profile-get` returns it, the summary (`writingVoiceSummary`) plus
-     the profile object, with the guide under test in place of the profile's: the voice triage
-     will see once the Review imports the guide.
-   - It is one call per email, not a full agent turn.
-2. **Edits.** One **powerful**-tier call over (draft, sent) for the learning set; the email each
-   answers is left out, as in voice-learn, so an outsider's text cannot steer the proposed rules. It
-   returns edits in the #2801 shape (`parseVoiceGuideEdits`). Edits that change nothing, or quote
-   text the guide does not hold, are dropped, as voice-learn drops them.
-   - Each round's edits are composed onto the edits already kept (`composeEdits`: A→B then B→C is
-     A→C), all against the start guide.
-   - The candidate guide is the start guide with that list applied (`applyVoiceGuideEdits`), so
-     what is scored is exactly the guide that goes into the draft.
-3. **Held-back drafts.** Shadow replies to the held-back set with the candidate guide. The current
-   guide's held-back drafts come from the round that kept it; round 1 writes them.
-4. **Blind judgement.** One **powerful**-tier judgement per held-back case: which of drafts A and
-   B is closer to what the principal sent. The candidate is A when (case index + round) is even.
-5. **Keep or stop.** The round is kept only when the candidate wins more judgements than it
-   loses, with at least two thirds of the held-back set judged. Otherwise the loop stops.
-
-The loop also stops when there are no usable edits, when a round only reverts kept edits, or when
-fewer than two thirds of the learning drafts were written. A run whose failed
-model calls (errors, empty or unreadable replies) pass `CALIBRATION_MAX_FAILED_CALLS` stops too.
-Rounds already kept are kept. Calls run 4 at a time.
-
-**Result.**
-
-- **Pairs.** Every shadow reply is stored with what was sent at `CALIBRATION_PAIRS_PATH`
-  (console-only), in the voice-learn diff format (`formatDiffBlock`). Draft ids name the round and
-  role.
-- **A kept round.** The draft's guide lines are replaced with the calibrated guide (the start guide
-  with the kept edits applied), and a `## How Curia tested this guide` section is added before
-  `## Check with you`: how many replies were used, the last kept round's held-back score, and up
-  to `CALIBRATION_EXAMPLES` side-by-sides (what the principal sent, Curia's draft with this guide),
-  the ones the judge preferred first. The examples are escaped (`literal`), so mail text cannot
-  render as links, formatting or headings. The rest of the draft is unchanged. The calibrated draft
-  replaces the written one only while that is unchanged and the run is still this one.
-- **Nothing writes the profile.** The Review imports the guide as before, on the principal's
-  confirmation; the tested section is background, not part of the guide.
-- **No kept round.** `unchanged`, and the draft is handed off as written; `failed` when failures
-  stopped the loop (too many failed calls, a failed edits call, too few learning drafts).
-- **Spend.** Every call publishes `llm.call` (agent `system:onboarding-voice-calibration`). The
-  outcome, rounds, calls, failed calls, spend and requests are stored in the run state's
-  `calibration` record, the spend is added to the run's `spendUsd`, and one line logs them,
-  `voice calibration: finished`.
-
-**Accepted gaps.** A superseded run that finishes its calibration still writes the pairs doc (a
-record nothing reads), and a process exit between storing the calibrated draft and recording it
-leaves the record `failed: interrupted` while the draft holds the calibrated guide.
-
-**Trial runs.** `pnpm voice-calibration-trial` runs this calibration once against an instance's
-database and mailbox, read-only, and writes the result to a local directory (see the script's
-header for the flags and cost).
-
-**Worst case.** 3 × (35 learning drafts + 1 edits call + 15 held-back drafts + 15 judgements),
-plus 15 round-1 baseline drafts: 213 calls.
+**Accepted gap.** A process exit between storing the calibrated draft and recording it leaves the
+record `failed: interrupted` while the draft holds the calibrated guide.

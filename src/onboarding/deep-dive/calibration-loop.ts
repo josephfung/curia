@@ -1,9 +1,9 @@
 // calibration-loop.ts — the writing-voice calibration rounds (#2802). No I/O of its own: the model
 // calls come in through LoopDeps, so the round logic is tested without a model.
 //
-// Every candidate guide is the start guide with an edit list applied (applyVoiceGuideEdits). A
-// round's new edits are composed onto the edits already kept, so what the held-back set scores is
-// exactly the guide that goes into the draft.
+// Every candidate guide is the current guide with the round's edit list applied
+// (applyVoiceGuideEdits), so what the held-back set scores is exactly the guide that goes into the
+// draft.
 //
 // Each round, up to CALIBRATION_MAX_ROUNDS:
 //   1. Shadow replies to the learning set with the current guide.
@@ -65,15 +65,6 @@ export interface RoundResult {
   kept: boolean;
 }
 
-/** One shadow reply written during the run, for pair storage. */
-export interface ShadowPair {
-  round: number;
-  /** learn: a learning-set draft with the round's starting guide; current / candidate: a held-back draft. */
-  role: 'learn' | 'current' | 'candidate';
-  case: CalibrationCase;
-  draft: string;
-}
-
 export interface CalibrationExample {
   case: CalibrationCase;
   /** The held-back draft with the kept guide. */
@@ -83,15 +74,12 @@ export interface CalibrationExample {
 }
 
 export interface LoopResult {
-  /** The kept edits against the start guide; empty when no round was kept. */
-  edits: VoiceGuideEdit[];
-  /** The start guide with `edits` applied. */
+  /** The guide after the kept rounds; the start guide when none was kept. */
   guide: string;
   rounds: RoundResult[];
   stopReason: StopReason;
   /** Up to CALIBRATION_EXAMPLES held-back side-by-sides from the last kept round, preferred ones first. */
   examples: CalibrationExample[];
-  pairs: ShadowPair[];
 }
 
 /** Run `fn` over `items`, CALL_CONCURRENCY at a time, results in item order. The first rejection stops new calls and is rethrown. */
@@ -116,32 +104,6 @@ async function mapLimit<T, R>(items: readonly T[], fn: (item: T, index: number) 
   return results;
 }
 
-const collapse = (s: string): string => s.replace(/\s+/g, ' ').trim();
-
-/**
- * `added` composed onto `kept`, all against the start guide. An added edit whose `current` is a line
- * a kept edit wrote rewrites that kept edit (A→B then B→C is A→C; a rule added then removed drops
- * out; A→B then B→A drops out). Any other added edit joins the list.
- */
-export function composeEdits(kept: readonly VoiceGuideEdit[], added: readonly VoiceGuideEdit[]): VoiceGuideEdit[] {
-  const out = kept.map((e) => ({ ...e }));
-  for (const e of added) {
-    const i = e.current === null ? -1 : out.findIndex((k) => k.proposed !== null && collapse(k.proposed) === collapse(e.current!));
-    if (i === -1) {
-      out.push({ ...e });
-      continue;
-    }
-    const prior = out[i]!;
-    const merged: VoiceGuideEdit = { current: prior.current, proposed: e.proposed, evidence: `${prior.evidence}; ${e.evidence}` };
-    const noop =
-      (merged.current === null && merged.proposed === null) ||
-      (merged.current !== null && merged.proposed !== null && collapse(merged.current) === collapse(merged.proposed));
-    if (noop) out.splice(i, 1);
-    else out[i] = merged;
-  }
-  return out;
-}
-
 export async function runCalibrationRounds(
   deps: LoopDeps,
   startGuide: string,
@@ -149,26 +111,17 @@ export async function runCalibrationRounds(
   heldBack: readonly CalibrationCase[],
 ): Promise<LoopResult> {
   const { logger } = deps;
-  let kept: VoiceGuideEdit[] = [];
   let guide = startGuide;
   /** Held-back drafts with the current guide, by case index; null where the draft failed. */
   let currentHeldBack: Array<string | null> | null = null;
   const rounds: RoundResult[] = [];
-  const pairs: ShadowPair[] = [];
   let examples: CalibrationExample[] = [];
   let stopReason: StopReason = 'max-rounds';
-
-  const record = (round: number, role: ShadowPair['role'], cases: readonly CalibrationCase[], drafts: Array<string | null>): void => {
-    drafts.forEach((draft, i) => {
-      if (draft !== null) pairs.push({ round, role, case: cases[i]!, draft });
-    });
-  };
 
   try {
     for (let round = 1; round <= CALIBRATION_MAX_ROUNDS; round++) {
       // 1. Learning drafts with the current guide.
       const learnDrafts = await mapLimit(learn, (c) => deps.draft(c, guide));
-      record(round, 'learn', learn, learnDrafts);
       const cases: EditsCase[] = [];
       learnDrafts.forEach((draft, i) => {
         const c = learn[i]!;
@@ -181,7 +134,7 @@ export async function runCalibrationRounds(
         break;
       }
 
-      // 2. Edits to the current guide, composed onto the kept ones.
+      // 2. Edits to the current guide.
       const proposed = await deps.proposeEdits(guide, cases);
       if (proposed === null) {
         stopReason = 'edits-failed';
@@ -196,29 +149,19 @@ export async function runCalibrationRounds(
       if (unmatched.length > 0) {
         logger.warn({ round, unmatched: unmatched.map((u) => u.reason) }, 'voice calibration: dropped edits whose current text does not match the guide');
       }
-      const composed = composeEdits(kept, applied);
-      if (composed.length === 0) {
-        // The round only undid kept edits: scoring the start guide again proves nothing.
+      const candidate = applyVoiceGuideEdits(guide, applied).guide;
+      if (candidate === startGuide || candidate === guide) {
+        // The round's edits cancel out, or only undo kept ones: scoring that guide again proves nothing.
         stopReason = 'no-edits';
         logger.info({ round }, 'voice calibration: the round only reverts earlier edits; stopping');
-        break;
-      }
-      const candidate = applyVoiceGuideEdits(startGuide, composed);
-      if (candidate.unmatched.length > 0 || candidate.guide === guide) {
-        // Composition is checked, not assumed: an edit list that does not apply cleanly to the
-        // start guide is not the guide that would go into the draft, so the round is not scored.
-        stopReason = 'edits-unmatched';
-        logger.warn({ round, unmatched: candidate.unmatched.length }, 'voice calibration: the composed edits do not apply to the start guide; stopping');
         break;
       }
 
       // 3. Held-back drafts: the current guide's (round 1 only; later rounds reuse the kept round's) and the candidate's.
       if (currentHeldBack === null) {
         currentHeldBack = await mapLimit(heldBack, (c) => deps.draft(c, guide));
-        record(round, 'current', heldBack, currentHeldBack);
       }
-      const candidateHeldBack = await mapLimit(heldBack, (c) => deps.draft(c, candidate.guide));
-      record(round, 'candidate', heldBack, candidateHeldBack);
+      const candidateHeldBack = await mapLimit(heldBack, (c) => deps.draft(c, candidate));
 
       // 4. Blind judgements. Candidate is A on even (case + round), B on odd.
       const baseline = currentHeldBack;
@@ -244,8 +187,7 @@ export async function runCalibrationRounds(
         stopReason = 'not-better';
         break;
       }
-      kept = candidate.applied;
-      guide = candidate.guide;
+      guide = candidate;
       currentHeldBack = candidateHeldBack;
       examples = heldBack
         .map((c, i) => ({ c, draft: candidateHeldBack[i] ?? null, preferred: verdicts[i] === 'candidate' }))
@@ -260,5 +202,5 @@ export async function runCalibrationRounds(
     logger.warn({ err, keptRounds: rounds.filter((r) => r.kept).length }, 'voice calibration: too many failed model calls; keeping the rounds already kept');
   }
 
-  return { edits: kept, guide, rounds, stopReason, examples, pairs };
+  return { guide, rounds, stopReason, examples };
 }
