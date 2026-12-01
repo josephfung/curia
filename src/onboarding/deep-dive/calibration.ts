@@ -247,7 +247,7 @@ export async function calibrateVoiceDraft(deps: CalibrationDeps, input: Calibrat
     const kept = loop.rounds.filter((r) => r.kept);
     const lastKept = kept[kept.length - 1]!;
     const tested = renderTestedSection(
-      { sample: sample.length, heldBack: heldBack.length, keptRounds: kept.length, wins: lastKept.wins, judged: lastKept.wins + lastKept.losses, oldest: gathered.era === 'oldest' },
+      { sample: sample.length, heldBack: heldBack.length, keptRounds: kept.length, wins: lastKept.wins, losses: lastKept.losses, ties: lastKept.ties, oldest: gathered.era === 'oldest' },
       loop.examples.map((e) => ({ subject: e.case.subject, sent: e.case.sentBody, draft: e.draft })),
     );
     return { status: 'calibrated', reason: `stopped: ${loop.stopReason}`, body: rewriteDraft(parts, loop.guide, tested) };

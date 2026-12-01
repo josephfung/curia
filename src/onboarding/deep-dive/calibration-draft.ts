@@ -3,6 +3,7 @@
 // calibrated guide and adds a section saying how the guide was tested, with side-by-side examples,
 // so the principal reviews the tested guide once, in the deep-dive Review. Pure: no I/O.
 import { literal } from '../../executive/voice-guide-edits.js';
+import { scrubPii } from '../../pii/scrubber.js';
 import { CHECK_WITH_YOU_HEADING, GUIDE_HEADING } from './prompts.js';
 
 /** The section calibration adds to the draft. Background for the review, not part of the guide. */
@@ -41,21 +42,25 @@ export interface CalibrationExampleView {
   draft: string;
 }
 
-/** What the section reports. `wins` of `judged` are the last kept round's held-back judgements. */
+/** What the section reports: the last kept round's held-back judgements. */
 export interface CalibrationSummaryView {
   sample: number;
   heldBack: number;
   keptRounds: number;
   wins: number;
-  judged: number;
-  /** True when the replies are the oldest when the replies are the oldest found, not from before AI writing tools were common. */
+  losses: number;
+  /** Held-back cases where the guide before and the guide after wrote the same draft. */
+  ties: number;
+  /** True when the replies are the oldest found, not from before AI writing tools were common. */
   oldest?: boolean;
 }
 
-// The examples hold the principal's old mail and model-written drafts: each line is escaped
-// (literal), so neither renders as links, formatting or headings in the draft or its Google Doc.
+// The examples hold the principal's old mail and model-written drafts. Card numbers, government
+// ids and the like are redacted first (scrubPii, the platform's detector), since the draft goes to
+// Google Drive at hand-off; then each line is escaped (literal), so nothing renders as links,
+// formatting or headings in the draft or its Google Doc.
 function quoteBlock(text: string): string {
-  const t = text.trim();
+  const t = scrubPii(text).trim();
   const cut = t.length > EXAMPLE_MAX_CHARS ? `${t.slice(0, EXAMPLE_MAX_CHARS).trimEnd()} …` : t;
   return cut
     .split('\n')
@@ -70,11 +75,13 @@ export function renderTestedSection(summary: CalibrationSummaryView, examples: r
     '',
     `Before this review, Curia drafted replies to ${summary.sample} emails you answered ${summary.oldest ? '(the oldest replies we could find)' : 'before AI writing tools were common'}, ` +
       `compared them with what you sent, and refined the guide above over ${rounds}. ` +
-      `On ${summary.heldBack} emails held back for testing, its drafts with this guide were closer to what you sent ` +
-      `${summary.wins} times out of ${summary.judged}. This section is background for the review, not part of the guide.`,
+      `On ${summary.heldBack} emails held back from those refinements, its drafts with this guide were closer to what you sent in ${summary.wins}, ` +
+      `further from it in ${summary.losses} and no different in ${summary.ties}. ` +
+      'The first version of the guide was written from some of your sent mail, so a few of the held-back emails may have been among it. ' +
+      'This section is background for the review, not part of the guide.',
     ...examples.flatMap((e, i) => [
       '',
-      `### Example ${i + 1}: ${literal(e.subject.replace(/\s+/g, ' ').trim())}`,
+      `### Example ${i + 1}: ${literal(scrubPii(e.subject).replace(/\s+/g, ' ').trim())}`,
       '',
       'What you sent:',
       '',

@@ -127,7 +127,7 @@ describe('calibrateVoiceDraft', () => {
     expect(record.rounds).toEqual([{ round: 1, edits: 1, wins: 15, losses: 0, noVotes: 0, kept: true }]);
     expect(findDraftGuide(body!)!.guide).toBe(`- Keep it short\n${NEW_RULE}`);
     expect(body).toContain(TESTED_HEADING);
-    expect(body).toContain('15 times out of 15');
+    expect(body).toContain('closer to what you sent in 15, further from it in 0 and no different in 0');
     expect(body).toContain('### Example 3:');
     expect(body).toContain('Curia\'s draft with this guide:\n\n> SKIP draft');
     expect(body!.indexOf(TESTED_HEADING)).toBeLessThan(body!.indexOf(CHECK_WITH_YOU_HEADING));

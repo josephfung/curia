@@ -16,7 +16,9 @@
 //
 // Budget: CALIBRATION_MAX_REQUESTS across the whole read; the listings stop early enough to leave
 // 3 requests per pooled case. Requests a client retries internally are counted once, except in
-// listings, whose page callback reports retries. Calls are paced PAGE_DELAY_MS apart.
+// listings, whose page callback reports retries, so the count caps operations. The read's real bound
+// is CALIBRATION_READ_BUDGET_MS: the clients get it as a CallBudget (they refuse a retry delay past
+// it) and every step checks it, so retries cannot hold up the Review. Calls are paced PAGE_DELAY_MS apart.
 //
 // A transient Nylas failure (429, 5xx, a failed fetch) ends only that listing or skips that case;
 // TRANSIENT_ERRORS_MAX of them end the read. A message that is gone (404) skips its case. Any other
@@ -29,6 +31,7 @@ import {
   type NylasMessageSummary,
 } from '../../channels/email/ceo-nylas-client.js';
 import { nylasStatus } from '../../channels/email/nylas-message-id.js';
+import { budgetExpired, type CallBudget } from '../../util/call-budget.js';
 import { classifyEmailSender } from '../../contacts/contact-service.js';
 import { classifyReply, isReplySubject, type CalibrationCase } from './calibration-sample.js';
 import {
@@ -36,6 +39,7 @@ import {
   CALIBRATION_MAX_LISTED,
   CALIBRATION_MAX_REQUESTS,
   CALIBRATION_POOL_SIZE,
+  CALIBRATION_READ_BUDGET_MS,
   PAGE_DELAY_MS,
   VOICE_PRE_AI_CUTOFF,
 } from './limits.js';
@@ -97,6 +101,7 @@ export async function gatherCalibrationCases(deps: GatherDeps, input: GatherInpu
   const mailboxIds = input.mailboxIds.filter((id) => connected.has(id));
   const principal = new Set(input.principalAddresses.map(normaliseAddress).filter((a) => a !== ''));
 
+  const budget: CallBudget = { deadline: Date.now() + CALIBRATION_READ_BUDGET_MS };
   let requests = 0;
   let listed = 0;
   let truncated = false;
@@ -111,7 +116,7 @@ export async function gatherCalibrationCases(deps: GatherDeps, input: GatherInpu
   const ceo = async (id: string): Promise<CeoNylasClient> => {
     let c = clients.get(id);
     if (!c) {
-      c = await deps.mailboxes.ceoClient(id, logger);
+      c = await deps.mailboxes.ceoClient(id, logger, budget);
       clients.set(id, c);
     }
     return c;
@@ -148,7 +153,7 @@ export async function gatherCalibrationCases(deps: GatherDeps, input: GatherInpu
     window: { receivedAfter?: number; receivedBefore: number },
     stopAtReplies = true,
   ): Promise<void> => {
-    if (listed >= CALIBRATION_MAX_LISTED || requests >= listingRequestLimit) {
+    if (listed >= CALIBRATION_MAX_LISTED || requests >= listingRequestLimit || budgetExpired(budget)) {
       truncated = true;
       return;
     }
@@ -165,7 +170,7 @@ export async function gatherCalibrationCases(deps: GatherDeps, input: GatherInpu
         onPage: (page) => {
           requests += page.requests;
           if (page.messages) replies += replyCount(page.messages);
-          if (requests >= listingRequestLimit) return false;
+          if (requests >= listingRequestLimit || budgetExpired(budget)) return false;
           if (stopAtReplies && replies >= CALIBRATION_POOL_SIZE * 2) {
             enough = true;
             return false;
@@ -207,7 +212,7 @@ export async function gatherCalibrationCases(deps: GatherDeps, input: GatherInpu
       for (let from = anchor; from <= end && replyCount(sent) < CALIBRATION_POOL_SIZE * 2; from += FALLBACK_STEP_DAYS * DAY_S) {
         const to = Math.min(from + FALLBACK_STEP_DAYS * DAY_S - 1, end);
         for (const id of mailboxIds) await listSent(id, { receivedAfter: from, receivedBefore: to }, false);
-        if (listed >= CALIBRATION_MAX_LISTED || requests >= listingRequestLimit) break;
+        if (listed >= CALIBRATION_MAX_LISTED || requests >= listingRequestLimit || budgetExpired(budget)) break;
       }
     }
   }
@@ -217,7 +222,7 @@ export async function gatherCalibrationCases(deps: GatherDeps, input: GatherInpu
     let earliest: number | null = null;
     for (const messageId of input.voiceSampleIds.slice(0, ANCHOR_TRIES)) {
       for (const id of mailboxIds) {
-        if (requests >= listingRequestLimit || transientErrors >= TRANSIENT_ERRORS_MAX) return earliest;
+        if (requests >= listingRequestLimit || transientErrors >= TRANSIENT_ERRORS_MAX || budgetExpired(budget)) return earliest;
         await pace();
         requests++;
         try {
@@ -248,9 +253,9 @@ export async function gatherCalibrationCases(deps: GatherDeps, input: GatherInpu
       logger.warn({ transientErrors }, 'voice calibration: too many Nylas failures; keeping the cases read so far');
       break;
     }
-    if (requests + REQUESTS_PER_CASE > CALIBRATION_MAX_REQUESTS) {
+    if (requests + REQUESTS_PER_CASE > CALIBRATION_MAX_REQUESTS || budgetExpired(budget)) {
       truncated = true;
-      logger.warn({ requests, pooled: pool.length }, 'voice calibration: request cap reached; keeping the cases read so far');
+      logger.warn({ requests, pooled: pool.length }, 'voice calibration: request cap or time budget reached; keeping the cases read so far');
       break;
     }
     const mailboxId = mailboxOf.get(reply.id)!;

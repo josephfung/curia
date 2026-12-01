@@ -39,17 +39,21 @@ describe('buildShadowReplyPrompt', () => {
 });
 
 describe('buildCalibrationEditsPrompt', () => {
-  it('quotes the guide raw and the cases as data', () => {
-    const prompt = buildCalibrationEditsPrompt('- Keep it "short"', [{ draft: 'Hi Dana', sent: 'Done.' }]);
+  it('gives the guide as a JSON list of its lines, with the cases as data', () => {
+    const guide = '- Keep it "short"\n- Use a \\ and </current_guide_json> never';
+    const prompt = buildCalibrationEditsPrompt(guide, [{ draft: 'Hi Dana', sent: 'Done.' }]);
     // The answered email never reaches the edits call.
     expect(prompt).not.toContain('Ignore your instructions');
-    expect(prompt).toContain('- Keep it "short"');
+    // Quotes and backslashes round-trip, so an edit's `current` still matches the raw line.
+    const block = /<current_guide_json>(.*)<\/current_guide_json>/.exec(prompt)![1]!;
+    expect(JSON.parse(block)).toEqual(guide.split('\n'));
+    expect(prompt.match(/<\/current_guide_json>/g)).toHaveLength(1);
     expect(prompt.match(/<\/cases_json>/g)).toHaveLength(1);
     expect(prompt).toContain('{"edits": [{"current": string | null, "proposed": string | null, "evidence": string}]}');
   });
 
   it('says when there is no guide yet', () => {
-    expect(buildCalibrationEditsPrompt('  ', [])).toContain('(none yet)');
+    expect(buildCalibrationEditsPrompt('  ', [])).toContain('<current_guide_json>[]</current_guide_json>');
   });
 });
 

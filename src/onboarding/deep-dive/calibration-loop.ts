@@ -20,7 +20,7 @@ import type { Logger } from '../../logger.js';
 import { applyVoiceGuideEdits, type VoiceGuideEdit } from '../../executive/voice-guide-edits.js';
 import type { CalibrationCase } from './calibration-sample.js';
 import type { EditsCase } from './calibration-prompts.js';
-import { CALIBRATION_EXAMPLES, CALIBRATION_MAX_ROUNDS } from './limits.js';
+import { CALIBRATION_EXAMPLES, CALIBRATION_MAX_GUIDE_CHARS, CALIBRATION_MAX_ROUNDS } from './limits.js';
 
 /** A held-back round needs at least this share of its cases judged (both drafts written, a readable verdict). */
 export const MIN_JUDGED_FRACTION = 2 / 3;
@@ -61,6 +61,8 @@ export interface RoundResult {
   edits: VoiceGuideEdit[];
   wins: number;
   losses: number;
+  /** Held-back cases where both guides wrote the same draft. */
+  ties: number;
   /** Held-back cases with no verdict: a draft or the judgement failed. */
   noVotes: number;
   kept: boolean;
@@ -157,6 +159,12 @@ export async function runCalibrationRounds(
         logger.warn({ round }, 'voice calibration: the candidate guide is empty or holds a heading; stopping');
         break;
       }
+      // The importer refuses a longer guide, so scoring one would earn a score for text the principal cannot confirm as is.
+      if (candidate.length > CALIBRATION_MAX_GUIDE_CHARS) {
+        stopReason = 'no-edits';
+        logger.warn({ round, chars: candidate.length }, 'voice calibration: the candidate guide is past the import limit; stopping');
+        break;
+      }
       if (candidate === startGuide || candidate === guide) {
         // The round's edits cancel out, or only undo kept ones: scoring that guide again proves nothing.
         stopReason = 'no-edits';
@@ -191,7 +199,7 @@ export async function runCalibrationRounds(
       // 5. Keep or stop.
       const judgedEnough = wins + losses + ties >= Math.ceil(heldBack.length * MIN_JUDGED_FRACTION);
       const keep = judgedEnough && wins > losses;
-      rounds.push({ round, edits: applied, wins, losses, noVotes, kept: keep });
+      rounds.push({ round, edits: applied, wins, losses, ties, noVotes, kept: keep });
       logger.info({ round, edits: applied.length, wins, losses, noVotes, kept: keep }, 'voice calibration: round scored');
       if (!keep) {
         stopReason = judgedEnough ? 'not-better' : 'too-few-judgements';

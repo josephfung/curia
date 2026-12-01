@@ -29,7 +29,7 @@ const DRAFT = [
   '',
 ].join('\n');
 
-const SUMMARY = { sample: 50, heldBack: 15, keptRounds: 2, wins: 11, judged: 14 };
+const SUMMARY = { sample: 50, heldBack: 15, keptRounds: 2, wins: 11, losses: 3, ties: 1 };
 
 describe('findDraftGuide', () => {
   it('finds the lines under the guide heading, up to the next heading', () => {
@@ -73,8 +73,9 @@ describe('renderTestedSection', () => {
     expect(text.startsWith(TESTED_HEADING)).toBe(true);
     expect(text).toContain('replies to 50 emails');
     expect(text).toContain('over 2 rounds');
-    expect(text).toContain('On 15 emails held back for testing');
-    expect(text).toContain('11 times out of 14');
+    expect(text).toContain('On 15 emails held back from those refinements');
+    expect(text).toContain('closer to what you sent in 11, further from it in 3 and no different in 1');
+    expect(text).toContain('may have been among it');
     expect(text).toContain('### Example 1: Re: Plan');
     expect(text).toContain('What you sent:\n\n> Done.\n> Thanks');
     expect(text).toContain('Curia\'s draft with this guide:\n\n> Hi Dana,\n> Done.');
@@ -89,6 +90,14 @@ describe('renderTestedSection', () => {
     expect(text).toContain('> \\# Big');
     // The section adds no heading a later findDraftGuide could mistake for the end of a guide.
     expect(text.split('\n').filter((l) => /^#{1,2}\s/.test(l))).toEqual([TESTED_HEADING]);
+  });
+
+  it('redacts government ids in the subject, the reply and the draft before they reach the document', () => {
+    const text = renderTestedSection(SUMMARY, [
+      { subject: 'Re: SIN 130 692 544', sent: 'My SIN is 130 692 544, thanks.', draft: 'Your social insurance number 130-692-544 is noted.' },
+    ]);
+    expect(text).not.toMatch(/130[ -]?692[ -]?544/);
+    expect(text).toContain('\\[SIN\\]');
   });
 
   it('cuts long examples', () => {

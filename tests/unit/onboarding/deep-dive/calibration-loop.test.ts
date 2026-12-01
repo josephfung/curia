@@ -6,6 +6,8 @@ import {
   runCalibrationRounds,
   type LoopDeps,
 } from '../../../../src/onboarding/deep-dive/calibration-loop.js';
+import { CALIBRATION_MAX_GUIDE_CHARS } from '../../../../src/onboarding/deep-dive/limits.js';
+import { MAX_GUIDE_CHARS } from '../../../../skills/executive-profile/tools/executive-profile-update/handler.js';
 import type { EditsCase } from '../../../../src/onboarding/deep-dive/calibration-prompts.js';
 import type { CalibrationCase } from '../../../../src/onboarding/deep-dive/calibration-sample.js';
 
@@ -49,13 +51,19 @@ function deps(over: Partial<LoopDeps> & { edits?: Array<VoiceGuideEdit[] | null>
   return { d, draft, proposeEdits, judge };
 }
 
+describe('CALIBRATION_MAX_GUIDE_CHARS', () => {
+  it('is the importer\'s guide limit', () => {
+    expect(CALIBRATION_MAX_GUIDE_CHARS).toBe(MAX_GUIDE_CHARS);
+  });
+});
+
 describe('runCalibrationRounds', () => {
   it('keeps a round whose edits win on the held-back set, and stops when the next proposes nothing', async () => {
     const { d, draft, proposeEdits } = deps({ edits: [[rule('- Skip the greeting')], []] });
     const result = await runCalibrationRounds(d, START, LEARN, HELD);
 
     expect(result.stopReason).toBe('no-edits');
-    expect(result.rounds).toEqual([{ round: 1, edits: [rule('- Skip the greeting')], wins: 15, losses: 0, noVotes: 0, kept: true }]);
+    expect(result.rounds).toEqual([{ round: 1, edits: [rule('- Skip the greeting')], wins: 15, losses: 0, ties: 0, noVotes: 0, kept: true }]);
     expect(result.guide).toBe(`${START}\n- Skip the greeting`);
     // Round 1: 35 learn + 15 current + 15 candidate; round 2: 35 learn, then no edits.
     expect(draft).toHaveBeenCalledTimes(100);
@@ -63,6 +71,25 @@ describe('runCalibrationRounds', () => {
     expect(proposeEdits.mock.calls[1]![0]).toBe(result.guide);
     expect(result.examples).toHaveLength(3);
     expect(result.examples.every((e) => e.preferred && e.draft.startsWith(result.guide))).toBe(true);
+  });
+
+  it('stops before scoring a candidate guide the importer would refuse', async () => {
+    const { d, draft } = deps({ edits: [[rule(`- ${'x'.repeat(CALIBRATION_MAX_GUIDE_CHARS)}`)]] });
+    const result = await runCalibrationRounds(d, START, LEARN, HELD);
+    expect(result.stopReason).toBe('no-edits');
+    expect(result.guide).toBe(START);
+    // Only the round's 35 learning drafts: no held-back drafts or judgements were spent on it.
+    expect(draft).toHaveBeenCalledTimes(35);
+  });
+
+  it('counts identical drafts as ties, apart from wins and losses', async () => {
+    // The candidate's drafts equal the current guide's for the first 3 cases, and win for the rest.
+    const { d } = deps({
+      edits: [[rule('- Skip the greeting')], []],
+      draft: async (c, guide) => (c.messageId < 'h3' && c.messageId.startsWith('h') && c.messageId.length === 2 ? 'same' : draftOf(c, guide)),
+    });
+    const result = await runCalibrationRounds(d, START, LEARN, HELD);
+    expect(result.rounds[0]).toMatchObject({ wins: 12, losses: 0, ties: 3, kept: true });
   });
 
   it('discards a round that does not beat the current guide, and stops', async () => {

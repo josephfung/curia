@@ -45,6 +45,10 @@ export const CALIBRATION_MAX_ROUNDS = 3;
 export const CALIBRATION_MAX_LISTED = 3000;
 /** Most Nylas requests one calibration makes: listings, thread lookups and body fetches. */
 export const CALIBRATION_MAX_REQUESTS = 400;
+/** Wall-clock budget for the whole mail read: the real bound, since the request cap counts a retried call once. */
+export const CALIBRATION_READ_BUDGET_MS = 10 * 60_000;
+/** Longest guide the Review can import: the same number as MAX_GUIDE_CHARS in executive-profile-update (a test keeps them equal). */
+export const CALIBRATION_MAX_GUIDE_CHARS = 8000;
 /** Reply candidates whose threads and bodies are read; the sample is picked from them by reply type. */
 export const CALIBRATION_POOL_SIZE = 80;
 /** With no sent mail before the cutoff, how many days from the oldest voice-sample message are listed. */
