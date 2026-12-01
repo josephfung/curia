@@ -13,5 +13,5 @@
   "permissions": [],
   "secrets": [],
   "timeout": 60000,
-  "capabilities": ["executiveProfileService", "workingDocs", "infraLlm", "entityMemory", "outboundGateway"]
+  "capabilities": ["workingDocs", "infraLlm", "entityMemory", "outboundGateway"]
 }

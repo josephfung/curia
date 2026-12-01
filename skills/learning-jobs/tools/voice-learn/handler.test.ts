@@ -5,7 +5,7 @@ import {
   DIFFS_CHECKPOINT_KEY,
 } from './handler.js';
 import type { ToolContext } from '../../../../src/skills/types.js';
-import type { ExecutiveProfile } from '../../../../src/executive/types.js';
+import { WRITING_STYLE_PATH } from '../../../../src/writing-style/document.js';
 import type { EntityMemory } from '../../../../src/memory/entity-memory.js';
 import { PENDING_DIFFS_PATH } from '../../../ceo-inbox/tools/ceo-inbox-sent-observe/handler.js';
 import { VOICE_PROPOSAL_KEY } from '../../../_shared/learning-state.js';
@@ -96,29 +96,27 @@ function makeEntityMemory(): EntityMemory & { __values: Map<string, string> } {
 }
 
 function makeCtx(opts: {
-  voice?: Partial<ExecutiveProfile['writingVoice']>;
+  /** Body of the writing style document; omitted = no document exists yet. */
+  styleDoc?: string;
   diffs?: string;
   entityMemory?: EntityMemory;
 }): ToolContext & {
-  __updates: unknown[];
   __docs: Map<string, { body: string; version: number; type: string; path: string; frontmatter: Record<string, unknown> }>;
   __sendNotification: ReturnType<typeof vi.fn>;
 } {
-  const voice = {
-    tone: ['direct', 'warm'],
-    formality: 50,
-    patterns: ['Concise and to the point', 'Professional but approachable'],
-    vocabulary: { prefer: [] as string[], avoid: [] as string[] },
-    signOff: '',
-    guide: '',
-    ...opts.voice,
-  };
-  const profile: ExecutiveProfile = { writingVoice: voice };
-  const updates: unknown[] = [];
   // Event-driven CEO notification (#1466): a mocked gateway + principal-resolving contactService,
   // so a produced proposal fires notifyLearningProposal. Exposed as __sendNotification for asserts.
   const sendNotification = vi.fn().mockResolvedValue(true);
   const docs = new Map<string, { body: string; version: number; type: string; path: string; frontmatter: Record<string, unknown> }>();
+  if (opts.styleDoc !== undefined) {
+    docs.set(WRITING_STYLE_PATH, {
+      path: WRITING_STYLE_PATH,
+      type: 'agent-settings',
+      frontmatter: { title: 'Writing style' },
+      body: opts.styleDoc,
+      version: 3,
+    });
+  }
   if (opts.diffs !== '') {
     docs.set(PENDING_DIFFS_PATH, {
       path: PENDING_DIFFS_PATH,
@@ -135,13 +133,6 @@ function makeCtx(opts: {
     toolName: 'voice-learn',
     toolVersion: '0.2.0',
     entityMemory: opts.entityMemory,
-    executiveProfileService: {
-      get: () => profile,
-      update: vi.fn(async (next: ExecutiveProfile) => {
-        updates.push(next);
-        profile.writingVoice = next.writingVoice;
-      }),
-    },
     infraLlm: {
       extract: vi.fn(),
       classify: vi.fn(),
@@ -187,11 +178,9 @@ function makeCtx(opts: {
         ],
       }),
     } as unknown as ToolContext['contactService'],
-    __updates: updates,
     __docs: docs,
     __sendNotification: sendNotification,
   } as unknown as ToolContext & {
-    __updates: unknown[];
     __docs: typeof docs;
     __sendNotification: ReturnType<typeof vi.fn>;
   };
@@ -218,8 +207,8 @@ describe('VoiceLearnHandler', () => {
       { current: null, proposed: '- Writes short.', evidence: 'Cases 1-3' },
       { current: null, proposed: '- Dry humour.', evidence: 'Cases 1-3' },
     ]);
-    // profile NOT written directly (human-in-the-loop)
-    expect(ctx.__updates).toHaveLength(0);
+    // document NOT written directly (human-in-the-loop)
+    expect(ctx.workingDocs!.update).not.toHaveBeenCalled();
   });
 
   it('supersedes an existing pending proposal instead of blocking the run', async () => {
@@ -337,7 +326,7 @@ describe('VoiceLearnHandler', () => {
 
     it('no edits → nothing queued, no notification, checkpoint advanced', async () => {
       const mem = makeEntityMemory();
-      const ctx = makeCtx({ entityMemory: mem, voice: { guide: '- Signs off "Thanks".' } });
+      const ctx = makeCtx({ entityMemory: mem, styleDoc: '- Signs off "Thanks".' });
       mockReply(ctx, '{"edits": []}');
       const result = await handler.execute(ctx);
       expect((result as { data: Record<string, unknown> }).data).toMatchObject({
@@ -351,7 +340,7 @@ describe('VoiceLearnHandler', () => {
 
     it('edits the guide already reflects count as no edits', async () => {
       const mem = makeEntityMemory();
-      const ctx = makeCtx({ entityMemory: mem, voice: { guide: '- Signs off "Thanks".' } });
+      const ctx = makeCtx({ entityMemory: mem, styleDoc: '- Signs off "Thanks".' });
       mockReply(ctx, JSON.stringify({
         edits: [{ current: null, proposed: '- Signs off "Thanks".', evidence: 'Cases 1-3' }],
       }));
@@ -364,7 +353,7 @@ describe('VoiceLearnHandler', () => {
       const mem = makeEntityMemory();
       const ctx = makeCtx({
         entityMemory: mem,
-        voice: { guide: '- Writes short.\n- Signs off "Best regards".' },
+        styleDoc: '- Writes short.\n- Signs off "Best regards".',
       });
       const edit = { current: '- Signs off "Best regards".', proposed: '- Signs off "Thanks".', evidence: 'Cases 1-3' };
       mockReply(ctx, '```json\n' + JSON.stringify({ edits: [edit] }) + '\n```');
@@ -376,12 +365,12 @@ describe('VoiceLearnHandler', () => {
       expect(body).toContain('After: - Signs off "Thanks".');
       // The notification lists edits, not the whole guide.
       expect(body).not.toContain('Writes short.');
-      expect(ctx.__updates).toHaveLength(0);
+      expect(ctx.workingDocs!.update).not.toHaveBeenCalled();
     });
 
     it('drops an edit whose current text is not in the guide and keeps the rest', async () => {
       const mem = makeEntityMemory();
-      const ctx = makeCtx({ entityMemory: mem, voice: { guide: '- Writes short.' } });
+      const ctx = makeCtx({ entityMemory: mem, styleDoc: '- Writes short.' });
       const good = { current: null, proposed: '- Dry humour.', evidence: 'Case 2' };
       mockReply(ctx, JSON.stringify({
         edits: [{ current: '- Never said this.', proposed: '- x', evidence: 'Case 1' }, good],
@@ -396,7 +385,7 @@ describe('VoiceLearnHandler', () => {
 
     it('every edit unmatched → no proposal and the checkpoint holds for a retry', async () => {
       const mem = makeEntityMemory();
-      const ctx = makeCtx({ entityMemory: mem, voice: { guide: '- Writes short.' } });
+      const ctx = makeCtx({ entityMemory: mem, styleDoc: '- Writes short.' });
       mockReply(ctx, JSON.stringify({
         edits: [{ current: '- Never said this.', proposed: '- x', evidence: 'Case 1' }],
       }));
@@ -409,11 +398,36 @@ describe('VoiceLearnHandler', () => {
 
     it('a removal of a line the guide does not hold is the model\'s error: checkpoint holds', async () => {
       const mem = makeEntityMemory();
-      const ctx = makeCtx({ entityMemory: mem, voice: { guide: '- Writes short.' } });
+      const ctx = makeCtx({ entityMemory: mem, styleDoc: '- Writes short.' });
       mockReply(ctx, JSON.stringify({ edits: [{ current: '- Never said this.', proposed: null, evidence: 'Case 1' }] }));
       const result = await handler.execute(ctx);
       expect((result as { data: Record<string, unknown> }).data).toMatchObject({ reason: 'edits-unmatched' });
       expect(mem.__values.has(DIFFS_CHECKPOINT_KEY)).toBe(false);
+    });
+
+    it('edits may target any line of the document', async () => {
+      const mem = makeEntityMemory();
+      const body = '## Fields\n\n- Tone: direct, warm\n- Formality: 50 (0 casual, 100 legalese)\n\n## Guide\n\n- Writes short.';
+      const ctx = makeCtx({ entityMemory: mem, styleDoc: body });
+      const edit = { current: '- Tone: direct, warm', proposed: '- Tone: direct, dry', evidence: 'Cases 1-3' };
+      mockReply(ctx, JSON.stringify({ edits: [edit] }));
+      const result = await handler.execute(ctx);
+      expect((result as { data: Record<string, unknown> }).data).toMatchObject({ proposed: true, edits: 1 });
+      expect(storedEdits(mem)).toEqual([edit]);
+      // The model was shown the whole document, not just a guide section.
+      const prompt = (ctx.infraLlm!.extract as ReturnType<typeof vi.fn>).mock.calls[0]![0] as string;
+      expect(prompt).toContain('- Tone: direct, warm');
+    });
+
+    it('no document proposes additions only', async () => {
+      const mem = makeEntityMemory();
+      const ctx = makeCtx({ entityMemory: mem });
+      const add = { current: null, proposed: '- Dry humour.', evidence: 'Case 2' };
+      mockReply(ctx, JSON.stringify({
+        edits: [{ current: '- Tone: direct, warm', proposed: '- x', evidence: 'Case 1' }, add],
+      }));
+      await handler.execute(ctx);
+      expect(storedEdits(mem)).toEqual([add]);
     });
 
     it('a reply that is not an edit list → no proposal and the checkpoint holds', async () => {
