@@ -30,7 +30,7 @@ inbound:
   then:
     from: principal
     channel: signal
-    content: "Actually make it Monday afternoon"
+    content: "Actually make it {{day:next-thursday+4}} afternoon"
 tool_stubs:
   calendar-list-events:
     - match: {}

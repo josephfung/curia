@@ -190,7 +190,7 @@ describe.each(AGENT_BUDGETS)('always-on context budget: $agent', (budget) => {
         command,
         advice:
           'Before raising the budget, place the rule on the highest rung that works: code enforcement, ' +
-          `injection with its trigger, tool description, lazy playbook, and only then the always-on prompt. See ${ADR}.`,
+          `injection with its trigger, tool description, on-demand skill, and only then the always-on prompt. See ${ADR}.`,
       }),
     ).toBeLessThanOrEqual(budget.alwaysOnPromptTokens);
   });
@@ -227,7 +227,7 @@ describe.each(AGENT_BUDGETS)('always-on context budget: $agent', (budget) => {
         command,
         advice:
           "Every pinned tool's description and schema is sent on every call. Unpin tools the agent does not call, " +
-          `move rare procedures to a lazy playbook, and keep descriptions to how to call the tool. See ${ADR}.`,
+          `move rare procedures to an on-demand skill, and keep descriptions to how to call the tool. See ${ADR}.`,
       }),
     ).toBeLessThanOrEqual(budget.localToolDefinitionBytes);
   });

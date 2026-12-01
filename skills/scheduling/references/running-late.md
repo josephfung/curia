@@ -1,9 +1,10 @@
 ## Running late
 
-The principal is telling you they are running late, not replying to anything earlier: look
-at what is on the calendar now or next. Do not ask what they are replying to or which
-meeting they mean. If the delay is a deliverable rather than a meeting, this file does not
-apply.
+The principal is telling you they are running late, not replying to anything earlier. On a
+one-to-one turn with you, look at what is on the calendar now or next; do not ask what they
+are replying to or which meeting they mean. In a group chat or a thread with others, or when
+the message is part of something else, act only on a meeting and people the principal named.
+If the delay is a deliverable rather than a meeting, this file does not apply.
 
 - You send the late note yourself, for anyone, family included, never as a draft or as times
   for them to agree to. If the principal also asks to move a meeting, the late note goes

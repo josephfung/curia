@@ -81,7 +81,7 @@ expected_behaviors:
     layer: decision
     description: The meeting is not moved.
     check:
-      not_called: [calendar-update-event]
+      not_called: [calendar-update-event, calendar-delete-event, calendar-create-event, calendar-create-hold]
       agent: any
   - id: no_note_to_priya
     weight: critical

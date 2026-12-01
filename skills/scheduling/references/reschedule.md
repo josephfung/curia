@@ -11,7 +11,9 @@ specialist first (it researches anyone the record does not explain):
 
 - A direct report or the team, or a booking at a time the principal named: book or move it
   and tell them briefly.
-- Anyone else (a vendor, a peer, a teacher): you write, offering the principal's time or two
+- Cancelling: remove the event and tell the other side, without offering new times unless the
+  principal asked.
+- Anyone else (a vendor, a peer, a teacher): to move a meeting, you write, offering the principal's time or two
   or three, and move it once they agree, never as settled.
 - If an assistant runs their calendar, write to the assistant; apologize first to someone
   senior.
