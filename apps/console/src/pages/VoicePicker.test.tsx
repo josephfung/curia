@@ -43,6 +43,13 @@ const card = (name: string): HTMLElement =>
 const button = (label: string): HTMLButtonElement =>
   [...container.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === label || b.textContent === label)!;
 
+async function type(input: HTMLInputElement, value: string): Promise<void> {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
 async function render(variant: 'setup' | 'settings'): Promise<void> {
   await act(async () => { root.render(<VoicePicker variant={variant} />); });
 }
@@ -142,13 +149,47 @@ describe('VoicePicker settings save', () => {
     const input = container.querySelector<HTMLInputElement>('.voice-custom input')!;
     expect(input.value).toBe('my-voice');
     expect(container.querySelector('[role="radio"][aria-checked="true"]')).toBeNull();
-    await act(async () => {
-      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
-      setValue.call(input, 'other_voice');
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-    });
+    await type(input, 'other_voice');
     await act(async () => { button('Save voice').click(); });
     expect(puts).toEqual(['other_voice']);
+  });
+
+  it('after saving a custom voice, closing its section leaves nothing to save', async () => {
+    serve('alba');
+    await render('settings');
+    await act(async () => { container.querySelector('summary')!.click(); });
+    await type(container.querySelector<HTMLInputElement>('.voice-custom input')!, 'my-voice');
+    await act(async () => { button('Save voice').click(); });
+    expect(puts).toEqual(['my-voice']);
+    await act(async () => { container.querySelector('summary')!.click(); });
+    expect(container.querySelector('[role="radio"][aria-checked="true"]')).toBeNull();
+    expect(button('Save voice').disabled).toBe(true);
+  });
+
+  it('keeps the focus on a pressed play button while its sample loads', async () => {
+    serve('alba');
+    await render('settings');
+    const play = button('Hear Marius');
+    play.focus();
+    await act(async () => { play.click(); });
+    expect(document.activeElement).toBe(play);
+  });
+
+  it('does not play a sample that arrives after the page closed', async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => { release = r; });
+    serve('alba');
+    const served = mocks.apiFetch.getMockImplementation()!;
+    mocks.apiFetch.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === '/api/speech/preview') await gate;
+      return served(path, init);
+    });
+    await render('settings');
+    await act(async () => { button('Hear Marius').click(); });
+    act(() => root.unmount());
+    root = createRoot(container);
+    await act(async () => { release(); });
+    expect(played).toEqual(['silence']);
   });
 });
 
@@ -219,20 +260,42 @@ describe('VoicePicker provider', () => {
     expect(container.textContent).not.toContain('Cartesia voice ID');
   });
 
+  it('on Cartesia, says the voices did not load rather than showing an empty voice ID', async () => {
+    mocks.apiFetch.mockImplementation(async (path: string) => {
+      if (path === '/api/speech/selection') return new Response(JSON.stringify({ stt: 'deepgram', tts: 'cartesia' }));
+      return new Response('{}', { status: 500 });
+    });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await render('settings');
+    expect(container.textContent).toContain('Could not load voices.');
+    expect(container.querySelector('input')).toBeNull();
+  });
+
   it('on Cartesia, takes a voice ID with the same play and Save voice', async () => {
     mocks.apiFetch.mockImplementation(async (path: string, init?: RequestInit) => {
       if (path === '/api/speech/selection') return new Response(JSON.stringify({ stt: 'deepgram', tts: 'cartesia' }));
       if (path === '/api/speech/voices') {
         return new Response(JSON.stringify({ provider: 'cartesia', selected: CARTESIA_ID, voices: [{ id: CARTESIA_ID, name: CARTESIA_ID, credit: 'Cartesia' }] }));
       }
-      if (init?.method === 'PUT') { puts.push('put'); return new Response('{}'); }
+      if (path === '/api/speech/preview') {
+        previews.push((JSON.parse(String(init?.body)) as { voice: string }).voice);
+        return new Response(new Blob(['wav']));
+      }
+      if (init?.method === 'PUT') {
+        puts.push((JSON.parse(String(init.body)) as { value: string }).value);
+        return new Response('{}');
+      }
       return new Response('{}', { status: 404 });
     });
     await render('settings');
-    expect(container.textContent).toContain('Cartesia voice ID');
     expect(container.querySelectorAll('[role="radio"]')).toHaveLength(0);
-    expect(button('Hear this voice').disabled).toBe(false);
     expect(button('Save voice').disabled).toBe(true); // unchanged
+    const other = 'b7d50908-b17c-442d-ad8d-810c63997ed9';
+    await type(container.querySelector<HTMLInputElement>('input')!, ` ${other} `);
+    await act(async () => { button('Hear this voice').click(); });
+    expect(previews).toEqual([other]);
+    await act(async () => { button('Save voice').click(); });
+    expect(puts).toEqual([other]);
   });
 
   it('in Setup, shows no local cards while the running process still serves the Cartesia catalogue', async () => {

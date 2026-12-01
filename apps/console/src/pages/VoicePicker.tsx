@@ -69,6 +69,13 @@ export function VoicePicker(props: { variant: 'setup' | 'settings' }): JSX.Eleme
   const [sampleStatus, setSampleStatus] = useState('');
   const [fetchingSample, setFetchingSample] = useState(false);
   const audioRef = useRef<HTMLAudioElement>(null);
+  // A sample that arrives after the picker closed must not play over the next page.
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+  const fetchingRef = useRef(false);
 
   useEffect(() => {
     void Promise.all([
@@ -79,6 +86,8 @@ export function VoicePicker(props: { variant: 'setup' | 'settings' }): JSX.Eleme
       if (selectionRes.ok) {
         const body = await selectionRes.json() as { tts?: unknown };
         tts = typeof body.tts === 'string' ? body.tts : null;
+      } else {
+        console.error(`[VoicePicker] could not read the speech providers (${selectionRes.status})`);
       }
       let boot: string | null = null;
       if (voicesRes.ok) {
@@ -98,6 +107,7 @@ export function VoicePicker(props: { variant: 'setup' | 'settings' }): JSX.Eleme
         setCatalogue(boot);
         setLoad('ready');
       } else {
+        console.error(`[VoicePicker] could not load voices (${voicesRes.status})`);
         setLoad('failed');
       }
       // Setup offers on-server speech only. Elsewhere the saved provider wins: a Cartesia
@@ -141,12 +151,14 @@ export function VoicePicker(props: { variant: 'setup' | 'settings' }): JSX.Eleme
         body: JSON.stringify({ value: voice }),
       });
       ok = res.ok;
+      if (!ok) console.error(`[VoicePicker] could not save the voice (${res.status})`);
     } catch (err) {
       console.error('[VoicePicker] could not save the voice', err);
       ok = false;
     }
     if (ok) {
       commit(voice);
+      setChoice(voice);
       setStatus('Saved. The next call uses this voice.');
       return;
     }
@@ -158,9 +170,11 @@ export function VoicePicker(props: { variant: 'setup' | 'settings' }): JSX.Eleme
         const body = await res.json() as VoicesResponse;
         const current = typeof body.selected === 'string' ? body.selected : '';
         commit(current);
+        if (current === voice) setChoice(voice);
         setStatus(current === voice ? 'Saved. The next call uses this voice.' : 'Could not save the voice.');
         return;
       }
+      console.error(`[VoicePicker] could not re-read the saved voice (${res.status})`);
     } catch (err) {
       console.error('[VoicePicker] could not re-read the saved voice', err);
     }
@@ -175,6 +189,8 @@ export function VoicePicker(props: { variant: 'setup' | 'settings' }): JSX.Eleme
   }
 
   async function preview(voice: string, label: string): Promise<void> {
+    if (fetchingRef.current) return;
+    fetchingRef.current = true;
     const audio = audioRef.current;
     if (audio) {
       audio.src = SILENCE;
@@ -197,7 +213,9 @@ export function VoicePicker(props: { variant: 'setup' | 'settings' }): JSX.Eleme
           : `Could not make a sample of ${label} (${res.status}).`);
         return;
       }
-      const url = URL.createObjectURL(await res.blob());
+      const blob = await res.blob();
+      if (!mountedRef.current) return;
+      const url = URL.createObjectURL(blob);
       setSample({ voice, label, url });
       setSampleStatus('');
       if (!audio) return;
@@ -216,7 +234,8 @@ export function VoicePicker(props: { variant: 'setup' | 'settings' }): JSX.Eleme
       setSample(null);
       setSampleStatus('Could not load the sample.');
     } finally {
-      setFetchingSample(false);
+      fetchingRef.current = false;
+      if (mountedRef.current) setFetchingSample(false);
     }
   }
 
@@ -226,7 +245,9 @@ export function VoicePicker(props: { variant: 'setup' | 'settings' }): JSX.Eleme
         type="button"
         className="btn btn-secondary btn-sm voice-play"
         aria-label={`Hear ${label}`}
-        disabled={fetchingSample || voice.length === 0}
+        // aria-disabled, not disabled, while a sample loads: a disabled button drops the focus.
+        disabled={voice.length === 0}
+        aria-disabled={fetchingSample ? true : undefined}
         onClick={() => { void preview(voice, label); }}
       >
         ▶ Play
@@ -262,6 +283,8 @@ export function VoicePicker(props: { variant: 'setup' | 'settings' }): JSX.Eleme
   );
 
   if (localVoice === null) return notice(load === 'failed' ? 'Could not load voices.' : 'Loading voices…');
+  // Unread, the saved voice would show as an empty field: say so instead.
+  if (load === 'failed') return notice('Could not load voices.');
 
   if (localVoice !== true) {
     const trimmed = voiceId.trim();
@@ -285,8 +308,6 @@ export function VoicePicker(props: { variant: 'setup' | 'settings' }): JSX.Eleme
       </div>
     );
   }
-
-  if (load !== 'ready') return notice('Could not load voices.');
 
   // Local speech was chosen, but this process still runs Cartesia: its catalogue is not Pocket's.
   if (catalogue === 'cartesia') {

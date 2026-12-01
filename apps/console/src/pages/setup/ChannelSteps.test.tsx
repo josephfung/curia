@@ -216,10 +216,11 @@ describe('VoiceStep local speech', () => {
       if (path === '/api/speech/selection') return json(200, { stt: 'deepgram', tts: 'cartesia' });
       return json(404, { error: 'not in this test' });
     }));
+    const onContinue = vi.fn();
     const page = newPage();
     page.root = createRoot(page.host);
     await act(async () => {
-      page.root!.render(<VoiceStep task={undefined} principal="Dana" fields={fields('app')} contactId={null} onSaved={async () => {}} onContinue={() => {}} />);
+      page.root!.render(<VoiceStep task={undefined} principal="Dana" fields={fields('app')} contactId={null} onSaved={async () => {}} onContinue={onContinue} />);
     });
     await settle();
     expect(page.host.textContent).toContain('Settings → Channels → Voice');
@@ -228,7 +229,32 @@ describe('VoiceStep local speech', () => {
     const next = Array.from(page.host.querySelectorAll('button')).find((b) => b.textContent === 'Save and continue')!;
     await act(async () => { next.click(); });
     await settle();
+    expect(onContinue).toHaveBeenCalledTimes(1);
     expect(calls.some((p) => p.startsWith('/api/vault/'))).toBe(false);
+  });
+
+  it('writes no providers when the saved ones cannot be read', async () => {
+    const calls: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+      calls.push(path);
+      if (path === '/api/health') return json(200, { checks: { speech: 'ok' }, details: { speech: { ready: true } } });
+      if (path === '/api/speech/selection') return json(500, { error: 'vault down' });
+      return json(404, { error: 'not in this test' });
+    }));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const onContinue = vi.fn();
+    const page = newPage();
+    page.root = createRoot(page.host);
+    await act(async () => {
+      page.root!.render(<VoiceStep task={undefined} principal="Dana" fields={fields('app')} contactId={null} onSaved={async () => {}} onContinue={onContinue} />);
+    });
+    await settle();
+    expect(page.host.textContent).toContain('Could not read the speech settings.');
+    const next = Array.from(page.host.querySelectorAll('button')).find((b) => b.textContent === 'Save and continue')!;
+    await act(async () => { next.click(); });
+    await settle();
+    expect(onContinue).toHaveBeenCalledTimes(1);
+    expect(calls.some((p) => p.startsWith('/api/vault/') || p.startsWith('/api/registry/channels'))).toBe(false);
   });
 
   it('continues when turning voice on fails, and shows why', async () => {

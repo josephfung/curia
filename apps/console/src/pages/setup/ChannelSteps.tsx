@@ -454,23 +454,28 @@ function useSpeechHealth(): SpeechHealthView {
   return view;
 }
 
-function useStoredSpeech(): StoredSpeech | null {
-  const [stored, setStored] = useState<StoredSpeech | null>(null);
+/** The saved providers; 'failed' when they could not be read. A failed read is not
+ *  "nothing saved": Setup must not write on-server speech over a cloud install. */
+function useStoredSpeech(): StoredSpeech | 'failed' | null {
+  const [stored, setStored] = useState<StoredSpeech | 'failed' | null>(null);
   useEffect(() => {
     let stop = false;
     void apiFetch('/api/speech/selection').then(async (res) => {
       if (stop) return;
       if (!res.ok) {
-        setStored({ stt: null, tts: null });
+        console.error(`[VoiceStep] could not read the speech providers (${res.status})`);
+        setStored('failed');
         return;
       }
       const body = await res.json() as { stt?: unknown; tts?: unknown };
+      if (stop) return;
       setStored({
         stt: typeof body.stt === 'string' ? body.stt : null,
         tts: typeof body.tts === 'string' ? body.tts : null,
       });
-    }).catch(() => {
-      if (!stop) setStored({ stt: null, tts: null });
+    }).catch((err: unknown) => {
+      console.error('[VoiceStep] could not read the speech providers', err);
+      if (!stop) setStored('failed');
     });
     return () => { stop = true; };
   }, []);
@@ -487,10 +492,12 @@ export function VoiceStep({ task, principal, fields, contactId, onSaved, onConti
   // Unreachable (or not probed) is not "here but starting". A cloud boot still
   // probes, so a running container stays selectable.
   const reachable = health.check === 'ok' || (health.check === 'fail' && health.message !== 'speech service unreachable');
-  const speech = speechChoice(stored);
+  const known = stored !== null && stored !== 'failed';
+  const speech = known ? speechChoice(stored) : null;
   // Setup offers on-server speech only (#2834). An install on cloud speech keeps it; its
-  // keys and voice are changed under Settings, never here.
-  const local = speech !== 'cloud' && reachable;
+  // keys and voice are changed under Settings, never here. Nothing is offered (or written)
+  // until the saved providers have been read.
+  const local = known && speech !== 'cloud' && reachable;
   const [speechError, setSpeechError] = useState('');
 
   // Save and continue saves on-server speech when the vault doesn't hold it yet, then turns
@@ -549,10 +556,13 @@ export function VoiceStep({ task, principal, fields, contactId, onSaved, onConti
       {route && speech === 'cloud' && (
         <div className="setup-note">Speech on this install is set up under Settings → Channels → Voice, and Curia’s voice under Settings → Behaviour → Spoken voice.</div>
       )}
-      {route && speech !== 'cloud' && health.check === 'loading' && (
+      {route && stored === 'failed' && (
+        <p className="setup-status attention" role="alert">Could not read the speech settings. Reload the page to try again.</p>
+      )}
+      {route && known && speech !== 'cloud' && health.check === 'loading' && (
         <p className="setup-status">Checking speech on this server…</p>
       )}
-      {route && speech !== 'cloud' && health.check !== 'loading' && !reachable && (
+      {route && known && speech !== 'cloud' && health.check !== 'loading' && !reachable && (
         <div className="setup-note">
           Speech isn’t running on this server, so calls can’t be set up here yet. Continue for now; voice is set up
           later under Settings → Channels → Voice (docs/dev/voice-setup.md).
