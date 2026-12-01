@@ -1,9 +1,9 @@
 // voice-learn — weekly WritingVoice refinement from (draft, sent) diffs (#1423).
 //
 // A single batched LLM pass: read the accumulated diffs, ask the model for specific edits to the
-// free-form guide (#2801), and queue them as a proposal for the principal to approve via the
-// digest. No edits means nothing is queued or sent. This handler never writes the profile
-// directly — human-in-the-loop.
+// writing style document (/shared/principal/writing-style.md, #2801/#2837), and queue them as a
+// proposal for the principal to approve via the learning digest. No edits means nothing is
+// queued or sent. This handler never writes the document directly — human-in-the-loop.
 
 import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skills/types.js';
 import { ConfigStore } from '../../../../src/memory/config-store.js';

@@ -2,7 +2,7 @@
 //
 // readDraftInputs gathers what drafting reads: the summary plus what is already established
 // (stated preferences, working hours, the research brief, the current rules documents and the
-// voice profile). draftDocuments makes one powerful-tier call per draft, publishes llm.call for
+// writing style). draftDocuments makes one powerful-tier call per draft, publishes llm.call for
 // each as InfraLlmService does, and sums spend from each response's usage. Drafting is system
 // code, not a skill, so it calls the model router directly rather than widening InfraLlm (design
 // §4). Its deps hold no mailbox client: everything it knows about the mailbox is the summary.

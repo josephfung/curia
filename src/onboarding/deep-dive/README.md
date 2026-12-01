@@ -220,8 +220,8 @@ whole run and never reach the edits call.
 **Rounds** (`calibration-loop.ts`), at most 3:
 
 1. Shadow replies to the 35 learning cases with the current guide, on the **standard** tier with
-   its reasoning setting, given the voice as `executive-profile-get` returns it with the guide under
-   test in place.
+   its reasoning setting, given the voice as the writing-voice draft with the guide under test in
+   place (`styleForShadow`): the text the Review import would write to the writing style document.
 2. One **powerful**-tier edits call over (draft, sent) pairs, returning #2801 edits applied with
    `applyVoiceGuideEdits`. The answered emails are left out, so an outsider's text cannot steer the
    rules.
