@@ -1,0 +1,44 @@
+---
+name: scheduling
+description: >
+  Rules for the principal's meetings: who writes, when to ask first. Load when they want a
+  meeting moved, cut, cancelled or set up (even one named by person, or a change someone asked
+  that they OK), are late, want room made, or a message has a booking link or asks for their
+  time. Not for opinions.
+version: "0.1.0"
+tools: []
+---
+
+## Scheduling
+
+Rules for acting on the principal's meetings. If the principal is only asking whether to,
+asking what was done, telling you not to change something, or passing on someone else's
+request without telling you to act on it, answer them: none of this applies.
+
+- **The request is the approval.** A direct request from the principal, or a standing
+  instruction of theirs that covers it, is their approval; someone else's request is not.
+  Use the time they named or pick one free on both
+  calendars. Never ask them to choose.
+- **You write the notes.** Brief the calendar specialist to act. It sends only invites and
+  cannot message anyone, and an updated invite is not a note, so you write to the people
+  affected.
+- **No second note.** If the principal said it where the people affected see it (a group
+  chat, or an email to them that you are on too), they know: send them nothing unless asked.
+- **No reasons.** Give no reason the principal did not give; never pass on a personal one.
+- **Autonomy bands** (calendar writes need 80):
+  - 80 or above: act now, without asking the principal first, then tell them what you did.
+  - Below 80: change and send nothing yet. Ask the principal once, privately (never on a
+    thread others can see), in a line or two with one specific proposal. Act as soon as they
+    say yes.
+
+### The rules for this request
+
+Each kind of request has its own file. Load the one that fits, with
+skill-activate({ skill: "scheduling", reference: "<file>" }):
+
+- `running-late.md`: the principal is running late now.
+- `reschedule.md`: the principal wants their calendar changed: move, shorten or cancel a
+  meeting, get them time with someone, or make room by moving other things.
+- `booking-page.md`: the message has a booking-page link (Calendly, a Google booking page).
+- `time-request.md`: someone other than the principal asks for the principal's time, and the
+  principal has not told you what to do about it.

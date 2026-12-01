@@ -26,12 +26,22 @@ Alternatives considered:
 For any change to how an agent behaves, use the highest rung that works:
 
 1. **Enforce it in code.** Block, validate, or reshape the action in the skill handler, execution layer or dispatcher. The refusal message tells the model what to do next. Example: the coordinator's calendar discovery ban became `allowed_callers` plus the reserved-bundle check (#1958).
-2. **Inject it with its trigger.** Put the guidance where the condition shows up: the tool result (`next_step`), the injected block's header, the scheduled job's payload, or only on that channel's turns (`turnGuidance`, #1959). It costs nothing when the trigger is absent and sits next to the trigger when present.
+2. **Inject it with its trigger.** Put the guidance where the condition shows up: the tool result (`next_step`), the injected block's header, the scheduled job's payload, or only on that channel's turns (`turnGuidance`, #1959). It costs nothing when the trigger is absent and sits next to the trigger when present. The trigger must be something code can read reliably: structure (who sent it, the channel, CC, headers) or system state, or a format a machine or Curia defines (a URL, a mail forward header, the spot-check reply). Recognising what a person wants from their free text is not a rung-2 trigger (amended by #2765, below).
 3. **Put it in the tool description,** for "how to call X correctly." This improves locality but does not shrink total context, and a `tool.json` description is shared by every agent that pins the tool (#958). MCP tool descriptions come from the upstream server and cannot be edited here.
-4. **A lazily loaded playbook:** `skill-activate` plus `references/`, or `doc-read`. Only for rare procedures the model can recognise it needs.
+4. **An on-demand skill** (ADR-070): its description is always listed and its body loads on activation, by the model (`skill-activate`) or by code. This is where guidance goes when knowing it applies means reading intent in free text: the description carries the when-to-load, and the model reads the request better than a pattern does. A procedure too long for a body still goes in `references/` or a document (`doc-read`).
 5. **The always-on system prompt.** Only for rules that apply on every turn: identity and voice, audience, the routing decision, honest reporting, proactive surfacing.
 
 Before adding a rule to rung 5, delete or rewrite any existing statement of it. A rule should be stated once.
+
+### Intent-dependent guidance (amendment, #2765)
+
+Wording triggers (regular expressions over the principal's message) were used for rung 2 and did not hold: each one grew by English edge cases (negation, reported speech, quoting), the scenarios that tested them shared an author with the patterns, and in prod they almost never fired (#2765). So:
+
+- **Rung 2 triggers on structure and state only.** Regular expressions stay for formats a machine or Curia defines, never for human intent.
+- **Intent-dependent guidance goes in an on-demand skill (rung 4).** The skill's description says when to load it, in the principal's terms.
+- **The skill's description does the routing, not other tools.** A skill with no tools gives the model no reason to load it, and a rule needed before a skill loads cannot live only in its body (#2764, case 60a). So the description names every kind of request the skill covers, in the principal's terms, and says when it is not needed. Do not add a pointer to another tool's description (such as `delegate`'s): every new skill would copy the pattern.
+- **One skill per domain, one reference file per kind of request.** A skill covering several kinds of request keeps its body to the shared rules plus a list of its `references/` files and when each applies; the model loads the one that fits. In the #2804 A/B, loading the whole six-part scheduling skill weakened the specific rules (5 critical checks fell 2+ runs in 5); body plus one file restored them. A new rule in a domain goes in that skill's reference file, not a new skill: overlapping descriptions are what degrades selection, and the coordinator already lists about 20 skills.
+- **No code map from triggers to skills or reference files.** Code may pre-activate a skill from a structural trigger (`by: trigger`) when the skill is a single unit, but choosing a reference file per trigger key needs a table the model does not: loading the scheduling skill itself, it picked the right file in 24 of 25 runs (#2765).
 
 ### The budget
 
@@ -62,4 +72,5 @@ When adding a rule, prefer a behavioral check: a scenario case (`tests/scenarios
 - Text moved into injected blocks and tool results is no longer in `system_prompt`, so it is not covered by the outbound prompt-exfiltration markers unless it is added to `src/agents/prompts/trigger-guidance-sources.ts`. Any new trigger guidance must be registered there.
 - Moving rules into `tool.json` descriptions makes the tool-definition budget the one that grows. It is enforced for the same reason.
 - `context.budget` totals now include tool definitions. Utilization figures rise accordingly, and on small-context models less history fits than before. That reflects what the provider actually receives.
+- Since #2765, `turnGuidance` keys may carry no text and load nothing (the scheduling keys, apart from the below-80 line on running-late, make-room and reschedule): they stay for the planned intent check's comparison (#2798, not yet built) until the wording triggers are deleted. Skill bodies and reference files are covered by the exfiltration markers through the skill walk (#2764), not `trigger-guidance-sources.ts`.
 - The same pattern exists in `ceo-inbox`, `calendar`, `meeting-debrief` and instance-custom agents. They can opt into the budget once the placement rule has been applied to them.

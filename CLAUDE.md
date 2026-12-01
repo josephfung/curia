@@ -184,7 +184,7 @@ When adding a new agent, ensure it receives the autonomy block via the runtime i
 
 ### Fixing agent behavior
 
-Don't append a paragraph to `system_prompt`. Put the rule on the highest rung that works: code enforcement → injection with its trigger → tool description → lazy playbook → always-on prompt. See [ADR-046](docs/adr/046-agent-behavior-fix-placement.md). `tests/unit/agents/prompt-budget.test.ts` fails CI when a budgeted agent's always-on prompt or local tool definitions grow past budget — the coordinator plus calendar, ceo-inbox, contacts and meeting-debrief (#2025). Prefer a behavioral test (a scenario case, or a unit test of the code) over one that pins prompt text. Writing a case is free; running one is not (see Testing).
+Don't append a paragraph to `system_prompt`. Put the rule on the highest rung that works: code enforcement → injection with its trigger (structure and state only) → tool description → on-demand skill (intent-dependent guidance) → always-on prompt. See [ADR-046](docs/adr/046-agent-behavior-fix-placement.md). `tests/unit/agents/prompt-budget.test.ts` fails CI when a budgeted agent's always-on prompt or local tool definitions grow past budget — the coordinator plus calendar, ceo-inbox, contacts and meeting-debrief (#2025). Prefer a behavioral test (a scenario case, or a unit test of the code) over one that pins prompt text. Writing a case is free; running one is not (see Testing).
 
 ### Setup wizard — keep the catalog current
 

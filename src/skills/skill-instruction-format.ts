@@ -24,6 +24,8 @@ export function formatActivatedSkillInstructionBlock(
         skillName +
         '", reference: "<path>" }). Prefer bare filenames from the lists below.',
     );
+    // A file's rules apply only once loaded.
+    parts.push('If a file below covers the request in hand, load it before you act on the request.');
     if (refs.length > 0) {
       parts.push('', 'references/:');
       for (const r of refs) parts.push(`- ${r}`);

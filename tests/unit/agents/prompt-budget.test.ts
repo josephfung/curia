@@ -137,18 +137,24 @@ interface AgentBudget {
 // from web/SKILL.md, so main measured 86,125 over 76 tools and later PRs grew 950 bytes into the
 // 1,125 it had freed. Restored: 87,250 over 77 local tools. The budget is set to that measurement.
 const AGENT_BUDGETS: AgentBudget[] = [
+  // #2765: every skill list gains one line saying a skill can hold rules and no tools, so a
+  // fitting instruction-only skill is loaded too (+~25 tokens each). Skill-list budgets rise by that delta plus ~3%.
   // #2764 switch-on re-measured 2026-11-27 (on-demand); #2787 adjusts coordinator for listed folds.
   // ~3% headroom. Specialists match #2773; coordinator tools drop as files/secrets/job-report list.
   // coordinator (rem): prompt 2,021; tools 9,661 B / 10; skill list 881.
-  { agent: 'coordinator', alwaysOnPromptTokens: 2_100, localToolDefinitionBytes: 10_000, skillListTokens: 910, allowMcpPins: true, rosterTokens: 500 },
+  // #2765: the scheduling skill's description names each kind of request it covers, since the
+  // coordinator now loads it itself (no trigger pre-load): skill list 956, 983 with the line above.
+  { agent: 'coordinator', alwaysOnPromptTokens: 2_100, localToolDefinitionBytes: 10_000, skillListTokens: 1_010, allowMcpPins: true, rosterTokens: 500 },
   // calendar: prompt 5,652; tools 29,136 B / 20; skill list 85.
-  { agent: 'calendar', alwaysOnPromptTokens: 5_850, localToolDefinitionBytes: 30_100, skillListTokens: 100, allowMcpPins: false },
+  { agent: 'calendar', alwaysOnPromptTokens: 5_850, localToolDefinitionBytes: 30_100, skillListTokens: 115, allowMcpPins: false },
   // ceo-inbox: prompt 12,964; tools 34,821 B / 29; skill list 244.
-  { agent: 'ceo-inbox', alwaysOnPromptTokens: 13_400, localToolDefinitionBytes: 35_900, skillListTokens: 260, allowMcpPins: false },
+  { agent: 'ceo-inbox', alwaysOnPromptTokens: 13_400, localToolDefinitionBytes: 35_900, skillListTokens: 280, allowMcpPins: false },
   // contacts: prompt 2,926; tools 16,930 B / 16; skill list 289.
-  { agent: 'contacts', alwaysOnPromptTokens: 3_050, localToolDefinitionBytes: 17_450, skillListTokens: 300, allowMcpPins: false },
+  // #2765: a brief for acting toward someone researches who they are and records it (finesse 53c):
+  // briefing step 5 (+165 tokens) and web-search pinned (+500 B). Now prompt 3,091; tools 17,430 B / 17.
+  { agent: 'contacts', alwaysOnPromptTokens: 3_200, localToolDefinitionBytes: 17_950, skillListTokens: 325, allowMcpPins: false },
   // meeting-debrief: prompt 3,765; tools 18,334 B / 14; skill list 85.
-  { agent: 'meeting-debrief', alwaysOnPromptTokens: 3_900, localToolDefinitionBytes: 18_900, skillListTokens: 100, allowMcpPins: false },
+  { agent: 'meeting-debrief', alwaysOnPromptTokens: 3_900, localToolDefinitionBytes: 18_900, skillListTokens: 115, allowMcpPins: false },
 ];
 
 describe.each(AGENT_BUDGETS)('always-on context budget: $agent', (budget) => {
@@ -183,7 +189,7 @@ describe.each(AGENT_BUDGETS)('always-on context budget: $agent', (budget) => {
         command,
         advice:
           'Before raising the budget, place the rule on the highest rung that works: code enforcement, ' +
-          `injection with its trigger, tool description, lazy playbook, and only then the always-on prompt. See ${ADR}.`,
+          `injection with its trigger, tool description, on-demand skill, and only then the always-on prompt. See ${ADR}.`,
       }),
     ).toBeLessThanOrEqual(budget.alwaysOnPromptTokens);
   });
@@ -220,7 +226,7 @@ describe.each(AGENT_BUDGETS)('always-on context budget: $agent', (budget) => {
         command,
         advice:
           "Every pinned tool's description and schema is sent on every call. Unpin tools the agent does not call, " +
-          `move rare procedures to a lazy playbook, and keep descriptions to how to call the tool. See ${ADR}.`,
+          `move rare procedures to an on-demand skill, and keep descriptions to how to call the tool. See ${ADR}.`,
       }),
     ).toBeLessThanOrEqual(budget.localToolDefinitionBytes);
   });
