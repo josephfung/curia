@@ -51,23 +51,40 @@ const GUIDE_PROPOSAL = JSON.stringify({
  * A voice ctx whose working-docs repo is an in-memory fake of the writing style document
  * (null = no document yet), so a replay sees what the first approval wrote.
  */
-function makeVoiceCtx(mem: EntityMemory, action: string, guide: string | null = CURRENT_GUIDE) {
-  const doc: { body: string; version: number } | null = guide === null ? null : { body: guide, version: 1 };
+function makeVoiceCtx(
+  mem: EntityMemory,
+  action: string,
+  guide: string | null = CURRENT_GUIDE,
+  frontmatter: Record<string, unknown> = { title: 'Writing style' },
+) {
+  const doc: { body: string; version: number; frontmatter: Record<string, unknown> } | null =
+    guide === null ? null : { body: guide, version: 1, frontmatter };
   const state = { doc };
+  // The directory log (log.md beside the document) is a separate row; entries land here.
+  const logEntries: string[] = [];
   const update = vi.fn(async (_path: string, patch: { body: string; expectedVersion: number }) => {
     if (!state.doc || state.doc.version !== patch.expectedVersion) return { ok: false as const };
-    state.doc = { body: patch.body, version: state.doc.version + 1 };
+    state.doc = { ...state.doc, body: patch.body, version: state.doc.version + 1 };
     return { ok: true as const, document: { version: state.doc.version } };
   });
-  const create = vi.fn(async (input: { body: string }) => {
-    state.doc = { body: input.body, version: 1 };
+  const create = vi.fn(async (input: { path: string; body: string }) => {
+    if (input.path.endsWith('/log.md')) {
+      logEntries.push(input.body);
+      return { version: 1 };
+    }
+    state.doc = { body: input.body, version: 1, frontmatter };
     return { version: 1 };
   });
   const workingDocs = {
-    read: vi.fn(async () => (state.doc ? { ...state.doc } : null)),
+    read: vi.fn(async (path: string) =>
+      path === '/shared/principal/writing-style.md' && state.doc ? { ...state.doc } : null),
     existsAtPath: vi.fn(async () => state.doc !== null),
     update,
     create,
+    append: vi.fn(async (_path: string, patch: { content: string }) => {
+      logEntries.push(patch.content);
+      return { ok: true as const };
+    }),
   };
   const ctx = {
     input: { action },
@@ -76,7 +93,7 @@ function makeVoiceCtx(mem: EntityMemory, action: string, guide: string | null = 
     taskRepo: { reopenTask: vi.fn(), completeTask: vi.fn(), getTask: vi.fn() },
     log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
   } as unknown as ToolContext;
-  return { ctx, update, create, state };
+  return { ctx, update, create, state, workingDocs, logEntries };
 }
 
 describe('ResolveLearningDigestHandler', () => {
@@ -277,6 +294,55 @@ describe('ResolveLearningDigestHandler', () => {
     expect(error).not.toMatch(/Retry/);
     expect(create).not.toHaveBeenCalled();
     expect(mem.__values.get(VOICE_PROPOSAL_KEY)).toBe(proposal);
+  });
+
+  it('approve_voice appends an update entry to the directory log on success', async () => {
+    const mem = makeMem();
+    mem.__values.set(VOICE_PROPOSAL_KEY, GUIDE_PROPOSAL);
+    const { ctx, logEntries } = makeVoiceCtx(mem, 'approve_voice');
+    const result = await new ResolveLearningDigestHandler().execute(ctx);
+    expect(result.success).toBe(true);
+    expect(logEntries).toHaveLength(1);
+    expect(logEntries[0]).toContain('update | Applied 3 approved voice edits (learning digest)');
+  });
+
+  it('approve_voice logs a create entry when it created the document', async () => {
+    const mem = makeMem();
+    mem.__values.set(VOICE_PROPOSAL_KEY, JSON.stringify({
+      status: 'pending',
+      generatedAt: '2026-07-16T00:00:00.000Z',
+      edits: [{ current: null, proposed: '- Dry humour.', evidence: 'Case 5' }],
+    }));
+    const { ctx, logEntries } = makeVoiceCtx(mem, 'approve_voice', null);
+    const result = await new ResolveLearningDigestHandler().execute(ctx);
+    expect(result.success).toBe(true);
+    expect(logEntries).toHaveLength(1);
+    expect(logEntries[0]).toContain('create | Applied 1 approved voice edit (learning digest)');
+  });
+
+  it('approve_voice writes no directory log entry when the write fails', async () => {
+    const mem = makeMem();
+    mem.__values.set(VOICE_PROPOSAL_KEY, GUIDE_PROPOSAL);
+    const { ctx, update, logEntries } = makeVoiceCtx(mem, 'approve_voice');
+    update.mockResolvedValueOnce({ ok: false as const });
+    const result = await new ResolveLearningDigestHandler().execute(ctx);
+    expect(result.success).toBe(false);
+    expect(logEntries).toHaveLength(0);
+  });
+
+  it('approve_voice refuses a console-only document, keeps the proposal and changes nothing', async () => {
+    const mem = makeMem();
+    mem.__values.set(VOICE_PROPOSAL_KEY, GUIDE_PROPOSAL);
+    const { ctx, update, logEntries } = makeVoiceCtx(mem, 'approve_voice', CURRENT_GUIDE, {
+      title: 'Writing style',
+      editable_by: 'console',
+    });
+    const result = await new ResolveLearningDigestHandler().execute(ctx);
+    expect(result.success).toBe(false);
+    expect((result as { error: string }).error).toMatch(/only in the console/);
+    expect(update).not.toHaveBeenCalled();
+    expect(logEntries).toHaveLength(0);
+    expect(mem.__values.get(VOICE_PROPOSAL_KEY)).toBe(GUIDE_PROPOSAL);
   });
 
   it('requires workingDocs', async () => {

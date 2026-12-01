@@ -73,6 +73,12 @@ describe('writing-style document', () => {
     expect(repo.update).toHaveBeenCalledWith(WRITING_STYLE_PATH, { body: 'new body', expectedVersion: 3 });
   });
 
+  it('writeWritingStyle refuses a console-only document and does not update it', async () => {
+    const repo = fakeRepo({ live: doc({ frontmatter: { title: 'Writing style', editable_by: 'console' } }) });
+    expect(await writeWritingStyle(repo, 'new body', 3)).toEqual({ ok: false, reason: 'console-only' });
+    expect(repo.update).not.toHaveBeenCalled();
+  });
+
   it('writeWritingStyle stamps agentId on the update path too', async () => {
     const repo = fakeRepo({ live: doc() });
     await writeWritingStyle(repo, 'new body', 3, 'coordinator');

@@ -13,7 +13,8 @@ import {
   type CompletionDigestItem,
   type CompletionDigestMap,
 } from '../../../_shared/learning-state.js';
-import { readWritingStyle, writeWritingStyle } from '../../../../src/writing-style/document.js';
+import { appendDirectoryLogEntry } from '../../../../src/agents/document-workspace.js';
+import { WRITING_STYLE_PATH, readWritingStyle, writeWritingStyle } from '../../../../src/writing-style/document.js';
 import { applyVoiceGuideEdits } from '../../../../src/executive/voice-guide-edits.js';
 
 const ACTIONS = [
@@ -227,16 +228,32 @@ export class ResolveLearningDigestHandler implements ToolHandler {
                 error: 'The writing style document is archived, so nothing was changed. The principal can restore it on the Documents page or dismiss the proposal.',
               };
             }
+            if (written.reason === 'console-only') {
+              return {
+                success: false,
+                error: 'The principal set the writing style document to be edited only in the console, so nothing was changed. They can apply the edits there or dismiss the proposal.',
+              };
+            }
             return {
               success: false,
               error: `Couldn't save the writing style document (${written.reason}); nothing was changed. Retry, or check it on the Documents page.`,
             };
           }
+          // Record the change in the directory log, best-effort like every other writer: the
+          // write already succeeded, and appendDirectoryLogEntry warns instead of throwing.
+          const edits = result.applied.length;
+          await appendDirectoryLogEntry(ctx.workingDocs, ctx.log, {
+            documentPath: WRITING_STYLE_PATH,
+            operation: current ? 'update' : 'create',
+            summary: `Applied ${edits} approved voice edit${edits === 1 ? '' : 's'} (learning digest)`,
+            agentId: 'coordinator',
+            source: 'resolve-learning-digest',
+          });
         }
 
         // Clear the resolved proposal so it doesn't stay "pending" forever — the approved
-        // guide now lives in the writing style document; its version history plus the audit log
-        // are the real audit trail.
+        // guide now lives in the writing style document; the directory log entry above plus the
+        // tool audit log are the audit trail (there is no version history table).
         //
         // The primary side effect (the document write above) already succeeded by this point.
         // If the clear itself soft-rejects (stored:false — a dedup 'conflict'/'auto_rejected'
