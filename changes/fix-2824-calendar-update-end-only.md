@@ -4,4 +4,4 @@
 
 ### Changed
 
-- **`calendar-update-event`** — one-sided time changes on a series master or rule-adding call are refused. (#2824)
+- **`calendar-update-event`** — one-sided time changes on a series master, or end-only with a rule, are refused. (#2824)

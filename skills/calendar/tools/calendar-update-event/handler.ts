@@ -21,6 +21,7 @@ import { parseRecurrence } from '../../../../src/channels/calendar/recurrence-in
 import { parseConferencing } from '../../../../src/channels/calendar/conferencing-input.js';
 import { undeclaredInputError } from '../../../../src/skills/_shared/undeclared-input-guard.js';
 import { gateCalendarWrite, readCalendarMailbox } from '../../../_shared/calendar-route.js';
+import { budgetExpired } from '../../../../src/util/call-budget.js';
 import { grantSafeErrorFields } from '../../../../src/principal-mailboxes/error-fields.js';
 
 // Mirrors tool.json `inputs`. Anything else is refused rather than silently dropped (#2385).
@@ -164,7 +165,9 @@ export class CalendarUpdateEventHandler implements ToolHandler {
         // so refuse any one-sided change on a master unless this call also carries a
         // rule (the start-plus-rule path). The same holds for end-only on a one-off
         // event that is being given a rule in this call.
-        if (oneSided && ((target.recurrence && !shape) || (changes.start === undefined && shape))) {
+        const oneSidedOnMaster = target.recurrence && !shape;
+        const endOnlyWithRule = changes.start === undefined && shape;
+        if (oneSided && (oneSidedOnMaster || endOnlyWithRule)) {
           if (target.recurrence) {
             const firstStart = toLocalIso(target.startTime, ctx.timezone) ?? new Date(target.startTime * 1000).toISOString();
             return {
@@ -210,6 +213,12 @@ export class CalendarUpdateEventHandler implements ToolHandler {
       // Guard against silent no-ops — require at least one field to update.
       if (Object.keys(changes).length === 0) {
         return { success: false, error: 'No fields provided to update — at least one of title, start, end, description, location, attendees, conferencing, or recurrence is required' };
+      }
+
+      // The read above can outlast the tool's timeout, which the agent has then been
+      // told about; a write now would move the event and email attendees after that.
+      if (budgetExpired(ctx)) {
+        return { success: false, error: 'The call timed out before the update was sent. Nothing was changed.' };
       }
 
       const event = await client.updateEvent(

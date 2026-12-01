@@ -290,6 +290,24 @@ describe('CalendarUpdateEventHandler -- one-sided time changes (#2824)', () => {
     const result = await new CalendarUpdateEventHandler().execute(ctx);
 
     expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toContain('recurring series whose first occurrence starts');
+    expect(updateEvent).not.toHaveBeenCalled();
+  });
+
+  it('does not write when the call timed out during the read before the update', async () => {
+    const updateEvent = vi.fn();
+    const controller = new AbortController();
+    const getEvent = vi.fn().mockImplementation(async () => {
+      controller.abort();
+      return makeEvent({ id: 'evt' });
+    });
+    const ctx = makeCtx({ calendarId: 'cal-work', eventId: 'evt', end: '2026-11-02T14:30:00Z' }, { getEvent, updateEvent });
+    (ctx as { signal?: AbortSignal }).signal = controller.signal;
+
+    const result = await new CalendarUpdateEventHandler().execute(ctx);
+
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toContain('timed out');
     expect(updateEvent).not.toHaveBeenCalled();
   });
 
