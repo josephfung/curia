@@ -5,7 +5,6 @@ import { ModelRouter } from '../../../../src/agents/llm/model-router.js';
 import { createEstimateCostUsd } from '../../../../src/agents/llm/pricing.js';
 import type { EventBus } from '../../../../src/bus/bus.js';
 import type { LLMProvider, LLMResponse } from '../../../../src/agents/llm/provider.js';
-import type { ExecutiveProfile } from '../../../../src/executive/types.js';
 import {
   CALIBRATION_AGENT_ID,
   calibrateVoiceDraft,
@@ -56,7 +55,7 @@ type Chat = (prompt: string) => string | LLMResponse;
 function scripted(opts: { edits?: unknown[]; judge?: 'skip' | 'hello' | 'garbage'; draft?: (prompt: string) => string | LLMResponse }): Chat {
   const edits = [...(opts.edits ?? [{ edits: [{ current: null, proposed: NEW_RULE, evidence: 'most replies skip it' }] }, { edits: [] }])];
   return (prompt) => {
-    if (prompt.includes('<voice_profile_json>')) {
+    if (prompt.includes('<writing_style_json>')) {
       return opts.draft ? opts.draft(prompt) : prompt.includes('Skip the greeting') ? 'SKIP draft' : 'HELLO draft';
     }
     if (prompt.includes('<cases_json>')) return JSON.stringify(edits.shift() ?? { edits: [] });
@@ -72,7 +71,6 @@ function setup(over: {
   pool?: CalibrationCase[];
   gather?: CalibrationDeps['gather'];
   truncated?: boolean;
-  noProfile?: boolean;
 } = {}) {
   const logger = createSilentLogger();
   const info = vi.spyOn(logger, 'info');
@@ -91,12 +89,6 @@ function setup(over: {
   const published: Array<Record<string, unknown>> = [];
   const bus = { publish: vi.fn(async (_layer: string, event: Record<string, unknown>) => void published.push(event)) } as unknown as EventBus;
 
-  // The profile's own guide is not what is tested: the draft's is.
-  const executiveProfile = {
-    get: (): ExecutiveProfile => ({
-      writingVoice: { tone: ['direct'], formality: 40, patterns: [], vocabulary: { prefer: [], avoid: [] }, signOff: 'Best', guide: '- An older guide' },
-    }),
-  };
   const pool = over.pool ?? Array.from({ length: 50 }, (_, i) => makeCase(i));
   const gatherResult: GatherResult = { pool, era: 'pre-cutoff', requests: 160, listed: 400, truncated: over.truncated ?? false, dropped: {} };
   const gather = vi.fn(over.gather ?? (async () => gatherResult));
@@ -108,7 +100,6 @@ function setup(over: {
     bus,
     estimateCost: createEstimateCostUsd(modelRegistry),
     modelRegistry,
-    ...(over.noProfile ? {} : { executiveProfile }),
     logger,
     now: () => new Date('2026-11-30T11:00:00.000Z'),
     gather,
@@ -147,12 +138,13 @@ describe('calibrateVoiceDraft', () => {
     expect(t.summaryLine()).toMatchObject({ outcome: 'calibrated', spendUsd: record.spendUsd, calls: record.calls });
   });
 
-  it('writes the shadow replies with the draft\'s guide, not the profile\'s', async () => {
+  it('shadows the writing style the import will write: draft fields and guide, no review-only sections', async () => {
     const t = setup();
     await t.run();
     const firstDraft = t.chat.mock.calls[0]![0].messages[0]!.content as string;
     expect(firstDraft).toContain('Keep it short');
-    expect(firstDraft).not.toContain('An older guide');
+    expect(firstDraft).toContain('Thanks.');
+    expect(firstDraft).not.toContain('Nothing to check');
   });
 
   it('leaves the draft as it was when no round beats its guide', async () => {
@@ -199,10 +191,9 @@ describe('calibrateVoiceDraft', () => {
     expect(t.gather).not.toHaveBeenCalled();
   });
 
-  it('fails without the executive profile service, before reading mail', async () => {
-    const t = setup({ noProfile: true });
-    expect((await t.run()).record).toMatchObject({ status: 'failed', reason: 'the executive profile service is unavailable' });
-    expect(t.gather).not.toHaveBeenCalled();
+  it('calibrates without an executive profile', async () => {
+    const t = setup();
+    expect((await t.run()).record.status).toBe('calibrated');
   });
 
   it('stops after too many failed calls, spending no more, and records it as failed', async () => {

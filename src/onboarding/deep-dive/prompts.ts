@@ -2,7 +2,7 @@
 //
 // Each prompt fixes its draft's output shape and gets a bounded copy of the stored history
 // summary plus what the principal has already said (preferences, working hours, confirmed
-// research-brief items) and the current rules documents and voice profile, so the model can flag
+// research-brief items) and the current rules documents and writing style document, so the model can flag
 // conflicts instead of replacing anything. Pure: no I/O.
 //
 // Security: correspondent names, subjects, meeting titles and sent-mail bodies are written by
@@ -13,7 +13,6 @@
 import { encodeUntrustedJson } from '../../util/json-extract.js';
 import type { HistorySummary } from './history-summary.js';
 
-/** Every draft opens with this line. */
 /** The writing-voice draft's guide section heading; the voice calibration (#2802) edits the lines under it. */
 export const GUIDE_HEADING = '## Guide';
 /** The time-and-priorities draft ends with this question. */

@@ -160,7 +160,6 @@ function setup(opts: {
     enqueueTaskWake: vi.fn(async () => ({})),
     runTaskWakeEarly: vi.fn(async () => 'none' as const),
   };
-  const executiveProfile = { get: vi.fn(() => ({ writingVoice: null })), update: vi.fn() };
   const officeIdentity = { get: vi.fn(() => ({ behavioralPreferences: ['No meetings before 10'] })), update: vi.fn() };
   const readWorkingHours = vi.fn(async () => 'Weekdays 9-5');
   const notifyOperator = vi.fn(async () => ({ recorded: true }));
@@ -184,7 +183,6 @@ function setup(opts: {
     bus: { id: 'fake-bus' } as never,
     estimateCost: (() => 0) as never,
     modelRegistry: { id: 'fake-registry' } as never,
-    executiveProfile: executiveProfile as never,
     officeIdentity: officeIdentity as never,
     readWorkingHours,
     timezone: () => 'America/Toronto',
@@ -200,7 +198,7 @@ function setup(opts: {
   const read = () => readDeepDiveState(configStore);
   return {
     deps, seed, read, scan, draft, workingDocsRepo, taskRepo, contactService, onboardingService, scheduler,
-    executiveProfile, officeIdentity, notifyOperator, docs, written, configStore,
+    officeIdentity, notifyOperator, docs, written, configStore,
   };
 }
 
@@ -564,7 +562,6 @@ describe('runDeepDive', () => {
     ];
     expect(writes).toHaveLength(3);
     for (const path of writes) expect(path.startsWith(DIR)).toBe(true);
-    expect(t.executiveProfile.update).not.toHaveBeenCalled();
     expect(t.officeIdentity.update).not.toHaveBeenCalled();
 
     // Drafting gets the router deps by name, and never a mailbox client.

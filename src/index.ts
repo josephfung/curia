@@ -3692,7 +3692,6 @@ async function main(): Promise<void> {
     bus,
     estimateCost: estimateCostUsd,
     modelRegistry,
-    ...(executiveProfileService ? { executiveProfile: executiveProfileService } : {}),
     officeIdentity: officeIdentityService,
     readWorkingHours: async () => {
       const principal = await contactService.findContactBySystemRole('principal');

@@ -95,6 +95,23 @@ export function renderTestedSection(summary: CalibrationSummaryView, examples: r
 }
 
 /**
+ * The writing style document a shadow reply is drafted against: the draft with its guide replaced
+ * by `guide`, cut before the first "Check with you" or "How Curia tested" heading. That is what
+ * the Review import writes to the pinned writing-style document, so calibration tests the same
+ * text live drafting will see. A draft with no guide section is returned cut but with no swap.
+ */
+export function styleForShadow(draftBody: string, guide: string): string {
+  const parts = findDraftGuide(draftBody);
+  const swapped = parts === null ? draftBody : `${parts.before}\n\n${guide.trim()}\n\n${parts.after}`;
+  const lines = swapped.split('\n');
+  const cut = lines.findIndex((l) => {
+    const t = l.trim();
+    return t === CHECK_WITH_YOU_HEADING || t === TESTED_HEADING;
+  });
+  return (cut === -1 ? swapped : lines.slice(0, cut).join('\n')).trim();
+}
+
+/**
  * The draft with its guide replaced by `guide` and `tested` added before the "Check with you"
  * section (at the end when there is none). Everything else is left as it was.
  */

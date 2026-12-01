@@ -23,7 +23,6 @@ import type { EventBus } from '../../bus/bus.js';
 import type { LLMProvider } from '../../agents/llm/provider.js';
 import type { ModelRouter } from '../../agents/llm/model-router.js';
 import type { ModelRegistry } from '../../agents/llm/model-registry.js';
-import type { ExecutiveProfileService } from '../../executive/service.js';
 import type { OfficeIdentityService } from '../../identity/service.js';
 import type { SchedulerService } from '../../scheduler/scheduler-service.js';
 import type { Logger } from '../../logger.js';
@@ -79,8 +78,6 @@ export interface RunDeps {
   bus: EventBus;
   estimateCost: DraftDeps['estimateCost'];
   modelRegistry: ModelRegistry;
-  /** The voice profile drafting compares against. Absent when the service failed to start. */
-  executiveProfile?: Pick<ExecutiveProfileService, 'get'>;
   /** Behavioral preferences drafting compares against. */
   officeIdentity: Pick<OfficeIdentityService, 'get'>;
   /** The principal's working-hours KG fact; null when none is recorded. */
@@ -362,7 +359,6 @@ async function calibrateStage(
     bus: deps.bus,
     estimateCost: deps.estimateCost,
     modelRegistry: deps.modelRegistry,
-    ...(deps.executiveProfile ? { executiveProfile: deps.executiveProfile } : {}),
     logger,
     now,
     ...(deps.sleep ? { sleep: deps.sleep } : {}),

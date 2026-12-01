@@ -4,6 +4,7 @@ import {
   findDraftGuide,
   renderTestedSection,
   rewriteDraft,
+  styleForShadow,
   TESTED_HEADING,
 } from '../../../../src/onboarding/deep-dive/calibration-draft.js';
 import { CHECK_WITH_YOU_HEADING, GUIDE_HEADING } from '../../../../src/onboarding/deep-dive/prompts.js';
@@ -113,5 +114,27 @@ describe('renderTestedSection', () => {
 
   it('says one round in words', () => {
     expect(renderTestedSection({ ...SUMMARY, keptRounds: 1 }, [])).toContain('over one round');
+  });
+});
+
+describe('styleForShadow', () => {
+  it('swaps the guide and drops Check with you', () => {
+    const style = styleForShadow(DRAFT, '- New rule');
+    expect(style).toContain('- Tone: direct');
+    expect(style).toContain('- New rule');
+    expect(style).not.toContain('Keep it short');
+    expect(style).not.toContain(CHECK_WITH_YOU_HEADING);
+    expect(style).not.toContain('Nothing to check');
+  });
+
+  it('drops the tested section', () => {
+    const withTested = rewriteDraft(findDraftGuide(DRAFT)!, '- G', `${TESTED_HEADING}\n\nbackground`);
+    const style = styleForShadow(withTested, '- G');
+    expect(style).not.toContain(TESTED_HEADING);
+    expect(style).not.toContain('background');
+  });
+
+  it('keeps sample replies', () => {
+    expect(styleForShadow(DRAFT, '- G')).toContain('Thanks, done.');
   });
 });
