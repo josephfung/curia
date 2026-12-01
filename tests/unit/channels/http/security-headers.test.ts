@@ -149,6 +149,8 @@ describe('registerSecurityHeaders', () => {
     expect(CONSOLE_CONTENT_SECURITY_POLICY).toContain("frame-ancestors 'none'");
     expect(CONSOLE_CONTENT_SECURITY_POLICY).toContain("manifest-src 'self'");
     expect(CONSOLE_CONTENT_SECURITY_POLICY).toContain("worker-src 'self'");
+    // Spoken voice samples: recorded files and live blob: previews, nothing else (#2834).
+    expect(CONSOLE_CONTENT_SECURITY_POLICY).toContain("media-src 'self' blob:;");
   });
 
   it('does not allow data: images in the strict console CSP', async () => {
