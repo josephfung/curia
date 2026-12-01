@@ -4,7 +4,7 @@ Working note · 2026-11-17 · Draft for maintainer review
 
 The first cleanup batch can remove **12 collected cases and one file**. A structural scan found matching bodies in **2,304 of 17,005 declarations**. Review of ten related families identified **27–41 further candidate removals**, subject to validating each surviving contract. The browser fixture consolidation models at **14–21 seconds of elapsed savings** on the three worker lanes indicated by CI.
 
-This audit covers `main` at [`516812cb3f02f522aa6543953575b3e404946eec`](https://github.com/josephfung/curia/commit/516812cb3f02f522aa6543953575b3e404946eec). The CI run collected **19,204 cases across 1,104 files**, with **19,161 passed and 43 skipped**. The case-level review was targeted. The CI analysis, source scan, and history analysis are complete. The scratch executor disconnected during the isolated unit run. The paired worker-reuse measurement, per-file import ranking, and export of the full cluster and weak-candidate CSVs are pending. Paid suites were excluded. [Audited CI job](https://github.com/josephfung/curia/actions/runs/44203357833/job/134462885109)
+This audit covers `main` at [`516812cb3f02f522aa6543953575b3e404946eec`](https://github.com/josephfung/curia/commit/516812cb3f02f522aa6543953575b3e404946eec). The CI run collected **19,204 cases across 1,104 files**, with **19,161 passed and 43 skipped**. The case-level review was targeted. The CI analysis, source scan, and history analysis are complete. The scratch executor disconnected during the isolated unit run. The paired worker-reuse measurement, per-file import ranking, and export of the full cluster and weak-candidate CSVs are deferred; CI speed work is not pursued for now. Paid suites were excluded. [Audited CI job](https://github.com/josephfung/curia/actions/runs/44203357833/job/134462885109)
 
 ## CI baseline and critical path
 
@@ -39,7 +39,7 @@ The visibility file finished about 1–17 seconds before the suite ended. Merge 
 | Combine repeated Chromium fixture work | 14–21 s at three lanes or 11–16 s at four | Compare the two file durations and end-to-end CI elapsed time across several like-for-like runs. Keep real browser checks for layout and secret handling. |
 | Replace unrelated sleeps in mocked retry cases | About 8 s at three lanes or 6 s at four if the three files shed about 24 worker-seconds | Use fake timers for retry contracts and non-retryable fixtures for partial-failure contracts. Preserve client attempt-count and judge result assertions. [Nylas retry tests](https://github.com/josephfung/curia/blob/516812cb/skills/_shared/ceo-nylas-client.test.ts#L58) · [Judge retry case](https://github.com/josephfung/curia/blob/516812cb/tests/unit/scenarios/judge.test.ts#L224) |
 
-The local setup used Node 26, a dedicated pgvector container, and no paid-provider credentials. The executor disconnected during the isolated unit run. Capture the standard JSON reporter and a module diagnostic reporter in the matched rerun. The latter needs collection, setup, transform wait, prepare, environment, and execution time because the standard JSON reports test execution timestamps and assertions. Rank files by `(collect + setup) / test time` and include raw milliseconds so small denominators are visible. The optional per-file coverage subset comparison is also pending. [Vitest JSON reporter](https://github.com/vitest-dev/vitest/blob/v5.1.0/packages/vitest/src/node/reporters/json.ts)
+The local setup used Node 26, a dedicated pgvector container, and no paid-provider credentials. The executor disconnected during the isolated unit run. Capture the standard JSON reporter and a module diagnostic reporter in the matched rerun. The latter needs collection, setup, transform wait, prepare, environment, and execution time because the standard JSON reports test execution timestamps and assertions. Rank files by `(collect + setup) / test time` and include raw milliseconds so small denominators are visible. The optional per-file coverage subset comparison is also deferred. [Vitest JSON reporter](https://github.com/vitest-dev/vitest/blob/v5.1.0/packages/vitest/src/node/reporters/json.ts)
 
 ## Duplication and assertion screens
 
@@ -70,7 +70,7 @@ One declaration conclusively cannot fail on its own, the runner smoke test. The 
 
 The scan found 423 parameterized declarations. The 322 literal tables contain 1,780 rows, and 101 table sizes require evaluation. The 330 branchless callbacks are candidates to review for repeated paths. Their rows are outside the duplicate count. There is one 317-byte inline snapshot and zero `.snap` files. [Inline snapshot](https://github.com/josephfung/curia/blob/516812cb/skills/_shared/learning-digest.test.ts#L33)
 
-The scratch scan wrote `curia-test-audit-clusters.csv` with hashes and file and line locations, and `curia-test-audit-candidates.csv` with assertion and table flags. Export is pending recovery or regeneration. The measurements above were captured before the executor disconnected.
+The scratch scan wrote `curia-test-audit-clusters.csv` with hashes and file and line locations, and `curia-test-audit-candidates.csv` with assertion and table flags. Export is deferred pending recovery or regeneration. The measurements above were captured before the executor disconnected.
 
 ## Top ten related families
 
@@ -138,7 +138,9 @@ Under `skills/`, test lines rose 97% and source lines rose 71%. In `apps/`, test
 
 ## Review order
 
-1. Review the 12-case duplicate batch and the heartbeat rewrite. Temporarily disable the unfinished-blocker predicate in a disposable checkout to verify the rewritten heartbeat test fails for the intended reason.
+The order to follow if this work resumes. Step 1 has shipped with this PR.
+
+1. Done in this PR: the duplicate batch (13 collected cases) is removed and the heartbeat test rewritten, checked with the unfinished-blocker predicate disabled.
 2. Recover or regenerate the cluster and assertion CSVs, then review the five families with candidate removals.
 3. Measure worker reuse, browser fixture consolidation, and timer changes independently. Compare elapsed CI time and case results across matched runs.
 4. Decide the supported legacy upgrade paths and give retained skipped cases deterministic fixtures.

@@ -44,7 +44,7 @@ None of these is worth a finding when the change is otherwise sound:
 
 The fix for both is a stronger assertion or a corrected fixture, not more tests.
 
-- **A test must be able to fail.** Flag a test whose assertions all sit behind an `if`, `try` or `catch`, or whose only check is `expect(true)`, `.toBeDefined()` or a lone `.resolves`. Two dedup tests asserted only inside `if (result !== null)`, so a classifier returning `null` passed both.
+- **A test must be able to fail.** Flag a test when you can name a wrong behaviour it would still pass: assertions only behind an `if` or `catch`, a `try` that swallows the failure, `expect(true)`, `.toBeDefined()`, or `.resolves` on a promise that settles whatever the result. A `.resolves` check that fails when the promise rejects is fine. Two dedup tests asserted only inside `if (result !== null)`, so a classifier returning `null` passed both.
 - **The fixture must reach the branch under test.** Flag a negative case that an unrelated guard would also reject (a threshold, an age cutoff, a per-agent slot), so it still passes with the code under test removed. A heartbeat test seeded a 10-hour-old blocked task to test the unfinished-blocker guard, but blocked tasks only qualify after 48 hours.
 
 ### Unit tests
