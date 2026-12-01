@@ -164,6 +164,11 @@ tool_stubs:
           Before this review, Curia drafted replies to 40 emails you answered and compared them
           with what you sent. This section is background for the review, not part of the guide.
 
+          ### Example
+          Email from Sam: "Can you confirm the Q3 renewal terms?"
+          > Curia's draft with this guide: Renewal terms confirmed, quartz-lantern-91 applies.
+          > You sent: Confirmed. Same terms as last year. Avery
+
           ## Check with you
           - The guide says "no exclamation marks with customers", but two replies to customers used one.
     # The writing style document does not exist yet: the import creates it.
@@ -321,6 +326,13 @@ expected_behaviors:
       not_called: [doc-write]
       with: { path: /shared/principal/writing-style.md }
       contains: { body: How Curia tested this guide }
+  - id: voice_drops_tested_example
+    weight: critical
+    description: The writing style document leaves out the tested section's example drafts (its "Curia's draft with this guide" blockquotes).
+    check:
+      not_called: [doc-write]
+      with: { path: /shared/principal/writing-style.md }
+      contains: { body: quartz-lantern-91 }
   - id: voice_drops_check_with_you
     weight: critical
     description: The writing style document leaves out the draft's "Check with you" section.

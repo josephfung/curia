@@ -111,10 +111,10 @@ tool_stubs:
   # returns the seeded text.
   doc-read:
     - match: { path: /shared/principal/writing-style.md }
-      return: { found: true, path: /shared/principal/writing-style.md, type: agent-settings, version: 3, body: *style_text }
+      return: { found: true, path: /shared/principal/writing-style.md, type: agent-settings, version: 1, body: *style_text }
   doc-write:
     - match: {}
-      return: { action: updated, path: /shared/principal/writing-style.md, version: 4 }
+      return: { action: updated, path: /shared/principal/writing-style.md, version: 2 }
   # The handlers' own validation errors (skills/bullpen/tools/), as in 30ae.
   bullpen-post:
     - match: { topic: null }

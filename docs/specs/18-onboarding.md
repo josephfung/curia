@@ -684,7 +684,7 @@ Code in `src/onboarding/deep-dive/` (its README documents each heuristic); desig
 `next-step`. Each draft is offered as confirm, correct or set aside. Nothing is imported until
 the principal confirms that document and the coordinator has read the rules back to them.
 Confirmed rules go to ceo-inbox and calendar to write in their own formats, priorities to
-`/shared/principal/priorities.md`, and voice through `executive-profile-update`. Each outcome is
+`/shared/principal/priorities.md`, and the writing voice to `/shared/principal/writing-style.md` with `doc-write`. Each outcome is
 recorded with `topic_done` (done, or declined for a set-aside). An install whose playbook was
 seeded earlier keeps its old Review section (never overwritten).
 

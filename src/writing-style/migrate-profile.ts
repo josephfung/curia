@@ -160,7 +160,7 @@ export async function migrateWritingStyleFromProfile(deps: MigrateDeps): Promise
     });
     return 'created';
   } catch (err) {
-    logger.error({ err }, 'Writing-style conversion from the executive profile failed');
+    logger.error({ err }, 'Writing-style conversion failed: the legacy writing voice was NOT converted. It is retried next boot only if no writing style document exists by then');
     return 'failed';
   }
 }
