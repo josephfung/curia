@@ -123,7 +123,17 @@ export async function migrateWritingStyleFromProfile(deps: MigrateDeps): Promise
     }
 
     const voice = parseVoice(rows[0]?.config?.writingVoice);
-    if (!voice) return 'no-profile';
+    if (!voice) {
+      // A profile row whose writingVoice is unusable is not the same as no profile: the
+      // principal had a voice we cannot convert. Say so, then carry on as if none existed.
+      if (rows[0]) {
+        logger.warn(
+          { writingVoiceType: typeof rows[0].config?.writingVoice },
+          'Writing-style conversion skipped: the executive profile row has no usable writingVoice object',
+        );
+      }
+      return 'no-profile';
+    }
     if (isShippedDefault(voice)) return 'default';
 
     try {

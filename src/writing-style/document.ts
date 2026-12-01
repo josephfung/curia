@@ -34,7 +34,12 @@ export async function writeWritingStyle(
   agentId?: string,
 ): Promise<WriteWritingStyleResult> {
   if (expectedVersion !== null) {
-    const result = await repo.update(WRITING_STYLE_PATH, { body, expectedVersion });
+    // Stamp the writer on updates as well as creates, so the row names who last changed it.
+    const result = await repo.update(WRITING_STYLE_PATH, {
+      body,
+      expectedVersion,
+      ...(agentId !== undefined ? { agentId } : {}),
+    });
     return result.ok
       ? { ok: true, version: result.document.version }
       : { ok: false, reason: 'conflict' };

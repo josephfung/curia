@@ -257,6 +257,28 @@ describe('ResolveLearningDigestHandler', () => {
     expect(mem.__values.get(VOICE_PROPOSAL_KEY)).toBe(GUIDE_PROPOSAL);
   });
 
+  it('an archived document is reported as archived, not retried, and keeps the proposal', async () => {
+    const mem = makeMem();
+    const proposal = JSON.stringify({
+      status: 'pending',
+      generatedAt: '2026-07-16T00:00:00.000Z',
+      edits: [{ current: null, proposed: '- Dry humour.', evidence: 'Case 5' }],
+    });
+    mem.__values.set(VOICE_PROPOSAL_KEY, proposal);
+    const { ctx, create } = makeVoiceCtx(mem, 'approve_voice', null);
+    // No live row, but the path is occupied: the principal archived the document.
+    (ctx.workingDocs as unknown as { existsAtPath: ReturnType<typeof vi.fn> }).existsAtPath.mockResolvedValue(true);
+
+    const result = await new ResolveLearningDigestHandler().execute(ctx);
+    expect(result.success).toBe(false);
+    const error = (result as { error: string }).error;
+    expect(error).toMatch(/archived/);
+    expect(error).toMatch(/restore it on the Documents page or dismiss the proposal/);
+    expect(error).not.toMatch(/Retry/);
+    expect(create).not.toHaveBeenCalled();
+    expect(mem.__values.get(VOICE_PROPOSAL_KEY)).toBe(proposal);
+  });
+
   it('requires workingDocs', async () => {
     const mem = makeMem();
     mem.__values.set(VOICE_PROPOSAL_KEY, GUIDE_PROPOSAL);

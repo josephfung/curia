@@ -219,7 +219,14 @@ export class ResolveLearningDigestHandler implements ToolHandler {
             'coordinator',
           );
           if (!written.ok) {
-            // Conflict/archived are both very unlikely; one generic failure, proposal kept.
+            // Proposal kept either way. An archived document is the principal's choice, so a
+            // retry would only fail again: point at restoring it or dismissing the proposal.
+            if (written.reason === 'archived') {
+              return {
+                success: false,
+                error: 'The writing style document is archived, so nothing was changed. The principal can restore it on the Documents page or dismiss the proposal.',
+              };
+            }
             return {
               success: false,
               error: `Couldn't save the writing style document (${written.reason}); nothing was changed. Retry, or check it on the Documents page.`,

@@ -73,6 +73,12 @@ describe('writing-style document', () => {
     expect(repo.update).toHaveBeenCalledWith(WRITING_STYLE_PATH, { body: 'new body', expectedVersion: 3 });
   });
 
+  it('writeWritingStyle stamps agentId on the update path too', async () => {
+    const repo = fakeRepo({ live: doc() });
+    await writeWritingStyle(repo, 'new body', 3, 'coordinator');
+    expect(repo.update).toHaveBeenCalledWith(WRITING_STYLE_PATH, { body: 'new body', expectedVersion: 3, agentId: 'coordinator' });
+  });
+
   it('writeWritingStyle returns conflict when update reports conflict', async () => {
     const repo = fakeRepo({ live: doc() });
     repo.update.mockResolvedValue({ ok: false, conflict: true, document: doc({ version: 9 }) });

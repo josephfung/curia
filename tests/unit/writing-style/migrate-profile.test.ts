@@ -108,9 +108,21 @@ describe('migrateWritingStyleFromProfile', () => {
     expect(m.docs.create).not.toHaveBeenCalled();
   });
 
-  it('no row → no-profile', async () => {
+  it('no row → no-profile, with no warning', async () => {
+    const warn = vi.fn();
+    const log = { error: vi.fn(), warn, info: vi.fn(), debug: vi.fn() } as never;
     const m = make({ query: vi.fn().mockResolvedValue({ rows: [] }) });
-    expect(await run(m)).toBe('no-profile');
+    expect(await run(m, log)).toBe('no-profile');
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('a row whose writingVoice is not an object → no-profile, logged at warn', async () => {
+    const warn = vi.fn();
+    const log = { error: vi.fn(), warn, info: vi.fn(), debug: vi.fn() } as never;
+    const m = make({ query: vi.fn().mockResolvedValue(config('direct and warm')) });
+    expect(await run(m, log)).toBe('no-profile');
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(m.docs.create).not.toHaveBeenCalled();
   });
 
   it('missing table (42P01) → no-profile', async () => {
