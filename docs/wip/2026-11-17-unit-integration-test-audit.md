@@ -2,7 +2,7 @@
 
 Working note · 2026-11-17 · Draft for maintainer review
 
-The first cleanup batch can remove **12 collected cases and one file**. A structural scan found matching bodies in **2,304 of 17,005 declarations**. Review of ten related families identified **27–41 further candidate removals**, subject to validating each surviving contract. The browser fixture consolidation models at **14–21 seconds of elapsed savings** on the three worker lanes indicated by CI.
+The first cleanup batch can remove **13 collected cases, one of them the whole smoke file**. A structural scan found matching bodies in **2,304 of 17,005 declarations**. Review of ten related families identified **27–41 further candidate removals**, subject to validating each surviving contract. The browser fixture consolidation models at **14–21 seconds of elapsed savings** on the three worker lanes indicated by CI.
 
 This audit covers `main` at [`516812cb3f02f522aa6543953575b3e404946eec`](https://github.com/josephfung/curia/commit/516812cb3f02f522aa6543953575b3e404946eec). The CI run collected **19,204 cases across 1,104 files**, with **19,161 passed and 43 skipped**. The case-level review was targeted. The CI analysis, source scan, and history analysis are complete. The scratch executor disconnected during the isolated unit run. The paired worker-reuse measurement, per-file import ranking, and export of the full cluster and weak-candidate CSVs are deferred; CI speed work is not pursued for now. Paid suites were excluded. [Audited CI job](https://github.com/josephfung/curia/actions/runs/44203357833/job/134462885109)
 
@@ -32,6 +32,8 @@ Estimate dispatch order by sorting files on their logged completion timestamp mi
 The visibility file finished about 1–17 seconds before the suite ended. Merge its five read-only listing checks into one navigation and retain its distinct click, targeting, and drawer cases. In card-fill, share checkout setup while preserving real label-to-value selection, text entry, cross-origin iframe behavior, and secret redaction. Keep coverage that public expiry text remains readable. Profile launch, navigation, settle, and action time before shortening fixture waits. [Visibility cases](https://github.com/josephfung/curia/blob/516812cb/tests/integration/web-browser-element-visibility.test.ts#L103) · [Card-fill cases](https://github.com/josephfung/curia/blob/516812cb/tests/integration/web-browser-card-fill.test.ts#L171) · [Settle timing](https://github.com/josephfung/curia/blob/516812cb/skills/web/tools/web-browser/settle.ts#L66)
 
 ### Ranked experiments
+
+These estimates are pre-sharding: they model the single `pnpm test` job audited at 516812cb, and CI has since split the suite into three shards. A resumed comparison should measure shard durations and total CI time, because a faster file may not shorten the shard or check that decides when CI finishes.
 
 | Experiment | Modeled elapsed savings | Validation |
 |---|---:|---|
