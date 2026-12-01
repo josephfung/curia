@@ -1,11 +1,21 @@
 // Writing-voice guide edits (#2801): the shape a voice proposal takes.
 //
 // A proposal is a list of specific edits to the current guide, not a rewritten guide, so the
-// principal sees exactly what would change and approving touches nothing else. Shared so any
-// producer (the weekly voice-learn job today, onboarding calibration later) proposes in the same
-// shape and resolve-learning-digest applies it the same way.
+// principal sees exactly what would change and approving touches nothing else. The onboarding
+// calibration (src/onboarding/deep-dive, #2802) refines the deep dive's draft guide with the same
+// edits, parsed and applied the same way. It lives in src so the calibration can use it.
 
-import { extractFirstJsonObject, stripCodeFence } from '../../src/util/json-extract.js';
+import { extractFirstJsonObject, stripCodeFence } from '../util/json-extract.js';
+
+/** How a model replies with guide edits (parseVoiceGuideEdits), less the `evidence` line each producer words. */
+export const VOICE_GUIDE_EDITS_REPLY_FORMAT: readonly string[] = [
+  'Reply with JSON only, no prose:',
+  '{"edits": [{"current": string | null, "proposed": string | null, "evidence": string}]}',
+  '- current: one whole line copied exactly from the current guide that this edit changes, or',
+  '  null to add a new rule.',
+  '- proposed: the replacement line, or null to remove `current`. A new rule is one markdown',
+  '  bullet line ("- ...").',
+];
 
 export interface VoiceGuideEdit {
   /** Text in the current guide this edit changes; null adds a new rule. */
@@ -205,7 +215,7 @@ export function applyVoiceGuideEdits(guide: string, edits: VoiceGuideEdit[]): Ap
 }
 
 /** Escape Markdown and HTML syntax so the email shows the literal text approval will write. */
-function literal(s: string): string {
+export function literal(s: string): string {
   return s
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')

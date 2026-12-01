@@ -29,3 +29,38 @@ export const STALL_MINUTES = 30;
 export const HEARTBEAT_MINUTES = 5;
 /** Output token cap for each drafting call. */
 export const DRAFT_MAX_TOKENS = 16000;
+
+// Writing-voice calibration with shadow replies (#2802). Every bound below caps paid calls or
+// Nylas requests: one run makes at most CALIBRATION_MAX_ROUNDS × (learn drafts + 1 edits call +
+// held-back drafts + held-back judgements), plus the round-1 baseline drafts.
+/** Replied-to emails the calibration samples. */
+export const CALIBRATION_SAMPLE_SIZE = 50;
+/** Of the sample, how many are held back to score each round; they never feed the edits. */
+export const CALIBRATION_HOLDOUT_SIZE = 15;
+/** The smallest learning set worth a run: fewer replies than holdout + this skips calibration. */
+export const CALIBRATION_MIN_LEARN = 15;
+/** Most refinement rounds; the loop stops earlier when a round does not win. */
+export const CALIBRATION_MAX_ROUNDS = 3;
+/** Most Sent-folder messages listed (all mailboxes) while looking for replies. */
+export const CALIBRATION_MAX_LISTED = 3000;
+/** Most Nylas requests one calibration makes: listings, thread lookups and body fetches. */
+export const CALIBRATION_MAX_REQUESTS = 400;
+/** Wall-clock budget for the whole mail read: the real bound, since the request cap counts a retried call once. */
+export const CALIBRATION_READ_BUDGET_MS = 10 * 60_000;
+/** Longest guide the Review can import: the same number as MAX_GUIDE_CHARS in executive-profile-update (a test keeps them equal). */
+export const CALIBRATION_MAX_GUIDE_CHARS = 8000;
+/** Reply candidates whose threads and bodies are read; the sample is picked from them by reply type. */
+export const CALIBRATION_POOL_SIZE = 80;
+/** With no sent mail before the cutoff, how many days from the oldest voice-sample message are listed. */
+export const CALIBRATION_FALLBACK_SPAN_DAYS = 365;
+/**
+ * Output token cap for a shadow reply (standard tier, as triage drafts). Room for a thinking
+ * model's reasoning too: a standard model that reasons past a small cap returns no text (#2224).
+ */
+export const CALIBRATION_DRAFT_MAX_TOKENS = 8000;
+/** Output token cap for the edits call and for each judgement (powerful tier). */
+export const CALIBRATION_REVIEW_MAX_TOKENS = 8000;
+/** Failed model calls (errors, empty or unreadable replies) a run tolerates before it stops. */
+export const CALIBRATION_MAX_FAILED_CALLS = 10;
+/** Side-by-side examples shown in the draft's tested section. */
+export const CALIBRATION_EXAMPLES = 3;

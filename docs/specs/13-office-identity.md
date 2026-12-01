@@ -438,7 +438,7 @@ A weekly `voice-learn` job on `ceo-inbox` (cron `0 8 * * 1`) reads accumulated
 **specific edits** to the free-form `WritingVoice.guide`, not a rewritten guide
 (#2801): each edit names the current text (or none, for a new rule), the proposed
 text (or none, to remove it) and the evidence behind it. The format lives in
-`skills/_shared/voice-guide-edits.ts`, so other producers can propose the same way.
+`src/executive/voice-guide-edits.ts`, so other producers can propose the same way.
 
 The job never writes the profile directly. It records a single pending proposal
 object in `config-store` (`voice_learn.proposal`) holding the edit list, and

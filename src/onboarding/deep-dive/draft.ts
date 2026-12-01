@@ -88,11 +88,19 @@ export class DraftError extends Error {
 
 type TextResponse = Extract<LLMResponse, { type: 'text' }>;
 
-async function publishLlmCall(deps: DraftDeps, response: TextResponse, prompt: string, latencyMs: number, costUsd: number): Promise<void> {
+/** Publish llm.call for one deep-dive model call (drafting, and the voice calibration's calls). Never throws. */
+export async function publishLlmCall(
+  deps: Pick<DraftDeps, 'bus' | 'modelRegistry' | 'logger'>,
+  response: TextResponse,
+  prompt: string,
+  latencyMs: number,
+  costUsd: number,
+  agentId: string = DRAFT_AGENT_ID,
+): Promise<void> {
   try {
     const { usage, provenance } = response;
     const event = createLlmCall({
-      agentId: DRAFT_AGENT_ID,
+      agentId,
       conversationId: 'system',
       requestedModel: provenance.requestedModel,
       actualModel: provenance.actualModel,
@@ -114,7 +122,7 @@ async function publishLlmCall(deps: DraftDeps, response: TextResponse, prompt: s
     await deps.bus.publish('agent', event);
   } catch (err) {
     // Telemetry failure must not lose a paid draft — log and continue, as InfraLlmService does.
-    deps.logger.warn({ err }, 'deep-dive drafting: failed to publish llm.call telemetry event');
+    deps.logger.warn({ err, agentId }, 'deep-dive: failed to publish llm.call telemetry event');
   }
 }
 

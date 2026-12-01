@@ -13,7 +13,7 @@ import {
   type CompletionDigestItem,
   type CompletionDigestMap,
 } from '../../../_shared/learning-state.js';
-import { applyVoiceGuideEdits } from '../../../_shared/voice-guide-edits.js';
+import { applyVoiceGuideEdits } from '../../../../src/executive/voice-guide-edits.js';
 
 const ACTIONS = [
   'approve_voice',

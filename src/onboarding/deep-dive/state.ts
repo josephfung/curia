@@ -10,6 +10,22 @@ export type DeepDiveStatus = 'scanning' | 'drafting' | 'delivered' | 'failed';
 
 const STATUSES: readonly DeepDiveStatus[] = ['scanning', 'drafting', 'delivered', 'failed'];
 
+/** What the writing-voice calibration did in this run (#2802). */
+export type VoiceCalibrationStatus = 'running' | 'calibrated' | 'unchanged' | 'skipped' | 'failed';
+const CALIBRATION_STATUSES: readonly VoiceCalibrationStatus[] = ['running', 'calibrated', 'unchanged', 'skipped', 'failed'];
+
+export type VoiceCalibrationRecord = {
+  /** `running` once started: a resumed run that finds it still running does not run it again. */
+  status: VoiceCalibrationStatus;
+  /** Why it was skipped, failed or unchanged (the loop's stop reason), or how it stopped. */
+  reason: string | null;
+  spendUsd: number;
+  calls: number;
+  failedCalls: number;
+  requests: number;
+  rounds: Array<{ round: number; edits: number; wins: number; losses: number; ties: number; noVotes: number; kept: boolean }>;
+};
+
 export type DeepDiveState = {
   status: DeepDiveStatus;
   startedAt: string;
@@ -24,6 +40,8 @@ export type DeepDiveState = {
   requests: number;
   rateLimited: number;
   error: string | null;
+  /** The writing-voice calibration; absent or null until it starts (states written before #2802 lack it). */
+  calibration?: VoiceCalibrationRecord | null;
 };
 
 const isNullableString = (v: unknown): boolean => v === null || typeof v === 'string';
@@ -44,7 +62,19 @@ function isDeepDiveState(v: object): v is DeepDiveState {
     isCount(o.spendUsd) &&
     isCount(o.requests) &&
     isCount(o.rateLimited) &&
-    isNullableString(o.error)
+    isNullableString(o.error) &&
+    (o.calibration === undefined || o.calibration === null || isCalibrationRecord(o.calibration))
+  );
+}
+
+function isCalibrationRecord(v: unknown): boolean {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return false;
+  const o = v as Record<string, unknown>;
+  return (
+    typeof o.status === 'string' && (CALIBRATION_STATUSES as readonly string[]).includes(o.status) &&
+    isNullableString(o.reason) &&
+    isCount(o.spendUsd) && isCount(o.calls) && isCount(o.failedCalls) && isCount(o.requests) &&
+    Array.isArray(o.rounds)
   );
 }
 

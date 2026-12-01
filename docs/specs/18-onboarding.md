@@ -636,7 +636,9 @@ so a late call still loads it (`expires_at` still bounds it); a cancelled one ne
 
 Curia reads about 90 days of the principal's mail and calendar once, stores a summary, and
 drafts three documents for the principal to review. Every later step reads the summary, never
-the mailbox. Code in `src/onboarding/deep-dive/` (its README documents each heuristic); design:
+the mailbox, except the writing-voice calibration (#2802), one more bounded read of Sent replies
+and the emails they answered (headers and bodies) before the Review.
+Code in `src/onboarding/deep-dive/` (its README documents each heuristic); design:
 `docs/wip/2026-11-23-deep-dive-design.md`.
 
 - **Triggers.** A principal mailbox connecting while onboarding is open, and onboarding Start
@@ -661,6 +663,9 @@ the mailbox. Code in `src/onboarding/deep-dive/` (its README documents each heur
   `working-rules.md`, `time-and-priorities.md` and `writing-voice.md`, each opening with
   "nothing here is in effect yet". They use what the principal has said so far and flag
   conflicts with the current rules; they never replace them. Spend is stored and logged.
+- **Voice calibration.** The writing-voice draft's guide is tested against the principal's own
+  replies and refined before the Review; see `src/onboarding/deep-dive/README.md`. A failure
+  hands off the draft as written.
 - **Hand-off.** The Review session's topics are opened on the open onboarding task, or on a
   standalone coordinator task tagged `deep-dive` when onboarding is closed, then a note names the
   drafts and the contacts count and the coordinator is woken. The coordinator publishes each draft

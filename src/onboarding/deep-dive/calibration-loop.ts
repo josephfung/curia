@@ -1,0 +1,224 @@
+// calibration-loop.ts — the writing-voice calibration rounds (#2802). No I/O of its own: the model
+// calls come in through LoopDeps, so the round logic is tested without a model.
+//
+// Every candidate guide is the current guide with the round's edit list applied
+// (applyVoiceGuideEdits), so what the held-back set scores is exactly the guide that goes into the
+// draft.
+//
+// Each round, up to CALIBRATION_MAX_ROUNDS:
+//   1. Shadow replies to the learning set with the current guide.
+//   2. One edits call over (draft, sent) for those cases (the email answered is left out). Edits that change nothing in
+//      the current guide, or quote text it does not hold, are dropped, as voice-learn drops them.
+//   3. Shadow replies to the held-back set with the candidate guide. The current guide's held-back
+//      drafts are reused from the round that kept it (round 1 writes them).
+//   4. A blind judge per held-back case: A and B alternate between the guides by case and round.
+//   5. Kept only when the candidate wins more judgements than it loses, with at least
+//      MIN_JUDGED_FRACTION of the held-back set judged. Otherwise the loop stops.
+// No edits, unusable edits, or too few learning drafts also stop it. Held-back cases never reach
+// the edits call.
+import type { Logger } from '../../logger.js';
+import { applyVoiceGuideEdits, type VoiceGuideEdit } from '../../executive/voice-guide-edits.js';
+import type { CalibrationCase } from './calibration-sample.js';
+import type { EditsCase } from './calibration-prompts.js';
+import { CALIBRATION_EXAMPLES, CALIBRATION_MAX_GUIDE_CHARS, CALIBRATION_MAX_ROUNDS } from './limits.js';
+
+/** A held-back round needs at least this share of its cases judged (both drafts written, a readable verdict). */
+export const MIN_JUDGED_FRACTION = 2 / 3;
+/** Model calls in flight at once. */
+export const CALL_CONCURRENCY = 4;
+
+/** Thrown by a LoopDeps call when the run has had too many failed calls: the loop stops and keeps what it has. */
+export class CalibrationAborted extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'CalibrationAborted';
+  }
+}
+
+export interface LoopDeps {
+  /** A shadow reply to `c` written with `guide`; null when the call failed. */
+  draft(c: CalibrationCase, guide: string): Promise<string | null>;
+  /** Edits to `guide` from the learning cases; null when the call failed or its reply was not an edit list. */
+  proposeEdits(guide: string, cases: EditsCase[]): Promise<VoiceGuideEdit[] | null>;
+  /** Which draft is closer to what was sent; null when the call failed or its verdict was unreadable. */
+  judge(c: CalibrationCase, a: string, b: string): Promise<'A' | 'B' | null>;
+  logger: Logger;
+}
+
+export type StopReason =
+  | 'max-rounds'
+  | 'not-better'
+  | 'no-edits'
+  | 'edits-failed'
+  | 'edits-unmatched'
+  | 'too-few-drafts'
+  | 'too-few-judgements'
+  | 'too-many-failures';
+
+export interface RoundResult {
+  round: number;
+  /** This round's new edits, against the guide it started from. */
+  edits: VoiceGuideEdit[];
+  wins: number;
+  losses: number;
+  /** Held-back cases where both guides wrote the same draft. */
+  ties: number;
+  /** Held-back cases with no verdict: a draft or the judgement failed. */
+  noVotes: number;
+  kept: boolean;
+}
+
+export interface CalibrationExample {
+  case: CalibrationCase;
+  /** The held-back draft with the kept guide. */
+  draft: string;
+  /** Whether the judge picked it over the draft with the guide before it. */
+  preferred: boolean;
+}
+
+export interface LoopResult {
+  /** The guide after the kept rounds; the start guide when none was kept. */
+  guide: string;
+  rounds: RoundResult[];
+  stopReason: StopReason;
+  /** Up to CALIBRATION_EXAMPLES held-back side-by-sides from the last kept round, preferred ones first. */
+  examples: CalibrationExample[];
+}
+
+/** Run `fn` over `items`, CALL_CONCURRENCY at a time, results in item order. The first rejection stops new calls and is rethrown. */
+async function mapLimit<T, R>(items: readonly T[], fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
+  const results: R[] = new Array<R>(items.length);
+  let next = 0;
+  let failed = false;
+  const worker = async (): Promise<void> => {
+    while (!failed && next < items.length) {
+      const i = next++;
+      try {
+        results[i] = await fn(items[i]!, i);
+      } catch (err) {
+        failed = true;
+        throw err;
+      }
+    }
+  };
+  const settled = await Promise.allSettled(Array.from({ length: Math.min(CALL_CONCURRENCY, items.length) }, worker));
+  const rejected = settled.find((s): s is PromiseRejectedResult => s.status === 'rejected');
+  if (rejected) throw rejected.reason;
+  return results;
+}
+
+export async function runCalibrationRounds(
+  deps: LoopDeps,
+  startGuide: string,
+  learn: readonly CalibrationCase[],
+  heldBack: readonly CalibrationCase[],
+): Promise<LoopResult> {
+  const { logger } = deps;
+  let guide = startGuide;
+  /** Held-back drafts with the current guide, by case index; null where the draft failed. */
+  let currentHeldBack: Array<string | null> | null = null;
+  const rounds: RoundResult[] = [];
+  let examples: CalibrationExample[] = [];
+  let stopReason: StopReason = 'max-rounds';
+
+  try {
+    for (let round = 1; round <= CALIBRATION_MAX_ROUNDS; round++) {
+      // 1. Learning drafts with the current guide.
+      const learnDrafts = await mapLimit(learn, (c) => deps.draft(c, guide));
+      const cases: EditsCase[] = [];
+      learnDrafts.forEach((draft, i) => {
+        const c = learn[i]!;
+        if (draft !== null) cases.push({ draft, sent: c.sentBody });
+      });
+      // Two thirds of the learning set, as for judgements: one failed draft must not end a small run.
+      if (cases.length < Math.ceil(learn.length * MIN_JUDGED_FRACTION)) {
+        stopReason = 'too-few-drafts';
+        logger.warn({ round, drafted: cases.length }, 'voice calibration: too few learning drafts; stopping');
+        break;
+      }
+
+      // 2. Edits to the current guide.
+      const proposed = await deps.proposeEdits(guide, cases);
+      if (proposed === null) {
+        stopReason = 'edits-failed';
+        break;
+      }
+      const { applied, unmatched } = applyVoiceGuideEdits(guide, proposed);
+      if (applied.length === 0) {
+        stopReason = unmatched.length > 0 ? 'edits-unmatched' : 'no-edits';
+        logger.info({ round, proposed: proposed.length, unmatched: unmatched.length }, 'voice calibration: no usable edits; stopping');
+        break;
+      }
+      if (unmatched.length > 0) {
+        logger.warn({ round, unmatched: unmatched.map((u) => u.reason) }, 'voice calibration: dropped edits whose current text does not match the guide');
+      }
+      const candidate = applyVoiceGuideEdits(guide, applied).guide;
+      // The Review imports the lines under the guide heading up to the next heading, and an empty guide as no update.
+      if (candidate.trim() === '' || candidate.split('\n').some((l) => /^#{1,6}\s/.test(l.trim()))) {
+        stopReason = 'no-edits';
+        logger.warn({ round }, 'voice calibration: the candidate guide is empty or holds a heading; stopping');
+        break;
+      }
+      // The importer refuses a longer guide, so scoring one would earn a score for text the principal cannot confirm as is.
+      if (candidate.length > CALIBRATION_MAX_GUIDE_CHARS) {
+        stopReason = 'no-edits';
+        logger.warn({ round, chars: candidate.length }, 'voice calibration: the candidate guide is past the import limit; stopping');
+        break;
+      }
+      if (candidate === startGuide || candidate === guide) {
+        // The round's edits cancel out, or only undo kept ones: scoring that guide again proves nothing.
+        stopReason = 'no-edits';
+        logger.info({ round }, 'voice calibration: the round only reverts earlier edits; stopping');
+        break;
+      }
+
+      // 3. Held-back drafts: the current guide's (round 1 only; later rounds reuse the kept round's) and the candidate's.
+      if (currentHeldBack === null) {
+        currentHeldBack = await mapLimit(heldBack, (c) => deps.draft(c, guide));
+      }
+      const candidateHeldBack = await mapLimit(heldBack, (c) => deps.draft(c, candidate));
+
+      // 4. Blind judgements. Candidate is A on even (case + round), B on odd.
+      const baseline = currentHeldBack;
+      const verdicts = await mapLimit(heldBack, async (c, i): Promise<'candidate' | 'current' | 'tie' | null> => {
+        const cur = baseline[i] ?? null;
+        const cand = candidateHeldBack[i] ?? null;
+        if (cur === null || cand === null) return null;
+        // Identical drafts are a tie: the judge must pick A or B, so asking would hand one side a win.
+        if (cur === cand) return 'tie';
+        const candidateIsA = (i + round) % 2 === 0;
+        const pick = await deps.judge(c, candidateIsA ? cand : cur, candidateIsA ? cur : cand);
+        if (pick === null) return null;
+        return (pick === 'A') === candidateIsA ? 'candidate' : 'current';
+      });
+      const wins = verdicts.filter((v) => v === 'candidate').length;
+      const losses = verdicts.filter((v) => v === 'current').length;
+      const ties = verdicts.filter((v) => v === 'tie').length;
+      const noVotes = verdicts.length - wins - losses - ties;
+
+      // 5. Keep or stop.
+      const judgedEnough = wins + losses + ties >= Math.ceil(heldBack.length * MIN_JUDGED_FRACTION);
+      const keep = judgedEnough && wins > losses;
+      rounds.push({ round, edits: applied, wins, losses, ties, noVotes, kept: keep });
+      logger.info({ round, edits: applied.length, wins, losses, noVotes, kept: keep }, 'voice calibration: round scored');
+      if (!keep) {
+        stopReason = judgedEnough ? 'not-better' : 'too-few-judgements';
+        break;
+      }
+      guide = candidate;
+      currentHeldBack = candidateHeldBack;
+      examples = heldBack
+        .map((c, i) => ({ c, draft: candidateHeldBack[i] ?? null, preferred: verdicts[i] === 'candidate' }))
+        .filter((x): x is { c: CalibrationCase; draft: string; preferred: boolean } => x.draft !== null)
+        .sort((a, b) => Number(b.preferred) - Number(a.preferred))
+        .slice(0, CALIBRATION_EXAMPLES)
+        .map((x) => ({ case: x.c, draft: x.draft, preferred: x.preferred }));
+    }
+  } catch (err) {
+    if (!(err instanceof CalibrationAborted)) throw err;
+    stopReason = 'too-many-failures';
+    logger.warn({ err, keptRounds: rounds.filter((r) => r.kept).length }, 'voice calibration: too many failed model calls; keeping the rounds already kept');
+  }
+
+  return { guide, rounds, stopReason, examples };
+}

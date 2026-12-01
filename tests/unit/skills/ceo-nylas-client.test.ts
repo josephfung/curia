@@ -153,6 +153,16 @@ describe('CeoNylasClient.listMessages — folder alias normalization', () => {
     expect(url.searchParams.get('in')).toBe('DRAFT');
   });
 
+  it('filters by thread with thread_id (#2802)', async () => {
+    const fetchSpy = mockFetchSuccess();
+    const client = new CeoNylasClient('key', 'grant', logger);
+    await client.listMessages({ threadId: 'thr-1', receivedBefore: 200, limit: 20 });
+
+    const url = new URL(fetchSpy.mock.calls[0]![0] as string);
+    expect(url.searchParams.get('thread_id')).toBe('thr-1');
+    expect(url.searchParams.get('received_before')).toBe('200');
+  });
+
   it('re-sends in/unread/received_* with page_token on a follow-up page (#2377)', async () => {
     const fetchSpy = mockFetchSuccess();
     const client = new CeoNylasClient('key', 'grant', logger);
