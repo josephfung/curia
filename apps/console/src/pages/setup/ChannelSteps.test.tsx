@@ -233,6 +233,32 @@ describe('VoiceStep local speech', () => {
     expect(calls.some((p) => p.startsWith('/api/vault/'))).toBe(false);
   });
 
+  it('keeps saved on-server speech while its container is down, and still turns voice on', async () => {
+    const calls: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === '/api/health') return json(200, { checks: { speech: 'fail' }, details: { speech: { message: 'speech service unreachable' } } });
+      if (path === '/api/speech/selection') return json(200, { stt: 'local', tts: 'local' });
+      if (path.startsWith('/api/vault/')) { calls.push(path); return json(200, {}); }
+      if (path.startsWith('/api/registry/channels') && init?.method !== 'POST') {
+        return json(200, { channels: [{ name: 'voice', state: 'uninstalled', requiredResolvable: true }] });
+      }
+      if (init?.method === 'POST') { calls.push(path); return json(200, {}); }
+      return json(404, { error: 'not in this test' });
+    }));
+    const page = newPage();
+    page.root = createRoot(page.host);
+    await act(async () => {
+      page.root!.render(<VoiceStep task={undefined} principal="Dana" fields={fields('app')} contactId={null} onSaved={async () => {}} onContinue={() => {}} />);
+    });
+    await settle();
+    expect(page.host.textContent).toContain("The speech service isn't reachable yet.");
+    expect(page.host.textContent).not.toContain('Speech isn’t running on this server');
+    const next = Array.from(page.host.querySelectorAll('button')).find((b) => b.textContent === 'Save and continue')!;
+    await act(async () => { next.click(); });
+    await settle();
+    expect(calls).toEqual(['/api/registry/channels/voice/install', '/api/registry/channels/voice/enable']);
+  });
+
   it('writes no providers when the saved ones cannot be read', async () => {
     const calls: string[] = [];
     vi.stubGlobal('fetch', vi.fn(async (path: string) => {

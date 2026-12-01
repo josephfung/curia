@@ -496,8 +496,9 @@ export function VoiceStep({ task, principal, fields, contactId, onSaved, onConti
   const speech = known ? speechChoice(stored) : null;
   // Setup offers on-server speech only (#2834). An install on cloud speech keeps it; its
   // keys and voice are changed under Settings, never here. Nothing is offered (or written)
-  // until the saved providers have been read.
-  const local = known && speech !== 'cloud' && reachable;
+  // until the saved providers have been read. Saved on-server speech stays offered while
+  // its container is briefly down, so Save and continue still turns voice on.
+  const local = known && (speech === 'local' || (speech === null && reachable));
   const [speechError, setSpeechError] = useState('');
 
   // Save and continue saves on-server speech when the vault doesn't hold it yet, then turns
@@ -559,10 +560,10 @@ export function VoiceStep({ task, principal, fields, contactId, onSaved, onConti
       {route && stored === 'failed' && (
         <p className="setup-status attention" role="alert">Could not read the speech settings. Reload the page to try again.</p>
       )}
-      {route && known && speech !== 'cloud' && health.check === 'loading' && (
+      {route && known && speech === null && health.check === 'loading' && (
         <p className="setup-status">Checking speech on this server…</p>
       )}
-      {route && known && speech !== 'cloud' && health.check !== 'loading' && !reachable && (
+      {route && known && speech === null && health.check !== 'loading' && !reachable && (
         <div className="setup-note">
           Speech isn’t running on this server, so calls can’t be set up here yet. Continue for now; voice is set up
           later under Settings → Channels → Voice (docs/dev/voice-setup.md).

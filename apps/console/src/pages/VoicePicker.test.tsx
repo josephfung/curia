@@ -313,6 +313,36 @@ describe('VoicePicker provider', () => {
     expect(container.querySelector('input')).toBeNull();
   });
 
+  it('on a first Cartesia voice (no voice routes yet), still takes and saves the ID, with a restart note', async () => {
+    mocks.apiFetch.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === '/api/speech/selection') return new Response(JSON.stringify({ stt: 'deepgram', tts: 'cartesia' }));
+      if (init?.method === 'PUT') {
+        puts.push((JSON.parse(String(init.body)) as { value: string }).value);
+        return new Response('{}');
+      }
+      return new Response('{}', { status: 404 });
+    });
+    await render('settings');
+    expect(container.textContent).not.toContain('Could not load voices.');
+    expect(container.textContent).toContain('restart Curia to hear it');
+    expect(container.querySelector('button[aria-label="Hear this voice"]')).toBeNull();
+    await type(container.querySelector<HTMLInputElement>('input')!, CARTESIA_ID);
+    await act(async () => { button('Save voice').click(); });
+    expect(puts).toEqual([CARTESIA_ID]);
+  });
+
+  it('after a switch to Cartesia, offers no preview until Curia restarts on it', async () => {
+    mocks.apiFetch.mockImplementation(async (path: string) => {
+      if (path === '/api/speech/selection') return new Response(JSON.stringify({ stt: 'local', tts: 'cartesia' }));
+      if (path === '/api/speech/voices') return new Response(JSON.stringify({ provider: 'local', selected: 'alba', voices: CARDS }));
+      return new Response('{}', { status: 404 });
+    });
+    await render('settings');
+    expect(container.textContent).toContain('Cartesia voice ID');
+    expect(container.querySelector('button[aria-label="Hear this voice"]')).toBeNull();
+    expect(container.textContent).toContain('restart Curia to hear it');
+  });
+
   it('on Cartesia, takes a voice ID with the same play and Save voice', async () => {
     mocks.apiFetch.mockImplementation(async (path: string, init?: RequestInit) => {
       if (path === '/api/speech/selection') return new Response(JSON.stringify({ stt: 'deepgram', tts: 'cartesia' }));

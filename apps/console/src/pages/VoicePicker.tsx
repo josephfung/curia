@@ -75,6 +75,11 @@ export function VoicePicker(props: { variant: 'setup' | 'settings' }): JSX.Eleme
         boot = typeof body.provider === 'string' ? body.provider : null;
         setCatalogue(boot);
         setLoad('ready');
+      } else if (voicesRes.status === 404 && tts === 'cartesia') {
+        // The voice routes exist only once this process speaks. Cartesia does not start
+        // without a saved voice ID, so a first-time Cartesia install lands here: show the
+        // empty field so that first ID can be saved (#2834 review).
+        setLoad('ready');
       } else {
         console.error(`[VoicePicker] could not load voices (${voicesRes.status})`);
         setLoad('failed');
@@ -175,6 +180,9 @@ export function VoicePicker(props: { variant: 'setup' | 'settings' }): JSX.Eleme
 
   if (localVoice !== true) {
     const trimmed = voiceId.trim();
+    // Preview speaks with the provider this process booted with. Until that is Cartesia
+    // (a first voice, or a switch from local), a Cartesia ID cannot be heard yet.
+    const speaking = catalogue === 'cartesia';
     return (
       <div className="voice-picker">
         <p className="setup-lede">Cartesia speaks with a voice ID from play.cartesia.ai. A Pocket name such as alba is not one.</p>
@@ -182,10 +190,11 @@ export function VoicePicker(props: { variant: 'setup' | 'settings' }): JSX.Eleme
           Cartesia voice ID
           <span className="voice-input-row">
             <input value={voiceId} placeholder="a voice ID" onChange={(e) => setVoiceId(e.target.value)} />
-            {preview.button('cartesia', isCartesiaVoiceId(trimmed) ? trimmed : '', 'this voice')}
+            {speaking && preview.button('cartesia', isCartesiaVoiceId(trimmed) ? trimmed : '', 'this voice')}
           </span>
         </label>
         {trimmed.length > 0 && !isCartesiaVoiceId(trimmed) && <p className="setup-status">{CARTESIA_VOICE_HINT}</p>}
+        {!speaking && <p className="setup-status">Save the voice ID, then restart Curia to hear it and use it on calls.</p>}
         {player}
         <SaveRow
           disabled={saving || !isCartesiaVoiceId(trimmed) || trimmed === saved}
