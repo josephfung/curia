@@ -251,6 +251,7 @@ export function VoicePicker(props: { variant: 'setup' | 'settings' }): JSX.Eleme
         }))}
       />
       {player}
+      <p className="setup-hint">The samples are Pocket voices. An install on SPEECH_TTS=kokoro speaks in Kokoro's configured voice instead.</p>
       {inSettings && (
         <>
           <details className="voice-custom" open={customOpen} onToggle={(e) => setCustomOpen(e.currentTarget.open)}>

@@ -47,7 +47,8 @@ export function useSaveAndContinue(onContinue: () => void) {
   async function saveAndContinue(): Promise<void> {
     setSaving(true);
     try {
-      for (const group of groups.current.values()) {
+      // A snapshot: a handle re-registered during a flush (its step's state changed) must not be visited twice.
+      for (const group of [...groups.current.values()]) {
         if (!(await group.flush())) return;
       }
       onContinue();
@@ -417,8 +418,8 @@ const saveLocalSpeech = sharedLatestSaver<void>('voice-speech', putLocalSpeech);
 
 /** Which write failed. */
 export function speechSaveError(wroteSpeechToText: boolean): string {
-  if (!wroteSpeechToText) return 'Could not save speech to text. Try Save and continue again.';
-  return 'Speech to text was saved. Text to speech was not. Try Save and continue again.';
+  if (!wroteSpeechToText) return 'Could not confirm that speech to text was saved. Try Save and continue again.';
+  return 'Speech to text was saved. Could not confirm that text to speech was. Try Save and continue again.';
 }
 
 function useSpeechHealth(): SpeechHealthView {
@@ -544,7 +545,7 @@ export function VoiceStep({ task, principal, fields, contactId, onSaved, onConti
           await new Promise((resolve) => setTimeout(resolve, 100));
         }
         if (latest.current.undecided) {
-          setSpeechError('Still checking speech on this server. Try Save and continue again.');
+          setSpeechError('Still checking speech on this server. Try Save and continue again, or reload the page if it keeps happening.');
           return false;
         }
         return latest.current.local ? latest.current.turnOn() : true;
@@ -579,9 +580,10 @@ export function VoiceStep({ task, principal, fields, contactId, onSaved, onConti
       {route && stored === 'failed' && (
         <p className="setup-status attention" role="alert">Could not read the speech settings. Reload the page to try again.</p>
       )}
-      {route && known && speech === null && health.check === 'loading' && (
+      {route && undecided && (
         <p className="setup-status">Checking speech on this server…</p>
       )}
+      {route && speechError && <p className="setup-status attention" role="alert">{speechError}</p>}
       {route && known && speech === null && health.check !== 'loading' && !reachable && (
         <div className="setup-note">
           Speech isn’t running on this server, so calls can’t be set up here yet. Continue for now; voice is set up
@@ -590,7 +592,6 @@ export function VoiceStep({ task, principal, fields, contactId, onSaved, onConti
       )}
       {route && local && (
         <>
-          {speechError && <p className="setup-status attention" role="alert">{speechError}</p>}
           {health.downloading && (
             <p className="setup-status">
               Speech models are downloading{health.progress != null ? ` (${Math.round(health.progress * 100)}%)` : ''}. This step keeps checking.

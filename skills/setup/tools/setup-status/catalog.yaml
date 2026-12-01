@@ -59,7 +59,7 @@ tasks:
     handoff_path: /setup
     completion_check:
       type: voice_route_ready
-    credential_how_to: "In the Voice step, choose the Curia app or a Signal call. With local speech on (the usual install), speech runs on this server: the models download on first start and the step shows the progress, and Alba is already the voice. Setup saves on-server speech only. On a host Docker reports under 8 GB, --allow-small-host installs with local speech off, so it needs cloud speech, set up under Settings, Channels, Voice: a Deepgram key, a Cartesia key and a Cartesia voice ID (a UUID). The voice, and any Cartesia voice ID, are under Settings, Behaviour, Spoken voice. LiveKit comes with Curia. Signal calls also need the Signal channel and SIGNAL_VOICE_CALLS_ENABLED=true on the server. A fresh install starts voice while the models download. A change of speech provider starts after a restart."
+    credential_how_to: "In the Voice step, choose the Curia app or a Signal call. With local speech on (the usual install), speech runs on this server: the models download on first start and the step shows the progress, and Alba is already the voice. Setup saves on-server speech only. On a host Docker reports under 8 GB, --allow-small-host installs with local speech off, so it needs cloud speech, set up under Settings, Channels, Voice: a Deepgram key and a Cartesia key. The voice, and any Cartesia voice ID (a UUID), are under Settings, Behaviour, Spoken voice. LiveKit comes with Curia. Signal calls also need the Signal channel and SIGNAL_VOICE_CALLS_ENABLED=true on the server. A fresh install starts voice while the models download. A change of speech provider starts after a restart."
     docs_url: /get-started/voice
 
   - id: mailbox_signin

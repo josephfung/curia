@@ -64,8 +64,8 @@ describe('speech choice', () => {
   });
 
   it('names which side of the speech choice failed to save', () => {
-    expect(speechSaveError(false)).toMatch(/speech to text/);
-    expect(speechSaveError(true)).toMatch(/Text to speech was not/);
+    expect(speechSaveError(false)).toMatch(/confirm that speech to text/);
+    expect(speechSaveError(true)).toMatch(/confirm that text to speech/);
   });
 });
 
@@ -219,8 +219,13 @@ describe('VoiceStep local speech', () => {
     for (let i = 0; i < 100 && onContinue.mock.calls.length === 0; i++) {
       await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
     }
-    expect(calls).toContain('channel.voice.stt_provider');
-    expect(calls).toContain('/api/registry/channels/voice/enable');
+    // Exactly once: the probe settling re-registers the handle mid-flush, which must not save twice.
+    expect(calls).toEqual([
+      'channel.voice.stt_provider',
+      'channel.voice.tts_provider',
+      '/api/registry/channels/voice/install',
+      '/api/registry/channels/voice/enable',
+    ]);
     expect(onContinue).toHaveBeenCalledTimes(1);
   });
 

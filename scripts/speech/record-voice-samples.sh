@@ -18,7 +18,7 @@ docker run --rm --platform linux/amd64 \
   -v "$ROOT/docker/speech:/speech:ro" \
   -v "$ROOT/scripts/speech:/scripts:ro" \
   -v "$OUT:/out" \
-  python:3.12-slim-bookworm sh -c "
+  python:3.12-slim-bookworm sh -ec "
     apt-get update -qq >/dev/null; apt-get install -y -qq ffmpeg >/dev/null
     pip install -q --root-user-action=ignore --index-url https://download.pytorch.org/whl/cpu '$TORCH'
     pip install -q --root-user-action=ignore '$POCKET' '$NUMPY'

@@ -106,9 +106,8 @@ pointing here. To turn it on for an install you already have:
    `channel.voice.livekit_api_key` and `channel.voice.livekit_api_secret`.
    The LiveKit values alone do not make calls work: the steps above start only
    the `voice` profile. Either turn on local speech (next section), or enter a
-   Deepgram key, a Cartesia key and a Cartesia voice ID (a UUID, saved as
-   `channel.voice.tts_voice`). The spoken voice is under Behaviour →
-   Spoken voice. Restart Curia after a provider change.
+   Deepgram key and a Cartesia key. The Cartesia voice ID (a UUID, saved as
+   `channel.voice.tts_voice`) is entered under Behaviour → Spoken voice. Restart Curia after a provider change.
 5. On a domain or public proxy install, open `7881/tcp` and `7882/udp` on the host
    firewall.
 
