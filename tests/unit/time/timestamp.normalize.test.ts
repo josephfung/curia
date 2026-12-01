@@ -47,6 +47,16 @@ describe('normalizeTimestamp', () => {
     expect(() => normalizeTimestamp('not-a-date', tz)).toThrow('Invalid timestamp');
   });
 
+  it('rejects an impossible day on an offset-aware string instead of rolling it over', () => {
+    expect(() => normalizeTimestamp('2027-02-30T14:00:00Z', 'America/Toronto')).toThrow(/Invalid timestamp/);
+    expect(() => normalizeTimestamp('2027-04-31T14:00:00-04:00', 'America/Toronto')).toThrow(/Invalid timestamp/);
+    expect(() => normalizeTimestamp('2027-02-29T14:00:00+0100', 'America/Toronto')).toThrow(/Invalid timestamp/);
+  });
+
+  it('accepts a real leap day on an offset-aware string', () => {
+    expect(normalizeTimestamp('2028-02-29T14:00:00Z', 'America/Toronto')).toBe('2028-02-29T14:00:00.000Z');
+  });
+
   it('throws on empty string after trim', () => {
     expect(() => normalizeTimestamp('   ', tz)).toThrow('Invalid timestamp');
   });
