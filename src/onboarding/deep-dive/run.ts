@@ -359,10 +359,12 @@ async function calibrateStage(
       const replaced =
         current !== null &&
         current.body === written.body &&
+        // A title edit (and its principal-edit stamp) is a change too: the write replaces the frontmatter.
+        JSON.stringify(current.frontmatter) === JSON.stringify(written.frontmatter) &&
         (
           await deps.workingDocsRepo.update(path, {
             type: DRAFT_DOC_TYPE,
-            frontmatter: { title: DRAFT_TITLES['writing-voice'], [EDITABLE_BY_KEY]: EDITABLE_BY_CONSOLE },
+            frontmatter: current.frontmatter,
             body: result.body,
             taskId: null,
             expectedVersion: current.version,

@@ -102,6 +102,15 @@ describe('runCalibrationRounds', () => {
     expect(result.stopReason).toBe('not-better');
   });
 
+  it('never scores a candidate guide the Review could not import', async () => {
+    const { d, judge } = deps({ edits: [[rule('## A heading')]] });
+    const result = await runCalibrationRounds(d, START, LEARN, HELD);
+    expect(result.stopReason).toBe('no-edits');
+    expect(result.rounds).toEqual([]);
+    expect(result.guide).toBe(START);
+    expect(judge).not.toHaveBeenCalled();
+  });
+
   it('does not keep a round when too few held-back cases were judged', async () => {
     let calls = 0;
     // 9 of 15 judged (below two thirds), all for the candidate.

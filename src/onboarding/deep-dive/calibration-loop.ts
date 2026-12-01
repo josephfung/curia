@@ -151,6 +151,12 @@ export async function runCalibrationRounds(
         logger.warn({ round, unmatched: unmatched.map((u) => u.reason) }, 'voice calibration: dropped edits whose current text does not match the guide');
       }
       const candidate = applyVoiceGuideEdits(guide, applied).guide;
+      // The Review imports the lines under the guide heading up to the next heading, and an empty guide as no update.
+      if (candidate.trim() === '' || candidate.split('\n').some((l) => /^#{1,6}\s/.test(l.trim()))) {
+        stopReason = 'no-edits';
+        logger.warn({ round }, 'voice calibration: the candidate guide is empty or holds a heading; stopping');
+        break;
+      }
       if (candidate === startGuide || candidate === guide) {
         // The round's edits cancel out, or only undo kept ones: scoring that guide again proves nothing.
         stopReason = 'no-edits';

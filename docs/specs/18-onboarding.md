@@ -636,7 +636,8 @@ so a late call still loads it (`expires_at` still bounds it); a cancelled one ne
 
 Curia reads about 90 days of the principal's mail and calendar once, stores a summary, and
 drafts three documents for the principal to review. Every later step reads the summary, never
-the mailbox. Code in `src/onboarding/deep-dive/` (its README documents each heuristic); design:
+the mailbox, except the writing-voice calibration (#2802), one more bounded read of Sent replies
+and the emails they answered (headers and bodies) before the Review. Code in `src/onboarding/deep-dive/` (its README documents each heuristic); design:
 `docs/wip/2026-11-23-deep-dive-design.md`.
 
 - **Triggers.** A principal mailbox connecting while onboarding is open, and onboarding Start
