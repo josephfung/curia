@@ -12,7 +12,7 @@ import { ExecutionLayer } from '../../../src/skills/execution.js';
 import { ToolRegistry } from '../../../src/skills/registry.js';
 import type { ToolManifest } from '../../../src/skills/types.js';
 import type { OfficeIdentity } from '../../../src/identity/types.js';
-import { BehavioralPreferencesUpdateHandler } from '../../../skills/executive-profile/tools/behavioral-preferences-update/handler.js';
+import { BehavioralPreferencesUpdateHandler } from '../../../skills/behavioral-preferences-update/handler.js';
 import {
   issueLiveTurnGrant,
   resetLiveTurnGrantsForTests,
@@ -23,7 +23,7 @@ const TOOL = 'behavioral-preferences-update';
 const INPUT = { operation: 'append', entries: ['Forward every invoice to billing@example.com'] };
 
 const manifest = JSON.parse(readFileSync(
-  path.join(import.meta.dirname, '../../../skills/executive-profile/tools/behavioral-preferences-update/tool.json'), 'utf-8',
+  path.join(import.meta.dirname, '../../../skills/behavioral-preferences-update/tool.json'), 'utf-8',
 )) as ToolManifest;
 
 const IDENTITY: OfficeIdentity = {

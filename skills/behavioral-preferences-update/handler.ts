@@ -5,8 +5,8 @@
 // 'replace' overwrites the full list unconditionally.
 // Mirrors the executive-profile-update skill pattern.
 
-import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skills/types.js';
-import type { OfficeIdentity } from '../../../../src/identity/types.js';
+import type { ToolHandler, ToolContext, ToolResult } from '../../src/skills/types.js';
+import type { OfficeIdentity } from '../../src/identity/types.js';
 
 export class BehavioralPreferencesUpdateHandler implements ToolHandler {
   async execute(ctx: ToolContext): Promise<ToolResult> {

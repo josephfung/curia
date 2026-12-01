@@ -75,6 +75,8 @@ tools:
   - async-offramp
   - meeting-agenda-load
   - meeting-notes-start
+  # Office-identity standing preferences (#2837); not part of the executive profile.
+  - behavioral-preferences-update
   # file-parse / archive-extract live in the files skill (#2764).
   - request-clarification
   # Cross-conversation hand-off (#2588): coordinator-only. Not pinned; the runtime offers

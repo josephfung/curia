@@ -144,7 +144,9 @@ const AGENT_BUDGETS: AgentBudget[] = [
   // coordinator (rem): prompt 2,021; tools 9,661 B / 10; skill list 881.
   // #2765: the scheduling skill's description names each kind of request it covers, since the
   // coordinator now loads it itself (no trigger pre-load): skill list 956, 983 with the line above.
-  { agent: 'coordinator', alwaysOnPromptTokens: 2_100, localToolDefinitionBytes: 10_000, skillListTokens: 1_010, allowMcpPins: true, rosterTokens: 500 },
+  // #2837: behavioral-preferences-update is a standalone pin now (was an executive-profile bundle
+  // member), +~700 B of tool definition: tools 10,352 B / 11.
+  { agent: 'coordinator', alwaysOnPromptTokens: 2_100, localToolDefinitionBytes: 10_500, skillListTokens: 1_010, allowMcpPins: true, rosterTokens: 500 },
   // calendar: prompt 5,652; tools 29,136 B / 20; skill list 85.
   { agent: 'calendar', alwaysOnPromptTokens: 5_850, localToolDefinitionBytes: 30_100, skillListTokens: 115, allowMcpPins: false },
   // ceo-inbox: prompt 12,964; tools 34,821 B / 29; skill list 244.
