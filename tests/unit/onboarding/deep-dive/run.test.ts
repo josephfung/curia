@@ -887,7 +887,9 @@ describe('runDeepDive voice calibration stage (#2802)', () => {
 
     expect(claimed).toBe(true);
     expect(calibrate).not.toHaveBeenCalled();
-    expect((await t.read())?.calibration).toMatchObject({ status: 'running', spendUsd: 0 });
+    // The losing attempt stops: the claiming attempt owns the hand-off.
+    expect(t.onboardingService.openSession).not.toHaveBeenCalled();
+    expect(await t.read()).toMatchObject({ status: 'drafting', calibration: { status: 'running', spendUsd: 0 } });
   });
 
   it('a resumed run skips a finished calibration', async () => {

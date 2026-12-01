@@ -198,6 +198,11 @@ export async function calibrateVoiceDraft(deps: CalibrationDeps, input: Calibrat
       return skipped('the writing-voice draft has no guide section');
     }
     if (parts.guide === '') return skipped('the writing-voice draft\'s guide is empty');
+    // The Review imports the guide only up to the next heading, and the rounds refuse a candidate
+    // holding one, so a guide with a sub-heading could never be kept: skip before any spend.
+    if (parts.guide.split('\n').some((l) => /^#{1,6}\s/.test(l.trim()))) {
+      return skipped('the writing-voice draft\'s guide holds a heading, which the Review import cannot keep');
+    }
 
     const gatherDeps: GatherDeps = {
       mailboxes: deps.mailboxes,

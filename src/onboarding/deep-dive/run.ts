@@ -348,8 +348,11 @@ async function calibrateStage(
     return { ...s, calibration: calibrationRecord('running', null) };
   });
   if (!claimed) {
-    logger.warn('deep-dive: another attempt already claimed the voice calibration; not running it twice');
-    return claimedState;
+    // Stop rather than hand off: the claiming attempt owns the calibrated draft, its spend and the
+    // hand-off. Delivering here would leave its result unwritable (the run is no longer running).
+    // If that attempt died, a later resume finds `running`, marks it failed and hands off.
+    logger.warn('deep-dive: another attempt already claimed the voice calibration; stopping this one');
+    throw new SupersededError();
   }
   state = claimedState;
   // Built field by field, as for drafting: no wider bag is spread into it.

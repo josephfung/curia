@@ -191,6 +191,14 @@ describe('calibrateVoiceDraft', () => {
     expect(t.gather).not.toHaveBeenCalled();
   });
 
+  it('skips a guide holding a sub-heading before reading mail: the round check would refuse every candidate', async () => {
+    const t = setup();
+    for (const guide of ['- Keep it short\n### Tone\n- Warm', '### Tone\n- Warm\n#### Openers\n- Hi']) {
+      expect((await t.run(draftWith(guide))).record).toMatchObject({ status: 'skipped', reason: expect.stringContaining('holds a heading') });
+    }
+    expect(t.gather).not.toHaveBeenCalled();
+  });
+
   it('fails without the executive profile service, before reading mail', async () => {
     const t = setup({ noProfile: true });
     expect((await t.run()).record).toMatchObject({ status: 'failed', reason: 'the executive profile service is unavailable' });
