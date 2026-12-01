@@ -213,7 +213,12 @@ describe('VoiceStep local speech', () => {
     const next = Array.from(page.host.querySelectorAll('button')).find((b) => b.textContent === 'Save and continue')!;
     await act(async () => { next.click(); });
     expect(onContinue).not.toHaveBeenCalled();
-    await act(async () => { release(); await new Promise((r) => setTimeout(r, 400)); });
+    // Poll for the end of the save chain rather than sleeping a fixed time: a slow CI runner
+    // took longer than 400ms and saw no saves yet.
+    await act(async () => { release(); });
+    for (let i = 0; i < 100 && onContinue.mock.calls.length === 0; i++) {
+      await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    }
     expect(calls).toContain('channel.voice.stt_provider');
     expect(calls).toContain('/api/registry/channels/voice/enable');
     expect(onContinue).toHaveBeenCalledTimes(1);
