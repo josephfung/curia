@@ -199,6 +199,8 @@ describe('gatherCalibrationCases', () => {
     expect(result.pool).toHaveLength(CALIBRATION_POOL_SIZE);
     expect(threadCalls).toHaveLength(CALIBRATION_POOL_SIZE);
     expect(result.requests).toBeLessThanOrEqual(CALIBRATION_MAX_REQUESTS);
+    // Stopping the listing on enough replies is not a read cut short.
+    expect(result.truncated).toBe(false);
   });
 
   it('skips a message that is gone, and stops after repeated transient failures', async () => {

@@ -143,7 +143,7 @@ async function callModel<T>(
 }
 
 /** Stop reasons caused by failures rather than by the evidence: the run failed, it did not test the guide. */
-const FAILURE_STOPS: ReadonlySet<string> = new Set(['too-many-failures', 'edits-failed', 'too-few-drafts']);
+const FAILURE_STOPS: ReadonlySet<string> = new Set(['too-many-failures', 'edits-failed', 'too-few-drafts', 'too-few-judgements']);
 
 /** Calibrate the writing-voice draft. Never throws. */
 export async function calibrateVoiceDraft(deps: CalibrationDeps, input: CalibrationInput): Promise<CalibrationResult> {
@@ -247,7 +247,7 @@ export async function calibrateVoiceDraft(deps: CalibrationDeps, input: Calibrat
     const kept = loop.rounds.filter((r) => r.kept);
     const lastKept = kept[kept.length - 1]!;
     const tested = renderTestedSection(
-      { sample: sample.length, heldBack: heldBack.length, keptRounds: kept.length, wins: lastKept.wins, judged: lastKept.wins + lastKept.losses },
+      { sample: sample.length, heldBack: heldBack.length, keptRounds: kept.length, wins: lastKept.wins, judged: lastKept.wins + lastKept.losses, oldest: gathered.era === 'oldest' },
       loop.examples.map((e) => ({ subject: e.case.subject, sent: e.case.sentBody, draft: e.draft })),
     );
     return { status: 'calibrated', reason: `stopped: ${loop.stopReason}`, body: rewriteDraft(parts, loop.guide, tested) };

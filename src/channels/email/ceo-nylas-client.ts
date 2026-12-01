@@ -258,8 +258,8 @@ export class CeoNylasClient {
         // alongside it returns HTTP 400 "invalid_request_error".
         if (options.folder || options.unread !== undefined || options.receivedAfter !== undefined || options.receivedBefore !== undefined || options.threadId !== undefined) {
           this.log.warn(
-            { suppressedOptions: { folder: options.folder, unread: options.unread, receivedAfter: options.receivedAfter, receivedBefore: options.receivedBefore } },
-            'nylas: listMessages — folder/unread/receivedAfter/receivedBefore ignored because search_query_native is set (Nylas v3 limitation)',
+            { suppressedOptions: { folder: options.folder, unread: options.unread, receivedAfter: options.receivedAfter, receivedBefore: options.receivedBefore, threadId: options.threadId } },
+            'nylas: listMessages — folder/unread/receivedAfter/receivedBefore/threadId ignored because search_query_native is set (Nylas v3 limitation)',
           );
         }
         params.set('search_query_native', options.query);

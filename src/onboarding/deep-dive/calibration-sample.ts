@@ -72,19 +72,25 @@ export function pickCalibrationSample(pool: readonly CalibrationCase[], n: numbe
 }
 
 /**
- * Split the sample into a learning set and a held-back set of `holdout` cases, evenly spaced
- * through it (the sample cycles through reply types, so the held-back set does too). The split is
- * fixed for the whole run: held-back cases never feed the edits.
+ * Split the sample into a learning set and a held-back set of `holdout` cases. The sample cycles
+ * through five reply types, so a fixed stride (every 3rd or 5th case) can miss whole types. The
+ * held-back indices are instead the `holdout` smallest of frac((i + 1) × golden ratio): a
+ * low-discrepancy sequence, so every residue class of the cycle gets about its share. The split
+ * is fixed for the whole run: held-back cases never feed the edits.
  */
 export function splitHoldout<T>(sample: readonly T[], holdout: number): { learn: T[]; heldBack: T[] } {
   const n = sample.length;
   const k = Math.max(0, Math.min(holdout, n));
+  const phi = (Math.sqrt(5) - 1) / 2;
+  const held = new Set(
+    sample
+      .map((_, i) => ({ i, key: ((i + 1) * phi) % 1 }))
+      .sort((a, b) => a.key - b.key || a.i - b.i)
+      .slice(0, k)
+      .map((x) => x.i),
+  );
   const learn: T[] = [];
   const heldBack: T[] = [];
-  sample.forEach((c, i) => {
-    // Index i is held back when it crosses the next k/n boundary: exactly k of n, evenly spaced.
-    if (Math.floor(((i + 1) * k) / n) > Math.floor((i * k) / n)) heldBack.push(c);
-    else learn.push(c);
-  });
+  sample.forEach((c, i) => (held.has(i) ? heldBack : learn).push(c));
   return { learn, heldBack };
 }

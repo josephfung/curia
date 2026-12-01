@@ -153,6 +153,8 @@ export async function gatherCalibrationCases(deps: GatherDeps, input: GatherInpu
       return;
     }
     let replies = replyCount(sent);
+    // Paging stopped because enough replies are listed: the listing is complete for our purposes, not cut short.
+    let enough = false;
     await pace();
     try {
       const result = await (await ceo(id)).listAllMessages({
@@ -163,10 +165,15 @@ export async function gatherCalibrationCases(deps: GatherDeps, input: GatherInpu
         onPage: (page) => {
           requests += page.requests;
           if (page.messages) replies += replyCount(page.messages);
-          return requests < listingRequestLimit && (!stopAtReplies || replies < CALIBRATION_POOL_SIZE * 2);
+          if (requests >= listingRequestLimit) return false;
+          if (stopAtReplies && replies >= CALIBRATION_POOL_SIZE * 2) {
+            enough = true;
+            return false;
+          }
+          return true;
         },
       });
-      if (result.truncated || result.endedOn) truncated = true;
+      if ((result.truncated && !enough) || result.endedOn) truncated = true;
       for (const m of result.messages) {
         if (mailboxOf.has(m.id)) continue;
         mailboxOf.set(m.id, id);

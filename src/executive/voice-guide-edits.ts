@@ -3,8 +3,7 @@
 // A proposal is a list of specific edits to the current guide, not a rewritten guide, so the
 // principal sees exactly what would change and approving touches nothing else. The onboarding
 // calibration (src/onboarding/deep-dive, #2802) refines the deep dive's draft guide with the same
-// edits, parsed and applied the same way. It lives in src so the calibration can use it;
-// skills/_shared/voice-guide-edits.ts re-exports it.
+// edits, parsed and applied the same way. It lives in src so the calibration can use it.
 
 import { extractFirstJsonObject, stripCodeFence } from '../util/json-extract.js';
 

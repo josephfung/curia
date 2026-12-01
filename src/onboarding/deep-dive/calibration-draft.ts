@@ -48,6 +48,8 @@ export interface CalibrationSummaryView {
   keptRounds: number;
   wins: number;
   judged: number;
+  /** True when the replies are the oldest when the replies are the oldest found, not from before AI writing tools were common. */
+  oldest?: boolean;
 }
 
 // The examples hold the principal's old mail and model-written drafts: each line is escaped
@@ -66,7 +68,7 @@ export function renderTestedSection(summary: CalibrationSummaryView, examples: r
   return [
     TESTED_HEADING,
     '',
-    `Before this review, Curia drafted replies to ${summary.sample} emails you answered before AI writing tools were common, ` +
+    `Before this review, Curia drafted replies to ${summary.sample} emails you answered ${summary.oldest ? '(the oldest replies we could find)' : 'before AI writing tools were common'}, ` +
       `compared them with what you sent, and refined the guide above over ${rounds}. ` +
       `On ${summary.heldBack} emails held back for testing, its drafts with this guide were closer to what you sent ` +
       `${summary.wins} times out of ${summary.judged}. This section is background for the review, not part of the guide.`,

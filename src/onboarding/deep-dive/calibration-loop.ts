@@ -52,6 +52,7 @@ export type StopReason =
   | 'edits-failed'
   | 'edits-unmatched'
   | 'too-few-drafts'
+  | 'too-few-judgements'
   | 'too-many-failures';
 
 export interface RoundResult {
@@ -165,10 +166,12 @@ export async function runCalibrationRounds(
 
       // 4. Blind judgements. Candidate is A on even (case + round), B on odd.
       const baseline = currentHeldBack;
-      const verdicts = await mapLimit(heldBack, async (c, i): Promise<'candidate' | 'current' | null> => {
+      const verdicts = await mapLimit(heldBack, async (c, i): Promise<'candidate' | 'current' | 'tie' | null> => {
         const cur = baseline[i] ?? null;
         const cand = candidateHeldBack[i] ?? null;
         if (cur === null || cand === null) return null;
+        // Identical drafts are a tie: the judge must pick A or B, so asking would hand one side a win.
+        if (cur === cand) return 'tie';
         const candidateIsA = (i + round) % 2 === 0;
         const pick = await deps.judge(c, candidateIsA ? cand : cur, candidateIsA ? cur : cand);
         if (pick === null) return null;
@@ -176,15 +179,16 @@ export async function runCalibrationRounds(
       });
       const wins = verdicts.filter((v) => v === 'candidate').length;
       const losses = verdicts.filter((v) => v === 'current').length;
-      const noVotes = verdicts.length - wins - losses;
+      const ties = verdicts.filter((v) => v === 'tie').length;
+      const noVotes = verdicts.length - wins - losses - ties;
 
       // 5. Keep or stop.
-      const judgedEnough = wins + losses >= Math.ceil(heldBack.length * MIN_JUDGED_FRACTION);
+      const judgedEnough = wins + losses + ties >= Math.ceil(heldBack.length * MIN_JUDGED_FRACTION);
       const keep = judgedEnough && wins > losses;
       rounds.push({ round, edits: applied, wins, losses, noVotes, kept: keep });
       logger.info({ round, edits: applied.length, wins, losses, noVotes, kept: keep }, 'voice calibration: round scored');
       if (!keep) {
-        stopReason = 'not-better';
+        stopReason = judgedEnough ? 'not-better' : 'too-few-judgements';
         break;
       }
       guide = candidate;

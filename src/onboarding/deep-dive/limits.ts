@@ -58,5 +58,5 @@ export const CALIBRATION_DRAFT_MAX_TOKENS = 8000;
 export const CALIBRATION_REVIEW_MAX_TOKENS = 8000;
 /** Failed model calls (errors, empty or unreadable replies) a run tolerates before it stops. */
 export const CALIBRATION_MAX_FAILED_CALLS = 10;
-/** Side-by-side examples shown with the proposal. */
+/** Side-by-side examples shown in the draft's tested section. */
 export const CALIBRATION_EXAMPLES = 3;

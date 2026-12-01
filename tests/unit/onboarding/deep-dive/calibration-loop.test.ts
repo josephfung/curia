@@ -93,6 +93,15 @@ describe('runCalibrationRounds', () => {
     expect(result.stopReason).toBe('not-better');
   });
 
+  it('treats identical drafts as ties without asking the judge, and rejects the round', async () => {
+    const same = async (c: CalibrationCase) => `same ${c.messageId}`;
+    const { d, judge } = deps({ edits: [[rule('- A')]], draft: same, judge: prefersLonger });
+    const result = await runCalibrationRounds(d, START, LEARN, HELD);
+    expect(judge).not.toHaveBeenCalled();
+    expect(result.rounds[0]).toMatchObject({ wins: 0, losses: 0, noVotes: 0, kept: false });
+    expect(result.stopReason).toBe('not-better');
+  });
+
   it('does not keep a round when too few held-back cases were judged', async () => {
     let calls = 0;
     // 9 of 15 judged (below two thirds), all for the candidate.

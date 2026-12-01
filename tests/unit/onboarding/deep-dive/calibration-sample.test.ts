@@ -75,15 +75,22 @@ describe('pickCalibrationSample', () => {
 });
 
 describe('splitHoldout', () => {
-  it('holds back exactly k of n, evenly spaced, and keeps the rest to learn from', () => {
+  it('holds back exactly k of n and keeps the rest to learn from', () => {
     const sample = Array.from({ length: 50 }, (_, i) => i);
     const { learn, heldBack } = splitHoldout(sample, 15);
     expect(heldBack).toHaveLength(15);
     expect(learn).toHaveLength(35);
     expect(new Set([...learn, ...heldBack]).size).toBe(50);
-    // Evenly spaced: no gap between held-back indices is more than ceil(50/15).
-    const gaps = heldBack.slice(1).map((v, i) => v - heldBack[i]!);
-    expect(Math.max(...gaps)).toBeLessThanOrEqual(Math.ceil(50 / 15));
+  });
+
+  it('holds back every reply type of a balanced 50-case sample', () => {
+    const types: ReplyType[] = ['acknowledgement', 'scheduling', 'decline', 'substantive', 'other'];
+    const pool = Array.from({ length: 100 }, (_, i) => makeCase(`c${i}`, types[i % 5]!));
+    const sample = pickCalibrationSample(pool, 50);
+    const { heldBack } = splitHoldout(sample, 15);
+    for (const t of types) {
+      expect(heldBack.filter((c) => c.type === t).length).toBeGreaterThanOrEqual(2);
+    }
   });
 
   it('is deterministic', () => {
