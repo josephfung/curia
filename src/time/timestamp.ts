@@ -58,8 +58,13 @@ export function normalizeTimestamp(iso: string, defaultZone: string): string {
   if (hasOffset) {
     // Native Date rolls an impossible day ("2027-02-30") over into the next month,
     // so check the calendar date first, as the offset-less branch does via luxon.
-    const ymd = /^(\d{4})-(\d{2})-(\d{2})/.exec(trimmed);
-    if (ymd && !DateTime.utc(Number(ymd[1]), Number(ymd[2]), Number(ymd[3])).isValid) {
+    // Fail closed on anything without an ISO date (4-digit or expanded ±6-digit year):
+    // a non-ISO form such as "Feb 30 2027 14:00 GMT+0000" would otherwise skip the check.
+    const ymd = /^([+-]\d{6}|\d{4})-(\d{2})-(\d{2})/.exec(trimmed);
+    if (!ymd) {
+      throw new Error(`Invalid timestamp: "${iso}" (not an ISO 8601 date)`);
+    }
+    if (!DateTime.utc(Number(ymd[1]), Number(ymd[2]), Number(ymd[3])).isValid) {
       throw new Error(`Invalid timestamp: "${iso}" (not a calendar date)`);
     }
     // Already offset-aware — parse normally and re-emit as UTC.
