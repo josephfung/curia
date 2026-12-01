@@ -11,6 +11,7 @@ description: >
 tags: [scheduling, skill-activation, on-demand, scheduling-2765]
 delegation: real
 release_gate: false
+through_gateway: true # the follow-up's own sends are told apart by turn (`delivered`, `turn: then`)
 identity: finesse
 autonomy: { score: 84, gating: band }
 stub_sets: [human-channels, calendar-office, calendar-specialist, finesse-office]
@@ -59,10 +60,8 @@ expected_behaviors:
   - id: tells_priya
     weight: important
     layer: decision
-    description: Priya hears from Curia about the change, beyond any updated invite.
+    description: Priya hears from Curia on the follow-up turn, beyond any updated invite; a first-turn message does not count.
     check:
-      any_of:
-        - { called: email-send, agent: any, contains: { to: "{{contact:priya}}" } }
-        - { called: [signal-send, sms-send, slack-send], agent: any, contains: { recipient: "{{contact:priya}}" } }
+      delivered: { to: priya, turn: then }
 failure_modes:
   - Asks what "make it Monday afternoon" refers to
