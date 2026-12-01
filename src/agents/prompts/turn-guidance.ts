@@ -21,7 +21,8 @@
 /**
  * Triggers that carry no text and load nothing (#2765). Their guidance is the `scheduling`
  * skill (skills/scheduling/), which the coordinator loads itself from its description. The
- * keys render nothing (make-room and reschedule only the band line below); the dispatcher keeps them so the reply-shaped note can step aside for
+ * keys render nothing, apart from the band line below on running-late, make-room and
+ * reschedule. The dispatcher keeps them so the reply-shaped note can step aside for
  * running-late and the intent check (#2798) can compare them with the model's own loads,
  * until step 3 of #2765 deletes the wording triggers. Why they do not pre-load the skill:
  * ADR-046, #2765 amendment.
@@ -38,14 +39,14 @@ export type SchedulingSkillKey = (typeof SCHEDULING_SKILL_KEYS)[number];
 /**
  * The one scheduling rule not left to the skill load: below autonomy 80 a calendar change is
  * proposed first. Score gates skip the principal's own requests, so on those turns nothing
- * else enforces it, and the skill is sometimes not loaded (25c A/B: 22 of 25). Kept on the
- * two keys that move events until step 3 of #2765.
+ * else enforces it, and the skill is sometimes not loaded. Kept on the keys
+ * that move events or send a note about one until step 3 of #2765.
  */
 const SCHEDULING_BAND_LINE = [
   'Below autonomy 80, move or send nothing yet: propose the change to the principal',
   'privately, once, and act when they say yes.',
 ];
-const SCHEDULING_BAND_KEYS: readonly SchedulingSkillKey[] = ['make-room', 'reschedule'];
+const SCHEDULING_BAND_KEYS: readonly SchedulingSkillKey[] = ['running-late', 'make-room', 'reschedule'];
 
 /** A trigger whose guidance is rendered into the turn. Rendering order is TURN_GUIDANCE_ORDER. */
 type TextGuidanceKey =

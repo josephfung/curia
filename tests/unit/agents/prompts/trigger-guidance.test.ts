@@ -87,16 +87,16 @@ describe('renderTurnGuidance', () => {
   });
 
   it('renders no text for the scheduling keys: the coordinator loads the scheduling skill itself (#2765)', () => {
-    for (const key of SCHEDULING_SKILL_KEYS.filter((k) => k !== 'make-room' && k !== 'reschedule')) {
+    for (const key of SCHEDULING_SKILL_KEYS.filter((k) => k !== 'running-late' && k !== 'make-room' && k !== 'reschedule')) {
       expect(renderTurnGuidance([key])).toBeNull();
     }
-    // make-room and reschedule carry only the below-80 propose-first line, once.
-    for (const key of ['make-room', 'reschedule'] as const) {
+    // running-late, make-room and reschedule carry only the below-80 propose-first line, once.
+    for (const key of ['running-late', 'make-room', 'reschedule'] as const) {
       expect(renderTurnGuidance([key])).toContain('Below autonomy 80');
     }
-    expect(renderTurnGuidance(['make-room', 'reschedule'])!.match(/Below autonomy 80/g)).toHaveLength(1);
+    expect(renderTurnGuidance(['running-late', 'make-room', 'reschedule'])!.match(/Below autonomy 80/g)).toHaveLength(1);
     // Alongside a text key, only that key's text renders.
-    expect(renderTurnGuidance(['running-late', 'email-direct-reply'])).toBe(renderTurnGuidance(['email-direct-reply']));
+    expect(renderTurnGuidance(['booking-link', 'email-direct-reply'])).toBe(renderTurnGuidance(['email-direct-reply']));
   });
 
   it('keeps the worst real turn bounded', () => {

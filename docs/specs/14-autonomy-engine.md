@@ -188,7 +188,7 @@ A raw integer (0–100) may be used for precision (e.g. `75` for a skill that sh
 | Calendar writes / commitments | `high` | Creates real-world commitments |
 | Financial / destructive / irreversible | `critical` | Never fully autonomous |
 
-The coordinator's `scheduling` skill (#2765) states the same floor for its meeting work: at 80 or above it moves meetings and writes to the people affected without asking; below 80 it changes and sends nothing and asks the principal once, privately, with one specific proposal. The execution layer's score gates skip work that originates with the principal, so on a principal's own request the skill's band rule is the only control (the make-room and reschedule turn guidance repeats it in one line, in case the skill is not loaded); the gate backs it up only on other people's requests.
+The coordinator's `scheduling` skill (#2765) states the same floor for its meeting work: at 80 or above it moves meetings and writes to the people affected without asking; below 80 it changes and sends nothing and asks the principal once, privately, with one specific proposal. The execution layer's score gates skip work that originates with the principal, so on a principal's own request the skill's band rule is the only control (the running-late, make-room and reschedule turn guidance repeats it in one line, in case the skill is not loaded); the gate backs it up only on other people's requests.
 
 ---
 
