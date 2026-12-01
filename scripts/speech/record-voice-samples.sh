@@ -7,9 +7,11 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="$ROOT/apps/console/public/voice-samples"
-TORCH="$(grep -E '^torch==' "$ROOT/docker/speech/requirements.txt")"
-POCKET="$(grep -E '^pocket-tts==' "$ROOT/docker/speech/requirements.txt")"
-NUMPY="$(grep -E '^numpy==' "$ROOT/docker/speech/requirements.txt")"
+REQS="$ROOT/docker/speech/requirements.txt"
+pin() { grep -E "^$1==" "$REQS" || { echo "$1 pin not found in $REQS" >&2; exit 1; }; }
+TORCH="$(pin torch)"
+POCKET="$(pin pocket-tts)"
+NUMPY="$(pin numpy)"
 
 mkdir -p "$OUT"
 docker run --rm --platform linux/amd64 \

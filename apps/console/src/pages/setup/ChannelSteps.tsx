@@ -409,6 +409,9 @@ async function putLocalSpeech(): Promise<void> {
   }
 }
 
+/** How long Save and continue waits for the provider read and the speech probe. */
+const SPEECH_READ_WAIT_MS = 15000;
+
 /** One queue shared by every visit of the step, so two pairs never interleave. */
 const saveLocalSpeech = sharedLatestSaver<void>('voice-speech', putLocalSpeech);
 
@@ -528,13 +531,29 @@ export function VoiceStep({ task, principal, fields, contactId, onSaved, onConti
   // Only with a route, while the voice task is not done: a done task (voice running, or
   // Bedrock with no calls) has nothing to turn on.
   const voiceDone = task?.status === 'done';
+  // Still reading the providers, or probing a fresh install: whether to save is not known yet.
+  const undecided = stored === null || (known && speech === null && health.check === 'loading');
+  const latest = useRef({ undecided, local, turnOn: turnOnLocalSpeech });
+  latest.current = { undecided, local, turnOn: turnOnLocalSpeech };
   useEffect(() => {
-    if (!local || !route || voiceDone) return;
-    const handle: FieldGroupHandle = { flush: turnOnLocalSpeech };
+    if ((!local && !undecided) || !route || voiceDone) return;
+    // An early click waits for the reads to settle, then does what a late one does.
+    const handle: FieldGroupHandle = {
+      flush: async () => {
+        for (let waited = 0; latest.current.undecided && waited < SPEECH_READ_WAIT_MS; waited += 100) {
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        if (latest.current.undecided) {
+          setSpeechError('Still checking speech on this server. Try Save and continue again.');
+          return false;
+        }
+        return latest.current.local ? latest.current.turnOn() : true;
+      },
+    };
     registerLocal(handle);
     return () => registerLocal(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- registered once per state; the handle reads current state
-  }, [local, speech, route, voiceDone]);
+  }, [local, undecided, speech, route, voiceDone]);
 
   return (
     <div>

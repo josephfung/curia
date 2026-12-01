@@ -75,10 +75,11 @@ export function VoicePicker(props: { variant: 'setup' | 'settings' }): JSX.Eleme
         boot = typeof body.provider === 'string' ? body.provider : null;
         setCatalogue(boot);
         setLoad('ready');
-      } else if (voicesRes.status === 404 && tts === 'cartesia') {
+      } else if (tts === 'cartesia' && (voicesRes.status === 401 || voicesRes.status === 404)) {
         // The voice routes exist only once this process speaks. Cartesia does not start
-        // without a saved voice ID, so a first-time Cartesia install lands here: show the
-        // empty field so that first ID can be saved (#2834 review).
+        // without a saved voice ID, so a first-time Cartesia install lands here. The
+        // unregistered path answers 401 (the bearer hook runs before the catch-all), not
+        // 404, so any failed read shows the empty field: the first ID can be saved (#2834).
         setLoad('ready');
       } else {
         console.error(`[VoicePicker] could not load voices (${voicesRes.status})`);
@@ -112,6 +113,13 @@ export function VoicePicker(props: { variant: 'setup' | 'settings' }): JSX.Eleme
     }
   }
 
+  /** A Cartesia ID saved before Cartesia has booted takes effect only after a restart. */
+  function savedNote(): string {
+    return inSettings && localVoice === false && catalogue !== 'cartesia'
+      ? 'Saved. Restart Curia to use it.'
+      : 'Saved. The next call uses this voice.';
+  }
+
   /** The saved voice moves only once the vault has it, so it never shows one that wasn't saved. */
   async function writeVoice(voice: string): Promise<void> {
     let ok = false;
@@ -130,7 +138,7 @@ export function VoicePicker(props: { variant: 'setup' | 'settings' }): JSX.Eleme
     if (ok) {
       commit(voice);
       setChoice(voice);
-      setStatus('Saved. The next call uses this voice.');
+      setStatus(savedNote());
       return;
     }
     // A failed reply is not proof nothing was written (the vault audits after the write),
@@ -142,7 +150,7 @@ export function VoicePicker(props: { variant: 'setup' | 'settings' }): JSX.Eleme
         const current = typeof body.selected === 'string' ? body.selected : '';
         commit(current);
         if (current === voice) setChoice(voice);
-        setStatus(current === voice ? 'Saved. The next call uses this voice.' : 'Could not save the voice.');
+        setStatus(current === voice ? savedNote() : 'Could not save the voice.');
         return;
       }
       console.error(`[VoicePicker] could not re-read the saved voice (${res.status})`);

@@ -44,6 +44,15 @@ export function useVoicePreview(): {
   const mountedRef = useRef(true);
   const liveUrlRef = useRef<string | null>(null);
   const silenceRef = useRef<string | null>(null);
+  // The buttons rendered this pass, by key and voice. Rebuilt on every render.
+  const shownRef = useRef(new Set<string>());
+  shownRef.current = new Set<string>();
+
+  useEffect(() => {
+    // A sample whose button now shows another voice (or none) is stale: stop it, so it can
+    // neither be resumed by a second press nor arrive and play under the new value.
+    if (playing && !shownRef.current.has(playing.key)) stop();
+  });
 
   useEffect(() => {
     mountedRef.current = true;
@@ -136,7 +145,10 @@ export function useVoicePreview(): {
   }
 
   function button(key: string, voice: string, label: string): JSX.Element {
-    const phase = playing?.key === key ? playing.phase : null;
+    // The voice is part of the identity: editing a field's value is a different preview.
+    const id = `${key}:${voice}`;
+    if (voice.length > 0) shownRef.current.add(id);
+    const phase = playing?.key === id ? playing.phase : null;
     const text = phase === 'press' ? '▶ Press to play' : phase ? '■ Stop' : '▶ Play';
     return (
       <button
@@ -145,7 +157,7 @@ export function useVoicePreview(): {
         aria-label={phase === 'press' ? `Hear ${label} now` : phase ? `Stop ${label}` : `Hear ${label}`}
         aria-busy={phase === 'loading' ? true : undefined}
         disabled={voice.length === 0}
-        onClick={() => press(key, voice, label)}
+        onClick={() => press(id, voice, label)}
       >
         {text}
       </button>
@@ -160,6 +172,8 @@ export function useVoicePreview(): {
       onError={(e) => {
         // A recorded clip that will not load, or a sample the browser cannot decode.
         if (!playing) return;
+        // The unlocking silence is not the sample: its failure is not the preview's.
+        if (e.currentTarget.src === silenceRef.current) return;
         const code = e.currentTarget.error?.code;
         console.error('[voice-preview] the sample could not be played', e.currentTarget.error);
         setPlaying(null);

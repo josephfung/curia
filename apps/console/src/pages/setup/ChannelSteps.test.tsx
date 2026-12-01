@@ -183,6 +183,42 @@ describe('VoiceStep local speech', () => {
     expect(onContinue).toHaveBeenCalledTimes(1);
   });
 
+  it('a click while the speech probe is still pending waits for it, then saves speech', async () => {
+    const calls: string[] = [];
+    let release: () => void = () => {};
+    const probe = new Promise<void>((resolve) => { release = resolve; });
+    vi.stubGlobal('fetch', vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === '/api/health') {
+        await probe;
+        return json(200, { checks: { speech: 'ok' }, details: { speech: { ready: true } } });
+      }
+      if (path === '/api/speech/selection') return json(200, { stt: null, tts: null });
+      if (path.startsWith('/api/vault/secrets/') && init?.method === 'PUT') {
+        calls.push(path.slice('/api/vault/secrets/'.length));
+        return json(200, {});
+      }
+      if (path.startsWith('/api/registry/channels') && init?.method !== 'POST') {
+        return json(200, { channels: [{ name: 'voice', state: 'uninstalled', requiredResolvable: true }] });
+      }
+      if (init?.method === 'POST') { calls.push(path); return json(200, {}); }
+      return json(404, { error: 'not in this test' });
+    }));
+    const onContinue = vi.fn();
+    const page = newPage();
+    page.root = createRoot(page.host);
+    await act(async () => {
+      page.root!.render(<VoiceStep task={undefined} principal="Dana" fields={fields('app')} contactId={null} onSaved={async () => {}} onContinue={onContinue} />);
+    });
+    await settle();
+    const next = Array.from(page.host.querySelectorAll('button')).find((b) => b.textContent === 'Save and continue')!;
+    await act(async () => { next.click(); });
+    expect(onContinue).not.toHaveBeenCalled();
+    await act(async () => { release(); await new Promise((r) => setTimeout(r, 400)); });
+    expect(calls).toContain('channel.voice.stt_provider');
+    expect(calls).toContain('/api/registry/channels/voice/enable');
+    expect(onContinue).toHaveBeenCalledTimes(1);
+  });
+
   it('with no speech on this server, points to Settings and still continues', async () => {
     const calls: string[] = [];
     vi.stubGlobal('fetch', vi.fn(async (path: string) => {

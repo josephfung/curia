@@ -320,7 +320,8 @@ describe('VoicePicker provider', () => {
         puts.push((JSON.parse(String(init.body)) as { value: string }).value);
         return new Response('{}');
       }
-      return new Response('{}', { status: 404 });
+      // Production answers 401 here: the unregistered /api path hits the bearer-auth hook.
+      return new Response('{}', { status: 401 });
     });
     await render('settings');
     expect(container.textContent).not.toContain('Could not load voices.');
@@ -329,6 +330,8 @@ describe('VoicePicker provider', () => {
     await type(container.querySelector<HTMLInputElement>('input')!, CARTESIA_ID);
     await act(async () => { button('Save voice').click(); });
     expect(puts).toEqual([CARTESIA_ID]);
+    expect(container.textContent).toContain('Saved. Restart Curia to use it.');
+    expect(container.textContent).not.toContain('The next call uses this voice');
   });
 
   it('after a switch to Cartesia, offers no preview until Curia restarts on it', async () => {

@@ -108,7 +108,7 @@ pointing here. To turn it on for an install you already have:
    the `voice` profile. Either turn on local speech (next section), or enter a
    Deepgram key, a Cartesia key and a Cartesia voice ID (a UUID, saved as
    `channel.voice.tts_voice`). The spoken voice is under Behaviour →
-   Personality. Restart Curia after a provider change.
+   Spoken voice. Restart Curia after a provider change.
 5. On a domain or public proxy install, open `7881/tcp` and `7882/udp` on the host
    firewall.
 
@@ -321,6 +321,7 @@ needs none of them:
 - `channel.voice.cartesia_api_key`
 - `channel.voice.tts_voice` (shown as "Spoken voice") — the Cartesia voice id
   (a UUID) to speak in. Pick one from [play.cartesia.ai](https://play.cartesia.ai).
+  The Channels drawer hides this field: save the ID under Behaviour → Spoken voice.
   Required for Cartesia, so the channel stays disabled until it is set. An older
   install's `cartesia_voice_id` is still read when `tts_voice` is empty.
 
