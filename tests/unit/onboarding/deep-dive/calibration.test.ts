@@ -17,7 +17,7 @@ import { CALL_CONCURRENCY } from '../../../../src/onboarding/deep-dive/calibrati
 import type { CalibrationCase } from '../../../../src/onboarding/deep-dive/calibration-sample.js';
 import type { HistorySummary } from '../../../../src/onboarding/deep-dive/history-summary.js';
 import { CALIBRATION_MAX_FAILED_CALLS } from '../../../../src/onboarding/deep-dive/limits.js';
-import { CHECK_WITH_YOU_HEADING, DRAFT_PREAMBLE, GUIDE_HEADING } from '../../../../src/onboarding/deep-dive/prompts.js';
+import { CHECK_WITH_YOU_HEADING, GUIDE_HEADING } from '../../../../src/onboarding/deep-dive/prompts.js';
 
 const STANDARD = 'claude-sonnet-4-6';
 const POWERFUL = 'claude-opus-4-6';
@@ -25,7 +25,7 @@ const NEW_RULE = '- Skip the greeting';
 const USAGE = { inputTokens: 100_000, outputTokens: 1_000, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 };
 
 const draftWith = (guide: string): string =>
-  [DRAFT_PREAMBLE, '', GUIDE_HEADING, '', guide, '', '## Sample replies', '', 'Thanks.', '', CHECK_WITH_YOU_HEADING, '', 'Nothing to check.', ''].join('\n');
+  [GUIDE_HEADING, '', guide, '', '## Sample replies', '', 'Thanks.', '', CHECK_WITH_YOU_HEADING, '', 'Nothing to check.', ''].join('\n');
 const DRAFT = draftWith('- Keep it short');
 
 function makeCase(i: number): CalibrationCase {

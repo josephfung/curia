@@ -660,8 +660,7 @@ Code in `src/onboarding/deep-dive/` (its README documents each heuristic); desig
   addresses and automated or bulk senders. At most 150, highest volume first, created through
   the email adapter's path so dedup and organisation routing apply.
 - **The drafts.** One powerful-tier call each, under `/meetings/onboarding/deep-dive/`:
-  `working-rules.md`, `time-and-priorities.md` and `writing-voice.md`, each opening with
-  "nothing here is in effect yet". They use what the principal has said so far and flag
+  `working-rules.md`, `time-and-priorities.md` and `writing-voice.md`. They use what the principal has said so far and flag
   conflicts with the current rules; they never replace them. Spend is stored and logged.
 - **Voice calibration.** The writing-voice draft's guide is tested against the principal's own
   replies and refined before the Review; see `src/onboarding/deep-dive/README.md`. A failure

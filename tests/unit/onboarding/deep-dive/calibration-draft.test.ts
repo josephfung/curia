@@ -6,11 +6,9 @@ import {
   rewriteDraft,
   TESTED_HEADING,
 } from '../../../../src/onboarding/deep-dive/calibration-draft.js';
-import { CHECK_WITH_YOU_HEADING, DRAFT_PREAMBLE, GUIDE_HEADING } from '../../../../src/onboarding/deep-dive/prompts.js';
+import { CHECK_WITH_YOU_HEADING, GUIDE_HEADING } from '../../../../src/onboarding/deep-dive/prompts.js';
 
 const DRAFT = [
-  DRAFT_PREAMBLE,
-  '',
   '## Fields',
   '- Tone: direct',
   '',
@@ -61,7 +59,7 @@ describe('rewriteDraft', () => {
   it('replaces only the guide and adds the tested section before "Check with you"', () => {
     const parts = findDraftGuide(DRAFT)!;
     const out = rewriteDraft(parts, '- Keep it under five lines\n- Sign off with "Best"', `${TESTED_HEADING}\n\nTested.`);
-    expect(out.startsWith(`${DRAFT_PREAMBLE}\n\n## Fields\n- Tone: direct\n\n${GUIDE_HEADING}\n\n- Keep it under five lines\n- Sign off with "Best"\n\n## Sample replies`)).toBe(true);
+    expect(out.startsWith(`## Fields\n- Tone: direct\n\n${GUIDE_HEADING}\n\n- Keep it under five lines\n- Sign off with "Best"\n\n## Sample replies`)).toBe(true);
     expect(out.indexOf(TESTED_HEADING)).toBeLessThan(out.indexOf(CHECK_WITH_YOU_HEADING));
     expect(out.indexOf('Thanks, done.')).toBeLessThan(out.indexOf(TESTED_HEADING));
     expect(out.endsWith(`${CHECK_WITH_YOU_HEADING}\n\nNothing to check.\n`)).toBe(true);

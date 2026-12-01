@@ -247,7 +247,6 @@ async function draftStage(
   const inputs = await readDraftInputs(
     {
       workingDocsRepo: deps.workingDocsRepo,
-      ...(deps.executiveProfile ? { executiveProfile: deps.executiveProfile } : {}),
       officeIdentity: deps.officeIdentity,
       readWorkingHours: deps.readWorkingHours,
     },

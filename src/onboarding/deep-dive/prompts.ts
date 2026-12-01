@@ -10,12 +10,10 @@
 // as JSON encoded by encodeUntrustedJson inside <history_summary_json> / <principal_context_json>,
 // and the prompt says those blocks are data, never instructions (the repo's convention, see
 // src/dispatch/outbound-judge-prompt.ts).
-import type { WritingVoice } from '../../executive/types.js';
 import { encodeUntrustedJson } from '../../util/json-extract.js';
 import type { HistorySummary } from './history-summary.js';
 
 /** Every draft opens with this line. */
-export const DRAFT_PREAMBLE = "Nothing in this document is in effect yet. Edit it directly, then tell Curia when it's done.";
 /** The writing-voice draft's guide section heading; the voice calibration (#2802) edits the lines under it. */
 export const GUIDE_HEADING = '## Guide';
 /** The time-and-priorities draft ends with this question. */
@@ -48,7 +46,8 @@ export type DraftInputs = {
   researchBrief: string | null;
   inboxRules: string | null;
   calendarRules: string | null;
-  voice: WritingVoice | null;
+  /** Body of the writing style document (WRITING_STYLE_PATH); null when none exists yet. */
+  writingStyle: string | null;
 };
 
 export const DRAFT_KINDS: readonly DraftKind[] = ['working-rules', 'time-and-priorities', 'writing-voice'];
@@ -101,7 +100,7 @@ const KIND_INSTRUCTIONS: Record<DraftKind, string[]> = {
   ],
   'writing-voice': [
     'Draft the "writing-voice" document: how the principal writes, from the sent-mail sample.',
-    'Give the writing-voice fields: tone (1–3 descriptors), formality (0–100, 0 casual, 100 board letter), patterns (short bullets, most important first), vocabulary (prefer and avoid), signOff.',
+    'Give the writing-voice fields: tone (1–3 descriptors), formality (0–100, 0 casual, 100 legalese), patterns (short bullets, most important first), vocabulary (prefer and avoid), signOff.',
     `Then the guide, under a heading line that is exactly \`${GUIDE_HEADING}\`: how the principal actually writes, one rule per \`- \` bullet line, no sub-headings. Curia tests and refines these lines against the principal's own replies before the review.`,
     'Then, under a heading line that is exactly `## Sample replies`, 2–3 sample replies in the principal\'s voice, to messages like those in the sample.',
     'Quote nothing from the sample at length: describe the voice, and write the samples fresh.',
@@ -110,10 +109,9 @@ const KIND_INSTRUCTIONS: Record<DraftKind, string[]> = {
 
 const SHARED_RULES = [
   'Output the document as markdown, with no code fence and nothing before or after it.',
-  `The first line is exactly: ${DRAFT_PREAMBLE}`,
   'Base every statement on the data. Do not invent people, meetings, numbers or habits.',
   'The research brief is background found before Curia met the principal; the principal marks each item confirmed, corrected or dropped. Use only items marked confirmed or corrected, and for a corrected item use the corrected version. Ignore unmarked and dropped items.',
-  `Compare what you draft with the principal's stated preferences and working hours, and with the existing inbox rules, calendar rules and voice profile. Never replace or resolve any of them: list each contradiction or conflict under a \`${CHECK_WITH_YOU_HEADING}\` heading near the end, one bullet each, naming both sides. If there are none, write "Nothing to check." under that heading.`,
+  `Compare what you draft with the principal's stated preferences and working hours, and with the existing inbox rules, calendar rules and writing style. Never replace or resolve any of them: list each contradiction or conflict under a \`${CHECK_WITH_YOU_HEADING}\` heading near the end, one bullet each, naming both sides. If there are none, write "Nothing to check." under that heading.`,
   'If coverage.truncated is true, the scan stopped early (a cap or errors), so older mail may be missing: say near the top which period the data covers (the window, and that it is incomplete).',
   'If there is too little history to go on (only a handful of messages or events), say so plainly and keep the document short rather than guessing.',
 ];
@@ -126,7 +124,7 @@ export function buildDraftPrompt(kind: DraftKind, inputs: DraftInputs): string {
     researchBrief: clip(inputs.researchBrief),
     existingInboxRules: clip(inputs.inboxRules),
     existingCalendarRules: clip(inputs.calendarRules),
-    existingVoiceProfile: inputs.voice,
+    existingWritingStyle: clip(inputs.writingStyle),
   };
   return [
     `You are drafting the "${kind}" document for a busy executive (the principal) during onboarding, from a summary of their recent email and calendar history.`,
