@@ -38,7 +38,8 @@ describeIf('writing-style conversion from the executive profile', () => {
   }
 
   async function seedProfile(writingVoice: unknown): Promise<void> {
-    await pool.query('DELETE FROM executive_profile_current');
+    // singleton = TRUE is the table's only possible row; the WHERE keeps the delete scoped by form.
+    await pool.query('DELETE FROM executive_profile_current WHERE singleton = TRUE');
     await pool.query('DELETE FROM executive_profile_versions WHERE version = $1', [TEST_VERSION]);
     const { rows } = await pool.query<{ id: number }>(
       `INSERT INTO executive_profile_versions (version, config, changed_by) VALUES ($1, $2, 'test') RETURNING id`,
@@ -68,7 +69,7 @@ describeIf('writing-style conversion from the executive profile', () => {
   afterAll(async () => {
     if (guardPassed) {
       await cleanDocs();
-      await pool.query('DELETE FROM executive_profile_current');
+      await pool.query('DELETE FROM executive_profile_current WHERE singleton = TRUE');
       await pool.query('DELETE FROM executive_profile_versions WHERE version = $1', [TEST_VERSION]);
       // Restore whatever profile the database had before the test.
       if (savedCurrentVersionId !== null) {
