@@ -4005,15 +4005,8 @@ table.records-table tbody tr.active td { background: transparent; }
 .setup-choice-row { display: flex; gap: 8px; align-items: stretch; }
 .setup-choice-row .setup-choice { flex: 1; min-width: 0; }
 
-/* Spoken voice (#2834): play buttons, the sample player and the custom voice. */
-.voice-play { align-self: center; flex: none; }
-.voice-sample {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
-  max-width: 520px; margin: -8px 0 16px; font-size: 13px; color: var(--app-fg-muted);
-}
-.voice-sample audio { height: 36px; max-width: 100%; }
-/* Mounted before the first sample (a click unlocks it); display above would override [hidden]. */
-.voice-sample[hidden] { display: none; }
+/* Spoken voice (#2834): play buttons and the custom voice. */
+.voice-play { align-self: center; flex: none; min-width: 84px; }
 .voice-custom { max-width: 520px; margin: 0 0 8px; }
 .voice-custom summary { cursor: pointer; font-size: 13px; color: var(--app-fg-muted); }
 .voice-field { max-width: 520px; margin-top: 10px; }

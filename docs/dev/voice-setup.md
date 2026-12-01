@@ -411,8 +411,13 @@ selection speaks with Pocket. The spoken voice is `channel.voice.tts_voice`;
 Pocket speaks Alba until the picker saves one, and Cartesia falls back to
 `cartesia_voice_id`. It is read
 at the start of each request, so a change applies to the next call. The picker
-is on Setup's Voice step and under Behaviour, Personality. A preview speaks one
-fixed sentence and rejects any text in the request. Pause after punctuation and
+is on Setup's Voice step and under Behaviour, Spoken voice. The six curated
+voices preview from recorded clips ("Hello, I'm Curia.") in
+`apps/console/public/voice-samples`, so they play while the models download;
+re-record them with `scripts/speech/record-voice-samples.sh` when the curated
+voices or the pinned pocket-tts change, and listen before committing (each run
+is a new take). Any other voice previews live: the service speaks one fixed
+sentence and rejects any text in the request. Pause after punctuation and
 Pocket's temperature stay off; there is no setting for either.
 
 The models and the default voice:

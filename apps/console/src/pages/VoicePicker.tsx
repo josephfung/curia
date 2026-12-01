@@ -1,7 +1,7 @@
 // VoicePicker — Curia's spoken voice (#2470, #2834).
 //
-// The cards come from the server, each with its own play button, so any voice can be
-// heard without choosing it. Two variants:
+// The cards come from the server, each with its own play button (voice-preview.tsx), so
+// any voice can be heard without choosing it. Two variants:
 // - setup: picking a card saves it, as every Setup choice does.
 // - settings (Behaviour → Spoken voice): picking only changes the form; Save voice writes
 //   it. Also takes a custom voice (another catalog name, or a wav in the models volume;
@@ -10,6 +10,7 @@ import { useEffect, useRef, useState, type JSX } from 'react';
 import { apiFetch } from '../api';
 import { CARTESIA_VOICE_HINT, isCartesiaVoiceId } from './cartesia-voice';
 import { ChoiceGroup } from './setup/setup-ui';
+import { useVoicePreview } from './voice-preview';
 
 interface VoiceCard {
   id: string;
@@ -24,28 +25,6 @@ interface VoicesResponse {
 }
 
 const CUSTOM_VOICE = /^[A-Za-z0-9_-]{1,64}$/;
-
-/** A tenth of a second of silence. Played inside the click, it lets the same player start
- *  the real sample once synthesis finishes, which can be seconds later (Safari, Chrome). */
-const SILENCE = (() => {
-  const samples = 800;
-  const view = new DataView(new ArrayBuffer(44 + samples * 2));
-  const text = (at: number, value: string) => { for (let i = 0; i < value.length; i++) view.setUint8(at + i, value.charCodeAt(i)); };
-  text(0, 'RIFF'); view.setUint32(4, 36 + samples * 2, true); text(8, 'WAVEfmt ');
-  view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
-  view.setUint32(24, 8000, true); view.setUint32(28, 16000, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
-  text(36, 'data'); view.setUint32(40, samples * 2, true);
-  let binary = '';
-  for (const byte of new Uint8Array(view.buffer)) binary += String.fromCharCode(byte);
-  return `data:audio/wav;base64,${btoa(binary)}`;
-})();
-
-/** A fetched sample: the player shows it, and the browser plays it on the owner's press if autoplay is refused. */
-interface Sample {
-  voice: string;
-  label: string;
-  url: string;
-}
 
 export function VoicePicker(props: { variant: 'setup' | 'settings' }): JSX.Element {
   const inSettings = props.variant === 'settings';
@@ -65,17 +44,7 @@ export function VoicePicker(props: { variant: 'setup' | 'settings' }): JSX.Eleme
   // One save at a time: replies can arrive out of order, and the card must match the last write.
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
-  const [sample, setSample] = useState<Sample | null>(null);
-  const [sampleStatus, setSampleStatus] = useState('');
-  const [fetchingSample, setFetchingSample] = useState(false);
-  const audioRef = useRef<HTMLAudioElement>(null);
-  // A sample that arrives after the picker closed must not play over the next page.
-  const mountedRef = useRef(true);
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => { mountedRef.current = false; };
-  }, []);
-  const fetchingRef = useRef(false);
+  const preview = useVoicePreview();
 
   useEffect(() => {
     void Promise.all([
@@ -125,9 +94,6 @@ export function VoicePicker(props: { variant: 'setup' | 'settings' }): JSX.Eleme
       setLocalVoice(inSettings ? null : true);
     });
   }, [inSettings]);
-
-  // Free the sample's blob when it is replaced, and when the page closes.
-  useEffect(() => () => { if (sample) URL.revokeObjectURL(sample.url); }, [sample]);
 
   async function save(voice: string): Promise<void> {
     if (savingRef.current) return;
@@ -188,89 +154,10 @@ export function VoicePicker(props: { variant: 'setup' | 'settings' }): JSX.Eleme
     if (!inSettings) setChoice(voice);
   }
 
-  async function preview(voice: string, label: string): Promise<void> {
-    if (fetchingRef.current) return;
-    fetchingRef.current = true;
-    const audio = audioRef.current;
-    if (audio) {
-      audio.src = SILENCE;
-      // Only unlocks the player; the sample's own play() below reports any refusal.
-      audio.play().catch(() => undefined);
-    }
-    setFetchingSample(true);
-    setSampleStatus(`Loading a sample of ${label}…`);
-    try {
-      const res = await apiFetch('/api/speech/preview', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ voice }),
-      });
-      if (!res.ok) {
-        // The player now holds the unlocking silence, not the last sample: hide it.
-        setSample(null);
-        setSampleStatus(res.status === 429
-          ? 'Too many samples in a minute. Try again shortly.'
-          : `Could not make a sample of ${label} (${res.status}).`);
-        return;
-      }
-      const blob = await res.blob();
-      if (!mountedRef.current) return;
-      const url = URL.createObjectURL(blob);
-      setSample({ voice, label, url });
-      setSampleStatus('');
-      if (!audio) return;
-      audio.src = url;
-      try {
-        await audio.play();
-      } catch (err) {
-        // The player stays on screen, so its own play button still works.
-        console.error('[VoicePicker] the browser did not start the sample', err);
-        setSampleStatus(err instanceof DOMException && err.name === 'NotAllowedError'
-          ? 'Press play on the player to hear it.'
-          : `Could not play the sample${err instanceof DOMException ? ` (${err.name})` : ''}.`);
-      }
-    } catch (err) {
-      console.error('[VoicePicker] could not load the sample', err);
-      setSample(null);
-      setSampleStatus('Could not load the sample.');
-    } finally {
-      fetchingRef.current = false;
-      if (mountedRef.current) setFetchingSample(false);
-    }
-  }
-
-  function playButton(voice: string, label: string): JSX.Element {
-    return (
-      <button
-        type="button"
-        className="btn btn-secondary btn-sm voice-play"
-        aria-label={`Hear ${label}`}
-        // aria-disabled, not disabled, while a sample loads: a disabled button drops the focus.
-        disabled={voice.length === 0}
-        aria-disabled={fetchingSample ? true : undefined}
-        onClick={() => { void preview(voice, label); }}
-      >
-        ▶ Play
-      </button>
-    );
-  }
-
   const player = (
     <>
-      {/* Always mounted, so a click can unlock it before the sample exists. */}
-      <div className="voice-sample" hidden={!sample}>
-        {sample && <span>{sample.label}</span>}
-        <audio
-          ref={audioRef}
-          controls
-          onError={(e) => {
-            const code = e.currentTarget.error?.code;
-            console.error('[VoicePicker] the sample did not play', e.currentTarget.error);
-            setSampleStatus(`This browser could not play the sample${code ? ` (media error ${code})` : ''}.`);
-          }}
-        />
-      </div>
-      {sampleStatus && <p className="setup-status" role="status">{sampleStatus}</p>}
+      {preview.element}
+      {preview.status && <p className="setup-status" role="status">{preview.status}</p>}
     </>
   );
 
@@ -295,7 +182,7 @@ export function VoicePicker(props: { variant: 'setup' | 'settings' }): JSX.Eleme
           Cartesia voice ID
           <span className="voice-input-row">
             <input value={voiceId} placeholder="a voice ID" onChange={(e) => setVoiceId(e.target.value)} />
-            {playButton(isCartesiaVoiceId(trimmed) ? trimmed : '', 'this voice')}
+            {preview.button('cartesia', isCartesiaVoiceId(trimmed) ? trimmed : '', 'this voice')}
           </span>
         </label>
         {trimmed.length > 0 && !isCartesiaVoiceId(trimmed) && <p className="setup-status">{CARTESIA_VOICE_HINT}</p>}
@@ -343,7 +230,7 @@ export function VoicePicker(props: { variant: 'setup' | 'settings' }): JSX.Eleme
           value: voice.id,
           title: voice.name,
           description: voice.credit,
-          trailing: playButton(voice.id, voice.name),
+          trailing: preview.button(voice.id, voice.id, voice.name),
         }))}
       />
       {player}
@@ -356,7 +243,7 @@ export function VoicePicker(props: { variant: 'setup' | 'settings' }): JSX.Eleme
               <span className="setup-hint">Another catalog name, or the name of a wav in the models volume.</span>
               <span className="voice-input-row">
                 <input value={custom} placeholder="e.g. my-voice" onChange={(e) => { setCustom(e.target.value); setStatus(''); }} />
-                {playButton(CUSTOM_VOICE.test(customVoice) ? customVoice : '', customVoice || 'this voice')}
+                {preview.button('custom', CUSTOM_VOICE.test(customVoice) ? customVoice : '', customVoice || 'this voice')}
               </span>
             </label>
             {customVoice.length > 0 && !CUSTOM_VOICE.test(customVoice) && (

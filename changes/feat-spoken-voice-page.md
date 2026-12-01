@@ -8,4 +8,4 @@
 
 ### Fixed
 
-- **Voice preview** — samples play in a visible player instead of failing as blocked playback. (#2834)
+- **Voice preview** — console CSP now allows media; curated voices play recorded clips instantly. (#2834)

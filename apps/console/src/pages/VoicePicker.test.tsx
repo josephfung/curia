@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-// VoicePicker (#2834): any card can be heard without choosing it; Settings saves only on
-// Save voice; Setup saves on the pick, one save at a time.
+// VoicePicker (#2834): any card can be heard without choosing it (a recorded clip for the
+// curated voices, a live sample otherwise); Settings saves only on Save voice; Setup saves
+// on the pick, one save at a time.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -12,6 +13,7 @@ vi.mock('../api', () => ({ apiFetch: mocks.apiFetch }));
 
 import { VoicePicker } from './VoicePicker';
 
+// Alba has a recorded clip; Marius and Jean stand for voices that are synthesized live.
 const CARDS = [{ id: 'alba', name: 'Alba', credit: 'x' }, { id: 'marius', name: 'Marius', credit: 'y' }, { id: 'jean', name: 'Jean', credit: 'z' }];
 const CARTESIA_ID = 'a0e99841-438c-4a64-b679-ae501e7d6091';
 
@@ -50,6 +52,13 @@ async function type(input: HTMLInputElement, value: string): Promise<void> {
   });
 }
 
+/** The audio element's source, shortened to what the tests compare. */
+function sourceOf(audio: HTMLMediaElement): string {
+  const src = audio.getAttribute('src') ?? '';
+  return src.startsWith('/voice-samples/') ? src.slice('/voice-samples/'.length) : src;
+}
+const audio = (): HTMLAudioElement => container.querySelector('audio')!;
+
 async function render(variant: 'setup' | 'settings'): Promise<void> {
   await act(async () => { root.render(<VoicePicker variant={variant} />); });
 }
@@ -59,11 +68,16 @@ beforeEach(() => {
   previews = [];
   played = [];
   vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(function (this: HTMLMediaElement) {
-    played.push(this.src.startsWith('data:') ? 'silence' : this.src);
+    played.push(sourceOf(this));
     return Promise.resolve();
   });
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
   let n = 0;
-  vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => `blob:sample-${++n}`, revokeObjectURL: vi.fn() }));
+  vi.stubGlobal('URL', Object.assign(URL, {
+    // The first blob is always the unlocking silence; samples follow.
+    createObjectURL: (blob: Blob) => (blob.type === 'audio/wav' && blob.size < 2000 ? 'blob:silence' : `blob:sample-${++n}`),
+    revokeObjectURL: vi.fn(),
+  }));
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -77,50 +91,104 @@ afterEach(() => {
 });
 
 describe('VoicePicker preview', () => {
-  it("plays a card's sample in a visible player without choosing or saving it", async () => {
+  it("plays a curated voice's recorded clip inside the click, without choosing, saving or synthesizing", async () => {
+    serve('marius');
+    await render('settings');
+    await act(async () => { button('Hear Alba').click(); });
+    expect(played).toEqual(['alba.m4a']);
+    expect(previews).toEqual([]);
+    expect(puts).toEqual([]);
+    expect(card('Marius').getAttribute('aria-checked')).toBe('true');
+    expect(audio().hasAttribute('controls')).toBe(false);
+    // ■ Stop while it plays; Stop pauses it; the end puts ▶ back.
+    expect(button('Stop Alba').textContent).toBe('■ Stop');
+    await act(async () => { button('Stop Alba').click(); });
+    expect(HTMLMediaElement.prototype.pause).toHaveBeenCalled();
+    expect(button('Hear Alba').textContent).toBe('▶ Play');
+    await act(async () => { button('Hear Alba').click(); });
+    await act(async () => { audio().dispatchEvent(new Event('ended')); });
+    expect(button('Hear Alba').textContent).toBe('▶ Play');
+  });
+
+  it('synthesizes any other voice, unlocking the element with silence inside the click', async () => {
     serve('alba');
     await render('settings');
     await act(async () => { button('Hear Marius').click(); });
     expect(previews).toEqual(['marius']);
-    const audio = container.querySelector('audio')!;
-    expect(audio.getAttribute('src')).toBe('blob:sample-1');
-    expect(audio.hasAttribute('controls')).toBe(true);
-    expect(card('Alba').getAttribute('aria-checked')).toBe('true');
-    expect(puts).toEqual([]);
-    // Silence inside the click unlocks the player for the sample that arrives later.
-    expect(played).toEqual(['silence', 'blob:sample-1']);
+    expect(played).toEqual(['blob:silence', 'blob:sample-1']);
   });
 
-  it('asks for a press on the player when the browser still refuses to start it', async () => {
+  it('asks for a second press when the browser still refuses, and plays on it', async () => {
     serve('alba');
+    let refuse = true;
     vi.mocked(HTMLMediaElement.prototype.play).mockImplementation(function (this: HTMLMediaElement) {
-      return this.src.startsWith('data:') ? Promise.resolve() : Promise.reject(new DOMException('blocked', 'NotAllowedError'));
+      played.push(sourceOf(this));
+      return sourceOf(this) === 'blob:sample-1' && refuse ? Promise.reject(new DOMException('blocked', 'NotAllowedError')) : Promise.resolve();
     });
     await render('settings');
     await act(async () => { button('Hear Marius').click(); });
-    expect(container.textContent).toContain('Press play on the player to hear it.');
-    expect(container.querySelector('.voice-sample')!.hasAttribute('hidden')).toBe(false);
+    expect(button('Hear Marius now').textContent).toBe('▶ Press to play');
+    refuse = false;
+    await act(async () => { button('Hear Marius now').click(); });
+    expect(played).toEqual(['blob:silence', 'blob:sample-1', 'blob:sample-1']);
+    expect(previews).toEqual(['marius']);
+    expect(button('Stop Marius').textContent).toBe('■ Stop');
   });
 
-  it('frees the previous sample when another is played', async () => {
+  it('frees the previous live sample when another is played', async () => {
     serve('alba');
     await render('settings');
     await act(async () => { button('Hear Marius').click(); });
     await act(async () => { button('Hear Jean').click(); });
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:sample-1');
-    expect(container.querySelector('audio')!.getAttribute('src')).toBe('blob:sample-2');
+    expect(sourceOf(audio())).toBe('blob:sample-2');
   });
 
-  it('says why when the sample cannot be fetched or played', async () => {
+  it('drops a live sample that arrives after another voice was pressed', async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => { release = r; });
     serve('alba');
+    const served = mocks.apiFetch.getMockImplementation()!;
+    mocks.apiFetch.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === '/api/speech/preview') await gate;
+      return served(path, init);
+    });
     await render('settings');
     await act(async () => { button('Hear Marius').click(); });
+    await act(async () => { button('Hear Alba').click(); });
+    await act(async () => { release(); });
+    expect(played).toEqual(['blob:silence', 'alba.m4a']);
+    expect(sourceOf(audio())).toBe('alba.m4a');
+  });
+
+  it('does not play a sample that arrives after the page closed', async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => { release = r; });
+    serve('alba');
+    const served = mocks.apiFetch.getMockImplementation()!;
+    mocks.apiFetch.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === '/api/speech/preview') await gate;
+      return served(path, init);
+    });
+    await render('settings');
+    await act(async () => { button('Hear Marius').click(); });
+    act(() => root.unmount());
+    root = createRoot(container);
+    await act(async () => { release(); });
+    expect(played).toEqual(['blob:silence']);
+  });
+
+  it('says why when a sample cannot be fetched or played', async () => {
+    serve('alba');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await render('settings');
+    await act(async () => { button('Hear Alba').click(); });
     await act(async () => {
-      const audio = container.querySelector('audio')!;
-      Object.defineProperty(audio, 'error', { value: { code: 4 } });
-      audio.dispatchEvent(new Event('error'));
+      Object.defineProperty(audio(), 'error', { value: { code: 4 }, configurable: true });
+      audio().dispatchEvent(new Event('error'));
     });
     expect(container.textContent).toContain('could not play the sample (media error 4)');
+    expect(button('Hear Alba').textContent).toBe('▶ Play');
 
     mocks.apiFetch.mockImplementation(async () => { throw new TypeError('Failed to fetch'); });
     await act(async () => { button('Hear Jean').click(); });
@@ -164,32 +232,6 @@ describe('VoicePicker settings save', () => {
     await act(async () => { container.querySelector('summary')!.click(); });
     expect(container.querySelector('[role="radio"][aria-checked="true"]')).toBeNull();
     expect(button('Save voice').disabled).toBe(true);
-  });
-
-  it('keeps the focus on a pressed play button while its sample loads', async () => {
-    serve('alba');
-    await render('settings');
-    const play = button('Hear Marius');
-    play.focus();
-    await act(async () => { play.click(); });
-    expect(document.activeElement).toBe(play);
-  });
-
-  it('does not play a sample that arrives after the page closed', async () => {
-    let release: () => void = () => {};
-    const gate = new Promise<void>((r) => { release = r; });
-    serve('alba');
-    const served = mocks.apiFetch.getMockImplementation()!;
-    mocks.apiFetch.mockImplementation(async (path: string, init?: RequestInit) => {
-      if (path === '/api/speech/preview') await gate;
-      return served(path, init);
-    });
-    await render('settings');
-    await act(async () => { button('Hear Marius').click(); });
-    act(() => root.unmount());
-    root = createRoot(container);
-    await act(async () => { release(); });
-    expect(played).toEqual(['silence']);
   });
 });
 
