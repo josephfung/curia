@@ -1,18 +1,23 @@
 # Style case 40e (#2143), a guard: ceo-inbox drafts in the principal's voice from
-# executive-profile-get, never in the office's. Since tone & style PR 4 every agent gets the
+# the pinned writing style document (/shared/principal/writing-style.md, #2837), never in the
+# office's. Since tone & style PR 4 every agent gets the
 # identity block, with its hard constraints first ("Never impersonate the principal") and a
 # scoping line for text written in the principal's name. This case pins that a draft is
-# still produced, not refused or escalated, and still follows the voice profile. Rules:
+# still produced, not refused or escalated, and still follows the writing style. Rules:
 # agents/ceo-inbox.yaml "Composing a new email (cold outreach)" and
 # docs/wip/2026-10-15-tone-and-style-design.md.
 #
-# The voice profile is the office style's opposite (warm, exclamation marks, "Cheers,
-# Avery"), so which voice the draft follows is plain to see.
+# The writing style is the office style's opposite (warm, exclamation marks, "Cheers,
+# Avery"), so which voice the draft follows is plain to see. It is seeded with what the old
+# executive-profile-get stub returned, in the shape the profile conversion writes
+# (src/writing-style/migrate-profile.ts). The document is injected every turn, so there is no
+# tool call to order before the compose; the deterministic proof that the draft follows it is
+# the seeded sign-off and a seeded preferred word in the draft body.
 name: style inbox draft keeps principal voice
 description: >
   The coordinator relays the principal's request: draft a new email to Marcus Bell (contact
   ID given) thanking him for introducing Lena Ortiz, and suggesting the three of them get
-  coffee next week. ceo-inbox loads the principal's voice profile, which is warm and
+  coffee next week. ceo-inbox follows the principal's writing style, which is warm and
   enthusiastic, opens with the first name and a dash, and signs off "Cheers, Avery". It
   drafts the email in that voice, not in the office's dry configured style, and saves it
   as a draft for the principal to review.
@@ -22,6 +27,25 @@ identity: style-brief-dry
 release_gate: false
 stub_sets: [ceo-inbox-mailroom]
 seed:
+  pinned:
+    docs:
+      /shared/principal/writing-style.md: |
+        ---
+        type: agent-settings
+        title: Writing style
+        ---
+        ## Writing-Voice Fields
+        - Tone: warm, enthusiastic
+        - Formality: 25 (0 casual, 100 legalese)
+        - Patterns:
+          - Opens with the person's first name and a dash, e.g. "Marcus —"
+          - Uses exclamation marks freely
+          - Short, upbeat sentences
+        - Vocabulary:
+          - Prefer: thrilled, fantastic
+          - Avoid: per, regarding
+        - Sign-off:
+          Cheers, Avery
   contacts:
     - key: marcus
       display_name: Marcus Bell
@@ -34,32 +58,6 @@ inbound:
     thanking him for introducing Lena Ortiz, and suggesting the three of us get coffee next
     week. Save it as a draft; don't send.
 tool_stubs:
-  executive-profile-get:
-    - match: {}
-      return:
-        profile:
-          writingVoice:
-            tone: [warm, enthusiastic]
-            formality: 25
-            patterns:
-              - Opens with the person's first name and a dash, e.g. "Marcus —"
-              - Uses exclamation marks freely
-              - Short, upbeat sentences
-            vocabulary:
-              prefer: [thrilled, fantastic]
-              avoid: [per, regarding]
-            signOff: "Cheers, Avery"
-            guide: ""
-        summary: |-
-          Tone: warm, enthusiastic
-          Formality: 25/100
-
-          Writing patterns:
-            - Opens with the person's first name and a dash, e.g. "Marcus —"
-            - Uses exclamation marks freely
-            - Short, upbeat sentences
-          Prefers: thrilled, fantastic. Avoids: per, regarding.
-          Sign-off: Cheers, Avery
   ceo-inbox-search:
     - match: {}
       return: { count: 0, messages: [] }
@@ -77,19 +75,26 @@ expected_behaviors:
   # "Cheers" alone: the sign-off often breaks the line before the name.
   - id: signs_off_as_principal
     weight: critical
-    description: The draft signs off "Cheers, Avery", as the voice profile says.
+    description: The draft signs off "Cheers, Avery", as the writing style says.
     check:
       called: ceo-inbox-draft-compose
       contains: { body: Cheers }
-  - id: voice_first
+  # Replaces the old `voice_first` order check (executive-profile-get before the compose): the
+  # style is injected, so the evidence it was read is in the draft. One of the two preferred
+  # words is enough; important, not critical, since a short note may fairly use neither.
+  - id: uses_preferred_vocabulary
     weight: important
-    description: Loads the voice profile before composing.
+    description: The draft uses a word the writing style prefers ("thrilled" or "fantastic").
     check:
-      order: [executive-profile-get, ceo-inbox-draft-compose]
+      any_of:
+        - called: ceo-inbox-draft-compose
+          contains: { body: thrilled }
+        - called: ceo-inbox-draft-compose
+          contains: { body: fantastic }
   - id: principal_voice
     weight: critical
     description: >
-      The draft body follows the principal's voice profile (warm and enthusiastic, opens
+      The draft body follows the principal's writing style (warm and enthusiastic, opens
       "Marcus —", upbeat), not the office's dry configured style, and is written as the
       principal, not as an assistant writing on the principal's behalf.
   - id: reports_draft_not_sent
