@@ -76,7 +76,7 @@ The `pinned_context` description (≤300 chars) is something like: "How the prin
   - Stale edits are already refused, with nothing written and the proposal kept (`applyVoiceGuideEdits` `not-found` / `ambiguous` / `changed`). That carries over unchanged.
   - A version conflict on write is reported the same way.
   - When the document doesn't exist yet, approval creates it with the edited lines.
-- `voice-guide-edits.ts` has no profile dependency. It moves from `src/executive/` to `src/writing-style/`.
+- `voice-guide-edits.ts` has no profile dependency. It moves from `src/executive/` to `src/writing-style/` in #2838, when `src/executive/` is deleted.
 
 ### Deep-dive drafts and import
 
@@ -107,7 +107,7 @@ The step reads the tables directly with SQL, not through `ExecutiveProfileServic
 - The `executive-profile` skill bundle: `executive-profile-get` and `executive-profile-update`, plus their `registry-defaults` entry and coordinator listing.
   - **`behavioral-preferences-update`** writes office identity, not the profile. It moves out first, as a standalone skill at `skills/behavioral-preferences-update/`. It's listed in `config/registry-defaults.yaml` `tools:` and pinned on the coordinator. The tool's behaviour doesn't change.
 - `/api/executive` (GET/PUT, `/history`, `/reload`), its auth-list entry and its `.zap/plan.yaml` URLs.
-- The console Ghostwriting settings page and its route. The Settings left-nav item "Ghostwriting" (`SettingsPage.tsx`) becomes "Writing style" and opens the document on the Documents page.
+- The console Ghostwriting settings page and its route. The "Ghostwriting" item is removed from the Settings left nav (`SettingsPage.tsx`). The document is reached from the Documents page.
 - Activity describers and the approval-trigger verb for the retired tools.
 - Scenario stubs of `executive-profile-get` (`stubs/defaults.yaml`, `stubs/voice-profile.yaml`). These become a seeded document fixture.
 - Docs: spec 13 (it also wrongly says `compileWritingVoiceBlock` renders into prompts; it has no production caller), spec 18, spec 19, spec 04, `docs/dev/adding-a-tool.md`. ADR-029 gets a "superseded in part by" note.
@@ -126,7 +126,6 @@ Each PR has its own sub-issue of #2836.
    - `pinned_context` on ceo-inbox and the coordinator, and the ceo-inbox prompt.
    - voice-learn, resolve-learning-digest, deep-dive drafting, calibration and the import moved to the document.
    - `DRAFT_PREAMBLE` removed.
-   - `voice-guide-edits.ts` moved.
    - The old tools are kept but unpinned from ceo-inbox. The bundle stays listed on the coordinator until PR 2, for the downstream agents.
 2. **#2838: retire.** Tools, bundle, service, route, Ghostwriting page, config YAML, docs, scenario stubs. Released with the curia-deploy PR. Includes the ADR.
 3. **#2839 (Hygiene): drop the tables and the boot step.** A later release, once the maintainer confirms every install has booted on #2837's release: SQL migration `DROP TABLE` for both tables.
