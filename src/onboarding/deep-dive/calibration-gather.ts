@@ -162,7 +162,7 @@ export async function gatherCalibrationCases(deps: GatherDeps, input: GatherInpu
     window: { receivedAfter?: number; receivedBefore: number },
     stopAtReplies = true,
   ): Promise<void> => {
-    if (listed >= CALIBRATION_MAX_LISTED || requests >= listingRequestLimit || budgetExpired(budget)) {
+    if (listed >= CALIBRATION_MAX_LISTED || requests >= listingRequestLimit || transientErrors >= TRANSIENT_ERRORS_MAX || budgetExpired(budget)) {
       truncated = true;
       return;
     }
@@ -188,6 +188,8 @@ export async function gatherCalibrationCases(deps: GatherDeps, input: GatherInpu
         },
       });
       if ((result.truncated && !enough) || result.endedOn) truncated = true;
+      // A later page that failed past its retries returns what was read instead of throwing: still a transient failure.
+      if (result.endedOn) transientErrors++;
       for (const m of result.messages) {
         if (mailboxOf.has(m.id)) continue;
         mailboxOf.set(m.id, id);
@@ -221,7 +223,7 @@ export async function gatherCalibrationCases(deps: GatherDeps, input: GatherInpu
       for (let from = anchor; from <= end && replyCount(sent) < CALIBRATION_POOL_SIZE * 2; from += FALLBACK_STEP_DAYS * DAY_S) {
         const to = Math.min(from + FALLBACK_STEP_DAYS * DAY_S - 1, end);
         for (const id of mailboxIds) await listSent(id, { receivedAfter: from, receivedBefore: to }, false);
-        if (listed >= CALIBRATION_MAX_LISTED || requests >= listingRequestLimit || budgetExpired(budget)) break;
+        if (listed >= CALIBRATION_MAX_LISTED || requests >= listingRequestLimit || transientErrors >= TRANSIENT_ERRORS_MAX || budgetExpired(budget)) break;
       }
     }
   }

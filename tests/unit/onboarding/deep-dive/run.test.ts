@@ -869,6 +869,27 @@ describe('runDeepDive voice calibration stage (#2802)', () => {
     });
   });
 
+  it('an overlapping attempt that finds the calibration already claimed does not calibrate again', async () => {
+    const calibrate = calibrated('# again');
+    const t = setup({ openTask: true, docs: { [SUMMARY_PATH]: summaryDoc() }, calibrate });
+    const read = t.workingDocsRepo.read.getMockImplementation()!;
+    let claimed = false;
+    t.workingDocsRepo.read.mockImplementation(async (path: string) => {
+      // The other attempt claims the calibration after this one read the stored run, before its own claim.
+      if (!claimed && path === VOICE && t.docs.has(VOICE)) {
+        claimed = true;
+        await writeDeepDiveState(t.configStore, { ...(await t.read())!, calibration: record({ status: 'running', spendUsd: 0, calls: 0 }) });
+      }
+      return read(path);
+    });
+    await t.seed(drafting);
+    await runDeepDive(t.deps, drafting);
+
+    expect(claimed).toBe(true);
+    expect(calibrate).not.toHaveBeenCalled();
+    expect((await t.read())?.calibration).toMatchObject({ status: 'running', spendUsd: 0 });
+  });
+
   it('a resumed run skips a finished calibration', async () => {
     const calibrate = calibrated('# again');
     const t = setup({ openTask: true, docs: { [SUMMARY_PATH]: summaryDoc(), [VOICE]: { path: VOICE, body: '# calibrated voice', version: 2 } }, calibrate });

@@ -43,6 +43,14 @@ describe('findDraftGuide', () => {
     expect(findDraftGuide(`${GUIDE_HEADING}\n- One\n`)!.guide).toBe('- One');
   });
 
+  it('keeps a sub-heading and the lines after it inside the guide, so they are tested and replaced too', () => {
+    for (const sub of ['### Tone', '#### Openers']) {
+      const parts = findDraftGuide(`${GUIDE_HEADING}\n- One\n${sub}\n- Two\n## Sample replies\nx\n`)!;
+      expect(parts.guide).toBe(`- One\n${sub}\n- Two`);
+      expect(parts.after.startsWith('## Sample replies')).toBe(true);
+    }
+  });
+
   it('is null without the heading', () => {
     expect(findDraftGuide('## guide\n- One')).toBeNull();
     expect(findDraftGuide('# Writing voice\n- One')).toBeNull();

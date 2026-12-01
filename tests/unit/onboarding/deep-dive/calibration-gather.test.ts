@@ -151,6 +151,13 @@ describe('gatherCalibrationCases', () => {
     expect(mailboxes.ceoClient.mock.calls[0]![2]).toMatchObject({ signal: expect.any(AbortSignal) });
   });
 
+  it('counts listings that end early on a failure, and stops listing at the transient-failure limit', async () => {
+    const { run, listCalls } = setup(exchange(1, PRE), { listEndsOn: 'server_error' }, Array.from({ length: 8 }, () => 'mb1'));
+    const result = await run();
+    expect(listCalls).toHaveLength(5);
+    expect(result.truncated).toBe(true);
+  });
+
   it('skips automated senders, non-replies, forwards and threads with no one else in them', async () => {
     const mail = [
       ...exchange(1, PRE, { from: 'noreply@service.example.com' }),

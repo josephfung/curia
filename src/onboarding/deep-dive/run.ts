@@ -339,7 +339,19 @@ async function calibrateStage(
     return advance((s) => ({ ...s, calibration: calibrationRecord('skipped', 'no writing-voice draft') }));
   }
 
-  state = await advance((s) => ({ ...s, calibration: calibrationRecord('running', null) }));
+  // The claim is made inside the locked update: of two overlapping attempts only the one that finds
+  // no record writes `running` and calibrates; the other leaves the stored record as it is.
+  let claimed = false;
+  const claimedState = await advance((s) => {
+    if (s.calibration != null) return s;
+    claimed = true;
+    return { ...s, calibration: calibrationRecord('running', null) };
+  });
+  if (!claimed) {
+    logger.warn('deep-dive: another attempt already claimed the voice calibration; not running it twice');
+    return claimedState;
+  }
+  state = claimedState;
   // Built field by field, as for drafting: no wider bag is spread into it.
   const calibrationDeps: CalibrationDeps = {
     mailboxes: deps.mailboxes,
