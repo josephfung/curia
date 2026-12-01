@@ -18,7 +18,7 @@
 
 - Document path: `/shared/principal/writing-style.md`. Doc type `agent-settings`. Frontmatter `title: Writing style`.
 - The document is LLM input. Only the migration renderer's output is specified, and no code parses the document's layout.
-- Formality is always rendered with its scale: `<n> (0 casual, 100 board letter)`.
+- Formality is always rendered with its scale: `<n> (0 casual, 100 legalese)`.
 - Sign-off is the closing line when drafting as the principal. Never conflate it with `emailSignature`.
 - `pinned_context` descriptions are at most 300 characters.
 - Don't touch the `executive-profile` service, tools, route, console page or tables; #2838 and #2839 remove them. Code added here must not import from `src/executive/` except for `voice-guide-edits.ts`, which #2838 moves.
@@ -32,9 +32,8 @@
 
 1. **A multi-line sign-off** (`"Cheers,\nJoseph"`, as real onboarding produced) must render as one readable item, not break the list. Pinned in Task 2 (`renders a multi-line sign-off indented under its bullet`).
 2. **A stored guide that only differs from the default by whitespace, or an operator who customised `config/executive-profile.yaml`.** "Default" means every field equals the shipped default *and* the guide is blank after trim. Anything else migrates. Pinned in Task 2 (`migrates a voice whose only change is the guide`, `treats a whitespace-only guide as default`).
-3. **Approving a voice proposal while the principal is editing the document in the console** (a version conflict). Nothing changes, the proposal stays pending, and the error says to retry. Pinned in Task 3 (`reports a version conflict and keeps the proposal`).
-4. **An archived writing-style document.** The boot step must not recreate it, and approval must not silently create a second live one. Pinned in Task 2 (`skips when an archived document is at the path`) and Task 3 (`approve with an archived document reports it and writes nothing`).
-5. **voice-learn against a document whose guide lines sit under other headings, or a migrated document with a fields section.** Edits match whole lines anywhere in the body, so a proposed edit can target a field line, and that's acceptable. Pinned in Task 4 (`edits may target any line of the document`).
+3. **An archived writing-style document.** The boot step must not recreate it. Pinned in Task 2 (`skips when an archived document is at the path`).
+4. **voice-learn against a document whose guide lines sit under other headings, or a migrated document with a fields section.** Edits match whole lines anywhere in the body, so a proposed edit can target a field line, and that's acceptable. Pinned in Task 4 (`edits may target any line of the document`).
 
 ---
 
@@ -92,7 +91,7 @@ Render shape (exact headings; empty items left out):
 ```markdown
 ## Writing-Voice Fields
 - Tone: direct, warm
-- Formality: 50 (0 casual, 100 board letter)
+- Formality: 50 (0 casual, 100 legalese)
 - Patterns:
   - Concise and to the point
 - Vocabulary:
@@ -126,7 +125,7 @@ Render shape (exact headings; empty items left out):
 - [ ] **Step 2: Run** `pnpm -C $WT exec vitest run tests/unit/writing-style/migrate-profile.test.ts`. Expected: FAIL.
 - [ ] **Step 3: Implement** `migrate-profile.ts`. In `src/index.ts`, call `await migrateWritingStyleFromProfile({ pool, docs: workingDocsRepo, logger })` and log the outcome at info. Comment why it's a boot step (design, "Migration"). Add `// TODO(#2839): remove with the executive_profile tables`.
 - [ ] **Step 4: Write the integration test** against real Postgres:
-  - Seed `executive_profile_versions`/`_current` with a non-default voice. Run twice; expect `created` then `exists`, and exactly one document whose body contains `Formality: 30 (0 casual, 100 board letter)`.
+  - Seed `executive_profile_versions`/`_current` with a non-default voice. Run twice; expect `created` then `exists`, and exactly one document whose body contains `Formality: 30 (0 casual, 100 legalese)`.
   - Seed the shipped default; expect `default`.
 - [ ] **Step 5: Run** the unit test, then the integration test with the test DB (see the curia test-DB notes, port 5433): `pnpm -C $WT exec vitest run tests/integration/migrate-writing-style.test.ts`. Expected: PASS.
 - [ ] **Step 6: Commit** `feat(writing-style): convert the executive profile on boot (#2837)`
@@ -147,14 +146,12 @@ Behaviour:
 - Read the document. Use `body` as the guide, or `''` when there's none.
 - Apply the edits. Stale and replay handling is unchanged; in the messages, "guide" becomes "writing style document".
 - If not everything is already reflected, write with `expectedVersion` = the version read, or `null` when absent.
-- `conflict` → `success:false`: "The writing style document changed while this was being applied. Nothing was changed; retry." The proposal is not cleared.
-- `archived` → `success:false`: the document is archived; restore it from the Documents page first. Nothing is written.
+- Any failed write (`conflict` or `archived`, both very unlikely) gets one generic `success:false`, with nothing changed and the proposal kept: "Couldn't save the writing style document (<reason>); nothing was changed. Retry, or check it on the Documents page." Don't add special handling beyond that (maintainer: don't over-engineer).
 
 - [ ] **Step 1: Update and add failing tests:**
   - Rewrite the existing approve cases to seed a fake `workingDocs` instead of `executiveProfileService`.
   - Add `approve with no document creates it with the edited lines`.
-  - Add `reports a version conflict and keeps the proposal`.
-  - Add `approve with an archived document reports it and writes nothing`.
+  - Add `a failed write reports it and keeps the proposal` (one case, using `conflict`).
   - Add `requires workingDocs`.
 - [ ] **Step 2: Run** `pnpm -C $WT exec vitest run skills/learning-digest/tools/resolve-learning-digest/handler.test.ts`. Expected: FAIL.
 - [ ] **Step 3: Implement.** Update the comment above the clear: the audit trail is now document versions plus the audit log.
@@ -185,7 +182,7 @@ Behaviour:
 
 **Files:**
 - Modify:
-  - `src/onboarding/deep-dive/prompts.ts`: remove `DRAFT_PREAMBLE` (:18) and its `SHARED_RULES` line (:113). `DraftInputs.voice` becomes `writingStyle: string | null`. The context key `existingVoiceProfile` becomes `existingWritingStyle: clip(inputs.writingStyle)`. "voice profile" becomes "writing style" in the conflict rule (:116).
+  - `src/onboarding/deep-dive/prompts.ts`: remove `DRAFT_PREAMBLE` (:18) and its `SHARED_RULES` line (:113). `DraftInputs.voice` becomes `writingStyle: string | null`. The context key `existingVoiceProfile` becomes `existingWritingStyle: clip(inputs.writingStyle)`. "voice profile" becomes "writing style" in the conflict rule (:116). In the writing-voice instructions (:104), the formality scale becomes `0 casual, 100 legalese`, matching the migration.
   - `src/onboarding/deep-dive/draft.ts`: drop the `executiveProfile` dep from `ReadDraftInputsDeps`; read `WRITING_STYLE_PATH` with the existing `body()` helper; remove the preamble warning (:151-153).
   - `src/onboarding/deep-dive/run.ts`: stop passing `executiveProfile` into drafting (:250).
   - `docs/specs/18-onboarding.md:664`: remove the "nothing here is in effect yet" sentence.

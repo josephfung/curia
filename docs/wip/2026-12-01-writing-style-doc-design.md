@@ -49,7 +49,7 @@ The executive profile is a singleton record (`executive_profile_current` / `_ver
 The document is input for an LLM, and only an LLM reads it. No code parses it, so it has no fixed layout. Each producer has to write something cogent; they don't have to match each other:
 
 - **The migration** (existing installs) writes a fields section, then the guide:
-  - Tone, Formality *with its scale* (`30 (0 casual, 100 board letter)`), Patterns, Vocabulary prefer/avoid, Sign-off.
+  - Tone, Formality *with its scale* (`30 (0 casual, 100 legalese)`), Patterns, Vocabulary prefer/avoid, Sign-off.
   - Then `## Guide` with the stored guide.
   - No sample replies.
 - **The deep-dive import** (new installs) writes the reviewed writing-voice draft. That's the fields, the guide and the **sample replies**.
