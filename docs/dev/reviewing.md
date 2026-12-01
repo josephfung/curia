@@ -40,13 +40,20 @@ None of these is worth a finding when the change is otherwise sound:
 
 ## Reviewing tests
 
+### Every test the diff adds or changes
+
+The fix for both is a stronger assertion or a corrected fixture, not more tests.
+
+- **A test must be able to fail.** Flag a test whose assertions all sit behind an `if`, `try` or `catch`, or whose only check is `expect(true)`, `.toBeDefined()` or a lone `.resolves`. Two dedup tests asserted only inside `if (result !== null)`, so a classifier returning `null` passed both.
+- **The fixture must reach the branch under test.** Flag a negative case that an unrelated guard would also reject (a threshold, an age cutoff, a per-agent slot), so it still passes with the code under test removed. A heartbeat test seeded a 10-hour-old blocked task to test the unfinished-blocker guard, but blocked tasks only qualify after 48 hours.
+
 ### Unit tests
 
 - **Assert behavior and returned values,** not implementation details. A test that only checks that a call happened is weak (checklist "Test each new branch").
 - **Don't pin text the model reads.** Prefer a test of the code or a behavior case over one that pins prompt or description wording (ADR-046).
 - **Versions:** assert a version floor, never an exact pin (CLAUDE.md "Versioning skills and agents").
 - **Flaky tests:** fix the cause (an unpinned clock, an order assumption), never add retries.
-- **Don't ask for** tests of trivial code, for coverage numbers for their own sake, or for a test per input permutation when one test shows the rule.
+- **Don't ask for** tests of trivial code, for coverage numbers for their own sake, for a test per input permutation when one test shows the rule, for a paired positive case unless the negative case can't fail without it, or for consolidating or moving tests the diff doesn't touch.
 
 ### Integration tests
 
