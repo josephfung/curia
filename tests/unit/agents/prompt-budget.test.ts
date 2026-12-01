@@ -138,8 +138,7 @@ interface AgentBudget {
 // 1,125 it had freed. Restored: 87,250 over 77 local tools. The budget is set to that measurement.
 const AGENT_BUDGETS: AgentBudget[] = [
   // #2765: every skill list gains one line saying a skill can hold rules and no tools, so a
-  // fitting instruction-only skill is loaded too (+~25 tokens each; 61a–c loaded it 3 of 5
-  // runs without it). Skill-list budgets rise by that delta plus ~3%.
+  // fitting instruction-only skill is loaded too (+~25 tokens each). Skill-list budgets rise by that delta plus ~3%.
   // #2764 switch-on re-measured 2026-11-27 (on-demand); #2787 adjusts coordinator for listed folds.
   // ~3% headroom. Specialists match #2773; coordinator tools drop as files/secrets/job-report list.
   // coordinator (rem): prompt 2,021; tools 9,661 B / 10; skill list 881.

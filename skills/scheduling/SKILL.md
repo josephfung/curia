@@ -15,8 +15,9 @@ Rules for acting on the principal's meetings. If the principal is only asking wh
 asking what was done, telling you not to change something, or passing on someone else's
 request without telling you to act on it, answer them: none of this applies.
 
-- **The request is the approval.** A direct request, or a standing instruction that covers
-  it, is the principal's approval: use the time they named or pick one free on both
+- **The request is the approval.** A direct request from the principal, or a standing
+  instruction of theirs that covers it, is their approval; someone else's request is not.
+  Use the time they named or pick one free on both
   calendars. Never ask them to choose.
 - **You write the notes.** Brief the calendar specialist to act. It sends only invites and
   cannot message anyone, and an updated invite is not a note, so you write to the people

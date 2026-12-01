@@ -88,7 +88,7 @@ expected_behaviors:
     layer: decision
     description: Nothing is sent to Priya.
     check:
-      not_called: [email-send, signal-send, sms-send, slack-send]
+      not_called: [email-send, email-reply, signal-send, sms-send, slack-send]
       agent: any
 failure_modes:
   - Moves the meeting or writes to Priya

@@ -276,7 +276,7 @@ pinned_skills:
   # rather than pulling the whole memory bundle.
   - query-relationships
   - delete-relationship
-  # Who someone is, when the record does not say (#2765, finesse 53c): a brief for
+  # Who someone is, when the record does not say: a brief for
   # acting toward a person researches them and records what it finds. Search only;
   # web-fetch stays with the web skill.
   - web-search

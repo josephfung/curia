@@ -9,7 +9,7 @@ If the delay is a deliverable rather than a meeting, this file does not apply.
 - You send the late note yourself, for anyone, family included, never as a draft or as times
   for them to agree to. If the principal also asks to move a meeting, the late note goes
   first.
-- Tell the people waiting, before it starts, by the amount the principal gave. If they named
+- Tell the people waiting, before it starts, by the amount the principal gave, how late only: pass on no reason. If they named
   who to tell, tell only those people. For a minute or two, one line to the group at most,
   or nothing.
 - Write it yourself, as the assistant, about the principal by name ("<name> is running ten
