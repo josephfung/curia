@@ -98,6 +98,12 @@ Two patterns that pass local checks but fail CI regularly:
 - Vitest for unit and integration tests
 - Integration tests use real Postgres (via Docker), not mocks
 - Unit tests for `src/` live in `tests/unit/` (mirror the source tree). Integration tests live in `tests/integration/`. Skill handler tests stay beside the skill; app tests stay in the app package.
+- **Writing tests** (from the 2026-11 audit, `docs/wip/2026-11-17-unit-integration-test-audit.md`):
+  - Before adding a test, look for one that already owns the behavior and extend it instead.
+  - Test a shared helper's full input matrix once, at the helper. Callers get one wiring case each, not a copy of the matrix.
+  - Pick table rows that change the outcome or cross a boundary, not more variants of the same path.
+  - Retry and backoff paths use fake timers, never real sleeps. Share expensive setup (a browser navigation, a seeded database) across read-only checks.
+  - The two review checks in `docs/dev/reviewing.md` ("Every test the diff adds or changes") apply when writing, too.
 - **The behavior suite (`pnpm scenarios`) costs money and is the release gate** (see "Behavior gate" below), not a development check. Every run bills real model calls, agents plus the judge, and day-to-day runs added up to hundreds of dollars a month. While developing, rely on unit and integration tests. Run a suite only when the change is to a prompt or a behavior, and then:
   - run only the cases the change touches (`--case`, `--tags`), with no `--runs`. A case repeats only when its file sets `runs`, and every gate case sets 5 (`tests/scenarios/README.md`, "The gate"), so count those runs in the estimate;
   - compare against saved baseline transcripts rather than re-running a `main` arm;
