@@ -3,8 +3,8 @@ name: scheduling
 description: >
   Rules for the principal's meetings: who writes, when to ask first. Load when they want a
   meeting moved, cut, cancelled or set up (even one named by person, or a change someone asked
-  that they OK), are late, want room made, or a message has a booking link or asks for their
-  time. Not for opinions.
+  that they OK), are late, want room made, ask for an excuse to give someone, or a message has
+  a booking link or asks for their time. Not for opinions.
 version: "0.1.0"
 tools: []
 ---
