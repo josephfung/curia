@@ -323,6 +323,7 @@ describe('shipped agents on pinned_context (#2339)', () => {
     ['calendar', [{ kind: 'doc', path: '/shared/calendar/rules.md' }]],
     ['ceo-inbox', [
       { kind: 'doc', path: '/shared/inbox/rules.md' },
+      { kind: 'doc', path: '/shared/principal/writing-style.md' },
       { kind: 'config', namespace: 'ceo_inbox', key: 'decision_tagging' },
       { kind: 'config', namespace: 'ceo_inbox', key: 'sending' },
       { kind: 'config', namespace: 'ceo_inbox', key: 'triage' },
