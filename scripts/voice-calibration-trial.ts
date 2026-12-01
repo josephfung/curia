@@ -18,8 +18,9 @@
 // Usage:
 //   pnpm voice-calibration-trial --standard <model> --powerful <model> --out <dir>
 //     [--standard-effort <none|low|medium|high|max>] [--powerful-effort <...>] [--draft <file.md>]
-// Needs DATABASE_URL and SECRET_ENCRYPTION_KEY (the vault, as the other vault-reading scripts) and
-// NYLAS_API_KEY (and NYLAS_REGION when not us). Provider keys come from the vault.
+// Needs DATABASE_URL and SECRET_ENCRYPTION_KEY (the vault, as the other vault-reading scripts). The
+// Nylas key and region, and the provider keys, come from the vault, as the app reads them
+// (NYLAS_API_KEY / NYLAS_REGION in the environment are the fallback).
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -110,14 +111,15 @@ async function main(): Promise<number> {
   const args = parseArgs(process.argv.slice(2));
   const logger = pino({ level: 'info' });
   const databaseUrl = process.env.DATABASE_URL;
-  const nylasKey = process.env.NYLAS_API_KEY;
   if (!databaseUrl) throw new Error('DATABASE_URL is not set');
-  if (!nylasKey) throw new Error('NYLAS_API_KEY is not set');
-  const region = parseNylasRegion(process.env.NYLAS_REGION) ?? 'us';
 
   const pool = new pg.Pool({ connectionString: databaseUrl });
   try {
     const secrets = new SecretsService(pool, loadEncryptionKey(), logger);
+    const nylasKey = (await secrets.get('channel.email.nylas_api_key'))?.trim() || process.env.NYLAS_API_KEY?.trim();
+    if (!nylasKey) throw new Error('no Nylas API key: channel.email.nylas_api_key is not in the vault and NYLAS_API_KEY is not set');
+    const region =
+      parseNylasRegion((await secrets.get('channel.email.nylas_region'))?.trim()) ?? parseNylasRegion(process.env.NYLAS_REGION) ?? 'us';
     const registry = new ModelRegistry(logger);
     const providers = new Map<string, LLMProvider>();
     for (const model of [args.standard, args.powerful]) {
