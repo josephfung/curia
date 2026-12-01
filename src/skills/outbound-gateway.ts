@@ -1137,10 +1137,15 @@ export function hasTransientErrorSignal(err: unknown): boolean {
  * Gate C returns this message to the agent instead of escalating (#1832).
  */
 export class UnknownEmailAccountError extends Error {
-  readonly accountId: string;
+  readonly accountId: string | undefined;
 
-  constructor(accountId: string, available: readonly string[]) {
-    super(`unknown account '${accountId}'; available: [${available.join(', ')}]`);
+  // No clients at all is a configuration problem, not a misspelled name: say so.
+  constructor(accountId: string | undefined, available: readonly string[]) {
+    super(
+      available.length === 0
+        ? 'no email account is configured'
+        : `unknown account '${accountId ?? 'primary'}'; available: [${available.join(', ')}]`,
+    );
     this.name = 'UnknownEmailAccountError';
     this.accountId = accountId;
   }
@@ -6269,7 +6274,7 @@ export class OutboundGateway {
     if (!client) {
       return {
         success: false,
-        error: `No email client configured for account: ${accountId ?? 'primary'}`,
+        error: this.missingEmailClientMessage(accountId),
       };
     }
 
@@ -6292,7 +6297,12 @@ export class OutboundGateway {
   ): Promise<NylasFolder[]> {
     const client = this.getNylasClient(accountId);
     if (!client) {
-      throw new Error(`outbound-gateway: listEmailFolders called but no email client configured for account: ${accountId ?? 'primary'}`);
+      // Same split as listEmailMessages: name the configured mailboxes so the
+      // model can fix a misspelled account.
+      if (accountId && this.nylasClients.size > 0) {
+        throw new UnknownEmailAccountError(accountId, this.listAccountIds());
+      }
+      throw new Error(`outbound-gateway: listEmailFolders called but no nylasClient is configured`);
     }
     return client.listFolders();
   }
@@ -6306,7 +6316,13 @@ export class OutboundGateway {
   ): Promise<NylasFolder> {
     const client = this.getNylasClient(accountId);
     if (!client) {
-      throw new Error(`outbound-gateway: createEmailFolder called but no email client configured for account: ${accountId ?? 'primary'}`);
+      // Same split as listEmailMessages: name the configured mailboxes so the
+      // model can fix a misspelled account.
+      if (accountId && this.nylasClients.size > 0) {
+        throw new UnknownEmailAccountError(accountId, this.listAccountIds());
+      }
+      // Nothing was sent to a provider, so this is not an unknown-outcome write failure.
+      throw new UnknownEmailAccountError(accountId, []);
     }
     return client.createFolder(name);
   }
@@ -6323,7 +6339,7 @@ export class OutboundGateway {
     if (!client) {
       return {
         success: false,
-        error: `No email client configured for account: ${accountId ?? 'primary'}`,
+        error: this.missingEmailClientMessage(accountId),
       };
     }
 
@@ -6364,7 +6380,7 @@ export class OutboundGateway {
         applied: [],
         created: [],
         folders: [],
-        error: `No email client configured for account: ${accountId ?? 'primary'}`,
+        error: this.missingEmailClientMessage(accountId),
       };
     }
 
@@ -6503,6 +6519,17 @@ export class OutboundGateway {
   // ---------------------------------------------------------------------------
   // Private helpers
   // ---------------------------------------------------------------------------
+
+  /**
+   * Error text for a mailbox method that found no client. A misspelled account
+   * gets UnknownEmailAccountError's text, which lists the configured ones.
+   */
+  private missingEmailClientMessage(accountId?: string): string {
+    if (accountId && this.nylasClients.size > 0) {
+      return new UnknownEmailAccountError(accountId, this.listAccountIds()).message;
+    }
+    return `No email client configured for account: ${accountId ?? 'primary'}`;
+  }
 
   /**
    * Return the NylasClient for the given accountId, or the primary client if

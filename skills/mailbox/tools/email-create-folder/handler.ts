@@ -4,6 +4,9 @@
 // For Gmail, this creates a user-defined label.
 
 import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skills/types.js';
+import { grantSafeErrorFields } from '../../../../src/principal-mailboxes/error-fields.js';
+import { providerFailureReason } from '../../../_shared/provider-failure.js';
+import { UnknownEmailAccountError } from '../../../../src/skills/outbound-gateway.js';
 
 export class EmailCreateFolderHandler implements ToolHandler {
   async execute(ctx: ToolContext): Promise<ToolResult> {
@@ -39,8 +42,13 @@ export class EmailCreateFolderHandler implements ToolHandler {
         data: { id: folder.id, name: folder.name },
       };
     } catch (err) {
-      ctx.log.error({ err, name, accountId }, 'email-create-folder: failed to create folder');
-      return { success: false, error: 'Failed to create folder' };
+      // A misspelled mailbox name is actionable: say which accounts exist.
+      if (err instanceof UnknownEmailAccountError) {
+        ctx.log.warn({ name, accountId }, 'email-create-folder: unknown account');
+        return { success: false, error: err.message };
+      }
+      ctx.log.error({ ...grantSafeErrorFields(err), name, accountId }, 'email-create-folder: failed to create folder');
+      return { success: false, error: `Failed to create folder: ${providerFailureReason(err, { write: true })}` };
     }
   }
 }
