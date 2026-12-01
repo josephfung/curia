@@ -262,14 +262,14 @@ When creating a new GitHub issue:
 1. **Apply pre-existing labels** — query the repo's labels and apply all applicable ones. Never leave an issue uncategorized. Never invent new labels without asking.
 
 2. **Add a size label** — every issue must have exactly one `size:` label estimating implementation effort:
-   - `size:XS` — 0-9 lines (one-line fix, config change, adding a log statement)
-   - `size:S` — 10-29 lines (small guard clause, simple bug fix, adding a warning)
-   - `size:M` — 30-99 lines (moderate change, adding a field + migration, small feature)
-   - `size:L` — 100-499 lines (new skill handler, moderate feature, refactor)
-   - `size:XL` — 500-999 lines (significant feature, new agent, new service)
-   - `size:XXL` — 1000+ lines (major feature, new system layer, multi-file epic)
+   - `size:XS` — 0-19 lines (one-line fix, config change, adding a log statement, small guard clause)
+   - `size:S` — 20-99 lines (simple bug fix, adding a field + migration, a skill or prompt tweak)
+   - `size:M` — 100-299 lines (small feature, new skill handler, a fix spanning a few files)
+   - `size:L` — 300-799 lines (moderate feature across layers, e.g. service + route + console UI; refactor)
+   - `size:XL` — 800-1,999 lines (significant feature, new agent, new service, a multi-step console flow)
+   - `size:XXL` — 2,000+ lines (major feature, new system layer; usually a stack of PRs)
 
-   Estimate based on the implementation PR, ignoring generated files and tests. When in doubt, round up.
+   Estimate the production lines (added + deleted) of the implementation PR, or of the whole stack for a multi-PR issue: ignore tests, docs, Markdown, changelog fragments and generated files such as lockfiles. When in doubt, round up. The PR conveyor parks a PR that opens at more than 2× its issue's upper bound (`scope.ts` in curia-deploy holds the same ranges; change both together).
 
 3. **Include acceptance criteria** — every issue must list specific, testable conditions that define when the work is done.
 
