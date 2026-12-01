@@ -32,6 +32,7 @@ import {
 } from '../../channels/email/ceo-nylas-client.js';
 import { nylasStatus } from '../../channels/email/nylas-message-id.js';
 import { budgetExpired, type CallBudget } from '../../util/call-budget.js';
+import { createSecretPatterns } from '../../security/secret-patterns.js';
 import { classifyEmailSender } from '../../contacts/contact-service.js';
 import { classifyReply, isReplySubject, type CalibrationCase } from './calibration-sample.js';
 import {
@@ -91,7 +92,11 @@ export interface GatherResult {
 
 const realSleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-const senderOf = (m: Pick<NylasMessageSummary, 'from'>): string => normaliseAddress(m.from[0]?.email ?? '');
+function redactSecrets(text: string): string {
+  return createSecretPatterns().reduce((t, pattern) => t.replace(pattern, '[REDACTED]'), text);
+}
+
+const senderOf =(m: Pick<NylasMessageSummary, 'from'>): string => normaliseAddress(m.from[0]?.email ?? '');
 
 export async function gatherCalibrationCases(deps: GatherDeps, input: GatherInput): Promise<GatherResult> {
   const { logger } = deps;
@@ -101,7 +106,11 @@ export async function gatherCalibrationCases(deps: GatherDeps, input: GatherInpu
   const mailboxIds = input.mailboxIds.filter((id) => connected.has(id));
   const principal = new Set(input.principalAddresses.map(normaliseAddress).filter((a) => a !== ''));
 
-  const budget: CallBudget = { deadline: Date.now() + CALIBRATION_READ_BUDGET_MS };
+  // The signal ends an in-flight fetch at the deadline; the deadline alone is only checked between calls.
+  const budget: CallBudget = {
+    deadline: Date.now() + CALIBRATION_READ_BUDGET_MS,
+    signal: AbortSignal.timeout(CALIBRATION_READ_BUDGET_MS),
+  };
   let requests = 0;
   let listed = 0;
   let truncated = false;
@@ -290,8 +299,9 @@ export async function gatherCalibrationCases(deps: GatherDeps, input: GatherInpu
       await pace();
       requests++;
       const fullOriginal = await client.getMessage(original.id);
-      const sentBody = voiceBody(fullReply.body);
-      const receivedBody = voiceBody(fullOriginal.body);
+      // Credentials are redacted before the text reaches any prompt, as skill output is (sanitize.ts).
+      const sentBody = redactSecrets(voiceBody(fullReply.body));
+      const receivedBody = redactSecrets(voiceBody(fullOriginal.body));
       if (sentBody === '' || receivedBody === '') {
         drop('empty-body');
         continue;

@@ -323,7 +323,17 @@ async function calibrateStage(
     return advance((s) => ({ ...s, calibration: { ...prior, status: 'failed', reason: 'interrupted by a restart; not re-run' } }));
   }
   const path = DRAFT_PATHS['writing-voice'];
-  const written = await deps.workingDocsRepo.read(path);
+  let written: Awaited<ReturnType<typeof deps.workingDocsRepo.read>>;
+  try {
+    written = await deps.workingDocsRepo.read(path);
+  } catch (err) {
+    // Calibration is best effort: a failed read must not skip the hand-off of the drafts already stored.
+    logger.error({ err, path }, 'deep-dive: could not read the writing-voice draft to calibrate; handing it off as written');
+    return advance((s) => ({
+      ...s,
+      calibration: calibrationRecord('failed', `could not read the draft: ${err instanceof Error ? err.message : String(err)}`),
+    }));
+  }
   if (written === null) {
     logger.warn({ path }, 'deep-dive: no writing-voice draft to calibrate');
     return advance((s) => ({ ...s, calibration: calibrationRecord('skipped', 'no writing-voice draft') }));

@@ -170,7 +170,7 @@ export async function calibrateVoiceDraft(deps: CalibrationDeps, input: Calibrat
     calls: ledger.calls,
     failedCalls: ledger.failedCalls,
     requests,
-    rounds: (loop?.rounds ?? []).map((r) => ({ round: r.round, edits: r.edits.length, wins: r.wins, losses: r.losses, noVotes: r.noVotes, kept: r.kept })),
+    rounds: (loop?.rounds ?? []).map((r) => ({ round: r.round, edits: r.edits.length, wins: r.wins, losses: r.losses, ties: r.ties, noVotes: r.noVotes, kept: r.kept })),
   };
   logger.info(
     {

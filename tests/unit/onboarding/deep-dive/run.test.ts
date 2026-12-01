@@ -809,6 +809,28 @@ describe('runDeepDive voice calibration stage (#2802)', () => {
     }
   });
 
+  it('a failed first read of the draft fails the calibration, not the run: the hand-off still happens', async () => {
+    const calibrate = calibrated('# calibrated voice');
+    const t = setup({ openTask: true, docs: { [SUMMARY_PATH]: summaryDoc() }, calibrate });
+    const read = t.workingDocsRepo.read.getMockImplementation()!;
+    let thrown = false;
+    t.workingDocsRepo.read.mockImplementation(async (path: string) => {
+      // The first read of the writing-voice draft once it is stored is the calibration's.
+      if (!thrown && path === VOICE && t.docs.has(VOICE)) {
+        thrown = true;
+        throw new Error('db down');
+      }
+      return read(path);
+    });
+    await t.seed(drafting);
+    await runDeepDive(t.deps, drafting);
+
+    expect(thrown).toBe(true);
+    expect(calibrate).not.toHaveBeenCalled();
+    expect(t.docs.get(VOICE)?.body).toBe('# writing-voice');
+    expect(await t.read()).toMatchObject({ status: 'delivered', calibration: { status: 'failed', reason: 'could not read the draft: db down' } });
+  });
+
   it('does not overwrite a draft that changed during calibration', async () => {
     const t = setup({ openTask: true, docs: { [SUMMARY_PATH]: summaryDoc() } });
     t.deps.calibrate = vi.fn(async () => {

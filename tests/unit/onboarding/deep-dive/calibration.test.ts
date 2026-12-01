@@ -124,7 +124,7 @@ describe('calibrateVoiceDraft', () => {
     const { record, body } = await t.run();
 
     expect(record).toMatchObject({ status: 'calibrated', reason: 'stopped: no-edits', failedCalls: 0, requests: 160 });
-    expect(record.rounds).toEqual([{ round: 1, edits: 1, wins: 15, losses: 0, noVotes: 0, kept: true }]);
+    expect(record.rounds).toEqual([{ round: 1, edits: 1, wins: 15, losses: 0, ties: 0, noVotes: 0, kept: true }]);
     expect(findDraftGuide(body!)!.guide).toBe(`- Keep it short\n${NEW_RULE}`);
     expect(body).toContain(TESTED_HEADING);
     expect(body).toContain('closer to what you sent in 15, further from it in 0 and no different in 0');

@@ -23,7 +23,7 @@ export type VoiceCalibrationRecord = {
   calls: number;
   failedCalls: number;
   requests: number;
-  rounds: Array<{ round: number; edits: number; wins: number; losses: number; noVotes: number; kept: boolean }>;
+  rounds: Array<{ round: number; edits: number; wins: number; losses: number; ties: number; noVotes: number; kept: boolean }>;
 };
 
 export type DeepDiveState = {

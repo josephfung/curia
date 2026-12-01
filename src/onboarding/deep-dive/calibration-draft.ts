@@ -75,7 +75,7 @@ export function renderTestedSection(summary: CalibrationSummaryView, examples: r
     '',
     `Before this review, Curia drafted replies to ${summary.sample} emails you answered ${summary.oldest ? '(the oldest replies we could find)' : 'before AI writing tools were common'}, ` +
       `compared them with what you sent, and refined the guide above over ${rounds}. ` +
-      `On ${summary.heldBack} emails held back from those refinements, its drafts with this guide were closer to what you sent in ${summary.wins}, ` +
+      `On ${summary.heldBack} emails held back from those refinements, its drafts with this guide, compared with the guide before its last refinement, were closer to what you sent in ${summary.wins}, ` +
       `further from it in ${summary.losses} and no different in ${summary.ties}. ` +
       'The first version of the guide was written from some of your sent mail, so a few of the held-back emails may have been among it. ' +
       'This section is background for the review, not part of the guide.',

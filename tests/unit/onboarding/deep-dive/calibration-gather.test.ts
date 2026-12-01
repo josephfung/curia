@@ -98,10 +98,11 @@ function fakeMailbox(messages: Msg[], opts: { getError?: (id: string) => unknown
 
 function setup(messages: Msg[], opts: Parameters<typeof fakeMailbox>[1] = {}, mailboxIds = ['mb1']) {
   const box = fakeMailbox(messages, opts);
+  const ceoClient = vi.fn(async (..._args: unknown[]) => box.client as unknown as CeoNylasClient);
   const deps: GatherDeps = {
     mailboxes: {
       list: async () => [{ id: 'mb1' }] as never,
-      ceoClient: async () => box.client as unknown as CeoNylasClient,
+      ceoClient: ceoClient as never,
     },
     logger,
     now: NOW,
@@ -109,7 +110,7 @@ function setup(messages: Msg[], opts: Parameters<typeof fakeMailbox>[1] = {}, ma
   };
   const run = (voiceSampleIds: string[] = []) =>
     gatherCalibrationCases(deps, { mailboxIds, principalAddresses: [CEO], voiceSampleIds });
-  return { ...box, run };
+  return { ...box, run, mailboxes: { ceoClient } };
 }
 
 const PRE = VOICE_PRE_AI_CUTOFF - 30 * DAY;
@@ -134,6 +135,20 @@ describe('gatherCalibrationCases', () => {
       sentBody: 'Answer 2.',
       sentAt: new Date((PRE + 600) * 1000).toISOString(),
     });
+  });
+
+  it('redacts credentials from both bodies before they can reach a prompt, and gives the read an abort signal', async () => {
+    const key = 'sk-abcdefghijklmnopqrstuvwxyz0123';
+    const hex = 'a'.repeat(40);
+    const mail = exchange(1, PRE, { replyBody: `<p>Use ${key} please.</p>` });
+    mail[0]!.body = `<p>My token is ${hex}</p>`;
+    const { run, mailboxes } = setup(mail);
+    const result = await run();
+
+    expect(result.pool[0]!.sentBody).toBe('Use [REDACTED] please.');
+    expect(result.pool[0]!.received.body).toBe('My token is [REDACTED]');
+    // A deadline is only checked between calls; the signal ends a fetch already in flight.
+    expect(mailboxes.ceoClient.mock.calls[0]![2]).toMatchObject({ signal: expect.any(AbortSignal) });
   });
 
   it('skips automated senders, non-replies, forwards and threads with no one else in them', async () => {
