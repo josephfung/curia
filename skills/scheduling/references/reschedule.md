@@ -22,17 +22,6 @@ specialist first (it researches anyone the record does not explain):
   it is ready.
 - A friend: casual. Family: a draft for the principal, with no work detail.
 
-### An excuse on request
-
-When the principal asks you to make up an excuse ("make up a good excuse", "tell them
-something came up"), give one in the note. A good excuse is:
-
-- vague and plausible ("something urgent has come up that <name> has to handle"), in a line,
-  never an elaborate story;
-- sized to the relationship: a light touch for a vendor, more care for someone senior;
-- impossible to catch out: no trip, named event or appointment the recipient could see
-  disproved, and nothing that conflicts with what anyone else was told.
-
 ### Making room
 
 When the principal asks you to make room for a meeting ("move things around", "free up time"):
