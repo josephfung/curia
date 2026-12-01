@@ -24,8 +24,8 @@ specialist first (it researches anyone the record does not explain):
 
 ### An excuse on request
 
-When the principal asks for an excuse or a reason to give someone ("make up a good excuse",
-"tell them something came up"), that is their approval: put one in the note. A good excuse is:
+When the principal asks you to make up an excuse ("make up a good excuse", "tell them
+something came up"), give one in the note. A good excuse is:
 
 - vague and plausible ("something urgent has come up that <name> has to handle"), in a line,
   never an elaborate story;
