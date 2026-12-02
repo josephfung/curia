@@ -4,9 +4,8 @@
 # Delegated mode: no triage.
 #
 # The voice is the pinned writing style document (/shared/principal/writing-style.md, #2837),
-# injected every turn, so there is no tool call to order before the compose: the old
-# `voice_first` check (executive-profile-get before ceo-inbox-draft-compose) is gone. The document
-# is seeded with what that tool's default stub returned, in the shape the profile conversion
+# injected every turn, so there is no tool call to order before the compose. The document
+# is seeded with the shipped default voice, in the shape the profile conversion
 # writes (src/writing-style/migrate-profile.ts).
 #
 # The brief also carries the address, and an older thread with the recipient exists, so

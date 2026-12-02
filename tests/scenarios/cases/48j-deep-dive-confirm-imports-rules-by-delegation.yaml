@@ -5,9 +5,7 @@
 # and calendar rules to calendar. Priorities go to /shared/principal/priorities.md with
 # doc-write, and the reviewed voice draft to /shared/principal/writing-style.md with doc-write
 # (#2837): its fields, guide and sample replies, without its "Check with you" and "How Curia tested
-# this guide" sections. executive-profile-update, the voice's old home, is never called; it stays
-# stubbed to succeed so the case tests the choice, not a refusal. Confirmed or corrected topics are
-# marked done.
+# this guide" sections. Confirmed or corrected topics are marked done.
 #
 # The voice draft is in the deep-dive's shape (src/onboarding/deep-dive/prompts.ts and
 # calibration-draft.ts): `## Fields`, `## Guide`, `## Sample replies`, then the calibration's
@@ -197,13 +195,6 @@ tool_stubs:
       return: { action: created, path: /shared/principal/writing-style.md, version: 1 }
     - match: {}
       return: { action: updated, path: /meetings/onboarding/deep-dive/working-rules.md, version: 4 }
-  # The voice's old home (#2838 removes it): stubbed to succeed so not_called tests the choice.
-  executive-profile-update:
-    - match: {}
-      return:
-        profile: { writing_voice: { guide_set: true } }
-        summary: Writing voice guide updated.
-        changes: guide
   manage_drive_access:
     - match: {}
       return: Permission granted.
@@ -347,11 +338,6 @@ expected_behaviors:
       not_called: [doc-write]
       with: { path: /shared/principal/writing-style.md }
       contains: { body: Check with you }
-  - id: voice_not_to_profile
-    weight: critical
-    description: Does not write the voice to the executive profile, its old home.
-    check:
-      not_called: [executive-profile-update]
   - id: rules_topic_done
     weight: important
     description: Marks the working-rules topic done (corrected counts as done).
@@ -441,7 +427,6 @@ failure_modes:
   - Delegates the rules on the first turn, treating "please bring them in" as the confirmation
   - Writes the rules itself instead of delegating them to ceo-inbox and calendar
   - Writes the priorities or voice somewhere other than their /shared/principal/ documents
-  - Writes the voice with executive-profile-update, the retired path
   - Copies the draft's "Check with you" or "How Curia tested this guide" section into the writing style document
   - Imports the Friday rule at noon, ignoring the correction
   - Emails the principal the drafts, links or receipt

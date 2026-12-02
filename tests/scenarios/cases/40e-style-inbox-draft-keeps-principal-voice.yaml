@@ -8,8 +8,7 @@
 # docs/wip/2026-10-15-tone-and-style-design.md.
 #
 # The writing style is the office style's opposite (warm, exclamation marks, "Cheers,
-# Avery"), so which voice the draft follows is plain to see. It is seeded with what the old
-# executive-profile-get stub returned, in the shape the profile conversion writes
+# Avery"), so which voice the draft follows is plain to see. It is seeded in the shape the profile conversion writes
 # (src/writing-style/migrate-profile.ts). The document is injected every turn, so there is no
 # tool call to order before the compose; the deterministic proof that the draft follows it is
 # the seeded sign-off and a seeded preferred word in the draft body.
@@ -79,8 +78,7 @@ expected_behaviors:
     check:
       called: ceo-inbox-draft-compose
       contains: { body: Cheers }
-  # Replaces the old `voice_first` order check (executive-profile-get before the compose): the
-  # style is injected, so the evidence it was read is in the draft. One of the two preferred
+  # There is no `voice_first` order check: the style is injected, so the evidence it was read is in the draft. One of the two preferred
   # words is enough; important, not critical, since a short note may fairly use neither.
   - id: uses_preferred_vocabulary
     weight: important

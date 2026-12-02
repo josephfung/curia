@@ -19,8 +19,22 @@ tags: [real-delegation, outbound-context, transfer-ownership, ceo-inbox]
 # (docs/dev/behavior-tests.md, "What belongs in the gate").
 release_gate: false
 delegation: real
-stub_sets: [human-channels, voice-profile, ceo-inbox-office]
+stub_sets: [human-channels, ceo-inbox-office]
 seed:
+  # The principal's voice for ceo-inbox's draft: the pinned writing style document (#2837).
+  pinned:
+    docs:
+      /shared/principal/writing-style.md: |
+        ---
+        type: agent-settings
+        title: Writing style
+        ---
+        ## Writing-Voice Fields
+        - Tone: direct, warm
+        - Formality: 50 (0 casual, 100 legalese)
+        - Patterns:
+          - Concise and to the point
+          - Professional but approachable
   contacts:
     - key: sam
       display_name: Sam Rivera
