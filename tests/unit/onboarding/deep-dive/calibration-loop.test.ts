@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createSilentLogger } from '../../../../src/logger.js';
-import type { VoiceGuideEdit } from '../../../../src/executive/voice-guide-edits.js';
+import type { VoiceGuideEdit } from '../../../../src/writing-style/voice-guide-edits.js';
 import {
   CalibrationAborted,
   runCalibrationRounds,

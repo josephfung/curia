@@ -5,7 +5,7 @@
 // CompletionDigestItem now lives in learning-state.ts (#1438) since it's also the config-store
 // map value type. renderCompletionSection reads kind/n/taskId/note, all present there.
 import type { CompletionDigestItem } from './learning-state.js';
-import { renderVoiceGuideEdits, type VoiceGuideEdit } from '../../src/executive/voice-guide-edits.js';
+import { renderVoiceGuideEdits, type VoiceGuideEdit } from '../../src/writing-style/voice-guide-edits.js';
 
 /** Render digest sections — empty string when no items (omit section). */
 export function renderVoiceGuideSection(edits: VoiceGuideEdit[] | null): string {

@@ -2,7 +2,7 @@
 // (#2802). The draft's guide is the lines under GUIDE_HEADING; calibration replaces them with the
 // calibrated guide and adds a section saying how the guide was tested, with side-by-side examples,
 // so the principal reviews the tested guide once, in the deep-dive Review. Pure: no I/O.
-import { literal } from '../../executive/voice-guide-edits.js';
+import { literal } from '../../writing-style/voice-guide-edits.js';
 import { scrubPii } from '../../pii/scrubber.js';
 import { CHECK_WITH_YOU_HEADING, GUIDE_HEADING } from './prompts.js';
 
