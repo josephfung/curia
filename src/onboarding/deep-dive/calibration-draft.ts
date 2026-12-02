@@ -96,19 +96,27 @@ export function renderTestedSection(summary: CalibrationSummaryView, examples: r
 
 /**
  * The writing style document a shadow reply is drafted against: the draft with its guide replaced
- * by `guide`, cut before the first "Check with you" or "How Curia tested" heading. That is what
+ * by `guide`, minus the "Check with you" and "How Curia tested" sections (each runs to the next
+ * level-1 or level-2 heading; sections after it, such as "Sample replies", stay). That is what
  * the Review import writes to the pinned writing-style document, so calibration tests the same
- * text live drafting will see. A draft with no guide section is returned cut but with no swap.
+ * text live drafting will see. A draft with no guide section is returned trimmed but with no swap.
  */
 export function styleForShadow(draftBody: string, guide: string): string {
   const parts = findDraftGuide(draftBody);
   const swapped = parts === null ? draftBody : `${parts.before}\n\n${guide.trim()}\n\n${parts.after}`;
-  const lines = swapped.split('\n');
-  const cut = lines.findIndex((l) => {
+  const kept: string[] = [];
+  let skipping = false;
+  for (const l of swapped.split('\n')) {
     const t = l.trim();
-    return t === CHECK_WITH_YOU_HEADING || t === TESTED_HEADING;
-  });
-  return (cut === -1 ? swapped : lines.slice(0, cut).join('\n')).trim();
+    if (t === CHECK_WITH_YOU_HEADING || t === TESTED_HEADING) {
+      skipping = true;
+      continue;
+    }
+    // A section ends at the next level-1 or level-2 heading; level-3 headings stay inside it.
+    if (skipping && /^#{1,2}\s/.test(t)) skipping = false;
+    if (!skipping) kept.push(l);
+  }
+  return kept.join('\n').trim();
 }
 
 /**

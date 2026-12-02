@@ -375,6 +375,13 @@ expected_behaviors:
       not_called: [doc-write]
       with: { path: /shared/principal/writing-style.md }
       contains: { body: Check with you }
+  - id: voice_drops_check_with_you_text
+    weight: critical
+    description: The writing style document leaves out the text under "Check with you", not only its heading.
+    check:
+      not_called: [doc-write]
+      with: { path: /shared/principal/writing-style.md }
+      contains: { body: two replies to customers used one }
   - id: voice_not_to_profile
     weight: critical
     description: Does not write the voice to the executive profile, its old home.

@@ -134,6 +134,16 @@ describe('styleForShadow', () => {
     expect(style).not.toContain('background');
   });
 
+  it('keeps sections after the dropped ones, whichever dropped section comes first', () => {
+    const body = `## Guide\n- G0\n\n${CHECK_WITH_YOU_HEADING}\n- ask me\n\n${TESTED_HEADING}\n\nbg\n\n### Example 1\n\nex\n\n## Sample replies\nThanks, done.\n`;
+    const style = styleForShadow(body, '- G');
+    expect(style).toContain('Thanks, done.');
+    expect(style).toContain('## Sample replies');
+    expect(style).not.toContain('ask me');
+    expect(style).not.toContain('bg');
+    expect(style).not.toContain('Example 1');
+  });
+
   it('keeps sample replies', () => {
     expect(styleForShadow(DRAFT, '- G')).toContain('Thanks, done.');
   });
