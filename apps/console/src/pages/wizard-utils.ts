@@ -130,14 +130,6 @@ export function autonomyChange(
   return { score: scoreForBand(band), reason: 'Set via onboarding wizard' };
 }
 
-/** Live preview sentence under the executive writing-voice formality slider. */
-export function formalityBand(v: number): string {
-  if (v <= 25) return '"Hey — quick note on this."';
-  if (v <= 50) return '"Sharing a brief update on the situation."';
-  if (v <= 75) return '"Please find a concise summary below."';
-  return '"I am writing to formally address the matter."';
-}
-
 // Returns true if a string is non-empty after trimming. Shared validator for
 // both the principal name (step 1) and the assistant name (step 2) — both
 // follow the same "must not be blank" rule.

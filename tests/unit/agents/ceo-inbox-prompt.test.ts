@@ -222,7 +222,7 @@ describe('ceo-inbox Branch A prompt — memory-query contract', () => {
     expect(noSlotsStart).toBeGreaterThan(-1);
     expect(escalateStart).toBeGreaterThan(noSlotsStart);
     const noSlotsSection = branchA.slice(noSlotsStart, escalateStart);
-    // The no_slots path pulls in the voice-profile + memory-query +
+    // The no_slots path pulls in the writing style document + memory-query +
     // date-resolve steps from step 2 via a cross-reference. Assert both
     // the cross-reference and that memory-query is mentioned by name in the step body.
     expect(noSlotsSection).toContain('memory-query');

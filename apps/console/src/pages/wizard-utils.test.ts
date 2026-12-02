@@ -6,7 +6,6 @@ import { emailSignatureText } from '../../../../src/channels/email/signature.js'
 import { DETAIL_BANDS, LENGTH_ROWS, LENGTH_ROW_LABELS, detailBand } from '../../../../src/identity/length.js';
 import {
   lengthPreview,
-  formalityBand,
   STYLE_TEMPLATES,
   TONE_STYLE_MAX_LENGTH,
   validateToneStyle,
@@ -55,15 +54,6 @@ describe('lengthPreview (#2143)', () => {
 
   it('has nothing to show for an empty table', () => {
     expect(lengthPreview({ rows: [], bands: [] }, 50)).toBeNull();
-  });
-});
-
-describe('formalityBand', () => {
-  it('returns a casual sample at low formality', () => {
-    expect(formalityBand(10)).toContain('Hey');
-  });
-  it('returns a formal sample at high formality', () => {
-    expect(formalityBand(90)).toContain('formally');
   });
 });
 

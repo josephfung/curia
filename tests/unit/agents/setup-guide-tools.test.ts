@@ -1,7 +1,7 @@
 // #2358: the setup guide answers the operator on the Setup page, so it must have no tool
-// that records anything about the principal: preferences, memory, profile, contacts or
-// schedules. Its tools are read from the YAML and the setup bundle's SKILL.md, the way the
-// agent loader resolves them.
+// that records anything about the principal: preferences, memory, the writing style document,
+// contacts or schedules. Its tools are read from the YAML and the setup bundle's SKILL.md, the
+// way the agent loader resolves them.
 import { readFileSync } from 'node:fs';
 import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -27,7 +27,7 @@ describe('setup guide tools (#2358)', () => {
   it.each([
     'behavioral-preferences-update',
     'memory-store',
-    'email-send',
+    'doc-write',
     'contact-update',
     'scheduler-create',
     'scheduler-cancel',

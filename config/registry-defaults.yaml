@@ -50,7 +50,7 @@ skills:
   # Coordinator-only single-tool skills (#2764 §2).
   - verification
   - record-outreach
-  # Standing office preferences (held by the retired executive-profile bundle until #2838).
+  # Standing office preferences (held by the retired executive-profile bundle until #2837).
   - behavioral-preferences-update
   # Onboarding (#2360): activated only on onboarding turns; inert until someone starts onboarding.
   - onboarding
