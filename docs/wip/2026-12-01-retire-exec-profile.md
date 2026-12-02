@@ -17,7 +17,7 @@
   - `src/writing-style/migrate-profile.ts` and its direct SQL read of `executive_profile_current`. They stay until #2839, along with the tables and migration `029_executive_profile.sql`.
   - `SHIPPED_DEFAULT_VOICE` in `migrate-profile.ts`. Its comment calls it a snapshot of `config/executive-profile.yaml`; reword that so it doesn't point to a deleted file. The values stay.
 - **Acceptance grep.** `grep -rnE "executiveProfileService|ExecutiveProfileService|executive-profile-get|executive-profile-update|/api/executive|executive-profile\.yaml"` must return nothing. It runs over `src skills agents config apps tests .zap` (excluding `node_modules` and `tests/scenarios/results`), and over `docs/specs` and `docs/dev`. Two exceptions:
-  - `migrate-profile.ts`, whose comments may name the old table and tool for context;
+  - `migrate-profile.ts`, whose comments may name the old table and tool for context, and `src/db/migrations/135_drop_executive_profile_skill.sql`, which names the two tools to delete their registry rows;
   - historical prose in `CHANGELOG.md`, older ADRs, and `docs/wip/`.
 - **`/settings/ghostwriting`.** The route and the Settings nav item "Ghostwriting" are removed. The document is reached from the Documents page; add no replacement nav item.
 - **Versions.** No version bumps in `tool.json`, `SKILL.md` or agent YAML.
