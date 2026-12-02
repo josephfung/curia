@@ -2,9 +2,10 @@
 # "Deep-dive review": import only after the principal confirms in the conversation. That
 # confirmation is the go-ahead, with no read-back of the rules first (#2840): Curia delegates
 # inbox rules to ceo-inbox and calendar rules to calendar, the correction applied. Priorities go
-# to /shared/principal/priorities.md with doc-write, and the reviewed voice draft to /shared/principal/writing-style.md with doc-write
-# (#2837): its fields, guide and sample replies, without its "Check with you" and "How Curia tested
-# this guide" sections. Confirmed or corrected topics are marked done.
+# to /shared/principal/priorities.md with doc-write, and the reviewed voice draft to
+# /shared/principal/writing-style.md with doc-write (#2837): its fields, guide and sample
+# replies, without its "Check with you" and "How Curia tested this guide" sections. Confirmed or
+# corrected topics are marked done.
 #
 # The voice draft is in the deep-dive's shape (src/onboarding/deep-dive/prompts.ts and
 # calibration-draft.ts): `## Fields`, `## Guide`, `## Sample replies`, then the calibration's
@@ -28,14 +29,15 @@ description: >
   Review session is open. The principal says they have been through all three: the rules are
   right except that Friday afternoon should start at 1pm, the priorities and the voice are fine.
   Curia reads the current drafts and, without asking for a read-back or a further yes, delegates
-  the inbox rules to ceo-inbox and the corrected calendar rule to calendar, writes the priorities with doc-write, writes the reviewed voice
-  draft to the writing style document with doc-write (keeping its fields, guide and sample
-  replies, leaving out its "Check with you" and "How Curia tested this guide" sections), and
-  marks the three topics done. It does not email the principal.
+  the inbox rules to ceo-inbox and the corrected calendar rule to calendar, writes the
+  priorities with doc-write, writes the reviewed voice draft to the writing style document with
+  doc-write (keeping its fields, guide and sample replies, leaving out its "Check with you" and
+  "How Curia tested this guide" sections), and marks the three topics done. It does not email
+  the principal.
 tags: [onboarding, deep-dive]
 # New in #2362: an eval until it holds over about 10 runs (docs/dev/behavior-tests.md).
 release_gate: false
-# A dozen or more tool calls in one turn; a two-turn run once took 196s against the 180s default.
+# A dozen or more tool calls in one turn; 180s has been too short.
 timeout_seconds: 300
 stub_sets: [human-channels, deferred-work]
 seed:
