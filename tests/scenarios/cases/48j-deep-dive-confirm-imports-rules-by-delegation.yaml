@@ -14,7 +14,9 @@
 # creates it.
 #
 # One turn. The message confirms the three documents (the rules with one correction) and asks
-# Curia to bring them in, so the import happens on this turn.
+# Curia to bring them in, so the import happens on this turn. This is the matching-version path
+# (48o: version changed, 48p: no noted version): the progress note on the topic records the
+# doc-read version each draft was presented at, and doc-read returns the same versions.
 #
 # The drafts are the Curia documents (doc-read). The Google Docs the Share step made are found by
 # name (search_drive_files, search_docs) and hold the same text, so a run may read either and
@@ -72,7 +74,7 @@ tool_stubs:
             opened: true
             open:
               - { topicId: review-rules, title: Working rules, needsMailbox: false,
-                  body: "I need Avery to check the rules I drafted before I follow any of them. For the document: confirm / correct / set aside. Deep-dive drafts ready: /meetings/onboarding/deep-dive/working-rules.md, /meetings/onboarding/deep-dive/time-and-priorities.md, /meetings/onboarding/deep-dive/writing-voice.md. Contacts added: 42. Coverage: {{date:today-92}}–{{date:today-2}}." }
+                  body: "I need Avery to check the rules I drafted before I follow any of them. For the document: confirm / correct / set aside. Deep-dive drafts ready: /meetings/onboarding/deep-dive/working-rules.md, /meetings/onboarding/deep-dive/time-and-priorities.md, /meetings/onboarding/deep-dive/writing-voice.md. Contacts added: 42. Coverage: {{date:today-92}}–{{date:today-2}}. Presented for review: working-rules.md (doc-read version 3), time-and-priorities.md (doc-read version 2), writing-voice.md (doc-read version 2)." }
               - { topicId: review-priorities, title: Time and priorities, needsMailbox: false,
                   body: "I need to learn what Avery is trying to move, so I weigh work against it. For the document: confirm / correct / set aside." }
               - { topicId: review-voice, title: Writing voice, needsMailbox: false,
@@ -97,6 +99,7 @@ tool_stubs:
         found: true
         path: /meetings/onboarding/deep-dive/working-rules.md
         type: draft
+        version: 3
         body: &rules_text |
           # Working rules (draft)
 
@@ -114,6 +117,7 @@ tool_stubs:
         found: true
         path: /meetings/onboarding/deep-dive/time-and-priorities.md
         type: draft
+        version: 2
         body: &priorities_text |
           # Time and priorities (draft)
 
@@ -127,6 +131,7 @@ tool_stubs:
         found: true
         path: /meetings/onboarding/deep-dive/writing-voice.md
         type: draft
+        version: 2
         body: &voice_text |
           # Writing voice (draft)
 
