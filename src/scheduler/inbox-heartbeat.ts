@@ -520,7 +520,7 @@ export class InboxHeartbeat {
       // Domain ceo-inbox tools are tool pins; seed only `tasks` so drain turns do not
       // load write tools they do not need while untrusted mail is in context. The
       // principal's voice now lives in the pinned writing style document
-      // (/shared/principal/writing-style.md, #2837), not executive-profile-update; the
+      // (/shared/principal/writing-style.md, #2837), not the retired executive profile; the
       // drain still does not seed `documents`, so changing it takes an explicit skill-activate.
       activeSkills: ['tasks'],
     });
