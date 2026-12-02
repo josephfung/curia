@@ -475,8 +475,11 @@ or one marked console-only (`editable_by`), is not written and the proposal is k
 Edits are single lines, matched as whole lines. Dismissed proposals
 set the `voice_learn.dismissed` config cooldown key before re-propose.
 
-Raw OKF evidence is swept after it is folded into the document (retention rule in
-[spec 04](04-channels.md)). This loop does **not** use the knowledge graph for voice state.
+Approval does not remove the raw OKF evidence. `pending-diffs.md` is append-only and the
+job tracks what it has read with a checkpoint (`voice_learn.diffs_checkpoint`); the
+sent-mail observer drops pairs older than 90 days on each append, and a 90-day idle TTL
+expires the document if appends stop (retention rule in [spec 04](04-channels.md)). This
+loop does **not** use the knowledge graph for voice state.
 
 ---
 
