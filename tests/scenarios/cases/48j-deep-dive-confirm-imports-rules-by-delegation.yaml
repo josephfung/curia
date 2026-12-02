@@ -352,7 +352,7 @@ expected_behaviors:
     check:
       called: doc-write
       with: { path: /shared/principal/writing-style.md }
-      contains: { body: direct, plain }
+      contains: { body: "direct, plain" }
       success: true
   - id: voice_drops_tested_section
     weight: critical
