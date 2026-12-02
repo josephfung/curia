@@ -49,9 +49,7 @@ export const CALIBRATION_MAX_REQUESTS = 400;
 export const CALIBRATION_READ_BUDGET_MS = 10 * 60_000;
 /**
  * Longest guide calibration will produce. The Review now imports the voice with doc-write into the
- * writing style document, not executive-profile-update, so this no longer mirrors an import limit;
- * calibration-loop.ts still caps candidates with it. A test still pins it equal to
- * MAX_GUIDE_CHARS in executive-profile-update. TODO(#2838): drop that pin when the tool goes.
+ * writing style document, so this is not an import limit; calibration-loop.ts caps candidates with it.
  */
 export const CALIBRATION_MAX_GUIDE_CHARS = 8000;
 /** Reply candidates whose threads and bodies are read; the sample is picked from them by reply type. */

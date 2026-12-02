@@ -7,7 +7,6 @@ import {
   type LoopDeps,
 } from '../../../../src/onboarding/deep-dive/calibration-loop.js';
 import { CALIBRATION_MAX_GUIDE_CHARS } from '../../../../src/onboarding/deep-dive/limits.js';
-import { MAX_GUIDE_CHARS } from '../../../../skills/executive-profile/tools/executive-profile-update/handler.js';
 import type { EditsCase } from '../../../../src/onboarding/deep-dive/calibration-prompts.js';
 import type { CalibrationCase } from '../../../../src/onboarding/deep-dive/calibration-sample.js';
 
@@ -50,12 +49,6 @@ function deps(over: Partial<LoopDeps> & { edits?: Array<VoiceGuideEdit[] | null>
   const d: LoopDeps = { draft, proposeEdits, judge, logger: createSilentLogger() };
   return { d, draft, proposeEdits, judge };
 }
-
-describe('CALIBRATION_MAX_GUIDE_CHARS', () => {
-  it('is the importer\'s guide limit', () => {
-    expect(CALIBRATION_MAX_GUIDE_CHARS).toBe(MAX_GUIDE_CHARS);
-  });
-});
 
 describe('runCalibrationRounds', () => {
   it('keeps a round whose edits win on the held-back set, and stops when the next proposes nothing', async () => {

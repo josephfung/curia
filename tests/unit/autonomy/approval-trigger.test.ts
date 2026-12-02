@@ -76,7 +76,7 @@ describe('buildDescription', () => {
     ['contact-merge', { primary_contact_id: 'a', secondary_contact_id: 'b' }, 'Merge contacts'],
     ['contact-set-tier', { contact_id: 'a', tier: 'trusted' }, 'Change a contact\'s trust tier'],
     ['contact-set-role', { contact_id: 'a', role: 'Board member' }, 'Change a contact\'s role'],
-    ['executive-profile-update', { writing_voice: { tone: ['warm'] } }, 'Update the principal\'s profile'],
+    ['scheduler-cancel', { job_id: 'j-1' }, 'Schedule job'],
     ['calendar-create-hold', { calendarId: 'c1', start: 's', end: 'e' }, 'Place a calendar hold'],
   ])('describes %s', (tool, input, expected) => {
     expect(buildDescription(tool, input)).toBe(expected);

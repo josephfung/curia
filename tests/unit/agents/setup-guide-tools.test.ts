@@ -27,7 +27,7 @@ describe('setup guide tools (#2358)', () => {
   it.each([
     'behavioral-preferences-update',
     'memory-store',
-    'executive-profile-update',
+    'email-send',
     'contact-update',
     'scheduler-create',
     'scheduler-cancel',

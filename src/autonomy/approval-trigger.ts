@@ -165,7 +165,6 @@ const VERB_RULES: Array<{ test: (name: string) => boolean; verb: string }> = [
   { test: (n) => n === 'contact-merge', verb: 'Merge contacts' },
   { test: (n) => n === 'contact-set-tier', verb: 'Change a contact\'s trust tier' },
   { test: (n) => n === 'contact-set-role', verb: 'Change a contact\'s role' },
-  { test: (n) => n === 'executive-profile-update', verb: 'Update the principal\'s profile' },
   { test: (n) => n === 'calendar-create-hold', verb: 'Place a calendar hold' },
 ];
 
