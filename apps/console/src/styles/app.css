@@ -4001,6 +4001,17 @@ table.records-table tbody tr.active td { background: transparent; }
 .setup-choice b { display: block; font-weight: 600; font-size: 14px; }
 .setup-choice-desc { display: block; font-size: 12.5px; color: var(--app-fg-muted); }
 .setup-tag { font-size: 11px; color: var(--app-teal); font-weight: 600; margin-left: 6px; }
+/* A card with a control beside it, outside the radio (a voice's play button, #2834). */
+.setup-choice-row { display: flex; gap: 8px; align-items: stretch; }
+.setup-choice-row .setup-choice { flex: 1; min-width: 0; }
+
+/* Spoken voice (#2834): play buttons and the custom voice. */
+.voice-play { align-self: center; flex: none; min-width: 84px; }
+.voice-custom { max-width: 520px; margin: 0 0 8px; }
+.voice-custom summary { cursor: pointer; font-size: 13px; color: var(--app-fg-muted); }
+.voice-field { max-width: 520px; margin-top: 10px; }
+.voice-input-row { display: flex; align-items: center; gap: 8px; }
+.voice-input-row input { flex: 1; min-width: 0; }
 
 .setup-status { font-size: 13px; margin: 18px 0 0; color: var(--app-fg-muted); }
 .setup-status.ok { color: var(--app-teal); }

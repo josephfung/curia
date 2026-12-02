@@ -11,6 +11,11 @@ import type { FastifyInstance } from 'fastify';
  *
  * `style-src-attr 'unsafe-inline'` is required for React's `style={{…}}` props.
  * Scripts remain strict (`script-src 'self'`) — the main XSS mitigation goal of #130.
+ *
+ * `media-src 'self' blob:` lets Settings → Spoken voice play its recorded samples
+ * (same-origin files) and live previews (a `blob:` URL of the synthesized wav). Without
+ * it, media falls back to `default-src 'none'` and every sample is refused (#2834).
+ * Media sources cannot execute script.
  */
 export const CONSOLE_CONTENT_SECURITY_POLICY = [
   "default-src 'none'",
@@ -19,6 +24,7 @@ export const CONSOLE_CONTENT_SECURITY_POLICY = [
   "style-src-attr 'unsafe-inline'",
   "font-src https://fonts.gstatic.com",
   "img-src 'self'",
+  "media-src 'self' blob:",
   "connect-src 'self'",
   "manifest-src 'self'",
   "worker-src 'self'",

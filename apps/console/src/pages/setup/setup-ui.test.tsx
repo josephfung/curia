@@ -10,7 +10,7 @@ import { ChoiceGroup } from './setup-ui.js';
 
 type Route = 'app' | 'signal' | 'sms' | 'phone';
 
-function Harness({ initial, withPhone = false, disabled = false }: { initial: Route | null; withPhone?: boolean; disabled?: boolean }): JSX.Element {
+function Harness({ initial, withPhone = false, disabled = false, trailing = false }: { initial: Route | null; withPhone?: boolean; disabled?: boolean; trailing?: boolean }): JSX.Element {
   const [value, setValue] = useState<Route | null>(initial);
   return (
     <ChoiceGroup<Route>
@@ -19,7 +19,7 @@ function Harness({ initial, withPhone = false, disabled = false }: { initial: Ro
       value={value}
       onChange={setValue}
       options={[
-        { value: 'app', title: 'Curia app', description: 'a' },
+        { value: 'app', title: 'Curia app', description: 'a', trailing: trailing ? <button type="button">Play</button> : undefined },
         { value: 'signal', title: 'Signal', description: 's' },
         { value: 'sms', title: 'Text message', description: 't' },
         ...(withPhone ? [{ value: 'phone' as const, title: 'Phone', description: 'coming soon', disabled: true }] : []),
@@ -31,11 +31,11 @@ function Harness({ initial, withPhone = false, disabled = false }: { initial: Ro
 let root: Root | null = null;
 let host: HTMLDivElement | null = null;
 
-function mount(initial: Route | null, withPhone = false, disabled = false): void {
+function mount(initial: Route | null, withPhone = false, disabled = false, trailing = false): void {
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
-  act(() => root!.render(<Harness initial={initial} withPhone={withPhone} disabled={disabled} />));
+  act(() => root!.render(<Harness initial={initial} withPhone={withPhone} disabled={disabled} trailing={trailing} />));
 }
 
 afterEach(() => {
@@ -53,6 +53,13 @@ function press(el: HTMLElement, key: string): void {
 }
 
 describe('ChoiceGroup', () => {
+  it("takes no pick from an arrow key on a card's side control", () => {
+    mount('app', false, false, true);
+    const play = Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find((b) => b.textContent === 'Play')!;
+    press(play, 'ArrowDown');
+    expect(checked()).toEqual([radios()[0]!.textContent]);
+  });
+
   it('has one tab stop: the checked card', () => {
     mount('signal');
     expect(radios().map((r) => r.tabIndex)).toEqual([-1, 0, -1]);
