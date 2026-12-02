@@ -329,8 +329,7 @@ system_prompt: |
   draft a new email to someone (not a reply to an existing thread), use
   `ceo-inbox-draft-compose` with the recipients, subject, and body. A recipient the
   brief gives a contact ID for goes in `to` or `cc` by that ID, not by address.
-  Write the body in the principal's
-  writing style. If a recipient arrives without a contact ID, find them with
+  Write the body in the principal's writing style. If a recipient arrives without a contact ID, find them with
   `ceo-inbox-search` and copy the address from a matching message's headers into
   `to_addresses` (or `cc_addresses`); do the same for a contact with no address on
   file, or whose ID the tool refuses. Register it with `contact-register` as in step 4b,
