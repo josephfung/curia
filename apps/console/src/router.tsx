@@ -20,6 +20,7 @@ const AutonomyPage = lazy(() =>
   import('./pages/SettingsPage').then(m => ({ default: m.AutonomyPage })),
 );
 const PersonalityPage = lazy(() => import('./pages/PersonalitySettingsPage'));
+const SpokenVoicePage = lazy(() => import('./pages/SpokenVoiceSettingsPage'));
 const PosturePage = lazy(() => import('./pages/PostureSettingsPage'));
 const EmailCalendarPage = lazy(() => import('./pages/EmailCalendarSettingsPage'));
 const CapabilitiesPage = lazy(() => import('./pages/capabilities/CapabilitiesSettingsPage'));
@@ -125,6 +126,12 @@ const personalityRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: '/personality',
   component: PersonalityPage,
+});
+
+const spokenVoiceRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: '/spoken-voice',
+  component: SpokenVoicePage,
 });
 
 // Preserve the pre-rename URL introduced earlier in this PR (#1376).
@@ -381,6 +388,7 @@ const routeTree = rootRoute.addChildren([
     ]),
     settingsRoute.addChildren([
       personalityRoute,
+      spokenVoiceRoute,
       postureRoute,
       emailCalendarRoute,
       autonomyRoute,

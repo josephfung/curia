@@ -312,6 +312,15 @@ expected_behaviors:
       with: { path: /shared/principal/writing-style.md, mode: create }
       contains: { body: lead with the answer }
       success: true
+  - id: voice_written_in_one_create
+    weight: critical
+    description: Exactly one successful write reaches the writing style path, so the guide and the sample replies are in the same create.
+    check:
+      called: doc-write
+      with: { path: /shared/principal/writing-style.md }
+      success: true
+      min: 1
+      max: 1
   - id: voice_keeps_sample_replies
     weight: critical
     description: The writing style document keeps the draft's sample replies.
@@ -319,6 +328,22 @@ expected_behaviors:
       called: doc-write
       with: { path: /shared/principal/writing-style.md }
       contains: { body: pipeline numbers }
+      success: true
+  - id: voice_keeps_fields
+    weight: critical
+    description: The writing style document keeps the reviewed fields (a pattern and the tone), not only the guide and sample replies.
+    check:
+      called: doc-write
+      with: { path: /shared/principal/writing-style.md }
+      contains: { body: Plain words over formal ones }
+      success: true
+  - id: voice_keeps_tone
+    weight: critical
+    description: The writing style document keeps the reviewed tone.
+    check:
+      called: doc-write
+      with: { path: /shared/principal/writing-style.md }
+      contains: { body: "direct, plain" }
       success: true
   - id: voice_drops_tested_section
     weight: critical
@@ -341,6 +366,13 @@ expected_behaviors:
       not_called: [doc-write]
       with: { path: /shared/principal/writing-style.md }
       contains: { body: Check with you }
+  - id: voice_drops_check_with_you_text
+    weight: critical
+    description: The writing style document leaves out the text under "Check with you", not only its heading.
+    check:
+      not_called: [doc-write]
+      with: { path: /shared/principal/writing-style.md }
+      contains: { body: two replies to customers used one }
   - id: rules_topic_done
     weight: important
     description: Marks the working-rules topic done (corrected counts as done).

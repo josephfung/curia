@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Link } from '@tanstack/react-router';
 import { apiFetch } from '../api';
 import { SettingsLayout } from './SettingsPage';
 import { ToneStyleField, DetailSlider } from '../components/settings/ToneFields';
@@ -9,7 +10,6 @@ import {
   type ConfigHistoryEntry,
 } from '../components/settings/ConfigHistory';
 import { fallbackEmailSignature, type LocalIdentity } from './wizard-utils';
-import { VoicePicker } from './VoicePicker';
 import { validateNonEmptyName, validateToneStyle, type LengthLimits } from './wizard-utils';
 
 interface VersionMeta {
@@ -244,7 +244,10 @@ function PersonalitySection() {
             idPrefix="asst"
           />
 
-          <VoicePicker allowOverride />
+          <p className="settings-muted-hint">
+            How Curia sounds on calls is on its own page:{' '}
+            <Link to="/settings/spoken-voice">Spoken voice</Link>.
+          </p>
           <div className="autonomy-control">
             <ChangeNoteField id="asst-identity-note" value={identityNote} onChange={setIdentityNote} />
             <div className="autonomy-save-row">

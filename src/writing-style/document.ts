@@ -6,7 +6,7 @@
 // where the document lives and how to read/write it with optimistic concurrency.
 
 import type { WorkingDocsRepo } from '../db/working-docs-repo.js';
-import { isConsoleOnlyMarked } from '../memory/console-only-docs.js';
+import { editableBy } from '../memory/console-only-docs.js';
 
 export const WRITING_STYLE_PATH = '/shared/principal/writing-style.md';
 export const WRITING_STYLE_DOC_TYPE = 'agent-settings';
@@ -35,11 +35,11 @@ export async function writeWritingStyle(
   agentId?: string,
 ): Promise<WriteWritingStyleResult> {
   if (expectedVersion !== null) {
-    // Honour the generic console-only lock (`editable_by: console`, #2360): if the principal
-    // set this document to be edited only in the console, no agent-side writer changes it.
-    // This is the same lock doc-write enforces, not a path-specific guard.
+    // Honour the generic console-only lock (#2360): if the principal set this document to be
+    // edited only in the console, no agent-side writer changes it. Key presence is the lock, as in
+    // doc-write's consoleOnlyWriteError (any value, a blank one included, fails closed).
     const live = await repo.read(WRITING_STYLE_PATH);
-    if (live && isConsoleOnlyMarked(live.frontmatter)) return { ok: false, reason: 'console-only' };
+    if (live && editableBy(live.frontmatter) !== undefined) return { ok: false, reason: 'console-only' };
     // Stamp the writer on updates as well as creates, so the row names who last changed it.
     const result = await repo.update(WRITING_STYLE_PATH, {
       body,
@@ -70,9 +70,10 @@ export async function writeWritingStyle(
     return { ok: true, version: created.version };
   } catch (err) {
     // A concurrent writer took the unique path between our check and the insert.
-    // Only treat it as a lost race if their live document is now visible;
-    // any other failure is a real error and propagates.
-    if (await repo.read(WRITING_STYLE_PATH)) {
+    // Only a duplicate-path violation (23505) with their live document visible is a lost race.
+    // Any other failure, a dropped connection included, may have committed our write: it propagates
+    // rather than being reported as "nothing was changed".
+    if ((err as { code?: string }).code === '23505' && (await repo.read(WRITING_STYLE_PATH))) {
       return { ok: false, reason: 'conflict' };
     }
     throw err;

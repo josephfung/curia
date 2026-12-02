@@ -98,4 +98,12 @@ describe('writing-style document', () => {
     repo.read.mockResolvedValue(doc());
     expect(await writeWritingStyle(repo, 'x', null)).toEqual({ ok: false, reason: 'conflict' });
   });
+
+  it('writeWritingStyle propagates a non-duplicate create error even when the document is visible', async () => {
+    const repo = fakeRepo();
+    // A dropped connection may have committed our own write: not a conflict.
+    repo.create.mockRejectedValue(Object.assign(new Error('connection terminated'), { code: '57P01' }));
+    repo.read.mockResolvedValue(doc());
+    await expect(writeWritingStyle(repo, 'x', null)).rejects.toThrow('connection terminated');
+  });
 });

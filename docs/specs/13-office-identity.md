@@ -17,7 +17,7 @@ The key principle:
 
 > **Character is a property of the office, not of each agent.**
 
-The office has one writing voice, and every agent that writes outward uses it (#2143). The spoken voice is separate: it is chosen under Behaviour → Personality and applies to the next call (#2470). The
+The office has one writing voice, and every agent that writes outward uses it (#2143). The spoken voice is separate: it is chosen under Behaviour → Spoken voice and applies to the next call (#2470). The
 coordinator gets the identity block as who it is; every other agent gets the same contract
 in writes-as mode (see [Specialists](#specialists)), because its own YAML already says what
 it is. Until #2143, specialist agents had no identity block at all, and messages they wrote
@@ -470,7 +470,9 @@ those edits to the current document body and writes it through `ctx.workingDocs`
 expecting the version it read; when no document exists yet, approval creates it. If an
 edit's current line is no longer in the document (or now appears twice), or the
 document changed in the meantime, approval writes nothing and keeps the proposal: stale
-lines are named, and a version conflict asks the principal to retry. Edits are single lines, matched as whole lines. Dismissed proposals
+lines are named, and a version conflict asks the principal to retry. An archived document,
+or one marked console-only (`editable_by`), is not written and the proposal is kept.
+Edits are single lines, matched as whole lines. Dismissed proposals
 set the `voice_learn.dismissed` config cooldown key before re-propose.
 
 Raw OKF evidence is swept after it is folded into the document (retention rule in
