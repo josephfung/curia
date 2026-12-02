@@ -102,18 +102,20 @@ export function validateToneStyle(text: string): string | null {
 // block renders, so the preview never drifts from what Curia is told.
 export interface LengthLimits {
   rows: ReadonlyArray<{ id: string; label: string }>;
-  bands: ReadonlyArray<{ maxVerbosity: number; label: string; limits: Readonly<Record<string, string>> }>;
+  bands: ReadonlyArray<{ maxVerbosity: number; label: string; example: string; limits: Readonly<Record<string, string>> }>;
 }
 
-// The preview under the Detail slider: the band's name and each channel's limit.
+// The preview under the Detail slider: the band's name, a sentence on what a reply at that
+// band looks like, and each channel's limit.
 export function lengthPreview(
   table: LengthLimits,
   verbosity: number,
-): { band: string; lines: Array<{ label: string; limit: string }> } | null {
+): { band: string; example: string; lines: Array<{ label: string; limit: string }> } | null {
   const band = table.bands.find(b => verbosity <= b.maxVerbosity) ?? table.bands[table.bands.length - 1];
   if (!band) return null;
   return {
     band: band.label,
+    example: band.example,
     lines: table.rows.map(r => ({ label: r.label, limit: band.limits[r.id] ?? '' })),
   };
 }

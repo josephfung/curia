@@ -43,11 +43,12 @@ describe('lengthPreview (#2143)', () => {
     bands: DETAIL_BANDS,
   };
 
-  it('shows the band and each channel limit the identity block gives at that setting', () => {
+  it('shows the band, its example and each channel limit the identity block gives at that setting', () => {
     for (const verbosity of [0, 25, 26, 50, 51, 75, 76, 100]) {
       const preview = lengthPreview(table, verbosity)!;
       const band = detailBand(verbosity);
       expect(preview.band).toBe(band.label);
+      expect(preview.example).toBe(band.example);
       expect(preview.lines).toEqual(LENGTH_ROWS.map(row => ({ label: LENGTH_ROW_LABELS[row], limit: band.limits[row] })));
     }
   });

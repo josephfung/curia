@@ -30,11 +30,19 @@ describe('length table (#2143)', () => {
       .toEqual(['Brief', 'Brief', 'Concise', 'Concise', 'Adaptive', 'Adaptive', 'Thorough', 'Thorough']);
   });
 
-  it('never renders an empty or undefined limit', () => {
+  it('never renders an empty or undefined limit or example', () => {
     for (const band of DETAIL_BANDS) {
+      expect(band.example.trim().length, `${band.label} example`).toBeGreaterThan(0);
       for (const row of LENGTH_ROWS) expect(band.limits[row].trim().length, `${band.label} ${row}`).toBeGreaterThan(0);
     }
     for (const text of TURN_LENGTH_REMINDER_TEXTS) expect(text).not.toMatch(/undefined|: $/);
+  });
+
+  it('keeps the console example out of the prompt: rewording it must not change behavior', () => {
+    for (const band of DETAIL_BANDS) {
+      const prompt = [...lengthSectionLines(band.maxVerbosity), ...TURN_LENGTH_REMINDER_TEXTS].join('\n');
+      expect(prompt, band.label).not.toContain(band.example);
+    }
   });
 
   it('renders the block section: header, one line per channel row, the exception and the content line', () => {
