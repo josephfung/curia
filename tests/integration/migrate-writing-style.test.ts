@@ -22,18 +22,21 @@ describeIf('writing-style conversion from the executive profile', () => {
   // cleanup must never touch a database the guard rejected.
   let guardPassed = false;
   let savedCurrentVersionId: number | null = null;
-  // The shared directory log's body before the test (null = it did not exist).
-  let savedLogBody: string | null = null;
+  // Whatever rows (archived ones included) already sat at the document's path and at its
+  // shared directory log, snapshotted whole before the test and put back exactly after it.
+  let savedRows: Record<string, unknown>[] = [];
 
   async function cleanDocs(): Promise<void> {
-    await pool.query('DELETE FROM working_documents WHERE path = $1', [WRITING_STYLE_PATH]);
-    // The directory log is shared and may predate this test: put it back exactly as it was
-    // (delete it only if the test created it) instead of dropping other entries.
-    const logPath = logPathForDocument(WRITING_STYLE_PATH);
-    if (savedLogBody === null) {
-      await pool.query('DELETE FROM working_documents WHERE path = $1', [logPath]);
-    } else {
-      await pool.query('UPDATE working_documents SET body = $2 WHERE path = $1', [logPath, savedLogBody]);
+    const paths = [WRITING_STYLE_PATH, logPathForDocument(WRITING_STYLE_PATH)];
+    await pool.query('DELETE FROM working_documents WHERE path = ANY($1)', [paths]);
+    for (const row of savedRows) {
+      const cols = Object.keys(row);
+      const placeholders = cols.map((_, i) => `$${i + 1}`);
+      // Column names come from the row read back from the table, never from input.
+      await pool.query(
+        `INSERT INTO working_documents (${cols.map((c) => `"${c}"`).join(', ')}) VALUES (${placeholders.join(', ')})`,
+        cols.map((c) => row[c]),
+      );
     }
   }
 
@@ -55,11 +58,11 @@ describeIf('writing-style conversion from the executive profile', () => {
     docs = new WorkingDocsRepo(pool, logger);
     const { rows } = await pool.query<{ version_id: number }>('SELECT version_id FROM executive_profile_current');
     savedCurrentVersionId = rows[0]?.version_id ?? null;
-    const log = await pool.query<{ body: string }>(
-      'SELECT body FROM working_documents WHERE path = $1',
-      [logPathForDocument(WRITING_STYLE_PATH)],
+    const saved = await pool.query<Record<string, unknown>>(
+      'SELECT * FROM working_documents WHERE path = ANY($1)',
+      [[WRITING_STYLE_PATH, logPathForDocument(WRITING_STYLE_PATH)]],
     );
-    savedLogBody = log.rows[0]?.body ?? null;
+    savedRows = saved.rows;
   });
 
   beforeEach(async () => {

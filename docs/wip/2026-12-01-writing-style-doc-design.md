@@ -150,4 +150,4 @@ Adversarial scenarios land with PR 1, since that's the PR that makes the documen
 ## Open risks
 
 - **Coordinator prompt budget.** If pinning the document doesn't fit, the coordinator delegates writes to ceo-inbox and doesn't pin it. Decided while implementing PR 1, by measuring.
-- **Guide size per turn.** The guide is capped at 8000 characters and the document adds sample replies, so a large document costs every ceo-inbox turn. The pinned-context warning is at 16k. `CALIBRATION_MAX_GUIDE_CHARS` claims a test keeps it equal to `MAX_GUIDE_CHARS`, but no such test exists. When `MAX_GUIDE_CHARS` is retired, the calibration cap becomes the only guide cap. It needs a comment saying so.
+- **Guide size per turn.** The guide is capped at 8000 characters and the document adds sample replies, so a large document costs every ceo-inbox turn. The pinned-context warning is at 16k. `CALIBRATION_MAX_GUIDE_CHARS` is pinned equal to `MAX_GUIDE_CHARS` by `calibration-loop.test.ts`. When `MAX_GUIDE_CHARS` is retired, the calibration cap becomes the only guide cap. It needs a comment saying so.

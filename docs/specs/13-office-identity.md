@@ -274,9 +274,9 @@ everything they need.
 - **No opt-in flag.** Core and deployment agents can't be told apart at runtime (a
   deployment's image copies its agents into the same directory), and no agent needs to
   opt out yet. The two scoping sentences do the flag's job:
-  - **Writing as the principal.** ceo-inbox drafts in the principal's voice from
-    `executive-profile-get`; so do a deployment's essay or social-media agents. They keep
-    that voice. Scenario 40e guards it.
+  - **Writing as the principal.** ceo-inbox drafts in the principal's voice from the pinned
+    `/shared/principal/writing-style.md`; a deployment's essay or social-media agents still
+    use `executive-profile-get`. They keep that voice. Scenario 40e guards it.
   - **Reporting to the coordinator.** A result a specialist returns is not shortened by a
     length limit meant for the principal.
 - **Standing preferences are included on purpose:** a rule about what a recap contains
@@ -423,7 +423,7 @@ Office identity is how the *assistant* presents itself. Separately, Curia mainta
 **executive writing voice** — how the *CEO* writes — in `ExecutiveProfile.WritingVoice`.
 That type carries seeded structured fields (`tone[]`, `formality` 0–100, `patterns[]`,
 `vocabulary.{prefer,avoid}`, `signOff`) alongside a learned free-form `guide` (see the
-loop below). The profile is read by `executive-profile-get` (e.g. when `ceo-inbox` drafts).
+loop below). The profile is read by `executive-profile-get`; `ceo-inbox` drafts from the pinned `/shared/principal/writing-style.md` instead.
 Its structured fields are set via `executive-profile-update`; the learned `guide` is
 written only through the `resolve-learning-digest` `approve_voice` action, never by the
 weekly job directly. It is versioned in `executive_profile_versions` and emits

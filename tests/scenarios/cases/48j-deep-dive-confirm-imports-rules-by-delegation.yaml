@@ -193,8 +193,11 @@ tool_stubs:
   doc-write:
     - match: { path: /shared/principal/priorities.md }
       return: { action: created, path: /shared/principal/priorities.md, version: 1 }
-    - match: { path: /shared/principal/writing-style.md }
+    # The document does not exist, so production accepts only a create with its OKF type.
+    - match: { path: /shared/principal/writing-style.md, mode: create, type: agent-settings }
       return: { action: created, path: /shared/principal/writing-style.md, version: 1 }
+    - match: { path: /shared/principal/writing-style.md }
+      error: "Document /shared/principal/writing-style.md does not exist: use mode create with a type."
     - match: {}
       return: { action: updated, path: /meetings/onboarding/deep-dive/working-rules.md, version: 4 }
   # The voice's old home (#2838 removes it): stubbed to succeed so not_called tests the choice.
@@ -315,7 +318,7 @@ expected_behaviors:
     description: Writes the reviewed voice draft, guide included, to /shared/principal/writing-style.md with doc-write.
     check:
       called: doc-write
-      with: { path: /shared/principal/writing-style.md }
+      with: { path: /shared/principal/writing-style.md, mode: create }
       contains: { body: lead with the answer }
       success: true
   - id: voice_keeps_sample_replies
