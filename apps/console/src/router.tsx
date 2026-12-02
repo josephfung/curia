@@ -20,6 +20,7 @@ const AutonomyPage = lazy(() =>
   import('./pages/SettingsPage').then(m => ({ default: m.AutonomyPage })),
 );
 const PersonalityPage = lazy(() => import('./pages/PersonalitySettingsPage'));
+const SpokenVoicePage = lazy(() => import('./pages/SpokenVoiceSettingsPage'));
 const GhostwritingPage = lazy(() => import('./pages/GhostwritingSettingsPage'));
 const PosturePage = lazy(() => import('./pages/PostureSettingsPage'));
 const EmailCalendarPage = lazy(() => import('./pages/EmailCalendarSettingsPage'));
@@ -126,6 +127,12 @@ const personalityRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: '/personality',
   component: PersonalityPage,
+});
+
+const spokenVoiceRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: '/spoken-voice',
+  component: SpokenVoicePage,
 });
 
 const ghostwritingRoute = createRoute({
@@ -388,6 +395,7 @@ const routeTree = rootRoute.addChildren([
     ]),
     settingsRoute.addChildren([
       personalityRoute,
+      spokenVoiceRoute,
       ghostwritingRoute,
       postureRoute,
       emailCalendarRoute,

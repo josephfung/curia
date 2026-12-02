@@ -9,6 +9,8 @@ export interface ChoiceOption<T extends string> {
   tag?: string;
   /** Shown but not selectable (e.g. a route that is coming soon); skipped by the arrow keys. */
   disabled?: boolean;
+  /** A control beside the card, outside the radio (e.g. a voice's play button). */
+  trailing?: ReactNode;
 }
 
 /**
@@ -32,6 +34,8 @@ export function ChoiceGroup<T extends string>(props: {
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>): void {
     const step = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : 0;
     if (step === 0 || locked) return;
+    // An arrow on a card's side control is not a pick.
+    if (!refs.current.includes(e.target as HTMLButtonElement)) return;
     e.preventDefault();
     const from = refs.current.findIndex((el) => el === document.activeElement);
     let next = from >= 0 ? from : tabStop;
@@ -47,25 +51,30 @@ export function ChoiceGroup<T extends string>(props: {
 
   return (
     <div className="setup-choices" role="radiogroup" aria-label={props.label} aria-disabled={props.disabled ? true : undefined} onKeyDown={onKeyDown}>
-      {options.map((o, i) => (
-        <button
-          key={o.value}
-          ref={(el) => { refs.current[i] = el; }}
-          type="button"
-          role="radio"
-          aria-checked={o.value === value && !o.disabled}
-          aria-disabled={o.disabled || locked ? true : undefined}
-          tabIndex={i === tabStop ? 0 : -1}
-          className="setup-choice"
-          onClick={() => { if (!o.disabled && !locked) onChange(o.value); }}
-        >
-          <span className="setup-radio" aria-hidden="true" />
-          <span>
-            <b>{o.title}{o.tag && <span className="setup-tag">{o.tag}</span>}</b>
-            <span className="setup-choice-desc">{o.description}</span>
-          </span>
-        </button>
-      ))}
+      {options.map((o, i) => {
+        const card = (
+          <button
+            key={o.value}
+            ref={(el) => { refs.current[i] = el; }}
+            type="button"
+            role="radio"
+            aria-checked={o.value === value && !o.disabled}
+            aria-disabled={o.disabled || locked ? true : undefined}
+            tabIndex={i === tabStop ? 0 : -1}
+            className="setup-choice"
+            onClick={() => { if (!o.disabled && !locked) onChange(o.value); }}
+          >
+            <span className="setup-radio" aria-hidden="true" />
+            <span>
+              <b>{o.title}{o.tag && <span className="setup-tag">{o.tag}</span>}</b>
+              <span className="setup-choice-desc">{o.description}</span>
+            </span>
+          </button>
+        );
+        return o.trailing === undefined ? card : (
+          <div key={o.value} className="setup-choice-row">{card}{o.trailing}</div>
+        );
+      })}
     </div>
   );
 }

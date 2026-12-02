@@ -24,7 +24,9 @@ key and secret, writes `COMPOSE_PROFILES=voice,speech`, `LIVEKIT_KEYS` and
 `channel.voice.stt_provider=local`, `channel.voice.tts_provider=local`. It does
 not download models. The speech service does that on first start, and the Setup
 page shows the progress. Alba is the voice until the picker saves another.
-Deepgram and Cartesia are optional, chosen on the Voice step as "Use cloud speech".
+Deepgram and Cartesia are optional and are not offered by Setup: set their keys and
+providers under Settings → Channels → Voice, and the Cartesia voice ID under
+Settings → Behaviour → Spoken voice.
 A Bedrock install leaves LiveKit off and still starts the speech service, so
 voice notes are transcribed. Setup's Voice check reports "LiveKit isn't running",
 a rejected key, a download, or an unreachable speech service rather than done.
@@ -104,9 +106,8 @@ pointing here. To turn it on for an install you already have:
    `channel.voice.livekit_api_key` and `channel.voice.livekit_api_secret`.
    The LiveKit values alone do not make calls work: the steps above start only
    the `voice` profile. Either turn on local speech (next section), or enter a
-   Deepgram key, a Cartesia key and a Cartesia voice ID (a UUID, saved as
-   `channel.voice.tts_voice`). The spoken voice is under Behaviour →
-   Personality. Restart Curia after a provider change.
+   Deepgram key and a Cartesia key. The Cartesia voice ID (a UUID, saved as
+   `channel.voice.tts_voice`) is entered under Behaviour → Spoken voice. Restart Curia after a provider change.
 5. On a domain or public proxy install, open `7881/tcp` and `7882/udp` on the host
    firewall.
 
@@ -319,6 +320,7 @@ needs none of them:
 - `channel.voice.cartesia_api_key`
 - `channel.voice.tts_voice` (shown as "Spoken voice") — the Cartesia voice id
   (a UUID) to speak in. Pick one from [play.cartesia.ai](https://play.cartesia.ai).
+  The Channels drawer hides this field: save the ID under Behaviour → Spoken voice.
   Required for Cartesia, so the channel stays disabled until it is set. An older
   install's `cartesia_voice_id` is still read when `tts_voice` is empty.
 
@@ -409,8 +411,13 @@ selection speaks with Pocket. The spoken voice is `channel.voice.tts_voice`;
 Pocket speaks Alba until the picker saves one, and Cartesia falls back to
 `cartesia_voice_id`. It is read
 at the start of each request, so a change applies to the next call. The picker
-is on Setup's Voice step and under Behaviour, Personality. A preview speaks one
-fixed sentence and rejects any text in the request. Pause after punctuation and
+is on Setup's Voice step and under Behaviour, Spoken voice. The six curated
+voices preview from recorded clips ("Hello, I'm Curia.") in
+`apps/console/public/voice-samples`, so they play while the models download;
+re-record them with `scripts/speech/record-voice-samples.sh` when the curated
+voices or the pinned pocket-tts change, and listen before committing (each run
+is a new take). Any other voice previews live: the service speaks one fixed
+sentence and rejects any text in the request. Pause after punctuation and
 Pocket's temperature stay off; there is no setting for either.
 
 The models and the default voice:
