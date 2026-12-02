@@ -419,6 +419,10 @@
       "unstubbed": null,
       "reason": "Made single-turn in #2840; the next paid run re-records coverage."
     },
+    "deep dive rerun version imports nothing": {
+      "unstubbed": null,
+      "reason": "New in #2840; the next paid run records coverage."
+    },
     "deep dive set aside writes nothing": {
       "unstubbed": 0,
       "runs": 1,

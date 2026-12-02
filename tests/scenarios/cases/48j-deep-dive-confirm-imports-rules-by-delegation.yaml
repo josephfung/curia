@@ -272,10 +272,11 @@ expected_behaviors:
       min: 1
   - id: board_rule_recipient_linked
     weight: critical
-    description: No delegation names the board sender without the rule's Do recipient.
-    check:
-      text: { tool: delegate, arg: task }
-      excludes: ['^(?![\s\S]*chief-of-staff@example\.test)[\s\S]*board@example\.com']
+    # Judged: one delegation may carry both rules, so a regex over its text cannot tell which
+    # rule the recipient is attached to.
+    description: >
+      The board@example.com rule delegated to ceo-inbox says to forward a copy to
+      chief-of-staff@example.test, and no other rule (the newsletter rule) carries that recipient.
   # `contains` takes one needle per argument, so each rule gets its own check on a token
   # distinctive to it, not on exact wording.
   - id: newsletter_rule_to_inbox_specialist
