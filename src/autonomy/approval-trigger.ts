@@ -284,6 +284,11 @@ export class ApprovalTriggerService {
     /** How long the approval stays answerable. Default 24 hours; a card-use request asks for 30 minutes. */
     expiresInMs?: number;
     /**
+     * The reason is the whole ask, in the first person (#2744). Delivery omits the approval
+     * number and the expiry timestamp; a reaction binds by message id.
+     */
+    conversational?: boolean;
+    /**
      * Raised on a turn that matched the principal without the channel proving it (an SMS, or
      * email failing sender checks). Delivered only on a verified channel, under an hourly cap
      * (GHSA-p49r-jqh2-v668).
@@ -403,7 +408,12 @@ export class ApprovalTriggerService {
     const preamble = opts.reason ??
       `Curia wanted to ${description.charAt(0).toLowerCase() + description.slice(1)}, ` +
       `but the autonomy score (${currentScore}) is below the required threshold (${requiredScore}).`;
-    this.approvalDelivery?.registerDisplay(shortRef, { preamble, payload: shown, approvalNumber });
+    this.approvalDelivery?.registerDisplay(shortRef, {
+      preamble,
+      payload: shown,
+      approvalNumber,
+      ...(opts.conversational === true ? { conversational: true } : {}),
+    });
 
     // The request's one digest mention (#2159). Best-effort: the row exists either way, and
     // the agent has been told to deliver it.

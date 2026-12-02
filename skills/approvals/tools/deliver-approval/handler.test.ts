@@ -24,6 +24,30 @@ describe('DeliverApprovalHandler', () => {
 
     expect(result.success).toBe(true);
     expect(ctx.approvalDelivery!.deliver).toHaveBeenCalledWith('abcd1234', 'signal');
+    expect((result as { data: string }).data).toMatch(/do not send reminders/i);
+  });
+
+  it('tells the coordinator to send nothing when the card ask is already in this chat (#2744)', async () => {
+    const ctx = makeCtx(
+      { short_ref: 'abcd1234', channel: 'signal' },
+      { delivered: true, channel: 'signal', conversational: true },
+    );
+    ctx.channelId = 'signal';
+    const result = await handler.execute(ctx);
+    expect((result as { data: string }).data).toMatch(/exactly NO_REPLY/);
+    expect((result as { data: string }).data).toMatch(/ask twice/);
+  });
+
+  it('allows one line when the card ask went to a different channel (#2744)', async () => {
+    const ctx = makeCtx(
+      { short_ref: 'abcd1234', channel: 'signal' },
+      { delivered: true, channel: 'signal', conversational: true },
+    );
+    ctx.channelId = 'web';
+    const result = await handler.execute(ctx);
+    const data = (result as { data: string }).data;
+    expect(data).toMatch(/one short line/);
+    expect(data).toMatch(/Do not restate the checkout/);
   });
 
   it('names the channels still available when a send fails, so the agent tries the next', async () => {

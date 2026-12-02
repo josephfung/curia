@@ -560,6 +560,46 @@ describe('OutboundGateway queue (#1380)', () => {
     expect(outboundQueue.deleteByIds).toHaveBeenNthCalledWith(2, ['b']);
   });
 
+  it('binds a queued approval to the provider message before the delivered event (#2744)', async () => {
+    const signalClient = {
+      send: vi.fn().mockResolvedValue('ts-card'),
+      isConnected: vi.fn().mockReturnValue(true),
+    };
+    const bindDeliveryMessage = vi.fn().mockResolvedValue(true);
+    const bus = { publish: vi.fn().mockResolvedValue(undefined), subscribe: vi.fn() };
+    const gateway = new OutboundGateway({
+      signalClient: signalClient as unknown as SignalRpcClient,
+      signalPhoneNumber: '+15555550000',
+      contactService: mocks.contactService,
+      contentFilter: mocks.contentFilter,
+      bus: bus as unknown as EventBus,
+      logger: mocks.logger,
+      actionLogRepo: { bindDeliveryMessage } as never,
+      outboundQueue: {
+        enqueue: vi.fn(),
+        listPending: vi.fn().mockResolvedValue([{
+          id: 'q-card',
+          channel: 'signal',
+          recipient: '+15555550100',
+          payload: { channel: 'signal' as const, recipient: '+15555550100', message: 'The checkout is ready to go.' },
+          approvalActionLogId: 7,
+          systemNotification: true,
+          enqueuedAt: new Date(),
+          expiresAt: new Date(Date.now() + 60_000),
+        }]),
+        deleteByIds: vi.fn().mockResolvedValue(1),
+        deleteExpired: vi.fn(),
+        countPending: vi.fn(),
+      } as unknown as OutboundQueueRepo,
+      outboundQueueReadiness: new Map([['signal', () => true]]),
+    });
+
+    await expect(gateway.flushChannel('signal')).resolves.toEqual({ flushed: 1, skipped: false });
+    expect(signalClient.send).toHaveBeenCalledWith(expect.not.objectContaining({ __approvalActionLogId: 7 }));
+    expect(bindDeliveryMessage).toHaveBeenCalledWith(7, 'signal', 'ts-card');
+    expect(bindDeliveryMessage.mock.invocationCallOrder[0]!).toBeLessThan(bus.publish.mock.invocationCallOrder[0]!);
+  });
+
   it('deletes successful rows then stops so they are not re-sent', async () => {
     const signalClient = {
       send: vi.fn()

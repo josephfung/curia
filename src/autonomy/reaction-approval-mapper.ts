@@ -87,6 +87,29 @@ function lastApprovalIdentifier(
 export const UNRECOGNIZED_REACTION_HINT =
   "That reaction isn't recognized for approvals. React 👍 to approve or 👎 to reject.";
 
+/** A 👍 that arrived after the principal had already approved (#2744). */
+export const ALREADY_APPROVED_ACK = 'Already approved, thanks.';
+/** A reaction that arrived after the principal had already said no. */
+export const ALREADY_DECLINED_ACK = 'Already declined.';
+/** A reaction on an approval that was dismissed, or resolved in a way the line can't name. */
+export const ALREADY_ANSWERED_ACK = 'Already answered, thanks.';
+/** A reaction on an approval whose time has run out (#2744). */
+export const EXPIRED_REACTION_ACK = 'That one expired. Want me to ask again?';
+
+/**
+ * One line back when the principal reacts to an approval that is no longer open (#2744).
+ * An approval they already granted says so, even if its expiry has also passed: "expired"
+ * would undo the yes they just gave.
+ */
+export function staleReactionAck(row: Pick<ActionLogRow, 'outcome' | 'expiresAt'>): string {
+  if (row.outcome === 'approved') return ALREADY_APPROVED_ACK;
+  if (row.outcome === 'denied' || row.outcome === 'rejected') return ALREADY_DECLINED_ACK;
+  if (row.outcome === 'expired' || (row.expiresAt != null && row.expiresAt.getTime() <= Date.now())) {
+    return EXPIRED_REACTION_ACK;
+  }
+  return ALREADY_ANSWERED_ACK;
+}
+
 const STALE_SEND_APPROVAL_NOTICE =
   'That approval no longer matches the address that was shown, so nothing was sent. Ask again if you still want it sent.';
 
@@ -159,10 +182,7 @@ export class ReactionApprovalMapper {
     // conversationId is advisory only (logging) — never used for correlation.
     const row = await this.actionLogRepo.findPendingByDeliveryMessage(channelId, targetMessageId);
     if (!row) {
-      this.log.debug(
-        { channelId, targetMessageId, conversationId },
-        'reaction-approval: no pending approval bound to targetMessageId',
-      );
+      await this.acknowledgeStale(event);
       return;
     }
 
@@ -193,10 +213,50 @@ export class ReactionApprovalMapper {
     const deciderId = resolved?.contactId ?? senderId;
 
     if (intent === 'approve') {
-      await this.approve(row, deciderId, channelId, event.id);
+      await this.approve(row, deciderId, channelId, event);
     } else {
-      await this.deny(row, deciderId, channelId, event.id, { principalSaidNo: true });
+      await this.deny(row, deciderId, channelId, event, { principalSaidNo: true });
     }
+  }
+
+  /**
+   * A reaction on a message that is not a live approval (#2744). Nothing, when the message
+   * was never an approval. One line, when it was and has since been answered or has expired:
+   * silence there is what made the principal answer twice.
+   */
+  private async acknowledgeStale(event: InboundReactionEvent): Promise<void> {
+    const { channelId, senderId, targetMessageId, conversationId } = event.payload;
+    const bound = await this.actionLogRepo.findByDeliveryMessage(channelId, targetMessageId);
+    if (!bound) {
+      this.log.debug(
+        { channelId, targetMessageId, conversationId },
+        'reaction-approval: no pending approval bound to targetMessageId',
+      );
+      return;
+    }
+    if (!isPrincipalIdentity(channelId, senderId, this.principalIdentities)) {
+      this.log.warn(
+        { channelId, senderId, targetMessageId, shortRef: bound.shortRef },
+        'reaction-approval: ignoring reaction from non-principal sender (audited)',
+      );
+      return;
+    }
+    // Pending and still inside its window, yet the live lookup missed it (no expiry). Not a
+    // late reaction, and not safe to decide: the live lookup is what "approve" resolves.
+    const stillOpen = bound.outcome === 'pending_approval'
+      && (bound.expiresAt == null || bound.expiresAt.getTime() > Date.now());
+    if (stillOpen) {
+      this.log.debug(
+        { actionLogId: bound.id, channelId, targetMessageId },
+        'reaction-approval: binding is pending but the live lookup missed it — not deciding',
+      );
+      return;
+    }
+    this.log.info(
+      { actionLogId: bound.id, outcome: bound.outcome, channelId, targetMessageId },
+      'reaction-approval: reaction on a resolved or expired approval',
+    );
+    await this.sendLine(event, staleReactionAck(bound));
   }
 
   /** @internal exported for tests */
@@ -322,6 +382,22 @@ export class ReactionApprovalMapper {
    * channel adapters deliver without mapper-side Slack/Signal branching.
    */
   private async sendUnrecognizedHint(event: InboundReactionEvent): Promise<void> {
+    await this.sendLine(event, UNRECOGNIZED_REACTION_HINT);
+  }
+
+  /** The row was resolved between the lookup and the update. Say what it is now (#2744). */
+  private async ackLostRace(event: InboundReactionEvent, row: ActionLogRow): Promise<void> {
+    let current: ActionLogRow | null = null;
+    try {
+      current = await this.actionLogRepo.findById(row.id);
+    } catch (err) {
+      this.log.warn({ err, rowId: row.id }, 'reaction-approval: could not re-read an approval that lost the race');
+    }
+    await this.sendLine(event, staleReactionAck(current ?? row));
+  }
+
+  /** One line back to the principal who reacted. A publish failure is logged, not thrown. */
+  private async sendLine(event: InboundReactionEvent, content: string): Promise<void> {
     const { conversationId, channelId, senderId } = event.payload;
     try {
       await this.bus.publish(
@@ -330,14 +406,14 @@ export class ReactionApprovalMapper {
           conversationId,
           channelId,
           recipientId: senderId,
-          content: UNRECOGNIZED_REACTION_HINT,
+          content,
           parentEventId: event.id,
         }),
       );
     } catch (err) {
       this.log.warn(
         { err, channelId, senderId },
-        'reaction-approval: failed to publish unrecognized-reaction hint',
+        'reaction-approval: failed to publish reaction reply',
       );
     }
   }
@@ -346,8 +422,9 @@ export class ReactionApprovalMapper {
     row: ActionLogRow,
     deciderId: string,
     channelId: string,
-    parentEventId: string,
+    event: InboundReactionEvent,
   ): Promise<void> {
+    const parentEventId = event.id;
     if (!row.payload) {
       // A pending approval with no stored payload can't be re-executed. Rather
       // than leave the row stuck in pending_approval forever (silent dead end),
@@ -355,7 +432,7 @@ export class ReactionApprovalMapper {
       // accurately reflects the outcome even though the principal reacted approve.
       // Not the principal's no: nothing is recorded for a personal-data ask.
       this.log.error({ rowId: row.id }, 'reaction-approval: cannot approve — null payload; failing closed to deny');
-      await this.deny(row, deciderId, channelId, parentEventId, { principalSaidNo: false });
+      await this.deny(row, deciderId, channelId, event, { principalSaidNo: false });
       return;
     }
 
@@ -379,6 +456,7 @@ export class ReactionApprovalMapper {
         { rowId: row.id, shortRef: row.shortRef },
         'reaction-approval: row already resolved — aborting approve',
       );
+      await this.ackLostRace(event, row);
       return;
     }
 
@@ -440,15 +518,17 @@ export class ReactionApprovalMapper {
     row: ActionLogRow,
     deciderId: string,
     channelId: string,
-    parentEventId: string,
+    event: InboundReactionEvent,
     opts: { principalSaidNo: boolean },
   ): Promise<void> {
+    const parentEventId = event.id;
     const transitioned = await this.actionLogRepo.resolveRow(row.id, 'denied', RESOLVED_BY.principal);
     if (!transitioned) {
       this.log.warn(
         { rowId: row.id, shortRef: row.shortRef },
         'reaction-approval: row already resolved — aborting deny',
       );
+      await this.ackLostRace(event, row);
       return;
     }
 

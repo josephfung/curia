@@ -19,6 +19,22 @@ function list(channels: ApprovalChannel[]): string {
   return channels.length > 0 ? channels.join(', ') : 'none';
 }
 
+/**
+ * What the coordinator is told after a delivery (#2744). A card checkout's message is
+ * already the ask. On the channel the principal is talking on, a second message ("see the
+ * ask above") asks them twice, so the turn ends with nothing further.
+ */
+function deliveredNote(channel: ApprovalChannel, conversational: boolean, conversationChannel: string | undefined): string {
+  const name = CHANNEL_NAMES[channel];
+  if (!conversational) {
+    return `Delivered on ${name}. It will be mentioned once more in the next digest; do not send reminders.`;
+  }
+  if (conversationChannel === channel) {
+    return `Delivered on ${name}. That message is the ask, already in this chat. Your entire reply must be exactly NO_REPLY — another message would ask twice.`;
+  }
+  return `Delivered on ${name}. Do not restate the checkout or point at the ask. If this conversation is not ${name}, one short line that you asked there is enough; otherwise your entire reply is exactly NO_REPLY.`;
+}
+
 export class DeliverApprovalHandler implements ToolHandler {
   async execute(ctx: ToolContext): Promise<ToolResult> {
     if (!ctx.approvalDelivery) {
@@ -37,10 +53,7 @@ export class DeliverApprovalHandler implements ToolHandler {
     try {
       const result = await ctx.approvalDelivery.deliver(shortRef, chosen);
       if (result.delivered) {
-        return {
-          success: true,
-          data: `Delivered on ${CHANNEL_NAMES[chosen]}. It will be mentioned once more in the next digest; do not send reminders.`,
-        };
+        return { success: true, data: deliveredNote(chosen, result.conversational === true, ctx.channelId) };
       }
       switch (result.reason) {
         case 'send_failed':
