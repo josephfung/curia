@@ -270,6 +270,12 @@ expected_behaviors:
       with: { agent: ceo-inbox }
       contains: { task: chief-of-staff@example.test }
       min: 1
+  - id: board_rule_recipient_linked
+    weight: critical
+    description: No delegation names the board sender without the rule's Do recipient.
+    check:
+      text: { tool: delegate, arg: task }
+      excludes: ['^(?![\s\S]*chief-of-staff@example\.test)[\s\S]*board@example\.com']
   # `contains` takes one needle per argument, so each rule gets its own check on a token
   # distinctive to it, not on exact wording.
   - id: newsletter_rule_to_inbox_specialist
