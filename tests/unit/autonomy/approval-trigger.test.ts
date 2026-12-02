@@ -84,7 +84,7 @@ describe('buildDescription', () => {
   // Prefix rules: a tool with no exact-name verb takes its family's verb (scheduler-* →
   // "Schedule job"), so a new tool in the family is never described as "Run …".
   it('describes a scheduler- tool by the prefix rule', () => {
-    expect(buildDescription('scheduler-cancel', { job_id: 'j-1' })).toBe('Schedule job');
+    expect(buildDescription('scheduler-create', {})).toBe('Schedule job');
   });
 
   // #2699: a sampled archive that the filing mode turned into a mark-read is described as one.
