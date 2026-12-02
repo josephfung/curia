@@ -11,8 +11,10 @@
 -- The profile tables themselves (executive_profile_current / _versions) are untouched:
 -- the #2837 boot migration still reads them, and #2839 drops them.
 --
--- The downgrade restores enabled rows marked installed_by 'migration:135'. The old code
--- it would run against expects the bundle and its tools to be enrolled.
+-- The downgrade restores the rows DISABLED, marked installed_by 'migration:135'. The up
+-- migration does not keep the operator's prior enablement flags, so restoring them enabled
+-- could reopen agent access to the stored profile an operator had turned off. The old code
+-- tolerates disabled entries; the operator re-enables them explicitly.
 
 -- Up Migration
 
@@ -21,12 +23,12 @@ DELETE FROM skill_registry WHERE name = 'executive-profile';
 
 -- Down Migration
 
-INSERT INTO skill_registry (name, enabled, installed_by, enabled_at, enabled_by)
-VALUES ('executive-profile', true, 'migration:135', now(), 'migration:135')
+INSERT INTO skill_registry (name, enabled, installed_by)
+VALUES ('executive-profile', false, 'migration:135')
 ON CONFLICT (name) DO NOTHING;
 
-INSERT INTO tool_registry (name, enabled, installed_by, enabled_at, enabled_by)
+INSERT INTO tool_registry (name, enabled, installed_by)
 VALUES
-  ('executive-profile-get', true, 'migration:135', now(), 'migration:135'),
-  ('executive-profile-update', true, 'migration:135', now(), 'migration:135')
+  ('executive-profile-get', false, 'migration:135'),
+  ('executive-profile-update', false, 'migration:135')
 ON CONFLICT (name) DO NOTHING;

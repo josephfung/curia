@@ -469,8 +469,8 @@ advances so the same evidence is not re-read. The principal approves via the
 those edits to the current document body and writes it through `ctx.workingDocs`,
 expecting the version it read; when no document exists yet, approval creates it. If an
 edit's current line is no longer in the document (or now appears twice), or the
-document changed in the meantime, approval writes nothing, names the stale edits and
-keeps the proposal. Edits are single lines, matched as whole lines. Dismissed proposals
+document changed in the meantime, approval writes nothing and keeps the proposal: stale
+lines are named, and a version conflict asks the principal to retry. Edits are single lines, matched as whole lines. Dismissed proposals
 set the `voice_learn.dismissed` config cooldown key before re-propose.
 
 Raw OKF evidence is swept after it is folded into the document (retention rule in
