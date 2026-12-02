@@ -1,4 +1,4 @@
-// voice-learn — weekly WritingVoice refinement from (draft, sent) diffs (#1423).
+// voice-learn — weekly writing-style refinement from (draft, sent) diffs (#1423).
 //
 // A single batched LLM pass: read the accumulated diffs, ask the model for specific edits to the
 // writing style document (/shared/principal/writing-style.md, #2801/#2837), and queue them as a

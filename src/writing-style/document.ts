@@ -70,9 +70,10 @@ export async function writeWritingStyle(
     return { ok: true, version: created.version };
   } catch (err) {
     // A concurrent writer took the unique path between our check and the insert.
-    // Only treat it as a lost race if their live document is now visible;
-    // any other failure is a real error and propagates.
-    if (await repo.read(WRITING_STYLE_PATH)) {
+    // Only a duplicate-path violation (23505) with their live document visible is a lost race.
+    // Any other failure, a dropped connection included, may have committed our write: it propagates
+    // rather than being reported as "nothing was changed".
+    if ((err as { code?: string }).code === '23505' && (await repo.read(WRITING_STYLE_PATH))) {
       return { ok: false, reason: 'conflict' };
     }
     throw err;

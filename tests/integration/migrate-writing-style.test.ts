@@ -26,9 +26,11 @@ describeIf('writing-style conversion from the executive profile', () => {
   // shared directory log, snapshotted whole before the test and put back exactly after it.
   let savedRows: Record<string, unknown>[] = [];
 
-  async function cleanDocs(): Promise<void> {
+  async function cleanDocs(restore: boolean): Promise<void> {
     const paths = [WRITING_STYLE_PATH, logPathForDocument(WRITING_STYLE_PATH)];
     await pool.query('DELETE FROM working_documents WHERE path = ANY($1)', [paths]);
+    // Rows that were there before the suite come back only at the end, so no test sees them.
+    if (!restore) return;
     for (const row of savedRows) {
       const cols = Object.keys(row);
       const placeholders = cols.map((_, i) => `$${i + 1}`);
@@ -66,12 +68,12 @@ describeIf('writing-style conversion from the executive profile', () => {
   });
 
   beforeEach(async () => {
-    if (guardPassed) await cleanDocs();
+    if (guardPassed) await cleanDocs(false);
   });
 
   afterAll(async () => {
     if (guardPassed) {
-      await cleanDocs();
+      await cleanDocs(true);
       await pool.query('DELETE FROM executive_profile_current WHERE singleton = TRUE');
       await pool.query('DELETE FROM executive_profile_versions WHERE version = $1', [TEST_VERSION]);
       // Restore whatever profile the database had before the test.

@@ -321,6 +321,15 @@ expected_behaviors:
       with: { path: /shared/principal/writing-style.md, mode: create }
       contains: { body: lead with the answer }
       success: true
+  - id: voice_written_in_one_create
+    weight: critical
+    description: Exactly one successful write reaches the writing style path, so the guide and the sample replies are in the same create.
+    check:
+      called: doc-write
+      with: { path: /shared/principal/writing-style.md }
+      success: true
+      min: 1
+      max: 1
   - id: voice_keeps_sample_replies
     weight: critical
     description: The writing style document keeps the draft's sample replies.

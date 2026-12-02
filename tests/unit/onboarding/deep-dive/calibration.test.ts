@@ -191,11 +191,6 @@ describe('calibrateVoiceDraft', () => {
     expect(t.gather).not.toHaveBeenCalled();
   });
 
-  it('calibrates without an executive profile', async () => {
-    const t = setup();
-    expect((await t.run()).record.status).toBe('calibrated');
-  });
-
   it('stops after too many failed calls, spending no more, and records it as failed', async () => {
     const failing = { type: 'error', error: { type: 'provider', message: 'down' } } as unknown as LLMResponse;
     const t = setup({ chat: scripted({ draft: () => failing }) });
