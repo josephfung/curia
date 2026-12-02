@@ -19,8 +19,8 @@ interface VersionMeta {
   note?: string | null;
 }
 
-// Curia's own characteristics (name, title, signature, tone). Ghostwriting —
-// drafting *as the principal* — is a separate page (/settings/ghostwriting).
+// Curia's own characteristics (name, title, signature, tone). Drafting as the
+// principal is governed by the writing-style document, not this page.
 function PersonalitySection() {
   const [identity, setIdentity] = useState<LocalIdentity | null>(null);
   const [savedIdentity, setSavedIdentity] = useState<LocalIdentity | null>(null);
@@ -97,7 +97,7 @@ function PersonalitySection() {
     setIdentitySaving(true);
     setIdentityStatus('Saving…');
     try {
-      // Re-fetch before write so concurrent Posture/Ghostwriting edits are not clobbered.
+      // Re-fetch before write so concurrent Posture or other settings edits are not clobbered.
       const freshRes = await apiFetch('/api/identity');
       if (!freshRes.ok) throw new Error(await errorMessage(freshRes));
       const freshData = await freshRes.json() as { identity: LocalIdentity };
