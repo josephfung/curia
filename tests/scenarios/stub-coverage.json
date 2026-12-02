@@ -416,10 +416,8 @@
       "recordedAt": "2026-10-14T16:53:34.402Z"
     },
     "deep dive confirm imports rules by delegation after a read-back": {
-      "unstubbed": 4,
-      "runs": 1,
-      "model": "claude-sonnet-4-6",
-      "recordedAt": "2026-12-02T00:03:56.646Z"
+      "unstubbed": null,
+      "reason": "Docs edit tools stubbed after the first run (#2837) refused 4 calls; the next paid run re-records coverage."
     },
     "deep dive no rule delegated before the yes": {
       "unstubbed": 0,

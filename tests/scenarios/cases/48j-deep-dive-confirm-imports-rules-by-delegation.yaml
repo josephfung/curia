@@ -238,8 +238,15 @@ tool_stubs:
       return: *voice_text
     - match: {}
       error: Document not found.
-  # The "moved to Curia" line at the top of each Doc.
+  # The "moved to Curia" line at the top of each Doc. The model reaches it through any of the
+  # three Docs edit tools (the first paid run used find_and_replace_doc and batch_update_doc).
   modify_doc_text:
+    - match: {}
+      return: Updated the document.
+  find_and_replace_doc:
+    - match: {}
+      return: Updated the document.
+  batch_update_doc:
     - match: {}
       return: Updated the document.
   # The progress note on the onboarding task once the import is done.
