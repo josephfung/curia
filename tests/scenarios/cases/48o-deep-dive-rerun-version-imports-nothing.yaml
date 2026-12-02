@@ -2,7 +2,7 @@
 # skills/onboarding/SKILL.md, "Deep-dive review": a review from a Curia draft notes the draft's
 # doc-read version when presenting it; if the version differs when the principal confirms or
 # corrects, nothing is imported and the replacement is presented for review instead. 48j is the
-# matching-version path.
+# matching-version path, 48p the no-noted-version path.
 #
 # The task notes hold the version presented (3) and the principal's confirmation with a
 # correction; doc-read now returns version 4.
