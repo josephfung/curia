@@ -2095,7 +2095,7 @@ async function main(): Promise<void> {
   // Convert the legacy executive profile's writing voice into the pinned writing-style document (#2837).
   // A boot step, not a SQL migration: it writes through WorkingDocsRepo. Idempotent: any document
   // at the path means it already ran. No service seeds the profile any more, so a fresh install has
-  // no profile row and this reports 'default' (the shipped default voice).
+  // no profile row and this reports 'no-profile'.
   // TODO(#2839): remove with the executive_profile tables
   const writingStyleOutcome = await migrateWritingStyleFromProfile({ pool, docs: workingDocsRepo, logger });
   logger.info({ outcome: writingStyleOutcome }, 'Writing-style conversion from executive profile');
