@@ -14,7 +14,7 @@
 // of its lines in a data block too. Edits quote a line, and parseVoiceGuideEdits decodes the JSON
 // string, so the match against the guide's raw lines is unchanged.
 import { encodeUntrustedJson, extractFirstJsonObject, stripCodeFence } from '../../util/json-extract.js';
-import { VOICE_GUIDE_EDITS_REPLY_FORMAT } from '../../executive/voice-guide-edits.js';
+import { VOICE_GUIDE_EDITS_REPLY_FORMAT } from '../../writing-style/voice-guide-edits.js';
 
 /** The email a shadow reply answers, as the prompts show it. */
 export interface ReceivedEmail {

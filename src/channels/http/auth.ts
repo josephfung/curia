@@ -61,7 +61,6 @@ const SELF_AUTHED_API_PREFIXES = [
   // The voice picker's list and preview (#2470): both self-auth via assertSecret.
   '/api/speech',
   '/api/identity',
-  '/api/executive',
   '/api/jobs',
   '/api/antfarm',
   '/api/activity',

@@ -326,8 +326,7 @@ coordinator); an unscoped stub answers every agent.
 **Stub sets** live in `stubs/`. A case can name some in `stub_sets`, and its own stubs for
 a tool are matched first.
 
-- `voice-profile` answers `executive-profile-get`, for an agent that drafts in the
-  principal's voice. `calendar-office` is a quiet calendar for a real calendar specialist,
+- `calendar-office` is a quiet calendar for a real calendar specialist,
   scoped to it: calendars, events, free time, conflicts and its stored rules (none).
 
 - `defaults` applies to **every** case. It is an empty office: reads that test mode

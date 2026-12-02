@@ -3,7 +3,7 @@
 // weekly LLM pass; see #1423 history for the old design if it needs to be resurrected.
 
 import { escapeRegExp } from '../../src/util/escape-regexp.js';
-import { VOICE_GUIDE_EDITS_REPLY_FORMAT } from '../../src/executive/voice-guide-edits.js';
+import { VOICE_GUIDE_EDITS_REPLY_FORMAT } from '../../src/writing-style/voice-guide-edits.js';
 
 export interface ParsedDiffPair {
   draftId: string;

@@ -366,7 +366,8 @@ approvals block, each rendered only when non-empty and capped at 5 with a `+N mo
 Email-observation learning (ADR-029) adds two further sections, also rendered only when
 items exist:
 
-- **Proposed voice diffs** — `WritingVoice` changes that need one-tap approve/dismiss
+- **Proposed voice diffs** — line edits to the writing style document
+  (`/shared/principal/writing-style.md`) that need one-tap approve/dismiss
   ([spec 13](13-office-identity.md)).
 - **Task-completion candidates / undo notes** — sent-mail matches awaiting confirm, plus
   reversible notes for auto-completes (see §8 below).
@@ -414,7 +415,7 @@ for these learning surfaces are explicitly deferred.
   the rest" behavior is the existing autonomy engine — `action_risk` per skill against the
   live score. Drafting (low) just happens; outbound (medium) is gated; spending money
   (high/critical) escalates via the pending-approval flow. Task-completion and voice
-  write-back reuse existing floors (`task-complete` = `low`/60, profile update = `medium`/70);
+  write-back reuse existing floors (`task-complete` = `low`/60, `resolve-learning-digest` = `medium`/70);
   this design adds zero new autonomy mechanics for those loops. Shadow-draft competence
   feeds Phase 3 only (ADR-029).
 

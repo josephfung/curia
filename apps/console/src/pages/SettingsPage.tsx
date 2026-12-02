@@ -286,7 +286,6 @@ const SECTION_GROUPS = {
     sections: [
       { id: 'personality',  label: 'Personality',  href: '/settings/personality' },
       { id: 'spoken-voice', label: 'Spoken voice', href: '/settings/spoken-voice' },
-      { id: 'ghostwriting', label: 'Ghostwriting', href: '/settings/ghostwriting' },
       { id: 'posture',      label: 'Standing preferences', href: '/settings/posture' },
       // The principal's own mailboxes and calendars (#2475); Curia's own are Channels → Email.
       { id: 'email-calendar', label: 'Email & Calendar', href: '/settings/email-calendar' },

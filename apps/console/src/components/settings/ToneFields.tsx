@@ -3,7 +3,6 @@ import {
   STYLE_TEMPLATES,
   TONE_STYLE_MAX_LENGTH,
   validateToneStyle,
-  formalityBand,
   lengthPreview,
   type LengthLimits,
 } from '../../pages/wizard-utils';
@@ -147,27 +146,6 @@ export function DetailSlider({ verbosity, onChange, lengthLimits, idPrefix = 'as
           </ul>
         </>
       )}
-    />
-  );
-}
-
-interface FormalitySliderProps {
-  value: number;
-  onChange: (v: number) => void;
-  id?: string;
-}
-
-/** Formality slider for executive writing voice. */
-export function FormalitySlider({ value, onChange, id = 'formality' }: FormalitySliderProps) {
-  return (
-    <ScaleSlider
-      id={id}
-      label="Formality"
-      value={value}
-      onChange={onChange}
-      leftLabel="Casual"
-      rightLabel="Formal"
-      sample={formalityBand(value)}
     />
   );
 }

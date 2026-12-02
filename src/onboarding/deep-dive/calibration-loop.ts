@@ -17,7 +17,7 @@
 // No edits, unusable edits, or too few learning drafts also stop it. Held-back cases never reach
 // the edits call.
 import type { Logger } from '../../logger.js';
-import { applyVoiceGuideEdits, type VoiceGuideEdit } from '../../executive/voice-guide-edits.js';
+import { applyVoiceGuideEdits, type VoiceGuideEdit } from '../../writing-style/voice-guide-edits.js';
 import type { CalibrationCase } from './calibration-sample.js';
 import type { EditsCase } from './calibration-prompts.js';
 import { CALIBRATION_EXAMPLES, CALIBRATION_MAX_GUIDE_CHARS, CALIBRATION_MAX_ROUNDS } from './limits.js';

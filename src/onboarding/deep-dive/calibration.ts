@@ -21,7 +21,7 @@ import type { ModelRouter } from '../../agents/llm/model-router.js';
 import type { ModelRegistry } from '../../agents/llm/model-registry.js';
 import type { Logger } from '../../logger.js';
 import type { PrincipalMailboxes } from '../../principal-mailboxes/service.js';
-import { parseVoiceGuideEdits } from '../../executive/voice-guide-edits.js';
+import { parseVoiceGuideEdits } from '../../writing-style/voice-guide-edits.js';
 import { findDraftGuide, renderTestedSection, rewriteDraft, styleForShadow } from './calibration-draft.js';
 import { gatherCalibrationCases, type GatherDeps } from './calibration-gather.js';
 import {

@@ -15,7 +15,7 @@ import {
 } from '../../../_shared/learning-state.js';
 import { appendDirectoryLogEntry } from '../../../../src/agents/document-workspace.js';
 import { WRITING_STYLE_PATH, readWritingStyle, writeWritingStyle } from '../../../../src/writing-style/document.js';
-import { applyVoiceGuideEdits } from '../../../../src/executive/voice-guide-edits.js';
+import { applyVoiceGuideEdits } from '../../../../src/writing-style/voice-guide-edits.js';
 
 const ACTIONS = [
   'approve_voice',

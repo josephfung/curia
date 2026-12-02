@@ -348,8 +348,8 @@ instant wins above (persona, debrief, pronouns, the tour) moved to onboarding
 - `tool-registry` — read-only
 - `mailbox-signin-link` — a single-use mailbox sign-in link
 
-It has no tool that writes preferences, memory, the executive profile, contacts or
-schedules (`tests/unit/agents/setup-guide-tools.test.ts`). Pinning prevents reliance on
+It has no tool that writes preferences, memory, documents (the writing style included),
+contacts or schedules (`tests/unit/agents/setup-guide-tools.test.ts`). Pinning prevents reliance on
 dynamic discovery; `allow_discovery: false` and `inject_specialists: false` keep the agent
 focused.
 

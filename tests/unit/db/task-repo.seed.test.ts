@@ -35,13 +35,13 @@ describe('buildInitialTaskProgress (#1267)', () => {
 
   it('seeds progress.activeSkills for structural creators (#2764)', () => {
     const progress = buildInitialTaskProgress({
-      activeSkills: ['tasks', 'executive-profile', '  ', 'tasks'],
+      activeSkills: ['tasks', 'documents', '  ', 'tasks'],
       now: NOW,
     });
     expect(progress.activeSkills).toEqual({
       skills: [
         { name: 'tasks', activatedAt: NOW.toISOString() },
-        { name: 'executive-profile', activatedAt: NOW.toISOString() },
+        { name: 'documents', activatedAt: NOW.toISOString() },
       ],
     });
   });

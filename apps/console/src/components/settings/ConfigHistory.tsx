@@ -24,7 +24,7 @@ interface ConfigHistoryProps {
   loading?: boolean;
   error?: string | null;
   emptyLabel?: string;
-  /** Show at most this many (identity/executive return full history). */
+  /** Show at most this many (identity returns full history). */
   limit?: number;
 }
 

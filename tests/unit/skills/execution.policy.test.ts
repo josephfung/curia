@@ -5387,12 +5387,12 @@ describe('spot-check pool — execution layer (#2159 Phase 3)', () => {
       registry,
       logger,
     });
-    registry.register(makeRiskyManifest('executive-profile-update', 'medium'), makeHandler({ ok: true }));
+    registry.register(makeRiskyManifest('contact-update', 'medium'), makeHandler({ ok: true }));
 
     expect((await layer.invoke('get_doc_content', {}, undefined, agentTurn)).success).toBe(true);
     expect(session.client.callTool).toHaveBeenCalled();
-    expect((await layer.invoke('executive-profile-update', { field: 'title' }, undefined, agentTurn)).success).toBe(true);
-    expect(vi.mocked(actionLogRepo.insertSampled).mock.calls.map(([row]) => row.toolName)).toEqual(['executive-profile-update']);
+    expect((await layer.invoke('contact-update', { field: 'title' }, undefined, agentTurn)).success).toBe(true);
+    expect(vi.mocked(actionLogRepo.insertSampled).mock.calls.map(([row]) => row.toolName)).toEqual(['contact-update']);
   });
 
   it('marks mail triage, which is sampled at low risk', async () => {
@@ -5461,8 +5461,8 @@ describe('spot-check pool — execution layer (#2159 Phase 3)', () => {
     // A known contact is below trusted, so band Gate C asks purpose; the judge says serving.
     const review = vi.fn().mockResolvedValue({ ok: true, purpose: 'serving', reason: 'x' });
     const { registry, layer, actionLogRepo, bus } = makePoolLayer({ band: true, score: 85, review });
-    registry.register(makeRiskyManifest('executive-profile-update', 'medium'), makeHandler({ ok: true }));
-    const result = await layer.invoke('executive-profile-update', { field: 'title' }, undefined, {
+    registry.register(makeRiskyManifest('contact-update', 'medium'), makeHandler({ ok: true }));
+    const result = await layer.invoke('contact-update', { field: 'title' }, undefined, {
       taskEventId: 'task-1',
       taskMetadata: {
         originator: { contactId: 'contact-sam', systemRole: null, channel: 'email', initiatedAt: new Date().toISOString(), tier: 'known' as const },
@@ -5473,7 +5473,7 @@ describe('spot-check pool — execution layer (#2159 Phase 3)', () => {
     const sources = vi.mocked(bus.publish).mock.calls.map(([, e]) => (e as unknown as { payload: { source?: string } }).payload.source);
     expect(sources).toContain('gate_proceeded');
     expect(vi.mocked(actionLogRepo.insertSampled).mock.calls[0]![0]).toMatchObject({
-      toolName: 'executive-profile-update', signals: { gateProceeded: true },
+      toolName: 'contact-update', signals: { gateProceeded: true },
     });
   });
 

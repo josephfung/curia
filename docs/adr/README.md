@@ -92,6 +92,7 @@ Each ADR follows the [Nygard format](https://adr.github.io/):
 | [068](068-operator-notices.md) | Operator notices go to whoever set Curia up — one audience per notification type in a central table; one-way email, no contact or tier, no principal content, no fallback to the principal; the confirmation notice is owed until Curia can email, and a system notice records no contact (#2710) | Accepted |
 | [069](069-principal-priorities-record.md) | The principal's priorities are two documents — current ones in `/shared/principal/priorities.md`, pinned by the coordinator and the record (KG facts are context), past ones in an unpinned document its `past:` field names; spec 20's "the KG is the record" revised for durable `/shared/` documents; the deep dive's summary and drafts stay in Curia (console-edited, Google Docs shared with the principal only) and each confirmed draft is written by its owner; a write-only pin rejected (#2362) | Accepted |
 | [070](070-skills-load-on-demand.md) | Skills load on demand — skill pins list name + description; body and member tools load on activation; append-only delivery; `skill_loading` switch removed; updates ADR-031/032 Tier 0 and ADR-046's budget (#2764) | Accepted |
+| [071](071-retire-executive-profile-for-writing-style-document.md) | Retire the executive profile — the principal's voice lives in the pinned, agent-writable `/shared/principal/writing-style.md`; boot migration converts profiles; `ToolContext.executiveProfileService` removed; supersedes ADR-029 in part (#2838) | Accepted |
 
 ## Adding new ADRs
 

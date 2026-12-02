@@ -208,7 +208,7 @@ describe('coordinator scenario cases', () => {
       job_id: '7d1c2e44-0b6a-4f0e-9d7e-3a1f5c2b8e10',
     })).toEqual({ success: true });
 
-    // Case 10's voice is the seeded writing style document (#2837), not an executive-profile-get stub.
+    // Case 10's voice is the seeded writing style document (#2837), not a stubbed tool.
     const style = byName.get('external reply first person')?.seed.pinned?.docs['/shared/principal/writing-style.md'];
     expect(style).toContain('- Formality: 50 (0 casual, 100 legalese)');
     expect(style).toContain('- Tone: direct, warm');

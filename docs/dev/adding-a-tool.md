@@ -183,7 +183,6 @@ Valid capability names and what they grant:
 | `entityMemory` | `EntityMemory` | Reading and writing the knowledge graph |
 | `calendarRouter` | `CalendarRouter` | Calendar CRUD operations, through the principal mailbox each calendar belongs to |
 | `autonomyService` | `AutonomyService` | Reading or setting the autonomy score |
-| `executiveProfileService` | `ExecutiveProfileService` | Managing the principal's writing voice profile |
 | `browserService` | `BrowserService` | Controlling a real web browser (Playwright) |
 | `bullpenService` | `BullpenService` | Managing agent conversation threads |
 | `toolSearch` | `toolSearch` closure | Searching the skill registry by keyword |
@@ -414,9 +413,6 @@ interface ToolContext {
 
   /** Browser service — declare "browserService" in capabilities */
   browserService?: BrowserService;
-
-  /** Executive profile service — declare "executiveProfileService" in capabilities */
-  executiveProfileService?: ExecutiveProfileService;
 
   /** Action log repo — declare "actionLogRepo" in capabilities.
    *  Approval lifecycle management (approve, deny, dismiss, list pending). */

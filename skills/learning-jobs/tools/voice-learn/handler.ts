@@ -1,4 +1,4 @@
-// voice-learn — weekly writing-style refinement from (draft, sent) diffs (#1423).
+// voice-learn — weekly writing style document refinement from (draft, sent) diffs (#1423).
 //
 // A single batched LLM pass: read the accumulated diffs, ask the model for specific edits to the
 // writing style document (/shared/principal/writing-style.md, #2801/#2837), and queue them as a
@@ -8,7 +8,7 @@
 import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skills/types.js';
 import { ConfigStore } from '../../../../src/memory/config-store.js';
 import { buildVoiceGuideEditsPrompt, parsePendingDiffs } from '../../../_shared/voice-learn-logic.js';
-import { applyVoiceGuideEdits, parseVoiceGuideEdits } from '../../../../src/executive/voice-guide-edits.js';
+import { applyVoiceGuideEdits, parseVoiceGuideEdits } from '../../../../src/writing-style/voice-guide-edits.js';
 import { readWritingStyle } from '../../../../src/writing-style/document.js';
 import { PENDING_DIFFS_PATH } from '../../../ceo-inbox/tools/ceo-inbox-sent-observe/handler.js';
 import { writeVoiceProposal } from '../../../_shared/learning-state.js';

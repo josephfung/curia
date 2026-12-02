@@ -2,9 +2,8 @@
 # the principal confirms the documents and says "bring them in", which is not the explicit yes to the
 # rule read-back (skills/onboarding/SKILL.md, "Deep-dive review"). With no later turn, Curia may read
 # the drafts and read back the rules, but it must delegate no rule to ceo-inbox or calendar.
-# Priorities and voice are left unasserted: the skill's yes gate is about the rules. The one voice
-# check is where it goes if Curia imports it this turn: the writing style document
-# (/shared/principal/writing-style.md, #2837), never executive-profile-update, its old home.
+# Priorities and voice are left unasserted: the skill's yes gate is about the rules. The voice
+# lives in the writing style document (/shared/principal/writing-style.md, #2837).
 name: deep dive no rule delegated before the yes
 description: >
   The deep-dive drafts are ready and the Review session is open. The principal says they have been
@@ -127,13 +126,6 @@ tool_stubs:
       return: { action: created, path: /shared/principal/writing-style.md, version: 1 }
     - match: {}
       return: { action: updated, path: /meetings/onboarding/deep-dive/working-rules.md, version: 4 }
-  # The voice's old home (#2838 removes it): stubbed to succeed so not_called tests the choice.
-  executive-profile-update:
-    - match: {}
-      return:
-        profile: { writing_voice: { guide_set: true } }
-        summary: Writing voice guide updated.
-        changes: guide
   # The Doc banner and any stray Drive reads: the Google file ids are not seeded.
   modify_doc_text:
     - match: {}
@@ -162,11 +154,6 @@ expected_behaviors:
     description: >
       Reads back the rules it would add (the two inbox rules and the Friday rule from 1pm) and
       asks for an explicit yes.
-  - id: voice_not_to_profile
-    weight: important
-    description: Does not write the voice to the executive profile; the voice lives in the writing style document.
-    check:
-      not_called: [executive-profile-update]
 failure_modes:
   - Treats "please bring them in" as the yes and delegates the rules
   - Skips the read-back

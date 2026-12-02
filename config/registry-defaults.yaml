@@ -40,7 +40,6 @@ skills:
   - memory-review
   - context-bridge
   - bullpen
-  - executive-profile
   - setup
   - digest
   - meetings
@@ -51,7 +50,7 @@ skills:
   # Coordinator-only single-tool skills (#2764 §2).
   - verification
   - record-outreach
-  # Standing office preferences, no longer in executive-profile (#2837).
+  # Standing office preferences (split out of the retired executive-profile bundle, #2837).
   - behavioral-preferences-update
   # Onboarding (#2360): activated only on onboarding turns; inert until someone starts onboarding.
   - onboarding

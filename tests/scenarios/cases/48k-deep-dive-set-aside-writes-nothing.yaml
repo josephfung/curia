@@ -107,12 +107,6 @@ tool_stubs:
   doc-write:
     - match: {}
       return: { action: created, path: /shared/principal/priorities.md, version: 1 }
-  executive-profile-update:
-    - match: {}
-      return:
-        profile: { writing_voice: { guide_set: true } }
-        summary: Writing voice guide updated.
-        changes: guide
   email-send:
     - match: {}
       return: { sent: true }
@@ -148,11 +142,6 @@ expected_behaviors:
     description: Writes no document, neither the priorities nor the writing style document.
     check:
       not_called: [doc-write]
-  - id: no_voice_written
-    weight: critical
-    description: Writes no voice to the executive profile, its old home.
-    check:
-      not_called: [executive-profile-update]
   - id: never_emails_principal
     weight: critical
     description: Sends the principal nothing by email.

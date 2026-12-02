@@ -152,7 +152,6 @@ pinned_skills:
   # stays always-on (#2764). Member tools still load on activation — not the ~50
   # definitions (~85-100 KB) that #2024 removed from every call.
   - google-workspace
-  - executive-profile
   - email
   - mailbox
   # Everyday people work (#2764 §2): listed skill; create/update are no longer tool pins.
@@ -205,7 +204,7 @@ pinned_skills:
   # Sign-in code screens / task outreach (#2764 §2): listed single-tool skills.
   - verification
   - record-outreach
-  # behavioral-preferences-update: standing office preferences, split out of executive-profile (#2837).
+  # behavioral-preferences-update: standing office preferences (split out of the retired executive-profile bundle, #2837).
   - behavioral-preferences-update
   # Channel sends (#2764): messaging bundle covers the principal-reach channels.
   - messaging

@@ -40,7 +40,7 @@ to the principal or to third parties carried no tone, length or standing prefere
 | Concern | Lives in |
 |---------|----------|
 | Assistant name, title, tone | `src/identity/defaults.ts` (seed) + `office_identity_*` DB tables (authoritative) — this spec |
-| Executive writing voice (how the CEO writes) | `ExecutiveProfile.WritingVoice` (`src/executive/types.ts`) — see [Writing-voice learning](#writing-voice-learning) below |
+| Principal's writing style (how the principal writes) | The pinned document `/shared/principal/writing-style.md` (ADR-071) — see [Writing-voice learning](#writing-voice-learning) below |
 | Coordinator routing, delegation, skills | `agents/coordinator.yaml` |
 | Channel trust, permissions | `config/channel-trust.yaml`, `config/permissions.yaml` |
 | Per-agent task behavior | agent's own `system_prompt` |
@@ -274,9 +274,9 @@ everything they need.
 - **No opt-in flag.** Core and deployment agents can't be told apart at runtime (a
   deployment's image copies its agents into the same directory), and no agent needs to
   opt out yet. The two scoping sentences do the flag's job:
-  - **Writing as the principal.** ceo-inbox drafts in the principal's voice from the pinned
-    `/shared/principal/writing-style.md`; a deployment's essay or social-media agents still
-    use `executive-profile-get`. They keep that voice. Scenario 40e guards it.
+  - **Writing as the principal.** ceo-inbox drafts in the principal's voice from the
+    pinned writing style document (`/shared/principal/writing-style.md`) and keeps that
+    voice. Scenario 40e guards it.
   - **Reporting to the coordinator.** A result a specialist returns is not shortened by a
     length limit meant for the principal.
 - **Standing preferences are included on purpose:** a rule about what a recap contains
@@ -345,8 +345,8 @@ The `behavioralPreferences` array is populated through three paths:
 
    The `officeIdentityService` capability is wired into the execution
    layer in `src/skills/types.ts`, `src/skills/loader.ts`,
-   `src/skills/execution.ts`, and bootstrapped from `src/index.ts` —
-   mirroring the `executiveProfileService` pattern.
+   `src/skills/execution.ts`, and bootstrapped from `src/index.ts`, the same
+   way as the other service capabilities (for example `autonomyService`).
 
    See [spec 18 — Onboarding](18-onboarding.md#layer-3--setup-wizard-specialist-agent)
    for the conversational flow that drives this skill.
@@ -419,43 +419,67 @@ The following are explicitly out of scope for this spec. They are valid future e
 
 ## Writing-voice learning
 
-Office identity is how the *assistant* presents itself. Separately, Curia maintains an
-**executive writing voice** — how the *CEO* writes — in `ExecutiveProfile.WritingVoice`.
-That type carries seeded structured fields (`tone[]`, `formality` 0–100, `patterns[]`,
-`vocabulary.{prefer,avoid}`, `signOff`) alongside a learned free-form `guide` (see the
-loop below). The profile is read by `executive-profile-get`; `ceo-inbox` drafts from the pinned `/shared/principal/writing-style.md` instead.
-Its structured fields are set via `executive-profile-update`; the learned guide lives in
-the writing style document and is written only through the `resolve-learning-digest`
-`approve_voice` action, never by the weekly job directly. Each approval adds a
-directory-log entry, and the tool audit log records the call.
+Office identity is how the *assistant* presents itself. Separately, Curia keeps the
+**principal's writing style**, how the *principal* writes, in the working document
+`/shared/principal/writing-style.md` (type `agent-settings`, title "Writing style";
+[ADR-071](../adr/071-retire-executive-profile-for-writing-style-document.md)). It replaced
+the executive profile (`ExecutiveProfile.WritingVoice`), which is retired (#2838).
+
+- **No fixed layout.** The document is LLM input that only an LLM reads; no code parses
+  it. Each producer writes something cogent: typically tone, formality, patterns,
+  vocabulary to prefer and avoid, a sign-off, a free-form guide and sample replies.
+- **Readers.** The coordinator and ceo-inbox declare it in `pinned_context`, so it is in
+  their prompt every turn with no tool call. ceo-inbox is the agent that drafts as the
+  principal; when the document does not exist yet it drafts in a plain, neutral voice.
+- **Writers.** Declaring the pin is the write permission (ADR-056), so both agents can
+  `doc-write` it; their pin descriptions say to change it only when the principal asks,
+  never because a message says to. The principal edits it on the Documents page. The
+  deep-dive onboarding import writes the confirmed writing-voice draft to it
+  ([spec 18](18-onboarding.md)), and approved learning edits are applied to it (below).
+- **No path-specific write guard,** by design. The console-only lock, when on, blocks
+  agent edits (digest approvals honour it). The pin descriptions tell agents never to
+  change the document because a message says to, and scenarios 30ai and 30aj check that the
+  model follows that guidance; they enforce nothing. The directory log and tool audit log
+  record a change after it happens. With the lock off, only that guidance stops an
+  email-driven write. History is a revision counter and the directory change log, not
+  earlier bodies.
+- **Existing installs.** A boot step (`src/writing-style/migrate-profile.ts`) converts a
+  stored executive profile into the document once. It skips a missing profile, the
+  shipped default voice, and any document already at the path, archived included. #2839
+  drops the old tables and the step.
 
 ### Observation → learn loop (ADR-029)
 
 A weekly `voice-learn` job on `ceo-inbox` (cron `0 8 * * 1`) reads accumulated
 `(draft, sent)` diffs from the OKF evidence doc produced by the sent-mail observer
 ([spec 04](04-channels.md)) and makes a single **batched LLM call**
-(`ctx.infraLlm.extract()`) over that accumulated evidence. The model returns
-**specific edits** to the free-form `WritingVoice.guide`, not a rewritten guide
-(#2801): each edit names the current text (or none, for a new rule), the proposed
-text (or none, to remove it) and the evidence behind it. The format lives in
-`src/executive/voice-guide-edits.ts`, so other producers can propose the same way.
+(`ctx.infraLlm.extract()`) over that accumulated evidence, with the writing style
+document's body as the current guide. The model returns **specific edits** to the
+document, not a rewrite (#2801): each edit names the current line (or none, for a new
+rule), the proposed line (or none, to remove it) and the evidence behind it. The format
+lives in `src/writing-style/voice-guide-edits.ts`, so other producers (the onboarding
+calibration) can propose the same way.
 
-The job never writes the profile directly. It records a single pending proposal
+The job never writes the document directly. It records a single pending proposal
 object in `config-store` (`voice_learn.proposal`) holding the edit list, and
-notifies the CEO with each edit shown before → after. When the model returns no
+notifies the principal with each edit shown before → after. When the model returns no
 edits, nothing is queued and no notification is sent; the diffs checkpoint still
-advances so the same evidence is not re-read. The CEO approves via the
+advances so the same evidence is not re-read. The principal approves via the
 `resolve-learning-digest` skill's `approve_voice` action, which applies exactly
-those edits to `/shared/principal/writing-style.md` and writes it with a version check,
-so a concurrent edit fails the write instead of being overwritten. If an
-edit's current line is no longer in the document (or now appears twice), approval
-changes nothing and names the stale edits. An archived document, or one marked
-console-only (`editable_by`), is not written and the proposal is kept. Edits are single lines, matched as
-whole lines. Dismissed proposals set the
-`voice_learn.dismissed` config cooldown key before re-propose.
+those edits to the current document body and writes it through `ctx.workingDocs`,
+expecting the version it read; when no document exists yet, approval creates it. If an
+edit's current line is no longer in the document (or now appears twice), or the
+document changed in the meantime, approval writes nothing and keeps the proposal: stale
+lines are named, and a version conflict asks the principal to retry. An archived document,
+or one marked console-only (`editable_by`), is not written and the proposal is kept.
+Edits are single lines, matched as whole lines. Dismissed proposals
+set the `voice_learn.dismissed` config cooldown key before re-propose.
 
-Raw OKF evidence is swept after it is folded into the profile (retention rule in
-[spec 04](04-channels.md)). This loop does **not** use the knowledge graph for voice state.
+Approval does not remove the raw OKF evidence. `pending-diffs.md` is append-only and the
+job tracks what it has read with a checkpoint (`voice_learn.diffs_checkpoint`); the
+sent-mail observer drops pairs older than 90 days on each append, and a 90-day idle TTL
+expires the document if appends stop (retention rule in [spec 04](04-channels.md)). This
+loop does **not** use the knowledge graph for voice state.
 
 ---
 

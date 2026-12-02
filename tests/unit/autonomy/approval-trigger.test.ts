@@ -76,10 +76,15 @@ describe('buildDescription', () => {
     ['contact-merge', { primary_contact_id: 'a', secondary_contact_id: 'b' }, 'Merge contacts'],
     ['contact-set-tier', { contact_id: 'a', tier: 'trusted' }, 'Change a contact\'s trust tier'],
     ['contact-set-role', { contact_id: 'a', role: 'Board member' }, 'Change a contact\'s role'],
-    ['executive-profile-update', { writing_voice: { tone: ['warm'] } }, 'Update the principal\'s profile'],
     ['calendar-create-hold', { calendarId: 'c1', start: 's', end: 'e' }, 'Place a calendar hold'],
   ])('describes %s', (tool, input, expected) => {
     expect(buildDescription(tool, input)).toBe(expected);
+  });
+
+  // Prefix rules: a tool with no exact-name verb takes its family's verb (scheduler-* →
+  // "Schedule job"), so a new tool in the family is never described as "Run …".
+  it('describes a scheduler- tool by the prefix rule', () => {
+    expect(buildDescription('scheduler-create', {})).toBe('Schedule job');
   });
 
   // #2699: a sampled archive that the filing mode turned into a mark-read is described as one.

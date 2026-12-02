@@ -43,7 +43,6 @@ import { chatRoutes } from './routes/chat.js';
 import { legacyKgAliasRoutes } from './routes/legacy-kg-aliases.js';
 import { documentsRoutes } from './routes/documents.js';
 import { identityRoutes } from './routes/identity.js';
-import { executiveRoutes } from './routes/executive.js';
 import { autonomyRoutes } from './routes/autonomy.js';
 import { operatorRoutes } from './routes/operator.js';
 import {
@@ -78,7 +77,6 @@ import { SmsWebhookBridge } from '../sms/webhook-bridge.js';
 import { voiceSessionRoutes } from '../voice/session-routes.js';
 import { VoiceSessionBridge } from '../voice/session-bridge.js';
 import type { OfficeIdentityService } from '../../identity/service.js';
-import type { ExecutiveProfileService } from '../../executive/service.js';
 import type { ContactService } from '../../contacts/contact-service.js';
 import type { AutonomyService } from '../../autonomy/autonomy-service.js';
 import { bindSessionRenewer, sessionExpiresAt, type SessionStore } from './session-auth.js';
@@ -145,7 +143,6 @@ export interface HttpAdapterConfig {
   schedulerService?: SchedulerService;
   healthService?: HealthService;
   identityService?: OfficeIdentityService;
-  executiveProfileService?: ExecutiveProfileService;
   contactService: ContactService;
   /** Backs POST /api/kg/nodes/merge and GET /api/kg/nodes/:id/merge-candidates (#2233). */
   nodeMergeService?: import('../../kg-merge/service.js').NodeMergeApi;
@@ -550,16 +547,6 @@ export class HttpAdapter implements Channel {
       });
     }
 
-    // Executive profile routes — same auth pattern as identity routes.
-    // Only registered when the service is available (non-fatal initialization).
-    if (webAppBootstrapSecret && this.config.executiveProfileService) {
-      await this.app.register(executiveRoutes, {
-        executiveProfileService: this.config.executiveProfileService,
-        webAppBootstrapSecret,
-        sessions,
-      });
-    }
-
     // Operator setting (#2710) — the operator's name and email and their change history. Same
     // session-auth pattern.
     if (webAppBootstrapSecret) {
@@ -572,7 +559,7 @@ export class HttpAdapter implements Channel {
       });
     }
 
-    // Autonomy routes — same session-auth pattern as identity/executive routes.
+    // Autonomy routes — same session-auth pattern as the identity routes.
     if (webAppBootstrapSecret && this.config.autonomyService) {
       await this.app.register(autonomyRoutes, {
         autonomyService: this.config.autonomyService,

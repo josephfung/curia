@@ -6,8 +6,8 @@
 // idempotent: any document at the path (live or archived) means "already done", so a
 // principal's later edits are never overwritten.
 //
-// The LegacyWritingVoice type is a deliberate local copy: this file must not import
-// src/executive/, so #2838 can delete that tree.
+// The LegacyWritingVoice type is a local copy: the executive profile service and its types
+// were deleted in #2838, and this file reads the old table with SQL directly.
 
 import type pg from 'pg';
 import type { Logger } from '../logger.js';
@@ -24,7 +24,7 @@ export interface LegacyWritingVoice {
   guide: string;
 }
 
-/** Snapshot of config/executive-profile.yaml's writing_voice (the shipped default). */
+/** Snapshot of the writing_voice the retired executive profile config shipped as its default. */
 export const SHIPPED_DEFAULT_VOICE: LegacyWritingVoice = {
   tone: ['direct', 'warm'],
   formality: 50,
