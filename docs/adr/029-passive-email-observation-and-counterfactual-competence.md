@@ -4,6 +4,12 @@ Date: 2026-07-16
 Status: Accepted
 Amended: 2026-10-19 — shadow rows no longer feed the Phase 3 score or the error-rate guard (#2191)
 
+> **Superseded in part by [ADR-071](071-retire-executive-profile-for-writing-style-document.md)
+> (#2838).** The executive profile is retired. Wherever this ADR says
+> `ExecutiveProfile.WritingVoice` or `WritingVoice.guide`, the voice-learning loop now
+> targets the pinned document `/shared/principal/writing-style.md`: `voice-learn` proposes
+> line edits to its body, and digest approval applies them. The rest of this ADR stands.
+
 ## Context
 
 The `ceo-inbox` agent drafts email well but learns nothing from what happens next. When the CEO edits a Curia draft in Gmail and sends it, or completes a to-do by emailing someone, or handles a message Curia punted — Curia has no feed of those outcomes. Three product loops depend on that feed:
