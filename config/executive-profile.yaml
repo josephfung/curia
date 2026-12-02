@@ -1,4 +1,8 @@
 # Executive profile for this Curia instance.
+#
+# NOTE (#2837): writing_voice below no longer drives drafting. The principal's
+# voice lives in the writing style document, /shared/principal/writing-style.md
+# (migrated once from this profile). TODO(#2838): remove this file.
 # Defines how the system represents the executive in drafted content.
 # The executive's identity (name, title, org) lives in the contact system.
 #

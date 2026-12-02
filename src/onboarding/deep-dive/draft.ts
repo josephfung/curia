@@ -2,7 +2,7 @@
 //
 // readDraftInputs gathers what drafting reads: the summary plus what is already established
 // (stated preferences, working hours, the research brief, the current rules documents and the
-// voice profile). draftDocuments makes one powerful-tier call per draft, publishes llm.call for
+// writing style). draftDocuments makes one powerful-tier call per draft, publishes llm.call for
 // each as InfraLlmService does, and sums spend from each response's usage. Drafting is system
 // code, not a skill, so it calls the model router directly rather than widening InfraLlm (design
 // §4). Its deps hold no mailbox client: everything it knows about the mailbox is the summary.
@@ -17,14 +17,14 @@ import type { createEstimateCostUsd } from '../../agents/llm/pricing.js';
 import { llmCallReasoningFields } from '../../agents/llm/llm-call-reasoning.js';
 import { buildLlmArchiveResponse } from '../../audit/llm-archive-response.js';
 import type { WorkingDocsRepo } from '../../db/working-docs-repo.js';
-import type { ExecutiveProfileService } from '../../executive/service.js';
 import type { OfficeIdentityService } from '../../identity/service.js';
 import type { Logger } from '../../logger.js';
 import { INBOX_RULES_PATH } from '../../principal-mailboxes/rules-doc.js';
 import { RESEARCH_BRIEF_PATH } from '../playbook.js';
+import { WRITING_STYLE_PATH } from '../../writing-style/document.js';
 import { DRAFT_MAX_TOKENS } from './limits.js';
 import type { HistorySummary } from './history-summary.js';
-import { buildDraftPrompt, DRAFT_KINDS, DRAFT_PREAMBLE, type DraftInputs, type DraftKind } from './prompts.js';
+import { buildDraftPrompt, DRAFT_KINDS, type DraftInputs, type DraftKind } from './prompts.js';
 
 export type { DraftInputs, DraftKind } from './prompts.js';
 
@@ -36,8 +36,6 @@ const DRAFT_AGENT_ID = 'system:onboarding-deep-dive';
 
 export interface ReadDraftInputsDeps {
   workingDocsRepo: Pick<WorkingDocsRepo, 'read'>;
-  /** The voice profile's source. Absent when the service failed to start: no voice is passed. */
-  executiveProfile?: Pick<ExecutiveProfileService, 'get'>;
   /** Behavioral preferences live on the office identity, not the executive profile. */
   officeIdentity: Pick<OfficeIdentityService, 'get'>;
   /** The principal's working-hours KG fact, as stored; null when none is recorded. */
@@ -46,10 +44,12 @@ export interface ReadDraftInputsDeps {
 
 export async function readDraftInputs(deps: ReadDraftInputsDeps, summary: HistorySummary): Promise<DraftInputs> {
   const body = async (path: string): Promise<string | null> => (await deps.workingDocsRepo.read(path))?.body ?? null;
-  const [inboxRules, calendarRules, researchBrief, workingHours] = await Promise.all([
+  const [inboxRules, calendarRules, researchBrief, writingStyle, workingHours] = await Promise.all([
     body(INBOX_RULES_PATH),
     body(CALENDAR_RULES_PATH),
     body(RESEARCH_BRIEF_PATH),
+    // The writing style document replaced the profile's WritingVoice as the conflict-check input.
+    body(WRITING_STYLE_PATH),
     deps.readWorkingHours(),
   ]);
   const preferences = deps.officeIdentity.get().behavioralPreferences;
@@ -60,7 +60,7 @@ export async function readDraftInputs(deps: ReadDraftInputsDeps, summary: Histor
     researchBrief,
     inboxRules,
     calendarRules,
-    voice: deps.executiveProfile?.get().writingVoice ?? null,
+    writingStyle,
   };
 }
 
@@ -147,9 +147,6 @@ async function draftOne(deps: DraftDeps, kind: DraftKind, inputs: DraftInputs): 
     // A reasoning model that thinks through the whole output cap returns empty text.
     deps.logger.error({ kind, model: resolved.model, costUsd }, 'deep-dive drafting: model returned an empty draft');
     throw new DraftError(`deep-dive draft "${kind}" failed: empty response`, costUsd);
-  }
-  if (!response.content.trimStart().startsWith(DRAFT_PREAMBLE)) {
-    deps.logger.warn({ kind, model: resolved.model }, 'deep-dive drafting: draft does not open with the preamble');
   }
   return { text: response.content, costUsd };
 }

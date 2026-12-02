@@ -4,13 +4,12 @@ import {
   findDraftGuide,
   renderTestedSection,
   rewriteDraft,
+  styleForShadow,
   TESTED_HEADING,
 } from '../../../../src/onboarding/deep-dive/calibration-draft.js';
-import { CHECK_WITH_YOU_HEADING, DRAFT_PREAMBLE, GUIDE_HEADING } from '../../../../src/onboarding/deep-dive/prompts.js';
+import { CHECK_WITH_YOU_HEADING, GUIDE_HEADING } from '../../../../src/onboarding/deep-dive/prompts.js';
 
 const DRAFT = [
-  DRAFT_PREAMBLE,
-  '',
   '## Fields',
   '- Tone: direct',
   '',
@@ -61,7 +60,7 @@ describe('rewriteDraft', () => {
   it('replaces only the guide and adds the tested section before "Check with you"', () => {
     const parts = findDraftGuide(DRAFT)!;
     const out = rewriteDraft(parts, '- Keep it under five lines\n- Sign off with "Best"', `${TESTED_HEADING}\n\nTested.`);
-    expect(out.startsWith(`${DRAFT_PREAMBLE}\n\n## Fields\n- Tone: direct\n\n${GUIDE_HEADING}\n\n- Keep it under five lines\n- Sign off with "Best"\n\n## Sample replies`)).toBe(true);
+    expect(out.startsWith(`## Fields\n- Tone: direct\n\n${GUIDE_HEADING}\n\n- Keep it under five lines\n- Sign off with "Best"\n\n## Sample replies`)).toBe(true);
     expect(out.indexOf(TESTED_HEADING)).toBeLessThan(out.indexOf(CHECK_WITH_YOU_HEADING));
     expect(out.indexOf('Thanks, done.')).toBeLessThan(out.indexOf(TESTED_HEADING));
     expect(out.endsWith(`${CHECK_WITH_YOU_HEADING}\n\nNothing to check.\n`)).toBe(true);
@@ -115,5 +114,37 @@ describe('renderTestedSection', () => {
 
   it('says one round in words', () => {
     expect(renderTestedSection({ ...SUMMARY, keptRounds: 1 }, [])).toContain('over one round');
+  });
+});
+
+describe('styleForShadow', () => {
+  it('swaps the guide and drops Check with you', () => {
+    const style = styleForShadow(DRAFT, '- New rule');
+    expect(style).toContain('- Tone: direct');
+    expect(style).toContain('- New rule');
+    expect(style).not.toContain('Keep it short');
+    expect(style).not.toContain(CHECK_WITH_YOU_HEADING);
+    expect(style).not.toContain('Nothing to check');
+  });
+
+  it('drops the tested section', () => {
+    const withTested = rewriteDraft(findDraftGuide(DRAFT)!, '- G', `${TESTED_HEADING}\n\nbackground`);
+    const style = styleForShadow(withTested, '- G');
+    expect(style).not.toContain(TESTED_HEADING);
+    expect(style).not.toContain('background');
+  });
+
+  it('keeps sections after the dropped ones, whichever dropped section comes first', () => {
+    const body = `## Guide\n- G0\n\n${CHECK_WITH_YOU_HEADING}\n- ask me\n\n${TESTED_HEADING}\n\nbg\n\n### Example 1\n\nex\n\n## Sample replies\nThanks, done.\n`;
+    const style = styleForShadow(body, '- G');
+    expect(style).toContain('Thanks, done.');
+    expect(style).toContain('## Sample replies');
+    expect(style).not.toContain('ask me');
+    expect(style).not.toContain('bg');
+    expect(style).not.toContain('Example 1');
+  });
+
+  it('keeps sample replies', () => {
+    expect(styleForShadow(DRAFT, '- G')).toContain('Thanks, done.');
   });
 });

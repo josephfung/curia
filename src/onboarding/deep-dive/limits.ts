@@ -47,7 +47,12 @@ export const CALIBRATION_MAX_LISTED = 3000;
 export const CALIBRATION_MAX_REQUESTS = 400;
 /** Wall-clock budget for the whole mail read: the real bound, since the request cap counts a retried call once. */
 export const CALIBRATION_READ_BUDGET_MS = 10 * 60_000;
-/** Longest guide the Review can import: the same number as MAX_GUIDE_CHARS in executive-profile-update (a test keeps them equal). */
+/**
+ * Longest guide calibration will produce. The Review now imports the voice with doc-write into the
+ * writing style document, not executive-profile-update, so this no longer mirrors an import limit;
+ * calibration-loop.ts still caps candidates with it. A test still pins it equal to
+ * MAX_GUIDE_CHARS in executive-profile-update. TODO(#2838): drop that pin when the tool goes.
+ */
 export const CALIBRATION_MAX_GUIDE_CHARS = 8000;
 /** Reply candidates whose threads and bodies are read; the sample is picked from them by reply type. */
 export const CALIBRATION_POOL_SIZE = 80;

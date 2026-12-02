@@ -178,6 +178,7 @@ describe('buildVoiceGuideEditsPrompt', () => {
     expect(prompt).toContain('Existing guide: writes short.');
     expect(prompt).toContain('Best regards'); // from a draft body
     expect(prompt).toMatch(/how a specific principal writes/i);
+    expect(prompt).toMatch(/principal's writing style document/i);
     expect(prompt).toContain('{"edits": []}');
   });
 

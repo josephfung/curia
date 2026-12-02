@@ -6,7 +6,7 @@ import { createEstimateCostUsd } from '../../../../src/agents/llm/pricing.js';
 import type { EventBus } from '../../../../src/bus/bus.js';
 import type { LLMProvider, LLMResponse } from '../../../../src/agents/llm/provider.js';
 import type { WorkingDocsRepo } from '../../../../src/db/working-docs-repo.js';
-import type { WritingVoice } from '../../../../src/executive/types.js';
+import { WRITING_STYLE_PATH } from '../../../../src/writing-style/document.js';
 import {
   CALENDAR_RULES_PATH,
   DraftError,
@@ -16,7 +16,6 @@ import {
 } from '../../../../src/onboarding/deep-dive/draft.js';
 import {
   CHECK_WITH_YOU_HEADING,
-  DRAFT_PREAMBLE,
   PRIORITIES_QUESTION,
   PROMPT_TOP_CORRESPONDENTS,
 } from '../../../../src/onboarding/deep-dive/prompts.js';
@@ -60,14 +59,7 @@ function summary(over: Partial<HistorySummary> = {}): HistorySummary {
   };
 }
 
-const VOICE: WritingVoice = {
-  tone: ['direct'],
-  formality: 40,
-  patterns: ['Short sentences'],
-  vocabulary: { prefer: ['ship'], avoid: ['synergy'] },
-  signOff: 'Best',
-  guide: '',
-};
+const STYLE = '# Writing style\n\nAvoid "synergy". Sign off with Best.';
 
 function inputs(over: Partial<DraftInputs> = {}): DraftInputs {
   return {
@@ -77,7 +69,7 @@ function inputs(over: Partial<DraftInputs> = {}): DraftInputs {
     researchBrief: null,
     inboxRules: null,
     calendarRules: null,
-    voice: null,
+    writingStyle: null,
     ...over,
   };
 }
@@ -173,7 +165,17 @@ describe('draftDocuments', () => {
     for (const i of [0, 1, 2]) {
       expect(promptOf(i)).toContain(s.correspondents[0]!.email);
       expect(promptOf(i)).toContain('<history_summary_json>');
-      expect(promptOf(i)).toContain(DRAFT_PREAMBLE);
+      expect(promptOf(i)).not.toContain('in effect yet');
+    }
+  });
+
+  it('prompts carry existingWritingStyle and no preamble rule in any kind', async () => {
+    const { deps, promptOf } = setup();
+    await draftDocuments(deps, inputs({ writingStyle: STYLE }));
+    for (const i of [0, 1, 2]) {
+      expect(promptOf(i)).toContain('existingWritingStyle');
+      expect(promptOf(i)).not.toContain('in effect yet');
+      expect(promptOf(i)).not.toContain('The first line is exactly');
     }
   });
 
@@ -220,7 +222,7 @@ describe('draftDocuments', () => {
     await draftDocuments(deps, inputs({
       inboxRules: '## Newsletters\n- When: a newsletter arrives\n- Do: archive it\n- Status: active',
       calendarRules: '## No Fridays\n- Applies to: all meetings\n- Do: keep Fridays clear\n- Status: active',
-      voice: VOICE,
+      writingStyle: STYLE,
       behavioralPreferences: '- Never book before 9am',
     }));
     const prompts = [0, 1, 2].map(promptOf);
@@ -231,6 +233,8 @@ describe('draftDocuments', () => {
     expect(rules).toContain('## Check with you');
     const voice = prompts.find((p) => p.includes('writing-voice'))!;
     expect(voice).toContain('synergy');
+    expect(voice).toContain('existingWritingStyle');
+    expect(voice).not.toContain('existingVoiceProfile');
     expect(voice).toContain('## Check with you');
   });
 
@@ -269,7 +273,7 @@ describe('draftDocuments', () => {
     let n = 0;
     const { deps, estimateCost } = setup((req) => {
       n++;
-      if (n < 3) return textResponse(req, `${DRAFT_PREAMBLE}\n# draft`);
+      if (n < 3) return textResponse(req, '# draft');
       return { type: 'error', error: { type: 'provider_error', source: 'fake', message: 'overloaded', retryable: true, context: {}, timestamp: new Date() } } as unknown as LLMResponse;
     });
     const err = await draftDocuments(deps, inputs()).catch((e: unknown) => e);
@@ -294,11 +298,12 @@ describe('draftDocuments', () => {
 });
 
 describe('readDraftInputs', () => {
-  it('reads the rules documents, research brief, voice and stated preferences', async () => {
+  it('reads the rules documents, research brief, writing style document and stated preferences', async () => {
     const bodies: Record<string, string> = {
       [INBOX_RULES_PATH]: 'inbox body',
       [CALENDAR_RULES_PATH]: 'calendar body',
       [RESEARCH_BRIEF_PATH]: 'brief body',
+      [WRITING_STYLE_PATH]: STYLE,
     };
     const workingDocsRepo = {
       read: vi.fn(async (path: string) => (path in bodies ? { body: bodies[path] } : null)),
@@ -306,7 +311,6 @@ describe('readDraftInputs', () => {
     const s = summary();
     const result = await readDraftInputs({
       workingDocsRepo,
-      executiveProfile: { get: () => ({ writingVoice: VOICE }) },
       officeIdentity: { get: () => ({ behavioralPreferences: ['Never book before 9am', 'Keep replies short'] }) as never },
       readWorkingHours: async () => 'Mon–Fri, 9:00 AM–5:00 PM',
     }, s);
@@ -317,7 +321,7 @@ describe('readDraftInputs', () => {
       researchBrief: 'brief body',
       inboxRules: 'inbox body',
       calendarRules: 'calendar body',
-      voice: VOICE,
+      writingStyle: STYLE,
     });
   });
 
@@ -325,20 +329,9 @@ describe('readDraftInputs', () => {
     const workingDocsRepo = { read: vi.fn(async () => null) } as unknown as WorkingDocsRepo;
     const result = await readDraftInputs({
       workingDocsRepo,
-      executiveProfile: { get: () => ({ writingVoice: VOICE }) },
       officeIdentity: { get: () => ({ behavioralPreferences: [] }) as never },
       readWorkingHours: async () => null,
     }, summary());
-    expect(result).toMatchObject({ behavioralPreferences: null, workingHours: null, researchBrief: null, inboxRules: null, calendarRules: null });
-  });
-
-  it('passes no voice when the executive profile is unavailable', async () => {
-    const workingDocsRepo = { read: vi.fn(async () => null) } as unknown as WorkingDocsRepo;
-    const result = await readDraftInputs({
-      workingDocsRepo,
-      officeIdentity: { get: () => ({ behavioralPreferences: [] }) as never },
-      readWorkingHours: async () => null,
-    }, summary());
-    expect(result.voice).toBeNull();
+    expect(result).toMatchObject({ behavioralPreferences: null, workingHours: null, researchBrief: null, inboxRules: null, calendarRules: null, writingStyle: null });
   });
 });

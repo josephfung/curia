@@ -1,14 +1,15 @@
-// voice-learn — weekly WritingVoice refinement from (draft, sent) diffs (#1423).
+// voice-learn — weekly writing-style refinement from (draft, sent) diffs (#1423).
 //
 // A single batched LLM pass: read the accumulated diffs, ask the model for specific edits to the
-// free-form guide (#2801), and queue them as a proposal for the principal to approve via the
-// digest. No edits means nothing is queued or sent. This handler never writes the profile
-// directly — human-in-the-loop.
+// writing style document (/shared/principal/writing-style.md, #2801/#2837), and queue them as a
+// proposal for the principal to approve via the learning digest. No edits means nothing is
+// queued or sent. This handler never writes the document directly — human-in-the-loop.
 
 import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skills/types.js';
 import { ConfigStore } from '../../../../src/memory/config-store.js';
 import { buildVoiceGuideEditsPrompt, parsePendingDiffs } from '../../../_shared/voice-learn-logic.js';
 import { applyVoiceGuideEdits, parseVoiceGuideEdits } from '../../../../src/executive/voice-guide-edits.js';
+import { readWritingStyle } from '../../../../src/writing-style/document.js';
 import { PENDING_DIFFS_PATH } from '../../../ceo-inbox/tools/ceo-inbox-sent-observe/handler.js';
 import { writeVoiceProposal } from '../../../_shared/learning-state.js';
 import { buildVoiceProposalNotification } from '../../../_shared/learning-digest.js';
@@ -47,10 +48,10 @@ export class VoiceLearnHandler implements ToolHandler {
   }
 
   private async runLearn(ctx: ToolContext): Promise<ToolResult> {
-    if (!ctx.executiveProfileService || !ctx.workingDocs || !ctx.infraLlm) {
+    if (!ctx.workingDocs || !ctx.infraLlm) {
       return {
         success: false,
-        error: 'voice-learn requires executiveProfileService, workingDocs, infraLlm',
+        error: 'voice-learn requires workingDocs, infraLlm',
       };
     }
 
@@ -131,7 +132,11 @@ export class VoiceLearnHandler implements ToolHandler {
       }
     }
 
-    const currentGuide = ctx.executiveProfileService.get().writingVoice.guide ?? '';
+    // The principal's writing style now lives in the pinned document (#2837), not the executive
+    // profile. Edits are matched against the WHOLE body (any line), mirroring how
+    // resolve-learning-digest applies them on approval, so a proposal that matches here applies there.
+    // No document yet: empty body, so only additions (current: null) survive the match below.
+    const currentGuide = (await readWritingStyle(ctx.workingDocs))?.body ?? '';
     // Process the OLDEST eligible pairs, not the newest. The checkpoint below advances to this
     // batch's newest sentAt, so every pair we leave out must be NEWER than everything we processed
     // — otherwise an excluded pair would fall at/under the new checkpoint and be dropped forever

@@ -13,6 +13,8 @@ import {
   type CompletionDigestItem,
   type CompletionDigestMap,
 } from '../../../_shared/learning-state.js';
+import { appendDirectoryLogEntry } from '../../../../src/agents/document-workspace.js';
+import { WRITING_STYLE_PATH, readWritingStyle, writeWritingStyle } from '../../../../src/writing-style/document.js';
 import { applyVoiceGuideEdits } from '../../../../src/executive/voice-guide-edits.js';
 
 const ACTIONS = [
@@ -147,10 +149,10 @@ export class ResolveLearningDigestHandler implements ToolHandler {
   }
 
   private async runResolve(ctx: ToolContext): Promise<ToolResult> {
-    if (!ctx.taskRepo || !ctx.entityMemory || !ctx.executiveProfileService) {
+    if (!ctx.taskRepo || !ctx.entityMemory || !ctx.workingDocs) {
       return {
         success: false,
-        error: 'resolve-learning-digest requires taskRepo, entityMemory, executiveProfileService',
+        error: 'resolve-learning-digest requires taskRepo, entityMemory, workingDocs',
       };
     }
 
@@ -175,11 +177,22 @@ export class ResolveLearningDigestHandler implements ToolHandler {
       }
 
       if (action === 'approve_voice') {
-        const current = ctx.executiveProfileService.get().writingVoice;
+        // The guide is the pinned writing style document. No document yet means an empty guide
+        // (edits that add lines still apply; the write below then creates the document).
+        const current = await readWritingStyle(ctx.workingDocs);
+        // No live document but the path occupied: an archived one. Refuse before applying any edit,
+        // or a removal-only proposal against the empty body would count as already reflected and
+        // be cleared without ever being written.
+        if (!current && (await ctx.workingDocs.existsAtPath(WRITING_STYLE_PATH))) {
+          return {
+            success: false,
+            error: 'The writing style document is archived, so nothing was changed. The principal can restore it on the Documents page or dismiss the proposal.',
+          };
+        }
         // Apply exactly the proposal's edits to the guide as it is now (#2801). An edit whose
         // current text is gone or now ambiguous means the guide changed since the proposal was
         // made: change nothing, keep the proposal, and say which edits no longer fit.
-        const result = applyVoiceGuideEdits(current.guide ?? '', proposal.edits);
+        const result = applyVoiceGuideEdits(current?.body ?? '', proposal.edits);
         // Every edit already reflected: an approval retried after its clear failed. Nothing to
         // write; just clear below. Some but not all reflected means the guide was edited since,
         // so those count as stale too.
@@ -196,27 +209,62 @@ export class ResolveLearningDigestHandler implements ToolHandler {
               const why =
                 reason === 'ambiguous' ? 'appears more than once'
                   : reason === 'changed' ? 'was already changed by hand'
-                    : 'is no longer in the guide';
+                    : 'is no longer in the writing style document';
               return `edit ${n} ("${quoted}" ${why})`;
             })
             .join('; ');
           return {
             success: false,
-            error: `The writing-voice guide changed since this proposal was made, so it was not applied: ${described}. Nothing was changed. Tell the principal; they can dismiss the stale proposal.`,
+            error: `The writing style document changed since this proposal was made, so it was not applied: ${described}. Nothing was changed. Tell the principal; they can dismiss the stale proposal.`,
           };
         }
         if (!allReflected) {
-          await ctx.executiveProfileService.update(
-            { writingVoice: { ...current, guide: result.guide } },
-            'tool',
-            'voice guide edits approved',
+          // expectedVersion = the version we read (null creates), so a concurrent edit between
+          // read and write fails the write instead of being silently overwritten. agentId is the
+          // tool's only allowed caller.
+          const written = await writeWritingStyle(
+            ctx.workingDocs,
+            result.guide,
+            current?.version ?? null,
+            'coordinator',
           );
+          if (!written.ok) {
+            // Proposal kept either way. An archived document is the principal's choice, so a
+            // retry would only fail again: point at restoring it or dismissing the proposal.
+            if (written.reason === 'archived') {
+              return {
+                success: false,
+                error: 'The writing style document is archived, so nothing was changed. The principal can restore it on the Documents page or dismiss the proposal.',
+              };
+            }
+            if (written.reason === 'console-only') {
+              return {
+                success: false,
+                error: 'The principal set the writing style document to be edited only in the console, so nothing was changed. They can apply the edits there or dismiss the proposal.',
+              };
+            }
+            return {
+              success: false,
+              error: `Couldn't save the writing style document (${written.reason}); nothing was changed. Retry, or check it on the Documents page.`,
+            };
+          }
+          // Record the change in the directory log, best-effort like every other writer: the
+          // write already succeeded, and appendDirectoryLogEntry warns instead of throwing.
+          const edits = result.applied.length;
+          await appendDirectoryLogEntry(ctx.workingDocs, ctx.log, {
+            documentPath: WRITING_STYLE_PATH,
+            operation: current ? 'update' : 'create',
+            summary: `Applied ${edits} approved voice edit${edits === 1 ? '' : 's'} (learning digest)`,
+            agentId: 'coordinator',
+            source: 'resolve-learning-digest',
+          });
         }
 
         // Clear the resolved proposal so it doesn't stay "pending" forever — the approved
-        // guide now lives in the versioned profile, which is the real audit trail.
+        // guide now lives in the writing style document; the directory log entry above plus the
+        // tool audit log are the audit trail (there is no version history table).
         //
-        // The primary side effect (the profile write above) already succeeded by this point.
+        // The primary side effect (the document write above) already succeeded by this point.
         // If the clear itself soft-rejects (stored:false — a dedup 'conflict'/'auto_rejected'
         // outcome, not a throw), we must NOT report success: the proposal item would still be
         // there next time the digest is listed, contradicting a "resolved: true" response. We
@@ -226,13 +274,13 @@ export class ResolveLearningDigestHandler implements ToolHandler {
         if (!cleared) {
           return {
             success: false,
-            error: 'Voice guide applied to the profile, but the pending proposal could not be cleared (transient) and may reappear — retry to clear it.',
+            error: 'Voice guide applied to the writing style document, but the pending proposal could not be cleared (transient) and may reappear — retry to clear it.',
           };
         }
         const n = result.applied.length;
         const detail = allReflected
-          ? 'The writing-voice guide needs none of these edits (already there, or the lines are gone); cleared the proposal'
-          : `Applied ${n} edit${n === 1 ? '' : 's'} to the writing-voice guide`;
+          ? 'The writing style document needs none of these edits (already there, or the lines are gone); cleared the proposal'
+          : `Applied ${n} edit${n === 1 ? '' : 's'} to the writing style document`;
         return { success: true, data: { resolved: true, detail } };
       }
 

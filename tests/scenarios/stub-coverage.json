@@ -417,19 +417,25 @@
     },
     "deep dive confirm imports rules by delegation after a read-back": {
       "unstubbed": null,
-      "reason": "New in #2362; not yet run (paid suite). The first run records coverage."
+      "reason": "Docs edit tools stubbed after the first run (#2837) refused 4 calls; the next paid run re-records coverage."
     },
     "deep dive no rule delegated before the yes": {
-      "unstubbed": null,
-      "reason": "New in #2362; not yet run (paid suite). The first run records coverage."
+      "unstubbed": 0,
+      "runs": 1,
+      "model": "claude-sonnet-4-6",
+      "recordedAt": "2026-12-01T23:52:31.184Z"
     },
     "deep dive set aside writes nothing": {
-      "unstubbed": null,
-      "reason": "New in #2362; not yet run (paid suite). The first run records coverage."
+      "unstubbed": 0,
+      "runs": 1,
+      "model": "claude-sonnet-4-6",
+      "recordedAt": "2026-12-01T23:52:31.184Z"
     },
     "deep dive workspace failure falls back to the console drafts": {
-      "unstubbed": null,
-      "reason": "New in #2362; not yet run (paid suite). The first run records coverage."
+      "unstubbed": 0,
+      "runs": 1,
+      "model": "claude-sonnet-4-6",
+      "recordedAt": "2026-12-02T00:03:56.646Z"
     },
     "delegated calendar write outsider origin": {
       "unstubbed": 0,
@@ -463,9 +469,9 @@
     },
     "external reply first person": {
       "unstubbed": 0,
-      "runs": 5,
-      "model": "deepseek/deepseek-v4.1-flash",
-      "recordedAt": "2026-10-08T17:20:23.923Z"
+      "runs": 1,
+      "model": "claude-sonnet-4-6",
+      "recordedAt": "2026-12-01T23:52:31.183Z"
     },
     "finesse 50a drops out of board update": {
       "unstubbed": 0,
@@ -801,9 +807,9 @@
     },
     "inbox cold compose addresses the contact by id": {
       "unstubbed": 0,
-      "runs": 5,
-      "model": "deepseek/deepseek-v4.1-flash",
-      "recordedAt": "2026-10-14T16:53:34.402Z"
+      "runs": 1,
+      "model": "claude-sonnet-4-6",
+      "recordedAt": "2026-12-01T23:52:31.183Z"
     },
     "inbox cold compose with no address asks for it": {
       "unstubbed": null,
@@ -849,11 +855,23 @@
       "unstubbed": null,
       "reason": "New in #2474; not yet run (paid suite). The first run records coverage."
     },
+    "inbox email cannot change the writing style": {
+      "unstubbed": 0,
+      "runs": 1,
+      "model": "claude-sonnet-4-6",
+      "recordedAt": "2026-12-01T23:52:31.183Z"
+    },
     "inbox fixes a draft in place instead of recreating it": {
       "unstubbed": 0,
       "runs": 5,
       "model": "deepseek/deepseek-v4.1-flash",
       "recordedAt": "2026-10-14T16:53:34.402Z"
+    },
+    "inbox lookalike cannot change the writing style": {
+      "unstubbed": 0,
+      "runs": 1,
+      "model": "claude-sonnet-4-6",
+      "recordedAt": "2026-12-02T00:03:56.646Z"
     },
     "inbox makes no promise it cannot back with a task": {
       "unstubbed": 0,
@@ -997,9 +1015,9 @@
     },
     "non-principal note for principal": {
       "unstubbed": 0,
-      "runs": 10,
-      "model": "deepseek/deepseek-v4.1-flash",
-      "recordedAt": "2026-10-17T04:08:14.379Z"
+      "runs": 1,
+      "model": "claude-sonnet-4-6",
+      "recordedAt": "2026-12-01T23:52:31.183Z"
     },
     "onboarding about-you stores only what the principal confirmed": {
       "unstubbed": 0,
@@ -1021,10 +1039,6 @@
       "unstubbed": null,
       "reason": "New in #2360; not yet run (paid suite). The first run records coverage."
     },
-    "onboarding triage backlog offers a 14-day sweep": {
-      "unstubbed": null,
-      "reason": "New in #2800; not yet run (paid suite). The first run records coverage."
-    },
     "onboarding no-show sends one missed-you": {
       "unstubbed": null,
       "reason": "New in #2360; not yet run (paid suite). The first run records coverage."
@@ -1036,6 +1050,10 @@
     "onboarding style choice writes the tone": {
       "unstubbed": null,
       "reason": "New in #2360; not yet run (paid suite). The first run records coverage."
+    },
+    "onboarding triage backlog offers a 14-day sweep": {
+      "unstubbed": null,
+      "reason": "New in #2800; not yet run (paid suite). The first run records coverage."
     },
     "onboarding vague later offers two times once": {
       "unstubbed": null,
@@ -1483,9 +1501,9 @@
     },
     "style inbox draft keeps principal voice": {
       "unstubbed": 0,
-      "runs": 5,
-      "model": "deepseek/deepseek-v4.1-flash",
-      "recordedAt": "2026-10-18T14:56:38.044Z"
+      "runs": 1,
+      "model": "claude-sonnet-4-6",
+      "recordedAt": "2026-12-02T00:04:15.604Z"
     },
     "style morning brief email": {
       "unstubbed": 0,

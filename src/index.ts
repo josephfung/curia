@@ -209,6 +209,7 @@ import { IntentChecker } from './intent/intent-check.js';
 import { principalOrgDomainSet } from './contacts/non-org-domains.js';
 import { TaskOutreachService, taskLookupFrom } from './dispatch/task-outreach-capability.js';
 import { WorkingDocsRepo } from './db/working-docs-repo.js';
+import { migrateWritingStyleFromProfile } from './writing-style/migrate-profile.js';
 import { ApprovalTriggerService } from './autonomy/approval-trigger.js';
 import { ApprovalDelivery } from './autonomy/approval-delivery.js';
 import { ReactionApprovalMapper } from './autonomy/reaction-approval-mapper.js';
@@ -2112,6 +2113,13 @@ async function main(): Promise<void> {
 
   // TaskRepo — used by task-create, task-list, task-update, task-complete skills.
   const workingDocsRepo = new WorkingDocsRepo(pool, logger);
+  // Convert the executive profile's writing voice into the pinned writing-style document (#2837).
+  // A boot step, not a SQL migration: it writes through WorkingDocsRepo. Idempotent: any document
+  // at the path means it already ran. ExecutiveProfileService seeds the shipped default on a fresh
+  // install, which this correctly reports as 'default'.
+  // TODO(#2839): remove with the executive_profile tables
+  const writingStyleOutcome = await migrateWritingStyleFromProfile({ pool, docs: workingDocsRepo, logger });
+  logger.info({ outcome: writingStyleOutcome }, 'Writing-style conversion from executive profile');
   // #2322: parked agendas and the post-call pipeline share this store.
   const agendaStore = new AgendaStore(workingDocsRepo, logger);
   // Who Curia contacted for a task (#2312): tools write it, and a task's rows close when it ends.
@@ -3684,7 +3692,6 @@ async function main(): Promise<void> {
     bus,
     estimateCost: estimateCostUsd,
     modelRegistry,
-    ...(executiveProfileService ? { executiveProfile: executiveProfileService } : {}),
     officeIdentity: officeIdentityService,
     readWorkingHours: async () => {
       const principal = await contactService.findContactBySystemRole('principal');

@@ -19,11 +19,10 @@ import type { EventBus } from '../../bus/bus.js';
 import type { LLMProvider } from '../../agents/llm/provider.js';
 import type { ModelRouter } from '../../agents/llm/model-router.js';
 import type { ModelRegistry } from '../../agents/llm/model-registry.js';
-import type { ExecutiveProfileService } from '../../executive/service.js';
 import type { Logger } from '../../logger.js';
 import type { PrincipalMailboxes } from '../../principal-mailboxes/service.js';
 import { parseVoiceGuideEdits } from '../../executive/voice-guide-edits.js';
-import { findDraftGuide, renderTestedSection, rewriteDraft } from './calibration-draft.js';
+import { findDraftGuide, renderTestedSection, rewriteDraft, styleForShadow } from './calibration-draft.js';
 import { gatherCalibrationCases, type GatherDeps } from './calibration-gather.js';
 import {
   CalibrationAborted,
@@ -36,7 +35,6 @@ import {
   buildJudgePrompt,
   buildShadowReplyPrompt,
   parseJudgeVerdict,
-  withGuide,
 } from './calibration-prompts.js';
 import { pickCalibrationSample, splitHoldout } from './calibration-sample.js';
 import { publishLlmCall, type DraftDeps } from './draft.js';
@@ -61,8 +59,6 @@ export interface CalibrationDeps {
   bus: EventBus;
   estimateCost: DraftDeps['estimateCost'];
   modelRegistry: ModelRegistry;
-  /** The rest of the voice the shadow replies are written in. Absent when the service failed to start: the run fails. */
-  executiveProfile?: Pick<ExecutiveProfileService, 'get'>;
   logger: Logger;
   now?: () => Date;
   sleep?: (ms: number) => Promise<void>;
@@ -189,9 +185,6 @@ export async function calibrateVoiceDraft(deps: CalibrationDeps, input: Calibrat
   return { record, body: outcome.body };
 
   async function calibrate(): Promise<Outcome> {
-    const profileService = deps.executiveProfile;
-    // A wiring failure, not a property of the mailbox: failed, before any spend.
-    if (!profileService) return { status: 'failed', reason: 'the executive profile service is unavailable', body: null };
     const parts = findDraftGuide(input.draftBody);
     if (parts === null) {
       logger.warn('voice calibration: the writing-voice draft has no guide section');
@@ -227,8 +220,7 @@ export async function calibrateVoiceDraft(deps: CalibrationDeps, input: Calibrat
       return skipped(`too few replied-to emails from the voice sample's era: ${sample.length}, need ${needed}`, { era: gathered.era });
     }
     const { learn, heldBack } = splitHoldout(sample, CALIBRATION_HOLDOUT_SIZE);
-    // The shadow replies see the voice the profile will hold once the Review imports this guide.
-    const profile = profileService.get();
+    // The shadow replies see the writing style document the Review import will write, with the guide under test.
     logger.info(
       { era: gathered.era, sample: sample.length, learn: learn.length, heldBack: heldBack.length, types: countTypes(sample) },
       'voice calibration: sample picked',
@@ -237,7 +229,7 @@ export async function calibrateVoiceDraft(deps: CalibrationDeps, input: Calibrat
     const loopDeps: LoopDeps = {
       logger,
       draft: (c, guide) =>
-        callModel(deps, ledger, 'standard', buildShadowReplyPrompt(withGuide(profile, guide), c.received), CALIBRATION_DRAFT_MAX_TOKENS, (t) => t.trim(), 'shadow reply'),
+        callModel(deps, ledger, 'standard', buildShadowReplyPrompt(styleForShadow(input.draftBody, guide), c.received), CALIBRATION_DRAFT_MAX_TOKENS, (t) => t.trim(), 'shadow reply'),
       proposeEdits: (guide, cases) =>
         callModel(deps, ledger, 'powerful', buildCalibrationEditsPrompt(guide, cases), CALIBRATION_REVIEW_MAX_TOKENS, parseVoiceGuideEdits, 'guide edits'),
       judge: (c, a, b) =>
