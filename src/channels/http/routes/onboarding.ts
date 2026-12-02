@@ -29,8 +29,8 @@ export interface OnboardingRouteOptions {
 const START_RATE = { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } };
 
 /**
- * The audit record of a console onboarding change: config.change, as office identity and the
- * executive profile record theirs. `version` is 1 for "on" (started, held) and 0 for "off".
+ * The audit record of a console onboarding change: config.change, as office identity records
+ * theirs. `version` is 1 for "on" (started, held) and 0 for "off".
  */
 function onboardingChange(configType: 'onboarding' | 'onboarding_triage_hold' | 'onboarding_deep_dive', on: boolean, summary: string, actorSessionId?: string) {
   return createConfigChange({

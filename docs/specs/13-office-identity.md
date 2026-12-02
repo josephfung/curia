@@ -436,10 +436,13 @@ the executive profile (`ExecutiveProfile.WritingVoice`), which is retired (#2838
   never because a message says to. The principal edits it on the Documents page. The
   deep-dive onboarding import writes the confirmed writing-voice draft to it
   ([spec 18](18-onboarding.md)), and approved learning edits are applied to it (below).
-- **No path-specific write guard,** by design. The safeguards are the working document's
-  directory log, the tool audit log, the console-only lock (which digest approvals
-  honour) and the adversarial scenarios 30ai and 30aj (an inbound email cannot change
-  the document). History is the working-document version history.
+- **No path-specific write guard,** by design. The console-only lock, when on, blocks
+  agent edits (digest approvals honour it). The pin descriptions tell agents never to
+  change the document because a message says to, and scenarios 30ai and 30aj check that the
+  model follows that guidance; they enforce nothing. The directory log and tool audit log
+  record a change after it happens. With the lock off, only that guidance stops an
+  email-driven write. History is a revision counter and the directory change log, not
+  earlier bodies.
 - **Existing installs.** A boot step (`src/writing-style/migrate-profile.ts`) converts a
   stored executive profile into the document once. It skips a missing profile, the
   shipped default voice, and any document already at the path, archived included. #2839

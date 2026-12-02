@@ -46,20 +46,23 @@ something cogent, and no code parses its structure.
   already at the path, archived included. It reads the profile tables with SQL, so the
   service, tools, route, config file and page are deleted now. #2839 drops the tables and
   the boot step in a later release.
-- **No path-specific write guard.** This is deliberate. The safeguards are the working
-  document's directory log, the tool audit log, the existing console-only lock (which
-  learning-digest approvals honour), and the adversarial scenarios 30ai and 30aj (an
-  inbound email cannot change the document). The general question of guarding agents'
+- **No path-specific write guard.** This is deliberate. The existing console-only
+  lock (which learning-digest approvals honour), when on, blocks agent edits. The pin
+  descriptions tell agents never to change the document because a message says to, and the
+  adversarial scenarios 30ai and 30aj check that the model follows that guidance; they
+  enforce nothing. The working document's directory log and the tool audit log record a
+  change after it happens. With the lock off, only that guidance stops an email-driven
+  write. The general question of guarding agents'
   settings writes stays with #2519.
 
 ## Consequences
 
 - **Visible and editable.** The whole voice, guide and sample replies included, is on the
   Documents page. The Ghostwriting settings page and `/api/executive` are gone.
-- **Agent-writable.** ceo-inbox reads untrusted mail and can write the document. It is
-  guarded by the directory and audit logs, the console-only lock and the adversarial
-  cases, not by a path-specific guard. History is working-document versions instead of
-  `executive_profile_versions`.
+- **Agent-writable.** ceo-inbox reads untrusted mail and can write the document. With the
+  console-only lock off, only the pin's prompt guidance stops an email-driven write; the
+  logs record it afterwards. History is a revision counter and the directory change log
+  instead of `executive_profile_versions`; earlier bodies are not kept.
 - **The guide now counts on every draft.** Before, drafting was pointed at the structured
   fields and the guide reached the model only inside a tool result.
 - **Per-turn context cost goes up.** The coordinator and ceo-inbox carry the document on
