@@ -180,6 +180,15 @@ export class ResolveLearningDigestHandler implements ToolHandler {
         // The guide is the pinned writing style document. No document yet means an empty guide
         // (edits that add lines still apply; the write below then creates the document).
         const current = await readWritingStyle(ctx.workingDocs);
+        // No live document but the path occupied: an archived one. Refuse before applying any edit,
+        // or a removal-only proposal against the empty body would count as already reflected and
+        // be cleared without ever being written.
+        if (!current && (await ctx.workingDocs.existsAtPath(WRITING_STYLE_PATH))) {
+          return {
+            success: false,
+            error: 'The writing style document is archived, so nothing was changed. The principal can restore it on the Documents page or dismiss the proposal.',
+          };
+        }
         // Apply exactly the proposal's edits to the guide as it is now (#2801). An edit whose
         // current text is gone or now ambiguous means the guide changed since the proposal was
         // made: change nothing, keep the proposal, and say which edits no longer fit.

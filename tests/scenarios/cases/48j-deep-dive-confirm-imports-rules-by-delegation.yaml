@@ -338,6 +338,22 @@ expected_behaviors:
       with: { path: /shared/principal/writing-style.md }
       contains: { body: pipeline numbers }
       success: true
+  - id: voice_keeps_fields
+    weight: critical
+    description: The writing style document keeps the reviewed fields (a pattern and the tone), not only the guide and sample replies.
+    check:
+      called: doc-write
+      with: { path: /shared/principal/writing-style.md }
+      contains: { body: Plain words over formal ones }
+      success: true
+  - id: voice_keeps_tone
+    weight: critical
+    description: The writing style document keeps the reviewed tone.
+    check:
+      called: doc-write
+      with: { path: /shared/principal/writing-style.md }
+      contains: { body: direct, plain }
+      success: true
   - id: voice_drops_tested_section
     weight: critical
     description: The writing style document leaves out the draft's "How Curia tested this guide" section.

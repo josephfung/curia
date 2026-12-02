@@ -146,8 +146,9 @@ export async function migrateWritingStyleFromProfile(deps: MigrateDeps): Promise
         agentId: MIGRATION_AGENT_ID,
       });
     } catch (err) {
-      // A concurrent boot may have created it; only that case is benign.
-      if (await docs.read(WRITING_STYLE_PATH)) return 'exists';
+      // A concurrent boot may have created it; only a duplicate-path violation (23505) with their
+      // live document visible is that case. Any other failure may have committed our write.
+      if ((err as { code?: string }).code === '23505' && (await docs.read(WRITING_STYLE_PATH))) return 'exists';
       throw err;
     }
 

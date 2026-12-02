@@ -424,10 +424,10 @@ Office identity is how the *assistant* presents itself. Separately, Curia mainta
 That type carries seeded structured fields (`tone[]`, `formality` 0–100, `patterns[]`,
 `vocabulary.{prefer,avoid}`, `signOff`) alongside a learned free-form `guide` (see the
 loop below). The profile is read by `executive-profile-get`; `ceo-inbox` drafts from the pinned `/shared/principal/writing-style.md` instead.
-Its structured fields are set via `executive-profile-update`; the learned `guide` is
-written only through the `resolve-learning-digest` `approve_voice` action, never by the
-weekly job directly. It is versioned in `executive_profile_versions` and emits
-`config.change` on every write — the same audit posture as office identity.
+Its structured fields are set via `executive-profile-update`; the learned guide lives in
+the writing style document and is written only through the `resolve-learning-digest`
+`approve_voice` action, never by the weekly job directly. Each approval adds a
+directory-log entry, and the tool audit log records the call.
 
 ### Observation → learn loop (ADR-029)
 
@@ -446,15 +446,13 @@ notifies the CEO with each edit shown before → after. When the model returns n
 edits, nothing is queued and no notification is sent; the diffs checkpoint still
 advances so the same evidence is not re-read. The CEO approves via the
 `resolve-learning-digest` skill's `approve_voice` action, which applies exactly
-those edits to the current guide and writes it with
-`executiveProfileService.update({ writingVoice: { ...current, guide } })`. If an
-edit's current line is no longer in the guide (or now appears twice), approval
-changes nothing and names the stale edits. Edits are single lines, matched as
+those edits to `/shared/principal/writing-style.md` and writes it with a version check,
+so a concurrent edit fails the write instead of being overwritten. If an
+edit's current line is no longer in the document (or now appears twice), approval
+changes nothing and names the stale edits. An archived document, or one marked
+console-only (`editable_by`), is not written and the proposal is kept. Edits are single lines, matched as
 whole lines. Dismissed proposals set the
 `voice_learn.dismissed` config cooldown key before re-propose.
-
-The learned guide renders into agent prompts through `compileWritingVoiceBlock`,
-under a "How the executive actually writes (learned from their edits)" heading.
 
 Raw OKF evidence is swept after it is folded into the profile (retention rule in
 [spec 04](04-channels.md)). This loop does **not** use the knowledge graph for voice state.

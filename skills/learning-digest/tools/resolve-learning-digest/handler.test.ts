@@ -296,6 +296,24 @@ describe('ResolveLearningDigestHandler', () => {
     expect(mem.__values.get(VOICE_PROPOSAL_KEY)).toBe(proposal);
   });
 
+  it('an archived document keeps a removal-only proposal instead of clearing it unwritten', async () => {
+    const mem = makeMem();
+    const proposal = JSON.stringify({
+      status: 'pending',
+      generatedAt: '2026-07-16T00:00:00.000Z',
+      edits: [{ current: '- Opens with a greeting.', proposed: null, evidence: 'Case 5' }],
+    });
+    mem.__values.set(VOICE_PROPOSAL_KEY, proposal);
+    const { ctx, create } = makeVoiceCtx(mem, 'approve_voice', null);
+    (ctx.workingDocs as unknown as { existsAtPath: ReturnType<typeof vi.fn> }).existsAtPath.mockResolvedValue(true);
+
+    const result = await new ResolveLearningDigestHandler().execute(ctx);
+    expect(result.success).toBe(false);
+    expect((result as { error: string }).error).toMatch(/archived/);
+    expect(create).not.toHaveBeenCalled();
+    expect(mem.__values.get(VOICE_PROPOSAL_KEY)).toBe(proposal);
+  });
+
   it('approve_voice appends an update entry to the directory log on success', async () => {
     const mem = makeMem();
     mem.__values.set(VOICE_PROPOSAL_KEY, GUIDE_PROPOSAL);
@@ -342,6 +360,20 @@ describe('ResolveLearningDigestHandler', () => {
     expect((result as { error: string }).error).toMatch(/only in the console/);
     expect(update).not.toHaveBeenCalled();
     expect(logEntries).toHaveLength(0);
+    expect(mem.__values.get(VOICE_PROPOSAL_KEY)).toBe(GUIDE_PROPOSAL);
+  });
+
+  it('approve_voice treats a blank editable_by marker as a console-only lock', async () => {
+    const mem = makeMem();
+    mem.__values.set(VOICE_PROPOSAL_KEY, GUIDE_PROPOSAL);
+    const { ctx, update } = makeVoiceCtx(mem, 'approve_voice', CURRENT_GUIDE, {
+      title: 'Writing style',
+      editable_by: null,
+    });
+    const result = await new ResolveLearningDigestHandler().execute(ctx);
+    expect(result.success).toBe(false);
+    expect((result as { error: string }).error).toMatch(/only in the console/);
+    expect(update).not.toHaveBeenCalled();
     expect(mem.__values.get(VOICE_PROPOSAL_KEY)).toBe(GUIDE_PROPOSAL);
   });
 

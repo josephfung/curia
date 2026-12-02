@@ -158,8 +158,16 @@ describe('migrateWritingStyleFromProfile', () => {
 
   it('a lost create race re-reads and returns exists', async () => {
     // Nothing at the path at the check, then the other writer's live doc after the failed create.
-    const m = make({ read: { version: 1 }, createImpl: async () => { throw new Error('unique violation'); } });
+    const m = make({
+      read: { version: 1 },
+      createImpl: async () => { throw Object.assign(new Error('unique violation'), { code: '23505' }); },
+    });
     expect(await run(m)).toBe('exists');
+  });
+
+  it('any other create error is a failure even when a live document is visible afterwards', async () => {
+    const m = make({ read: { version: 1 }, createImpl: async () => { throw new Error('connection dropped'); } });
+    expect(await run(m)).toBe('failed');
   });
 
   it('a query error returns failed and logs at error level', async () => {
