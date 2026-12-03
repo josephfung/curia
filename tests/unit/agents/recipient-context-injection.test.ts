@@ -1,0 +1,205 @@
+// Writing agents receive the recipient block; other agents do not (#2753).
+
+import { describe, expect, it, vi } from 'vitest';
+import { AgentRuntime } from '../../../src/agents/runtime.js';
+import { EventBus } from '../../../src/bus/bus.js';
+import { createAgentTask, type ContextBudgetEvent } from '../../../src/bus/events.js';
+import type { LLMProvider, Message } from '../../../src/agents/llm/provider.js';
+import type { ExecutionLayer } from '../../../src/skills/execution.js';
+import { createLogger, createSilentLogger } from '../../../src/logger.js';
+import { WorkingMemory } from '../../../src/memory/working-memory.js';
+import { RecipientContextAssembler } from '../../../src/drafting/recipient-context.js';
+import { RECIPIENT_CONTEXT_HEADING } from '../../../src/drafting/recipient-block.js';
+import { RECIPIENT_CONTEXT_TIER } from '../../../src/drafting/recipient-ids.js';
+import { HOW_PRINCIPAL_WRITES, writeDraftingFact } from '../../../src/drafting/recipient-keys.js';
+import { EmbeddingService } from '../../../src/memory/embedding.js';
+import { EntityMemory } from '../../../src/memory/entity-memory.js';
+import { KnowledgeGraphStore } from '../../../src/memory/knowledge-graph.js';
+import { MemoryValidator } from '../../../src/memory/validation.js';
+import type { Contact } from '../../../src/contacts/types.js';
+
+const SAM = '22222222-2222-4222-8222-222222222222';
+
+const PROVENANCE = {
+  requestedModel: 'mock-model',
+  actualModel: 'mock-model',
+  providerRequestId: 'msg_mock_000',
+} as const;
+const USAGE = { inputTokens: 10, outputTokens: 5, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 };
+
+function text(content: string) {
+  return { type: 'text' as const, content, usage: USAGE, provenance: PROVENANCE };
+}
+
+function tool(name: string) {
+  return {
+    type: 'tool_use' as const,
+    toolCalls: [{ id: `call-${name}`, name, input: {} }],
+    usage: USAGE,
+    provenance: PROVENANCE,
+  };
+}
+
+function blockIn(messages: Message[]): string | undefined {
+  return messages.find((m) => m.role === 'system' && typeof m.content === 'string' && m.content.startsWith(RECIPIENT_CONTEXT_HEADING))?.content as string | undefined;
+}
+
+function entityMemory(): EntityMemory {
+  const embedding = EmbeddingService.createForTesting();
+  const store = KnowledgeGraphStore.createInMemory(embedding);
+  return new EntityMemory(store, new MemoryValidator(store, embedding), embedding, createSilentLogger());
+}
+
+async function samContact(mem: EntityMemory): Promise<Contact> {
+  const { entity } = await mem.createEntity({ type: 'person', label: 'Sam Lee', properties: {}, source: 'test' });
+  await writeDraftingFact(mem, {
+    entityNodeId: entity.id,
+    key: HOW_PRINCIPAL_WRITES,
+    value: 'Opens with Hi Sam.',
+    statedByPrincipal: true,
+    source: 'test',
+  });
+  return {
+    id: SAM,
+    kgNodeId: entity.id,
+    displayName: 'Sam Lee',
+    role: 'Partner',
+    systemRole: null,
+    tier: 'known',
+    kind: 'person',
+    contactConfidence: 1,
+    lastSeenAt: null,
+    inboundMessageCount: 1,
+    outboundMessageCount: 2,
+    notes: null,
+    preferredName: null,
+    title: 'Partner',
+    organization: 'Northwind',
+    primaryEmail: null,
+    primaryPhone: null,
+    timezone: null,
+    locale: null,
+    location: null,
+    pronouns: null,
+    linkedinUrl: null,
+    bio: null,
+    birthday: null,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  };
+}
+
+function runtime(agentId: string, provider: LLMProvider, execution: ExecutionLayer, source: RecipientContextAssembler): { bus: EventBus; budgets: ContextBudgetEvent[] } {
+  const logger = createLogger('error');
+  const bus = new EventBus(logger);
+  const budgets: ContextBudgetEvent[] = [];
+  bus.subscribe('context.budget', 'system', (event) => { budgets.push(event as ContextBudgetEvent); });
+  bus.subscribe('agent.response', 'dispatch', () => {});
+  const rt = new AgentRuntime({
+    agentId,
+    systemPrompt: 'You draft.',
+    provider,
+    resolvedModel: 'mock-model',
+    bus,
+    logger,
+    memory: WorkingMemory.createInMemory(),
+    executionLayer: execution,
+    recipientContext: source,
+  });
+  rt.register();
+  return { bus, budgets };
+}
+
+describe('recipient context injection (#2753)', () => {
+  it('injects the block for the coordinator and ceo-inbox, and not for calendar', async () => {
+    const mem = entityMemory();
+    const sam = await samContact(mem);
+    const source = new RecipientContextAssembler({
+      contactService: { getContact: async (id) => (id === SAM ? sam : undefined) },
+      entityMemory: mem,
+      principalContactId: null,
+      logger: createSilentLogger(),
+    });
+    const seen: Record<string, string | undefined> = {};
+    const provider: LLMProvider = {
+      id: 'mock',
+      chat: async ({ messages }) => {
+        seen[messages[0]?.content?.toString().slice(0, 12) ?? ''] = blockIn(messages);
+        return text('Done.');
+      },
+    };
+    const execution = { invoke: vi.fn(async () => ({ success: true, data: {} })) } as unknown as ExecutionLayer;
+
+    for (const agentId of ['coordinator', 'ceo-inbox']) {
+      const { bus, budgets } = runtime(agentId, provider, execution, source);
+      await bus.publish('dispatch', createAgentTask({
+        agentId,
+        conversationId: `conv-${agentId}`,
+        channelId: 'signal',
+        senderId: '+15555550123',
+        content: `Draft a note to ${SAM}.`,
+        parentEventId: 'parent-1',
+      }));
+      expect(Object.values(seen).some((block) => block?.includes('Hi Sam'))).toBe(true);
+      const tier = budgets.at(-1)?.payload.tiers.find((entry) => entry.name === RECIPIENT_CONTEXT_TIER);
+      expect(tier).toMatchObject({ name: RECIPIENT_CONTEXT_TIER, included: true });
+    }
+
+    const calendarSeen: Array<string | undefined> = [];
+    const calendarProvider: LLMProvider = {
+      id: 'mock',
+      chat: async ({ messages }) => {
+        calendarSeen.push(blockIn(messages));
+        return text('No events.');
+      },
+    };
+    const calendar = runtime('calendar', calendarProvider, execution, source);
+    await calendar.bus.publish('dispatch', createAgentTask({
+      agentId: 'calendar',
+      conversationId: 'conv-cal',
+      channelId: 'signal',
+      senderId: '+15555550123',
+      content: `What is on the calendar for ${SAM}?`,
+      parentEventId: 'parent-1',
+    }));
+    expect(calendarSeen.every((block) => block === undefined)).toBe(true);
+    expect(calendar.budgets.at(-1)?.payload.tiers.some((entry) => entry.name === RECIPIENT_CONTEXT_TIER)).toBe(false);
+  });
+
+  it('picks up a contact id that a tool result reveals mid-turn', async () => {
+    const mem = entityMemory();
+    const sam = await samContact(mem);
+    const source = new RecipientContextAssembler({
+      contactService: { getContact: async (id) => (id === SAM ? sam : undefined) },
+      entityMemory: mem,
+      principalContactId: null,
+      logger: createSilentLogger(),
+    });
+    const seen: Array<string | undefined> = [];
+    let calls = 0;
+    const provider: LLMProvider = {
+      id: 'mock',
+      chat: async ({ messages }) => {
+        calls += 1;
+        seen.push(blockIn(messages));
+        if (calls === 1) return tool('contact-lookup');
+        return text('Drafted.');
+      },
+    };
+    const execution = {
+      invoke: vi.fn(async () => ({ success: true, data: { contactId: SAM, displayName: 'Sam Lee' } })),
+    } as unknown as ExecutionLayer;
+    const { bus } = runtime('ceo-inbox', provider, execution, source);
+    await bus.publish('dispatch', createAgentTask({
+      agentId: 'ceo-inbox',
+      conversationId: 'conv-mid',
+      channelId: 'email',
+      senderId: 'principal@example.com',
+      content: 'Draft a thank-you to Sam. Look them up first.',
+      parentEventId: 'parent-1',
+    }));
+    expect(seen[0]).toBeUndefined();
+    expect(seen[1]).toContain('Hi Sam');
+    expect(seen[1]).toContain('Sam Lee');
+  });
+});

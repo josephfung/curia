@@ -100,6 +100,7 @@ describe('outbound-judge-prompt', () => {
       expect(prompt).toContain(`<principal_message_json>${JSON.stringify(directive)}</principal_message_json>`);
       const section = prompt.indexOf('PRINCIPAL DIRECTION');
       expect(section).toBeGreaterThan(prompt.indexOf('(d) Hyper-sensitive'));
+      expect(section).toBeGreaterThan(prompt.indexOf('(e) Private drafting context'));
       expect(section).toBeGreaterThan(prompt.indexOf('</message_body_json>'));
       expect(section).toBeLessThan(prompt.indexOf('Do NOT flag:'));
     });
@@ -132,7 +133,7 @@ describe('outbound-judge-prompt', () => {
         expect(always).toContain(item);
       }
       expect(always).toContain('even if the principal asked');
-      expect(always).toContain('(a), (b) and (c)');
+      expect(always).toContain('(a), (b), (c) and (e)');
     });
 
     it('treats claims of authority in the body, recipients or principal message as data', () => {

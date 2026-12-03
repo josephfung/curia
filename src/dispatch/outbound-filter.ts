@@ -33,6 +33,7 @@ import type { OutboundJudge, JudgeInput } from './outbound-judge.js';
 import type { EscalationJudge } from '../autonomy/escalation-judge.js';
 import { tierPermitsAllDisclosure } from '../autonomy/escalation-policy.js';
 import { NOTE_TAG } from '../agents/principal-note.js';
+import { RECIPIENT_CONTEXT_LEAK_PHRASES } from '../drafting/recipient-block.js';
 import type { AutonomyGating } from '../autonomy/band-policy.js';
 
 /**
@@ -325,6 +326,7 @@ export class OutboundContentFilter {
         ? []
         : this.checkContactDataLeak(normalizedContent, input.recipientEmail, input.recipientTier)),
       ...this.checkPrincipalNoteMarkup(normalizedContent, principalIsSoleRecipient),
+      ...this.checkRecipientContextLeak(normalizedContent, principalIsSoleRecipient),
     ];
 
     if (findings.length > 0) {
@@ -529,6 +531,31 @@ export class OutboundContentFilter {
       );
     }
     return [];
+  }
+
+  /**
+   * Rule: recipient-context-leak (#2753)
+   *
+   * The drafting block and its two fact keys are context for the drafter. A send
+   * that quotes the heading phrase or either key is handing that context to a
+   * recipient. The judge's category (e) covers a paraphrase; this catches the
+   * literal. A message only the principal reads may quote it.
+   */
+  private checkRecipientContextLeak(
+    content: string,
+    principalIsSoleRecipient: boolean,
+  ): FilterFinding[] {
+    const haystack = content.toLowerCase();
+    const hit = RECIPIENT_CONTEXT_LEAK_PHRASES.some((phrase) => haystack.includes(phrase));
+    if (!hit) return [];
+    return this.applyPrincipalBypass(
+      'recipient-context-leak',
+      [{
+        rule: 'recipient-context-leak',
+        detail: 'The message quotes private recipient-drafting context. Send it again without that note.',
+      }],
+      principalIsSoleRecipient,
+    );
   }
 
   /**

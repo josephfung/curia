@@ -3,6 +3,7 @@
 // weekly LLM pass; see #1423 history for the old design if it needs to be resurrected.
 
 import { escapeRegExp } from '../../src/util/escape-regexp.js';
+import { extractFirstJsonObject, stripCodeFence } from '../../src/util/json-extract.js';
 import { VOICE_GUIDE_EDITS_REPLY_FORMAT } from '../../src/writing-style/voice-guide-edits.js';
 
 export interface ParsedDiffPair {
@@ -10,8 +11,17 @@ export interface ParsedDiffPair {
   messageId: string;
   sentAt: string;
   subject: string;
+  /** Addresses the sent message went to, from the diff block's recipients line. */
+  recipients: string[];
   draftBody: string;
   sentBody: string;
+}
+
+/** One recipient's writing note, applied directly. A global edit stays in `edits`. */
+export interface RecipientVoiceNote {
+  recipient: string;
+  note: string;
+  evidence: string;
 }
 
 /** Parse rolling pending-diffs.md into (draft, sent) pairs. */
@@ -33,6 +43,10 @@ export function parsePendingDiffs(body: string): ParsedDiffPair[] {
     const messageId = draftMatch[2]!;
     const sentAt = (section.match(/- sent_at:\s*(.+)/)?.[1] ?? '').trim();
     const subject = (section.match(/- subject:\s*(.+)/)?.[1] ?? '').trim();
+    const recipients = (section.match(/- recipients:\s*(.+)/)?.[1] ?? '')
+      .split(',')
+      .map((part) => part.trim())
+      .filter((part) => part.includes('@'));
     const draftBody = extractSection(section, '### Draft', '### Sent');
     // Use the LAST `---` in the block as the sent terminator: formatDiffBlock closes each
     // block with `---`, but a sent email can legitimately contain its own `---` line
@@ -41,7 +55,7 @@ export function parsePendingDiffs(body: string): ParsedDiffPair[] {
     if (!draftBody.trim() && !sentBody.trim()) continue;
     // Exclude verbatim sends (no signal) and near-total rewrites.
     if (isVerbatim(draftBody, sentBody) || isNearTotalRewrite(draftBody, sentBody)) continue;
-    pairs.push({ draftId, messageId, sentAt, subject, draftBody, sentBody });
+    pairs.push({ draftId, messageId, sentAt, subject, recipients, draftBody, sentBody });
   }
   return pairs;
 }
@@ -100,7 +114,7 @@ export function buildVoiceGuideEditsPrompt(currentGuide: string, pairs: ParsedDi
   const diffs = pairs
     .map(
       (p, i) =>
-        `### Case ${i + 1}\nDRAFT (assistant wrote):\n${p.draftBody.trim()}\n\nSENT (principal actually sent):\n${p.sentBody.trim()}`,
+        `### Case ${i + 1}\nRecipients: ${p.recipients.join(', ') || '(none recorded)'}\nDRAFT (assistant wrote):\n${p.draftBody.trim()}\n\nSENT (principal actually sent):\n${p.sentBody.trim()}`,
     )
     .join('\n\n---\n\n');
   return [
@@ -120,7 +134,42 @@ export function buildVoiceGuideEditsPrompt(currentGuide: string, pairs: ParsedDi
     '- evidence: which cases support it, briefly (e.g. "Cases 2, 5: cut the greeting").',
     'Return {"edits": []} when nothing should change.',
     '',
+    'A change that shows up for one recipient only is not a guide edit. Put it in "recipient_notes"',
+    'instead: [{"recipient":"<email from that case>","note":"<greeting, sign-off, length, formality, humour>","evidence":"<cases>"}].',
+    'A nickname greeting, or a sign-off used with one person, is a recipient note. A pattern across',
+    'more than one recipient stays a guide edit. Use "recipient_notes": [] when nothing is per-recipient.',
+    'The reply is one JSON object with both "edits" and "recipient_notes".',
+    '',
     '## Recent cases',
     diffs,
   ].join('\n');
+}
+
+/**
+ * Per-recipient notes from the same reply as the guide edits. A missing or malformed
+ * list is empty: it must not fail the guide parse, which stays all-or-nothing.
+ */
+export function parseRecipientNotes(raw: string): RecipientVoiceNote[] {
+  const json = extractFirstJsonObject(stripCodeFence(raw));
+  if (!json) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(json);
+  } catch {
+    return [];
+  }
+  if (!parsed || typeof parsed !== 'object') return [];
+  const list = (parsed as { recipient_notes?: unknown }).recipient_notes;
+  if (!Array.isArray(list)) return [];
+  const notes: RecipientVoiceNote[] = [];
+  for (const entry of list) {
+    if (!entry || typeof entry !== 'object') continue;
+    const row = entry as { recipient?: unknown; note?: unknown; evidence?: unknown };
+    if (typeof row.recipient !== 'string' || typeof row.note !== 'string' || typeof row.evidence !== 'string') continue;
+    const recipient = row.recipient.trim().toLowerCase();
+    const note = row.note.replace(/[\r\n]+/g, ' ').trim();
+    if (!recipient.includes('@') || note === '' || row.evidence.trim() === '') continue;
+    notes.push({ recipient, note: note.slice(0, 500), evidence: row.evidence.trim() });
+  }
+  return notes;
 }

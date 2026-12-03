@@ -23,6 +23,7 @@ import { runner } from 'node-pg-migrate';
 import { loadConfig, loadYamlConfig, resolveTasksConfig, resolveHealthConfig, resolveLateDeliveryConfig, resolveApprovalExpiryConfig, resolveReportFallbackConfig, resolveIdentityGateMode, resolveAutonomyGating, resolveVerificationConfig, resolveRelayBudgetConfig, resolveTurnInjectionConfig, resolveOutboundJudgeConfig, resolveOutboundRedactionConfig, OutboundConfigError, type OutboundJudgeSettings, type OutboundRedactionSettings } from './config.js';
 import { createVerificationRuntime } from './verification/index.js';
 import { createLogger } from './logger.js';
+import { RecipientContextAssembler } from './drafting/recipient-context.js';
 import { HttpAdapter, scheduleProcessExit } from './channels/http/http-adapter.js';
 import { WebPushService } from './channels/web/push-service.js';
 import { loadVapidSetup, logVapidReadiness } from './channels/web/vapid.js';
@@ -3717,6 +3718,17 @@ async function main(): Promise<void> {
   // assembleAgent() so smoke, scenarios and the render script get the same agents.
   // `browserService` is a reassigned `let`; the liveness closure needs a stable binding.
   const assemblyBrowserService = browserService;
+  const recipientContext = entityMemory
+    ? new RecipientContextAssembler({
+        contactService,
+        entityMemory,
+        principalContactId: principalContact?.id ?? null,
+        logger,
+        infraLlm: infraLlmService,
+        mailboxes: principalMailboxes,
+        timezone: config.timezone,
+      })
+    : undefined;
   const assemblyContext: AgentAssemblyContext = {
     logger,
     bus,
@@ -3744,6 +3756,7 @@ async function main(): Promise<void> {
     selfEmails: resolvedEmailAccounts.map(a => a.selfEmail),
     // Shared hot-reload array/holder (#1514) — passed by reference.
     principalIdentities,
+    recipientContext,
     principalPrimaryEmail,
     principalProfile,
     agentContactId: agentIdentityContactId,

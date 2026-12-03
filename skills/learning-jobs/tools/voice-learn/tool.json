@@ -1,6 +1,6 @@
 {
   "name": "voice-learn",
-  "description": "Weekly job: read accumulated (draft, sent) diffs from OKF, make one batched LLM pass for specific edits to the writing style document, and queue them as a proposal. On a new proposal, sends the principal a direct notification listing each edit (before → after) for approve/dismiss. When no edits are warranted, queues and sends nothing. Never writes the writing style document directly (proposals go to the learning digest). Never fabricates on zero data. Intended for the ceo-inbox weekly voice-learn cron.",
+  "description": "Weekly job: read accumulated (draft, sent) diffs from OKF, make one batched LLM pass for specific edits to the writing style document, and queue them as a proposal. On a new proposal, sends the principal a direct notification listing each edit (before → after) for approve/dismiss. An edit that applies to one recipient is written onto that contact's how_principal_writes fact instead, with no proposal. When no edits are warranted, queues and sends nothing. Never writes the writing style document directly (proposals go to the learning digest). Never fabricates on zero data. Intended for the ceo-inbox weekly voice-learn cron.",
   "version": "0.2.2",
   "sensitivity": "normal",
   "action_risk": "medium",

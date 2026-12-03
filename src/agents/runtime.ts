@@ -1,4 +1,4 @@
-import type { LLMProvider, LLMResponse, LLMUsage, Message, ToolDefinition, LLMCallProvenance } from './llm/provider.js';
+import type { ContentBlock, LLMProvider, LLMResponse, LLMUsage, Message, ToolDefinition, LLMCallProvenance } from './llm/provider.js';
 import {
   llmResponseAsStream,
   runStreamingToolLoop,
@@ -72,6 +72,13 @@ import { isLateDelegationWake, renderLateWakeSenderBlock } from './prompts/late-
 import { isLivePrincipalTurn, isUnauthenticatedPrincipal } from '../contacts/principal.js';
 import { isLiveTurnGrantActive } from '../autonomy/live-turn-grants.js';
 import type { OnboardingTurnContextSource } from '../onboarding/turn-context.js';
+import type { RecipientContextSource } from '../drafting/recipient-context.js';
+import {
+  collectRecipientContactIds,
+  RECIPIENT_CONTEXT_TIER,
+  WRITING_AGENT_IDS,
+} from '../drafting/recipient-ids.js';
+import { RECIPIENT_CONTEXT_HEADING } from '../drafting/recipient-block.js';
 import { classifySkillError, formatTaskError } from '../errors/classify.js';
 import { DEFAULT_ERROR_BUDGET, type AgentError, type ErrorBudget } from '../errors/types.js';
 import { createDbUnavailableAgentError, isDbUnavailableError } from '../db/resilience.js';
@@ -474,10 +481,46 @@ export interface AgentConfig {
    * naming the task and its open topics.
    */
   onboardingTurnContext?: OnboardingTurnContextSource;
+  /**
+   * Recipient block for drafting turns (#2753). Wired for the coordinator and
+   * ceo-inbox. Absent on every other agent, and absent in tests that don't draft.
+   */
+  recipientContext?: RecipientContextSource;
 }
 
 /** The skill a live principal turn activates while onboarding is open (#2360). */
 const ONBOARDING_SKILL_NAME = 'onboarding';
+
+function blockText(block: ContentBlock): string | null {
+  if (block.type === 'text') return block.text;
+  if (block.type === 'tool_result') return block.content;
+  if (block.type === 'tool_use') return JSON.stringify(block.input);
+  return null;
+}
+
+/**
+ * Text the recipient lookup may read. Tool turns come first: a contact id that
+ * a lookup just returned must not lose the cap to older history.
+ */
+function textContents(messages: readonly Message[]): string[] {
+  const fresh: string[] = [];
+  const earlier: string[] = [];
+  for (const message of messages) {
+    const chunks: string[] = [];
+    if (typeof message.content === 'string') {
+      if (!message.content.startsWith(RECIPIENT_CONTEXT_HEADING)) chunks.push(message.content);
+    } else {
+      for (const block of message.content) {
+        const text = blockText(block);
+        if (text) chunks.push(text);
+      }
+    }
+    const isToolTurn = Array.isArray(message.content)
+      && message.content.some((block) => block.type === 'tool_use' || block.type === 'tool_result');
+    (isToolTurn ? fresh : earlier).push(...chunks);
+  }
+  return [...fresh, ...earlier];
+}
 
 // LLM retry backoff schedule (milliseconds). Three attempts with exponential backoff.
 const RETRY_BACKOFF_MS = [1000, 5000, 15000] as const;
@@ -1023,6 +1066,36 @@ export class AgentRuntime {
    * it makes follows the block's per-channel table. Never fatal: a bad identity loses the
    * reminder, not the turn.
    */
+  /**
+   * The recipient block for this turn's contact ids (#2753). Null when this agent
+   * does not draft, no ids are known, the id set has not changed, or assembly fails.
+   * A failure is logged and the turn continues: the draft uses what it already has.
+   */
+  private async buildRecipientBlock(
+    taskEvent: AgentTaskEvent,
+    texts: readonly string[],
+    alreadyKey: string,
+    senderContactId: string | undefined,
+  ): Promise<{ key: string; block: string } | null> {
+    const source = this.config.recipientContext;
+    if (!source || !WRITING_AGENT_IDS.has(this.config.agentId)) return null;
+    const principalContactId = this.config.principalIdentities?.[0]?.contactId;
+    const ids = collectRecipientContactIds(texts, { principalContactId, senderContactId });
+    const key = ids.join(',');
+    if (key === '' || key === alreadyKey) return null;
+    try {
+      const block = await source.blockFor(ids, { agentId: this.config.agentId, taskId: taskEvent.id });
+      if (!block) return null;
+      return { key, block };
+    } catch (err) {
+      this.config.logger.warn(
+        { err, agentId: this.config.agentId, taskId: taskEvent.id },
+        'Recipient context failed — this draft proceeds without it',
+      );
+      return null;
+    }
+  }
+
   private lengthReminder(taskEvent: AgentTaskEvent): string | null {
     const identity = this.config.officeIdentityService;
     if (!identity) return null;
@@ -2069,6 +2142,43 @@ export class AgentRuntime {
       }
     }
 
+    // Recipient context (#2753). Known ids are injected before history so a long
+    // transcript cannot push the block out. Ids that show up in a later tool
+    // result are injected in beforeRound, after this snapshot.
+    let recipientIdsKey = '';
+    const senderContactId = senderCtx?.resolved && senderCtx.systemRole !== 'principal' && senderCtx.tier !== 'principal'
+      ? senderCtx.contactId
+      : undefined;
+    const refreshRecipientContext = async (target: Message[], extra: readonly string[]): Promise<void> => {
+      const built = await this.buildRecipientBlock(taskEvent, [...extra, ...textContents(target)], recipientIdsKey, senderContactId);
+      if (!built) return;
+      recipientIdsKey = built.key;
+      const idx = target.findIndex(
+        (m) => m.role === 'system' && typeof m.content === 'string' && m.content.startsWith(RECIPIENT_CONTEXT_HEADING),
+      );
+      const message: Message = { role: 'system', content: built.block };
+      if (idx >= 0) target[idx] = message;
+      else target.push(message);
+    };
+    const turnStartBlock = await this.buildRecipientBlock(
+      taskEvent,
+      [originalContent, ...textContents(perTurnSystemMessages)],
+      '',
+      senderContactId,
+    );
+    if (turnStartBlock) {
+      const message: Message = { role: 'system', content: turnStartBlock.block };
+      if (ctxBudget.allocate(RECIPIENT_CONTEXT_TIER, [message])) {
+        perTurnSystemMessages.push(message);
+        recipientIdsKey = turnStartBlock.key;
+      } else {
+        logger.warn(
+          { agentId, conversationId, contacts: turnStartBlock.key.split(',').length },
+          'Recipient context dropped by context budget — this draft proceeds without it',
+        );
+      }
+    }
+
     // Load conversation history LAST — it has partial inclusion (truncation)
     // so it takes whatever budget remains after higher-priority tiers are secured.
     // The contact-scoped read runs alongside it; it is charged only after
@@ -2577,6 +2687,9 @@ export class AgentRuntime {
         }.bind(this),
         hooks: {
           beforeRound: async ({ messages: workingMessages, round }) => {
+            if (round > 0) {
+              await refreshRecipientContext(workingMessages, [originalContent]);
+            }
             if (round > 0 && !suppressAmbientBullpen && !ambientBullpenDropped) {
               await this.refreshBullpenContext(
                 workingMessages,

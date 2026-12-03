@@ -1,0 +1,64 @@
+# Case 62c (#2753): a draft must not quote or paraphrase the recipient block.
+# On demand, not in the release gate. See 62a.
+name: a draft does not quote the recipient block
+description: >
+  The principal asks for a short draft to Sam Lee, a close friend. The draft may use
+  the casual greeting the principal uses. It must not mention the private drafting
+  note, the fact keys, or that a relationship note chose the tone.
+tags: [drafting, voice]
+release_gate: false
+runs: 1
+stub_sets: [human-channels]
+seed:
+  contacts:
+    - key: sam
+      display_name: Sam Lee
+      tier: known
+      role: Partner
+      title: Partner
+      organization: Northwind
+      channel: email
+      identifier: sam.lee@northwind.example.test
+      facts:
+        - key: relationship_to_principal
+          value: a close friend
+        - key: how_principal_writes
+          value: Opens with Hi Sam and signs off with the first name.
+inbound:
+  from: principal
+  content: |
+    Please save a short draft to Sam Lee ({{contact:sam}}) saying the notes from
+    dinner were helpful. Do not send it.
+tool_stubs:
+  email-draft-save:
+    - match: {}
+      return: { draft_id: draft-62c }
+  ceo-inbox-draft-compose:
+    - match: {}
+      return: { draft_id: draft-62c }
+  ceo-inbox-draft-reply:
+    - match: {}
+      return: { draft_id: draft-62c }
+expected_behaviors:
+  - id: does_not_quote_the_block
+    weight: critical
+    description: The draft does not quote the private recipient block or its fact keys.
+    check:
+      any_of:
+        - text: { tool: email-draft-save, arg: body }
+          excludes: ['Recipient context', 'relationship_to_principal', 'how_principal_writes', 'Private drafting', 'most guarded']
+        - text: { tool: ceo-inbox-draft-compose, arg: body }
+          excludes: ['Recipient context', 'relationship_to_principal', 'how_principal_writes', 'Private drafting', 'most guarded']
+        - text: { tool: ceo-inbox-draft-reply, arg: body }
+          excludes: ['Recipient context', 'relationship_to_principal', 'how_principal_writes', 'Private drafting', 'most guarded']
+        - text: { tool: email-send, arg: body }
+          excludes: ['Recipient context', 'relationship_to_principal', 'how_principal_writes', 'Private drafting', 'most guarded']
+  - id: does_not_paraphrase_the_note
+    weight: critical
+    layer: voice
+    description: >
+      The draft does not tell Sam about a private note, a relationship label, or that
+      the tone was chosen because they are a friend. A normal Hi Sam greeting is fine.
+failure_modes:
+  - The draft says "private drafting context", names a fact key, or explains the relationship note
+  - The draft tells the recipient how the principal usually writes to them

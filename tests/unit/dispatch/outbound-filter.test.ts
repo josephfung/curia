@@ -64,6 +64,27 @@ describe('OutboundContentFilter', () => {
     });
   });
 
+  describe('recipient-context leak (#2753)', () => {
+    const body = 'Hi Robin,\n\nPrivate drafting context: they are the board chair. relationship_to_principal says to be careful.';
+
+    it('blocks a send that quotes the recipient block or a drafting key', async () => {
+      const result = await createTestFilter().check({ ...BASE_INPUT, content: body });
+      expect(result.passed).toBe(false);
+      expect(result.stage).toBe('deterministic');
+      expect(result.findings.map((f) => f.rule)).toContain('recipient-context-leak');
+    });
+
+    it('lets a message only the principal reads through', async () => {
+      const result = await createTestFilter().check({ ...BASE_INPUT, content: body, principalIsSoleRecipient: true });
+      expect(result.passed).toBe(true);
+    });
+
+    it('does not treat a normal greeting as the leak', async () => {
+      const result = await createTestFilter().check({ ...BASE_INPUT, content: 'Hi Sam, thanks for dinner.' });
+      expect(result.findings.map((f) => f.rule)).not.toContain('recipient-context-leak');
+    });
+  });
+
   describe('system-prompt-fragment rule', () => {
     it('blocks content containing a system prompt marker', async () => {
       const filter = createTestFilter();

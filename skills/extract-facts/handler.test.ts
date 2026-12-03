@@ -943,3 +943,48 @@ describe('ExtractFactsHandler', () => {
     });
   });
 });
+
+describe('extract-facts recipient keys (#2753)', () => {
+  it('stores a relationship statement on relationship_to_principal, marked as the principal\'s', async () => {
+    const entityMemory = makeEntityMemory();
+    const facts = JSON.stringify([
+      { subject: 'Sam Lee', subjectType: 'person', attribute: 'relationship', value: 'a close friend', confidence: 0.9, decayClass: 'slow_decay' },
+    ]);
+    const infraLlm = makeMockInfraLlm(['yes', facts]);
+    const result = await new ExtractFactsHandler().execute(makeCtx(entityMemory, {
+      text: 'Sam Lee is a close friend.',
+      source: 'test',
+    }, infraLlm));
+
+    expect(result).toEqual({ success: true, data: { stored: 1, redirected: 0, skipped: false, failed: 0, ambiguous: 0 } });
+    expect(infraLlm.extract).toHaveBeenCalledWith(
+      expect.stringContaining('relationship_to_principal'),
+      expect.anything(),
+    );
+    const nodes = await entityMemory.findEntities('Sam Lee');
+    const stored = await entityMemory.getFacts(nodes[0]!.id);
+    expect(stored).toHaveLength(1);
+    expect(stored[0]!.properties).toMatchObject({
+      key: 'relationship_to_principal',
+      attribute: 'relationship_to_principal',
+      value: 'a close friend',
+      stated_by_principal: true,
+    });
+    expect(stored[0]!.sensitivity).toBe('confidential');
+  });
+
+  it('does not route a dietary preference onto a drafting key', async () => {
+    const entityMemory = makeEntityMemory();
+    const facts = JSON.stringify([
+      { subject: 'Sam Lee', subjectType: 'person', attribute: 'dietary_preference', value: 'vegetarian', confidence: 0.9, decayClass: 'slow_decay' },
+    ]);
+    await new ExtractFactsHandler().execute(makeCtx(entityMemory, {
+      text: 'Sam Lee is vegetarian.',
+      source: 'test',
+    }, makeMockInfraLlm(['yes', facts])));
+    const nodes = await entityMemory.findEntities('Sam Lee');
+    const stored = await entityMemory.getFacts(nodes[0]!.id);
+    expect(stored[0]!.properties).toMatchObject({ attribute: 'dietary_preference', value: 'vegetarian' });
+    expect(stored[0]!.properties).not.toHaveProperty('key', 'relationship_to_principal');
+  });
+});
