@@ -144,6 +144,8 @@ const AGENT_BUDGETS: AgentBudget[] = [
   // coordinator (rem): prompt 2,021; tools 9,661 B / 10; skill list 881.
   // #2765: the scheduling skill's description names each kind of request it covers, since the
   // coordinator now loads it itself (no trigger pre-load): skill list 956, 983 with the line above.
+  // #2613: email's description also names mail that copies other people (+38 chars). Skill list
+  // measures 980, inside 1,010. The split-note rule is the skill body, so the always-on prompt is unchanged.
   { agent: 'coordinator', alwaysOnPromptTokens: 2_100, localToolDefinitionBytes: 10_000, skillListTokens: 1_010, allowMcpPins: true, rosterTokens: 500 },
   // calendar: prompt 5,652; tools 29,136 B / 20; skill list 85.
   { agent: 'calendar', alwaysOnPromptTokens: 5_850, localToolDefinitionBytes: 30_100, skillListTokens: 115, allowMcpPins: false },
