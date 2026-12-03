@@ -456,10 +456,10 @@ describe('ReactionApprovalMapper', () => {
     }));
   });
 
-  it('says "answered", not "expired", for a dismissed approval past its deadline', async () => {
+  it('says "answered", not "expired", for an approval resolved elsewhere past its deadline', async () => {
     actionLogRepo.findPendingByDeliveryMessage.mockResolvedValue(null);
     actionLogRepo.findByDeliveryMessage.mockResolvedValue(makeRow({
-      outcome: 'dismissed',
+      outcome: 'resolved_externally',
       expiresAt: new Date(Date.now() - 60_000),
     }));
     await mapper.handleReaction(createInboundReaction({
