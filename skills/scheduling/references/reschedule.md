@@ -13,8 +13,11 @@ specialist first (it researches anyone the record does not explain):
   and tell them briefly.
 - Cancelling: remove the event and tell the other side, without offering new times unless the
   principal asked.
-- Anyone else (a vendor, a peer, a teacher): to move a meeting, you write, offering the principal's time or two
+- Anyone else (a vendor, a peer): to move a meeting, you write, offering the principal's time or two
   or three, and move it once they agree, never as settled.
+- A teacher or a contractor: you write a short note asking which time near the new date suits
+  them, and move it once they agree. Warm and brief to a teacher; efficient to a contractor,
+  with no long apology. Never tell them the new time as if it were settled.
 - If an assistant runs their calendar, write to the assistant; apologize first to someone
   senior.
 - Someone a standing preference says hears from the principal, or a favour asked of someone
