@@ -74,6 +74,7 @@ function contact(overrides: Partial<Contact> & Pick<Contact, 'id' | 'displayName
 
 function view(overrides: Partial<RecipientView> & Pick<RecipientView, 'contactId' | 'displayName'>): RecipientView {
   return {
+    isOrganization: false,
     title: null,
     organization: null,
     role: null,
@@ -226,12 +227,24 @@ describe('formatRecipientBlock', () => {
     ]);
     expect(block).toContain('## Recipient context');
     expect(block).toContain('Never quote or paraphrase');
-    expect(block).toContain('If it leaves you unsure, write professional-warm');
+    expect(block).toContain('from the thread itself');
+    expect(block).toContain('Only where both leave you unsure, write professional-warm');
     expect(block).toContain('write for the one who needs the most care');
     expect(block!.indexOf('Sam Lee')).toBeLessThan(block!.indexOf('Robin Adey'));
     expect(block).not.toContain('most guarded');
     expect(block).toContain('Title: Partner');
     expect(block).toContain('Organisation: Northwind');
+  });
+
+  it('tells the model an organisation inbox takes its tone from the people the thread names', () => {
+    const block = formatRecipientBlock([
+      view({ contactId: SAM, displayName: 'Sam Lee' }),
+      view({ contactId: ROBIN, displayName: 'Foundation Events', isOrganization: true, organization: 'Foundation' }),
+    ]);
+    const orgSection = block!.slice(block!.indexOf('### Foundation Events'));
+    const personSection = block!.slice(block!.indexOf('### Sam Lee'), block!.indexOf('### Foundation Events'));
+    expect(orgSection).toContain('An organisation: write to the people the thread names');
+    expect(personSection).not.toContain('An organisation');
   });
 
   it('stays within the character cap', () => {

@@ -35,7 +35,7 @@ Turn start, for `coordinator` and `ceo-inbox` only, after resolved entities and 
 
 The preamble tells the model the block is the register source. The coordinator's "query preferred style" step and ceo-inbox's entity-context step stay for triage and standing instructions. The YAML prompts are not grown.
 
-The model chooses the register from the relationship, the writing note, role, title and organisation. If that leaves it unsure, professional-warm. Writing as the assistant shifts tone less than writing as the principal. With several recipients, it writes for the one who needs the most care. Code does not rank or classify the relationship.
+The model chooses the register from the relationship, the writing note, role, title and organisation, and from the thread itself: who wrote, who they speak for, what they hope for. Only where both leave it unsure, professional-warm. An organisation recipient's section adds one line: write to the people the thread names, such as who invited and on whose behalf. An organisation inbox has no relationship of its own; in finesse case 56b the foundation's events address got a correct but impersonal decline that never thanked the board chair it wrote for. Writing as the assistant shifts tone less than writing as the principal. With several recipients, it writes for the one who needs the most care. Code does not rank or classify the relationship.
 
 ## What must not leak
 

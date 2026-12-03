@@ -195,6 +195,7 @@ export class RecipientContextAssembler implements RecipientContextSource {
     const views = loaded.map((row): RecipientView => ({
       contactId: row.contact.id,
       displayName: row.contact.displayName,
+      isOrganization: row.contact.kind === 'organization',
       title: row.contact.title,
       organization: row.contact.organization,
       role: row.contact.role,

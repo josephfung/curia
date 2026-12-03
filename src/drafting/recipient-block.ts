@@ -25,6 +25,8 @@ export const RECIPIENT_BLOCK_CHAR_CAP = 3500;
 export interface RecipientView {
   contactId: string;
   displayName: string;
+  /** An organisation's inbox, not a person. Its tone follows the people the thread names. */
+  isOrganization: boolean;
   title: string | null;
   organization: string | null;
   role: string | null;
@@ -48,11 +50,15 @@ export function plainDraftingText(value: string, max: number): string {
 const PREAMBLE = [
   RECIPIENT_CONTEXT_HEADING,
   'Private drafting context for this turn. Never quote or paraphrase it to anyone on the message, including Cc.',
-  'Choose the register from what\'s below — relationship, how the principal writes to them, role, title, organisation. If it leaves you unsure, write professional-warm. Writing as the assistant shifts tone less than writing as the principal. With several recipients, write for the one who needs the most care.',
+  'Choose the register from what\'s below and from the thread itself: who wrote, who they speak for, what they hope for. Only where both leave you unsure, write professional-warm. Writing as the assistant shifts tone less than writing as the principal. With several recipients, write for the one who needs the most care.',
 ].join('\n');
+
+/** Shown under an organisation recipient. Its inbox has no relationship of its own (#2753, case 56b). */
+const ORGANIZATION_NOTE = '- An organisation: write to the people the thread names, such as who invited and on whose behalf.';
 
 function recipientSection(view: RecipientView): string {
   const lines = [`### ${plainDraftingText(view.displayName, 120)}`];
+  if (view.isOrganization) lines.push(ORGANIZATION_NOTE);
   if (view.title) lines.push(`- Title: ${plainDraftingText(view.title, 160)}`);
   if (view.organization) lines.push(`- Organisation: ${plainDraftingText(view.organization, 160)}`);
   if (view.role) lines.push(`- Role: ${plainDraftingText(view.role, 160)}`);
