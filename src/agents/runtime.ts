@@ -1,4 +1,4 @@
-import type { ContentBlock, LLMProvider, LLMResponse, LLMUsage, Message, ToolDefinition, LLMCallProvenance } from './llm/provider.js';
+import type { LLMProvider, LLMResponse, LLMUsage, Message, ToolDefinition, LLMCallProvenance } from './llm/provider.js';
 import {
   llmResponseAsStream,
   runStreamingToolLoop,
@@ -491,36 +491,11 @@ export interface AgentConfig {
 /** The skill a live principal turn activates while onboarding is open (#2360). */
 const ONBOARDING_SKILL_NAME = 'onboarding';
 
-function blockText(block: ContentBlock): string | null {
-  if (block.type === 'text') return block.text;
-  if (block.type === 'tool_result') return block.content;
-  if (block.type === 'tool_use') return JSON.stringify(block.input);
-  return null;
-}
-
-/**
- * Text the recipient lookup may read for resolved-entity blocks. Tool turns come
- * first so a block a specialist just returned is not crowded out by history.
- * Recipient contact ids in tool-call inputs are collected separately.
- */
-function textContents(messages: readonly Message[]): string[] {
-  const fresh: string[] = [];
-  const earlier: string[] = [];
-  for (const message of messages) {
-    const chunks: string[] = [];
-    if (typeof message.content === 'string') {
-      if (!message.content.startsWith(RECIPIENT_CONTEXT_HEADING)) chunks.push(message.content);
-    } else {
-      for (const block of message.content) {
-        const text = blockText(block);
-        if (text) chunks.push(text);
-      }
-    }
-    const isToolTurn = Array.isArray(message.content)
-      && message.content.some((block) => block.type === 'tool_use' || block.type === 'tool_result');
-    (isToolTurn ? fresh : earlier).push(...chunks);
-  }
-  return [...fresh, ...earlier];
+/** A tool result's top-level `resolvedContactIds`, which a tool's code sets, not its text. */
+function structuredResolvedIds(data: unknown): string[] {
+  if (data === null || typeof data !== 'object') return [];
+  const ids = (data as Record<string, unknown>)['resolvedContactIds'];
+  return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [];
 }
 
 /** `tool_use` inputs, in message order. Recipient fields on these are drafting targets. */
@@ -1078,7 +1053,6 @@ export class AgentRuntime {
    */
   private async buildRecipientBlock(
     taskEvent: AgentTaskEvent,
-    texts: readonly string[],
     alreadyKey: string,
     senderContactId: string | undefined,
     toolInputs: readonly Record<string, unknown>[],
@@ -1088,7 +1062,7 @@ export class AgentRuntime {
     const source = this.config.recipientContext;
     if (!source || !WRITING_AGENT_IDS.has(this.config.agentId)) return null;
     const principalContactId = this.config.principalIdentities?.[0]?.contactId;
-    const ids = collectRecipientContactIds(texts, { principalContactId, senderContactId, toolInputs, resolvedIds });
+    const ids = collectRecipientContactIds({ principalContactId, senderContactId, toolInputs, resolvedIds });
     // A background fill that finished since the last build changes the facts, not the ids.
     const key = `${ids.join(',')}${source.revision ? `@${source.revision()}` : ''}`;
     if (ids.length === 0 || key === alreadyKey) return null;
@@ -2138,6 +2112,8 @@ export class AgentRuntime {
     // own budget tier. History is allocated after this so a long transcript
     // cannot push the identities out.
     const conversationEntities = this.config.conversationEntities;
+    // Re-injected contact ids, for the recipient context below (#2753).
+    let reinjectedContactIds: string[] = [];
     if (conversationEntities) {
       conversationEntities.turnIdentities.begin(taskEvent.id);
       let resolvedCards: ResolvedEntityCard[] = [];
@@ -2153,6 +2129,7 @@ export class AgentRuntime {
       const resolvedBlock = formatResolvedEntitiesBlock(resolvedCards);
       if (resolvedBlock && ctxBudget.allocate(RESOLVED_ENTITIES_TIER, [{ role: 'system', content: resolvedBlock }])) {
         perTurnSystemMessages.push({ role: 'system', content: resolvedBlock });
+        reinjectedContactIds = resolvedCards.map((card) => card.contactId);
       } else if (!resolvedBlock) {
         ctxBudget.allocate(RESOLVED_ENTITIES_TIER, []);
       } else {
@@ -2175,16 +2152,15 @@ export class AgentRuntime {
     const senderContactId = senderCtx?.resolved && senderCtx.systemRole !== 'principal' && senderCtx.tier !== 'principal'
       ? senderCtx.contactId
       : undefined;
-    const refreshRecipientContext = async (target: Message[], extra: readonly string[]): Promise<void> => {
+    const refreshRecipientContext = async (target: Message[]): Promise<void> => {
       if (recipientContextDropped) return;
       const built = await this.buildRecipientBlock(
         taskEvent,
-        [...extra, ...textContents(target)],
         recipientIdsKey,
         senderContactId,
         toolUseInputs(target),
         'background',
-        [...delegateResolvedIds],
+        [...delegateResolvedIds, ...reinjectedContactIds],
       );
       if (!built) return;
       recipientIdsKey = built.key;
@@ -2197,11 +2173,11 @@ export class AgentRuntime {
     };
     const turnStartBlock = await this.buildRecipientBlock(
       taskEvent,
-      [originalContent, ...textContents(perTurnSystemMessages)],
       '',
       senderContactId,
       toolUseInputs(perTurnSystemMessages),
       'await',
+      reinjectedContactIds,
     );
     if (turnStartBlock) {
       const message: Message = { role: 'system', content: turnStartBlock.block };
@@ -2726,7 +2702,7 @@ export class AgentRuntime {
         hooks: {
           beforeRound: async ({ messages: workingMessages, round }) => {
             if (round > 0) {
-              await refreshRecipientContext(workingMessages, [originalContent]);
+              await refreshRecipientContext(workingMessages);
             }
             if (round > 0 && !suppressAmbientBullpen && !ambientBullpenDropped) {
               await this.refreshBullpenContext(
@@ -3343,7 +3319,8 @@ export class AgentRuntime {
             // still carries <resolved_entities>) so the next turn can refresh
             // them. The in-turn registry is updated before the model can send.
             const resolvedIds = collectResolvedContactIds(result.data);
-            for (const id of resolvedIds) delegateResolvedIds.add(id);
+            // Recipient context takes only the structured field, never markup in result text (#2753).
+            for (const id of structuredResolvedIds(result.data)) delegateResolvedIds.add(id);
             if (this.config.conversationEntities) {
               if (resolvedIds.length > 0) {
                 try {

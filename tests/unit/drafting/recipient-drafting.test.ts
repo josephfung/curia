@@ -263,19 +263,17 @@ describe('formatRecipientBlock', () => {
 });
 
 describe('collectRecipientContactIds', () => {
-  it('takes the sender, resolved entities, then To and Cc, and skips bare ids', () => {
+  it('takes the sender, then To and Cc, then resolved ids, and skips bare ids', () => {
     const noise = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
     const cc = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
-    const resolved = `<resolved_entities><contact id="${ROBIN}" name="Robin" /></resolved_entities>`;
-    const ids = collectRecipientContactIds(
-      [`noise ${noise} ${SAM}`, resolved],
-      {
-        principalContactId: PRINCIPAL,
-        senderContactId: SAM,
-        toolInputs: [{ to: `${ROBIN}#work`, cc: `not-a-person, ${cc}`, subject: noise }],
-      },
-    );
-    expect(ids).toEqual([SAM, ROBIN, cc]);
+    const resolved = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+    const ids = collectRecipientContactIds({
+      principalContactId: PRINCIPAL,
+      senderContactId: SAM,
+      toolInputs: [{ to: `${ROBIN}#work`, cc: `not-a-person, ${cc}`, subject: noise }],
+      resolvedIds: [resolved, PRINCIPAL, 'not-an-id'],
+    });
+    expect(ids).toEqual([SAM, ROBIN, cc, resolved]);
     expect(ids).not.toContain(PRINCIPAL);
     expect(ids).not.toContain(noise);
     expect(ids.length).toBeLessThanOrEqual(RECIPIENT_ID_CANDIDATE_CAP);
@@ -283,7 +281,7 @@ describe('collectRecipientContactIds', () => {
 
   it('keeps a tool call\'s recipient ahead of a long lookup result', () => {
     const lookup = Array.from({ length: 14 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`);
-    const ids = collectRecipientContactIds([], {
+    const ids = collectRecipientContactIds({
       resolvedIds: lookup,
       toolInputs: [{ to: ROBIN }],
       limit: 3,
@@ -292,12 +290,12 @@ describe('collectRecipientContactIds', () => {
     expect(ids).toHaveLength(3);
   });
 
-  it('keeps a tool call\'s recipient ahead of a long resolved-entity markup list', () => {
-    const others = Array.from({ length: 8 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`);
-    const markup = `<resolved_entities>${others.map(id => `<contact id="${id}" name="X" />`).join('')}</resolved_entities>`;
-    const ids = collectRecipientContactIds([markup], { toolInputs: [{ to: ROBIN }], limit: 3 });
-    expect(ids[0]).toBe(ROBIN);
-    expect(ids).toHaveLength(3);
+  it('puts the latest tool call\'s recipients first, To before Cc, earlier calls after', () => {
+    const earlier = Array.from({ length: 6 }, (_, i) => ({ to: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}` }));
+    const ids = collectRecipientContactIds({ toolInputs: [...earlier, { to: ROBIN, cc: SAM }], limit: 6 });
+    expect(ids.slice(0, 2)).toEqual([ROBIN, SAM]);
+    expect(ids[2]).toBe(earlier[5]!.to);
+    expect(ids).toHaveLength(6);
   });
 });
 
