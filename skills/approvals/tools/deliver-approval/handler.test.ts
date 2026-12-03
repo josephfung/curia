@@ -33,9 +33,28 @@ describe('DeliverApprovalHandler', () => {
       { delivered: true, channel: 'signal', conversational: true },
     );
     ctx.channelId = 'signal';
+    ctx.conversationId = 'signal:+15555550100';
     const result = await handler.execute(ctx);
     expect((result as { data: string }).data).toMatch(/exactly NO_REPLY/);
     expect((result as { data: string }).data).toMatch(/ask twice/);
+  });
+
+  it('is silent in a Slack DM but not in a Slack channel thread or a Signal group (#2744)', async () => {
+    const cases: Array<['slack' | 'signal', string, boolean]> = [
+      ['slack', 'slack:D0123ABC', true],
+      ['slack', 'slack:C0123ABC:1700000000.000100', false],
+      ['signal', 'signal:group=abc', false],
+    ];
+    for (const [channel, conversationId, silent] of cases) {
+      const ctx = makeCtx(
+        { short_ref: 'abcd1234', channel },
+        { delivered: true, channel, conversational: true },
+      );
+      ctx.channelId = channel;
+      ctx.conversationId = conversationId;
+      const data = ((await handler.execute(ctx)) as { data: string }).data;
+      expect(/NO_REPLY/.test(data), conversationId).toBe(silent);
+    }
   });
 
   it('allows one line when the card ask went to a different channel (#2744)', async () => {

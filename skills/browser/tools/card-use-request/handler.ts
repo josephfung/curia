@@ -53,7 +53,7 @@ export class CardUseRequestHandler implements ToolHandler {
           expires_at: toLocalIso(Math.floor(result.expiresAt.getTime() / 1000), ctx.timezone),
           card: result.card,
           displayTimezone: ctx.timezone ? formatDisplayTimezone(ctx.timezone, new Date()) : undefined,
-          next_step: 'Call deliver-approval with approval_ref now. The message it sends is the ask. Do not approve it yourself, and do not send another message about it.',
+          next_step: 'Call deliver-approval with approval_ref now. Then wait for the decision. Do not approve it yourself. deliver-approval says what, if anything, to tell the principal.',
         },
       };
     } catch (err) {

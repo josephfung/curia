@@ -94,7 +94,7 @@ export const ALREADY_DECLINED_ACK = 'Already declined.';
 /** A reaction on an approval that was dismissed, or resolved in a way the line can't name. */
 export const ALREADY_ANSWERED_ACK = 'Already answered, thanks.';
 /** A reaction on an approval whose time has run out (#2744). */
-export const EXPIRED_REACTION_ACK = 'That one expired. Want me to ask again?';
+export const EXPIRED_REACTION_ACK = 'That one expired, so nothing was done. Ask me again if you still want it.';
 
 /**
  * One line back when the principal reacts to an approval that is no longer open (#2744).
@@ -158,7 +158,9 @@ export class ReactionApprovalMapper {
 
     // Secondary binding path: when an outbound approval message is delivered
     // with a body that embeds `Approval <n>` or `Reference: <short_ref>`, bind its provider
-    // message id so a later reaction can correlate without channel branching.
+    // message id so a later reaction can correlate without channel branching. A card
+    // checkout carries neither line: it binds by message id instead (direct send, or the
+    // queued flush through approvalActionLogId).
     this.bus.subscribe('outbound.delivered', 'dispatch', async (event) => {
       await this.handleDelivered(event as OutboundDeliveredEvent);
     });
@@ -229,7 +231,7 @@ export class ReactionApprovalMapper {
     const { channelId, senderId, emoji, targetMessageId, conversationId } = event.payload;
     // Only a yes or a no is answered. Any other emoji on an old approval is not an attempt to decide it.
     if (!mapEmojiToIntent(emoji, this.reactionIntents)) return;
-    const bound =await this.actionLogRepo.findByDeliveryMessage(channelId, targetMessageId);
+    const bound = await this.actionLogRepo.findByDeliveryMessage(channelId, targetMessageId);
     if (!bound) {
       this.log.debug(
         { channelId, targetMessageId, conversationId },
