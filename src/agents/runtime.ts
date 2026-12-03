@@ -2112,8 +2112,8 @@ export class AgentRuntime {
     // own budget tier. History is allocated after this so a long transcript
     // cannot push the identities out.
     const conversationEntities = this.config.conversationEntities;
-    // Re-injected contact ids, for the recipient context below (#2753).
-    let reinjectedContactIds: string[] = [];
+    // These ids are not a recipient source (#2753): they were persisted from
+    // `<resolved_entities>` markup in any tool result, which an inbound email can forge.
     if (conversationEntities) {
       conversationEntities.turnIdentities.begin(taskEvent.id);
       let resolvedCards: ResolvedEntityCard[] = [];
@@ -2129,7 +2129,6 @@ export class AgentRuntime {
       const resolvedBlock = formatResolvedEntitiesBlock(resolvedCards);
       if (resolvedBlock && ctxBudget.allocate(RESOLVED_ENTITIES_TIER, [{ role: 'system', content: resolvedBlock }])) {
         perTurnSystemMessages.push({ role: 'system', content: resolvedBlock });
-        reinjectedContactIds = resolvedCards.map((card) => card.contactId);
       } else if (!resolvedBlock) {
         ctxBudget.allocate(RESOLVED_ENTITIES_TIER, []);
       } else {
@@ -2160,7 +2159,7 @@ export class AgentRuntime {
         senderContactId,
         toolUseInputs(target),
         'background',
-        [...delegateResolvedIds, ...reinjectedContactIds],
+        [...delegateResolvedIds],
       );
       if (!built) return;
       recipientIdsKey = built.key;
@@ -2177,7 +2176,6 @@ export class AgentRuntime {
       senderContactId,
       toolUseInputs(perTurnSystemMessages),
       'await',
-      reinjectedContactIds,
     );
     if (turnStartBlock) {
       const message: Message = { role: 'system', content: turnStartBlock.block };

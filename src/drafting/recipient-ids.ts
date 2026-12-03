@@ -1,10 +1,11 @@
 // Which contacts a drafting turn is writing to (#2753).
 //
 // Ids come from structure the platform produced: the inbound sender, recipient
-// fields on tool calls, the contacts the runtime re-injected for this conversation,
-// and the structured ids a delegated lookup returned. Text is never parsed: a
-// `<resolved_entities>` block in a message or tool result could be forged, so it is
-// not a recipient. The assembler drops any id that is not a contact.
+// fields on tool calls, and the structured ids a delegated lookup returned. Text is
+// never parsed: a `<resolved_entities>` block in a message or tool result could be
+// forged, so it is not a recipient. Nor are the conversation's re-injected contacts:
+// they were persisted from that same markup. The assembler drops any id that is not
+// a contact.
 
 import { isUuid } from '../util/uuid.js';
 
@@ -29,10 +30,7 @@ export interface RecipientIdOptions {
   senderContactId?: string;
   /** `tool_use` inputs, in the order the model called them. */
   toolInputs?: readonly Record<string, unknown>[];
-  /**
-   * Ids the platform resolved as structured data, freshest first: a delegated
-   * lookup's ids, then the conversation's re-injected contacts.
-   */
+  /** Ids a delegated lookup returned as structured data (`resolvedContactIds`). */
   resolvedIds?: readonly string[];
   limit?: number;
 }
