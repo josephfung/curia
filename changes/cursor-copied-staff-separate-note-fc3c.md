@@ -1,3 +1,3 @@
 ### Changed
 
-- **Email skill** — a private word for a copied colleague goes in a separate note, not the senior reader's email. (#2613)
+- **Email skill** — private asides to a copied colleague go in a separate note. (#2613)
