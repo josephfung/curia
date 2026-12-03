@@ -2,8 +2,7 @@
 name: email
 description: >
   Compose and send office email: send, reply, draft-save, send-draft. Load when writing or
-  sending mail, including one that copies other people. Reading and filing live in the
-  mailbox skill.
+  sending mail. Reading and filing live in the mailbox skill.
 version: "0.2.0"
 tools:
   - email-send
@@ -12,7 +11,8 @@ tools:
   - send-draft
 ---
 
-## Writing mail
+## One request has its own file
 
-Anything meant only for someone copied (a deadline, a task, an internal reminder) goes in a
-separate note to them. It does not go in the email everyone sees.
+Load it with skill-activate({ skill: "email", reference: "staff-aside.md" }) only when the
+principal wants one email to someone senior, with colleagues copied, and also tells you a
+deadline or other internal word about one of those colleagues. Any other email, do not load it.

@@ -1,3 +1,3 @@
 ### Changed
 
-- **Email skill** — instructions meant only for someone copied go in a separate note. (#2613)
+- **Email skill** — a colleague's deadline stays off the email a senior reader sees. (#2613)
