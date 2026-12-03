@@ -33,6 +33,7 @@ import {
   type DraftingFact,
 } from './recipient-keys.js';
 import { buildRateLimitSourceKey } from '../memory/rate-limit-key.js';
+import { extractFirstJsonObject } from '../util/json-extract.js';
 import { sampleSentToContact, type SentMailExcerpt } from './sent-mail-sample.js';
 
 /** Used only when the fill has no task to count against. A task-scoped key is reset with that task. */
@@ -153,11 +154,10 @@ function notePrompt(name: string, excerpts: readonly SentMailExcerpt[], facts: R
 
 function parseFill(raw: string): FillReply {
   const empty: FillReply = { note: null, relationship: null };
-  const start = raw.indexOf('{');
-  const end = raw.lastIndexOf('}');
-  if (start < 0 || end <= start) return empty;
+  const json = extractFirstJsonObject(raw);
+  if (!json) return empty;
   try {
-    const parsed = JSON.parse(raw.slice(start, end + 1)) as unknown;
+    const parsed = JSON.parse(json) as unknown;
     if (!parsed || typeof parsed !== 'object') return empty;
     const record = parsed as { note?: unknown; relationship?: unknown };
     const note = typeof record.note === 'string' ? plainDraftingText(record.note, 500) : '';

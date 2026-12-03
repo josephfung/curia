@@ -145,11 +145,20 @@ export class ConversationCheckpointProcessor {
       ? { taskMetadata: { originator: principalOriginator } }
       : undefined;
 
+    const principalTranscript = this.verification
+      ? this.verification.tracker.scrubText(
+        turns.filter(t => t.role === 'user').map(t => `User: ${t.content}`).join('\n\n'),
+      )
+      : turns.filter(t => t.role === 'user').map(t => `User: ${t.content}`).join('\n\n');
+
     const results = await Promise.allSettled(
       CHECKPOINT_TOOLS.map(skill => {
+        // A drafting fact is locked as the principal's statement, so the extraction that may
+        // lock one reads only the principal's own turns: Curia's replies are not theirs.
+        const text = skill.name === 'extract-facts' && speakerOptions ? principalTranscript : transcript;
         const input = skill.name === 'extract-facts' && subjectContactId !== undefined
-          ? { text: transcript, source, subject_contact_id: subjectContactId }
-          : { text: transcript, source };
+          ? { text, source, subject_contact_id: subjectContactId }
+          : { text, source };
         // Only extract-facts accepts the hint; extract-relationships has no single
         // subject to disambiguate, so it keeps the original input shape. The fourth
         // argument is the principal speaker, and only extract-facts reads it.

@@ -202,6 +202,42 @@ describe('recipient context injection (#2753)', () => {
     expect(seen.every((block) => block === undefined)).toBe(true);
   });
 
+  it('refreshes from the ids a delegated lookup returned as structured data', async () => {
+    const mem = entityMemory();
+    const sam = await samContact(mem);
+    const source = new RecipientContextAssembler({
+      contactService: { getContact: async (id) => (id === SAM ? sam : undefined) },
+      entityMemory: mem,
+      principalContactId: null,
+      logger: createSilentLogger(),
+    });
+    const seen: Array<string | undefined> = [];
+    let calls = 0;
+    const provider: LLMProvider = {
+      id: 'mock',
+      chat: async ({ messages }) => {
+        calls += 1;
+        seen.push(blockIn(messages));
+        if (calls === 1) return tool('delegate-to-agent');
+        return text('Drafted.');
+      },
+    };
+    const execution = {
+      invoke: vi.fn(async () => ({ success: true, data: { resolvedContactIds: [SAM] } })),
+    } as unknown as ExecutionLayer;
+    const { bus } = runtime('coordinator', provider, execution, source);
+    await bus.publish('dispatch', createAgentTask({
+      agentId: 'coordinator',
+      conversationId: 'conv-delegate',
+      channelId: 'email',
+      senderId: 'principal@example.com',
+      content: 'Write to Sam.',
+      parentEventId: 'parent-1',
+    }));
+    expect(seen[0]).toBeUndefined();
+    expect(seen[1]).toContain('Hi Sam');
+  });
+
   it('refreshes from a recipient field on a tool call without waiting for a mailbox', async () => {
     const mem = entityMemory();
     const { entity } = await mem.createEntity({ type: 'person', label: 'Sam Lee', properties: {}, source: 'test' });

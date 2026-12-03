@@ -666,10 +666,27 @@ describe('VoiceLearnHandler', () => {
       });
     }
 
+    // other@example.com is a real contact with a graph node, but never in the evidence.
+    function withSamAndOther(ctx: ToolContext): void {
+      Object.assign(ctx.contactService as object, {
+        resolveByChannelIdentity: vi.fn(async (channel: string, identifier: string) => {
+          if (channel !== 'email') return null;
+          if (identifier === 'sam@example.com') return { contactId: 'c-sam' };
+          if (identifier === 'other@example.com') return { contactId: 'c-other' };
+          return null;
+        }),
+        getContact: vi.fn(async (id: string) => {
+          if (id === 'c-sam') return { id: 'c-sam', kgNodeId: 'node-sam' };
+          if (id === 'c-other') return { id: 'c-other', kgNodeId: 'node-other' };
+          return undefined;
+        }),
+      });
+    }
+
     it('skips a recipient note for an address the evidence never names', async () => {
       const mem = makeEntityMemory();
       const ctx = makeCtx({ entityMemory: mem, styleDoc: '- Signs off "Thanks".' });
-      withSam(ctx);
+      withSamAndOther(ctx);
       mockReply(ctx, JSON.stringify({
         edits: [],
         recipient_notes: [{ recipient: 'other@example.com', note: 'Opens with Hi Sam.', evidence: 'Case 1' }],
@@ -769,6 +786,54 @@ describe('VoiceLearnHandler', () => {
         .map((call) => (call[0] as { properties?: { key?: string } }).properties?.key);
       expect(drafting).not.toContain('how_principal_writes');
       expect(mem.__values.get(DIFFS_CHECKPOINT_KEY)).toBe('2026-07-03T12:00:00.000Z');
+    });
+
+    it('holds the checkpoint and sends nothing when the note merge cannot be read', async () => {
+      const mem = makeEntityMemory();
+      const original = mem.getFacts.bind(mem);
+      mem.getFacts = vi.fn(async (id: string) => {
+        const facts = await original(id);
+        if (id !== 'node-sam') return facts;
+        return [...facts, {
+          id: 'fact-note',
+          label: 'how_principal_writes: Greets with Hi Sam.',
+          type: 'fact' as const,
+          properties: {
+            key: 'how_principal_writes',
+            attribute: 'how_principal_writes',
+            value: 'Greets with Hi Sam and stays short.',
+            stated_by_principal: false,
+          },
+          aliases: [],
+          temporal: {
+            createdAt: new Date(),
+            lastConfirmedAt: new Date(),
+            confidence: 0.7,
+            decayClass: 'slow_decay' as const,
+            source: 'system:recipient-context',
+          },
+          sensitivity: 'confidential' as const,
+        }];
+      }) as unknown as typeof mem.getFacts;
+      const ctx = makeCtx({ entityMemory: mem, styleDoc: '- Signs off "Thanks".' });
+      withSam(ctx);
+      (ctx.infraLlm!.extract as ReturnType<typeof vi.fn>).mockImplementation(async (prompt: string) => {
+        if (prompt.includes('Update this note')) return { ok: false };
+        return {
+          ok: true,
+          text: JSON.stringify({
+            edits: [],
+            recipient_notes: [{ recipient: 'sam@example.com', note: 'Signs off with just J.', evidence: 'Case 1' }],
+          }),
+        };
+      });
+      const result = await handler.execute(ctx);
+      expect((result as { data: Record<string, unknown> }).data).toMatchObject({
+        proposed: false,
+        reason: 'recipient-notes-failed',
+      });
+      expect(mem.__values.has(DIFFS_CHECKPOINT_KEY)).toBe(false);
+      expect(ctx.__sendNotification).not.toHaveBeenCalled();
     });
 
     it('merges a new observation into the note already on the contact', async () => {

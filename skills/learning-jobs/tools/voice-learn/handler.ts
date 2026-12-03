@@ -8,6 +8,7 @@
 import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skills/types.js';
 import { ConfigStore } from '../../../../src/memory/config-store.js';
 import { buildVoiceGuideEditsPrompt, parsePendingDiffs, parseRecipientNotes, type RecipientVoiceNote } from '../../../_shared/voice-learn-logic.js';
+import { extractFirstJsonObject } from '../../../../src/util/json-extract.js';
 import { plainDraftingText } from '../../../../src/drafting/recipient-block.js';
 import {
   HOW_PRINCIPAL_WRITES,
@@ -407,11 +408,10 @@ async function mergeRecipientNote(ctx: ToolContext, current: string, observation
     return null;
   }
   if (!extracted.ok) return null;
-  const start = extracted.text.indexOf('{');
-  const end = extracted.text.lastIndexOf('}');
-  if (start < 0 || end <= start) return null;
+  const json = extractFirstJsonObject(extracted.text);
+  if (!json) return null;
   try {
-    const parsed = JSON.parse(extracted.text.slice(start, end + 1)) as { note?: unknown };
+    const parsed = JSON.parse(json) as { note?: unknown };
     if (typeof parsed.note !== 'string') return null;
     const cleaned = plainDraftingText(parsed.note, 500);
     return cleaned.length > 0 ? cleaned : null;

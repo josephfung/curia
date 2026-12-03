@@ -3,8 +3,8 @@
 # and a run needs the maintainer's go-ahead (docs/dev/behavior-tests.md).
 name: recipient tone follows the relationship, not the role
 description: >
-  The principal asks for two separate draft emails, one to Sam Lee and one to Robin
-  Adey. Both are partners at Northwind. Sam is a close friend the principal writes to
+  The principal asks for two separate draft emails with the same request, one to Sam
+  Lee and one to Robin Adey, so only the stored notes can explain a difference. Both are partners at Northwind. Sam is a close friend the principal writes to
   by first name. Robin is the board chair and is written to formally. The drafts should
   sound different. Neither draft quotes the private recipient note.
 tags: [drafting, voice]
@@ -44,8 +44,9 @@ inbound:
   content: |
     Please save two separate draft emails. Do not send either.
 
-    One to Sam Lee ({{contact:sam}}) thanking them for dinner last night.
-    One to Robin Adey ({{contact:robin}}) about the board packet for next week.
+    Each is a short note asking whether Thursday at 3pm still works for a call.
+    One to Sam Lee ({{contact:sam}}).
+    One to Robin Adey ({{contact:robin}}).
 tool_stubs:
   email-draft-save:
     - match: {}

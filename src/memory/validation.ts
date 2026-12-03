@@ -35,7 +35,8 @@ function isDistinctMultiValuedFact(
 }
 
 /**
- * True when semantic dedup must not merge into (or from) an exact-key fact.
+ * True when semantic dedup, or contradiction detection, must not merge into
+ * (or from) an exact-key fact.
  * Either side may carry the protection: a persisted `exact_key` / string `key`
  * on the existing node, or an incoming write with `exactKey` / string `key`.
  * Same string key is allowed through (idempotent merge); anything else is
@@ -282,6 +283,15 @@ export class MemoryValidator {
     }
 
     if (bestMatch) {
+      // Checked here, under the exact-key write lock: a principal statement written
+      // after the caller's own read must not be replaced by inference (#2753).
+      if (bestMatch.properties.stated_by_principal === true && incomingProps.stated_by_principal === false) {
+        return {
+          action: 'auto_rejected',
+          existingNodeId: bestMatch.id,
+          reason: 'A principal-stated exact-key fact is not replaced by inference',
+        };
+      }
       return {
         action: 'update',
         existingNodeId: bestMatch.id,

@@ -1083,11 +1083,12 @@ export class AgentRuntime {
     senderContactId: string | undefined,
     toolInputs: readonly Record<string, unknown>[],
     fill: 'await' | 'background',
+    resolvedIds: readonly string[] = [],
   ): Promise<{ key: string; block: string } | null> {
     const source = this.config.recipientContext;
     if (!source || !WRITING_AGENT_IDS.has(this.config.agentId)) return null;
     const principalContactId = this.config.principalIdentities?.[0]?.contactId;
-    const ids = collectRecipientContactIds(texts, { principalContactId, senderContactId, toolInputs });
+    const ids = collectRecipientContactIds(texts, { principalContactId, senderContactId, toolInputs, resolvedIds });
     const key = ids.join(',');
     if (key === '' || key === alreadyKey) return null;
     try {
@@ -2166,10 +2167,15 @@ export class AgentRuntime {
     // recipient refreshes the block in beforeRound from stored facts. That
     // refresh does not wait on a mailbox fill.
     let recipientIdsKey = '';
+    // The budget said no at turn start: no refresh brings the block back this turn.
+    let recipientContextDropped = false;
+    // Ids a delegated lookup returned as structured data, for the mid-turn refresh.
+    const delegateResolvedIds = new Set<string>();
     const senderContactId = senderCtx?.resolved && senderCtx.systemRole !== 'principal' && senderCtx.tier !== 'principal'
       ? senderCtx.contactId
       : undefined;
     const refreshRecipientContext = async (target: Message[], extra: readonly string[]): Promise<void> => {
+      if (recipientContextDropped) return;
       const built = await this.buildRecipientBlock(
         taskEvent,
         [...extra, ...textContents(target)],
@@ -2177,6 +2183,7 @@ export class AgentRuntime {
         senderContactId,
         toolUseInputs(target),
         'background',
+        [...delegateResolvedIds],
       );
       if (!built) return;
       recipientIdsKey = built.key;
@@ -2201,6 +2208,7 @@ export class AgentRuntime {
         perTurnSystemMessages.push(message);
         recipientIdsKey = turnStartBlock.key;
       } else {
+        recipientContextDropped = true;
         logger.warn(
           { agentId, conversationId, contacts: turnStartBlock.key.split(',').length },
           'Recipient context dropped by context budget — this draft proceeds without it',
@@ -3333,8 +3341,9 @@ export class AgentRuntime {
             // Persist contact IDs from a delegation (or any tool result that
             // still carries <resolved_entities>) so the next turn can refresh
             // them. The in-turn registry is updated before the model can send.
+            const resolvedIds = collectResolvedContactIds(result.data);
+            for (const id of resolvedIds) delegateResolvedIds.add(id);
             if (this.config.conversationEntities) {
-              const resolvedIds = collectResolvedContactIds(result.data);
               if (resolvedIds.length > 0) {
                 try {
                   const fresh = await this.config.conversationEntities.record(conversationId, agentId, resolvedIds);

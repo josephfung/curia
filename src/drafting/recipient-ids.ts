@@ -28,6 +28,8 @@ export interface RecipientIdOptions {
   senderContactId?: string;
   /** `tool_use` inputs, in the order the model called them. */
   toolInputs?: readonly Record<string, unknown>[];
+  /** Ids a delegated lookup returned as structured data (its markup is sanitized away). */
+  resolvedIds?: readonly string[];
   limit?: number;
 }
 
@@ -56,6 +58,7 @@ export function collectRecipientContactIds(
   for (const text of texts) {
     for (const id of parseResolvedContactIds(text)) add(id);
   }
+  for (const id of options.resolvedIds ?? []) add(id);
   for (const input of options.toolInputs ?? []) {
     for (const id of recipientIdsInToolInput(input)) add(id);
   }

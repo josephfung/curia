@@ -116,5 +116,8 @@ export async function writeDraftingFact(
     sensitivity: 'confidential',
     exactKey: true,
   });
-  return result.stored ? { written: true } : { written: false, reason: 'not-stored' };
+  if (result.stored) return { written: true };
+  // A principal statement landed between the read above and the locked write.
+  if (result.action === 'auto_rejected') return { written: false, reason: 'principal-stated' };
+  return { written: false, reason: 'not-stored' };
 }

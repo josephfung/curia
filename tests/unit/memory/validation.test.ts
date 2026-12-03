@@ -736,6 +736,31 @@ describe('MemoryValidator', () => {
       expect(result.action).toBe('create');
     });
 
+    it('rejects an inferred write over a principal-stated fact, and lets a statement replace it', async () => {
+      const entity = await store.createNode({
+        type: 'concept', label: 'contact:sam', properties: {}, source: 'test',
+      });
+      const stated = await store.createNode({
+        type: 'fact',
+        label: 'how_principal_writes: Hi Sam',
+        properties: { key: 'how_principal_writes', value: 'Hi Sam', stated_by_principal: true },
+        source: 'test',
+      });
+      await store.createEdge({
+        sourceNodeId: entity.id, targetNodeId: stated.id, type: 'relates_to', properties: {}, source: 'test',
+      });
+      const write = (value: string, statedByPrincipal: boolean) => validator.validate({
+        entityNodeId: entity.id,
+        label: `how_principal_writes: ${value}`,
+        properties: { key: 'how_principal_writes', value, stated_by_principal: statedByPrincipal },
+        source: 'test',
+        exactKey: true,
+      });
+
+      expect((await write('Dear Sam', false)).action).toBe('auto_rejected');
+      expect((await write('Hello Sam', true)).action).toBe('update');
+    });
+
     it('updates the matching key and returns newLabel even when cosine would merge', async () => {
       // Force high cosine so this is not a vacuous pass against the fake embedder.
       vi.spyOn(EmbeddingService, 'cosineSimilarity').mockReturnValue(0.99);
