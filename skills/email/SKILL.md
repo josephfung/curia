@@ -14,5 +14,5 @@ tools:
 ## An invitation or a time ask
 
 Before you reply to someone who invites the principal (a walk, a drink) or asks for their
-time, load skill-activate({ skill: "scheduling", reference: "time-request.md" }) and follow
+time, and the principal has not told you how to answer, load skill-activate({ skill: "scheduling", reference: "time-request.md" }) and follow
 it. It decides who answers; a holding reply from you is often the wrong one.
