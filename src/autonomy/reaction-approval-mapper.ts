@@ -398,7 +398,9 @@ export class ReactionApprovalMapper {
     } catch (err) {
       this.log.warn({ err, rowId: row.id }, 'reaction-approval: could not re-read an approval that lost the race');
     }
-    await this.sendLine(event, staleReactionAck(current ?? row));
+    // The caller's row is the old pending one: describing it ("expired") could be wrong if
+    // another answer already ran the action. Without the current row, say nothing specific.
+    await this.sendLine(event, current ? staleReactionAck(current) : ALREADY_ANSWERED_ACK);
   }
 
   /** One line back to the principal who reacted. A publish failure is logged, not thrown. */

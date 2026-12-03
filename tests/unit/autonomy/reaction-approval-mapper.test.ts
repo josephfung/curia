@@ -503,6 +503,21 @@ describe('ReactionApprovalMapper', () => {
     }));
   });
 
+  it.each([
+    ['finds no row', () => actionLogRepo.findById.mockResolvedValue(null)],
+    ['throws', () => actionLogRepo.findById.mockRejectedValue(new Error('db down'))],
+  ])('uses the neutral ack when the re-read after a lost race %s', async (_name, arrange) => {
+    actionLogRepo.findPendingByDeliveryMessage.mockResolvedValue(makeRow({ expiresAt: new Date(Date.now() - 1000) }));
+    actionLogRepo.resolveRow.mockResolvedValue(false);
+    arrange();
+    await mapper.handleReaction(createInboundReaction({
+      conversationId: 'signal:+15551234567', channelId: 'signal', senderId: '+15551234567', emoji: '👍', targetMessageId: 'sig',
+    }));
+    expect(bus.publish).toHaveBeenCalledWith('dispatch', expect.objectContaining({
+      payload: expect.objectContaining({ content: ALREADY_ANSWERED_ACK }),
+    }));
+  });
+
   it('exits before principal check when targetMessageId has no binding', async () => {
     actionLogRepo.findPendingByDeliveryMessage.mockResolvedValue(null);
 
