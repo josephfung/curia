@@ -24,15 +24,19 @@ function list(channels: ApprovalChannel[]): string {
  * already the ask. On the channel the principal is talking on, a second message ("see the
  * ask above") asks them twice, so the turn ends with nothing further.
  */
-function deliveredNote(channel: ApprovalChannel, conversational: boolean, conversationChannel: string | undefined): string {
+function deliveredNote(channel: ApprovalChannel, conversational: boolean, queued: boolean, conversationChannel: string | undefined): string {
   const name = CHANNEL_NAMES[channel];
   if (!conversational) {
     return `Delivered on ${name}. It will be mentioned once more in the next digest; do not send reminders.`;
   }
+  if (queued) {
+    // Nothing has reached the principal yet, so a silent turn would leave them with no answer at all.
+    return `Queued for ${name}: it goes out when ${name} reconnects. Do not restate the checkout. One short line that the ask is on its way is enough.`;
+  }
   if (conversationChannel === channel) {
     return `Delivered on ${name}. That message is the ask, already in this chat. Your entire reply must be exactly NO_REPLY — another message would ask twice.`;
   }
-  return `Delivered on ${name}. Do not restate the checkout or point at the ask. If this conversation is not ${name}, one short line that you asked there is enough; otherwise your entire reply is exactly NO_REPLY.`;
+  return `Delivered on ${name}. Do not restate the checkout or point at the ask. One short line that you asked there is enough.`;
 }
 
 export class DeliverApprovalHandler implements ToolHandler {
@@ -53,7 +57,7 @@ export class DeliverApprovalHandler implements ToolHandler {
     try {
       const result = await ctx.approvalDelivery.deliver(shortRef, chosen);
       if (result.delivered) {
-        return { success: true, data: deliveredNote(chosen, result.conversational === true, ctx.channelId) };
+        return { success: true, data: deliveredNote(chosen, result.conversational === true, result.queued === true, ctx.channelId) };
       }
       switch (result.reason) {
         case 'send_failed':

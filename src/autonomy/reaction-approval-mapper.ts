@@ -104,7 +104,8 @@ export const EXPIRED_REACTION_ACK = 'That one expired. Want me to ask again?';
 export function staleReactionAck(row: Pick<ActionLogRow, 'outcome' | 'expiresAt'>): string {
   if (row.outcome === 'approved') return ALREADY_APPROVED_ACK;
   if (row.outcome === 'denied' || row.outcome === 'rejected') return ALREADY_DECLINED_ACK;
-  if (row.outcome === 'expired' || (row.expiresAt != null && row.expiresAt.getTime() <= Date.now())) {
+  // The elapsed deadline only means "expired" for a row nobody answered; a dismissed one was answered.
+  if (row.outcome === 'expired' || (row.outcome === 'pending_approval' && row.expiresAt != null && row.expiresAt.getTime() <= Date.now())) {
     return EXPIRED_REACTION_ACK;
   }
   return ALREADY_ANSWERED_ACK;
@@ -225,8 +226,10 @@ export class ReactionApprovalMapper {
    * silence there is what made the principal answer twice.
    */
   private async acknowledgeStale(event: InboundReactionEvent): Promise<void> {
-    const { channelId, senderId, targetMessageId, conversationId } = event.payload;
-    const bound = await this.actionLogRepo.findByDeliveryMessage(channelId, targetMessageId);
+    const { channelId, senderId, emoji, targetMessageId, conversationId } = event.payload;
+    // Only a yes or a no is answered. Any other emoji on an old approval is not an attempt to decide it.
+    if (!mapEmojiToIntent(emoji, this.reactionIntents)) return;
+    const bound =await this.actionLogRepo.findByDeliveryMessage(channelId, targetMessageId);
     if (!bound) {
       this.log.debug(
         { channelId, targetMessageId, conversationId },

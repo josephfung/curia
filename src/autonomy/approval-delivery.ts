@@ -58,7 +58,7 @@ export function unverifiedChannelLabel(channel: string): string {
 }
 
 export type DeliverResult =
-  | { delivered: true; channel: ApprovalChannel; conversational?: boolean }
+  | { delivered: true; channel: ApprovalChannel; conversational?: boolean; queued?: boolean }
   | {
     delivered: false;
     /**
@@ -112,8 +112,8 @@ const CARD_USE_CONFIRM_TOOL = 'card-use-confirm';
 
 /**
  * How long a short-lived ask is still good for, as a sentence. Empty when there is no expiry,
- * it has already passed, or it is long enough that a clock time would be the honest phrasing
- * (a card checkout is 30 minutes, so it always lands here). No ISO timestamp (#2744).
+ * it has already passed, or more than 90 minutes remain (a clock time would be the honest
+ * phrasing there). A card checkout's 30 minutes always gets the sentence. No ISO timestamp (#2744).
  */
 export function holdSentence(expiresAt: Date | null, now = Date.now()): string {
   if (!expiresAt) return '';
@@ -136,7 +136,9 @@ export function conversationalClose(channel: ApprovalChannel, expiresAt: Date | 
  * "Pay <amount> at <site> with <card> for: <purpose>".
  */
 function cardUseFallbackPreamble(description: string | null): string {
-  const facts = (description ?? 'this checkout').replace(/^Pay\s+/u, '').replace(/[.?!]+$/u, '');
+  // One line: the purpose is free text, and a line break in it could start a line that looks like
+  // another approval's fingerprint to the delivered-message binder.
+  const facts = (description ?? 'this checkout').replace(/\s+/gu, ' ').trim().replace(/^Pay\s+/u, '').replace(/[.?!]+$/u, '');
   return `The checkout is ready to go. ${facts}. I can't process the payment without your approval.`;
 }
 
@@ -286,7 +288,7 @@ export class ApprovalDelivery {
       }
     }
     logger.info({ rowId: row.id, shortRef, channel, queued }, queued ? 'approval-delivery: queued until the channel reconnects' : 'approval-delivery: delivered');
-    return { delivered: true, channel, ...(this.isConversational(row) ? { conversational: true } : {}) };
+    return { delivered: true, channel, ...(this.isConversational(row) ? { conversational: true } : {}), ...(queued ? { queued: true } : {}) };
   }
 
   /**

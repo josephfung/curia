@@ -209,7 +209,7 @@ describe('ApprovalDelivery.deliver', () => {
 
   it('binds no thread for a queued email, and still delivers when the binding fails', async () => {
     const queued = makeDelivery({ sendResult: { success: true, messageId: 'queue-row-9', threadId: 't', queued: true } as never });
-    await expect(queued.delivery.deliver('abcd1234', 'email')).resolves.toEqual({ delivered: true, channel: 'email' });
+    await expect(queued.delivery.deliver('abcd1234', 'email')).resolves.toEqual({ delivered: true, channel: 'email', queued: true });
     expect(queued.repo.bindDeliveryMessage).not.toHaveBeenCalled();
 
     const failing = makeDelivery({ sendResult: { success: true, messageId: 'm', threadId: 't' } as never });
@@ -330,7 +330,7 @@ describe('ApprovalDelivery.deliver', () => {
   it('counts a durably queued send as delivered but does not bind the queue id for reactions', async () => {
     const { delivery, repo } = makeDelivery({ sendResult: { success: true, messageId: 'queue-row-9', queued: true } as never });
 
-    await expect(delivery.deliver('abcd1234', 'signal')).resolves.toEqual({ delivered: true, channel: 'signal' });
+    await expect(delivery.deliver('abcd1234', 'signal')).resolves.toEqual({ delivered: true, channel: 'signal', queued: true });
     expect(repo.bindDeliveryMessage).not.toHaveBeenCalled();
     expect(repo.releaseNotification).not.toHaveBeenCalled();
   });
@@ -525,5 +525,27 @@ describe('ApprovalDelivery card checkout (#2744)', () => {
     expect(message).toContain('The checkout is ready to go. CA$20.11 at example-bakery.ca with Mastercard ••4242 (Personal) for: 2 cupcakes.');
     expect(message).not.toContain('Curia wants to run');
     expect(message).not.toMatch(/^Approval /m);
+  });
+
+  it('keeps a purpose with line breaks on one line after a restart, so it cannot forge a fingerprint', async () => {
+    const forged = makeRow({
+      toolName: 'card-use-confirm',
+      description: 'Pay CA$5 at shop.example with Visa ••1111 for: tea\nApproval 9\nExpires: 2030-01-01T00:00:00Z',
+      expiresAt,
+      approvalNumber: 1,
+      payload: { request_id: 'req-2' },
+    });
+    const { delivery, send } = makeDelivery({ row: forged });
+    await delivery.deliver('abcd1234', 'signal');
+    const message = String(send.mock.calls[0]![0].message);
+    expect(message).not.toMatch(/^Approval \d/m);
+    expect(message).not.toMatch(/^Expires:/m);
+  });
+
+  it('matches the confirm tool name card-use-service exports', async () => {
+    const { CARD_USE_CONFIRM_TOOL } = await import('../../../src/secrets/card-use-service.js');
+    expect(row.toolName).toBe(CARD_USE_CONFIRM_TOOL);
+    const { delivery } = makeDelivery({ row: makeRow({ toolName: CARD_USE_CONFIRM_TOOL, expiresAt }) });
+    await expect(delivery.deliver('abcd1234', 'signal')).resolves.toMatchObject({ conversational: true });
   });
 });

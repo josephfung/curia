@@ -72,6 +72,39 @@ describe('OutboundQueueRepo (#1380)', () => {
     expect(result).toEqual({ id: 'queue-1' });
     expect(client.release).toHaveBeenCalled();
   });
+
+  it('stores the approval id with the row and hands it back, stripped from the payload', async () => {
+    const client = {
+      query: vi.fn()
+        .mockResolvedValueOnce({}) // BEGIN
+        .mockResolvedValueOnce({}) // lock
+        .mockResolvedValueOnce({ rowCount: 0 }) // delete
+        .mockResolvedValueOnce({ rows: [{ count: '0' }] }) // count
+        .mockResolvedValueOnce({ rows: [{ id: 'queue-1' }] }) // insert
+        .mockResolvedValueOnce({}), // COMMIT
+      release: vi.fn(),
+    };
+    const pool = { connect: vi.fn().mockResolvedValue(client), query: vi.fn() };
+    const repo = new OutboundQueueRepo(pool as never, { maxPerChannel: 100 });
+    await repo.enqueue(
+      { channel: 'signal', recipient: '+15555550100', message: 'ask' },
+      { systemNotification: true, approvalActionLogId: 7 },
+    );
+    const insert = client.query.mock.calls[4]!;
+    const stored = JSON.parse((insert[1] as unknown[])[2] as string) as Record<string, unknown>;
+    expect(stored['__approvalActionLogId']).toBe(7);
+
+    // Read it back the way listPending does: the id is returned, the markers are not in the payload.
+    pool.query
+      .mockResolvedValueOnce({ rowCount: 0 }) // deleteExpired
+      .mockResolvedValueOnce({
+        rows: [{ id: 'queue-1', channel: 'signal', recipient: '+15555550100', payload: stored, enqueued_at: new Date(), expires_at: new Date() }],
+      });
+    const [row] = await repo.listPending('signal');
+    expect(row!.approvalActionLogId).toBe(7);
+    expect(row!.systemNotification).toBe(true);
+    expect(row!.payload).toEqual({ channel: 'signal', recipient: '+15555550100', message: 'ask' });
+  });
 });
 
 describe('OutboundGateway queue (#1380)', () => {

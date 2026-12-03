@@ -46,8 +46,19 @@ describe('DeliverApprovalHandler', () => {
     ctx.channelId = 'web';
     const result = await handler.execute(ctx);
     const data = (result as { data: string }).data;
-    expect(data).toMatch(/one short line/);
+    expect(data).toMatch(/one short line/i);
     expect(data).toMatch(/Do not restate the checkout/);
+  });
+
+  it('does not silence the turn when the card ask is only queued in this chat', async () => {
+    const ctx = makeCtx(
+      { short_ref: 'abcd1234', channel: 'signal' },
+      { delivered: true, channel: 'signal', conversational: true, queued: true },
+    );
+    ctx.channelId = 'signal';
+    const data = ((await handler.execute(ctx)) as { data: string }).data;
+    expect(data).not.toMatch(/NO_REPLY/);
+    expect(data).toMatch(/Queued for Signal/);
   });
 
   it('names the channels still available when a send fails, so the agent tries the next', async () => {

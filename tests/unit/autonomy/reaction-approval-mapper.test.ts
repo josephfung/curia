@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
+  ALREADY_ANSWERED_ACK,
   ALREADY_APPROVED_ACK,
   ALREADY_DECLINED_ACK,
   APPROVAL_FINGERPRINT_RE,
@@ -453,6 +454,31 @@ describe('ReactionApprovalMapper', () => {
     expect(bus.publish).toHaveBeenCalledWith('dispatch', expect.objectContaining({
       payload: expect.objectContaining({ content: ALREADY_DECLINED_ACK }),
     }));
+  });
+
+  it('says "answered", not "expired", for a dismissed approval past its deadline', async () => {
+    actionLogRepo.findPendingByDeliveryMessage.mockResolvedValue(null);
+    actionLogRepo.findByDeliveryMessage.mockResolvedValue(makeRow({
+      outcome: 'dismissed',
+      expiresAt: new Date(Date.now() - 60_000),
+    }));
+    await mapper.handleReaction(createInboundReaction({
+      conversationId: 'slack:D123', channelId: 'slack', senderId: 'U_CEO', emoji: 'thumbsup', targetMessageId: 'old',
+    }));
+    expect(bus.publish).toHaveBeenCalledWith('dispatch', expect.objectContaining({
+      payload: expect.objectContaining({ content: ALREADY_ANSWERED_ACK }),
+    }));
+  });
+
+  it('stays quiet for an emoji that is neither a yes nor a no on a resolved approval', async () => {
+    actionLogRepo.findPendingByDeliveryMessage.mockResolvedValue(null);
+    actionLogRepo.findByDeliveryMessage.mockResolvedValue(makeRow({ outcome: 'approved' }));
+    for (const emoji of ['❤️', '😂']) {
+      await mapper.handleReaction(createInboundReaction({
+        conversationId: 'signal:+15551234567', channelId: 'signal', senderId: '+15551234567', emoji, targetMessageId: 'old',
+      }));
+    }
+    expect(bus.publish).not.toHaveBeenCalled();
   });
 
   it('stays quiet when someone else reacts to a resolved approval', async () => {
