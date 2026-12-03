@@ -202,7 +202,7 @@ describe('ConversationCheckpointProcessor', () => {
       expect((relCall![1] as { text: string }).text).toContain('Curia: Noted, I will keep it warm');
     });
 
-    it('locks nothing when an unauthenticated principal-identity task joined the batch', async () => {
+    it('locks nothing when an unauthenticated principal-identity task is anywhere in the conversation', async () => {
       stubs.queryMock.mockImplementation(async (sql: string) => {
         if (typeof sql === 'string' && sql.includes('NOT IN')) return { rows: [] };
         if (typeof sql === 'string' && sql.includes('COALESCE')) return { rows: [{ n: '1' }] };
@@ -231,6 +231,9 @@ describe('ConversationCheckpointProcessor', () => {
       const factsCall = vi.mocked(stubs.executionLayer.invoke).mock.calls
         .find(call => call[0] === 'extract-facts');
       expect(factsCall).toHaveLength(3);
+      // Not windowed: an earlier checkpoint may already have advanced past that task.
+      const authQuery = stubs.queryMock.mock.calls.find(c => typeof c[0] === 'string' && c[0].includes('COALESCE'));
+      expect(authQuery![1]).toEqual(['conv-forged']);
     });
 
     it('locks nothing when the principal-turn read finds no non-synthetic turns', async () => {

@@ -291,6 +291,14 @@ describe('collectRecipientContactIds', () => {
     expect(ids[0]).toBe(ROBIN);
     expect(ids).toHaveLength(3);
   });
+
+  it('keeps a tool call\'s recipient ahead of a long resolved-entity markup list', () => {
+    const others = Array.from({ length: 8 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`);
+    const markup = `<resolved_entities>${others.map(id => `<contact id="${id}" name="X" />`).join('')}</resolved_entities>`;
+    const ids = collectRecipientContactIds([markup], { toolInputs: [{ to: ROBIN }], limit: 3 });
+    expect(ids[0]).toBe(ROBIN);
+    expect(ids).toHaveLength(3);
+  });
 });
 
 describe('RecipientContextAssembler', () => {

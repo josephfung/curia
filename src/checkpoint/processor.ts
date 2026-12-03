@@ -162,16 +162,16 @@ export class ConversationCheckpointProcessor {
           [conversationId, agentId, event.payload.since || null, event.payload.through || null, principalOriginator?.contactId ?? null],
         );
         // working_memory keeps no per-turn authentication flag, but each task's originator does
-        // (audit_log). A principal-identity task in this batch that did not authenticate (SPF or
-        // DKIM failed, SMS) could be a forged turn that joined the conversation: lock nothing.
+        // (audit_log). A principal-identity task that did not authenticate (SPF or DKIM failed,
+        // SMS) could be a forged turn that joined the conversation, and a follow-up joining that
+        // task later creates no task of its own, so the check spans the whole conversation, not
+        // just this window: once such a task exists, lock nothing here.
         const unauthenticated = await this.pool.query<{ n: string }>(
           `SELECT count(*) AS n FROM audit_log
            WHERE conversation_id = $1 AND event_type = 'agent.task'
              AND payload->'metadata'->'originator'->>'systemRole' = 'principal'
-             AND COALESCE(payload->'metadata'->'originator'->>'authenticated', 'false') <> 'true'
-             AND ($2::timestamptz IS NULL OR timestamp > $2)
-             AND ($3::timestamptz IS NULL OR timestamp <= $3)`,
-          [conversationId, event.payload.since || null, event.payload.through || null],
+             AND COALESCE(payload->'metadata'->'originator'->>'authenticated', 'false') <> 'true'`,
+          [conversationId],
         );
         if (Number(unauthenticated.rows[0]?.n ?? 0) === 0) {
           const joined = rows.rows.map(r => `User: ${r.content}`).join('\n\n');

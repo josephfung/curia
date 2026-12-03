@@ -35,8 +35,8 @@ export interface RecipientIdOptions {
 
 /**
  * Contact ids a writing turn might draft to, in collection order: the inbound
- * sender, then resolved-entity ids (including a delegate's structured `resolvedIds`),
- * then recipient contact ids from tool calls (To before Cc). The principal's own id is left out.
+ * sender, then recipient contact ids from tool calls (To before Cc), then
+ * resolved-entity ids (markup, then a delegate's structured `resolvedIds`). The principal's own id is left out.
  */
 export function collectRecipientContactIds(
   texts: readonly string[],
@@ -55,13 +55,14 @@ export function collectRecipientContactIds(
     ordered.push(key);
   };
   if (options.senderContactId) add(options.senderContactId);
-  for (const text of texts) {
-    for (const id of parseResolvedContactIds(text)) add(id);
-  }
-  // Explicit recipients before background-resolved ids: the assembler keeps the first few,
-  // and the contact a tool call is addressed to must not be cut by a long lookup result.
+  // Explicit recipients before background-resolved ids (markup and structured alike): the
+  // assembler keeps the first few, and the contact a tool call is addressed to must not be
+  // cut by a long lookup result.
   for (const input of options.toolInputs ?? []) {
     for (const id of recipientIdsInToolInput(input)) add(id);
+  }
+  for (const text of texts) {
+    for (const id of parseResolvedContactIds(text)) add(id);
   }
   for (const id of options.resolvedIds ?? []) add(id);
   return ordered.slice(0, limit);
