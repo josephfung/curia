@@ -115,7 +115,7 @@ const CARD_USE_CONFIRM_TOOL = 'card-use-confirm';
  * it has already passed, or more than 90 minutes remain (a clock time would be the honest
  * phrasing there). A card checkout's 30 minutes always gets the sentence. No ISO timestamp (#2744).
  */
-export function holdSentence(expiresAt: Date | null, now = Date.now()): string {
+function holdSentence(expiresAt: Date | null, now = Date.now()): string {
   if (!expiresAt) return '';
   const minutes = Math.round((expiresAt.getTime() - now) / 60_000);
   if (minutes <= 0 || minutes > 90) return '';
