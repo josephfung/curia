@@ -5,7 +5,7 @@
 // any id that is not a contact.
 
 import { parseResolvedContactIds } from '../agents/resolved-entities.js';
-import { isUuid } from '../util/uuid.js';
+import { isUuid, UUID_PATTERN } from '../util/uuid.js';
 
 /** Agents that compose messages to contacts. The block is injected only for these. */
 export const WRITING_AGENT_IDS: ReadonlySet<string> = new Set(['coordinator', 'ceo-inbox']);
@@ -13,7 +13,8 @@ export const WRITING_AGENT_IDS: ReadonlySet<string> = new Set(['coordinator', 'c
 /** Context-budget tier for the turn-start injection. Mid-turn updates are after the snapshot. */
 export const RECIPIENT_CONTEXT_TIER = 'recipient_context';
 
-const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+// Composed from the shared pattern so a scan of free text uses the one UUID shape (#1879).
+const UUID_IN_TEXT = new RegExp(UUID_PATTERN, 'g');
 
 /** How many candidate ids to hand the assembler. It keeps the ones that are contacts. */
 export const RECIPIENT_ID_CANDIDATE_CAP = 12;
@@ -44,8 +45,8 @@ export function collectRecipientContactIds(
     for (const id of parseResolvedContactIds(text)) add(id);
   }
   for (const text of texts) {
-    UUID_RE.lastIndex = 0;
-    for (const match of text.matchAll(UUID_RE)) add(match[0] ?? '');
+    UUID_IN_TEXT.lastIndex = 0;
+    for (const match of text.matchAll(UUID_IN_TEXT)) add(match[0] ?? '');
   }
   return ordered.slice(0, limit);
 }
