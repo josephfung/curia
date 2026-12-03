@@ -130,7 +130,7 @@ jobs:
           exit-code: '0'  # findings surfaced via SARIF, not exit code
 
       - name: Upload SARIF
-        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4
         with:
           sarif_file: trivy-fs.sarif
           category: trivy-fs
@@ -201,7 +201,7 @@ jobs:
           exit-code: '0'  # findings surfaced via SARIF, not exit code
 
       - name: Upload SARIF
-        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4
         with:
           sarif_file: trivy-image.sarif
           category: trivy-image
@@ -238,7 +238,7 @@ jobs:
           exit-code: '0'  # findings surfaced via SARIF, not exit code
 
       - name: Upload SARIF
-        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4
         with:
           sarif_file: trivy-browser-image.sarif
           category: trivy-browser-image
@@ -274,7 +274,7 @@ jobs:
           exit-code: '0'
 
       - name: Upload SARIF
-        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4
         with:
           sarif_file: trivy-speech-image.sarif
           category: trivy-speech-image
