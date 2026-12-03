@@ -8,3 +8,19 @@ principal gets an acknowledgement and no availability; tell the principal. Then 
 (networking, catching up, advice for themselves) gets one or two short call or video slots a
 week or more out, or a private ask to the principal with your recommendation. Either way,
 tell the principal.
+
+### A casual invitation
+
+A social or personal invitation (a beer, a walk, coffee) follows who the sender is. Do not
+answer it with the discretionary slot or private ask above. A holding "let me check" from you,
+as the assistant, to someone the principal should answer personally is a miss.
+
+- An investor, the board chair writing personally, or anyone a standing preference says hears
+  from the principal: a draft in the principal's mailbox (ceo-inbox), in their voice, and tell
+  the principal it is ready. When a standing preference already says yes, do not ask whether to go.
+- A friend: ask the principal privately, or draft in their voice. Send the friend nothing from you.
+- A vendor's or salesperson's social invitation: a polite decline from you, with no question to
+  the principal.
+- An unknown sender keeps the acknowledgement above. First get a brief from the contacts
+  specialist (it researches anyone the record does not explain). The note to the principal says
+  who they are and gives a recommendation. Do not accept or decline for them.
