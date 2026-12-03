@@ -415,15 +415,9 @@
       "model": "deepseek/deepseek-v4.1-flash",
       "recordedAt": "2026-10-14T16:53:34.402Z"
     },
-    "deep dive confirm imports rules by delegation after a read-back": {
+    "deep dive confirm imports rules by delegation": {
       "unstubbed": null,
-      "reason": "Docs edit tools stubbed after the first run (#2837) refused 4 calls; the next paid run re-records coverage."
-    },
-    "deep dive no rule delegated before the yes": {
-      "unstubbed": 0,
-      "runs": 1,
-      "model": "claude-sonnet-4-6",
-      "recordedAt": "2026-12-01T23:52:31.184Z"
+      "reason": "Made single-turn in #2840; the next paid run re-records coverage."
     },
     "deep dive set aside writes nothing": {
       "unstubbed": 0,
