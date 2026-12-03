@@ -41,13 +41,17 @@ package's functions are often available **only on its default export**: its
 `package.json` has no `"type": "module"` and no `import` condition in `exports`.
 
 - For a CommonJS package, use the default import and read names from it:
-  `import webpush from 'web-push'; const { sendNotification } = webpush;`
-- A named import (`import { sendNotification } from 'web-push'`) typechecks and
-  passes vitest, whose interop is lenient, and then fails at startup with
-  `does not provide an export named …`. That crash-looped production once (#2410).
+  `import pkg from 'pkg'; const { fn } = pkg;`
+- For an ESM package, use named imports: many have no default export
+  (web-push since 4.0 takes `import { sendNotification } from 'web-push'`).
+- The wrong form typechecks and passes vitest, whose interop is lenient, and then
+  fails at startup with `does not provide an export named …` (a named import
+  from a CommonJS package) or a missing default export. A named import
+  crash-looped production once (#2410).
 - CI builds the bundle and runs `pnpm run check:dist-imports`
   (`scripts/check-dist-imports.mjs`), which loads every package the bundle
-  imports with plain Node and fails on a missing binding. Run it locally after
+  imports with plain Node and fails on a missing binding, whether a named
+  import from a CommonJS package or a default import from an ESM one. Run it locally after
   `pnpm exec tsup src/index.ts --format esm --no-dts` when you add a dependency.
 
 ## Obtaining dependencies
