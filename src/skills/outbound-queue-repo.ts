@@ -119,6 +119,9 @@ export class OutboundQueueRepo {
       const recipient = recipientLabel(request);
       const expiresAt = new Date(Date.now() + this.ttlHours * 3_600_000);
       const stored: Record<string, unknown> = { ...request };
+      // Only the options may set the markers; a key the request itself carried is not trusted.
+      delete stored[SYSTEM_NOTIFICATION_MARKER];
+      delete stored[APPROVAL_ACTION_LOG_MARKER];
       if (options.systemNotification === true) stored[SYSTEM_NOTIFICATION_MARKER] = true;
       if (typeof options.approvalActionLogId === 'number' && Number.isInteger(options.approvalActionLogId) && options.approvalActionLogId > 0) {
         stored[APPROVAL_ACTION_LOG_MARKER] = options.approvalActionLogId;

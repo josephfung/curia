@@ -522,7 +522,7 @@ describe('ApprovalDelivery card checkout (#2744)', () => {
     const { delivery, send } = makeDelivery({ row });
     await delivery.deliver('abcd1234', 'slack');
     const message = String(send.mock.calls[0]![0].message);
-    expect(message).toContain('The checkout is ready to go. CA$20.11 at example-bakery.ca with Mastercard ••4242 (Personal) for: 2 cupcakes.');
+    expect(message).toContain('The checkout is ready to go. The page shows CA$20.11 at example-bakery.ca with Mastercard ••4242 (Personal) for: 2 cupcakes.');
     expect(message).not.toContain('Curia wants to run');
     expect(message).not.toMatch(/^Approval /m);
   });

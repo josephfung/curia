@@ -139,7 +139,7 @@ function cardUseFallbackPreamble(description: string | null): string {
   // One line: the purpose is free text, and a line break in it could start a line that looks like
   // another approval's fingerprint to the delivered-message binder.
   const facts = (description ?? 'this checkout').replace(/\s+/gu, ' ').trim().replace(/^Pay\s+/u, '').replace(/[.?!]+$/u, '');
-  return `The checkout is ready to go. ${facts}. I can't process the payment without your approval.`;
+  return `The checkout is ready to go. The page shows ${facts}. I can't process the payment without your approval.`;
 }
 
 /** Leads every unverified-request approval, whoever raised it. */

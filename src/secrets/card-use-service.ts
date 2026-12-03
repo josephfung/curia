@@ -46,7 +46,7 @@ export function cardUseAsk(facts: { amount: string; site: string; card: string; 
   const card = oneLine(facts.card);
   const purpose = oneLine(facts.purpose).replace(/[.?!]+$/u, '');
   const bought = purpose.length > 0 ? ` for ${purpose}` : '';
-  return `The checkout is ready to go. ${amount} at ${site} with ${card}${bought}. I can't process the payment without your approval.`;
+  return `The checkout is ready to go. The page shows ${amount} at ${site} with ${card}${bought}. I can't process the payment without your approval.`;
 }
 
 /**

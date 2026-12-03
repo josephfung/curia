@@ -7,6 +7,7 @@
 
 import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skills/types.js';
 import { parseSlackConversationId } from '../../../../src/channels/slack/message-converter.js';
+import { isOneToOneAudience } from '../../../../src/dispatch/audience.js';
 import { APPROVAL_CHANNELS, type ApprovalChannel } from '../../../../src/autonomy/approval-delivery.js';
 
 const CHANNEL_NAMES: Record<ApprovalChannel, string> = {
@@ -26,11 +27,10 @@ function list(channels: ApprovalChannel[]): string {
  * message elsewhere, so the turn there still needs its one line. Unknown shapes fail closed.
  */
 function isPrincipalOneToOne(channel: ApprovalChannel, conversationId: string | undefined): boolean {
-  if (!conversationId) return false;
-  if (channel === 'signal') return !conversationId.startsWith('signal:group=');
-  if (channel === 'slack') return parseSlackConversationId(conversationId)?.isDm === true;
-  if (channel === 'web') return true;
-  return false;
+  if (!conversationId || channel === 'email') return false;
+  // A Slack DM thread: the ask is posted at the top of the DM, not in the thread the principal is watching.
+  if (channel === 'slack' && parseSlackConversationId(conversationId)?.threadTs !== undefined) return false;
+  return isOneToOneAudience(channel, conversationId, undefined, []);
 }
 
 /**

@@ -43,6 +43,7 @@ describe('DeliverApprovalHandler', () => {
     const cases: Array<['slack' | 'signal', string, boolean]> = [
       ['slack', 'slack:D0123ABC', true],
       ['slack', 'slack:C0123ABC:1700000000.000100', false],
+      ['slack', 'slack:D0123ABC:1700000000.000100', false],
       ['signal', 'signal:group=abc', false],
     ];
     for (const [channel, conversationId, silent] of cases) {
@@ -75,6 +76,7 @@ describe('DeliverApprovalHandler', () => {
       { delivered: true, channel: 'signal', conversational: true, queued: true },
     );
     ctx.channelId = 'signal';
+    ctx.conversationId = 'signal:+15555550100';
     const data = ((await handler.execute(ctx)) as { data: string }).data;
     expect(data).not.toMatch(/NO_REPLY/);
     expect(data).toMatch(/Queued for Signal/);
