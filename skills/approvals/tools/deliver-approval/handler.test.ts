@@ -24,6 +24,62 @@ describe('DeliverApprovalHandler', () => {
 
     expect(result.success).toBe(true);
     expect(ctx.approvalDelivery!.deliver).toHaveBeenCalledWith('abcd1234', 'signal');
+    expect((result as { data: string }).data).toMatch(/do not send reminders/i);
+  });
+
+  it('tells the coordinator to send nothing when the card ask is already in this chat (#2744)', async () => {
+    const ctx = makeCtx(
+      { short_ref: 'abcd1234', channel: 'signal' },
+      { delivered: true, channel: 'signal', conversational: true },
+    );
+    ctx.channelId = 'signal';
+    ctx.conversationId = 'signal:+15555550100';
+    const result = await handler.execute(ctx);
+    expect((result as { data: string }).data).toMatch(/exactly NO_REPLY/);
+    expect((result as { data: string }).data).toMatch(/ask twice/);
+  });
+
+  it('is silent in a Slack DM but not in a Slack channel thread or a Signal group (#2744)', async () => {
+    const cases: Array<['slack' | 'signal', string, boolean]> = [
+      ['slack', 'slack:D0123ABC', true],
+      ['slack', 'slack:C0123ABC:1700000000.000100', false],
+      ['slack', 'slack:D0123ABC:1700000000.000100', false],
+      ['signal', 'signal:group=abc', false],
+    ];
+    for (const [channel, conversationId, silent] of cases) {
+      const ctx = makeCtx(
+        { short_ref: 'abcd1234', channel },
+        { delivered: true, channel, conversational: true },
+      );
+      ctx.channelId = channel;
+      ctx.conversationId = conversationId;
+      const data = ((await handler.execute(ctx)) as { data: string }).data;
+      expect(/NO_REPLY/.test(data), conversationId).toBe(silent);
+    }
+  });
+
+  it('allows one line when the card ask went to a different channel (#2744)', async () => {
+    const ctx = makeCtx(
+      { short_ref: 'abcd1234', channel: 'signal' },
+      { delivered: true, channel: 'signal', conversational: true },
+    );
+    ctx.channelId = 'web';
+    const result = await handler.execute(ctx);
+    const data = (result as { data: string }).data;
+    expect(data).toMatch(/one short line/i);
+    expect(data).toMatch(/Do not restate the checkout/);
+  });
+
+  it('does not silence the turn when the card ask is only queued in this chat', async () => {
+    const ctx = makeCtx(
+      { short_ref: 'abcd1234', channel: 'signal' },
+      { delivered: true, channel: 'signal', conversational: true, queued: true },
+    );
+    ctx.channelId = 'signal';
+    ctx.conversationId = 'signal:+15555550100';
+    const data = ((await handler.execute(ctx)) as { data: string }).data;
+    expect(data).not.toMatch(/NO_REPLY/);
+    expect(data).toMatch(/Queued for Signal/);
   });
 
   it('names the channels still available when a send fails, so the agent tries the next', async () => {

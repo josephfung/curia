@@ -958,6 +958,27 @@ export class ActionLogRepo {
   }
 
   /**
+   * The approval bound to a delivered message, whatever its outcome (#2744). A reaction on
+   * one that is already resolved or expired is acknowledged; it is not a live decision.
+   * Correlation is (channel, message_id) only — conversationId must not be used (ADR-033).
+   */
+  async findByDeliveryMessage(
+    channel: string,
+    messageId: string,
+  ): Promise<ActionLogRow | null> {
+    const result = await this.pool.query(
+      `SELECT a.*
+       FROM approval_message_bindings b
+       JOIN autonomy_action_log a ON a.id = b.action_log_id
+       WHERE b.channel = $1
+         AND b.message_id = $2
+       LIMIT 1`,
+      [channel, messageId],
+    );
+    return result.rows[0] ? mapRow(result.rows[0]) : null;
+  }
+
+  /**
    * Look up a still-pending (non-expired) approval by the delivered provider
    * message id the principal reacted to. Correlation is (channel, message_id)
    * only — conversationId must not be used (ADR-033 / #1479).

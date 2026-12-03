@@ -1457,6 +1457,12 @@ export class OutboundGateway {
       skipNotificationOnBlock?: boolean;
       humanApproved?: boolean;
       isSystemNotification?: boolean;
+      /**
+       * The pending approval this send is (#2744). A queued send stores it, and the flush
+       * binds the provider message id to that row, so a reaction resolves it without the
+       * body carrying an approval number. Ignored on a direct send: the caller binds that.
+       */
+      approvalActionLogId?: number;
       /** Task event ID for action_log traceability. */
       taskEventId?: string;
       /** Conversation ID for action_log context. */
@@ -2331,6 +2337,7 @@ export class OutboundGateway {
         toSend,
         () => this.dispatchEmail(toSend),
         options?.isSystemNotification === true,
+        options?.approvalActionLogId,
       );
       if (result.success && !result.queued) {
         // A system notice is Curia reporting its own trouble, not correspondence (#2710,
@@ -2383,7 +2390,7 @@ export class OutboundGateway {
 
     if (request.channel === 'slack') {
       const toSend = { ...request, message: sendBody };
-      const result = await this.dispatchOrEnqueue(toSend, () => this.dispatchSlack(toSend), options?.isSystemNotification === true);
+      const result = await this.dispatchOrEnqueue(toSend, () => this.dispatchSlack(toSend), options?.isSystemNotification === true, options?.approvalActionLogId);
       // Contact resolution uses slackUserId (U…) when provided; inbound auto-creates
       // contacts from Slack user ids. Skip promoteOrCreate on conversation ids.
       if (result.success && !result.queued) {
@@ -2407,7 +2414,7 @@ export class OutboundGateway {
 
     if (request.channel === 'sms') {
       const toSend = { ...request, message: sendBody };
-      const result = await this.dispatchOrEnqueue(toSend, () => this.dispatchSms(toSend), options?.isSystemNotification === true);
+      const result = await this.dispatchOrEnqueue(toSend, () => this.dispatchSms(toSend), options?.isSystemNotification === true, options?.approvalActionLogId);
       if (result.success && !result.queued) {
         await this.promoteOrCreateRecipientContact('sms', request.recipient);
         await this.publishDelivered({
@@ -2463,7 +2470,7 @@ export class OutboundGateway {
 
     {
       const toSend: SignalOutboundRequest = { ...request, message: sendBody };
-      const result = await this.dispatchOrEnqueue(toSend, () => this.dispatchSignal(toSend), options?.isSystemNotification === true);
+      const result = await this.dispatchOrEnqueue(toSend, () => this.dispatchSignal(toSend), options?.isSystemNotification === true, options?.approvalActionLogId);
       // Only promote for 1:1 Signal sends — group sends use a groupId, not an individual
       // phone number. Creating a contact for a group token would pollute the contacts table
       // and would not help with inbound replies (which come from member numbers, not the group ID).
@@ -2649,9 +2656,10 @@ export class OutboundGateway {
     request: OutboundSendRequest,
     dispatch: () => Promise<OutboundSendResult>,
     systemNotification = false,
+    approvalActionLogId?: number,
   ): Promise<OutboundSendResult> {
     if (this.isQueueableChannel(request.channel) && !this.isChannelOutboundReady(request.channel)) {
-      return this.enqueueInsteadOfDrop(request, systemNotification);
+      return this.enqueueInsteadOfDrop(request, systemNotification, approvalActionLogId);
     }
     const result = await dispatch();
     if (
@@ -2659,7 +2667,7 @@ export class OutboundGateway {
       && result.queueable
       && this.isQueueableChannel(request.channel)
     ) {
-      const queued = await this.enqueueInsteadOfDrop(request, systemNotification);
+      const queued = await this.enqueueInsteadOfDrop(request, systemNotification, approvalActionLogId);
       // HTTP channels (SMS) may stay "ready" while the provider is briefly down —
       // schedule a flush retry since no socket reconnect event will fire.
       if (queued.queued && this.isChannelOutboundReady(request.channel)) {
@@ -2691,12 +2699,16 @@ export class OutboundGateway {
   private async enqueueInsteadOfDrop(
     request: OutboundSendRequest,
     systemNotification = false,
+    approvalActionLogId?: number,
   ): Promise<OutboundSendResult> {
     if (!this.outboundQueue) {
       return { success: false, blockedReason: 'Outbound queue not configured' };
     }
     try {
-      const { id } = await this.outboundQueue.enqueue(request, { systemNotification });
+      const { id } = await this.outboundQueue.enqueue(request, {
+        systemNotification,
+        ...(typeof approvalActionLogId === 'number' ? { approvalActionLogId } : {}),
+      });
       this.log.info(
         { channel: request.channel, queueId: id },
         'outbound-gateway: channel disconnected — message queued for reconnect flush',
@@ -2763,6 +2775,11 @@ export class OutboundGateway {
         // External send already happened — delete this row before the next dispatch.
         await this.outboundQueue.deleteByIds([row.id]);
 
+        // Before the delivered event: its subscriber also binds from the body, and the first
+        // binding wins. The id names the approval that was queued, which a forged line in the
+        // body must not replace (#2744).
+        await this.bindFlushedApproval(row.approvalActionLogId, row.payload.channel, result.messageId, result.threadId);
+
         const sent = row.payload.channel === 'email'
           ? row.payload.body
           : row.payload.message;
@@ -2806,6 +2823,34 @@ export class OutboundGateway {
       return { flushed, skipped: false };
     } finally {
       this.flushInFlight.delete(channel);
+    }
+  }
+
+  /**
+   * Bind a queued approval to the message the flush just sent (#2744). Signal and Slack
+   * reactions key on the provider message id. An approval email is answered on its thread.
+   * A direct send binds itself; this is only the path that did not have the provider id yet.
+   */
+  private async bindFlushedApproval(
+    actionLogId: number | undefined,
+    channel: string,
+    messageId: string | undefined,
+    threadId: string | undefined,
+  ): Promise<void> {
+    if (actionLogId == null || !this.actionLogRepo) return;
+    try {
+      if (messageId && (channel === 'signal' || channel === 'slack')) {
+        await this.actionLogRepo.bindDeliveryMessage(actionLogId, channel, messageId);
+      }
+      if (threadId && channel === 'email') {
+        await this.actionLogRepo.bindDeliveryMessage(actionLogId, 'email-thread', threadId);
+      }
+    } catch (err) {
+      // The message is already on its way. A reply still resolves the approval.
+      this.log.warn(
+        { err, actionLogId, channel },
+        'outbound-gateway: queued approval was sent, but binding the message failed — a reply still works',
+      );
     }
   }
 
