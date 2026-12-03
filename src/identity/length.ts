@@ -50,6 +50,11 @@ export interface DetailBand {
   maxVerbosity: number;
   label: string;
   limits: Record<LengthRow, string>;
+  /**
+   * One sentence for the console's Detail preview: what a reply at this band looks like.
+   * Console only. The prompt gets `limits`, never this, so rewording it changes no behavior.
+   */
+  example: string;
 }
 
 /**
@@ -60,6 +65,7 @@ export const DETAIL_BANDS: readonly DetailBand[] = [
   {
     maxVerbosity: 25,
     label: 'Brief',
+    example: 'Just the answer or outcome, with no background.',
     limits: {
       message: '1–2 sentences. The answer or outcome only.',
       email: 'Under ~80 words. No warm-up line, no closing summary.',
@@ -69,6 +75,7 @@ export const DETAIL_BANDS: readonly DetailBand[] = [
   {
     maxVerbosity: 50,
     label: 'Concise',
+    example: 'The answer plus one line of context, such as the reason or the next step.',
     limits: {
       message: '1–3 sentences.',
       email: 'Under ~150 words.',
@@ -78,6 +85,7 @@ export const DETAIL_BANDS: readonly DetailBand[] = [
   {
     maxVerbosity: 75,
     label: 'Adaptive',
+    example: 'Short when the question is simple, a few short paragraphs when there is more to cover.',
     limits: {
       message: 'Short paragraphs, as the situation needs.',
       email: 'Under ~250 words.',
@@ -87,6 +95,7 @@ export const DETAIL_BANDS: readonly DetailBand[] = [
   {
     maxVerbosity: 100,
     label: 'Thorough',
+    example: 'The answer with its background: what led to it, who is involved and what is still open, so you rarely need to ask a follow-up.',
     limits: {
       message: 'Thorough; context included.',
       email: 'Thorough; context included.',
