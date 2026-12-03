@@ -47,5 +47,5 @@ skill-activate({ skill: "scheduling", reference: "<file>" }):
   meeting, get them time with someone, or make room by moving other things.
 - `booking-page.md`: the message has a booking-page link (Calendly, a Google booking page).
 - `time-request.md`: someone other than the principal asks for the principal's time or
-  invites them to something (a walk, a drink), and the principal has not told you what to do
-  about it.
+  invites them to something (a walk, a drink), and the principal has not told you how to
+  answer it (a yes or no to going is not that).
