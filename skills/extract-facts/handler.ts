@@ -16,6 +16,7 @@ import type { DecayClass, NodeType, KgNode } from '../../src/memory/types.js';
 import { buildCanonicalPatch, principalLockedFields } from '../../src/contacts/canonical-attribute-guard.js';
 import type { Contact } from '../../src/contacts/types.js';
 import { ContactValidationError } from '../../src/contacts/contact-service.js';
+import { hasPrincipalIdentity } from '../../src/contacts/principal.js';
 import { routeDraftingFactKey, writeDraftingFact } from '../../src/drafting/recipient-keys.js';
 
 // Shape of each fact returned by the LLM extraction prompt.
@@ -383,11 +384,11 @@ ${text}`,
           }
 
           // Who they are to the principal, and how the principal writes to them, land
-          // on fixed exact keys. A statement from this path is the principal's (the
-          // checkpoint trust gate already dropped untrusted external text), so inference
-          // must not overwrite it later (#2753).
-          const draftingKey = routeDraftingFactKey(attribute, value);
-          if (draftingKey) {
+          // on fixed exact keys only when the speaker is the principal. A trusted
+          // colleague's "Bob is a friend of mine" is their statement, so it stays an
+          // ordinary fact and inference may still fill the fixed key later (#2753).
+          const draftingKey = routeDraftingFactKey(attribute);
+          if (draftingKey && hasPrincipalIdentity(ctx.taskMetadata)) {
             const drafted = await writeDraftingFact(ctx.entityMemory, {
               entityNodeId: entityNode.id,
               key: draftingKey,

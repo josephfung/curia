@@ -11,7 +11,6 @@ import {
 } from '../../../src/drafting/recipient-ids.js';
 import {
   formatRecipientBlock,
-  guardRank,
   RECIPIENT_BLOCK_CHAR_CAP,
   type RecipientView,
 } from '../../../src/drafting/recipient-block.js';
@@ -23,7 +22,7 @@ import {
   routeDraftingFactKey,
   writeDraftingFact,
 } from '../../../src/drafting/recipient-keys.js';
-import { createSilentLogger } from '../../../src/logger.js';
+import { createSilentLogger, type Logger } from '../../../src/logger.js';
 import { EmbeddingService } from '../../../src/memory/embedding.js';
 import { EntityMemory } from '../../../src/memory/entity-memory.js';
 import { KnowledgeGraphStore } from '../../../src/memory/knowledge-graph.js';
@@ -126,30 +125,35 @@ function mailboxes(messages: NylasMessage[] | 'hang' | 'throw'): {
   };
 }
 
-function llm(note: string | 'hang'): InfraLlmService {
-  return {
+function llm(note: string | 'hang', relationship: string | null = null): InfraLlmService & { prompts: string[] } {
+  const prompts: string[] = [];
+  const service = {
+    prompts,
     scoped: () => ({
       classify: async () => ({ ok: true, text: 'yes' }),
-      extract: async () => {
+      extract: async (prompt: string) => {
+        prompts.push(prompt);
         if (note === 'hang') return new Promise(() => ({ ok: true, text: '' }));
-        return { ok: true, text: JSON.stringify({ note }) };
+        return { ok: true, text: JSON.stringify({ note, relationship }) };
       },
     }),
-  } as unknown as InfraLlmService;
+  };
+  return service as unknown as InfraLlmService & { prompts: string[] };
 }
 
 describe('routeDraftingFactKey', () => {
-  it('routes a relationship statement and a writing note onto the fixed keys', () => {
-    expect(routeDraftingFactKey('relationship', 'a close friend')).toBe(RELATIONSHIP_TO_PRINCIPAL);
-    expect(routeDraftingFactKey('Relationship To Me', 'family')).toBe(RELATIONSHIP_TO_PRINCIPAL);
-    expect(routeDraftingFactKey('how_principal_writes', 'Hi Sam')).toBe(HOW_PRINCIPAL_WRITES);
-    expect(routeDraftingFactKey('how_i_write', 'short, no sign-off')).toBe(HOW_PRINCIPAL_WRITES);
+  it('routes an attribute only when it already names a fixed key', () => {
+    expect(routeDraftingFactKey('relationship_to_principal')).toBe(RELATIONSHIP_TO_PRINCIPAL);
+    expect(routeDraftingFactKey('How Principal Writes')).toBe(HOW_PRINCIPAL_WRITES);
+    expect(routeDraftingFactKey('how-principal-writes')).toBe(HOW_PRINCIPAL_WRITES);
   });
 
-  it('leaves a job title and a preference alone', () => {
-    expect(routeDraftingFactKey('job_title', 'Director')).toBeNull();
-    expect(routeDraftingFactKey('dietary_preference', 'vegetarian')).toBeNull();
-    expect(routeDraftingFactKey('home_city', 'Toronto')).toBeNull();
+  it('leaves aliases, a job title and a preference alone', () => {
+    expect(routeDraftingFactKey('relationship')).toBeNull();
+    expect(routeDraftingFactKey('Relationship To Me')).toBeNull();
+    expect(routeDraftingFactKey('how_i_write')).toBeNull();
+    expect(routeDraftingFactKey('job_title')).toBeNull();
+    expect(routeDraftingFactKey('dietary_preference')).toBeNull();
   });
 });
 
@@ -215,19 +219,19 @@ describe('writeDraftingFact', () => {
 });
 
 describe('formatRecipientBlock', () => {
-  it('lists the most guarded recipient first and tells the model not to quote the block', () => {
+  it('keeps the collected order and tells the model not to quote the block', () => {
     const block = formatRecipientBlock([
       view({ contactId: SAM, displayName: 'Sam Lee', relationship: 'a close friend', howTheyWrite: 'Hi Sam' }),
       view({ contactId: ROBIN, displayName: 'Robin Adey', relationship: 'board chair', title: 'Partner', organization: 'Northwind' }),
     ]);
     expect(block).toContain('## Recipient context');
     expect(block).toContain('Never quote or paraphrase');
-    expect(block!.indexOf('Robin Adey')).toBeLessThan(block!.indexOf('Sam Lee'));
-    expect(block).toContain('(most guarded — sets the tone)');
+    expect(block).toContain('If it leaves you unsure, write professional-warm');
+    expect(block).toContain('write for the one who needs the most care');
+    expect(block!.indexOf('Sam Lee')).toBeLessThan(block!.indexOf('Robin Adey'));
+    expect(block).not.toContain('most guarded');
     expect(block).toContain('Title: Partner');
     expect(block).toContain('Organisation: Northwind');
-    expect(guardRank(view({ contactId: ROBIN, displayName: 'Robin', relationship: 'board chair' })))
-      .toBeGreaterThan(guardRank(view({ contactId: SAM, displayName: 'Sam', relationship: 'a close friend' })));
   });
 
   it('stays within the character cap', () => {
@@ -245,15 +249,21 @@ describe('formatRecipientBlock', () => {
 });
 
 describe('collectRecipientContactIds', () => {
-  it('takes the sender and resolved entities before bare ids, and skips the principal', () => {
+  it('takes the sender, resolved entities, then To and Cc, and skips bare ids', () => {
+    const noise = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+    const cc = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
     const resolved = `<resolved_entities><contact id="${ROBIN}" name="Robin" /></resolved_entities>`;
     const ids = collectRecipientContactIds(
-      [`noise ${SAM}`, resolved],
-      { principalContactId: PRINCIPAL, senderContactId: SAM },
+      [`noise ${noise} ${SAM}`, resolved],
+      {
+        principalContactId: PRINCIPAL,
+        senderContactId: SAM,
+        toolInputs: [{ to: `${ROBIN}#work`, cc: `not-a-person, ${cc}`, subject: noise }],
+      },
     );
-    expect(ids[0]).toBe(SAM);
-    expect(ids).toContain(ROBIN);
+    expect(ids).toEqual([SAM, ROBIN, cc]);
     expect(ids).not.toContain(PRINCIPAL);
+    expect(ids).not.toContain(noise);
     expect(ids.length).toBeLessThanOrEqual(RECIPIENT_ID_CANDIDATE_CAP);
   });
 });
@@ -277,12 +287,13 @@ describe('RecipientContextAssembler', () => {
       role: 'Partner',
     });
     const box = mailboxes([message('sam@example.com', '<p>Hi Sam, thanks for dinner.</p>')]);
+    const model = llm('Opens with Hi Sam and stays short.', 'a close friend from school');
     const assembler = new RecipientContextAssembler({
       contactService: { getContact: async (id) => (id === SAM ? sam : undefined) },
       entityMemory,
       principalContactId: null,
       logger: createSilentLogger(),
-      infraLlm: llm('Opens with Hi Sam and stays short.'),
+      infraLlm: model,
       mailboxes: box.api,
       timezone: 'America/Toronto',
       now: () => new Date('2026-12-02T18:00:00Z'),
@@ -291,6 +302,8 @@ describe('RecipientContextAssembler', () => {
     const first = await assembler.blockFor([SAM]);
     expect(first).toContain('Opens with Hi Sam and stays short.');
     expect(first).toContain('a close friend from school');
+    expect(model.prompts[0]).toContain('do not infer closeness from job titles');
+    expect(model.prompts[0]).toContain('a close friend from school');
     expect(box.client.listMessages).toHaveBeenCalledTimes(1);
     expect(box.client.listMessages).toHaveBeenCalledWith(expect.objectContaining({
       anyEmail: 'sam@example.com',
@@ -368,6 +381,36 @@ describe('RecipientContextAssembler', () => {
     const timed = await slow.blockFor([SAM]);
     expect(timed).toContain('(no note yet)');
     expect(readDraftingFact(await entityMemory.getFacts(entity.id), HOW_PRINCIPAL_WRITES)).toBeNull();
+
+    const again = await slow.blockFor([SAM]);
+    expect(again).toContain('(no note yet)');
+    expect(hanging.client.listMessages).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not wait on a mailbox when the refresh is mid-turn', async () => {
+    const entityMemory = memory();
+    const { entity } = await entityMemory.createEntity({ type: 'person', label: 'Avery', properties: {}, source: 'test' });
+    const avery = contact({
+      id: SAM,
+      displayName: 'Avery Chen',
+      kgNodeId: entity.id,
+      primaryEmail: 'avery@example.com',
+    });
+    const hanging = mailboxes('hang');
+    const assembler = new RecipientContextAssembler({
+      contactService: { getContact: async () => avery },
+      entityMemory,
+      principalContactId: null,
+      logger: createSilentLogger(),
+      mailboxes: hanging.api,
+      sampleTimeoutMs: 2_000,
+    });
+    const started = Date.now();
+    const block = await assembler.blockFor([SAM], {}, { fill: 'background' });
+    expect(Date.now() - started).toBeLessThan(200);
+    expect(block).toContain('Avery Chen');
+    expect(block).toContain('(no note yet)');
+    expect(readDraftingFact(await entityMemory.getFacts(entity.id), HOW_PRINCIPAL_WRITES)).toBeNull();
   });
 
   it('does not overwrite a principal-stated writing note from sent mail', async () => {
@@ -398,5 +441,50 @@ describe('RecipientContextAssembler', () => {
     const block = await assembler.blockFor([SAM]);
     expect(block).toContain('nickname only');
     expect(box.client.listMessages).not.toHaveBeenCalled();
+  });
+
+  it('renders title and organisation when there is no knowledge graph, and does not search or call a model', async () => {
+    const listMessages = vi.fn();
+    const extract = vi.fn();
+    const info = vi.fn();
+    const warn = vi.fn();
+    const logger = { info, warn, error: vi.fn(), debug: vi.fn(), fatal: vi.fn(), trace: vi.fn(), child: vi.fn() } as unknown as Logger;
+    const assembler = new RecipientContextAssembler({
+      contactService: {
+        getContact: async () => contact({
+          id: SAM,
+          displayName: 'Sam Lee',
+          title: 'Partner',
+          organization: 'Northwind',
+          primaryEmail: 'sam@example.com',
+          role: 'Investor',
+          inboundMessageCount: 4,
+          outboundMessageCount: 2,
+        }),
+      },
+      principalContactId: null,
+      logger,
+      infraLlm: { scoped: () => ({ classify: async () => ({ ok: true, text: '' }), extract }) } as unknown as InfraLlmService,
+      mailboxes: {
+        list: async () => [{ id: 'mb', label: 'Work', address: 'p@example.com', isDefault: true, triageStartAt: null }],
+        gatewayClient: async () => ({
+          listFolders: async () => [{ id: 'sent', name: 'Sent', attributes: ['\\Sent'] }],
+          listMessages,
+        }),
+      } as unknown as MailboxApi,
+    });
+    const block = await assembler.blockFor([SAM]);
+    expect(block).toContain('Title: Partner');
+    expect(block).toContain('Organisation: Northwind');
+    expect(block).toContain('Role: Investor');
+    expect(block).toContain('4 in, 2 out');
+    expect(block).toContain('Relationship to the principal: (not stated)');
+    expect(block).toContain('How the principal writes to them: (no note yet)');
+    expect(listMessages).not.toHaveBeenCalled();
+    expect(extract).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+    expect(info).toHaveBeenCalledTimes(1);
+    await assembler.blockFor([SAM]);
+    expect(info).toHaveBeenCalledTimes(1);
   });
 });

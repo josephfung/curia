@@ -750,5 +750,69 @@ describe('VoiceLearnHandler', () => {
       expect(drafting).not.toContain('how_principal_writes');
       expect(mem.__values.get(DIFFS_CHECKPOINT_KEY)).toBe('2026-07-03T12:00:00.000Z');
     });
+
+    it('merges a new observation into the note already on the contact', async () => {
+      const mem = makeEntityMemory();
+      const original = mem.getFacts.bind(mem);
+      mem.getFacts = vi.fn(async (id: string) => {
+        const facts = await original(id);
+        if (id !== 'node-sam') return facts;
+        return [...facts, {
+          id: 'fact-note',
+          label: 'how_principal_writes: Greets with Hi Sam.',
+          type: 'fact' as const,
+          properties: {
+            key: 'how_principal_writes',
+            attribute: 'how_principal_writes',
+            value: 'Greets with Hi Sam and stays short.',
+            stated_by_principal: false,
+          },
+          aliases: [],
+          temporal: {
+            createdAt: new Date(),
+            lastConfirmedAt: new Date(),
+            confidence: 0.7,
+            decayClass: 'slow_decay' as const,
+            source: 'system:recipient-context',
+          },
+          sensitivity: 'confidential' as const,
+        }];
+      }) as unknown as typeof mem.getFacts;
+      const ctx = makeCtx({ entityMemory: mem, styleDoc: '- Signs off "Thanks".' });
+      withSam(ctx);
+      (ctx.infraLlm!.extract as ReturnType<typeof vi.fn>).mockImplementation(async (prompt: string) => {
+        if (prompt.includes('Update this note')) {
+          return { ok: true, text: JSON.stringify({ note: 'Greets with Hi Sam. Signs off with just J.' }) };
+        }
+        return {
+          ok: true,
+          text: JSON.stringify({
+            edits: [],
+            recipient_notes: [{ recipient: 'sam@example.com', note: 'Signs off with just J.', evidence: 'Case 1' }],
+          }),
+        };
+      });
+      const result = await handler.execute(ctx);
+      expect((result as { data: Record<string, unknown> }).data).toMatchObject({
+        proposed: false,
+        reason: 'no-edits',
+        recipient_notes: 1,
+      });
+      const mergeCall = (ctx.infraLlm!.extract as ReturnType<typeof vi.fn>).mock.calls
+        .map((call) => call[0] as string)
+        .find((prompt) => prompt.includes('Update this note'));
+      expect(mergeCall).toContain('Greets with Hi Sam and stays short.');
+      expect(mergeCall).toContain('<notes_json>');
+      const drafting = (mem.storeFact as ReturnType<typeof vi.fn>).mock.calls
+        .map((call) => call[0] as { properties?: Record<string, unknown>; exactKey?: boolean })
+        .find((call) => call.properties?.key === 'how_principal_writes');
+      expect(drafting).toMatchObject({
+        exactKey: true,
+        properties: expect.objectContaining({
+          value: 'Greets with Hi Sam. Signs off with just J.',
+          stated_by_principal: false,
+        }),
+      });
+    });
   });
 });

@@ -9,6 +9,7 @@ import type { ChannelPolicyConfig } from '../contacts/types.js';
 import type { VerificationRuntime } from '../verification/index.js';
 import {
   loadFirstExternalOriginator,
+  loadFirstTaskOriginator,
   resolveChannelTrust,
   shouldSkipCheckpointKgExtraction,
 } from './trust-gate.js';
@@ -134,19 +135,27 @@ export class ConversationCheckpointProcessor {
     // Undefined for principal/system/agent-originated conversations, which have no
     // external counterpart to disambiguate against.
     const subjectContactId = firstExternal === 'none' ? undefined : firstExternal.contactId ?? undefined;
+    // No external sender: the first task may still be the principal, a system job, or an
+    // agent. extract-facts locks a drafting fact only when that originator is the principal.
+    const principalOriginator = firstExternal === 'none'
+      ? await loadFirstTaskOriginator(this.pool, conversationId)
+      : null;
+    const speakerOptions = principalOriginator?.systemRole === 'principal'
+      ? { taskMetadata: { originator: principalOriginator } }
+      : undefined;
 
     const results = await Promise.allSettled(
-      CHECKPOINT_TOOLS.map(skill =>
-        this.executionLayer.invoke(
-          skill.name,
-          // Only extract-facts accepts the hint; extract-relationships has no single
-          // subject to disambiguate, so it keeps the original input shape.
-          skill.name === 'extract-facts' && subjectContactId !== undefined
-            ? { text: transcript, source, subject_contact_id: subjectContactId }
-            : { text: transcript, source },
-          callerContext,
-        ),
-      ),
+      CHECKPOINT_TOOLS.map(skill => {
+        const input = skill.name === 'extract-facts' && subjectContactId !== undefined
+          ? { text: transcript, source, subject_contact_id: subjectContactId }
+          : { text: transcript, source };
+        // Only extract-facts accepts the hint; extract-relationships has no single
+        // subject to disambiguate, so it keeps the original input shape. The fourth
+        // argument is the principal speaker, and only extract-facts reads it.
+        return skill.name === 'extract-facts' && speakerOptions
+          ? this.executionLayer.invoke(skill.name, input, callerContext, speakerOptions)
+          : this.executionLayer.invoke(skill.name, input, callerContext);
+      }),
     );
 
     results.forEach((result, index) => {

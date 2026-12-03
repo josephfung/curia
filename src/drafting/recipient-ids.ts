@@ -1,11 +1,11 @@
 // Which contacts a drafting turn is writing to (#2753).
 //
-// Ids come from structure already on the turn: resolved-entity blocks, the
-// inbound sender, and UUIDs in the task or a tool result. The assembler drops
-// any id that is not a contact.
+// Ids come from structure already on the turn: the inbound sender, resolved-entity
+// blocks, and recipient fields on tool calls. A UUID in free text or a tool
+// result is not a recipient. The assembler drops any id that is not a contact.
 
 import { parseResolvedContactIds } from '../agents/resolved-entities.js';
-import { isUuid, UUID_PATTERN } from '../util/uuid.js';
+import { isUuid } from '../util/uuid.js';
 
 /** Agents that compose messages to contacts. The block is injected only for these. */
 export const WRITING_AGENT_IDS: ReadonlySet<string> = new Set(['coordinator', 'ceo-inbox']);
@@ -13,20 +13,32 @@ export const WRITING_AGENT_IDS: ReadonlySet<string> = new Set(['coordinator', 'c
 /** Context-budget tier for the turn-start injection. Mid-turn updates are after the snapshot. */
 export const RECIPIENT_CONTEXT_TIER = 'recipient_context';
 
-// Composed from the shared pattern so a scan of free text uses the one UUID shape (#1879).
-const UUID_IN_TEXT = new RegExp(UUID_PATTERN, 'g');
-
 /** How many candidate ids to hand the assembler. It keeps the ones that are contacts. */
 export const RECIPIENT_ID_CANDIDATE_CAP = 12;
 
 /**
- * Contact ids a writing turn might draft to, in the order they appear.
- * Resolved-entity ids come first: those are contacts by construction. Bare
- * UUIDs follow, and the principal's own id is left out.
+ * Tool-call fields that name who a message is to. To before Cc. Address-only
+ * fields (`add_to_addresses`) are not here: they are not contact ids.
+ */
+const RECIPIENT_FIELDS = ['to', 'cc', 'bcc', 'recipient', 'add_to', 'add_cc'] as const;
+
+export interface RecipientIdOptions {
+  principalContactId?: string;
+  /** Inbound sender, already known not to be the principal. */
+  senderContactId?: string;
+  /** `tool_use` inputs, in the order the model called them. */
+  toolInputs?: readonly Record<string, unknown>[];
+  limit?: number;
+}
+
+/**
+ * Contact ids a writing turn might draft to, in collection order: the inbound
+ * sender, then resolved-entity ids, then recipient contact ids from tool calls
+ * (To before Cc). The principal's own id is left out.
  */
 export function collectRecipientContactIds(
   texts: readonly string[],
-  options: { principalContactId?: string; senderContactId?: string; limit?: number } = {},
+  options: RecipientIdOptions = {},
 ): string[] {
   const limit = options.limit ?? RECIPIENT_ID_CANDIDATE_CAP;
   const principal = options.principalContactId?.toLowerCase();
@@ -44,9 +56,32 @@ export function collectRecipientContactIds(
   for (const text of texts) {
     for (const id of parseResolvedContactIds(text)) add(id);
   }
-  for (const text of texts) {
-    UUID_IN_TEXT.lastIndex = 0;
-    for (const match of text.matchAll(UUID_IN_TEXT)) add(match[0] ?? '');
+  for (const input of options.toolInputs ?? []) {
+    for (const id of recipientIdsInToolInput(input)) add(id);
   }
   return ordered.slice(0, limit);
+}
+
+/** Contact ids in one tool call's recipient fields, To before Cc, labels stripped. */
+export function recipientIdsInToolInput(input: Record<string, unknown>): string[] {
+  const ids: string[] = [];
+  for (const field of RECIPIENT_FIELDS) {
+    const value = input[field];
+    const parts = typeof value === 'string'
+      ? value.split(',')
+      : Array.isArray(value)
+        ? value.filter((item): item is string => typeof item === 'string')
+        : [];
+    for (const part of parts) {
+      const token = contactIdToken(part);
+      if (token) ids.push(token);
+    }
+  }
+  return ids;
+}
+
+/** A contact id, or the id half of `id#label`. Empty when the token is not an id. */
+function contactIdToken(raw: string): string {
+  const token = raw.trim().split('#')[0]?.trim() ?? '';
+  return isUuid(token) ? token : '';
 }

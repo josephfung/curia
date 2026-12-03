@@ -17,6 +17,7 @@ import { EntityMemory } from '../../../src/memory/entity-memory.js';
 import { KnowledgeGraphStore } from '../../../src/memory/knowledge-graph.js';
 import { MemoryValidator } from '../../../src/memory/validation.js';
 import type { Contact } from '../../../src/contacts/types.js';
+import type { SkillPrincipalMailboxes } from '../../../src/principal-mailboxes/service.js';
 
 const SAM = '22222222-2222-4222-8222-222222222222';
 
@@ -137,7 +138,7 @@ describe('recipient context injection (#2753)', () => {
         conversationId: `conv-${agentId}`,
         channelId: 'signal',
         senderId: '+15555550123',
-        content: `Draft a note to ${SAM}.`,
+        content: `Draft a note.\n<resolved_entities><contact id="${SAM}" name="Sam Lee" /></resolved_entities>`,
         parentEventId: 'parent-1',
       }));
       expect(Object.values(seen).some((block) => block?.includes('Hi Sam'))).toBe(true);
@@ -166,7 +167,7 @@ describe('recipient context injection (#2753)', () => {
     expect(calendar.budgets.at(-1)?.payload.tiers.some((entry) => entry.name === RECIPIENT_CONTEXT_TIER)).toBe(false);
   });
 
-  it('picks up a contact id that a tool result reveals mid-turn', async () => {
+  it('does not treat a contact id in a tool result as a recipient', async () => {
     const mem = entityMemory();
     const sam = await samContact(mem);
     const source = new RecipientContextAssembler({
@@ -192,14 +193,93 @@ describe('recipient context injection (#2753)', () => {
     const { bus } = runtime('ceo-inbox', provider, execution, source);
     await bus.publish('dispatch', createAgentTask({
       agentId: 'ceo-inbox',
-      conversationId: 'conv-mid',
+      conversationId: 'conv-result',
       channelId: 'email',
       senderId: 'principal@example.com',
-      content: 'Draft a thank-you to Sam. Look them up first.',
+      content: 'Look Sam up.',
       parentEventId: 'parent-1',
     }));
+    expect(seen.every((block) => block === undefined)).toBe(true);
+  });
+
+  it('refreshes from a recipient field on a tool call without waiting for a mailbox', async () => {
+    const mem = entityMemory();
+    const { entity } = await mem.createEntity({ type: 'person', label: 'Sam Lee', properties: {}, source: 'test' });
+    const sam: Contact = {
+      id: SAM,
+      kgNodeId: entity.id,
+      displayName: 'Sam Lee',
+      role: null,
+      systemRole: null,
+      tier: 'known',
+      kind: 'person',
+      contactConfidence: 1,
+      lastSeenAt: null,
+      inboundMessageCount: 0,
+      outboundMessageCount: 0,
+      notes: null,
+      preferredName: null,
+      title: null,
+      organization: null,
+      primaryEmail: 'sam@example.com',
+      primaryPhone: null,
+      timezone: null,
+      locale: null,
+      location: null,
+      pronouns: null,
+      linkedinUrl: null,
+      bio: null,
+      birthday: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+    const listMessages = vi.fn(() => new Promise(() => {}));
+    const source = new RecipientContextAssembler({
+      contactService: { getContact: async (id) => (id === SAM ? sam : undefined) },
+      entityMemory: mem,
+      principalContactId: null,
+      logger: createSilentLogger(),
+      mailboxes: {
+        list: async () => [{ id: 'mb', label: 'Work', address: 'p@example.com', isDefault: true, triageStartAt: null }],
+        gatewayClient: async () => ({
+          listFolders: async () => [{ id: 'sent', name: 'Sent', attributes: ['\\Sent'] }],
+          listMessages,
+        }),
+      } as unknown as Pick<SkillPrincipalMailboxes, 'list' | 'gatewayClient'>,
+      sampleTimeoutMs: 2_000,
+    });
+    const seen: Array<string | undefined> = [];
+    let calls = 0;
+    const provider: LLMProvider = {
+      id: 'mock',
+      chat: async ({ messages }) => {
+        calls += 1;
+        seen.push(blockIn(messages));
+        if (calls === 1) {
+          return {
+            type: 'tool_use' as const,
+            toolCalls: [{ id: 'call-send', name: 'email-send', input: { to: SAM, subject: 'Thanks', body: 'Hi' } }],
+            usage: USAGE,
+            provenance: PROVENANCE,
+          };
+        }
+        return text('Drafted.');
+      },
+    };
+    const execution = { invoke: vi.fn(async () => ({ success: true, data: {} })) } as unknown as ExecutionLayer;
+    const { bus } = runtime('ceo-inbox', provider, execution, source);
+    const started = Date.now();
+    await bus.publish('dispatch', createAgentTask({
+      agentId: 'ceo-inbox',
+      conversationId: 'conv-send',
+      channelId: 'email',
+      senderId: 'principal@example.com',
+      content: 'Draft a thank-you to Sam.',
+      parentEventId: 'parent-1',
+    }));
+    expect(Date.now() - started).toBeLessThan(500);
     expect(seen[0]).toBeUndefined();
-    expect(seen[1]).toContain('Hi Sam');
     expect(seen[1]).toContain('Sam Lee');
+    expect(seen[1]).toContain('(no note yet)');
   });
 });

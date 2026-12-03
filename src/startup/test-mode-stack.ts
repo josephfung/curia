@@ -1650,17 +1650,16 @@ export async function createTestModeStack(options: TestModeStackOptions = {}): P
       selfEmails,
       principalIdentities,
       // No infrastructure LLM here: a first draft does not invent a writing note from
-      // mail the suite cannot read. Seeded facts still render (#2753).
-      recipientContext: entityMemory
-        ? new RecipientContextAssembler({
-            contactService,
-            entityMemory,
-            principalContactId: principalContact?.id ?? null,
-            logger,
-            mailboxes: createTestModePrincipalMailboxes(() => principalPrimaryEmail.current ?? '', logger),
-            timezone: config.timezone,
-          })
-        : undefined,
+      // mail the suite cannot read. Seeded facts still render when the graph is on.
+      // With the graph off, the block is the contact row only (#2753).
+      recipientContext: new RecipientContextAssembler({
+        contactService,
+        ...(entityMemory ? { entityMemory } : {}),
+        principalContactId: principalContact?.id ?? null,
+        logger,
+        mailboxes: createTestModePrincipalMailboxes(() => principalPrimaryEmail.current ?? '', logger),
+        timezone: config.timezone,
+      }),
       principalPrimaryEmail,
       principalProfile,
       agentContactId,

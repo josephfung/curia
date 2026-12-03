@@ -47,6 +47,7 @@ function makeCtx(
   input: Record<string, unknown>,
   infraLlm: InfraLlm,
   contactService?: unknown,
+  taskMetadata?: Record<string, unknown>,
 ): ToolContext {
   return {
     input,
@@ -55,8 +56,19 @@ function makeCtx(
     entityMemory,
     infraLlm,
     contactService,
+    taskMetadata,
   } as unknown as ToolContext;
 }
+
+const PRINCIPAL_SPEAKER = {
+  originator: {
+    contactId: 'contact-principal',
+    systemRole: 'principal',
+    channel: 'signal',
+    initiatedAt: '2026-12-02T00:00:00.000Z',
+    authenticated: true,
+  },
+};
 
 // -- Tests --
 
@@ -948,13 +960,13 @@ describe('extract-facts recipient keys (#2753)', () => {
   it('stores a relationship statement on relationship_to_principal, marked as the principal\'s', async () => {
     const entityMemory = makeEntityMemory();
     const facts = JSON.stringify([
-      { subject: 'Sam Lee', subjectType: 'person', attribute: 'relationship', value: 'a close friend', confidence: 0.9, decayClass: 'slow_decay' },
+      { subject: 'Sam Lee', subjectType: 'person', attribute: 'relationship_to_principal', value: 'a close friend', confidence: 0.9, decayClass: 'slow_decay' },
     ]);
     const infraLlm = makeMockInfraLlm(['yes', facts]);
     const result = await new ExtractFactsHandler().execute(makeCtx(entityMemory, {
       text: 'Sam Lee is a close friend.',
       source: 'test',
-    }, infraLlm));
+    }, infraLlm, undefined, PRINCIPAL_SPEAKER));
 
     expect(result).toEqual({ success: true, data: { stored: 1, redirected: 0, skipped: false, failed: 0, ambiguous: 0 } });
     expect(infraLlm.extract).toHaveBeenCalledWith(
@@ -986,5 +998,33 @@ describe('extract-facts recipient keys (#2753)', () => {
     const stored = await entityMemory.getFacts(nodes[0]!.id);
     expect(stored[0]!.properties).toMatchObject({ attribute: 'dietary_preference', value: 'vegetarian' });
     expect(stored[0]!.properties).not.toHaveProperty('key', 'relationship_to_principal');
+  });
+
+  it('does not create a principal-stated relationship_to_principal from a trusted non-principal sender', async () => {
+    const entityMemory = makeEntityMemory();
+    const facts = JSON.stringify([
+      { subject: 'Bob Ng', subjectType: 'person', attribute: 'relationship_to_principal', value: 'a good friend of mine', confidence: 0.9, decayClass: 'slow_decay' },
+    ]);
+    await new ExtractFactsHandler().execute(makeCtx(entityMemory, {
+      text: "Bob's a good friend of mine.",
+      source: 'test',
+    }, makeMockInfraLlm(['yes', facts]), undefined, {
+      originator: {
+        contactId: 'contact-colleague',
+        systemRole: null,
+        channel: 'email',
+        initiatedAt: '2026-12-02T00:00:00.000Z',
+        tier: 'trusted',
+      },
+    }));
+    const nodes = await entityMemory.findEntities('Bob Ng');
+    const stored = await entityMemory.getFacts(nodes[0]!.id);
+    expect(stored).toHaveLength(1);
+    expect(stored[0]!.properties).toMatchObject({
+      attribute: 'relationship_to_principal',
+      value: 'a good friend of mine',
+    });
+    expect(stored[0]!.properties).not.toHaveProperty('key');
+    expect(stored[0]!.properties).not.toHaveProperty('stated_by_principal');
   });
 });

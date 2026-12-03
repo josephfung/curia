@@ -12,28 +12,30 @@ Built in code from the contact ids the draft targets (ADR-046's injection rung).
 - KG edges between that contact and the principal
 - how much they correspond: the contact row's inbound and outbound counts, plus `sent_sample_count` on the writing note when a fill stored one
 
-The block is capped at 3500 characters. Connections go first, then the least guarded recipients, and one recipient always remains. There is no closeness score and no per-contact setting.
+When the knowledge graph is off, the block is still built from the contact row: title, organisation, role and correspondence counts. Both notes read as not stated. Nothing is filled and nothing is written. Construction logs that once, at info, and not again per turn.
+
+The block is capped at 3500 characters. Connections go first, then recipients from the end of the collected list, and one recipient always remains. The list stays in collection order. There is no closeness score, no guardedness rank, and no per-contact setting.
 
 ## Where the two keys come from
 
 Both are exact-key facts on the contact's KG node. Sensitivity is confidential. No new edge type and no new table.
 
-`relationship_to_principal` is written from the principal's statements via `extract-facts`, which routes a relationship attribute onto this key. A first draft also copies relationship facts already stored under other keys, and edges to the principal, into this key. The originals stay. Inference does not replace a value the principal stated.
+`relationship_to_principal` is written from the principal's own statements via `extract-facts`, and only when the speaker is the principal (`taskMetadata.originator.systemRole`). The attribute has to already be that key. A trusted colleague's statement stays an ordinary fact, so inference can still fill the key. On a first draft that still has no relationship, the same model call that writes the note sees the contact's existing facts (attribute and value, capped) and may return a relationship. It writes one only when the reply is non-null, and it does not infer closeness from a job title. Edges to the principal stay in the block as Connections and are not copied into the fact. Inference does not replace a value the principal stated.
 
 `how_principal_writes` is written two ways:
 
-- The weekly `voice-learn` pass. An edit that shows up for one recipient is written onto that contact, with no proposal. A pattern across recipients is still a guide edit the principal approves.
-- The first draft to someone with no note. Before drafting, whichever writing agent is composing, including a delegated draft. One page of mail the principal sent to that contact, across every live mailbox, newest first, about twenty messages. The contact's own mail is not read. One fast-tier call writes the note. Nothing found stores `no prior mail (checked <date>)` so the next draft does not search again. The pass times out (eight seconds for the page, eight for the model). On failure or timeout the draft proceeds with what is already known and the next draft retries. No marker is written for an unreadable mailbox, so a false "no mail" does not stick.
+- The weekly `voice-learn` pass. An edit that shows up for one recipient is written onto that contact, with no proposal. When a real note is already there, one fast call revises it ("keep it to two sentences") instead of replacing it. A `no prior mail` marker is replaced. A pattern across recipients is still a guide edit the principal approves.
+- The first draft to someone with no note. At turn start, whichever writing agent is composing, including a delegated draft. One page of mail the principal sent to that contact, across every live mailbox, newest first, about twenty messages. The contact's own mail is not read. One fast-tier call writes the note, and the relationship when that key is missing. Nothing found stores `no prior mail (checked <date>)` so the next draft does not search again. The search and the call share one six-second deadline. On failure or timeout the draft proceeds with what is already known, and that contact is skipped for about an hour. No marker is written for an unreadable mailbox, so a false "no mail" does not stick. A mid-turn refresh does not wait for this fill. It renders stored facts and starts a missing fill in the background. The next draft sees it.
 
 A statement from the principal sets `stated_by_principal`. Inference checks that flag and leaves the fact in place.
 
 ## Injection
 
-Turn start, for `coordinator` and `ceo-inbox` only, after resolved entities and before history, on the `recipient_context` budget tier. If it does not fit, the draft proceeds without it. A later tool result that names a new contact id refreshes the block before the next model call. Ids come from the inbound sender (when that sender is not the principal), resolved-entity blocks, and contact UUIDs in the task or a tool result. The principal's id is left out. Delegated drafts get the same block: the specialist's task carries the contact ids, and ceo-inbox is a writing agent.
+Turn start, for `coordinator` and `ceo-inbox` only, after resolved entities and before history, on the `recipient_context` budget tier. If it does not fit, the draft proceeds without it. A later tool call that passes a recipient contact id refreshes the block before the next model call, from stored facts only. Ids come from the inbound sender (when that sender is not the principal), resolved-entity blocks, and recipient fields on tool calls (`to`, `cc`, `bcc`, `recipient`, `add_to`, `add_cc`), To before Cc. A UUID in free text or in a tool result is not a recipient. The principal's id is left out. Delegated drafts get the same block: the specialist's task carries the contact ids, and ceo-inbox is a writing agent.
 
 The preamble tells the model the block is the register source. The coordinator's "query preferred style" step and ceo-inbox's entity-context step stay for triage and standing instructions. The YAML prompts are not grown.
 
-No history and no stated relationship: tone comes from role, title, organisation and the KG. Where doubt remains, professional-warm. Casual only on positive evidence. Writing as the assistant shifts less than writing as the principal. Several recipients: the most guarded one sets the tone. Guardedness is ranked in code from the text of the two facts (a board chair outranks a friend; unknown outranks a friend).
+The model chooses the register from the relationship, the writing note, role, title and organisation. If that leaves it unsure, professional-warm. Writing as the assistant shifts tone less than writing as the principal. With several recipients, it writes for the one who needs the most care. Code does not rank or classify the relationship.
 
 ## What must not leak
 

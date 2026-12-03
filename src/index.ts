@@ -3718,17 +3718,18 @@ async function main(): Promise<void> {
   // assembleAgent() so smoke, scenarios and the render script get the same agents.
   // `browserService` is a reassigned `let`; the liveness closure needs a stable binding.
   const assemblyBrowserService = browserService;
-  const recipientContext = entityMemory
-    ? new RecipientContextAssembler({
-        contactService,
-        entityMemory,
-        principalContactId: principalContact?.id ?? null,
-        logger,
-        infraLlm: infraLlmService,
-        mailboxes: principalMailboxes,
-        timezone: config.timezone,
-      })
-    : undefined;
+  // The contact row is enough for title, organisation, role and correspondence counts.
+  // Facts and the sent-mail fill need the knowledge graph; without it the block
+  // still renders and says the two notes are not stated (#2753).
+  const recipientContext = new RecipientContextAssembler({
+    contactService,
+    ...(entityMemory ? { entityMemory } : {}),
+    principalContactId: principalContact?.id ?? null,
+    logger,
+    infraLlm: infraLlmService,
+    mailboxes: principalMailboxes,
+    timezone: config.timezone,
+  });
   const assemblyContext: AgentAssemblyContext = {
     logger,
     bus,

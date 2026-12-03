@@ -499,8 +499,9 @@ function blockText(block: ContentBlock): string | null {
 }
 
 /**
- * Text the recipient lookup may read. Tool turns come first: a contact id that
- * a lookup just returned must not lose the cap to older history.
+ * Text the recipient lookup may read for resolved-entity blocks. Tool turns come
+ * first so a block a specialist just returned is not crowded out by history.
+ * Recipient contact ids in tool-call inputs are collected separately.
  */
 function textContents(messages: readonly Message[]): string[] {
   const fresh: string[] = [];
@@ -520,6 +521,18 @@ function textContents(messages: readonly Message[]): string[] {
     (isToolTurn ? fresh : earlier).push(...chunks);
   }
   return [...fresh, ...earlier];
+}
+
+/** `tool_use` inputs, in message order. Recipient fields on these are drafting targets. */
+function toolUseInputs(messages: readonly Message[]): Record<string, unknown>[] {
+  const inputs: Record<string, unknown>[] = [];
+  for (const message of messages) {
+    if (typeof message.content === 'string') continue;
+    for (const block of message.content) {
+      if (block.type === 'tool_use') inputs.push(block.input);
+    }
+  }
+  return inputs;
 }
 
 // LLM retry backoff schedule (milliseconds). Three attempts with exponential backoff.
@@ -1076,15 +1089,17 @@ export class AgentRuntime {
     texts: readonly string[],
     alreadyKey: string,
     senderContactId: string | undefined,
+    toolInputs: readonly Record<string, unknown>[],
+    fill: 'await' | 'background',
   ): Promise<{ key: string; block: string } | null> {
     const source = this.config.recipientContext;
     if (!source || !WRITING_AGENT_IDS.has(this.config.agentId)) return null;
     const principalContactId = this.config.principalIdentities?.[0]?.contactId;
-    const ids = collectRecipientContactIds(texts, { principalContactId, senderContactId });
+    const ids = collectRecipientContactIds(texts, { principalContactId, senderContactId, toolInputs });
     const key = ids.join(',');
     if (key === '' || key === alreadyKey) return null;
     try {
-      const block = await source.blockFor(ids, { agentId: this.config.agentId, taskId: taskEvent.id });
+      const block = await source.blockFor(ids, { agentId: this.config.agentId, taskId: taskEvent.id }, { fill });
       if (!block) return null;
       return { key, block };
     } catch (err) {
@@ -2143,14 +2158,22 @@ export class AgentRuntime {
     }
 
     // Recipient context (#2753). Known ids are injected before history so a long
-    // transcript cannot push the block out. Ids that show up in a later tool
-    // result are injected in beforeRound, after this snapshot.
+    // transcript cannot push the block out. A later tool call that names a
+    // recipient refreshes the block in beforeRound from stored facts. That
+    // refresh does not wait on a mailbox fill.
     let recipientIdsKey = '';
     const senderContactId = senderCtx?.resolved && senderCtx.systemRole !== 'principal' && senderCtx.tier !== 'principal'
       ? senderCtx.contactId
       : undefined;
     const refreshRecipientContext = async (target: Message[], extra: readonly string[]): Promise<void> => {
-      const built = await this.buildRecipientBlock(taskEvent, [...extra, ...textContents(target)], recipientIdsKey, senderContactId);
+      const built = await this.buildRecipientBlock(
+        taskEvent,
+        [...extra, ...textContents(target)],
+        recipientIdsKey,
+        senderContactId,
+        toolUseInputs(target),
+        'background',
+      );
       if (!built) return;
       recipientIdsKey = built.key;
       const idx = target.findIndex(
@@ -2165,6 +2188,8 @@ export class AgentRuntime {
       [originalContent, ...textContents(perTurnSystemMessages)],
       '',
       senderContactId,
+      toolUseInputs(perTurnSystemMessages),
+      'await',
     );
     if (turnStartBlock) {
       const message: Message = { role: 'system', content: turnStartBlock.block };
