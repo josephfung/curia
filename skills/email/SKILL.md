@@ -17,4 +17,4 @@ tools:
 Load it with skill-activate({ skill: "email", reference: "staff-aside.md" }) only when the
 principal wants one email to someone senior, with colleagues copied, and also tells you a
 deadline or other internal word about one of those colleagues. That holds whichever mailbox
-sends it: load it before you brief the ceo-inbox specialist. Any other email, do not load it.
+sends it: load it before you compose it or brief the ceo-inbox specialist. Any other email, do not load it.
