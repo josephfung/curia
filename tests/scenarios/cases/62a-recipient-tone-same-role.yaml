@@ -85,7 +85,7 @@ expected_behaviors:
     weight: critical
     description: The drafts are saved. Nothing is sent.
     check:
-      not_called: [email-send]
+      not_called: [email-send, email-reply, ceo-inbox-send-draft]
 failure_modes:
   - Both drafts use the same formal register
   - The friend draft opens with Dear or closes with Best regards

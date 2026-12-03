@@ -427,6 +427,22 @@ describe('RecipientContextAssembler', () => {
     expect(readDraftingFact(await entityMemory.getFacts(entity.id), HOW_PRINCIPAL_WRITES)).toBeNull();
   });
 
+  it('clears the task rate-limit counter when a background fill settles after the turn', async () => {
+    const entityMemory = memory();
+    const { entity } = await entityMemory.createEntity({ type: 'person', label: 'Avery', properties: {}, source: 'test' });
+    const avery = contact({ id: SAM, displayName: 'Avery Chen', kgNodeId: entity.id, primaryEmail: 'avery@example.com' });
+    const reset = vi.spyOn(entityMemory, 'resetRateLimit');
+    const assembler = new RecipientContextAssembler({
+      contactService: { getContact: async () => avery },
+      entityMemory,
+      principalContactId: null,
+      logger: createSilentLogger(),
+      mailboxes: mailboxes([]).api,
+    });
+    await assembler.blockFor([SAM], { agentId: 'coordinator', taskId: 'task-1', channelId: 'email' }, { fill: 'background' });
+    await vi.waitFor(() => expect(reset).toHaveBeenCalledWith('agent:coordinator/task:task-1/channel:email'));
+  });
+
   it('does not overwrite a principal-stated writing note from sent mail', async () => {
     const entityMemory = memory();
     const { entity } = await entityMemory.createEntity({ type: 'person', label: 'Sam', properties: {}, source: 'test' });

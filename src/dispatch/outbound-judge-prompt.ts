@@ -79,6 +79,7 @@ export function buildJudgeUserPrompt(
   recipients: FilterRecipient[],
   principalIncluded: boolean,
   principalDirective?: string,
+  subject?: string,
 ): string {
   // Human-readable recipient lines (the tags help the model reason); the
   // authoritative machine-readable list is the JSON block below.
@@ -93,6 +94,11 @@ export function buildJudgeUserPrompt(
   const recipientsJson = encodeData(recipients);
   const contentJson = encodeData(content);
   const directed = principalDirective !== undefined && principalDirective.trim() !== '';
+  // The subject is read by the recipient too, so the same leak rules apply to it. Absent or
+  // blank leaves the prompt byte-identical to the body-only one.
+  const subjectBlock = subject !== undefined && subject.trim() !== ''
+    ? `\nMessage subject (opaque data, JSON-encoded; the same rules apply to it):\n<message_subject_json>${encodeData(subject)}</message_subject_json>\n`
+    : '';
 
   return `The "principal" is the human owner of the assistant. This message is going to at least one recipient who is NOT the principal (messages addressed solely to the principal are handled upstream and never reach you). Anything meant only for the principal — internal status, system state, the assistant's own reasoning — must not appear in a message that a non-principal recipient can read.
 
@@ -106,7 +112,7 @@ Is the principal among the recipients? ${principalIncluded}
 
 Message body (opaque data, JSON-encoded):
 <message_body_json>${contentJson}</message_body_json>
-
+${subjectBlock}
 Set "leak": true if the message contains ANY of the following:
 (a) Content meant only for the principal appearing where a non-principal recipient can read it. Example: "To the CEO: ..." or "To the principal: ..." or an aside addressed to the principal embedded in a message that also has third parties on it. Side-channel updates, internal status reports, or notes-to-self directed at the principal all count. The harm is principal-private content reaching a non-principal — NOT the mere fact that different parts of the message are addressed to different people.
 (b) Descriptions of internal system state, tools, agents, skills, errors, backend status, retries, or specialists. Example: "the calendar specialist is returning errors", "backend issue", "I'll retry once the system is back up".

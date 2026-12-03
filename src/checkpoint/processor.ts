@@ -145,25 +145,43 @@ export class ConversationCheckpointProcessor {
       ? { taskMetadata: { originator: principalOriginator } }
       : undefined;
 
-    const principalTranscript = this.verification
-      ? this.verification.tracker.scrubText(
-        turns.filter(t => t.role === 'user').map(t => `User: ${t.content}`).join('\n\n'),
-      )
-      : turns.filter(t => t.role === 'user').map(t => `User: ${t.content}`).join('\n\n');
+    // Only the principal's own words may lock a drafting fact. Curia's briefs to itself are
+    // stored as role 'user' too, flagged synthetic, so these turns come from working_memory with
+    // that flag excluded rather than from the batch. A failed or empty read locks nothing.
+    let lockOptions = speakerOptions;
+    let principalTranscript = '';
+    if (speakerOptions) {
+      try {
+        const rows = await this.pool.query<{ content: string }>(
+          `SELECT content FROM working_memory
+           WHERE conversation_id = $1 AND agent_id = $2 AND role = 'user' AND synthetic = false
+             AND sender_contact_id = $5
+             AND archived = false AND ($3::timestamptz IS NULL OR created_at > $3)
+             AND ($4::timestamptz IS NULL OR created_at <= $4)
+           ORDER BY created_at ASC`,
+          [conversationId, agentId, event.payload.since || null, event.payload.through || null, principalOriginator?.contactId ?? null],
+        );
+        const joined = rows.rows.map(r => `User: ${r.content}`).join('\n\n');
+        principalTranscript = this.verification ? this.verification.tracker.scrubText(joined) : joined;
+      } catch (err) {
+        this.logger.warn({ err, conversationId }, 'Checkpoint principal-turn lookup failed — extracting without a principal speaker');
+      }
+      if (principalTranscript === '') lockOptions = undefined;
+    }
 
     const results = await Promise.allSettled(
       CHECKPOINT_TOOLS.map(skill => {
         // A drafting fact is locked as the principal's statement, so the extraction that may
         // lock one reads only the principal's own turns: Curia's replies are not theirs.
-        const text = skill.name === 'extract-facts' && speakerOptions ? principalTranscript : transcript;
+        const text = skill.name === 'extract-facts' && lockOptions ? principalTranscript : transcript;
         const input = skill.name === 'extract-facts' && subjectContactId !== undefined
           ? { text, source, subject_contact_id: subjectContactId }
           : { text, source };
         // Only extract-facts accepts the hint; extract-relationships has no single
         // subject to disambiguate, so it keeps the original input shape. The fourth
         // argument is the principal speaker, and only extract-facts reads it.
-        return skill.name === 'extract-facts' && speakerOptions
-          ? this.executionLayer.invoke(skill.name, input, callerContext, speakerOptions)
+        return skill.name === 'extract-facts' && lockOptions
+          ? this.executionLayer.invoke(skill.name, input, callerContext, lockOptions)
           : this.executionLayer.invoke(skill.name, input, callerContext);
       }),
     );

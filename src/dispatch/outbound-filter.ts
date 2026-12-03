@@ -691,6 +691,7 @@ export class OutboundContentFilter {
       ...(input.principalDirected === true && input.principalDirective
         ? { principalDirective: input.principalDirective }
         : {}),
+      ...(input.subject ? { subject: input.subject } : {}),
       conversationId: input.conversationId,
       channelId: input.channelId,
     };

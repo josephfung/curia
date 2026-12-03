@@ -294,6 +294,8 @@ export class RecipientContextAssembler implements RecipientContextSource {
         })
         .finally(() => {
           this.fillInFlight.delete(contactId);
+          // The turn's own reset may already have run; a late write put the key back.
+          this.deps.entityMemory?.resetRateLimit(fillSource(scope));
         });
     }
   }

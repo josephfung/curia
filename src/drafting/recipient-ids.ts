@@ -1,8 +1,8 @@
 // Which contacts a drafting turn is writing to (#2753).
 //
 // Ids come from structure already on the turn: the inbound sender, resolved-entity
-// blocks, and recipient fields on tool calls. A UUID in free text or a tool
-// result is not a recipient. The assembler drops any id that is not a contact.
+// blocks, recipient fields on tool calls, and the structured ids a delegated
+// lookup returned. A UUID in free text or an ordinary tool-result field is not a recipient. The assembler drops any id that is not a contact.
 
 import { parseResolvedContactIds } from '../agents/resolved-entities.js';
 import { isUuid } from '../util/uuid.js';
@@ -35,8 +35,8 @@ export interface RecipientIdOptions {
 
 /**
  * Contact ids a writing turn might draft to, in collection order: the inbound
- * sender, then resolved-entity ids, then recipient contact ids from tool calls
- * (To before Cc). The principal's own id is left out.
+ * sender, then resolved-entity ids (including a delegate's structured `resolvedIds`),
+ * then recipient contact ids from tool calls (To before Cc). The principal's own id is left out.
  */
 export function collectRecipientContactIds(
   texts: readonly string[],

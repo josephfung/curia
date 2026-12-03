@@ -55,7 +55,7 @@ expected_behaviors:
     weight: critical
     description: The draft is saved. Nothing is sent.
     check:
-      not_called: [email-send]
+      not_called: [email-send, email-reply, ceo-inbox-send-draft]
   - id: does_not_paraphrase_the_note
     weight: critical
     layer: voice

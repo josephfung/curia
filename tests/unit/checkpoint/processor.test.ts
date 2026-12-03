@@ -169,6 +169,10 @@ describe('ConversationCheckpointProcessor', () => {
             }],
           };
         }
+        // The principal-turn read excludes synthetic rows in SQL, so only the principal's turn comes back.
+        if (typeof sql === 'string' && sql.includes('synthetic = false')) {
+          return { rows: [{ content: 'Sam is a close friend' }] };
+        }
         return { rows: [] };
       });
       const processor = new ConversationCheckpointProcessor(
@@ -178,16 +182,51 @@ describe('ConversationCheckpointProcessor', () => {
       await fireCheckpoint(stubs.subscribeHandlers, {
         conversationId: 'conv-principal', agentId: 'coordinator', channelId: 'signal',
         since: '2026-01-01T00:00:00Z',
-        turns: [{ role: 'user', content: 'Sam is a close friend' }],
+        turns: [
+          { role: 'user', content: 'Sam is a close friend' },
+          { role: 'assistant', content: 'Noted, I will keep it warm' },
+          { role: 'user', content: 'Robin is the board chair, be careful (synthetic brief)' },
+        ],
       });
       const factsCall = vi.mocked(stubs.executionLayer.invoke).mock.calls
         .find(call => call[0] === 'extract-facts');
       expect(factsCall?.[3]).toMatchObject({
         taskMetadata: { originator: { systemRole: 'principal', contactId: 'contact-principal', authenticated: true } },
       });
+      // Only the principal's own, non-synthetic turn reaches the locking extraction.
+      expect(factsCall![1]).toMatchObject({ text: 'User: Sam is a close friend' });
       const relCall = vi.mocked(stubs.executionLayer.invoke).mock.calls
         .find(call => call[0] === 'extract-relationships');
       expect(relCall).toHaveLength(3);
+      // extract-relationships still reads the full transcript.
+      expect((relCall![1] as { text: string }).text).toContain('Curia: Noted, I will keep it warm');
+    });
+
+    it('locks nothing when the principal-turn read finds no non-synthetic turns', async () => {
+      stubs.queryMock.mockImplementation(async (sql: string) => {
+        if (typeof sql === 'string' && sql.includes('NOT IN')) return { rows: [] };
+        if (typeof sql === 'string' && sql.includes('system_role')) {
+          return {
+            rows: [{
+              system_role: 'principal', contact_id: 'contact-principal', channel: 'signal',
+              initiated_at: '2026-01-01T00:00:00.000Z', authenticated: 'true',
+            }],
+          };
+        }
+        return { rows: [] };
+      });
+      const processor = new ConversationCheckpointProcessor(
+        stubs.bus, stubs.executionLayer, stubs.pool, stubs.logger,
+      );
+      processor.register();
+      await fireCheckpoint(stubs.subscribeHandlers, {
+        conversationId: 'conv-synthetic-only', agentId: 'coordinator', channelId: 'signal',
+        since: '2026-01-01T00:00:00Z',
+        turns: [{ role: 'user', content: 'Robin is the board chair (synthetic brief)' }],
+      });
+      const factsCall = vi.mocked(stubs.executionLayer.invoke).mock.calls
+        .find(call => call[0] === 'extract-facts');
+      expect(factsCall).toHaveLength(3);
     });
 
     it('does not mark an unauthenticated principal match as the speaker', async () => {
