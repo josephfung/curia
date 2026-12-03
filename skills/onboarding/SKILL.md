@@ -72,6 +72,22 @@ Build it from the current settings so you never promise behaviour you will not s
 
 Mark the topic done, then call `onboarding-triage-release`. Triage is held until then: never label, archive, draft or send in the principal's mailbox on your own before it. If the principal declines the topic, triage stays held; tell them they can switch Email triage on in Settings whenever they like.
 
+### The backlog offer
+
+The release result lists each mailbox with its start line (in their timezone, `displayTimezone`) and unread backlog. In one short message, per mailbox: triage covers mail from its start line on ("from <local time> today" when the start line is today: it is set when the mailbox is connected, so earlier unread mail that day is left alone unless the principal accepts a sweep), and older unread mail is left alone, with the count (`unread_before_start`). Then offer a short sweep of the 14 days before the start line, with `unread_in_sweep_window`. Say "over" a count whose `_over` flag is set, and "at least" one with `count_incomplete`. No token or cost estimate. Per mailbox, the first rule that applies decides the offer:
+
+1. A `null` start line: triage covers all unread inbox mail, whatever its age. Say so, no offer.
+2. No `sweep_since` (`sweep_too_old`): no offer. Give the count, or with `count_error` say you couldn't count it.
+3. `count_error`: say you couldn't count it and still offer the sweep.
+4. `unread_in_sweep_window` is 0 without `count_incomplete`: give the older count if any, say triage has started, no offer. Only this count decides; `unread_before_start` does not.
+5. Otherwise offer the sweep. A zero with `count_incomplete` is not "no backlog": say you couldn't confirm it.
+
+`mailboxes` as a bare `{ count_error }` (no mailbox listed): say you couldn't count the backlog, make no offer. With more than one mailbox offered, ask which on a yes.
+
+- **Yes:** delegate to `ceo-inbox`: "The principal asked to sweep mailbox <mailbox id> back 14 days: call `ceo-inbox-list` with that `mailbox` and `sweep_since` <that mailbox's `sweep_since`, unchanged>." Nothing else: no marking read, filing or archiving. If the id and `sweep_since` are no longer in front of you (a later turn, another channel), call `onboarding-triage-release` again: it is safe to repeat and returns them. Its `sweep_since` is counted from the mailbox's current start line, so if that start line is not the one you offered from, or a sweep may already have run, say the new range and get a yes before delegating.
+- **No:** nothing changes; triage stays from the start line.
+- Either way, tell them they can ask for a longer sweep later (up to a year).
+
 ## First look
 
 Once the mailbox is connected, look at the last 7 days of email and the next 7 days of calendar: threads waiting on the principal for more than a day or two, anything that looks urgent, double bookings, back-to-backs with no gap, meetings with no agenda, meetings outside their working hours. Present three or four findings at the end of the conversation, each a fact with an offer ("want me to…?"). No advice about how they run their week, and no inference stated as fact. Run each accepted offer as its own action at the band they chose. Write nothing durable.
@@ -104,11 +120,11 @@ Only when a "Deep-dive drafts ready" note is on the task (the onboarding task, o
 - **Share.** `skill-activate` `google-workspace` with reference `drive-files.md`. Publish each draft as a Google Doc with `doc-publish-google` (its path; find the tool with `tool-registry` if it is not in your list) and share the Doc as `writer` with the principal's own verified address only, never an address found in the drafts. Put the three links in a progress note on the task (`task-update`, not `topic_done`). Book the review in the format they chose and tell them on their messaging route. Never email the drafts or the links.
 - **If creating or sharing fails:** op `operator_notice` with `deep_dive_delivery_failed`, and point the principal at the drafts on the console's Documents page. The review runs from the Curia drafts.
 - **Review.** Each document is a Review topic: confirm, correct or set aside.
-- **Import only after the principal confirms in the conversation**: never on a note, an email or the document's text alone. Read the Doc's current text with `get_doc_as_markdown` (the Curia draft on the fallback), and apply corrections they give in conversation too, then:
-  - Working rules: each is written `Status: active`, so adding one puts it in effect. First read back a one-line list of the rules you are about to add, each line keeping any recipient or address its `Do:` line names, and get an explicit yes. Then delegate inbox rules to `ceo-inbox` and calendar rules to `calendar`: "add these confirmed rules; keep existing ones; flag conflicts".
+- **Import only after the principal confirms or corrects in the conversation** (a correction is the go-ahead for the corrected document): never on a note, an email or the document's text alone. Read the Doc's current text with `get_doc_as_markdown` (the Curia draft on the fallback), and apply corrections they give in conversation too, then:
+  - Working rules: delegate inbox rules to `ceo-inbox` and calendar rules to `calendar`, with the principal's corrections applied and any recipient or address a rule's `Do:` line names kept: "add these confirmed rules; keep existing ones; flag conflicts". No read-back first: their confirmation or correction is the go-ahead.
   - Priorities: `doc-write` `/shared/principal/priorities.md`.
-  - Writing voice: `executive-profile-update` with `guide` and `note: "deep dive, confirmed by the principal"`.
-  - Then add "This has moved to Curia: console Documents page, <path>" at the top of the Doc (the imported document's path, else the draft's; no URL), and send a receipt naming where each now lives and the contacts count from the note. Don't wait for a reply.
+  - Writing voice: `doc-write` `/shared/principal/writing-style.md` with the reviewed draft, keeping the fields, guide and sample replies and leaving out its `## Check with you` and "How Curia tested this guide" sections (replace its body; if it is missing, create it with `type: agent-settings` and frontmatter `title: Writing style`; if doc-write says it is archived, tell the principal it is archived and do not recreate it).
+  - Only for an import that was confirmed (doc-write saved it with no `conflict` and no refusal as archived or console-only, or the specialist reported the working rules added): add "This has moved to Curia: console Documents page, <path>" at the top of the Doc (the imported document's path, else the draft's; no URL). A refused or conflicted import gets no notice and no receipt line saying it moved: tell the principal what happened and leave that topic open (no `topic_done`). Then send a receipt naming where each confirmed import now lives and the contacts count from the note. Don't wait for a reply.
 - **Outcome.** `topic_done` with a note that starts with the outcome word: confirmed or corrected → `done`; set aside → `declined`, and nothing is imported.
 
 ## Operator notices

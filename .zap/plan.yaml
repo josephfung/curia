@@ -53,8 +53,6 @@ jobs:
       - url: http://172.17.0.1:3000/api/autonomy/history
       - url: http://172.17.0.1:3000/api/identity
       - url: http://172.17.0.1:3000/api/identity/history
-      - url: http://172.17.0.1:3000/api/executive
-      - url: http://172.17.0.1:3000/api/executive/history
       - url: http://172.17.0.1:3000/api/jobs
       - url: http://172.17.0.1:3000/api/registry/agents
       - url: http://172.17.0.1:3000/api/registry/tools

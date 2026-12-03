@@ -5,14 +5,15 @@
 // CompletionDigestItem now lives in learning-state.ts (#1438) since it's also the config-store
 // map value type. renderCompletionSection reads kind/n/taskId/note, all present there.
 import type { CompletionDigestItem } from './learning-state.js';
+import { renderVoiceGuideEdits, type VoiceGuideEdit } from '../../src/writing-style/voice-guide-edits.js';
 
 /** Render digest sections — empty string when no items (omit section). */
-export function renderVoiceGuideSection(guide: string | null): string {
-  if (!guide) return '';
+export function renderVoiceGuideSection(edits: VoiceGuideEdit[] | null): string {
+  if (!edits || edits.length === 0) return '';
   return [
     '### Proposed writing-voice update',
     '',
-    guide,
+    renderVoiceGuideEdits(edits),
     '',
     'Reply `approve voice` or `dismiss voice`.',
     '',
@@ -52,15 +53,17 @@ export function renderCompletionSection(items: CompletionDigestItem[]): string {
 // from the notification. The principal's reply still resolves via resolve-learning-digest, unchanged.
 // ---------------------------------------------------------------------------
 
-/** Notification for a freshly-produced writing-voice guide proposal (voice-learn). */
-export function buildVoiceProposalNotification(guide: string): { subject: string; body: string } {
+/** Notification for a freshly-produced writing-voice proposal (voice-learn). `edits` must be
+ *  non-empty: a run with no edits sends nothing (#2801). */
+export function buildVoiceProposalNotification(edits: VoiceGuideEdit[]): { subject: string; body: string } {
+  const plural = edits.length === 1 ? '' : 's';
   return {
     subject: 'Writing-voice guide update to review',
     body: [
-      'I drafted an update to your writing-voice guide from your recent email edits.',
+      `From your recent email edits, I'd make ${edits.length} change${plural} to your writing-voice guide. Approving applies only these; the rest of the guide stays as it is.`,
       '',
       // trimEnd drops the trailing blank line renderVoiceGuideSection appends for digest spacing.
-      renderVoiceGuideSection(guide).trimEnd(),
+      renderVoiceGuideSection(edits).trimEnd(),
     ].join('\n'),
   };
 }

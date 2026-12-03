@@ -437,7 +437,6 @@ export class ExecutionLayer {
   // Saved-card use grants (#1358). Unset in unit setups: card fields then fail closed.
   private cardUseRepo?: import('../secrets/card-use-repo.js').CardUseRepo;
   private cardUseService?: import('../secrets/card-use-service.js').CardUseCapability;
-  private executiveProfileService?: import('../executive/service.js').ExecutiveProfileService;
   private officeIdentityService?: import('../identity/service.js').OfficeIdentityService;
   /** Onboarding (#2360) — injected post-construction via setOnboardingService() because it
    *  depends on registryService, which is built after the ExecutionLayer. */
@@ -524,7 +523,6 @@ export class ExecutionLayer {
     secretsService?: import('../secrets/secrets-service.js').SecretsService;
     cardUseRepo?: import('../secrets/card-use-repo.js').CardUseRepo;
     cardUseService?: import('../secrets/card-use-service.js').CardUseCapability;
-    executiveProfileService?: import('../executive/service.js').ExecutiveProfileService;
     officeIdentityService?: import('../identity/service.js').OfficeIdentityService;
     browserService?: BrowserService;
     bullpenService?: import('../memory/bullpen.js').BullpenService;
@@ -610,7 +608,6 @@ export class ExecutionLayer {
     this.secretsService = options?.secretsService;
     this.cardUseRepo = options?.cardUseRepo;
     this.cardUseService = options?.cardUseService;
-    this.executiveProfileService = options?.executiveProfileService;
     this.officeIdentityService = options?.officeIdentityService;
     this.browserService = options?.browserService;
     this.bullpenService = options?.bullpenService;
@@ -688,7 +685,6 @@ export class ExecutionLayer {
       autonomyService: this.autonomyService,
       browserService: this.browserService,
       bullpenService: this.bullpenService,
-      executiveProfileService: this.executiveProfileService,
       officeIdentityService: this.officeIdentityService,
       onboardingService: this.onboardingService,
       deepDiveService: this.deepDiveService,

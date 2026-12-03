@@ -6,7 +6,6 @@ import { emailSignatureText } from '../../../../src/channels/email/signature.js'
 import { DETAIL_BANDS, LENGTH_ROWS, LENGTH_ROW_LABELS, detailBand } from '../../../../src/identity/length.js';
 import {
   lengthPreview,
-  formalityBand,
   STYLE_TEMPLATES,
   TONE_STYLE_MAX_LENGTH,
   validateToneStyle,
@@ -44,26 +43,18 @@ describe('lengthPreview (#2143)', () => {
     bands: DETAIL_BANDS,
   };
 
-  it('shows the band and each channel limit the identity block gives at that setting', () => {
+  it('shows the band, its example and each channel limit the identity block gives at that setting', () => {
     for (const verbosity of [0, 25, 26, 50, 51, 75, 76, 100]) {
       const preview = lengthPreview(table, verbosity)!;
       const band = detailBand(verbosity);
       expect(preview.band).toBe(band.label);
+      expect(preview.example).toBe(band.example);
       expect(preview.lines).toEqual(LENGTH_ROWS.map(row => ({ label: LENGTH_ROW_LABELS[row], limit: band.limits[row] })));
     }
   });
 
   it('has nothing to show for an empty table', () => {
     expect(lengthPreview({ rows: [], bands: [] }, 50)).toBeNull();
-  });
-});
-
-describe('formalityBand', () => {
-  it('returns a casual sample at low formality', () => {
-    expect(formalityBand(10)).toContain('Hey');
-  });
-  it('returns a formal sample at high formality', () => {
-    expect(formalityBand(90)).toContain('formally');
   });
 });
 

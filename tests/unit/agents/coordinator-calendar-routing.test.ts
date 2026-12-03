@@ -164,7 +164,6 @@ describe('coordinator principal-calendar routing (#1853)', () => {
       'learning-digest',
       'digest',
       'context-bridge',
-      'executive-profile',
       'setup',
       'files',
       'secrets',

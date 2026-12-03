@@ -3,6 +3,10 @@
 Date: 2026-11-23
 Status: Accepted
 
+> **Superseded in part by [ADR-071](071-retire-executive-profile-for-writing-style-document.md)
+> (#2838).** `executive-profile-update` is retired; the writing voice is now written to the
+> pinned writing-style document.
+
 ## Context
 
 Curia should weigh its work and suggestions against what the principal is trying to move, and

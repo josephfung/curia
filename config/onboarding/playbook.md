@@ -87,7 +87,7 @@ I finish with a read-back that reflects these choices: "From tomorrow morning yo
 
 ## Spoken voice <!-- topic: spoken-voice -->
 I will mention in one line that my voice can be changed under Behaviour,
-Personality, and move on.
+Spoken voice, and move on.
 
 ## Drives and imports <!-- topic: drives-imports -->
 I need to learn where {principal}'s documents and history live, so I can use

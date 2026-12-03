@@ -13,6 +13,7 @@ Defaults live in `limits.ts`; design background is `docs/wip/2026-11-23-deep-div
 | `history-calendar.ts` | The calendar heuristics (recurring meetings, meeting shape, calendar hours). |
 | `voice-sample.ts` | Which sent messages form the voice sample, and how their bodies are cleaned. |
 | `summary-util.ts` | Evidence, median, ordering helpers. |
+| `calibration*.ts` | The writing-voice calibration with shadow replies (#2802), below. |
 
 ## The scan (`scanHistory`)
 
@@ -30,10 +31,14 @@ Defaults live in `limits.ts`; design background is `docs/wip/2026-11-23-deep-div
      `beforePage`, and pages after the first wait `PAGE_DELAY_MS`. No primary
      calendar: warn, skip that calendar and mark the scan truncated. A window that hit 1,000
      events or reported `onIncomplete` marks the scan truncated.
-  2. Each mailbox's `SENT` folder via `listAllMessages`, with `VOICE_SAMPLE_SIZE` requests held
-     back for step 3.
-  3. Up to `VOICE_SAMPLE_SIZE` sent bodies via `getMessage` (1 request each), chosen as in *Voice sample* below. A body that is gone (404) is skipped with a warning.
-  4. Each mailbox's received mail via `listAllMessages` with no folder filter — the bulk, so it
+  2. Each mailbox's `SENT` folder for the 90-day window via `listAllMessages`, with
+     `VOICE_SAMPLE_SIZE` requests held back for the voice bodies.
+  3. Each mailbox's older `SENT` mail for the voice sample, as in *Voice sample* below. Same
+     request reservation, and the messages count toward `MAX_MESSAGES`. They are not part of
+     the 90-day summary.
+  4. Up to `VOICE_SAMPLE_SIZE` sent bodies via `getMessage` (1 request each), the messages chosen
+     in *Voice sample*. A body that is gone (404) is skipped with a warning.
+  5. Each mailbox's received mail via `listAllMessages` with no folder filter — the bulk, so it
      goes last. Everything in the window counts except messages in `SENT`, `DRAFT`, `SPAM` or
      `TRASH`, so archived mail (Gmail mail out of `INBOX`) is received mail too.
 - **Listing:** `listAllMessages({ folder?, receivedAfter, receivedBefore, maxScan, pageDelayMs: PAGE_DELAY_MS, onPage })`.
@@ -45,7 +50,8 @@ Defaults live in `limits.ts`; design background is `docs/wip/2026-11-23-deep-div
   steps still run if budget remains (so the voice bodies get their reserved requests). The only
   overshoot is the retries inside the final page.
 - **Transient failures are scoped to a step.** The steps are: each mailbox's calendar, each
-  mailbox's Sent listing, the voice bodies, each mailbox's received listing. `listAllMessages`
+  mailbox's Sent listing, each mailbox's older Sent listing (and, when it runs, the oldest-mail
+  search), the voice bodies, each mailbox's received listing. `listAllMessages`
   retries 429s and 5xx and doubles its page delay after a 429. The calendar client (Nylas SDK)
   does not retry, so each calendar call gets one retry after a pause that starts at
   2 × `PAGE_DELAY_MS` and doubles, up to 30 s, with every calendar 429 or status-0 error in the
@@ -64,10 +70,10 @@ Defaults live in `limits.ts`; design background is `docs/wip/2026-11-23-deep-div
 - **Any other error propagates** (auth 401/403, a bad grant): the run fails.
 - **Principal addresses:** the scanned mailboxes' non-empty `address` values, plus every sender
   of a `SENT`-folder message (send-as aliases), lower-cased.
-- **Coverage:** `messagesRead` and `eventsRead` are what was returned (events deduplicated by
-  id); `requests`, `rateLimited` (pages that saw a 429), `errors` (steps ended by a 5xx or a
-  failed fetch) and `truncated` as above. One info line
-  logs the coverage and duration.
+- **Coverage:** `messagesRead` is the 90-day mail returned in `messages` (the older voice-sample
+  listing is not part of it); `eventsRead` is events deduplicated by id; `requests`,
+  `rateLimited` (pages that saw a 429), `errors` (steps ended by a 5xx or a failed fetch) and
+  `truncated` as above. One info line logs the coverage and duration.
 
 ## The summary (`summarise`)
 
@@ -79,8 +85,8 @@ same input — in any order — gives the same summary.
 
 **Evidence** on every item: up to 10 ids, newest first (ties by id).
 
-**Principal addresses** = the given addresses plus every sender of a `SENT`-folder message,
-lower-cased. A principal address is never a correspondent, attendee, `timeSpent` key or
+**Principal addresses** = the given addresses plus every sender of a `SENT`-folder message in
+the 90-day `messages`, lower-cased. The voice sample also counts the senders of the older sent bodies. A principal address is never a correspondent, attendee, `timeSpent` key or
 hand-off target: self-sent mail, CC to self and alias mailboxes all drop out. A message whose
 sender is a principal address is *principal-sent*; any other message is *received*.
 
@@ -157,10 +163,84 @@ rounded to two decimals.
 
 ### Voice sample
 
-From the principal-sent messages: skip forwards and mail to no one but the principal; newest
-first, one message per distinct first recipient, then the rest newest first, up to
-`VOICE_SAMPLE_SIZE` (60). The scan fetches bodies for exactly these candidates. Bodies are
-HTML-stripped with the repo's `htmlToPlainText`, then quoted history is cut (at the first
-`On … wrote:`, `-----Original Message-----`, `---------- Forwarded message`, or an Outlook
-`From:` line followed by `Sent:`/`Date:`; lines starting with `>` are dropped), then capped at
-2,000 characters. An empty result is skipped.
+The sample is the principal's own sent mail from before AI writing tools were widespread.
+`VOICE_PRE_AI_CUTOFF` is 30 Nov 2022, 00:00:00 UTC (ChatGPT's public release). A message
+counts as before the cutoff only when its date is strictly earlier.
+
+The scan lists each mailbox's Sent folder with `receivedBefore` just under the cutoff and no
+lower bound. Nylas returns newest first, so the first pages are the most recent pre-cutoff
+mail. The listing stops once `VOICE_SAMPLE_SIZE` eligible messages are in hand, or a cap is
+hit. Those messages are kept for the sample only: correspondents, unopened, handed-off,
+calendar and time spent still come from the last `WINDOW_DAYS`.
+
+From that pre-cutoff mail: skip forwards and mail to no one but the principal; newest first,
+one message per distinct first recipient, then the rest newest first, up to
+`VOICE_SAMPLE_SIZE` (60). Pre-cutoff mail that is all forwards or self-only does not fall
+through to later mail.
+
+When the pre-cutoff listing finishes empty, the sample is the oldest sent mail available
+instead (the least likely to have been written with an AI tool). The scan looks between the
+cutoff and the 90-day window — Nylas is newest-first, so it probes for the earliest date,
+then reads forward from it, oldest mailbox first. `pickPreAiVoiceSample` picks from that older mail, and the scan
+then fills any remaining slots from the 90-day sent mail, oldest first, with `pickVoiceCandidates`. The same skip and spread rules apply, oldest first. A
+pre-cutoff listing that stopped on a cap does not prove the mailbox has no older mail, so
+this fallback does not run; the 90-day sent mail is used and the scan is truncated.
+
+`pickPreAiVoiceSample` (`voice-sample.ts`) is that choice. The scan fetches bodies for the messages it picks (in the fallback, the older picks plus the fill). Bodies are HTML-stripped
+with the repo's `htmlToPlainText`, then quoted history is cut (at the first `On … wrote:`,
+`-----Original Message-----`, `---------- Forwarded message`, or an Outlook `From:` line
+followed by `Sent:`/`Date:`; lines starting with `>` are dropped), then capped at 2,000
+characters. An empty result is skipped.
+
+The older listings count against `MAX_MESSAGES` and `MAX_REQUESTS`. They stop at
+`MAX_REQUESTS - VOICE_SAMPLE_SIZE`, so the body fetches keep their reserved requests. Hitting
+a cap marks `coverage.truncated`.
+
+## Writing-voice calibration (#2802)
+
+A deep-dive stage between drafting and the hand-off (`run.ts` `calibrateStage`, logic in
+`calibration.ts`). It tests the writing-voice draft's guide (the lines under `## Guide`) on emails
+the principal actually answered and refines it, so the principal reviews a tested guide once, in
+the Review. Nothing writes the profile: the Review imports the guide as before.
+
+**Once per run.** The run state's `calibration` record is set `running` before anything is spent. A
+resumed run that finds it still `running` marks it `failed` and hands off the draft as written, so
+an interrupted calibration is never paid for twice. **A calibration failure never fails the deep
+dive.**
+
+**Sample** (`calibration-gather.ts`, `calibration-sample.ts`). A paced Nylas read of the
+principal's `Re:` replies from before `VOICE_PRE_AI_CUTOFF`, ordered by `pickPreAiVoiceSample`.
+When nothing predates the cutoff, it reads forward from the voice sample's oldest mail instead. For
+each reply, its thread gives the email it answered, which must come from a person. Replies are
+classed by a text heuristic (decline, scheduling, acknowledgement, substantive, other) and 50 are
+taken one type at a time. Fewer than 30 skips the run before any model call; a read cut short by
+Nylas errors or caps is recorded `failed` instead. 15 cases, evenly spaced, are held back for the
+whole run and never reach the edits call.
+
+**Rounds** (`calibration-loop.ts`), at most 3:
+
+1. Shadow replies to the 35 learning cases with the current guide, on the **standard** tier with
+   its reasoning setting, given the voice as the writing-voice draft with the guide under test in
+   place (`styleForShadow`): the text the Review import would write to the writing style document.
+2. One **powerful**-tier edits call over (draft, sent) pairs, returning #2801 edits applied with
+   `applyVoiceGuideEdits`. The answered emails are left out, so an outsider's text cannot steer the
+   rules.
+3. Shadow replies to the held-back cases with the candidate guide (the current guide's come from the
+   round that kept it).
+4. One blind **powerful**-tier judgement per held-back case; the candidate alternates between A and B.
+5. The round is kept only when the candidate wins more than it loses, with at least two thirds
+   judged. Otherwise the loop stops.
+
+It also stops on no usable edits, edits that only undo kept ones, too few learning drafts, or more
+than `CALIBRATION_MAX_FAILED_CALLS` failed calls (kept rounds stay kept). Worst case: 213 calls.
+
+**Result.** After a kept round the draft's guide is replaced and a `## How Curia tested this guide`
+section (the held-back score and up to 3 escaped side-by-sides) goes before `## Check with you`.
+The write is version-checked and skipped if the run was superseded. Otherwise the record is
+`unchanged`, or `failed` when failures stopped the loop. Every call publishes `llm.call` (agent
+`system:onboarding-voice-calibration`); the outcome, calls, requests and spend go in the
+`calibration` record and one `voice calibration: finished` log line, and the spend joins the run's
+`spendUsd`.
+
+**Accepted gap.** A process exit between storing the calibrated draft and recording it leaves the
+record `failed: interrupted` while the draft holds the calibrated guide.

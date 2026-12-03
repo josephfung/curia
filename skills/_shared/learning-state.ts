@@ -10,6 +10,7 @@ import type { ConfigStore } from '../../src/memory/config-store.js';
 import type { Logger } from '../../src/logger.js';
 import type { MatchConfidence } from './sent-observe-match.js';
 import { readScoped, writeScoped, scopedKey, type MailboxStateScope } from './mailbox-state.js';
+import { toVoiceGuideEdit, type VoiceGuideEdit } from '../../src/writing-style/voice-guide-edits.js';
 
 /** Same namespace as the watermark/idle-backoff/checkpoint/dismiss-cooldown keys. */
 export const LEARNING_STATE_NAMESPACE = 'ceo_inbox';
@@ -92,10 +93,11 @@ export function usableCompletionDigestCreatedAt(value: unknown): string | undefi
 }
 export type CompletionDigestMap = Record<string, CompletionDigestItem>;
 
+/** A pending writing-voice proposal: specific edits to the guide, not a whole guide (#2801). */
 export interface VoiceGuideProposal {
   status: string;
   generatedAt: string;
-  guide: string;
+  edits: VoiceGuideEdit[];
 }
 
 /** Parse a stored JSON value, treating unset/garbage as absent — data loss (a dropped item) is
@@ -355,20 +357,28 @@ export async function readVoiceProposal(store: ConfigStore, log?: Logger): Promi
   const raw = await store.get(LEARNING_STATE_NAMESPACE, VOICE_PROPOSAL_KEY);
   const parsed = parseJson<unknown>(raw, raw ? corruptionLogger(VOICE_PROPOSAL_KEY, raw, log) : undefined);
   if (parsed === null) return null;
+  // A proposal from before #2801 holds a whole rewritten guide, which approval no longer applies.
+  // Drop it by name rather than as corruption.
+  if (isPlainObject(parsed) && typeof parsed.guide === 'string' && !('edits' in parsed)) {
+    log?.warn({ key: VOICE_PROPOSAL_KEY }, 'learning-state: discarding a pre-#2801 full-guide voice proposal');
+    return null;
+  }
   // Validate every field of the (small, fixed) proposal contract, not just the consumed ones: our
-  // writer always emits all three, so requiring generatedAt never drops a real proposal, and a
-  // proposal missing it is genuinely malformed — dropping it (voice-learn re-proposes next run) is
-  // safer than casting an incomplete object.
+  // writer always emits all three, so a proposal missing one is genuinely malformed — dropping it
+  // is safer than casting an incomplete object.
+  const edits = isPlainObject(parsed) && Array.isArray(parsed.edits) ? parsed.edits.map(toVoiceGuideEdit) : null;
   if (
     !isPlainObject(parsed) ||
     typeof parsed.status !== 'string' ||
     typeof parsed.generatedAt !== 'string' ||
-    typeof parsed.guide !== 'string'
+    edits === null ||
+    edits.length === 0 ||
+    edits.some((e) => e === null)
   ) {
     corruptionLogger(VOICE_PROPOSAL_KEY, raw!, log)();
     return null;
   }
-  return parsed as unknown as VoiceGuideProposal;
+  return { status: parsed.status, generatedAt: parsed.generatedAt, edits: edits as VoiceGuideEdit[] };
 }
 export async function writeVoiceProposal(store: ConfigStore, proposal: VoiceGuideProposal | null): Promise<boolean> {
   return (await store.set(LEARNING_STATE_NAMESPACE, VOICE_PROPOSAL_KEY, JSON.stringify(proposal))).stored;

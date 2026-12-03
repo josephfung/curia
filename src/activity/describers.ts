@@ -600,12 +600,6 @@ const DESCRIBERS: Record<string, Describer> = {
   },
 
   // ── Voice and learning ───────────────────────────────────────────────────
-  'executive-profile-update': {
-    prominence: 'line',
-    minutes: 5,
-    done: () => 'updated the writing-voice profile',
-    attempt: () => 'update the writing-voice profile',
-  },
   'voice-learn': {
     prominence: 'line',
     minutes: 2,
@@ -715,7 +709,6 @@ const DESCRIBERS: Record<string, Describer> = {
 
   // ── Plumbing ─────────────────────────────────────────────────────────────
   'config-store': HIDDEN,
-  'executive-profile-get': HIDDEN,
   'scheduler-report': HIDDEN,
   'checkpoint': HIDDEN,
   'plan': HIDDEN,

@@ -152,6 +152,8 @@ export interface ListMessagesOptions {
   /** Inclusive upper bound (Unix seconds). Nylas returns messages with date <= this. Paired with
    *  receivedAfter, this bounds a sub-window for oldest-first backlog draining (#1431). */
   receivedBefore?: number;
+  /** Only messages in this Nylas thread (`thread_id`), as the voice calibration reads a reply's thread (#2802). */
+  threadId?: string;
 }
 
 // Gmail system labels use specific IDs that don't always match the display
@@ -254,10 +256,10 @@ export class CeoNylasClient {
         // Nylas v3: search_query_native cannot be combined with any other filter
         // param except limit and page_token — sending in/unread/received_after
         // alongside it returns HTTP 400 "invalid_request_error".
-        if (options.folder || options.unread !== undefined || options.receivedAfter !== undefined || options.receivedBefore !== undefined) {
+        if (options.folder || options.unread !== undefined || options.receivedAfter !== undefined || options.receivedBefore !== undefined || options.threadId !== undefined) {
           this.log.warn(
-            { suppressedOptions: { folder: options.folder, unread: options.unread, receivedAfter: options.receivedAfter, receivedBefore: options.receivedBefore } },
-            'nylas: listMessages — folder/unread/receivedAfter/receivedBefore ignored because search_query_native is set (Nylas v3 limitation)',
+            { suppressedOptions: { folder: options.folder, unread: options.unread, receivedAfter: options.receivedAfter, receivedBefore: options.receivedBefore, threadId: options.threadId } },
+            'nylas: listMessages — folder/unread/receivedAfter/receivedBefore/threadId ignored because search_query_native is set (Nylas v3 limitation)',
           );
         }
         params.set('search_query_native', options.query);
@@ -272,7 +274,7 @@ export class CeoNylasClient {
     return { messages: data.map(normalizeMessageSummary), nextCursor };
   }
 
-  // The in/unread/received_* filters for a /messages request. Sent on every
+  // The in/unread/received_*/thread_id filters for a /messages request. Sent on every
   // page, follow-ups included, because Nylas's cursor does not carry them.
   private setMessageFilters(
     params: URLSearchParams,
@@ -292,6 +294,7 @@ export class CeoNylasClient {
     if (options.unread !== undefined) params.set('unread', String(options.unread));
     if (options.receivedAfter !== undefined) params.set('received_after', String(options.receivedAfter));
     if (options.receivedBefore !== undefined) params.set('received_before', String(options.receivedBefore));
+    if (options.threadId !== undefined) params.set('thread_id', options.threadId);
   }
 
   // Exhaustively list messages by following Nylas's `next_cursor`, up to `maxScan`
@@ -312,15 +315,16 @@ export class CeoNylasClient {
       pageDelayMs?: number;
       /**
        * Called once per page with the HTTP requests it took (retries included) and whether any was
-       * a 429. Returning `false` stops paging after this page (`truncated` if a cursor remains), so
-       * a caller with a request budget keeps the messages read so far (#2362).
+       * a 429. A page that arrived includes its `messages`; a page that failed does not. Returning
+       * `false` stops paging after this page (`truncated` if a cursor remains), so a caller with a
+       * request budget keeps the messages read so far (#2362).
        *
        * Setting it also keeps what was read when a later page fails transiently (429 or 5xx
        * after retries, or a failed fetch): the listing returns those messages with
        * `truncated: true` and `endedOn` naming the error, instead of throwing. A failed page
        * is still reported to onPage (its requests count). A first page that fails still throws.
        */
-      onPage?: (info: { requests: number; rateLimited: boolean }) => boolean | void;
+      onPage?: (info: { requests: number; rateLimited: boolean; messages?: NylasMessageSummary[] }) => boolean | void;
     } = {},
   ): Promise<{ messages: NylasMessageSummary[]; truncated: boolean; endedOn?: ListingEndKind }> {
     const maxScan = options.maxScan ?? 500;
@@ -354,9 +358,10 @@ export class CeoNylasClient {
         return { messages: messages.slice(0, maxScan), truncated: true, endedOn };
       }
       const { data, nextCursor } = page;
-      const keepGoing = options.onPage?.({ requests: stats.requests, rateLimited: stats.rateLimited });
+      const pageMessages = data.map(normalizeMessageSummary);
+      const keepGoing = options.onPage?.({ requests: stats.requests, rateLimited: stats.rateLimited, messages: pageMessages });
       if (stats.rateLimited) pageDelayMs = Math.min(pageDelayMs * 2, NYLAS_MAX_BACKOFF_MS);
-      messages.push(...data.map(normalizeMessageSummary));
+      messages.push(...pageMessages);
       if (keepGoing === false) {
         truncated = Boolean(nextCursor);
         break;

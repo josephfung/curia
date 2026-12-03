@@ -7,6 +7,7 @@ import {
   verificationCodeReceivedLines,
   TURN_GUIDANCE_FOOTER,
   TURN_GUIDANCE_HEADER,
+  SCHEDULING_SKILL_KEYS,
   TURN_GUIDANCE_ORDER,
   TURN_GUIDANCE_TEXTS,
   type TurnGuidanceKey,
@@ -91,34 +92,17 @@ describe('renderTurnGuidance', () => {
     expect(renderTurnGuidance([], line)).toBe(`${TURN_GUIDANCE_HEADER}\n\n${line}\n\n${TURN_GUIDANCE_FOOTER}`);
   });
 
-  it('tells a running-late turn who writes, how, and when to offer the end time (#2612, #2614)', () => {
-    const flat = renderTurnGuidance(['running-late'])!.replace(/\s+/g, ' ');
-    // Curia sends it, customers included: a draft for the principal would arrive too late (52c).
-    expect(flat).toContain('even to a customer or investor');
-    // The end-time offer is for a work meeting with someone senior or outside, never a friend,
-    // family or the team (52b, 52c against 52a, 52d), and runs over only into free time.
-    expect(flat).toContain('not a friend, family or the team');
-    expect(flat).toContain('run over only if the principal is free afterwards');
-  });
-
-  it('tells a reschedule or get-time turn to decide, act, and write to the other person (#2608)', () => {
-    const flat = renderTurnGuidance(['reschedule'])!.replace(/\s+/g, ' ');
-    // The request is the approval: the slot is Curia's to choose (finesse 51a–e).
-    expect(flat).toContain('That is their approval');
-    expect(flat).toContain('never ask them to choose');
-    // The calendar specialist cannot message anyone, so the coordinator writes the note.
-    expect(flat).toContain('an updated invite is not a note, so you write to the other person');
-    // Who writes depends on who they are, so the lookup comes first (51d).
-    expect(flat).toContain('who they are decides who writes');
-    expect(flat).toContain('move it once they agree');
-    expect(flat).toContain('write to the assistant');
-    expect(flat).toContain("a draft in the principal's mailbox");
-    // Family drafts carry no work detail (57b).
-    expect(flat).toContain('with no work detail');
-    expect(flat).toContain('Give no reason the principal did not give');
-    // The band branch at 80, the high-risk floor for calendar writes.
-    expect(flat).toContain('Autonomy 80 or above: do it now, without asking the principal first.');
-    expect(flat).toContain('Below 80: change and send nothing yet. Ask the principal once, with one specific proposal.');
+  it('renders no text for the scheduling keys: the coordinator loads the scheduling skill itself (#2765)', () => {
+    for (const key of SCHEDULING_SKILL_KEYS.filter((k) => k !== 'running-late' && k !== 'make-room' && k !== 'reschedule')) {
+      expect(renderTurnGuidance([key])).toBeNull();
+    }
+    // running-late, make-room and reschedule carry only the below-80 propose-first line, once.
+    for (const key of ['running-late', 'make-room', 'reschedule'] as const) {
+      expect(renderTurnGuidance([key])).toContain('Below autonomy 80');
+    }
+    expect(renderTurnGuidance(['running-late', 'make-room', 'reschedule'])!.match(/Below autonomy 80/g)).toHaveLength(1);
+    // Alongside a text key, only that key's text renders.
+    expect(renderTurnGuidance(['booking-link', 'email-direct-reply'])).toBe(renderTurnGuidance(['email-direct-reply']));
   });
 
   it('keeps the worst real turn bounded', () => {
@@ -248,16 +232,11 @@ describe('parseTurnGuidanceKeys', () => {
   it('lists every key in the render order', () => {
     const keys: TurnGuidanceKey[] = [
       'principal-reply-shaped',
-      'running-late',
       'verification-code-received',
       'principal-forward',
-      'booking-link',
-      'make-room',
-      'reschedule',
       'non-principal-reply-shaped',
       'principal-colleague',
       'principal-correspondent',
-      'acquaintance-time-request',
       'recipient-outbound-context',
       'spot-check-reply',
       'outbound-context',
@@ -271,6 +250,11 @@ describe('parseTurnGuidanceKeys', () => {
       'scheduler-delivery',
     ];
     expect([...TURN_GUIDANCE_ORDER].sort()).toEqual([...keys].sort());
+  });
+
+  it('keeps the scheduling keys as signals the runtime still accepts (#2765)', () => {
+    expect([...SCHEDULING_SKILL_KEYS].sort()).toEqual(['acquaintance-time-request', 'booking-link', 'make-room', 'reschedule', 'running-late']);
+    expect(parseTurnGuidanceKeys([...SCHEDULING_SKILL_KEYS, 'bogus'])).toEqual([...SCHEDULING_SKILL_KEYS]);
   });
 });
 

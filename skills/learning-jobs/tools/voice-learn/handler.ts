@@ -1,13 +1,15 @@
-// voice-learn — weekly WritingVoice refinement from (draft, sent) diffs (#1423).
+// voice-learn — weekly writing style document refinement from (draft, sent) diffs (#1423).
 //
-// Replaces the old heuristic scoring/threshold/provenance machinery with a single
-// batched LLM pass: read the accumulated diffs, ask the model for an updated
-// free-form guide, and queue it as a "Guide Proposal" for the principal to approve via
-// the digest. This handler never writes the profile directly — human-in-the-loop.
+// A single batched LLM pass: read the accumulated diffs, ask the model for specific edits to the
+// writing style document (/shared/principal/writing-style.md, #2801/#2837), and queue them as a
+// proposal for the principal to approve via the learning digest. No edits means nothing is
+// queued or sent. This handler never writes the document directly — human-in-the-loop.
 
 import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skills/types.js';
 import { ConfigStore } from '../../../../src/memory/config-store.js';
-import { buildVoiceGuidePrompt, parsePendingDiffs } from '../../../_shared/voice-learn-logic.js';
+import { buildVoiceGuideEditsPrompt, parsePendingDiffs } from '../../../_shared/voice-learn-logic.js';
+import { applyVoiceGuideEdits, parseVoiceGuideEdits } from '../../../../src/writing-style/voice-guide-edits.js';
+import { readWritingStyle } from '../../../../src/writing-style/document.js';
 import { PENDING_DIFFS_PATH } from '../../../ceo-inbox/tools/ceo-inbox-sent-observe/handler.js';
 import { writeVoiceProposal } from '../../../_shared/learning-state.js';
 import { buildVoiceProposalNotification } from '../../../_shared/learning-digest.js';
@@ -46,10 +48,10 @@ export class VoiceLearnHandler implements ToolHandler {
   }
 
   private async runLearn(ctx: ToolContext): Promise<ToolResult> {
-    if (!ctx.executiveProfileService || !ctx.workingDocs || !ctx.infraLlm) {
+    if (!ctx.workingDocs || !ctx.infraLlm) {
       return {
         success: false,
-        error: 'voice-learn requires executiveProfileService, workingDocs, infraLlm',
+        error: 'voice-learn requires workingDocs, infraLlm',
       };
     }
 
@@ -130,7 +132,11 @@ export class VoiceLearnHandler implements ToolHandler {
       }
     }
 
-    const currentGuide = ctx.executiveProfileService.get().writingVoice.guide ?? '';
+    // The principal's writing style now lives in the pinned document (#2837), not the executive
+    // profile. Edits are matched against the WHOLE body (any line), mirroring how
+    // resolve-learning-digest applies them on approval, so a proposal that matches here applies there.
+    // No document yet: empty body, so only additions (current: null) survive the match below.
+    const currentGuide = (await readWritingStyle(ctx.workingDocs))?.body ?? '';
     // Process the OLDEST eligible pairs, not the newest. The checkpoint below advances to this
     // batch's newest sentAt, so every pair we leave out must be NEWER than everything we processed
     // — otherwise an excluded pair would fall at/under the new checkpoint and be dropped forever
@@ -145,10 +151,9 @@ export class VoiceLearnHandler implements ToolHandler {
         return (Number.isFinite(ta) ? ta : -Infinity) - (Number.isFinite(tb) ? tb : -Infinity);
       })
       .slice(0, MAX_PAIRS);
-    // Fast tier: on a model that thinks, 1200 tokens can go to thinking and come back as an
-    // empty guide (#2224).
-    const res = await ctx.infraLlm.extract(buildVoiceGuidePrompt(currentGuide, batch), {
-      maxTokens: 1200,
+    // Fast tier: on a model that thinks, the budget can go to thinking and come back empty (#2224).
+    const res = await ctx.infraLlm.extract(buildVoiceGuideEditsPrompt(currentGuide, batch), {
+      maxTokens: 2000,
       tier: 'fast',
     });
     if (!res.ok) {
@@ -159,18 +164,57 @@ export class VoiceLearnHandler implements ToolHandler {
       };
     }
 
-    const guide = res.text.trim();
-    if (!guide) {
+    // A reply that isn't an edit list is a failed run: leave the checkpoint so the evidence retries.
+    const parsedEdits = parseVoiceGuideEdits(res.text);
+    if (parsedEdits === null) {
+      ctx.log.warn(
+        { responseChars: res.text.length },
+        'voice-learn: LLM reply was not a valid edit list — no proposal this run',
+      );
       return {
         success: true,
-        data: { pairs_considered: newPairs.length, proposed: false, reason: 'empty-guide' },
+        data: { pairs_considered: newPairs.length, proposed: false, reason: 'malformed-edits' },
       };
     }
 
-    // Supersede any prior proposal by writing the single proposal object whole. The checkpoint
-    // (below) is what stops the SAME evidence being re-proposed; this write replaces a stale
-    // still-pending proposal with the fresher one. configStore is guaranteed here — a proposal
-    // requires entityMemory to persist state; if it's unavailable we cannot record the proposal.
+    // Keep only edits that change the current guide. One that quotes text the guide doesn't hold
+    // (or holds twice) would fail at approval, so it is the model's error, not the principal's;
+    // one the guide already reflects changes nothing.
+    const { applied: edits, unmatched: missed, alreadyApplied } = applyVoiceGuideEdits(currentGuide, parsedEdits);
+    // An edit with a `current` that is already reflected quoted a line the guide does not hold
+    // (a removal of an absent line, or a replacement whose old text is gone): the model's error too.
+    const unmatched = [
+      ...missed,
+      ...alreadyApplied.filter((e) => e.current !== null).map((edit) => ({ edit, reason: 'not-found' as const })),
+    ];
+    if (unmatched.length > 0) {
+      ctx.log.warn(
+        { unmatched: unmatched.map((u) => u.reason), alreadyApplied: alreadyApplied.length, kept: edits.length },
+        'voice-learn: dropped edits whose current text does not match the guide',
+      );
+    }
+    // Edits returned but every one missed: a failed run like a malformed reply, so the checkpoint holds.
+    if (unmatched.length > 0 && edits.length === 0) {
+      return {
+        success: true,
+        data: { pairs_considered: newPairs.length, proposed: false, reason: 'edits-unmatched' },
+      };
+    }
+
+    // No edits: the evidence changes nothing. Queue and send nothing, but advance the checkpoint so
+    // next week doesn't re-read the same evidence (#2801).
+    if (edits.length === 0) {
+      if (configStore) await this.advanceCheckpoint(ctx, configStore, batch);
+      ctx.log.info(
+        { pairs: newPairs.length, alreadyApplied: alreadyApplied.length },
+        'voice-learn: no guide changes warranted',
+      );
+      return {
+        success: true,
+        data: { pairs_considered: newPairs.length, proposed: false, reason: 'no-edits' },
+      };
+    }
+
     if (!configStore) {
       ctx.log.warn({}, 'voice-learn: config store unavailable — cannot record proposal this run');
       return {
@@ -178,10 +222,14 @@ export class VoiceLearnHandler implements ToolHandler {
         data: { pairs_considered: newPairs.length, proposed: false, reason: 'no-config-store' },
       };
     }
+
+    // Supersede any prior proposal by writing the single proposal object whole. The checkpoint
+    // (below) is what stops the SAME evidence being re-proposed; this write replaces a stale
+    // still-pending proposal with the fresher one.
     const proposalStored = await writeVoiceProposal(configStore, {
       status: 'pending',
       generatedAt: new Date().toISOString(),
-      guide,
+      edits,
     });
     if (!proposalStored) {
       // Soft-reject (stored:false, no thrown error) — do NOT advance the checkpoint below, or
@@ -199,37 +247,47 @@ export class VoiceLearnHandler implements ToolHandler {
     }
 
     // Advance the checkpoint only now that the proposal write above has succeeded — a failed
-    // LLM call or empty guide already returned earlier without reaching here, so those cases
+    // LLM call or malformed reply already returned earlier without reaching here, so those cases
     // correctly leave the checkpoint untouched and the same evidence gets retried next run.
-    // Checkpoint = newest sentAt among the pairs actually fed to the LLM (`batch` = the oldest
-    // MAX_PAIRS), not all of `newPairs` — anything beyond MAX_PAIRS is strictly newer and must
-    // stay eligible next run.
-    if (configStore) {
-      const newestSentAt = batch.reduce<string>((newest, p) => {
-        const t = Date.parse(p.sentAt);
-        if (!Number.isFinite(t)) return newest;
-        return !newest || t > Date.parse(newest) ? p.sentAt : newest;
-      }, '');
-      if (newestSentAt) {
-        try {
-          await configStore.set(CONFIG_NAMESPACE, DIFFS_CHECKPOINT_KEY, newestSentAt);
-        } catch (err) {
-          // Best-effort: the proposal is already written, so a failed checkpoint write only means
-          // this batch may be reconsidered next run — the write-time prune/supersede keeps that
-          // from producing a duplicate proposal. Never fail the run after a successful proposal.
-          ctx.log.warn({ err }, 'voice-learn: checkpoint write failed — batch may be reconsidered next run');
-        }
-      }
-    }
+    await this.advanceCheckpoint(ctx, configStore, batch);
 
     // Surface the proposal to the principal the moment it's durably written (#1466). After #1464 removed
     // the scheduled digest, this event-driven notification is the only path that reaches the principal
     // for approve/dismiss. Best-effort: notifyLearningProposal never throws and never fails the run
-    // (the proposal is already persisted above). `guide` is guaranteed non-empty here — the
-    // empty-guide case returned earlier.
-    await notifyLearningProposal(ctx, buildVoiceProposalNotification(guide));
+    // (the proposal is already persisted above). `edits` is non-empty here — the no-edits case
+    // returned earlier.
+    await notifyLearningProposal(ctx, buildVoiceProposalNotification(edits));
 
-    ctx.log.info({ pairs: newPairs.length }, 'voice-learn: proposed an updated guide');
-    return { success: true, data: { pairs_considered: newPairs.length, proposed: true } };
+    ctx.log.info({ pairs: newPairs.length, edits: edits.length }, 'voice-learn: proposed guide edits');
+    return {
+      success: true,
+      data: { pairs_considered: newPairs.length, proposed: true, edits: edits.length },
+    };
+  }
+
+  /**
+   * Checkpoint = newest sentAt among the pairs actually fed to the LLM (`batch` = the oldest
+   * MAX_PAIRS), not all eligible pairs — anything beyond MAX_PAIRS is strictly newer and must
+   * stay eligible next run.
+   */
+  private async advanceCheckpoint(
+    ctx: ToolContext,
+    configStore: ConfigStore,
+    batch: Array<{ sentAt: string }>,
+  ): Promise<void> {
+    const newestSentAt = batch.reduce<string>((newest, p) => {
+      const t = Date.parse(p.sentAt);
+      if (!Number.isFinite(t)) return newest;
+      return !newest || t > Date.parse(newest) ? p.sentAt : newest;
+    }, '');
+    if (!newestSentAt) return;
+    try {
+      await configStore.set(CONFIG_NAMESPACE, DIFFS_CHECKPOINT_KEY, newestSentAt);
+    } catch (err) {
+      // Best-effort: a failed checkpoint write only means this batch may be reconsidered next
+      // run — the write-time supersede keeps that from producing a duplicate proposal. Never fail
+      // the run over it.
+      ctx.log.warn({ err }, 'voice-learn: checkpoint write failed — batch may be reconsidered next run');
+    }
   }
 }

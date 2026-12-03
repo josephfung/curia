@@ -209,6 +209,7 @@ import { IntentChecker } from './intent/intent-check.js';
 import { principalOrgDomainSet } from './contacts/non-org-domains.js';
 import { TaskOutreachService, taskLookupFrom } from './dispatch/task-outreach-capability.js';
 import { WorkingDocsRepo } from './db/working-docs-repo.js';
+import { migrateWritingStyleFromProfile } from './writing-style/migrate-profile.js';
 import { ApprovalTriggerService } from './autonomy/approval-trigger.js';
 import { ApprovalDelivery } from './autonomy/approval-delivery.js';
 import { ReactionApprovalMapper } from './autonomy/reaction-approval-mapper.js';
@@ -223,7 +224,6 @@ import { knownWriteToolNames, toolFactsFrom } from './activity/learned-describer
 import type { ScoringPassConfig } from './autonomy/scoring-pass.js';
 import { BrowserService } from './browser/browser-service.js';
 import { OfficeIdentityService } from './identity/service.js';
-import { ExecutiveProfileService } from './executive/service.js';
 import { loadEncryptionKey } from './secrets/crypto.js';
 import { SecretsService } from './secrets/secrets-service.js';
 import { CardUseRepo } from './secrets/card-use-repo.js';
@@ -570,26 +570,6 @@ async function main(): Promise<void> {
   } catch (err) {
     logger.fatal({ err }, 'Failed to initialize office identity service');
     process.exit(1);
-  }
-
-  // 4c. Executive profile — System-layer service that owns the executive (principal)
-  // writing voice and style preferences. Separate from office identity (which is
-  // the assistant's persona). The executive's identity (name, title) lives in the
-  // contact system — this is purely about how the system represents them.
-  // Non-fatal on failure: the profile is consumed at runtime by the
-  // executive-profile-get / executive-profile-update skills (e.g. the ceo-inbox
-  // specialist fetches the writing voice when drafting), not injected into any
-  // system prompt. If initialization fails, those skills fall back to generic
-  // voice rather than taking down startup.
-  const executiveConfigPath = path.resolve(import.meta.dirname, '../config/executive-profile.yaml');
-  let executiveProfileService: ExecutiveProfileService | undefined;
-  try {
-    executiveProfileService = new ExecutiveProfileService(pool, logger, bus, executiveConfigPath);
-    await executiveProfileService.initialize();
-    logger.info('Executive profile initialized');
-  } catch (err) {
-    logger.error({ err }, 'Failed to initialize executive profile service — principal voice guidance unavailable; drafts will use generic voice');
-    executiveProfileService = undefined;
   }
 
   // Capability-tier model routing (ADR-014).
@@ -2112,6 +2092,13 @@ async function main(): Promise<void> {
 
   // TaskRepo — used by task-create, task-list, task-update, task-complete skills.
   const workingDocsRepo = new WorkingDocsRepo(pool, logger);
+  // Convert the legacy executive profile's writing voice into the pinned writing-style document (#2837).
+  // A boot step, not a SQL migration: it writes through WorkingDocsRepo. Idempotent: any document
+  // at the path means it already ran. No service seeds the profile any more, so a fresh install has
+  // no profile row and this reports 'no-profile'.
+  // TODO(#2839): remove with the executive_profile tables
+  const writingStyleOutcome = await migrateWritingStyleFromProfile({ pool, docs: workingDocsRepo, logger });
+  logger.info({ outcome: writingStyleOutcome }, 'Writing-style conversion from executive profile');
   // #2322: parked agendas and the post-call pipeline share this store.
   const agendaStore = new AgendaStore(workingDocsRepo, logger);
   // Who Curia contacted for a task (#2312): tools write it, and a task's rows close when it ends.
@@ -3504,7 +3491,7 @@ async function main(): Promise<void> {
     });
     return evaluateChecklist(await setupCatalog, setupCheckDeps);
   };
-  const executionLayer =new ExecutionLayer(toolRegistry, logger, { triageServices, bus, agentRegistry, contactService, outboundGateway, schedulerService, entityMemory, agentPersona, calendarRouter, entityContextAssembler, agentContactId: agentIdentityContactId, autonomyService, secretsService, principalMailboxes, cardUseRepo, cardUseService, executiveProfileService, officeIdentityService, browserService, bullpenService, approvalTrigger, escalationJudge, gating: autonomyGating, sendEvidence, actionLogRepo, approvalDelivery, auditLogRepo, diagnosticsRepo, taskRepo, workingDocsRepo, voiceSessions: voiceSessionStore, setupChecklist, mailboxSignIn: mailboxSignInService, curiaEmailAddresses, confidencePipeline, tempFileStore, infraLlmService, outboundContextService, taskOutreach, disclosureDecisions, exportControlService, timezone: config.timezone, selfEmail: resolvedEmailAccounts[0]?.selfEmail, selfEmails: resolvedEmailAccounts.map(a => a.selfEmail), skillOutputMaxLength: yamlConfig.skillOutput?.maxLength, defaultDelegateTimeoutMs: yamlConfig.delegate?.defaultTimeoutMs, appOrigin: config.appOrigin, httpPort: config.httpPort, bypassLadder, resumableCeilings: resolveTasksConfig(yamlConfig.tasks).resumableCeilings, principalIdentities, sensitivityClassifier, skillRegistry, verification: verificationRuntime, turnActivity,       ...(lateDeliveryConfig.enabled ? { openDelegationLookup: {
+  const executionLayer =new ExecutionLayer(toolRegistry, logger, { triageServices, bus, agentRegistry, contactService, outboundGateway, schedulerService, entityMemory, agentPersona, calendarRouter, entityContextAssembler, agentContactId: agentIdentityContactId, autonomyService, secretsService, principalMailboxes, cardUseRepo, cardUseService, officeIdentityService, browserService, bullpenService, approvalTrigger, escalationJudge, gating: autonomyGating, sendEvidence, actionLogRepo, approvalDelivery, auditLogRepo, diagnosticsRepo, taskRepo, workingDocsRepo, voiceSessions: voiceSessionStore, setupChecklist, mailboxSignIn: mailboxSignInService, curiaEmailAddresses, confidencePipeline, tempFileStore, infraLlmService, outboundContextService, taskOutreach, disclosureDecisions, exportControlService, timezone: config.timezone, selfEmail: resolvedEmailAccounts[0]?.selfEmail, selfEmails: resolvedEmailAccounts.map(a => a.selfEmail), skillOutputMaxLength: yamlConfig.skillOutput?.maxLength, defaultDelegateTimeoutMs: yamlConfig.delegate?.defaultTimeoutMs, appOrigin: config.appOrigin, httpPort: config.httpPort, bypassLadder, resumableCeilings: resolveTasksConfig(yamlConfig.tasks).resumableCeilings, principalIdentities, sensitivityClassifier, skillRegistry, verification: verificationRuntime, turnActivity,       ...(lateDeliveryConfig.enabled ? { openDelegationLookup: {
     findInFlight: (targetAgent: string, originConversationId: string) =>
       findInFlightPendingDelegation(pool, { targetAgent, originConversationId }),
     acquireRunning: (params: Parameters<typeof acquireRunningDelegation>[1]) =>
@@ -3684,7 +3671,6 @@ async function main(): Promise<void> {
     bus,
     estimateCost: estimateCostUsd,
     modelRegistry,
-    ...(executiveProfileService ? { executiveProfile: executiveProfileService } : {}),
     officeIdentity: officeIdentityService,
     readWorkingHours: async () => {
       const principal = await contactService.findContactBySystemRole('principal');
@@ -4615,7 +4601,6 @@ async function main(): Promise<void> {
       });
       return { stt: selection.stt, tts: selection.tts };
     },
-    executiveProfileService,
     contactService,
     nodeMergeService,
     autonomyService,
@@ -4747,13 +4732,6 @@ async function main(): Promise<void> {
       await officeIdentityService.stop();
     } catch (err) {
       logger.error({ err }, 'Error stopping office identity file watcher during shutdown');
-    }
-    if (executiveProfileService) {
-      try {
-        await executiveProfileService.stop();
-      } catch (err) {
-        logger.error({ err }, 'Error stopping executive profile file watcher during shutdown');
-      }
     }
     try {
       await httpAdapter.stop();

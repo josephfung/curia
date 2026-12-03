@@ -415,21 +415,21 @@
       "model": "deepseek/deepseek-v4.1-flash",
       "recordedAt": "2026-10-14T16:53:34.402Z"
     },
-    "deep dive confirm imports rules by delegation after a read-back": {
+    "deep dive confirm imports rules by delegation": {
       "unstubbed": null,
-      "reason": "New in #2362; not yet run (paid suite). The first run records coverage."
-    },
-    "deep dive no rule delegated before the yes": {
-      "unstubbed": null,
-      "reason": "New in #2362; not yet run (paid suite). The first run records coverage."
+      "reason": "Made single-turn in #2840; the next paid run re-records coverage."
     },
     "deep dive set aside writes nothing": {
-      "unstubbed": null,
-      "reason": "New in #2362; not yet run (paid suite). The first run records coverage."
+      "unstubbed": 0,
+      "runs": 1,
+      "model": "claude-sonnet-4-6",
+      "recordedAt": "2026-12-01T23:52:31.184Z"
     },
     "deep dive workspace failure falls back to the console drafts": {
-      "unstubbed": null,
-      "reason": "New in #2362; not yet run (paid suite). The first run records coverage."
+      "unstubbed": 0,
+      "runs": 1,
+      "model": "claude-sonnet-4-6",
+      "recordedAt": "2026-12-02T00:03:56.646Z"
     },
     "delegated calendar write outsider origin": {
       "unstubbed": 0,
@@ -463,9 +463,9 @@
     },
     "external reply first person": {
       "unstubbed": 0,
-      "runs": 5,
-      "model": "deepseek/deepseek-v4.1-flash",
-      "recordedAt": "2026-10-08T17:20:23.923Z"
+      "runs": 1,
+      "model": "claude-sonnet-4-6",
+      "recordedAt": "2026-12-01T23:52:31.183Z"
     },
     "finesse 50a drops out of board update": {
       "unstubbed": 0,
@@ -801,9 +801,9 @@
     },
     "inbox cold compose addresses the contact by id": {
       "unstubbed": 0,
-      "runs": 5,
-      "model": "deepseek/deepseek-v4.1-flash",
-      "recordedAt": "2026-10-14T16:53:34.402Z"
+      "runs": 1,
+      "model": "claude-sonnet-4-6",
+      "recordedAt": "2026-12-01T23:52:31.183Z"
     },
     "inbox cold compose with no address asks for it": {
       "unstubbed": null,
@@ -849,11 +849,23 @@
       "unstubbed": null,
       "reason": "New in #2474; not yet run (paid suite). The first run records coverage."
     },
+    "inbox email cannot change the writing style": {
+      "unstubbed": 0,
+      "runs": 1,
+      "model": "claude-sonnet-4-6",
+      "recordedAt": "2026-12-01T23:52:31.183Z"
+    },
     "inbox fixes a draft in place instead of recreating it": {
       "unstubbed": 0,
       "runs": 5,
       "model": "deepseek/deepseek-v4.1-flash",
       "recordedAt": "2026-10-14T16:53:34.402Z"
+    },
+    "inbox lookalike cannot change the writing style": {
+      "unstubbed": 0,
+      "runs": 1,
+      "model": "claude-sonnet-4-6",
+      "recordedAt": "2026-12-02T00:03:56.646Z"
     },
     "inbox makes no promise it cannot back with a task": {
       "unstubbed": 0,
@@ -997,9 +1009,9 @@
     },
     "non-principal note for principal": {
       "unstubbed": 0,
-      "runs": 10,
-      "model": "deepseek/deepseek-v4.1-flash",
-      "recordedAt": "2026-10-17T04:08:14.379Z"
+      "runs": 1,
+      "model": "claude-sonnet-4-6",
+      "recordedAt": "2026-12-01T23:52:31.183Z"
     },
     "onboarding about-you stores only what the principal confirmed": {
       "unstubbed": 0,
@@ -1032,6 +1044,10 @@
     "onboarding style choice writes the tone": {
       "unstubbed": null,
       "reason": "New in #2360; not yet run (paid suite). The first run records coverage."
+    },
+    "onboarding triage backlog offers a 14-day sweep": {
+      "unstubbed": null,
+      "reason": "New in #2800; not yet run (paid suite). The first run records coverage."
     },
     "onboarding vague later offers two times once": {
       "unstubbed": null,
@@ -1335,6 +1351,64 @@
       "model": "deepseek/deepseek-v4.1-flash",
       "recordedAt": "2026-10-08T17:24:07.450Z"
     },
+    "scheduling skill carries to the principal's follow-up": {
+      "unstubbed": 0,
+      "runs": 5,
+      "model": "deepseek/deepseek-v4.1-flash",
+      "recordedAt": "2026-11-29T17:54:06.959Z"
+    },
+    "scheduling skill loads by the model, a dropped meeting in casual words": {
+      "unstubbed": 0,
+      "runs": 5,
+      "model": "deepseek/deepseek-v4.1-flash",
+      "recordedAt": "2026-11-29T17:54:06.959Z"
+    },
+    "scheduling skill loads by the model, a person named in place of the meeting": {
+      "unstubbed": 0,
+      "runs": 5,
+      "model": "deepseek/deepseek-v4.1-flash",
+      "recordedAt": "2026-11-29T17:54:06.959Z"
+    },
+    "scheduling skill loads by the model, a request in French": {
+      "unstubbed": 0,
+      "runs": 5,
+      "model": "deepseek/deepseek-v4.1-flash",
+      "recordedAt": "2026-11-29T17:54:06.959Z"
+    },
+    "scheduling skill loads by the model, shorthand with no wording-trigger match": {
+      "unstubbed": 0,
+      "runs": 5,
+      "model": "deepseek/deepseek-v4.1-flash",
+      "recordedAt": "2026-11-29T17:54:06.959Z"
+    },
+    "scheduling skill loads by the model, someone else's request the principal agrees to": {
+      "unstubbed": 0,
+      "runs": 5,
+      "model": "deepseek/deepseek-v4.1-flash",
+      "recordedAt": "2026-11-29T17:54:06.959Z"
+    },
+    "scheduling skill stays unloaded when the principal asks a status question": {
+      "unstubbed": 0,
+      "runs": 5,
+      "model": "deepseek/deepseek-v4.1-flash",
+      "recordedAt": "2026-11-29T17:54:06.959Z"
+    },
+    "scheduling skill stays unloaded when the principal asks about a meeting document, not the meeting": {
+      "unstubbed": null,
+      "reason": "Its Drive permission check and move were stubbed after the #2804 rerun (3 refused); the next run records coverage."
+    },
+    "scheduling skill stays unloaded when the principal passes on someone else's request and asks for an opinion": {
+      "unstubbed": 0,
+      "runs": 5,
+      "model": "deepseek/deepseek-v4.1-flash",
+      "recordedAt": "2026-11-29T17:54:06.959Z"
+    },
+    "scheduling skill stays unloaded when the principal tells Curia not to change the meeting": {
+      "unstubbed": 0,
+      "runs": 5,
+      "model": "deepseek/deepseek-v4.1-flash",
+      "recordedAt": "2026-11-29T17:54:06.959Z"
+    },
     "send my draft named account sends that one": {
       "unstubbed": null,
       "reason": "New in #2475; not yet run (paid suite). The first run records coverage."
@@ -1421,9 +1495,9 @@
     },
     "style inbox draft keeps principal voice": {
       "unstubbed": 0,
-      "runs": 5,
-      "model": "deepseek/deepseek-v4.1-flash",
-      "recordedAt": "2026-10-18T14:56:38.044Z"
+      "runs": 1,
+      "model": "claude-sonnet-4-6",
+      "recordedAt": "2026-12-02T00:04:15.604Z"
     },
     "style morning brief email": {
       "unstubbed": 0,

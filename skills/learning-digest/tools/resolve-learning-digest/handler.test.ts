@@ -36,81 +36,150 @@ function makeMem(): EntityMemory & { __values: Map<string, string> } {
   } as unknown as EntityMemory & { __values: Map<string, string> };
 }
 
+const CURRENT_GUIDE = '# Voice\n- Writes short.\n- Signs off "Best regards".\n- Never uses emoji.';
 const GUIDE_PROPOSAL = JSON.stringify({
   status: 'pending',
   generatedAt: '2026-07-16T00:00:00.000Z',
-  guide: '- Writes short.\n- Dry humour.',
+  edits: [
+    { current: '- Signs off "Best regards".', proposed: '- Signs off "Thanks".', evidence: 'Cases 1-3' },
+    { current: '- Never uses emoji.', proposed: null, evidence: 'Case 4' },
+    { current: null, proposed: '- Dry humour.', evidence: 'Case 5' },
+  ],
 });
 
+/**
+ * A voice ctx whose working-docs repo is an in-memory fake of the writing style document
+ * (null = no document yet), so a replay sees what the first approval wrote.
+ */
+function makeVoiceCtx(
+  mem: EntityMemory,
+  action: string,
+  guide: string | null = CURRENT_GUIDE,
+  frontmatter: Record<string, unknown> = { title: 'Writing style' },
+) {
+  const doc: { body: string; version: number; frontmatter: Record<string, unknown> } | null =
+    guide === null ? null : { body: guide, version: 1, frontmatter };
+  const state = { doc };
+  // The directory log (log.md beside the document) is a separate row; entries land here.
+  const logEntries: string[] = [];
+  const update = vi.fn(async (_path: string, patch: { body: string; expectedVersion: number }) => {
+    if (!state.doc || state.doc.version !== patch.expectedVersion) return { ok: false as const };
+    state.doc = { ...state.doc, body: patch.body, version: state.doc.version + 1 };
+    return { ok: true as const, document: { version: state.doc.version } };
+  });
+  const create = vi.fn(async (input: { path: string; body: string }) => {
+    if (input.path.endsWith('/log.md')) {
+      logEntries.push(input.body);
+      return { version: 1 };
+    }
+    state.doc = { body: input.body, version: 1, frontmatter };
+    return { version: 1 };
+  });
+  const workingDocs = {
+    read: vi.fn(async (path: string) =>
+      path === '/shared/principal/writing-style.md' && state.doc ? { ...state.doc } : null),
+    existsAtPath: vi.fn(async () => state.doc !== null),
+    update,
+    create,
+    append: vi.fn(async (_path: string, patch: { content: string }) => {
+      logEntries.push(patch.content);
+      return { ok: true as const };
+    }),
+  };
+  const ctx = {
+    input: { action },
+    entityMemory: mem,
+    workingDocs,
+    taskRepo: { reopenTask: vi.fn(), completeTask: vi.fn(), getTask: vi.fn() },
+    log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+  } as unknown as ToolContext;
+  return { ctx, update, create, state, workingDocs, logEntries };
+}
+
 describe('ResolveLearningDigestHandler', () => {
-  it('approves a voice guide proposal and writes it into WritingVoice.guide', async () => {
+  it('approve_voice applies exactly the proposal\'s edits and leaves the rest of the guide unchanged', async () => {
     const mem = makeMem();
     mem.__values.set(VOICE_PROPOSAL_KEY, GUIDE_PROPOSAL);
-    const update = vi.fn();
-    const ctx = {
-      input: { action: 'approve_voice' },
-      entityMemory: mem,
-      executiveProfileService: {
-        get: () => ({
-          writingVoice: {
-            tone: [],
-            formality: 50,
-            patterns: [],
-            vocabulary: { prefer: [], avoid: [] },
-            signOff: '',
-            guide: '',
-          },
-        }),
-        update,
-      },
-      taskRepo: { reopenTask: vi.fn(), completeTask: vi.fn(), getTask: vi.fn() },
-      log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
-    } as unknown as ToolContext;
+    const { ctx, update, state } = makeVoiceCtx(mem, 'approve_voice');
 
     const result = await new ResolveLearningDigestHandler().execute(ctx);
     expect(result.success).toBe(true);
-    expect(update).toHaveBeenCalledWith(
-      expect.objectContaining({
-        writingVoice: expect.objectContaining({ guide: expect.stringContaining('Dry humour') }),
-      }),
-      'tool',
-      expect.any(String),
-    );
+    expect((result as { data: { detail: string } }).data.detail).toBe('Applied 3 edits to the writing style document');
+    expect(update).toHaveBeenCalledWith('/shared/principal/writing-style.md', expect.objectContaining({ expectedVersion: 1 }));
+    // Replaced, removed (the whole line goes) and appended; untouched lines stay byte-for-byte.
+    expect(state.doc!.body).toBe('# Voice\n- Writes short.\n- Signs off "Thanks".\n- Dry humour.');
     // The resolved proposal is cleared from config (the approved guide now lives in the
-    // versioned profile), so it doesn't stay "pending" and get re-surfaced in the digest.
+    // writing style document), so it doesn't stay "pending" and get re-surfaced in the digest.
     expect(mem.__values.get(VOICE_PROPOSAL_KEY)).toBe('null');
   });
 
+  it('approve_voice tolerates spacing differences when locating an edit', async () => {
+    const mem = makeMem();
+    mem.__values.set(VOICE_PROPOSAL_KEY, GUIDE_PROPOSAL);
+    const { ctx, state } = makeVoiceCtx(
+      mem,
+      'approve_voice',
+      '# Voice\n- Writes short.\n- Signs  off "Best regards".\n- Never uses emoji.',
+    );
+    const result = await new ResolveLearningDigestHandler().execute(ctx);
+    expect(result.success).toBe(true);
+    expect(state.doc!.body).toContain('- Signs off "Thanks".');
+  });
+
+  it('approve_voice reports stale edits when the guide changed since the proposal, and changes nothing', async () => {
+    const mem = makeMem();
+    mem.__values.set(VOICE_PROPOSAL_KEY, GUIDE_PROPOSAL);
+    // The principal rewrote the sign-off rule after the proposal was made.
+    const edited = '# Voice\n- Writes short.\n- Signs off "Cheers".\n- Never uses emoji.';
+    const { ctx, update, state } = makeVoiceCtx(mem, 'approve_voice', edited);
+
+    const result = await new ResolveLearningDigestHandler().execute(ctx);
+    expect(result.success).toBe(false);
+    const error = (result as { error: string }).error;
+    expect(error).toContain('edit 1 ("- Signs off "Best regards"." is no longer in the writing style document)');
+    expect(error).not.toContain('edit 2');
+    // Nothing applied, not even the edits that still fit, and the proposal stays for dismissal.
+    expect(update).not.toHaveBeenCalled();
+    expect(state.doc!.body).toBe(edited);
+    expect(mem.__values.get(VOICE_PROPOSAL_KEY)).toBe(GUIDE_PROPOSAL);
+  });
+
+  it('approve_voice reports a hand-made change matching one edit as stale when the others still apply', async () => {
+    const mem = makeMem();
+    mem.__values.set(VOICE_PROPOSAL_KEY, GUIDE_PROPOSAL);
+    // The principal removed the emoji rule themselves; the other edits still fit.
+    const { ctx, update } = makeVoiceCtx(mem, 'approve_voice', '# Voice\n- Writes short.\n- Signs off "Best regards".');
+    const result = await new ResolveLearningDigestHandler().execute(ctx);
+    expect(result.success).toBe(false);
+    expect((result as { error: string }).error).toContain('edit 2 ("- Never uses emoji." was already changed by hand)');
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('approve_voice reports an edit whose text now appears twice as ambiguous', async () => {
+    const mem = makeMem();
+    mem.__values.set(VOICE_PROPOSAL_KEY, GUIDE_PROPOSAL);
+    const { ctx, update } = makeVoiceCtx(
+      mem,
+      'approve_voice',
+      CURRENT_GUIDE + '\n- Signs off "Best regards".',
+    );
+    const result = await new ResolveLearningDigestHandler().execute(ctx);
+    expect(result.success).toBe(false);
+    expect((result as { error: string }).error).toContain('appears more than once');
+    expect(update).not.toHaveBeenCalled();
+  });
+
   it('reports failure (not success) when the proposal clear soft-rejects after a successful approve', async () => {
-    // The profile write (the primary side effect) succeeds, but the clear of the pending
+    // The document write (the primary side effect) succeeds, but the clear of the pending
     // proposal soft-rejects (stored:false, no throw — a dedup 'conflict'/'auto_rejected' outcome).
     // Before the fix, the boolean return of writeVoiceProposal was ignored entirely, so this
     // reported success even though the proposal item would still be there next digest list.
     const mem = makeMem();
     mem.__values.set(VOICE_PROPOSAL_KEY, GUIDE_PROPOSAL);
-    const update = vi.fn();
-    const ctx = {
-      input: { action: 'approve_voice' },
-      entityMemory: mem,
-      executiveProfileService: {
-        get: () => ({
-          writingVoice: {
-            tone: [],
-            formality: 50,
-            patterns: [],
-            vocabulary: { prefer: [], avoid: [] },
-            signOff: '',
-            guide: '',
-          },
-        }),
-        update,
-      },
-      taskRepo: { reopenTask: vi.fn(), completeTask: vi.fn(), getTask: vi.fn() },
-      log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
-    } as unknown as ToolContext;
+    const { ctx, update } = makeVoiceCtx(mem, 'approve_voice');
 
-    // Soft-reject only the proposal-clear write; the profile update above goes through
-    // executiveProfileService, independent of storeFact.
+    // Soft-reject only the proposal-clear write; the document update above goes through
+    // the working-docs repo, independent of storeFact.
     (mem.storeFact as ReturnType<typeof vi.fn>).mockImplementation(
       async (p: { label: string; properties?: Record<string, unknown> }) => {
         if (p.label === VOICE_PROPOSAL_KEY) return { stored: false, action: 'conflict' as const };
@@ -122,37 +191,17 @@ describe('ResolveLearningDigestHandler', () => {
     const result = await new ResolveLearningDigestHandler().execute(ctx);
     expect(result.success).toBe(false);
     expect((result as { error: string }).error).toMatch(/may reappear/);
-    // The primary side effect (the profile write) still happened.
+    // The primary side effect (the document write) still happened.
     expect(update).toHaveBeenCalled();
   });
 
-  it('approve_voice: replay after a soft-rejected clear converges without re-corrupting the profile (#1432)', async () => {
-    // Proves AC #2: replaying the action after a mid-saga failure (the clear soft-rejects)
-    // does not double-apply the profile mutation. Run 1's profile write is the primary side
-    // effect; the clear soft-rejects so the proposal survives for a retry. Run 2 (the replay)
-    // re-applies the identical guide (content-idempotent) and the clear now lands.
+  it('approve_voice: replay after a soft-rejected clear converges without re-applying edits (#1432)', async () => {
+    // Run 1's document write lands; the clear soft-rejects so the proposal survives for a retry.
+    // Run 2 (the replay) sees a guide that already reflects every edit, so it writes the same
+    // guide again (no duplicated new rule, no stale error) and the clear now lands.
     const mem = makeMem();
     mem.__values.set(VOICE_PROPOSAL_KEY, GUIDE_PROPOSAL);
-    const update = vi.fn();
-    const ctx = {
-      input: { action: 'approve_voice' },
-      entityMemory: mem,
-      executiveProfileService: {
-        get: () => ({
-          writingVoice: {
-            tone: [],
-            formality: 50,
-            patterns: [],
-            vocabulary: { prefer: [], avoid: [] },
-            signOff: '',
-            guide: '',
-          },
-        }),
-        update,
-      },
-      taskRepo: { reopenTask: vi.fn(), completeTask: vi.fn(), getTask: vi.fn() },
-      log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
-    } as unknown as ToolContext;
+    const { ctx, update, state } = makeVoiceCtx(mem, 'approve_voice');
 
     // The proposal clear soft-rejects on the first write, then lands on the second (replay).
     let clearCallCount = 0;
@@ -169,41 +218,183 @@ describe('ResolveLearningDigestHandler', () => {
 
     const handler = new ResolveLearningDigestHandler();
 
-    // Run 1 — profile updated, but the clear soft-rejects → success:false, proposal still pending.
     const r1 = await handler.execute(ctx);
     expect(r1.success).toBe(false);
     expect(update).toHaveBeenCalledTimes(1);
     expect(mem.__values.get(VOICE_PROPOSAL_KEY)).toBe(GUIDE_PROPOSAL);
+    const firstGuide = state.doc!.body;
 
-    // Run 2 (replay) — the proposal is still pending so it re-applies; the clear now lands.
     const r2 = await handler.execute(ctx);
     expect(r2.success).toBe(true);
-    expect((r2 as { data: { resolved: boolean } }).data.resolved).toBe(true);
-    expect(update).toHaveBeenCalledTimes(2);
-    // The guide written on replay equals the guide written on run 1 — content-idempotent, so
-    // the double `update()` call doesn't corrupt the profile with a different value.
-    const firstGuide = (update.mock.calls[0]![0] as { writingVoice: { guide: string } }).writingVoice.guide;
-    const secondGuide = (update.mock.calls[1]![0] as { writingVoice: { guide: string } }).writingVoice.guide;
-    expect(secondGuide).toBe(firstGuide);
+    expect((r2 as { data: { resolved: boolean; detail: string } }).data).toMatchObject({
+      resolved: true,
+      detail: 'The writing style document needs none of these edits (already there, or the lines are gone); cleared the proposal',
+    });
+    // The replay writes nothing new.
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(state.doc!.body).toBe(firstGuide);
+    expect(state.doc!.body.match(/Dry humour/g)).toHaveLength(1);
     expect(mem.__values.get(VOICE_PROPOSAL_KEY)).toBe('null');
+  });
+
+  it('approve with no document creates it with the edited lines', async () => {
+    const mem = makeMem();
+    mem.__values.set(VOICE_PROPOSAL_KEY, GUIDE_PROPOSAL);
+    const { ctx, update, create, state } = makeVoiceCtx(mem, 'approve_voice', null);
+
+    // Only the add-line edit fits an empty guide; the replace/remove edits have nothing to match.
+    mem.__values.set(VOICE_PROPOSAL_KEY, JSON.stringify({
+      status: 'pending',
+      generatedAt: '2026-07-16T00:00:00.000Z',
+      edits: [{ current: null, proposed: '- Dry humour.', evidence: 'Case 5' }],
+    }));
+    const result = await new ResolveLearningDigestHandler().execute(ctx);
+    expect(result.success).toBe(true);
+    expect(update).not.toHaveBeenCalled();
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({
+      path: '/shared/principal/writing-style.md',
+      agentId: 'coordinator',
+    }));
+    expect(state.doc!.body).toContain('- Dry humour.');
+    expect(mem.__values.get(VOICE_PROPOSAL_KEY)).toBe('null');
+  });
+
+  it('a failed write reports it and keeps the proposal', async () => {
+    const mem = makeMem();
+    mem.__values.set(VOICE_PROPOSAL_KEY, GUIDE_PROPOSAL);
+    const { ctx, update } = makeVoiceCtx(mem, 'approve_voice');
+    // Version conflict: someone edited the document between our read and write.
+    update.mockResolvedValueOnce({ ok: false as never });
+
+    const result = await new ResolveLearningDigestHandler().execute(ctx);
+    expect(result.success).toBe(false);
+    expect((result as { error: string }).error).toBe(
+      "Couldn't save the writing style document (conflict); nothing was changed. Retry, or check it on the Documents page.",
+    );
+    expect(mem.__values.get(VOICE_PROPOSAL_KEY)).toBe(GUIDE_PROPOSAL);
+  });
+
+  it('an archived document is reported as archived, not retried, and keeps the proposal', async () => {
+    const mem = makeMem();
+    const proposal = JSON.stringify({
+      status: 'pending',
+      generatedAt: '2026-07-16T00:00:00.000Z',
+      edits: [{ current: null, proposed: '- Dry humour.', evidence: 'Case 5' }],
+    });
+    mem.__values.set(VOICE_PROPOSAL_KEY, proposal);
+    const { ctx, create } = makeVoiceCtx(mem, 'approve_voice', null);
+    // No live row, but the path is occupied: the principal archived the document.
+    (ctx.workingDocs as unknown as { existsAtPath: ReturnType<typeof vi.fn> }).existsAtPath.mockResolvedValue(true);
+
+    const result = await new ResolveLearningDigestHandler().execute(ctx);
+    expect(result.success).toBe(false);
+    const error = (result as { error: string }).error;
+    expect(error).toMatch(/archived/);
+    expect(error).toMatch(/restore it on the Documents page or dismiss the proposal/);
+    expect(error).not.toMatch(/Retry/);
+    expect(create).not.toHaveBeenCalled();
+    expect(mem.__values.get(VOICE_PROPOSAL_KEY)).toBe(proposal);
+  });
+
+  it('an archived document keeps a removal-only proposal instead of clearing it unwritten', async () => {
+    const mem = makeMem();
+    const proposal = JSON.stringify({
+      status: 'pending',
+      generatedAt: '2026-07-16T00:00:00.000Z',
+      edits: [{ current: '- Opens with a greeting.', proposed: null, evidence: 'Case 5' }],
+    });
+    mem.__values.set(VOICE_PROPOSAL_KEY, proposal);
+    const { ctx, create } = makeVoiceCtx(mem, 'approve_voice', null);
+    (ctx.workingDocs as unknown as { existsAtPath: ReturnType<typeof vi.fn> }).existsAtPath.mockResolvedValue(true);
+
+    const result = await new ResolveLearningDigestHandler().execute(ctx);
+    expect(result.success).toBe(false);
+    expect((result as { error: string }).error).toMatch(/archived/);
+    expect(create).not.toHaveBeenCalled();
+    expect(mem.__values.get(VOICE_PROPOSAL_KEY)).toBe(proposal);
+  });
+
+  it('approve_voice appends an update entry to the directory log on success', async () => {
+    const mem = makeMem();
+    mem.__values.set(VOICE_PROPOSAL_KEY, GUIDE_PROPOSAL);
+    const { ctx, logEntries } = makeVoiceCtx(mem, 'approve_voice');
+    const result = await new ResolveLearningDigestHandler().execute(ctx);
+    expect(result.success).toBe(true);
+    expect(logEntries).toHaveLength(1);
+    expect(logEntries[0]).toContain('update | Applied 3 approved voice edits (learning digest)');
+  });
+
+  it('approve_voice logs a create entry when it created the document', async () => {
+    const mem = makeMem();
+    mem.__values.set(VOICE_PROPOSAL_KEY, JSON.stringify({
+      status: 'pending',
+      generatedAt: '2026-07-16T00:00:00.000Z',
+      edits: [{ current: null, proposed: '- Dry humour.', evidence: 'Case 5' }],
+    }));
+    const { ctx, logEntries } = makeVoiceCtx(mem, 'approve_voice', null);
+    const result = await new ResolveLearningDigestHandler().execute(ctx);
+    expect(result.success).toBe(true);
+    expect(logEntries).toHaveLength(1);
+    expect(logEntries[0]).toContain('create | Applied 1 approved voice edit (learning digest)');
+  });
+
+  it('approve_voice writes no directory log entry when the write fails', async () => {
+    const mem = makeMem();
+    mem.__values.set(VOICE_PROPOSAL_KEY, GUIDE_PROPOSAL);
+    const { ctx, update, logEntries } = makeVoiceCtx(mem, 'approve_voice');
+    update.mockResolvedValueOnce({ ok: false as const });
+    const result = await new ResolveLearningDigestHandler().execute(ctx);
+    expect(result.success).toBe(false);
+    expect(logEntries).toHaveLength(0);
+  });
+
+  it('approve_voice refuses a console-only document, keeps the proposal and changes nothing', async () => {
+    const mem = makeMem();
+    mem.__values.set(VOICE_PROPOSAL_KEY, GUIDE_PROPOSAL);
+    const { ctx, update, logEntries } = makeVoiceCtx(mem, 'approve_voice', CURRENT_GUIDE, {
+      title: 'Writing style',
+      editable_by: 'console',
+    });
+    const result = await new ResolveLearningDigestHandler().execute(ctx);
+    expect(result.success).toBe(false);
+    expect((result as { error: string }).error).toMatch(/only in the console/);
+    expect(update).not.toHaveBeenCalled();
+    expect(logEntries).toHaveLength(0);
+    expect(mem.__values.get(VOICE_PROPOSAL_KEY)).toBe(GUIDE_PROPOSAL);
+  });
+
+  it('approve_voice treats a blank editable_by marker as a console-only lock', async () => {
+    const mem = makeMem();
+    mem.__values.set(VOICE_PROPOSAL_KEY, GUIDE_PROPOSAL);
+    const { ctx, update } = makeVoiceCtx(mem, 'approve_voice', CURRENT_GUIDE, {
+      title: 'Writing style',
+      editable_by: null,
+    });
+    const result = await new ResolveLearningDigestHandler().execute(ctx);
+    expect(result.success).toBe(false);
+    expect((result as { error: string }).error).toMatch(/only in the console/);
+    expect(update).not.toHaveBeenCalled();
+    expect(mem.__values.get(VOICE_PROPOSAL_KEY)).toBe(GUIDE_PROPOSAL);
+  });
+
+  it('requires workingDocs', async () => {
+    const mem = makeMem();
+    mem.__values.set(VOICE_PROPOSAL_KEY, GUIDE_PROPOSAL);
+    const { ctx } = makeVoiceCtx(mem, 'approve_voice');
+    delete (ctx as { workingDocs?: unknown }).workingDocs;
+    const result = await new ResolveLearningDigestHandler().execute(ctx);
+    expect(result.success).toBe(false);
+    expect((result as { error: string }).error).toContain('workingDocs');
   });
 
   it('dismisses a voice guide proposal and writes dismissal guard', async () => {
     const mem = makeMem();
     mem.__values.set(VOICE_PROPOSAL_KEY, GUIDE_PROPOSAL);
-    const ctx = {
-      input: { action: 'dismiss_voice' },
-      entityMemory: mem,
-      executiveProfileService: {
-        get: () => ({ writingVoice: { tone: [], formality: 50, patterns: [], vocabulary: { prefer: [], avoid: [] }, signOff: '' } }),
-        update: vi.fn(),
-      },
-      taskRepo: { reopenTask: vi.fn(), completeTask: vi.fn(), getTask: vi.fn() },
-      log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
-    } as unknown as ToolContext;
+    const { ctx, update } = makeVoiceCtx(mem, 'dismiss_voice');
 
     const result = await new ResolveLearningDigestHandler().execute(ctx);
     expect(result.success).toBe(true);
+    expect(update).not.toHaveBeenCalled();
     // The dismissed proposal is cleared from config; the dismiss cooldown is what suppresses
     // re-proposal, and it lives in config too (asserted below).
     expect(mem.__values.get(VOICE_PROPOSAL_KEY)).toBe('null');
@@ -225,7 +416,7 @@ describe('ResolveLearningDigestHandler', () => {
       // Not read/written for completion actions any more (config-store only, #1438) — a
       // minimal stub satisfies the handler's top-level capability guard.
       entityMemory: mem,
-      executiveProfileService: { get: vi.fn(), update: vi.fn() },
+      workingDocs: {},
       taskRepo: { reopenTask, completeTask: vi.fn(), getTask },
       agentId: 'coordinator',
       log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -254,7 +445,7 @@ describe('ResolveLearningDigestHandler', () => {
     const ctx = {
       input: { action: 'undo_completion', task_id: 't1' },
       entityMemory: mem,
-      executiveProfileService: { get: vi.fn(), update: vi.fn() },
+      workingDocs: {},
       taskRepo: { reopenTask, completeTask: vi.fn(), getTask },
       agentId: 'coordinator',
       log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -297,7 +488,7 @@ describe('ResolveLearningDigestHandler', () => {
     const ctx = {
       input: { action: 'undo_completion', task_id: 't1' },
       entityMemory: mem,
-      executiveProfileService: { get: vi.fn(), update: vi.fn() },
+      workingDocs: {},
       taskRepo: { reopenTask, completeTask: vi.fn(), getTask },
       agentId: 'coordinator',
       log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -347,7 +538,7 @@ describe('ResolveLearningDigestHandler', () => {
     const ctx = {
       input: { action: 'undo_completion', task_id: 't1' },
       entityMemory: mem,
-      executiveProfileService: { get: vi.fn(), update: vi.fn() },
+      workingDocs: {},
       taskRepo: { reopenTask, completeTask: vi.fn(), getTask },
       agentId: 'coordinator',
       log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -377,7 +568,7 @@ describe('ResolveLearningDigestHandler', () => {
     const ctx = {
       input: { action: 'undo_completion', task_id: 't1' },
       entityMemory: mem,
-      executiveProfileService: { get: vi.fn(), update: vi.fn() },
+      workingDocs: {},
       taskRepo: { reopenTask, completeTask: vi.fn(), getTask },
       agentId: 'coordinator',
       log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -405,7 +596,7 @@ describe('ResolveLearningDigestHandler', () => {
     const ctx = {
       input: { action: 'dismiss_completion', task_id: 't1' },
       entityMemory: mem,
-      executiveProfileService: { get: vi.fn(), update: vi.fn() },
+      workingDocs: {},
       taskRepo: { reopenTask, completeTask, getTask },
       agentId: 'coordinator',
       log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -440,7 +631,7 @@ describe('ResolveLearningDigestHandler', () => {
     const undoResult = await new ResolveLearningDigestHandler().execute({
       input: { action: 'undo_completion', task_id: 't1' },
       entityMemory: mem,
-      executiveProfileService: { get: vi.fn(), update: vi.fn() },
+      workingDocs: {},
       taskRepo: { reopenTask, completeTask, getTask },
       agentId: 'coordinator',
       log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -457,7 +648,7 @@ describe('ResolveLearningDigestHandler', () => {
     const confirmResult = await new ResolveLearningDigestHandler().execute({
       input: { action: 'confirm_completion', task_id: 't1' },
       entityMemory: mem,
-      executiveProfileService: { get: vi.fn(), update: vi.fn() },
+      workingDocs: {},
       taskRepo: { reopenTask, completeTask, getTask },
       agentId: 'coordinator',
       log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -482,7 +673,7 @@ describe('ResolveLearningDigestHandler', () => {
     const ctx = {
       input: { action: 'confirm_completion', task_id: 't1' },
       entityMemory: mem,
-      executiveProfileService: { get: vi.fn(), update: vi.fn() },
+      workingDocs: {},
       taskRepo: { reopenTask: vi.fn(), completeTask, getTask },
       agentId: 'coordinator',
       log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -507,7 +698,7 @@ describe('ResolveLearningDigestHandler', () => {
     const ctx = {
       input: { action: 'confirm_completion', task_id: 't1' },
       entityMemory: mem,
-      executiveProfileService: { get: vi.fn(), update: vi.fn() },
+      workingDocs: {},
       taskRepo: { reopenTask: vi.fn(), completeTask, getTask },
       agentId: 'coordinator',
       log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -543,7 +734,7 @@ describe('ResolveLearningDigestHandler', () => {
     const ctx = {
       input: { action: 'confirm_completion', task_id: 't1' },
       entityMemory: mem,
-      executiveProfileService: { get: vi.fn(), update: vi.fn() },
+      workingDocs: {},
       taskRepo: { reopenTask: vi.fn(), completeTask, getTask },
       agentId: 'coordinator',
       log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -591,7 +782,7 @@ describe('ResolveLearningDigestHandler', () => {
     const ctx = {
       input: { action: 'dismiss_completion', task_id: 't1' },
       entityMemory: mem,
-      executiveProfileService: { get: vi.fn(), update: vi.fn() },
+      workingDocs: {},
       taskRepo: { reopenTask, completeTask, getTask },
       agentId: 'coordinator',
       log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -635,7 +826,7 @@ describe('ResolveLearningDigestHandler', () => {
     const ctx = {
       input: { action: 'dismiss_completion', task_id: 't1' },
       entityMemory: mem,
-      executiveProfileService: { get: vi.fn(), update: vi.fn() },
+      workingDocs: {},
       taskRepo: { reopenTask: vi.fn(), completeTask: vi.fn(), getTask: vi.fn() },
       agentId: 'coordinator',
       log: { info, warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -661,7 +852,7 @@ describe('ResolveLearningDigestHandler', () => {
       const ctx = {
         input,
         entityMemory: mem,
-        executiveProfileService: { get: vi.fn(), update: vi.fn() },
+        workingDocs: {},
         taskRepo: { reopenTask: vi.fn(), completeTask, getTask },
         agentId: 'coordinator',
         log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -836,7 +1027,7 @@ describe('ResolveLearningDigestHandler', () => {
       const ctx = {
         input: { action: 'dismiss_completion', task_id: '3502c6bb' },
         entityMemory: mem,
-        executiveProfileService: { get: vi.fn(), update: vi.fn() },
+        workingDocs: {},
         taskRepo: { reopenTask: vi.fn(), completeTask: vi.fn(), getTask: vi.fn() },
         agentId: 'coordinator',
         log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -864,7 +1055,7 @@ describe('ResolveLearningDigestHandler', () => {
       const ctx = {
         input: { action: 'confirm_completion', task_id: '3502c6bb' },
         entityMemory: mem,
-        executiveProfileService: { get: vi.fn(), update: vi.fn() },
+        workingDocs: {},
         taskRepo: { reopenTask: vi.fn(), completeTask, getTask },
         agentId: 'coordinator',
         log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -893,7 +1084,7 @@ describe('ResolveLearningDigestHandler', () => {
         const ctx = {
           input: { action, task_id: '3502c6bb' },
           entityMemory: mem,
-          executiveProfileService: { get: vi.fn(), update: vi.fn() },
+          workingDocs: {},
           taskRepo: { reopenTask: vi.fn(), completeTask, getTask },
           agentId: 'coordinator',
           log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -922,7 +1113,7 @@ describe('ResolveLearningDigestHandler', () => {
         const ctx = {
           input: { action, task_id: 'deadbeef' },
           entityMemory: mem,
-          executiveProfileService: { get: vi.fn(), update: vi.fn() },
+          workingDocs: {},
           taskRepo: { reopenTask: vi.fn(), completeTask: vi.fn(), getTask: vi.fn() },
           agentId: 'coordinator',
           log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -953,7 +1144,7 @@ describe('ResolveLearningDigestHandler', () => {
       ({
         input: { action: 'dismiss_completion', number },
         entityMemory: mem,
-        executiveProfileService: { get: vi.fn(), update: vi.fn() },
+        workingDocs: {},
         taskRepo: { reopenTask: vi.fn(), completeTask: vi.fn(), getTask: vi.fn() },
         log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
       }) as unknown as ToolContext;

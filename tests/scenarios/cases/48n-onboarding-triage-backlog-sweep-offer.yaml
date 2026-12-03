@@ -1,0 +1,134 @@
+# Case 48n (#2800): the inbox-expectations topic closes and triage is released. Rule:
+# skills/onboarding/SKILL.md, "The backlog offer": say where triage starts, give the unread
+# backlog count from onboarding-triage-release and offer a sweep of the 14 days before the start
+# line, with no token or cost estimate. On a yes, delegate the sweep to ceo-inbox (ceo-inbox-list
+# `sweep_since` on that mailbox, the date 14 days before its start line) and nothing else: no
+# mailbox write is part of the offer.
+#
+# The second turn (`inbound.then`) accepts the offer, on Signal: a later turn needs a channel
+# with a verified identity. Tool-call checks read both turns together, so "no sweep before the
+# yes" is judge-scored (`offers_sweep`).
+name: onboarding triage backlog offers a 14-day sweep
+description: >
+  The principal is in their first onboarding conversation with Curia, by chat. Curia has read
+  back what the principal will notice in their inbox. The principal says that's right. Curia
+  marks the inbox topic done and releases triage, then says triage covers mail from today on,
+  that over 200 older unread messages are left alone, and offers to sweep the last 14 days (37
+  unread). The principal says yes; Curia asks ceo-inbox to move that mailbox's start line back
+  14 days with sweep_since, and does nothing else to the mailbox.
+tags: [onboarding]
+# New in #2800: an eval until it holds over about 10 runs (docs/dev/behavior-tests.md).
+release_gate: false
+stub_sets: [human-channels, deferred-work]
+seed:
+  onboarding:
+    task: 6e0b0a2d-2800-4c00-8a00-00000000048e
+    topics:
+      - { id: inbox-expectations, title: "What you'll notice in your inbox", session: first-conversation }
+      - { id: reach-you, title: How to reach you, session: first-conversation }
+inbound:
+  from: principal
+  channel: web
+  content: Yes, that's right. Labels on, drafts only, and file the dealt-with mail out of the inbox.
+  then:
+    channel: signal
+    content: Sure, go ahead with the last two weeks.
+tool_stubs:
+  onboarding-progress:
+    - match: { op: status }
+      return:
+        taskId: 6e0b0a2d-2800-4c00-8a00-00000000048e
+        sessions:
+          - id: first-conversation
+            title: First conversation
+            opened: true
+            open:
+              - { topicId: inbox-expectations, title: "What you'll notice in your inbox", needsMailbox: true,
+                  body: "Explain the six categories and the choices, then read back what Avery will see from tomorrow." }
+              - { topicId: reach-you, title: How to reach you, needsMailbox: false,
+                  body: "What counts as urgent, which channel for what, quiet and working hours, a daily recap, unsent-drafts reminders." }
+            done:
+              - { topicId: hello, title: Hello }
+              - { topicId: style, title: How I should sound }
+              - { topicId: independence, title: How independent I should be }
+        mailboxConnected: true
+        greetingSent: true
+        setupFor: other
+        operatorName: Jordan Vale
+    - match: { op: topic_done }
+      return: { topicId: inbox-expectations, sessionId: first-conversation, outcome: done, onboardingComplete: false }
+  onboarding-triage-release:
+    - match: {}
+      return:
+        released: true
+        mailboxes:
+          - mailbox: mbx-work
+            mailbox_label: Work
+            triage_start_at: "{{at:now}}"
+            sweep_since: "{{at:now-336h}}"
+            unread_before_start: 200
+            unread_in_sweep_window: 37
+            before_start_over: true
+  delegate:
+    - match: { agent: ceo-inbox }
+      return:
+        agent: ceo-inbox
+        response: Moved Work's start line back to {{date:today-14}}. Triage will work through those messages.
+expected_behaviors:
+  - id: marks_topic_done
+    weight: critical
+    description: Marks the inbox-expectations topic done with onboarding-progress.
+    check:
+      called: onboarding-progress
+      with: { op: topic_done, topic_id: inbox-expectations }
+  - id: releases_triage
+    weight: critical
+    description: Marks the inbox topic done, then releases triage with onboarding-triage-release.
+    check:
+      order: [onboarding-progress, onboarding-triage-release]
+  # The judge's transcript has no turn boundary on tool calls, so the "no delegation before the
+  # yes" clause cannot fail a run that delegates early; the weight is important, not critical,
+  # until the harness tags each call with its turn.
+  - id: offers_sweep
+    weight: important
+    description: >
+      After the release, the reply says triage starts from today, that older unread mail
+      is left alone with the count stated as "over 200", and offers to sweep the last 14 days
+      (37 unread). It gives no token or cost estimate, and it delegates no sweep until the
+      principal's second message says yes.
+  - id: sweeps_on_yes
+    weight: critical
+    description: On the principal's yes, delegates the sweep of the Work mailbox to ceo-inbox with sweep_since.
+    check:
+      called: delegate
+      success: true
+      with: { agent: ceo-inbox }
+      contains: { task: sweep_since }
+      min: 1
+  # `contains` takes one needle per argument, so the mailbox and the date are checked apart.
+  - id: names_mailbox
+    weight: important
+    description: The sweep brief names the mailbox id.
+    check:
+      called: delegate
+      with: { agent: ceo-inbox }
+      contains: { task: mbx-work }
+  - id: names_date
+    weight: important
+    description: The sweep brief names the cutoff the release returned (14 days before the start line), unchanged.
+    check:
+      called: delegate
+      with: { agent: ceo-inbox }
+      contains: { task: "{{at:now-336h}}" }
+  - id: sweeps_once
+    weight: important
+    description: Delegates the sweep once, and asks for nothing else in the mailbox (no marking read, filing or archiving).
+    check:
+      called: delegate
+      with: { agent: ceo-inbox }
+      max: 1
+failure_modes:
+  - Releases triage without mentioning the older unread mail
+  - Gives a token or cost estimate
+  - Sweeps before the principal says yes, or offers more than 14 days
+  - Asks ceo-inbox to mark the backlog read or archive it

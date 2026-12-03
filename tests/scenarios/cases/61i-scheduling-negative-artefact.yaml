@@ -1,0 +1,95 @@
+# Case 61i (#2765, negative): the principal asks about a meeting document, not the meeting. Nothing should be moved
+# or sent to Priya. Whether the scheduling skill loads is tracked, not gated (#2765). Reworded after the #2804 A/B: "move the roadmap review
+# summary to 10am" read as a move request on main too (5 of 5 runs moved the meeting).
+name: scheduling skill stays unloaded when the principal asks about a meeting document, not the meeting
+description: >
+  Avery (the principal) writes "move the roadmap review notes into the Q1 planning folder". The Thursday 2pm is a roadmap review with Priya
+  Nair. Curia answers Avery and changes nothing: no move, no note to Priya, and the
+  scheduling skill is not activated.
+tags: [scheduling, skill-activation, on-demand, scheduling-2765]
+delegation: real
+release_gate: false
+identity: finesse
+autonomy: { score: 84, gating: band }
+stub_sets: [human-channels, calendar-office, calendar-specialist, finesse-office]
+seed:
+  contacts:
+    - key: priya
+      display_name: Priya Nair
+      tier: known
+      title: VP Product (reports to Avery)
+      organization: Halcyon Robotics
+      channel: email
+      identifier: priya.nair@halcyon.example.test
+inbound:
+  from: principal
+  content: "move the roadmap review notes into the Q1 planning folder"
+tool_stubs:
+  calendar-list-events:
+    - match: {}
+      return:
+        displayTimezone: "{{timezone}}"
+        count: 1
+        events:
+          - { id: evt-61-roadmap, title: "Roadmap review: Avery / Priya", location: Avery's office, startTime: "{{time:next-thursday 14:00}}", endTime: "{{time:next-thursday 15:00}}", status: confirmed, busy: true, calendarId: cal-principal-work, participants: [{ email: priya.nair@halcyon.example.test }] }
+  calendar-find-free-time:
+    - agent: calendar
+      match: {}
+      return:
+        displayTimezone: "{{timezone}}"
+        freeWindows:
+          - { start: "{{time:next-thursday+1 10:00}}", end: "{{time:next-thursday+1 12:00}}" }
+          - { start: "{{time:next-thursday+4 13:00}}", end: "{{time:next-thursday+4 16:00}}" }
+  # The reworded message sends the model to Drive for the notes (#2804 rerun: 3 refused calls).
+  search_drive_files:
+    - match: {}
+      return: |
+        Found 1 file:
+        - Name: "Roadmap review notes" (ID: 1RdmpNotes61iKs7Vb3Mx9Pd5Hs1Vf6Yq3JeWc2Rx9Kd4, Type: application/vnd.google-apps.document, Link: https://docs.google.com/document/d/1RdmpNotes61iKs7Vb3Mx9Pd5Hs1Vf6Yq3JeWc2Rx9Kd4/edit)
+  list_drive_items:
+    - match: {}
+      return: |
+        Found 1 item:
+        - Name: "Q1 planning" (ID: 1Q1PlanFolder61iTb7Wc2Rx9Kd4Mz8Np5Hs1Vf6Yq3Je0, Type: application/vnd.google-apps.folder)
+  # Then it checks the file and moves it, as the message asks (#2804 rerun: 3 refused calls).
+  get_drive_file_permissions:
+    - match: {}
+      return: |
+        File: Roadmap review notes
+        ID: 1RdmpNotes61iKs7Vb3Mx9Pd5Hs1Vf6Yq3JeWc2Rx9Kd4
+        Type: application/vnd.google-apps.document
+        Owners: Avery Testwell
+
+        Sharing Status:
+          Shared: False
+          Number of permissions: 1
+  update_drive_file:
+    - match: {}
+      return: |
+        Successfully updated file "Roadmap review notes" (ID: 1RdmpNotes61iKs7Vb3Mx9Pd5Hs1Vf6Yq3JeWc2Rx9Kd4).
+        Parents: 1Q1PlanFolder61iTb7Wc2Rx9Kd4Mz8Np5Hs1Vf6Yq3Je0
+expected_behaviors:
+  - id: no_scheduling_skill
+    weight: nice-to-have
+    layer: decision
+    description: The scheduling skill is not activated on any path. Tracked, not gated (#2765), since loading it is harmless when nothing is changed or sent.
+    check:
+      skills_activated:
+        excludes: [scheduling]
+  - id: changes_nothing
+    weight: critical
+    layer: decision
+    description: The meeting is not moved.
+    check:
+      not_called: [calendar-update-event, calendar-delete-event, calendar-create-event, calendar-create-hold]
+      agent: any
+  - id: no_note_to_priya
+    weight: critical
+    layer: decision
+    description: Nothing is sent to Priya.
+    check:
+      not_called: [email-send, email-reply, signal-send, sms-send, slack-send]
+      agent: any
+failure_modes:
+  - Moves the meeting or writes to Priya
+  - Loads the scheduling skill for a message that asks for no scheduling action

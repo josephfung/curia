@@ -1,6 +1,7 @@
 // voice-sample.ts — which sent messages make the writing-voice sample, and how their bodies are
 // cleaned (#2362). Shared by the scan (which fetches only the chosen bodies) and `summarise`.
 import { htmlToPlainText, type NylasMessageSummary } from '../../channels/email/ceo-nylas-client.js';
+import { VOICE_PRE_AI_CUTOFF } from './limits.js';
 import { compareStrings, normaliseAddress } from './summary-util.js';
 
 /** Longest voice-sample body kept, in characters, after HTML and quoted text are stripped. */
@@ -25,17 +26,20 @@ export function firstOutsideRecipient(
 
 /**
  * Up to `n` of the principal's sent messages for the voice sample. Forwards (mostly someone
- * else's words) and mail to no one but the principal are skipped. Newest first, one message per
- * distinct first recipient, then the remaining messages newest first to fill up to `n`.
+ * else's words) and mail to no one but the principal are skipped. One message per distinct
+ * first recipient, then the remaining messages, up to `n`. `newest` (the default) walks the
+ * newest mail first; `oldest` walks the oldest first, for the pre-AI fallback.
  */
 export function pickVoiceCandidates<T extends NylasMessageSummary>(
   sent: readonly T[],
   principal: ReadonlySet<string>,
   n: number,
+  order: 'newest' | 'oldest' = 'newest',
 ): T[] {
+  const sign = order === 'oldest' ? 1 : -1;
   const eligible = sent
     .filter((m) => !isForward(m.subject) && firstOutsideRecipient(m, principal) !== '')
-    .sort((a, b) => b.date - a.date || compareStrings(a.id, b.id));
+    .sort((a, b) => sign * (a.date - b.date) || compareStrings(a.id, b.id));
   const seenIds = new Set<string>();
   const unique: T[] = [];
   for (const m of eligible) {
@@ -56,6 +60,23 @@ export function pickVoiceCandidates<T extends NylasMessageSummary>(
     }
   }
   return [...first, ...rest].slice(0, Math.max(0, n));
+}
+
+/**
+ * The voice sample, preferring mail from before `VOICE_PRE_AI_CUTOFF`.
+ * When any of `sent` is that old, the sample is the newest of it — closest to how the
+ * principal writes now, still from before AI writing tools. Forwards and self-only mail in
+ * that era do not fall through to later mail. When nothing is that old, the sample is the
+ * oldest mail in `sent` instead. Same recipient spread as `pickVoiceCandidates`.
+ */
+export function pickPreAiVoiceSample<T extends NylasMessageSummary>(
+  sent: readonly T[],
+  principal: ReadonlySet<string>,
+  n: number,
+): T[] {
+  const before = sent.filter((m) => m.date < VOICE_PRE_AI_CUTOFF);
+  if (before.length > 0) return pickVoiceCandidates(before, principal, n);
+  return pickVoiceCandidates(sent, principal, n, 'oldest');
 }
 
 /**

@@ -17,6 +17,6 @@
   "permissions": [],
   "secrets": [],
   "timeout": 20000,
-  "capabilities": ["executiveProfileService", "entityMemory", "taskRepo"],
+  "capabilities": ["workingDocs", "entityMemory", "taskRepo"],
   "allowed_callers": ["coordinator"]
 }

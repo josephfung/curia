@@ -58,7 +58,6 @@ function loadOnDiskSkills(registry: SkillRegistry): void {
     'learning-digest',
     'digest',
     'context-bridge',
-    'executive-profile',
     'setup',
     'files',
     'secrets',

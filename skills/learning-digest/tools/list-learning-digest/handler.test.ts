@@ -69,7 +69,7 @@ describe('ListLearningDigestHandler', () => {
       JSON.stringify({
         status: 'pending',
         generatedAt: '2026-07-16T00:00:00.000Z',
-        guide: '- Writes short.\n- Dry humour.',
+        edits: [{ current: null, proposed: '- Dry humour.', evidence: 'Case 1' }],
       }),
     );
     const digestMap: CompletionDigestMap = {
@@ -82,9 +82,10 @@ describe('ListLearningDigestHandler', () => {
     } as unknown as ToolContext;
     const result = await new ListLearningDigestHandler().execute(ctx);
     expect(result.success).toBe(true);
-    const data = (result as { data: { sections_markdown: string; voice_guide: string | null } }).data;
-    expect(data.voice_guide).toContain('Dry humour');
+    const data = (result as { data: { sections_markdown: string; voice_edits: unknown[] | null } }).data;
+    expect(data.voice_edits).toEqual([{ current: null, proposed: '- Dry humour.', evidence: 'Case 1' }]);
     expect(data.sections_markdown).toContain('### Proposed writing-voice update');
+    expect(data.sections_markdown).toContain('1. New rule: - Dry humour.');
     expect(data.sections_markdown).toContain('### Task completion from sent mail');
     // Legacy entries with no stored number render with a deterministic one (#2159 Phase 3):
     // the principal replies by number, not task id.
@@ -163,10 +164,10 @@ describe('ListLearningDigestHandler', () => {
     } as unknown as ToolContext;
     const result = await new ListLearningDigestHandler().execute(ctx);
     expect(result.success).toBe(true);
-    const data = (result as { data: { sections_markdown: string; voice_guide: string | null } }).data;
+    const data = (result as { data: { sections_markdown: string; voice_edits: unknown[] | null } }).data;
     // Without entityMemory neither the voice proposal nor the completion digest (both now
     // config-store values, #1438) can be read, so both sections are omitted.
-    expect(data.voice_guide).toBeNull();
+    expect(data.voice_edits).toBeNull();
     expect(data.sections_markdown).not.toContain('### Proposed writing-voice update');
     expect(data.sections_markdown).not.toContain('### Task completion from sent mail');
   });
@@ -183,8 +184,8 @@ describe('ListLearningDigestHandler', () => {
     } as unknown as ToolContext;
     const result = await new ListLearningDigestHandler().execute(ctx);
     expect(result.success).toBe(true);
-    const data = (result as { data: { sections_markdown: string; voice_guide: string | null } }).data;
-    expect(data.voice_guide).toBeNull();
+    const data = (result as { data: { sections_markdown: string; voice_edits: unknown[] | null } }).data;
+    expect(data.voice_edits).toBeNull();
     expect(data.sections_markdown).not.toContain('### Proposed writing-voice update');
     expect(data.sections_markdown).toContain('### Task completion from sent mail');
     expect(data.sections_markdown).toContain('`confirm task 1`');

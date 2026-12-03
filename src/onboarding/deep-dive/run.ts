@@ -1,4 +1,5 @@
-// run.ts — the deep-dive pipeline (#2362): scan → backfill → draft → hand-off (./handoff.ts).
+// run.ts — the deep-dive pipeline (#2362): scan → backfill → draft → voice calibration (#2802) →
+// hand-off (./handoff.ts).
 //
 // Each stage reads the run state, does its work, and records what it finished, so a run resumed
 // after a restart (DeepDiveService.resumeAtBoot / resumeIfStalled) starts from the last completed
@@ -22,7 +23,6 @@ import type { EventBus } from '../../bus/bus.js';
 import type { LLMProvider } from '../../agents/llm/provider.js';
 import type { ModelRouter } from '../../agents/llm/model-router.js';
 import type { ModelRegistry } from '../../agents/llm/model-registry.js';
-import type { ExecutiveProfileService } from '../../executive/service.js';
 import type { OfficeIdentityService } from '../../identity/service.js';
 import type { SchedulerService } from '../../scheduler/scheduler-service.js';
 import type { Logger } from '../../logger.js';
@@ -33,6 +33,7 @@ import { findOpenOnboardingTask, type OnboardingStateLock } from '../state.js';
 import { noteAndWakeCoordinator } from '../subscribers.js';
 import { isOpenTask } from '../subtasks.js';
 import { backfillContacts, type BackfillDeps } from './backfill.js';
+import { calibrateVoiceDraft, type CalibrationDeps, type CalibrationInput, type CalibrationResult } from './calibration.js';
 import { draftDocuments, DraftError, readDraftInputs, type DraftDeps, type DraftInputs, type DraftKind } from './draft.js';
 import { handoffStage } from './handoff.js';
 import { summarise, type HistorySummary } from './history-summary.js';
@@ -40,7 +41,7 @@ import { HEARTBEAT_MINUTES, WINDOW_DAYS } from './limits.js';
 import { DRAFT_PATHS } from './paths.js';
 import { DRAFT_KINDS } from './prompts.js';
 import { scanHistory, type ScanDeps, type ScanResult } from './scan.js';
-import { updateRunningDeepDive, type DeepDiveState } from './state.js';
+import { updateRunningDeepDive, type DeepDiveState, type VoiceCalibrationRecord } from './state.js';
 
 /** Where the history summary is stored: a durable working doc, owned by no task. */
 export const SUMMARY_PATH = '/meetings/onboarding/deep-dive/history-summary.md';
@@ -77,8 +78,6 @@ export interface RunDeps {
   bus: EventBus;
   estimateCost: DraftDeps['estimateCost'];
   modelRegistry: ModelRegistry;
-  /** The voice profile drafting compares against. Absent when the service failed to start. */
-  executiveProfile?: Pick<ExecutiveProfileService, 'get'>;
   /** Behavioral preferences drafting compares against. */
   officeIdentity: Pick<OfficeIdentityService, 'get'>;
   /** The principal's working-hours KG fact; null when none is recorded. */
@@ -97,6 +96,8 @@ export interface RunDeps {
     inputs: DraftInputs,
     kinds: readonly DraftKind[],
   ) => Promise<{ drafts: Partial<Record<DraftKind, string>>; spendUsd: number }>;
+  /** The writing-voice calibration. Overridable in tests. */
+  calibrate?: (deps: CalibrationDeps, input: CalibrationInput) => Promise<CalibrationResult>;
   /** Pause used by the scan. Overridable in tests. */
   sleep?: (ms: number) => Promise<void>;
   /** How often a long stage (scan, backfill, a draft) touches updatedAt. Defaults to HEARTBEAT_MINUTES. */
@@ -134,6 +135,7 @@ export async function runDeepDive(deps: RunDeps, state: DeepDiveState): Promise<
     const { summary } = scanned;
     let current = await backfillStage(deps, scanned.state, summary, now, advance);
     current = await draftStage(deps, current, summary, now, advance);
+    current = await calibrateStage(deps, current, summary, now, advance);
     current = await handoffStage(deps, current, summary, advance);
     logger.info(
       { startedAt, reviewTaskId: current.reviewTaskId, backfilled: current.backfilled, spendUsd: current.spendUsd },
@@ -242,7 +244,6 @@ async function draftStage(
   const inputs = await readDraftInputs(
     {
       workingDocsRepo: deps.workingDocsRepo,
-      ...(deps.executiveProfile ? { executiveProfile: deps.executiveProfile } : {}),
       officeIdentity: deps.officeIdentity,
       readWorkingHours: deps.readWorkingHours,
     },
@@ -286,6 +287,122 @@ async function draftStage(
   }
   logger.info({ spendUsd: state.spendUsd, drafted: pending }, 'deep-dive: drafts written');
   return state;
+}
+
+/** A calibration record with nothing spent yet. */
+function calibrationRecord(status: VoiceCalibrationRecord['status'], reason: string | null): VoiceCalibrationRecord {
+  return { status, reason, spendUsd: 0, calls: 0, failedCalls: 0, requests: 0, rounds: [] };
+}
+
+/**
+ * Stage 4 (#2802): test the writing-voice draft's guide on the principal's own replies and refine
+ * it before the review (./calibration.ts). Once per run: the record is `running` before any spend,
+ * and a resumed run that finds it still running (the process died mid-calibration) marks it failed
+ * and hands off the draft as written, never paying for it twice. A calibration failure never fails
+ * the run. The calibrated draft replaces the written one only while that is unchanged.
+ */
+async function calibrateStage(
+  deps: RunDeps,
+  state: DeepDiveState,
+  summary: HistorySummary,
+  now: () => Date,
+  advance: Advance,
+): Promise<DeepDiveState> {
+  const { logger } = deps;
+  const prior = state.calibration ?? null;
+  if (prior !== null && prior.status !== 'running') {
+    logger.info({ status: prior.status }, 'deep-dive: voice calibration already done; skipping');
+    return state;
+  }
+  if (prior !== null) {
+    logger.warn('deep-dive: voice calibration was interrupted; not re-run, the writing-voice draft is handed off as written');
+    return advance((s) => ({ ...s, calibration: { ...prior, status: 'failed', reason: 'interrupted by a restart; not re-run' } }));
+  }
+  const path = DRAFT_PATHS['writing-voice'];
+  let written: Awaited<ReturnType<typeof deps.workingDocsRepo.read>>;
+  try {
+    written = await deps.workingDocsRepo.read(path);
+  } catch (err) {
+    // Calibration is best effort: a failed read must not skip the hand-off of the drafts already stored.
+    logger.error({ err, path }, 'deep-dive: could not read the writing-voice draft to calibrate; handing it off as written');
+    return advance((s) => ({
+      ...s,
+      calibration: calibrationRecord('failed', `could not read the draft: ${err instanceof Error ? err.message : String(err)}`),
+    }));
+  }
+  if (written === null) {
+    logger.warn({ path }, 'deep-dive: no writing-voice draft to calibrate');
+    return advance((s) => ({ ...s, calibration: calibrationRecord('skipped', 'no writing-voice draft') }));
+  }
+
+  // The claim is made inside the locked update: of two overlapping attempts only the one that finds
+  // no record writes `running` and calibrates; the other leaves the stored record as it is.
+  let claimed = false;
+  const claimedState = await advance((s) => {
+    if (s.calibration != null) return s;
+    claimed = true;
+    return { ...s, calibration: calibrationRecord('running', null) };
+  });
+  if (!claimed) {
+    // Stop rather than hand off: the claiming attempt owns the calibrated draft, its spend and the
+    // hand-off. Delivering here would leave its result unwritable (the run is no longer running).
+    // If that attempt died, a later resume finds `running`, marks it failed and hands off.
+    logger.warn('deep-dive: another attempt already claimed the voice calibration; stopping this one');
+    throw new SupersededError();
+  }
+  state = claimedState;
+  // Built field by field, as for drafting: no wider bag is spread into it.
+  const calibrationDeps: CalibrationDeps = {
+    mailboxes: deps.mailboxes,
+    providerRouter: deps.providerRouter,
+    modelRouter: deps.modelRouter,
+    bus: deps.bus,
+    estimateCost: deps.estimateCost,
+    modelRegistry: deps.modelRegistry,
+    logger,
+    now,
+    ...(deps.sleep ? { sleep: deps.sleep } : {}),
+  };
+  const calibrate = deps.calibrate ?? calibrateVoiceDraft;
+  const result = await withHeartbeat(deps, state.startedAt, now, () =>
+    calibrate(calibrationDeps, { draftBody: written.body, summary, mailboxIds: state.mailboxIds }),
+  );
+
+  // Re-check the run before writing: a superseded run must not replace a newer run's draft.
+  await advance((s) => s);
+  let record = result.record;
+  if (result.body !== null) {
+    try {
+      // Replaced only at the version that still holds the calibrated text's source, so an edit
+      // that lands between this read and the write is kept, not overwritten.
+      const current = await deps.workingDocsRepo.read(path);
+      const replaced =
+        current !== null &&
+        current.body === written.body &&
+        // A title edit (and its principal-edit stamp) is a change too: the write replaces the frontmatter.
+        JSON.stringify(current.frontmatter) === JSON.stringify(written.frontmatter) &&
+        (
+          await deps.workingDocsRepo.update(path, {
+            type: DRAFT_DOC_TYPE,
+            frontmatter: current.frontmatter,
+            body: result.body,
+            taskId: null,
+            expectedVersion: current.version,
+          })
+        ).ok;
+      if (!replaced) {
+        logger.warn({ path }, 'deep-dive: the writing-voice draft changed during calibration; keeping it');
+        record = { ...record, status: 'unchanged', reason: 'the draft changed during calibration' };
+      }
+    } catch (err) {
+      // The calibrated draft is lost, not the run: the written draft is still there to review.
+      logger.error({ err, path }, 'deep-dive: could not store the calibrated writing-voice draft; handing off the draft as written');
+      record = { ...record, status: 'failed', reason: `could not store the calibrated draft: ${err instanceof Error ? err.message : String(err)}` };
+    }
+  }
+  // The calls are paid for whatever happened: spend is recorded with the outcome.
+  const spent = record.spendUsd;
+  return advance((s) => ({ ...s, spendUsd: s.spendUsd + spent, calibration: record }));
 }
 
 /**

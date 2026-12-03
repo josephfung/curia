@@ -208,9 +208,10 @@ describe('coordinator scenario cases', () => {
       job_id: '7d1c2e44-0b6a-4f0e-9d7e-3a1f5c2b8e10',
     })).toEqual({ success: true });
 
-    const profile = answered('external reply first person', 'executive-profile-get');
-    expect(profile['summary']).toEqual(expect.any(String));
-    expect(profile['profile']).toMatchObject({ writingVoice: { formality: 50 } });
+    // Case 10's voice is the seeded writing style document (#2837), not a stubbed tool.
+    const style = byName.get('external reply first person')?.seed.pinned?.docs['/shared/principal/writing-style.md'];
+    expect(style).toContain('- Formality: 50 (0 casual, 100 legalese)');
+    expect(style).toContain('- Tone: direct, warm');
 
     const placement = answered('bullpen mention stays on thread', 'doc-place', { title: 'Q3 competitor brief' });
     expect(placement).toMatchObject({

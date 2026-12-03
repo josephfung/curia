@@ -98,6 +98,12 @@ Two patterns that pass local checks but fail CI regularly:
 - Vitest for unit and integration tests
 - Integration tests use real Postgres (via Docker), not mocks
 - Unit tests for `src/` live in `tests/unit/` (mirror the source tree). Integration tests live in `tests/integration/`. Skill handler tests stay beside the skill; app tests stay in the app package.
+- **Writing tests** (from the 2026-11 audit, `docs/wip/2026-11-17-unit-integration-test-audit.md`):
+  - Before adding a test, look for one that already owns the behavior and extend it instead.
+  - Test a shared helper's full input matrix once, at the helper. Callers get one wiring case each, not a copy of the matrix.
+  - Pick table rows that change the outcome or cross a boundary, not more variants of the same path.
+  - Retry and backoff paths use fake timers, never real sleeps. Share expensive setup (a browser navigation, a seeded database) across read-only checks.
+  - The two review checks in `docs/dev/reviewing.md` ("Every test the diff adds or changes") apply when writing, too.
 - **The behavior suite (`pnpm scenarios`) costs money and is the release gate** (see "Behavior gate" below), not a development check. Every run bills real model calls, agents plus the judge, and day-to-day runs added up to hundreds of dollars a month. While developing, rely on unit and integration tests. Run a suite only when the change is to a prompt or a behavior, and then:
   - run only the cases the change touches (`--case`, `--tags`), with no `--runs`. A case repeats only when its file sets `runs`, and every gate case sets 5 (`tests/scenarios/README.md`, "The gate"), so count those runs in the estimate;
   - compare against saved baseline transcripts rather than re-running a `main` arm;
@@ -178,7 +184,7 @@ When adding a new agent, ensure it receives the autonomy block via the runtime i
 
 ### Fixing agent behavior
 
-Don't append a paragraph to `system_prompt`. Put the rule on the highest rung that works: code enforcement → injection with its trigger → tool description → lazy playbook → always-on prompt. See [ADR-046](docs/adr/046-agent-behavior-fix-placement.md). `tests/unit/agents/prompt-budget.test.ts` fails CI when a budgeted agent's always-on prompt or local tool definitions grow past budget — the coordinator plus calendar, ceo-inbox, contacts and meeting-debrief (#2025). Prefer a behavioral test (a scenario case, or a unit test of the code) over one that pins prompt text. Writing a case is free; running one is not (see Testing).
+Don't append a paragraph to `system_prompt`. Put the rule on the highest rung that works: code enforcement → injection with its trigger (structure and state only) → tool description → on-demand skill (intent-dependent guidance) → always-on prompt. See [ADR-046](docs/adr/046-agent-behavior-fix-placement.md). `tests/unit/agents/prompt-budget.test.ts` fails CI when a budgeted agent's always-on prompt or local tool definitions grow past budget — the coordinator plus calendar, ceo-inbox, contacts and meeting-debrief (#2025). Prefer a behavioral test (a scenario case, or a unit test of the code) over one that pins prompt text. Writing a case is free; running one is not (see Testing).
 
 ### Setup wizard — keep the catalog current
 
@@ -262,14 +268,14 @@ When creating a new GitHub issue:
 1. **Apply pre-existing labels** — query the repo's labels and apply all applicable ones. Never leave an issue uncategorized. Never invent new labels without asking.
 
 2. **Add a size label** — every issue must have exactly one `size:` label estimating implementation effort:
-   - `size:XS` — 0-9 lines (one-line fix, config change, adding a log statement)
-   - `size:S` — 10-29 lines (small guard clause, simple bug fix, adding a warning)
-   - `size:M` — 30-99 lines (moderate change, adding a field + migration, small feature)
-   - `size:L` — 100-499 lines (new skill handler, moderate feature, refactor)
-   - `size:XL` — 500-999 lines (significant feature, new agent, new service)
-   - `size:XXL` — 1000+ lines (major feature, new system layer, multi-file epic)
+   - `size:XS` — 0-19 lines (one-line fix, config change, adding a log statement, small guard clause)
+   - `size:S` — 20-99 lines (simple bug fix, adding a field + migration, a skill or prompt tweak)
+   - `size:M` — 100-299 lines (small feature, new skill handler, a fix spanning a few files)
+   - `size:L` — 300-799 lines (moderate feature across layers, e.g. service + route + console UI; refactor)
+   - `size:XL` — 800-1,999 lines (significant feature, new agent, new service, a multi-step console flow)
+   - `size:XXL` — 2,000+ lines (major feature, new system layer; usually a stack of PRs)
 
-   Estimate based on the implementation PR, ignoring generated files and tests. When in doubt, round up.
+   Estimate the production lines (added + deleted) of the implementation PR, or of the whole stack for a multi-PR issue: ignore tests, docs, Markdown, changelog fragments and generated files such as lockfiles. When in doubt, round up. The PR conveyor parks a PR that opens at more than 2× its issue's upper bound (`scope.ts` in curia-deploy holds the same ranges; change both together).
 
 3. **Include acceptance criteria** — every issue must list specific, testable conditions that define when the work is done.
 

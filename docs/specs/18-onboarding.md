@@ -146,7 +146,7 @@ other business application Curia is authorized for) and Finish.
 | Curia's name | Name, title, email signature (a suggested first name on a new install, #799) | `PUT /api/identity` (`changedBy: 'wizard'`, the assistant block only) and `POST /api/identity/reload` |
 | Email | The Nylas API key, then Curia's own mailbox (Connect with Google, or a pasted grant ID); the email channel is turned on once both are there | `PUT /api/vault/secrets/channel.email.nylas_api_key`, the email accounts routes, `POST /api/registry/channels/email/{install,enable}` |
 | Messaging | The route (the Curia app, Signal, SMS or Slack), that route's credentials, and the principal's id on it (Signal number, mobile, Slack member id), linked to their contact. Nothing is sent to the principal | `PUT /api/setup/state`, the vault, the channel routes, `POST /api/contacts/:id/identities` |
-| Voice | The route (the app or a Signal call; Phone shows as coming soon). Speech runs on this server by default; Deepgram and Cartesia are optional. The voice is chosen under Behaviour → Personality; with local speech it is Alba unless another is saved. On a host Docker reports under 8 GB, `--allow-small-host` installs with local speech off, and cloud speech needs a Deepgram key, a Cartesia key and a Cartesia voice ID (a UUID). LiveKit's keys come with the install (#2689). A Signal call also takes Signal's credentials and the principal's number when messaging isn't Signal | `PUT /api/setup/state`, the vault, the channel routes |
+| Voice | The route (the app or a Signal call; Phone shows as coming soon). Setup offers speech on this server only, saved on Save and continue, with the voice cards (Alba unless another is saved). Without speech on this server (a host Docker reports under 8 GB installed with `--allow-small-host`), the step points to Settings and continues; cloud speech is set up under Settings → Channels → Voice and Behaviour → Spoken voice (#2834). LiveKit's keys come with the install (#2689). A Signal call also takes Signal's credentials and the principal's number when messaging isn't Signal | `PUT /api/setup/state`, the vault, the channel routes |
 | Email & calendar | The Nylas API key again (the same key, so the step stands alone), the Nylas sign-in checks, and Connect with Google for the principal | the vault, `/api/registry/nylas/*` |
 | Google Workspace | Curia's Google address and the OAuth client ID and secret, then Sign in as Curia (#2683). Required: the deep dive delivers its drafts as Google Docs (#2362). Done means Google accepts the saved token (a live refresh, with the saved OAuth client) and the google-workspace MCP server is enabled, so an install signed in by hand reads done once its server is on. The console sign-in enables the server itself. A sign-in restarts Curia once | `PUT /api/vault/secrets/{curia_google_email,google_oauth_client_id,google_oauth_client_secret}`, `/api/google-workspace/{status,signin}`, then Google's redirect to the public `/api/google-workspace/callback` and `/google-workspace/done` |
 | Apply & restart | One restart turns on everything saved; every step is checked again | `POST /api/system/restart`, then `GET /api/system` until `bootedAt` changes |
@@ -348,8 +348,8 @@ instant wins above (persona, debrief, pronouns, the tour) moved to onboarding
 - `tool-registry` — read-only
 - `mailbox-signin-link` — a single-use mailbox sign-in link
 
-It has no tool that writes preferences, memory, the executive profile, contacts or
-schedules (`tests/unit/agents/setup-guide-tools.test.ts`). Pinning prevents reliance on
+It has no tool that writes preferences, memory, documents (the writing style included),
+contacts or schedules (`tests/unit/agents/setup-guide-tools.test.ts`). Pinning prevents reliance on
 dynamic discovery; `allow_discovery: false` and `inject_specialists: false` keep the agent
 focused.
 
@@ -546,7 +546,7 @@ confirmed in one line; a vague "later" gets two concrete times, once.
 |---|---|---|
 | `onboarding-progress` | `status` (open and done topics with their playbook text, mailbox connected, greeting sent, who Setup was for, the operator's name); `open_session` (create a later session's topics; idempotent); `topic_done` (done or declined, with a note); `greeting_sent`; `operator_notice`. Onboarding completes when the Ongoing rhythm topics exist and every topic subtask is closed, checked after each `topic_done` and on every `status` | low |
 | `office-tone-update` | Writes `tone.style` and/or `tone.verbosity` (0 to 100). No other agent writes tone | low |
-| `onboarding-triage-release` | Lifts the triage hold, live. Refused until the inbox topic is done; a declined topic leaves triage held | low |
+| `onboarding-triage-release` | Lifts the triage hold, live, then counts each mailbox's unread backlog before its start line ([backlog offer](#the-backlog-offer)). Refused until the inbox topic is done; a declined topic leaves triage held | low |
 | `onboarding-start` | A start the principal asked for | low |
 
 All four are the coordinator's only (`allowed_callers`). While an onboarding task is open,
@@ -586,6 +586,21 @@ instead of switching it on mid-conversation.
 - A stalled or cancelled onboarding keeps the hold: the safe state. Start can run again and
   creates a new task.
 
+### The backlog offer
+
+A mailbox's triage covers unread INBOX mail from its start line on, which is set when the
+mailbox is added, so a neglected inbox's backlog is not triaged (and does not cost tokens)
+unless the principal asks (#2800). Once the hold is lifted, `onboarding-triage-release`
+counts, per mailbox, the unread INBOX mail before the start line and the part of it in the 14
+days before, with triage's keep rule and stopping past 200 ("over 200"). Counts only: no
+message content reaches the coordinator. The coordinator states where triage starts, gives the
+count and offers a 14-day sweep. On a yes it delegates to `ceo-inbox`, whose `ceo-inbox-list`
+`sweep_since` moves that mailbox's start line back (a live principal turn only, up to a year).
+The offer writes nothing to the mailbox. A mailbox with no start line (the legacy migrated
+row) already triages all unread mail and gets no offer. A mailbox whose count fails or times
+out is listed with a `count_error` (the offer still stands); a partial count is a lower bound
+("at least"); a cutoff more than a year back is counted but not offered.
+
 ### Sessions on the calendar
 
 At the end of each session Curia and the principal agree the next one, and only that one is
@@ -621,7 +636,9 @@ so a late call still loads it (`expires_at` still bounds it); a cancelled one ne
 
 Curia reads about 90 days of the principal's mail and calendar once, stores a summary, and
 drafts three documents for the principal to review. Every later step reads the summary, never
-the mailbox. Code in `src/onboarding/deep-dive/` (its README documents each heuristic); design:
+the mailbox, except the writing-voice calibration (#2802), one more bounded read of Sent replies
+and the emails they answered (headers and bodies) before the Review.
+Code in `src/onboarding/deep-dive/` (its README documents each heuristic); design:
 `docs/wip/2026-11-23-deep-dive-design.md`.
 
 - **Triggers.** A principal mailbox connecting while onboarding is open, and onboarding Start
@@ -631,8 +648,8 @@ the mailbox. Code in `src/onboarding/deep-dive/` (its README documents each heur
   boot, and by the watcher when stalled, from its last finished stage. With no mailbox, no run.
 - **The scan.** Metadata only (participants, subjects, folders, event times), paced at one
   request a second with the Nylas backoff on a 429, and capped so it stays inside the free-tier
-  limits: 90 days, 15,000 messages, 1,500 requests, and a bounded sample of sent bodies for
-  voice (`limits.ts`). Hitting a cap ends that step as truncated, not failed; the coverage is
+  limits: 90 days (the voice sample comes from older sent mail), 15,000 messages, 1,500
+  requests, and a bounded sample of sent bodies for voice (`limits.ts`). Hitting a cap ends that step as truncated, not failed; the coverage is
   recorded and the drafts say so.
 - **The history summary.** `/meetings/onboarding/deep-dive/history-summary.md`: correspondents,
   unopened mail, hand-offs, recurring meetings, where time went, each item with evidence ids. It
@@ -643,9 +660,11 @@ the mailbox. Code in `src/onboarding/deep-dive/` (its README documents each heur
   addresses and automated or bulk senders. At most 150, highest volume first, created through
   the email adapter's path so dedup and organisation routing apply.
 - **The drafts.** One powerful-tier call each, under `/meetings/onboarding/deep-dive/`:
-  `working-rules.md`, `time-and-priorities.md` and `writing-voice.md`, each opening with
-  "nothing here is in effect yet". They use what the principal has said so far and flag
+  `working-rules.md`, `time-and-priorities.md` and `writing-voice.md`. They use what the principal has said so far and flag
   conflicts with the current rules; they never replace them. Spend is stored and logged.
+- **Voice calibration.** The writing-voice draft's guide is tested against the principal's own
+  replies and refined before the Review; see `src/onboarding/deep-dive/README.md`. A failure
+  hands off the draft as written.
 - **Hand-off.** The Review session's topics are opened on the open onboarding task, or on a
   standalone coordinator task tagged `deep-dive` when onboarding is closed, then a note names the
   drafts and the contacts count and the coordinator is woken. The coordinator publishes each draft
@@ -663,9 +682,10 @@ the mailbox. Code in `src/onboarding/deep-dive/` (its README documents each heur
 
 **The Review session** has four topics: `review-rules`, `review-priorities`, `review-voice` and
 `next-step`. Each draft is offered as confirm, correct or set aside. Nothing is imported until
-the principal confirms that document and the coordinator has read the rules back to them.
+the principal confirms or corrects that document in the conversation; that confirmation is the
+go-ahead, with no separate read-back of the rules (#2840).
 Confirmed rules go to ceo-inbox and calendar to write in their own formats, priorities to
-`/shared/principal/priorities.md`, and voice through `executive-profile-update`. Each outcome is
+`/shared/principal/priorities.md`, and the writing voice to `/shared/principal/writing-style.md` with `doc-write`. Each outcome is
 recorded with `topic_done` (done, or declined for a set-aside). An install whose playbook was
 seeded earlier keeps its old Review section (never overwritten).
 

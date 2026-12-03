@@ -3,6 +3,7 @@
 // weekly LLM pass; see #1423 history for the old design if it needs to be resurrected.
 
 import { escapeRegExp } from '../../src/util/escape-regexp.js';
+import { VOICE_GUIDE_EDITS_REPLY_FORMAT } from '../../src/writing-style/voice-guide-edits.js';
 
 export interface ParsedDiffPair {
   draftId: string;
@@ -90,32 +91,36 @@ function isNearTotalRewrite(draft: string, sent: string): boolean {
 }
 
 /**
- * Build the prompt for the weekly LLM voice-learning pass: given the current voice guide and
- * the parsed (draft, sent) diff pairs since the last run, ask the model to return an updated
- * guide. Replaces the old heuristic scoring/threshold machinery — the LLM now does the
- * inference over tone, phrasing, structure, etc. directly from the raw diffs.
+ * Build the prompt for the weekly LLM voice-learning pass: given the current writing style document and
+ * the parsed (draft, sent) diff pairs since the last run, ask the model for specific edits to the
+ * guide as `{"edits": [...]}` (parsed by parseVoiceGuideEdits). An empty list is a valid answer,
+ * so a run whose evidence changes nothing proposes nothing (#2801).
  */
-export function buildVoiceGuidePrompt(currentGuide: string, pairs: ParsedDiffPair[]): string {
+export function buildVoiceGuideEditsPrompt(currentGuide: string, pairs: ParsedDiffPair[]): string {
   const diffs = pairs
     .map(
       (p, i) =>
-        `### Edit ${i + 1}\nDRAFT (assistant wrote):\n${p.draftBody.trim()}\n\nSENT (principal actually sent):\n${p.sentBody.trim()}`,
+        `### Case ${i + 1}\nDRAFT (assistant wrote):\n${p.draftBody.trim()}\n\nSENT (principal actually sent):\n${p.sentBody.trim()}`,
     )
     .join('\n\n---\n\n');
   return [
-    'You maintain a short guide describing how a specific principal writes email, used to steer an',
+    'You maintain the principal\'s writing style document, which describes how a specific principal writes email and is used to steer an',
     'assistant that drafts on their behalf. Below are recent cases where the assistant drafted',
     'and the principal edited before sending. Infer how the principal writes — tone, directness, humour,',
     'greetings/sign-off, formatting, structure, length, phrasing they add or cut.',
     '',
-    'Current guide (may be empty):',
+    'Current writing style document (may be empty):',
     currentGuide.trim() || '(none yet)',
     '',
-    'Return an UPDATED guide as concise markdown bullet guidance (no preamble). Fold in the new',
-    'evidence; keep still-valid points; drop nothing without reason. Focus on durable, general',
-    'patterns, not one-off wording.',
+    'Propose only the changes this evidence supports: durable, general patterns, not one-off wording.',
+    'Do not reword a rule that already says what the evidence shows. If nothing needs to change,',
+    'return no edits.',
     '',
-    '## Recent edits',
+    ...VOICE_GUIDE_EDITS_REPLY_FORMAT,
+    '- evidence: which cases support it, briefly (e.g. "Cases 2, 5: cut the greeting").',
+    'Return {"edits": []} when nothing should change.',
+    '',
+    '## Recent cases',
     diffs,
   ].join('\n');
 }

@@ -64,7 +64,7 @@ export interface ToolManifest {
    *
    *  Valid capabilities: bus, agentRegistry, outboundGateway,
    *  schedulerService, entityMemory, calendarRouter, principalMailboxes, autonomyService,
-   *  executiveProfileService, officeIdentityService, browserService, bullpenService, toolSearch,
+   *  officeIdentityService, browserService, bullpenService, toolSearch,
    *  actionLogRepo, auditLogRepo, executionLayer, confidencePipeline, tempFileStore, infraLlm, outboundContext,
    *  taskRepo, workingDocs, secretCapture, cardUse, secretResolver, userSecretIndex, taskOutreach, disclosureDecisions,
    *  voiceSessions, setupChecklist, mailboxSignIn, curiaEmailAddresses, onboardingService, deepDiveService.
@@ -276,9 +276,6 @@ export interface ToolContext {
   /** Autonomy service — available to skills declaring 'autonomyService' in capabilities.
    *  Manages the global autonomy score (get-autonomy, set-autonomy). */
   autonomyService?: import('../autonomy/autonomy-service.js').AutonomyService;
-  /** Executive profile service — available to skills declaring 'executiveProfileService' in capabilities.
-   *  Manages the principal's writing voice profile. */
-  executiveProfileService?: import('../executive/service.js').ExecutiveProfileService;
   /** Office identity service — available to skills declaring 'officeIdentityService' in capabilities.
    *  Manages the Curia instance identity including behavioral preferences. */
   officeIdentityService?: import('../identity/service.js').OfficeIdentityService;

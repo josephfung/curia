@@ -76,13 +76,13 @@ function rows(roots: AuditLogRow[], children: AuditLogRow[], delegated: AuditLog
   return { roots, delegated, children };
 }
 
-const TOOL_NAMES = /config-store|executive-profile-get|ceo-inbox-|calendar-|web-search|web-fetch|email-|delegate/;
+const TOOL_NAMES = /config-store|scheduler-report|ceo-inbox-|calendar-|web-search|web-fetch|email-|delegate/;
 
 describe('projectActivity', () => {
   it('renders a ceo-inbox job of plumbing and reads as one item with no tool names', () => {
     const root = task('t1', { agentId: 'ceo-inbox', channelId: 'internal' });
     const children = [
-      ...toolCall('t1', 'executive-profile-get', {}, { success: true, data: {} }),
+      ...toolCall('t1', 'scheduler-report', {}, { success: true, data: {} }),
       ...toolCall('t1', 'config-store', { key: 'a' }, { success: true, data: {} }),
       ...toolCall('t1', 'config-store', { key: 'b' }, { success: true, data: {} }),
       ...toolCall('t1', 'ceo-inbox-search', { query: 'x' }, { success: true, data: {} }),
@@ -99,7 +99,7 @@ describe('projectActivity', () => {
     const jobId = '0b8f2f8e-1f7a-4c3e-9a51-3f0e2a1d4c56';
     const root = task('t1', { agentId: 'ceo-inbox', channelId: 'scheduler' }, { conversationId: `scheduler:${jobId}:run-1` });
     const children = [
-      ...toolCall('t1', 'executive-profile-get', {}, { success: true, data: {} }),
+      ...toolCall('t1', 'scheduler-report', {}, { success: true, data: {} }),
       ...toolCall('t1', 'config-store', { key: 'a' }, { success: true, data: {} }),
       ...toolCall('t1', 'config-store', { key: 'b' }, { success: true, data: {} }),
       ...toolCall('t1', 'ceo-inbox-search', { query: 'x' }, { success: true, data: {} }),
@@ -158,7 +158,7 @@ describe('projectActivity', () => {
   it('renders the issue\'s plumbing-only ceo-inbox job, unscheduled, as one item with no tool names', () => {
     const root = task('t1', { agentId: 'ceo-inbox', channelId: 'internal' });
     const children = [
-      ...toolCall('t1', 'executive-profile-get', {}, { success: true, data: {} }),
+      ...toolCall('t1', 'scheduler-report', {}, { success: true, data: {} }),
       ...toolCall('t1', 'config-store', { key: 'a' }, { success: true, data: {} }),
       ...toolCall('t1', 'config-store', { key: 'b' }, { success: true, data: {} }),
       ...toolCall('t1', 'ceo-inbox-search', { query: 'x' }, { success: true, data: {} }),

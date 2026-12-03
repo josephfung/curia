@@ -518,7 +518,10 @@ export class InboxHeartbeat {
       originator: makeSystemOriginator(),
       // Listed skills the drain needs before the model can activate (#2764 §5/§6).
       // Domain ceo-inbox tools are tool pins; seed only `tasks` so drain turns do not
-      // also load executive-profile-update while untrusted mail is in context.
+      // load write tools they do not need while untrusted mail is in context. The
+      // principal's voice now lives in the pinned writing style document
+      // (/shared/principal/writing-style.md, #2837), not the retired executive profile; the
+      // drain still does not seed `documents`, so changing it takes an explicit skill-activate.
       activeSkills: ['tasks'],
     });
     this.o.logger.info({ taskId: task.id, due }, 'InboxHeartbeat: created an inbox-drain task');

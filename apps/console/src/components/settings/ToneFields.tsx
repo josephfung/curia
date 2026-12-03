@@ -3,7 +3,6 @@ import {
   STYLE_TEMPLATES,
   TONE_STYLE_MAX_LENGTH,
   validateToneStyle,
-  formalityBand,
   lengthPreview,
   type LengthLimits,
 } from '../../pages/wizard-utils';
@@ -126,8 +125,8 @@ interface DetailSliderProps {
 }
 
 /**
- * The Detail slider: how much the assistant says, from Brief to Thorough. The preview shows
- * the limit Curia is given on each channel at the current setting.
+ * The Detail slider: how much the assistant says, from Brief to Thorough. The preview says
+ * what a reply at the current setting looks like and the limit Curia is given on each channel.
  */
 export function DetailSlider({ verbosity, onChange, lengthLimits, idPrefix = 'asst' }: DetailSliderProps) {
   const preview = lengthLimits ? lengthPreview(lengthLimits, verbosity) : null;
@@ -141,33 +140,12 @@ export function DetailSlider({ verbosity, onChange, lengthLimits, idPrefix = 'as
       rightLabel="Thorough"
       sample={preview && (
         <>
-          <strong>{preview.band}</strong>
+          <strong>{preview.band}</strong>: {preview.example}
           <ul className="detail-limits">
             {preview.lines.map(line => <li key={line.label}>{line.label}: {line.limit}</li>)}
           </ul>
         </>
       )}
-    />
-  );
-}
-
-interface FormalitySliderProps {
-  value: number;
-  onChange: (v: number) => void;
-  id?: string;
-}
-
-/** Formality slider for executive writing voice. */
-export function FormalitySlider({ value, onChange, id = 'formality' }: FormalitySliderProps) {
-  return (
-    <ScaleSlider
-      id={id}
-      label="Formality"
-      value={value}
-      onChange={onChange}
-      leftLabel="Casual"
-      rightLabel="Formal"
-      sample={formalityBand(value)}
     />
   );
 }

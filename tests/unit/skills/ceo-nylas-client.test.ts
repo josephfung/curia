@@ -153,6 +153,16 @@ describe('CeoNylasClient.listMessages — folder alias normalization', () => {
     expect(url.searchParams.get('in')).toBe('DRAFT');
   });
 
+  it('filters by thread with thread_id (#2802)', async () => {
+    const fetchSpy = mockFetchSuccess();
+    const client = new CeoNylasClient('key', 'grant', logger);
+    await client.listMessages({ threadId: 'thr-1', receivedBefore: 200, limit: 20 });
+
+    const url = new URL(fetchSpy.mock.calls[0]![0] as string);
+    expect(url.searchParams.get('thread_id')).toBe('thr-1');
+    expect(url.searchParams.get('received_before')).toBe('200');
+  });
+
   it('re-sends in/unread/received_* with page_token on a follow-up page (#2377)', async () => {
     const fetchSpy = mockFetchSuccess();
     const client = new CeoNylasClient('key', 'grant', logger);
@@ -239,18 +249,19 @@ describe('CeoNylasClient.listMessages — folder alias normalization', () => {
           .mockResolvedValueOnce(json({ data: [{ id: 'b' }], next_cursor: 'C3' }))
           .mockResolvedValueOnce(json({ data: [{ id: 'c' }] }));
         const client = new CeoNylasClient('key', 'grant', logger);
-        const pages: Array<{ requests: number; rateLimited: boolean }> = [];
+        const pages: Array<{ requests: number; rateLimited: boolean; messages?: { id: string }[] }> = [];
 
         const pending = client.listAllMessages({ pageDelayMs: 1000, onPage: (p) => { pages.push(p); } });
         await vi.runAllTimersAsync();
         await pending;
 
         expect(delays.filter((d) => d >= 1000)).toEqual([1000, 2000]);
-        expect(pages).toEqual([
+        expect(pages.map(({ requests, rateLimited }) => ({ requests, rateLimited }))).toEqual([
           { requests: 1, rateLimited: false },
           { requests: 2, rateLimited: true },
           { requests: 1, rateLimited: false },
         ]);
+        expect(pages.map((p) => p.messages?.map((m) => m.id))).toEqual([['a'], ['b'], ['c']]);
       } finally {
         vi.useRealTimers();
       }
@@ -322,7 +333,10 @@ describe('CeoNylasClient.listMessages — folder alias normalization', () => {
         expect(result.messages.map((m) => m.id)).toEqual(['a']);
         expect(result).toMatchObject({ truncated: true, endedOn: 'network' });
         // The attempt that got no response still went out, so it counts.
-        expect(pages).toEqual([{ requests: 1, rateLimited: false }, { requests: 1, rateLimited: false }]);
+        expect(pages.map(({ requests, rateLimited }) => ({ requests, rateLimited }))).toEqual([
+          { requests: 1, rateLimited: false },
+          { requests: 1, rateLimited: false },
+        ]);
       });
 
       it('still throws when the first page fails', async () => {
