@@ -53,8 +53,11 @@ function sentTo(address: string, message: { to: Array<{ email: string }>; cc: Ar
 
 /**
  * Last ~20 messages the principal sent to `email`, across every live mailbox.
- * One page each. A mailbox that cannot be read is skipped; if none can, the
- * result is `unreadable` so the caller does not store a no-history marker.
+ * One page each. A reply can still quote the earlier message in its opening
+ * lines; the excerpt is data for the note, not a guarantee it is only the
+ * principal's words. If nothing matched and any mailbox failed, the result is
+ * `unreadable`, so a false no-history marker is not stored. A partial sample
+ * that did find mail is still used.
  */
 export async function sampleSentToContact(
   mailboxes: Mailboxes,
@@ -100,7 +103,6 @@ async function collect(
       return { ok: false as const, messages: [] };
     }
   }));
-  if (pages.every((page) => !page.ok)) return { ok: false, reason: 'unreadable' };
   const excerpts: Array<SentMailExcerpt & { date: number }> = [];
   const seen = new Set<string>();
   for (const page of pages) {
@@ -116,6 +118,7 @@ async function collect(
       });
     }
   }
+  if (excerpts.length === 0 && pages.some((page) => !page.ok)) return { ok: false, reason: 'unreadable' };
   excerpts.sort((a, b) => b.date - a.date);
   return { ok: true, excerpts: excerpts.slice(0, PAGE_LIMIT).map(({ subject, body, sentAt }) => ({ subject, body, sentAt })) };
 }

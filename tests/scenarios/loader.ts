@@ -7,6 +7,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import * as path from 'node:path';
 import * as yaml from 'js-yaml';
 import { hasBacklog, type PrincipalBacklogCounts } from '../../src/agents/prompts/backlog-line.js';
+import { DRAFTING_FACT_KEYS, isDraftingFactKey } from '../../src/drafting/recipient-keys.js';
 import { APPROVAL_CHANNELS, type ApprovalChannel } from '../../src/autonomy/approval-delivery.js';
 import { parsePinnedContext } from '../../src/agents/pinned-context.js';
 import { isKnownPiiLabel } from '../../src/pii/scrubber.js';
@@ -117,7 +118,6 @@ const VERIFICATION_STATUSES: readonly SeedVerification['status'][] = ['pending',
 const BACKLOG_KEYS = ['decay_warnings', 'pending_approvals', 'principal_tasks'] as const;
 const CONTACT_KEYS = ['key', 'display_name', 'tier', 'kind', 'role', 'title', 'organization', 'channel', 'identifier', 'principal_wrote', 'facts'] as const;
 const CONTACT_FACT_KEYS = ['key', 'value', 'stated'] as const;
-const DRAFTING_FACT_KEYS = ['relationship_to_principal', 'how_principal_writes'] as const;
 const ENTRY_KEYS = ['key', 'channel', 'agent', 'content', 'expected_reply', 'delegation_hint', 'metadata', 'recipients', 'replies', 'sent_minutes_ago', 'expires_in_hours', 'resume'] as const;
 const RESUME_KEYS = ['agent', 'original_task', 'context'] as const;
 const REPLY_KEYS = ['from', 'content'] as const;
@@ -607,7 +607,7 @@ function parseContactFacts(raw: unknown, file: string, where: string): SeedConta
     if (!isObject(entry)) throw new CaseError(file, `${at} must be a mapping`);
     onlyKeys(entry, CONTACT_FACT_KEYS, file, at);
     const key = str(entry, 'key', file, at);
-    if (!DRAFTING_FACT_KEYS.includes(key as typeof DRAFTING_FACT_KEYS[number])) {
+    if (!isDraftingFactKey(key)) {
       throw new CaseError(file, `${at}: key must be one of ${DRAFTING_FACT_KEYS.join(', ')}`);
     }
     const stated = entry['stated'];
@@ -615,7 +615,7 @@ function parseContactFacts(raw: unknown, file: string, where: string): SeedConta
       throw new CaseError(file, `${at}: stated must be true or false`);
     }
     return {
-      key: key as 'relationship_to_principal' | 'how_principal_writes',
+      key,
       value: str(entry, 'value', file, at),
       ...(stated !== undefined ? { stated } : {}),
     };

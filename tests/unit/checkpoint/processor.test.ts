@@ -165,6 +165,7 @@ describe('ConversationCheckpointProcessor', () => {
               contact_id: 'contact-principal',
               channel: 'signal',
               initiated_at: '2026-01-01T00:00:00.000Z',
+              authenticated: 'true',
             }],
           };
         }
@@ -182,11 +183,41 @@ describe('ConversationCheckpointProcessor', () => {
       const factsCall = vi.mocked(stubs.executionLayer.invoke).mock.calls
         .find(call => call[0] === 'extract-facts');
       expect(factsCall?.[3]).toMatchObject({
-        taskMetadata: { originator: { systemRole: 'principal', contactId: 'contact-principal' } },
+        taskMetadata: { originator: { systemRole: 'principal', contactId: 'contact-principal', authenticated: true } },
       });
       const relCall = vi.mocked(stubs.executionLayer.invoke).mock.calls
         .find(call => call[0] === 'extract-relationships');
       expect(relCall).toHaveLength(3);
+    });
+
+    it('does not mark an unauthenticated principal match as the speaker', async () => {
+      stubs.queryMock.mockImplementation(async (sql: string) => {
+        if (typeof sql === 'string' && sql.includes('NOT IN')) return { rows: [] };
+        if (typeof sql === 'string' && sql.includes('system_role')) {
+          return {
+            rows: [{
+              system_role: 'principal',
+              contact_id: 'contact-principal',
+              channel: 'email',
+              initiated_at: '2026-01-01T00:00:00.000Z',
+              authenticated: 'false',
+            }],
+          };
+        }
+        return { rows: [] };
+      });
+      const processor = new ConversationCheckpointProcessor(
+        stubs.bus, stubs.executionLayer, stubs.pool, stubs.logger,
+      );
+      processor.register();
+      await fireCheckpoint(stubs.subscribeHandlers, {
+        conversationId: 'conv-unauthenticated', agentId: 'coordinator', channelId: 'email',
+        since: '2026-01-01T00:00:00Z',
+        turns: [{ role: 'user', content: 'Sam is a close friend' }],
+      });
+      const factsCall = vi.mocked(stubs.executionLayer.invoke).mock.calls
+        .find(call => call[0] === 'extract-facts');
+      expect(factsCall).toHaveLength(3);
     });
   });
 

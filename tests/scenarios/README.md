@@ -414,6 +414,10 @@ seed:
       organization: Halcyon Robotics      # optional profile field (#2556)
       channel: email
       identifier: sam@example.test        # under a .test name (example.test, vendorco.test)
+      facts:                              # optional drafting facts (#2753)
+        - key: relationship_to_principal  # or how_principal_writes
+          value: a close friend
+          # stated: true                  # default true: the principal said it
       # principal_wrote: true             # email only: the principal has mailed Sam (see below)
   outbound_context:                       # → {{entry:<key>}}
     - key: offsite

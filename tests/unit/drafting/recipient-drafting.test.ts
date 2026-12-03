@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Contact } from '../../../src/contacts/types.js';
 import type { NylasMessage } from '../../../src/channels/email/nylas-client.js';
 import { RecipientContextAssembler } from '../../../src/drafting/recipient-context.js';
+import { sampleSentToContact } from '../../../src/drafting/sent-mail-sample.js';
 import {
   collectRecipientContactIds,
   RECIPIENT_ID_CANDIDATE_CAP,
@@ -499,5 +500,72 @@ describe('RecipientContextAssembler', () => {
     expect(info).toHaveBeenCalledTimes(1);
     await assembler.blockFor([SAM]);
     expect(info).toHaveBeenCalledTimes(1);
+  });
+
+  it('backs off when the writing note is not stored, and counts the write on the task', async () => {
+    const entityMemory = memory();
+    const { entity } = await entityMemory.createEntity({ type: 'person', label: 'Sam Lee', properties: {}, source: 'test' });
+    const storeFact = vi.spyOn(entityMemory, 'storeFact').mockResolvedValue({
+      stored: false,
+      action: 'rate_limited',
+      reason: 'cap',
+    });
+    const sam = contact({ id: SAM, displayName: 'Sam Lee', kgNodeId: entity.id, primaryEmail: 'sam@example.com' });
+    const box = mailboxes([message('sam@example.com', 'Hi Sam')]);
+    const assembler = new RecipientContextAssembler({
+      contactService: { getContact: async () => sam },
+      entityMemory,
+      principalContactId: null,
+      logger: createSilentLogger(),
+      infraLlm: llm('Opens with Hi Sam.'),
+      mailboxes: box.api,
+    });
+    await assembler.blockFor([SAM], { agentId: 'coordinator', taskId: 'task-1', channelId: 'signal' });
+    await assembler.blockFor([SAM], { agentId: 'coordinator', taskId: 'task-1', channelId: 'signal' });
+    expect(box.client.listMessages).toHaveBeenCalledTimes(1);
+    expect(storeFact).toHaveBeenCalledWith(expect.objectContaining({
+      source: 'agent:coordinator/task:task-1/channel:signal',
+    }));
+  });
+});
+
+describe('sampleSentToContact', () => {
+  function twoMailboxes(
+    first: NylasMessage[] | 'throw',
+    second: NylasMessage[] | 'throw',
+  ): MailboxApi {
+    const clients = [first, second].map((messages) => ({
+      listFolders: async () => [{ id: 'sent', name: 'Sent', attributes: ['\\Sent'] }],
+      listMessages: async () => {
+        if (messages === 'throw') throw new Error('grant down');
+        return messages;
+      },
+    }));
+    return {
+      list: async () => [
+        { id: 'personal', label: 'Personal', address: 'p@example.com', isDefault: false, triageStartAt: null },
+        { id: 'work', label: 'Work', address: 'p@example.com', isDefault: true, triageStartAt: null },
+      ],
+      gatewayClient: async (id: string) => clients[id === 'work' ? 1 : 0]!,
+    } as unknown as MailboxApi;
+  }
+
+  it('does not report an empty sample when one mailbox could not be read', async () => {
+    const result = await sampleSentToContact(
+      twoMailboxes([], 'throw'),
+      'sam@example.com',
+      createSilentLogger(),
+    );
+    expect(result).toEqual({ ok: false, reason: 'unreadable' });
+  });
+
+  it('keeps mail from the mailbox that could be read', async () => {
+    const result = await sampleSentToContact(
+      twoMailboxes('throw', [message('sam@example.com', 'Hi Sam')]),
+      'sam@example.com',
+      createSilentLogger(),
+    );
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.excerpts).toHaveLength(1);
   });
 });

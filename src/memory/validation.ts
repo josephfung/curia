@@ -366,9 +366,16 @@ export class MemoryValidator {
       const existingAttribute = (targetNode.properties as Record<string, unknown>).attribute;
       if (existingAttribute !== attribute) continue;
 
+      const existingProps = targetNode.properties as Record<string, unknown>;
       // Multi-valued facts can hold N distinct values per entity. Skip contradiction
       // when either side is multi-valued and the value property differs.
-      if (isDistinctMultiValuedFact(options, targetNode.properties as Record<string, unknown>)) {
+      if (isDistinctMultiValuedFact(options, existingProps)) {
+        continue;
+      }
+      // An exact-key drafting fact is not a contradiction target. A higher-confidence
+      // ordinary write would otherwise replace its value and keep key and
+      // stated_by_principal, so a colleague's words would lock as the principal's (#2753).
+      if (isExactKeyProtected(options, existingProps)) {
         continue;
       }
 

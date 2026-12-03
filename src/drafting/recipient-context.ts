@@ -32,8 +32,10 @@ import {
   writeDraftingFact,
   type DraftingFact,
 } from './recipient-keys.js';
+import { buildRateLimitSourceKey } from '../memory/rate-limit-key.js';
 import { sampleSentToContact, type SentMailExcerpt } from './sent-mail-sample.js';
 
+/** Used only when the fill has no task to count against. A task-scoped key is reset with that task. */
 const FILL_SOURCE = 'system:recipient-context';
 const MAX_RECIPIENTS = 6;
 /** One budget for the sent-mail page and the note call together. */
@@ -64,10 +66,16 @@ export interface RecipientBlockOptions {
   fill?: 'await' | 'background';
 }
 
+interface FillScope {
+  agentId?: string;
+  taskId?: string;
+  channelId?: string;
+}
+
 export interface RecipientContextSource {
   blockFor(
     contactIds: readonly string[],
-    scope?: { agentId?: string; taskId?: string },
+    scope?: FillScope,
     options?: RecipientBlockOptions,
   ): Promise<string | null>;
 }
@@ -178,7 +186,7 @@ export class RecipientContextAssembler implements RecipientContextSource {
 
   async blockFor(
     contactIds: readonly string[],
-    scope: { agentId?: string; taskId?: string } = {},
+    scope: FillScope = {},
     options: RecipientBlockOptions = {},
   ): Promise<string | null> {
     const loaded = await this.load(contactIds);
@@ -274,7 +282,7 @@ export class RecipientContextAssembler implements RecipientContextSource {
     return this.deps.now?.() ?? new Date();
   }
 
-  private startBackgroundFill(rows: readonly Loaded[], scope: { agentId?: string; taskId?: string }): void {
+  private startBackgroundFill(rows: readonly Loaded[], scope: FillScope): void {
     for (const row of rows) {
       if (!this.needsFill(row)) continue;
       const contactId = row.contact.id;
@@ -290,7 +298,7 @@ export class RecipientContextAssembler implements RecipientContextSource {
     }
   }
 
-  private async fillMissingNotes(rows: readonly Loaded[], scope: { agentId?: string; taskId?: string }): Promise<void> {
+  private async fillMissingNotes(rows: readonly Loaded[], scope: FillScope): Promise<void> {
     const missing = rows.filter((row) => this.needsFill(row));
     if (missing.length === 0 || !this.deps.mailboxes) return;
     await Promise.all(missing.map(async (row) => {
@@ -304,7 +312,7 @@ export class RecipientContextAssembler implements RecipientContextSource {
     }));
   }
 
-  private async fillOne(row: Loaded, scope: { agentId?: string; taskId?: string }): Promise<void> {
+  private async fillOne(row: Loaded, scope: FillScope): Promise<void> {
     const email = row.contact.primaryEmail;
     const nodeId = row.contact.kgNodeId;
     if (!email || !nodeId || !this.deps.mailboxes) return;
@@ -336,8 +344,9 @@ export class RecipientContextAssembler implements RecipientContextSource {
       }
       return;
     }
+    const source = fillSource(scope);
     if (sample.excerpts.length === 0) {
-      await this.storeNote(row, `${NO_PRIOR_MAIL_PREFIX}${checkedDate(this.clock(), this.deps.timezone)})`, 0);
+      await this.storeNote(row, `${NO_PRIOR_MAIL_PREFIX}${checkedDate(this.clock(), this.deps.timezone)})`, 0, source);
       return;
     }
     if (!this.deps.infraLlm) {
@@ -381,11 +390,11 @@ export class RecipientContextAssembler implements RecipientContextSource {
       this.deps.logger.warn({ contactId: row.contact.id }, 'recipient context: note was not JSON — this draft uses what is already known');
       return;
     }
-    await this.storeNote(row, parsed.note, sample.excerpts.length);
-    if (parsed.relationship && !row.relationship) await this.storeRelationship(row, parsed.relationship);
+    await this.storeNote(row, parsed.note, sample.excerpts.length, source);
+    if (parsed.relationship && !row.relationship) await this.storeRelationship(row, parsed.relationship, source);
   }
 
-  private async storeRelationship(row: Loaded, value: string): Promise<void> {
+  private async storeRelationship(row: Loaded, value: string, source: string): Promise<void> {
     const nodeId = row.contact.kgNodeId;
     const memory = this.deps.entityMemory;
     if (!nodeId || !memory) return;
@@ -395,7 +404,7 @@ export class RecipientContextAssembler implements RecipientContextSource {
         key: RELATIONSHIP_TO_PRINCIPAL,
         value,
         statedByPrincipal: false,
-        source: FILL_SOURCE,
+        source,
       });
       if (written.written) {
         row.relationship = { value, statedByPrincipal: false, sentSampleCount: null };
@@ -407,7 +416,7 @@ export class RecipientContextAssembler implements RecipientContextSource {
     }
   }
 
-  private async storeNote(row: Loaded, value: string, sampleCount: number): Promise<void> {
+  private async storeNote(row: Loaded, value: string, sampleCount: number, source: string): Promise<void> {
     const nodeId = row.contact.kgNodeId;
     const memory = this.deps.entityMemory;
     if (!nodeId || !memory) return;
@@ -417,7 +426,7 @@ export class RecipientContextAssembler implements RecipientContextSource {
         key: HOW_PRINCIPAL_WRITES,
         value,
         statedByPrincipal: false,
-        source: FILL_SOURCE,
+        source,
         sentSampleCount: sampleCount,
       });
       if (written.written) {
@@ -425,8 +434,15 @@ export class RecipientContextAssembler implements RecipientContextSource {
         this.fillRetryAfter.delete(row.contact.id);
       } else if (written.reason === 'principal-stated') {
         this.deps.logger.info({ contactId: row.contact.id }, 'recipient context: left a principal-stated writing note in place');
+      } else {
+        this.backoff(row.contact.id);
+        this.deps.logger.warn(
+          { contactId: row.contact.id, reason: written.reason },
+          'recipient context: writing note was not stored — this draft uses what is already known',
+        );
       }
     } catch (err) {
+      this.backoff(row.contact.id);
       this.deps.logger.warn({ err, contactId: row.contact.id }, 'recipient context: could not store the writing note');
     }
   }
@@ -438,6 +454,13 @@ export class RecipientContextAssembler implements RecipientContextSource {
       .slice(0, 6)
       .map((edge) => plainDraftingText(`${edge.direction} ${edge.edge.type.replace(/_/g, ' ')}`, 80));
   }
+}
+
+function fillSource(scope: FillScope): string {
+  if (scope.agentId && scope.taskId) {
+    return buildRateLimitSourceKey(scope.agentId, scope.taskId, scope.channelId);
+  }
+  return FILL_SOURCE;
 }
 
 function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {

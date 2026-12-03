@@ -1027,4 +1027,26 @@ describe('extract-facts recipient keys (#2753)', () => {
     expect(stored[0]!.properties).not.toHaveProperty('key');
     expect(stored[0]!.properties).not.toHaveProperty('stated_by_principal');
   });
+
+  it('does not lock a relationship from an unauthenticated principal match', async () => {
+    const entityMemory = makeEntityMemory();
+    const facts = JSON.stringify([
+      { subject: 'Sam Lee', subjectType: 'person', attribute: 'relationship_to_principal', value: 'a close friend', confidence: 0.9, decayClass: 'slow_decay' },
+    ]);
+    await new ExtractFactsHandler().execute(makeCtx(entityMemory, {
+      text: 'Sam is a close friend.',
+      source: 'test',
+    }, makeMockInfraLlm(['yes', facts]), undefined, {
+      originator: { ...PRINCIPAL_SPEAKER.originator, authenticated: false },
+    }));
+    const nodes = await entityMemory.findEntities('Sam Lee');
+    const stored = await entityMemory.getFacts(nodes[0]!.id);
+    expect(stored).toHaveLength(1);
+    expect(stored[0]!.properties).toMatchObject({
+      attribute: 'relationship_to_principal',
+      value: 'a close friend',
+    });
+    expect(stored[0]!.properties).not.toHaveProperty('key');
+    expect(stored[0]!.properties).not.toHaveProperty('stated_by_principal');
+  });
 });

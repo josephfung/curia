@@ -79,6 +79,16 @@ describe('OutboundContentFilter', () => {
       expect(result.passed).toBe(true);
     });
 
+    it('blocks a drafting key that appears only in the subject', async () => {
+      const result = await createTestFilter().check({
+        ...BASE_INPUT,
+        content: 'Hi Robin, we cannot make the gala.',
+        subject: 'Re: relationship_to_principal',
+      });
+      expect(result.passed).toBe(false);
+      expect(result.findings.map((f) => f.rule)).toContain('recipient-context-leak');
+    });
+
     it('does not treat a normal greeting as the leak', async () => {
       const result = await createTestFilter().check({ ...BASE_INPUT, content: 'Hi Sam, thanks for dinner.' });
       expect(result.findings.map((f) => f.rule)).not.toContain('recipient-context-leak');

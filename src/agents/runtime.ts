@@ -1072,14 +1072,6 @@ export class AgentRuntime {
   }
 
   /**
-   * The reply's length limit for this turn's channel (#2143), from the Detail setting: the
-   * one line of style guidance placed next to generation. Only an agent that renders the
-   * identity block has the service. A channel with no length row (console chat, cli,
-   * internal) gets none, and so does a scheduler turn: its reply goes nowhere, and a send
-   * it makes follows the block's per-channel table. Never fatal: a bad identity loses the
-   * reminder, not the turn.
-   */
-  /**
    * The recipient block for this turn's contact ids (#2753). Null when this agent
    * does not draft, no ids are known, the id set has not changed, or assembly fails.
    * A failure is logged and the turn continues: the draft uses what it already has.
@@ -1099,7 +1091,11 @@ export class AgentRuntime {
     const key = ids.join(',');
     if (key === '' || key === alreadyKey) return null;
     try {
-      const block = await source.blockFor(ids, { agentId: this.config.agentId, taskId: taskEvent.id }, { fill });
+      const block = await source.blockFor(
+        ids,
+        { agentId: this.config.agentId, taskId: taskEvent.id, channelId: taskEvent.payload.channelId },
+        { fill },
+      );
       if (!block) return null;
       return { key, block };
     } catch (err) {
@@ -1111,6 +1107,14 @@ export class AgentRuntime {
     }
   }
 
+  /**
+   * The reply's length limit for this turn's channel (#2143), from the Detail setting: the
+   * one line of style guidance placed next to generation. Only an agent that renders the
+   * identity block has the service. A channel with no length row (console chat, cli,
+   * internal) gets none, and so does a scheduler turn: its reply goes nowhere, and a send
+   * it makes follows the block's per-channel table. Never fatal: a bad identity loses the
+   * reminder, not the turn.
+   */
   private lengthReminder(taskEvent: AgentTaskEvent): string | null {
     const identity = this.config.officeIdentityService;
     if (!identity) return null;

@@ -31,7 +31,7 @@ A statement from the principal sets `stated_by_principal`. Inference checks that
 
 ## Injection
 
-Turn start, for `coordinator` and `ceo-inbox` only, after resolved entities and before history, on the `recipient_context` budget tier. If it does not fit, the draft proceeds without it. A later tool call that passes a recipient contact id refreshes the block before the next model call, from stored facts only. Ids come from the inbound sender (when that sender is not the principal), resolved-entity blocks, and recipient fields on tool calls (`to`, `cc`, `bcc`, `recipient`, `add_to`, `add_cc`), To before Cc. A UUID in free text or in a tool result is not a recipient. The principal's id is left out. Delegated drafts get the same block: the specialist's task carries the contact ids, and ceo-inbox is a writing agent.
+Turn start, for `coordinator` and `ceo-inbox` only, after resolved entities and before history, on the `recipient_context` budget tier. If it does not fit, the draft proceeds without it. A later tool call that passes a recipient contact id refreshes the block before the next model call, from stored facts only. Ids come from the inbound sender (when that sender is not the principal), resolved-entity blocks, and recipient fields on tool calls (`to`, `cc`, `bcc`, `recipient`, `add_to`, `add_cc`), To before Cc. A UUID in free text or in a tool result is not a recipient. The principal's id is left out. A delegated draft gets the block when the specialist's task includes a resolved-entity block, or on the model call after a tool call names the recipient. A bare contact id in the task text does not, and the tool call that first names the recipient has already run.
 
 The preamble tells the model the block is the register source. The coordinator's "query preferred style" step and ceo-inbox's entity-context step stay for triage and standing instructions. The YAML prompts are not grown.
 
@@ -39,7 +39,7 @@ The model chooses the register from the relationship, the writing note, role, ti
 
 ## What must not leak
 
-The block and both keys are drafter context. They are not quoted or paraphrased to a recipient, including Cc. Stage 1 of the outbound filter blocks the heading phrase and either key, except a message only the principal reads. The outbound judge's category (e) covers a paraphrase. A greeting the principal actually uses is not a leak.
+The block and both keys are drafter context. They are not quoted or paraphrased to a recipient, including Cc. Stage 1 of the outbound filter blocks the preamble phrase and either key, in the body or the subject, except a message only the principal reads. The rendered heading is not one of those phrases. The outbound judge's category (e) covers a paraphrase. A greeting the principal actually uses is not a leak.
 
 ## Known limits
 

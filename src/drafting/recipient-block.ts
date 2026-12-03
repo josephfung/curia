@@ -6,7 +6,7 @@
 
 import { HOW_PRINCIPAL_WRITES, RELATIONSHIP_TO_PRINCIPAL } from './recipient-keys.js';
 
-/** Heading the outbound filter treats as a leak if it shows up in a send. */
+/** Heading of the injected block. The outbound filter matches the preamble phrase and the two keys, not this heading. */
 export const RECIPIENT_CONTEXT_HEADING = '## Recipient context';
 
 /**

@@ -7,6 +7,7 @@ import { createCheckpointExtractionSkipped } from '../bus/events.js';
 import type { ToolResult } from '../skills/types.js';
 import type { ChannelPolicyConfig } from '../contacts/types.js';
 import type { VerificationRuntime } from '../verification/index.js';
+import { isPrincipalOriginated } from '../contacts/principal.js';
 import {
   loadFirstExternalOriginator,
   loadFirstTaskOriginator,
@@ -136,11 +137,11 @@ export class ConversationCheckpointProcessor {
     // external counterpart to disambiguate against.
     const subjectContactId = firstExternal === 'none' ? undefined : firstExternal.contactId ?? undefined;
     // No external sender: the first task may still be the principal, a system job, or an
-    // agent. extract-facts locks a drafting fact only when that originator is the principal.
+    // agent. extract-facts locks a drafting fact only for an authenticated principal.
     const principalOriginator = firstExternal === 'none'
       ? await loadFirstTaskOriginator(this.pool, conversationId)
       : null;
-    const speakerOptions = principalOriginator?.systemRole === 'principal'
+    const speakerOptions = principalOriginator && isPrincipalOriginated({ originator: principalOriginator })
       ? { taskMetadata: { originator: principalOriginator } }
       : undefined;
 

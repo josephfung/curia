@@ -92,11 +92,13 @@ export async function loadFirstTaskOriginator(
     contact_id: string | null;
     channel: string | null;
     initiated_at: string | null;
+    authenticated: string | null;
   }>(
-    `SELECT payload->'metadata'->'originator'->>'systemRole'  AS system_role,
-            payload->'metadata'->'originator'->>'contactId'   AS contact_id,
-            payload->'metadata'->'originator'->>'channel'     AS channel,
-            payload->'metadata'->'originator'->>'initiatedAt' AS initiated_at
+    `SELECT payload->'metadata'->'originator'->>'systemRole'    AS system_role,
+            payload->'metadata'->'originator'->>'contactId'     AS contact_id,
+            payload->'metadata'->'originator'->>'channel'       AS channel,
+            payload->'metadata'->'originator'->>'initiatedAt'   AS initiated_at,
+            payload->'metadata'->'originator'->>'authenticated' AS authenticated
      FROM audit_log
      WHERE conversation_id = $1
        AND event_type = 'agent.task'
@@ -114,6 +116,8 @@ export async function loadFirstTaskOriginator(
     systemRole: row.system_role,
     channel: row.channel,
     initiatedAt: row.initiated_at ?? new Date(0).toISOString(),
+    // ->> yields text. Missing and anything other than true fail closed.
+    authenticated: row.authenticated === 'true',
   };
 }
 

@@ -21,6 +21,7 @@ const DIFFS = `
 ## Diff — draft d1 ↔ sent m1
 - sent_at: 2026-07-01T12:00:00.000Z
 - subject: Hello
+- recipients: sam@example.com
 ### Draft
 Hi Alice, Best regards
 ### Sent
@@ -664,6 +665,25 @@ describe('VoiceLearnHandler', () => {
         getContact: vi.fn(async (id: string) => (id === 'c-sam' ? { id: 'c-sam', kgNodeId: 'node-sam' } : undefined)),
       });
     }
+
+    it('skips a recipient note for an address the evidence never names', async () => {
+      const mem = makeEntityMemory();
+      const ctx = makeCtx({ entityMemory: mem, styleDoc: '- Signs off "Thanks".' });
+      withSam(ctx);
+      mockReply(ctx, JSON.stringify({
+        edits: [],
+        recipient_notes: [{ recipient: 'other@example.com', note: 'Opens with Hi Sam.', evidence: 'Case 1' }],
+      }));
+      const result = await handler.execute(ctx);
+      expect((result as { data: Record<string, unknown> }).data).toMatchObject({
+        proposed: false,
+        reason: 'no-edits',
+      });
+      expect((result as { data: Record<string, unknown> }).data).not.toHaveProperty('recipient_notes');
+      const drafting = (mem.storeFact as ReturnType<typeof vi.fn>).mock.calls
+        .map((call) => call[0] as { properties?: Record<string, unknown> });
+      expect(drafting.some((call) => call.properties?.key === 'how_principal_writes')).toBe(false);
+    });
 
     it('writes a one-recipient edit onto the contact and does not propose it', async () => {
       const mem = makeEntityMemory();

@@ -55,6 +55,8 @@ export interface FilterRecipient {
 
 export interface FilterCheckInput {
   content: string;
+  /** Email subject, when the channel has one. The recipient-context leak rule checks it too. */
+  subject?: string;
   recipientEmail: string;
   conversationId: string;
   channelId: string;
@@ -326,7 +328,7 @@ export class OutboundContentFilter {
         ? []
         : this.checkContactDataLeak(normalizedContent, input.recipientEmail, input.recipientTier)),
       ...this.checkPrincipalNoteMarkup(normalizedContent, principalIsSoleRecipient),
-      ...this.checkRecipientContextLeak(normalizedContent, principalIsSoleRecipient),
+      ...this.checkRecipientContextLeak(normalizedContent, normalizeForMatching(input.subject ?? ''), principalIsSoleRecipient),
     ];
 
     if (findings.length > 0) {
@@ -537,15 +539,18 @@ export class OutboundContentFilter {
    * Rule: recipient-context-leak (#2753)
    *
    * The drafting block and its two fact keys are context for the drafter. A send
-   * that quotes the heading phrase or either key is handing that context to a
-   * recipient. The judge's category (e) covers a paraphrase; this catches the
-   * literal. A message only the principal reads may quote it.
+   * that quotes the preamble phrase or either key, in the body or the subject,
+   * is handing that context to a recipient. The judge's category (e) covers a
+   * paraphrase; this catches the literal. A message only the principal reads
+   * may quote it. The rendered heading is not one of the phrases: it is ordinary
+   * markdown and would block unrelated mail.
    */
   private checkRecipientContextLeak(
     content: string,
+    subject: string,
     principalIsSoleRecipient: boolean,
   ): FilterFinding[] {
-    const haystack = content.toLowerCase();
+    const haystack = `${subject}\n${content}`.toLowerCase();
     const hit = RECIPIENT_CONTEXT_LEAK_PHRASES.some((phrase) => haystack.includes(phrase));
     if (!hit) return [];
     return this.applyPrincipalBypass(

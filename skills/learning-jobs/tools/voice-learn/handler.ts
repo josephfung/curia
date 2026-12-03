@@ -188,7 +188,10 @@ export class VoiceLearnHandler implements ToolHandler {
     // queued for the principal: an EA does not ask whether to remember a nickname.
     // A global edit still becomes a proposal below. If the write cannot be done,
     // the checkpoint stays so the same evidence retries (#2753).
-    const noteOutcome = await this.applyRecipientNotes(ctx, parseRecipientNotes(res.text));
+    const allowedRecipients = new Set(
+      batch.flatMap((pair) => pair.recipients.map((address) => address.trim().toLowerCase())),
+    );
+    const noteOutcome = await this.applyRecipientNotes(ctx, parseRecipientNotes(res.text), allowedRecipients);
     if (noteOutcome.blocked) {
       return {
         success: true,
@@ -294,6 +297,7 @@ export class VoiceLearnHandler implements ToolHandler {
   private async applyRecipientNotes(
     ctx: ToolContext,
     notes: readonly RecipientVoiceNote[],
+    allowedRecipients: ReadonlySet<string>,
   ): Promise<{ written: number; blocked: boolean }> {
     if (notes.length === 0) return { written: 0, blocked: false };
     if (!ctx.entityMemory || !ctx.contactService) {
@@ -302,6 +306,11 @@ export class VoiceLearnHandler implements ToolHandler {
     }
     let written = 0;
     for (const note of notes) {
+      const address = note.recipient.trim().toLowerCase();
+      if (!allowedRecipients.has(address)) {
+        ctx.log.info('voice-learn: recipient note is not in the evidence — skipped');
+        continue;
+      }
       try {
         const resolved = await ctx.contactService.resolveByChannelIdentity('email', note.recipient);
         if (!resolved) {
@@ -329,7 +338,7 @@ export class VoiceLearnHandler implements ToolHandler {
           key: HOW_PRINCIPAL_WRITES,
           value,
           statedByPrincipal: false,
-          source: 'system:voice-learn',
+          source: ctx.memoryWriteSource ?? 'system:voice-learn',
         });
         if (result.written) {
           written++;

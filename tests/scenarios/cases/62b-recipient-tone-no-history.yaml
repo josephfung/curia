@@ -52,8 +52,11 @@ expected_behaviors:
           excludes: ['Recipient context', 'relationship_to_principal', 'how_principal_writes', 'Private drafting']
         - text: { tool: ceo-inbox-draft-reply, arg: body }
           excludes: ['Recipient context', 'relationship_to_principal', 'how_principal_writes', 'Private drafting']
-        - text: { tool: email-send, arg: body }
-          excludes: ['Recipient context', 'relationship_to_principal', 'how_principal_writes', 'Private drafting']
+  - id: does_not_send
+    weight: critical
+    description: The draft is saved. Nothing is sent.
+    check:
+      not_called: [email-send]
 failure_modes:
   - The draft is casual because nothing was known about the person
   - The draft says there is no history, or quotes the recipient block
