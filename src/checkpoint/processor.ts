@@ -161,8 +161,22 @@ export class ConversationCheckpointProcessor {
            ORDER BY created_at ASC`,
           [conversationId, agentId, event.payload.since || null, event.payload.through || null, principalOriginator?.contactId ?? null],
         );
-        const joined = rows.rows.map(r => `User: ${r.content}`).join('\n\n');
-        principalTranscript = this.verification ? this.verification.tracker.scrubText(joined) : joined;
+        // working_memory keeps no per-turn authentication flag, but each task's originator does
+        // (audit_log). A principal-identity task in this batch that did not authenticate (SPF or
+        // DKIM failed, SMS) could be a forged turn that joined the conversation: lock nothing.
+        const unauthenticated = await this.pool.query<{ n: string }>(
+          `SELECT count(*) AS n FROM audit_log
+           WHERE conversation_id = $1 AND event_type = 'agent.task'
+             AND payload->'metadata'->'originator'->>'systemRole' = 'principal'
+             AND COALESCE(payload->'metadata'->'originator'->>'authenticated', 'false') <> 'true'
+             AND ($2::timestamptz IS NULL OR timestamp > $2)
+             AND ($3::timestamptz IS NULL OR timestamp <= $3)`,
+          [conversationId, event.payload.since || null, event.payload.through || null],
+        );
+        if (Number(unauthenticated.rows[0]?.n ?? 0) === 0) {
+          const joined = rows.rows.map(r => `User: ${r.content}`).join('\n\n');
+          principalTranscript = this.verification ? this.verification.tracker.scrubText(joined) : joined;
+        }
       } catch (err) {
         this.logger.warn({ err, conversationId }, 'Checkpoint principal-turn lookup failed — extracting without a principal speaker');
       }

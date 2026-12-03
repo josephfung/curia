@@ -1089,8 +1089,9 @@ export class AgentRuntime {
     if (!source || !WRITING_AGENT_IDS.has(this.config.agentId)) return null;
     const principalContactId = this.config.principalIdentities?.[0]?.contactId;
     const ids = collectRecipientContactIds(texts, { principalContactId, senderContactId, toolInputs, resolvedIds });
-    const key = ids.join(',');
-    if (key === '' || key === alreadyKey) return null;
+    // A background fill that finished since the last build changes the facts, not the ids.
+    const key = `${ids.join(',')}${source.revision ? `@${source.revision()}` : ''}`;
+    if (ids.length === 0 || key === alreadyKey) return null;
     try {
       const block = await source.blockFor(
         ids,
@@ -2210,7 +2211,7 @@ export class AgentRuntime {
       } else {
         recipientContextDropped = true;
         logger.warn(
-          { agentId, conversationId, contacts: turnStartBlock.key.split(',').length },
+          { agentId, conversationId, contacts: turnStartBlock.key.split('@')[0]!.split(',').length },
           'Recipient context dropped by context budget — this draft proceeds without it',
         );
       }

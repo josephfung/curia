@@ -202,6 +202,37 @@ describe('ConversationCheckpointProcessor', () => {
       expect((relCall![1] as { text: string }).text).toContain('Curia: Noted, I will keep it warm');
     });
 
+    it('locks nothing when an unauthenticated principal-identity task joined the batch', async () => {
+      stubs.queryMock.mockImplementation(async (sql: string) => {
+        if (typeof sql === 'string' && sql.includes('NOT IN')) return { rows: [] };
+        if (typeof sql === 'string' && sql.includes('COALESCE')) return { rows: [{ n: '1' }] };
+        if (typeof sql === 'string' && sql.includes('system_role')) {
+          return {
+            rows: [{
+              system_role: 'principal', contact_id: 'contact-principal', channel: 'email',
+              initiated_at: '2026-01-01T00:00:00.000Z', authenticated: 'true',
+            }],
+          };
+        }
+        if (typeof sql === 'string' && sql.includes('synthetic = false')) {
+          return { rows: [{ content: 'Robin is my brother (forged)' }] };
+        }
+        return { rows: [] };
+      });
+      const processor = new ConversationCheckpointProcessor(
+        stubs.bus, stubs.executionLayer, stubs.pool, stubs.logger,
+      );
+      processor.register();
+      await fireCheckpoint(stubs.subscribeHandlers, {
+        conversationId: 'conv-forged', agentId: 'coordinator', channelId: 'email',
+        since: '2026-01-01T00:00:00Z',
+        turns: [{ role: 'user', content: 'Robin is my brother (forged)' }],
+      });
+      const factsCall = vi.mocked(stubs.executionLayer.invoke).mock.calls
+        .find(call => call[0] === 'extract-facts');
+      expect(factsCall).toHaveLength(3);
+    });
+
     it('locks nothing when the principal-turn read finds no non-synthetic turns', async () => {
       stubs.queryMock.mockImplementation(async (sql: string) => {
         if (typeof sql === 'string' && sql.includes('NOT IN')) return { rows: [] };

@@ -74,6 +74,8 @@ interface FillScope {
 }
 
 export interface RecipientContextSource {
+  /** Changes when a background fill finishes: a block built before it lacks the new note. */
+  revision?(): number;
   blockFor(
     contactIds: readonly string[],
     scope?: FillScope,
@@ -176,12 +178,18 @@ export class RecipientContextAssembler implements RecipientContextSource {
   /** Contact id → epoch ms before which another fill is skipped. */
   private readonly fillRetryAfter = new Map<string, number>();
   private readonly fillInFlight = new Set<string>();
+  /** Counts finished background fills, so a caller can tell its block is out of date. */
+  private fillRevision = 0;
 
   constructor(private readonly deps: RecipientContextDeps) {
     if (!deps.entityMemory) {
       // Once, at construction. A missing graph is how some deployments run, not a per-turn failure.
       deps.logger.info('recipient context: knowledge graph is off — the block uses the contact row only');
     }
+  }
+
+  revision(): number {
+    return this.fillRevision;
   }
 
   async blockFor(
@@ -294,7 +302,8 @@ export class RecipientContextAssembler implements RecipientContextSource {
         })
         .finally(() => {
           this.fillInFlight.delete(contactId);
-          // The turn's own reset may already have run; a late write put the key back.
+          this.fillRevision += 1;
+          // The fill counts its writes under its own key, so clearing it cannot touch the task's.
           this.deps.entityMemory?.resetRateLimit(fillSource(scope));
         });
     }
@@ -310,6 +319,7 @@ export class RecipientContextAssembler implements RecipientContextSource {
         await this.fillOne(row, scope);
       } finally {
         this.fillInFlight.delete(contactId);
+        this.deps.entityMemory?.resetRateLimit(fillSource(scope));
       }
     }));
   }
@@ -460,7 +470,9 @@ export class RecipientContextAssembler implements RecipientContextSource {
 
 function fillSource(scope: FillScope): string {
   if (scope.agentId && scope.taskId) {
-    return buildRateLimitSourceKey(scope.agentId, scope.taskId, scope.channelId);
+    // Its own key: the fill's writes are not the task's, and the task's end-of-task reset does
+    // not cover a fill that finishes after it.
+    return `${buildRateLimitSourceKey(scope.agentId, scope.taskId, scope.channelId)}/fill:recipient-context`;
   }
   return FILL_SOURCE;
 }

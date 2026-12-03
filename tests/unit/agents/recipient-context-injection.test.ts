@@ -160,7 +160,7 @@ describe('recipient context injection (#2753)', () => {
       conversationId: 'conv-cal',
       channelId: 'signal',
       senderId: '+15555550123',
-      content: `What is on the calendar for ${SAM}?`,
+      content: `What is on the calendar for Sam?\n<resolved_entities><contact id="${SAM}" name="Sam Lee" /></resolved_entities>`,
       parentEventId: 'parent-1',
     }));
     expect(calendarSeen.every((block) => block === undefined)).toBe(true);

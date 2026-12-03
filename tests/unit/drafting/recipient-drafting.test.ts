@@ -280,6 +280,17 @@ describe('collectRecipientContactIds', () => {
     expect(ids).not.toContain(noise);
     expect(ids.length).toBeLessThanOrEqual(RECIPIENT_ID_CANDIDATE_CAP);
   });
+
+  it('keeps a tool call\'s recipient ahead of a long lookup result', () => {
+    const lookup = Array.from({ length: 14 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`);
+    const ids = collectRecipientContactIds([], {
+      resolvedIds: lookup,
+      toolInputs: [{ to: ROBIN }],
+      limit: 3,
+    });
+    expect(ids[0]).toBe(ROBIN);
+    expect(ids).toHaveLength(3);
+  });
 });
 
 describe('RecipientContextAssembler', () => {
@@ -427,7 +438,7 @@ describe('RecipientContextAssembler', () => {
     expect(readDraftingFact(await entityMemory.getFacts(entity.id), HOW_PRINCIPAL_WRITES)).toBeNull();
   });
 
-  it('clears the task rate-limit counter when a background fill settles after the turn', async () => {
+  it('clears only the fill\'s own rate-limit key, and bumps the revision, when a background fill settles', async () => {
     const entityMemory = memory();
     const { entity } = await entityMemory.createEntity({ type: 'person', label: 'Avery', properties: {}, source: 'test' });
     const avery = contact({ id: SAM, displayName: 'Avery Chen', kgNodeId: entity.id, primaryEmail: 'avery@example.com' });
@@ -440,7 +451,9 @@ describe('RecipientContextAssembler', () => {
       mailboxes: mailboxes([]).api,
     });
     await assembler.blockFor([SAM], { agentId: 'coordinator', taskId: 'task-1', channelId: 'email' }, { fill: 'background' });
-    await vi.waitFor(() => expect(reset).toHaveBeenCalledWith('agent:coordinator/task:task-1/channel:email'));
+    await vi.waitFor(() => expect(reset).toHaveBeenCalledWith('agent:coordinator/task:task-1/channel:email/fill:recipient-context'));
+    expect(reset).not.toHaveBeenCalledWith('agent:coordinator/task:task-1/channel:email');
+    expect(assembler.revision()).toBe(1);
   });
 
   it('does not overwrite a principal-stated writing note from sent mail', async () => {
@@ -540,7 +553,7 @@ describe('RecipientContextAssembler', () => {
     await assembler.blockFor([SAM], { agentId: 'coordinator', taskId: 'task-1', channelId: 'signal' });
     expect(box.client.listMessages).toHaveBeenCalledTimes(1);
     expect(storeFact).toHaveBeenCalledWith(expect.objectContaining({
-      source: 'agent:coordinator/task:task-1/channel:signal',
+      source: 'agent:coordinator/task:task-1/channel:signal/fill:recipient-context',
     }));
   });
 });

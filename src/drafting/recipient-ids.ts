@@ -58,10 +58,12 @@ export function collectRecipientContactIds(
   for (const text of texts) {
     for (const id of parseResolvedContactIds(text)) add(id);
   }
-  for (const id of options.resolvedIds ?? []) add(id);
+  // Explicit recipients before background-resolved ids: the assembler keeps the first few,
+  // and the contact a tool call is addressed to must not be cut by a long lookup result.
   for (const input of options.toolInputs ?? []) {
     for (const id of recipientIdsInToolInput(input)) add(id);
   }
+  for (const id of options.resolvedIds ?? []) add(id);
   return ordered.slice(0, limit);
 }
 
