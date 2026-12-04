@@ -126,6 +126,7 @@ function runtime(
   source: RecipientContextAssembler,
   conversationEntities?: ConversationEntityState,
   sendRecipients?: SendRecipientSource,
+  offeredTools: string[] = [],
 ): { bus: EventBus; budgets: ContextBudgetEvent[] } {
   const logger = createLogger('error');
   const bus = new EventBus(logger);
@@ -144,6 +145,9 @@ function runtime(
     recipientContext: source,
     conversationEntities,
     sendRecipients,
+    ...(offeredTools.length > 0
+      ? { skillToolDefs: offeredTools.map((name) => ({ name, description: name, input_schema: { type: 'object' as const, properties: {} } })) }
+      : {}),
   });
   rt.register();
   return { bus, budgets };
@@ -502,7 +506,7 @@ describe('recipient context injection (#2753)', () => {
       logger: createSilentLogger(),
     });
     // The reply names no contact: its To is the sender of the message it answers.
-    const reply = { reply_to_message_id: 'msg-from-sam', body: 'Thanks, Sam.' };
+    const bodies = ['Thanks, Sam.', 'Thanks, Sam, and good to hear from you.'];
     const seen: (string | undefined)[] = [];
     let calls = 0;
     const provider: LLMProvider = {
@@ -513,7 +517,11 @@ describe('recipient context injection (#2753)', () => {
         if (calls > 2) return text('Replied.');
         return {
           type: 'tool_use' as const,
-          toolCalls: [{ id: `call-${calls}`, name: 'email-reply', input: reply }],
+          toolCalls: [{
+            id: `call-${calls}`,
+            name: 'email-reply',
+            input: { reply_to_message_id: 'msg-from-sam', body: bodies[calls - 1] },
+          }],
           usage: USAGE,
           provenance: PROVENANCE,
         };
@@ -521,20 +529,66 @@ describe('recipient context injection (#2753)', () => {
     };
     const recipientsFor = vi.fn(async () => [SAM]);
     const invoke = vi.fn(async () => ({ success: true, data: {} }));
-    const { bus } = runtime('coordinator', provider, { invoke } as unknown as ExecutionLayer, source, undefined, { recipientsFor });
+    const { bus } = runtime(
+      'coordinator', provider, { invoke } as unknown as ExecutionLayer, source, undefined, { recipientsFor }, ['email-reply'],
+    );
     await bus.publish('dispatch', createAgentTask({
       agentId: 'coordinator',
       conversationId: 'conv-reply',
       channelId: 'signal',
       senderId: '+15555550100',
       content: 'Reply to Sam and thank him.',
+      metadata: { nylasMessageId: 'msg-from-sam' },
       parentEventId: 'parent-1',
     }));
-    expect(recipientsFor).toHaveBeenCalledWith('email-reply', reply, expect.objectContaining({}));
+    expect(recipientsFor).toHaveBeenCalledWith(
+      'email-reply',
+      { reply_to_message_id: 'msg-from-sam', body: bodies[0] },
+      { inboundMessageId: 'msg-from-sam', senderContactId: undefined },
+    );
     expect(seen[0]).toBeUndefined();
     expect(seen[1]).toContain('Sam Lee');
-    // Held once without the block, then run with it.
+    // Held once without the block; the second round's body is the one that ran.
     expect(invoke).toHaveBeenCalledTimes(1);
+    expect(invoke).toHaveBeenCalledWith('email-reply', { reply_to_message_id: 'msg-from-sam', body: bodies[1] }, undefined, expect.anything());
+  });
+
+  it('does not run the recipient lookup for a tool the turn does not offer', async () => {
+    const mem = entityMemory();
+    const source = new RecipientContextAssembler({
+      contactService: { getContact: async () => undefined },
+      entityMemory: mem,
+      principalContactId: null,
+      logger: createSilentLogger(),
+    });
+    let calls = 0;
+    const provider: LLMProvider = {
+      id: 'mock',
+      chat: async () => {
+        calls += 1;
+        if (calls > 1) return text('Done.');
+        return {
+          type: 'tool_use' as const,
+          toolCalls: [{ id: 'call-1', name: 'ceo-inbox-draft-reply', input: { reply_to_message_id: 'msg-p', body: 'Hi' } }],
+          usage: USAGE,
+          provenance: PROVENANCE,
+        };
+      },
+    };
+    const recipientsFor = vi.fn(async () => [SAM]);
+    const invoke = vi.fn(async () => ({ success: false, error: 'disabled' }));
+    const { bus } = runtime(
+      'coordinator', provider, { invoke } as unknown as ExecutionLayer, source, undefined, { recipientsFor }, ['email-reply'],
+    );
+    await bus.publish('dispatch', createAgentTask({
+      agentId: 'coordinator',
+      conversationId: 'conv-not-offered',
+      channelId: 'signal',
+      senderId: '+15555550100',
+      content: 'Reply.',
+      parentEventId: 'parent-1',
+    }));
+    expect(recipientsFor).not.toHaveBeenCalled();
   });
 
   it('holds every call in the round that first names an uncovered recipient, then runs them all the next round', async () => {

@@ -36,8 +36,9 @@ export interface RecipientIdOptions {
 
 /**
  * Contact ids a writing turn might draft to, in collection order: the inbound
- * sender, then recipients of held sends, then recipient contact ids from tool calls (latest call first, To before
- * Cc within a call). The principal's own id is left out.
+ * sender, then recipients of held sends, then recipient contact ids from tool
+ * calls (latest call first, To before Cc within a call). The principal's own id
+ * is left out.
  */
 export function collectRecipientContactIds(options: RecipientIdOptions = {}): string[] {
   const limit = options.limit ?? RECIPIENT_ID_CANDIDATE_CAP;

@@ -93,6 +93,44 @@ describe('SendRecipientResolver', () => {
     expect(failed).toEqual([ROBIN]);
   });
 
+  it("resolves a reply's literal cc address, and reads the thread's other people only for reply-all", async () => {
+    const curiaMessage = async () => participants('sam@example.test', 'robin@example.test');
+    const r = resolver({ inboundSender: async () => null, curiaMessage });
+    // Sender-only (`cc: ""`): Robin, from the original's To, is not a recipient.
+    expect(await r.recipientsFor('email-reply', { reply_to_message_id: 'm', cc: '' }, {})).toEqual([SAM]);
+    // A literal cc address is resolved, an already-covered sender notwithstanding.
+    expect(await r.recipientsFor('email-reply', { reply_to_message_id: 'm', cc: 'Robin@example.test' }, {})).toEqual([SAM, ROBIN]);
+    expect(await r.recipientsFor(
+      'email-reply',
+      { reply_to_message_id: 'in', cc: 'robin@example.test, principal' },
+      { inboundMessageId: 'in', senderContactId: SAM },
+    )).toEqual([SAM, ROBIN]);
+    // Reply-all (no cc): everyone on the message.
+    expect(await r.recipientsFor('email-reply', { reply_to_message_id: 'm' }, {})).toEqual([SAM, ROBIN]);
+  });
+
+  it('asks the mailbox, not the turn or the inbound log, when the reply names an account', async () => {
+    const inboundSender = vi.fn(async () => 'robin@example.test');
+    const curiaMessage = vi.fn(async () => participants('sam@example.test'));
+    const ids = await resolver({ inboundSender, curiaMessage }).recipientsFor(
+      'email-reply',
+      { reply_to_message_id: 'in', account: 'acct-2' },
+      { inboundMessageId: 'in', senderContactId: ROBIN },
+    );
+    expect(ids).toEqual([SAM]);
+    expect(inboundSender).not.toHaveBeenCalled();
+    expect(curiaMessage).toHaveBeenCalledWith('in', 'acct-2');
+  });
+
+  it('returns what it found when the lookup outlasts its one deadline', async () => {
+    const r = resolver({
+      lookupTimeoutMs: 20,
+      inboundSender: () => new Promise<string | null>(() => {}),
+      curiaMessage: () => new Promise(() => {}),
+    });
+    expect(await r.recipientsFor('email-reply', { reply_to_message_id: 'm', cc: ROBIN }, {})).toEqual([ROBIN]);
+  });
+
   it("reads a ceo-inbox reply's sender from the principal's mailbox", async () => {
     const mailboxes = {
       list: async () => [{ id: 'mb-1' }, { id: 'mb-2' }],

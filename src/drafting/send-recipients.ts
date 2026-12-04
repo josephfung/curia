@@ -1,4 +1,4 @@
-// Who a send or draft call is addressed to, as contact ids (#2753 follow-up).
+// Who a send or draft call is addressed to, as contact ids.
 //
 // The recipient block is built from contacts the turn already knows. A message
 // written to someone the turn never looked up (a reply in a later turn, a draft
@@ -8,8 +8,8 @@
 //
 // Contact-id fields are read directly. Addresses map through the contact's email
 // identity. A reply looks up the message it answers: the turn's own inbound
-// message needs no fetch; otherwise Curia's mailbox, or for ceo-inbox the
-// principal's, is read once. Any lookup failure returns what was found so far:
+// message needs no fetch; otherwise Curia's inbound log, then Curia's
+// mailbox (or for ceo-inbox the principal's), is read once. Any lookup failure returns what was found so far:
 // this is a tone aid, and a send is never blocked on it.
 
 import type { Contact } from '../contacts/types.js';
@@ -112,6 +112,17 @@ export class SendRecipientResolver implements SendRecipientSource {
   async recipientsFor(toolName: string, input: Record<string, unknown>, turn: SendTurn): Promise<string[]> {
     if (!SEND_TOOL_NAMES.has(toolName)) return [];
     const ids: string[] = [];
+    // One deadline for the whole preflight: a stalled query or mailbox returns what was found so far.
+    const deadline = Date.now() + (this.deps.lookupTimeoutMs ?? SEND_LOOKUP_TIMEOUT_MS);
+    try {
+      await withTimeout(this.collect(toolName, input, turn, ids, deadline), Math.max(1, deadline - Date.now()));
+    } catch (err) {
+      this.deps.logger.warn({ err, tool: toolName }, 'recipient context: lookup did not finish — checking only the recipients found so far');
+    }
+    return ids.slice(0, MAX_SEND_RECIPIENTS);
+  }
+
+  private async collect(toolName: string, input: Record<string, unknown>, turn: SendTurn, ids: string[], deadline: number): Promise<void> {
     const seen = new Set<string>();
     const add = (id: string | null | undefined): void => {
       if (!id || !isUuid(id)) return;
@@ -125,28 +136,35 @@ export class SendRecipientResolver implements SendRecipientSource {
 
     const addresses: string[] = [];
     for (const field of ADDRESS_FIELDS) addresses.push(...addressList(input, field));
+    if (toolName === 'email-reply') {
+      // `cc` is a comma-separated string whose entries may be literal addresses.
+      const cc = input['cc'];
+      if (typeof cc === 'string') addresses.push(...cc.split(',').map((entry) => entry.trim()).filter((entry) => entry.includes('@')));
+    }
     if (toolName === 'email-reply' || toolName === 'ceo-inbox-draft-reply') {
       const replyTo = stringField(input, 'reply_to_message_id');
-      if (replyTo && replyTo === turn.inboundMessageId && turn.senderContactId) {
+      // The turn's own message and the inbound log know a message id, not its account: with an
+      // explicit account they could be another account's message, so the mailbox answers.
+      const accountKnown = toolName === 'email-reply' && stringField(input, 'account') !== undefined;
+      if (replyTo && replyTo === turn.inboundMessageId && turn.senderContactId && !accountKnown) {
         // The message this turn received: its sender is already resolved.
         add(turn.senderContactId);
       } else if (replyTo) {
-        addresses.unshift(...await this.replyAddresses(toolName, replyTo, input));
+        addresses.unshift(...await this.replyAddresses(toolName, replyTo, input, accountKnown, deadline));
       }
     }
 
     const distinct = [...new Set(addresses.map((address) => address.trim().toLowerCase()))].slice(0, MAX_ADDRESS_LOOKUPS);
     for (const address of distinct) {
-      if (ids.length >= MAX_SEND_RECIPIENTS) break;
+      if (ids.length >= MAX_SEND_RECIPIENTS || Date.now() >= deadline) break;
       add(await this.contactForAddress(address));
     }
-    return ids.slice(0, MAX_SEND_RECIPIENTS);
   }
 
-  /** The sender first, then the rest of the thread. Self addresses resolve to the principal or Curia and drop out later. */
-  private async replyAddresses(toolName: string, messageId: string, input: Record<string, unknown>): Promise<string[]> {
-    const timeoutMs = this.deps.lookupTimeoutMs ?? SEND_LOOKUP_TIMEOUT_MS;
-    if (toolName === 'email-reply' && this.deps.inboundSender) {
+  /** The sender first, then (unless the reply narrows it) the rest of the thread. Self addresses resolve to the principal or Curia and drop out later. */
+  private async replyAddresses(toolName: string, messageId: string, input: Record<string, unknown>, accountKnown: boolean, deadline: number): Promise<string[]> {
+    const timeoutMs = Math.max(1, deadline - Date.now());
+    if (toolName === 'email-reply' && this.deps.inboundSender && !accountKnown) {
       // Its own try: a failed log query still leaves the mailbox read to answer.
       try {
         const sender = await withTimeout(this.deps.inboundSender(messageId), timeoutMs);
@@ -157,10 +175,13 @@ export class SendRecipientResolver implements SendRecipientSource {
     }
     try {
       const message = toolName === 'email-reply'
-        ? await this.fromCuriaMailbox(messageId, stringField(input, 'account'), timeoutMs)
-        : await this.fromPrincipalMailbox(messageId, stringField(input, 'mailbox'), timeoutMs);
+        ? await this.fromCuriaMailbox(messageId, stringField(input, 'account'), Math.max(1, deadline - Date.now()))
+        : await this.fromPrincipalMailbox(messageId, stringField(input, 'mailbox'), Math.max(1, deadline - Date.now()), deadline);
       if (!message) return [];
-      return [...message.from, ...message.to, ...message.cc].map((p) => p.email);
+      // email-reply's cc: absent is reply-all; any string (even "") limits the To to the sender.
+      const senderOnly = toolName === 'email-reply' && typeof input['cc'] === 'string';
+      const people = senderOnly ? message.from : [...message.from, ...message.to, ...message.cc];
+      return people.map((p) => p.email);
     } catch (err) {
       this.deps.logger.warn(
         { ...grantSafeErrorFields(err), tool: toolName },
@@ -175,13 +196,14 @@ export class SendRecipientResolver implements SendRecipientSource {
     return withTimeout(this.deps.curiaMessage(messageId, account), timeoutMs);
   }
 
-  private async fromPrincipalMailbox(messageId: string, mailboxId: string | undefined, timeoutMs: number): Promise<MessageParticipants | null> {
+  private async fromPrincipalMailbox(messageId: string, mailboxId: string | undefined, timeoutMs: number, deadline: number): Promise<MessageParticipants | null> {
     const mailboxes = this.deps.mailboxes;
     if (!mailboxes) return null;
     return withTimeout((async () => {
       const live = await mailboxes.list();
       const candidates = mailboxId ? live.filter((m) => m.id === mailboxId) : live;
       for (const mailbox of candidates) {
+        if (Date.now() >= deadline) break;
         try {
           const client = await mailboxes.gatewayClient(mailbox.id);
           return await client.getMessage(messageId);

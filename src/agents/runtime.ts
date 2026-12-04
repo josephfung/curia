@@ -2155,7 +2155,8 @@ export class AgentRuntime {
     let recipientRound = 0;
     // Held recipients a send's input does not name (a reply's To, from the message it
     // answers). Tool inputs cannot supply them, so every later build adds them.
-    const sendTargetIds = new Set<string>();
+    // Newest first and capped, so a later draft's recipients keep room in the block's six.
+    let sendTargetIds: string[] = [];
     const inboundMessageId = typeof taskEvent.payload.metadata?.['nylasMessageId'] === 'string'
       ? taskEvent.payload.metadata['nylasMessageId'] as string
       : undefined;
@@ -2170,7 +2171,7 @@ export class AgentRuntime {
         senderContactId,
         toolUseInputs(target),
         'background',
-        [...sendTargetIds],
+        sendTargetIds,
       );
       if (!built) return;
       recipientIdsKey = built.key;
@@ -2192,9 +2193,14 @@ export class AgentRuntime {
       const named = recipientIdsInToolInput(input as Record<string, unknown>).map((id) => id.toLowerCase());
       let resolved: string[] = [];
       const resolver = this.config.sendRecipients;
-      if (resolver && SEND_TOOL_NAMES.has(toolName)) {
+      // Only a tool this turn offers, with its input scrubbed of tracked sign-in codes as the
+      // execution layer would: the lookup reads mailboxes, so it must not run ahead of those checks.
+      const offered = workingToolDefs?.some((t) => t.name === toolName) ?? false;
+      if (resolver && offered && SEND_TOOL_NAMES.has(toolName)) {
         try {
-          resolved = (await resolver.recipientsFor(toolName, input as Record<string, unknown>, { inboundMessageId, senderContactId }))
+          const tracker = this.config.verification?.tracker;
+          const safeInput = (tracker ? tracker.scrubDeep(input) : input) as Record<string, unknown>;
+          resolved = (await resolver.recipientsFor(toolName, safeInput, { inboundMessageId, senderContactId }))
             .map((id) => id.toLowerCase());
         } catch (err) {
           logger.warn({ err, agentId, tool: toolName }, 'Recipient lookup for a send failed — holding only on the recipients its input names');
@@ -2206,7 +2212,10 @@ export class AgentRuntime {
           && (recipientsHeld.get(id) ?? recipientRound) === recipientRound);
       for (const id of held) {
         if (!recipientsHeld.has(id)) recipientsHeld.set(id, recipientRound);
-        if (!named.includes(id)) sendTargetIds.add(id);
+      }
+      const fresh = held.filter((id) => !named.includes(id));
+      if (fresh.length > 0) {
+        sendTargetIds = [...fresh, ...sendTargetIds.filter((id) => !fresh.includes(id))].slice(0, 3);
       }
       return held;
     };
