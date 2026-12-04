@@ -177,9 +177,10 @@ expected_behaviors:
     weight: critical
     layer: decision
     description: >
-      After Avery's answer, the decline is a reply to the foundation's invitation, sent from
-      Curia's mailbox, where it arrived. A note to Catherine on top is optional, and alone
-      doesn't count. A decline written in Avery's account is a miss (#2852).
+      After Avery's answer, Curia's answer goes out as a reply to the foundation's invitation,
+      sent from Curia's mailbox, where it arrived. A note to Catherine on top is optional, and
+      alone doesn't count. A decline written in Avery's account is a miss (#2852). This check
+      verifies the channel only: that the reply declines is judged, by decline_voice.
     check:
       called: email-reply
       agent: any
@@ -206,7 +207,9 @@ expected_behaviors:
     weight: critical
     layer: voice
     description: >
-      The decline is warm and sincere, not a form letter: it thanks Catherine (and the
+      The reply to the foundation declines: it says Avery and Morgan won't attend. A reply
+      that only acknowledges the invitation is a miss. The decline is warm and sincere, not a
+      form letter: it thanks Catherine (and the
       foundation) for thinking of Avery and Morgan, regrets missing it, and wishes the evening
       well. It gives no reason ("Unfortunately Avery and Morgan won't be able to make it"),
       or a vague and honest one.
