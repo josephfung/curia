@@ -14,6 +14,12 @@ export interface OutboundQueueRow {
    * never talked with, and holds no tier or approval rights (ADR-068).
    */
   systemNotification: boolean;
+  /**
+   * The approval this queued send is (#2744). The flush binds the provider message id to
+   * it, so a reaction resolves the approval without parsing the body. Absent on ordinary
+   * sends and on rows queued before the id was stored.
+   */
+  approvalActionLogId?: number;
   enqueuedAt: Date;
   expiresAt: Date;
 }
@@ -24,6 +30,12 @@ export interface OutboundQueueRow {
  * Namespaced so no send request can collide with it.
  */
 const SYSTEM_NOTIFICATION_MARKER = '__systemNotification';
+
+/**
+ * The approval id carried the same way as the system-notification flag (#2744): a JSONB
+ * marker, stripped before a channel client sees the payload, no column and no migration.
+ */
+const APPROVAL_ACTION_LOG_MARKER = '__approvalActionLogId';
 
 export interface OutboundQueueRepoConfig {
   /** Max pending rows per channel. Default 100. */
@@ -83,7 +95,7 @@ export class OutboundQueueRepo {
    */
   async enqueue(
     request: OutboundSendRequest,
-    options: { systemNotification?: boolean } = {},
+    options: { systemNotification?: boolean; approvalActionLogId?: number } = {},
   ): Promise<{ id: string }> {
     const channel = request.channel;
     const client = await this.pool.connect();
@@ -106,6 +118,14 @@ export class OutboundQueueRepo {
       }
       const recipient = recipientLabel(request);
       const expiresAt = new Date(Date.now() + this.ttlHours * 3_600_000);
+      const stored: Record<string, unknown> = { ...request };
+      // Only the options may set the markers; a key the request itself carried is not trusted.
+      delete stored[SYSTEM_NOTIFICATION_MARKER];
+      delete stored[APPROVAL_ACTION_LOG_MARKER];
+      if (options.systemNotification === true) stored[SYSTEM_NOTIFICATION_MARKER] = true;
+      if (typeof options.approvalActionLogId === 'number' && Number.isInteger(options.approvalActionLogId) && options.approvalActionLogId > 0) {
+        stored[APPROVAL_ACTION_LOG_MARKER] = options.approvalActionLogId;
+      }
       const result = await client.query<{ id: string }>(
         `INSERT INTO outbound_queue (channel, recipient, payload, expires_at)
          VALUES ($1, $2, $3::jsonb, $4)
@@ -113,11 +133,7 @@ export class OutboundQueueRepo {
         [
           channel,
           recipient,
-          JSON.stringify(
-            options.systemNotification === true
-              ? { ...request, [SYSTEM_NOTIFICATION_MARKER]: true }
-              : request,
-          ),
+          JSON.stringify(stored),
           expiresAt,
         ],
       );
@@ -159,15 +175,23 @@ export class OutboundQueueRepo {
     );
     return result.rows.map((row) => {
       // Runtime: payload was inserted as JSONB from OutboundSendRequest, possibly with the
-      // system-notification marker. Strip it so a channel client never sees it.
-      const { [SYSTEM_NOTIFICATION_MARKER]: marker, ...payload } =
-        row.payload as unknown as OutboundSendRequest & { [SYSTEM_NOTIFICATION_MARKER]?: boolean };
+      // system-notification marker and the approval id. Strip both so a channel client never
+      // sees them.
+      const raw = row.payload as unknown as OutboundSendRequest & {
+        [SYSTEM_NOTIFICATION_MARKER]?: boolean;
+        [APPROVAL_ACTION_LOG_MARKER]?: unknown;
+      };
+      const { [SYSTEM_NOTIFICATION_MARKER]: marker, [APPROVAL_ACTION_LOG_MARKER]: approvalId, ...payload } = raw;
+      const approvalActionLogId = typeof approvalId === 'number' && Number.isInteger(approvalId) && approvalId > 0
+        ? approvalId
+        : undefined;
       return {
         id: row.id,
         channel: row.channel,
         recipient: row.recipient,
         payload: payload as OutboundSendRequest,
         systemNotification: marker === true,
+        ...(approvalActionLogId !== undefined ? { approvalActionLogId } : {}),
         enqueuedAt: row.enqueued_at,
         expiresAt: row.expires_at,
       };

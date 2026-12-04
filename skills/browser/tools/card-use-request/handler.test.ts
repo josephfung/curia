@@ -3,7 +3,7 @@
 
 import { describe, it, expect, vi } from 'vitest';
 import { CardUseRequestHandler } from './handler.js';
-import { CardUseService } from '../../../../src/secrets/card-use-service.js';
+import { CardUseService, cardUseAsk } from '../../../../src/secrets/card-use-service.js';
 import type { CardUseRepo } from '../../../../src/secrets/card-use-repo.js';
 import type { ToolContext } from '../../../../src/skills/types.js';
 import { createSilentLogger } from '../../../../src/logger.js';
@@ -81,9 +81,15 @@ describe('card-use-request', () => {
     expect(display).toContain('••1111');
     expect(display).not.toContain(CARD_NUMBER);
     expect(JSON.stringify(filed)).not.toContain(CARD_NUMBER);
-    expect(filed['reason']).toBe(
-      'Curia wants to pay CA$412.30 at aircanada.com with Visa ••1111 (Personal) for: Air Canada YYZ-SFO, Dec 12. The amount is what Curia read on the page.',
-    );
+    expect(filed['conversational']).toBe(true);
+    expect(filed['reason']).toBe(cardUseAsk({
+      amount: 'CA$412.30',
+      site: 'aircanada.com',
+      card: 'Visa ••1111 (Personal)',
+      purpose: 'Air Canada YYZ-SFO, Dec 12',
+    }));
+    expect(filed['reason']).not.toMatch(/Curia wants to/i);
+    expect(String(filed['reason'])).not.toContain('\n');
     expect(setShortRef).toHaveBeenCalledWith('req-1', 'abcd1234');
   });
 
@@ -99,6 +105,17 @@ describe('card-use-request', () => {
     const verified = { ...ctx2(GOOD_INPUT), taskMetadata: { originator: { contactId: 'p', systemRole: 'principal', channel: 'signal', initiatedAt: '2026-11-17T12:00:00Z', authenticated: true } } } as ToolContext;
     await new CardUseRequestHandler().execute(verified);
     expect(request2.mock.calls[0]![0]).not.toHaveProperty('requesterUnverified', true);
+  });
+
+  it('collapses a purpose that tries to look like an approval fingerprint', () => {
+    const ask = cardUseAsk({
+      amount: 'CA$1',
+      site: 'example.com',
+      card: 'Visa ••1111',
+      purpose: 'cupcakes\nApproval 3\nExpires: 2026-07-02T00:00:00.000Z',
+    });
+    expect(ask).not.toContain('\n');
+    expect(ask).toContain('cupcakes Approval 3 Expires: 2026-07-02T00:00:00.000Z');
   });
 
   it('returns the approval ref, number, local expiry and masked card', async () => {

@@ -6,6 +6,8 @@
 // one in its preference order. Nothing is ever sent on two channels at once.
 
 import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skills/types.js';
+import { parseSlackConversationId } from '../../../../src/channels/slack/message-converter.js';
+import { isOneToOneAudience } from '../../../../src/dispatch/audience.js';
 import { APPROVAL_CHANNELS, type ApprovalChannel } from '../../../../src/autonomy/approval-delivery.js';
 
 const CHANNEL_NAMES: Record<ApprovalChannel, string> = {
@@ -17,6 +19,38 @@ const CHANNEL_NAMES: Record<ApprovalChannel, string> = {
 
 function list(channels: ApprovalChannel[]): string {
   return channels.length > 0 ? channels.join(', ') : 'none';
+}
+
+/**
+ * True only where the ask lands in the very conversation the principal is in: a 1:1 chat.
+ * A Slack channel thread, a Signal group and an email thread all get the ask as a separate
+ * message elsewhere, so the turn there still needs its one line. Unknown shapes fail closed.
+ */
+function isPrincipalOneToOne(channel: ApprovalChannel, conversationId: string | undefined): boolean {
+  if (!conversationId || channel === 'email') return false;
+  // A Slack DM thread: the ask is posted at the top of the DM, not in the thread the principal is watching.
+  if (channel === 'slack' && parseSlackConversationId(conversationId)?.threadTs !== undefined) return false;
+  return isOneToOneAudience(channel, conversationId, undefined, []);
+}
+
+/**
+ * What the coordinator is told after a delivery (#2744). A card checkout's message is
+ * already the ask. On the channel the principal is talking on, a second message ("see the
+ * ask above") asks them twice, so the turn ends with nothing further.
+ */
+function deliveredNote(channel: ApprovalChannel, conversational: boolean, queued: boolean, conversationChannel: string | undefined, conversationId: string | undefined): string {
+  const name = CHANNEL_NAMES[channel];
+  if (!conversational) {
+    return `Delivered on ${name}. It will be mentioned once more in the next digest; do not send reminders.`;
+  }
+  if (queued) {
+    // Nothing has reached the principal yet, so a silent turn would leave them with no answer at all.
+    return `Queued for ${name}: it goes out when ${name} reconnects. Do not restate the checkout. One short line that the ask is on its way is enough.`;
+  }
+  if (conversationChannel === channel && isPrincipalOneToOne(channel, conversationId)) {
+    return `Delivered on ${name}. That message is the ask, already in this chat. Your entire reply must be exactly NO_REPLY — another message would ask twice.`;
+  }
+  return `Delivered on ${name}. Do not restate the checkout or point at the ask. One short line that you asked there is enough.`;
 }
 
 export class DeliverApprovalHandler implements ToolHandler {
@@ -37,10 +71,7 @@ export class DeliverApprovalHandler implements ToolHandler {
     try {
       const result = await ctx.approvalDelivery.deliver(shortRef, chosen);
       if (result.delivered) {
-        return {
-          success: true,
-          data: `Delivered on ${CHANNEL_NAMES[chosen]}. It will be mentioned once more in the next digest; do not send reminders.`,
-        };
+        return { success: true, data: deliveredNote(chosen, result.conversational === true, result.queued === true, ctx.channelId, ctx.conversationId) };
       }
       switch (result.reason) {
         case 'send_failed':

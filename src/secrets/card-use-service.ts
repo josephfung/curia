@@ -30,6 +30,25 @@ const PUBLISH_RETRY_DELAY_MS = 200;
 /** The name of the internal tool a card-use approval replays. */
 export const CARD_USE_CONFIRM_TOOL = 'card-use-confirm';
 
+/** One line of page or card text: a newline must not forge an approval fingerprint (#2744). */
+function oneLine(value: string): string {
+  return value.replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * The principal-facing facts of a card checkout (#2744). First person, one paragraph.
+ * The delivery closer (how to answer, how long it is held) is added when the message is sent,
+ * because that depends on the channel.
+ */
+export function cardUseAsk(facts: { amount: string; site: string; card: string; purpose: string }): string {
+  const amount = oneLine(facts.amount);
+  const site = oneLine(facts.site);
+  const card = oneLine(facts.card);
+  const purpose = oneLine(facts.purpose).replace(/[.?!]+$/u, '');
+  const bought = purpose.length > 0 ? ` for ${purpose}` : '';
+  return `The checkout is ready to go. The page shows ${amount} at ${site} with ${card}${bought}. I can't process the payment without your approval.`;
+}
+
 /**
  * The card-use request an approval row answers, or null for any other row. The deny, dismiss
  * and expiry paths use it to settle the request and resume the conversation.
@@ -140,9 +159,10 @@ export class CardUseService implements CardUseCapability {
       // What the principal sees: the masked card, never the number.
       displayInput: { card, site: siteDomain, amount: input.amount, purpose: input.purpose },
       actionRisk: 'critical',
-      reason:
-        `Curia wants to pay ${input.amount} at ${siteDomain} with ${card} for: ${input.purpose}. ` +
-        'The amount is what Curia read on the page.',
+      // The whole ask (#2744): first person, the facts, no "Curia wants to…". The closer is added
+      // at delivery, once the channel is known.
+      conversational: true,
+      reason: cardUseAsk({ amount: input.amount, site: siteDomain, card, purpose: input.purpose }),
       expiresInMs: CARD_USE_APPROVAL_TTL_MS,
       taskId: ctx.taskEventId,
       conversationId: ctx.conversationId,

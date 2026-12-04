@@ -58,7 +58,7 @@ export function unverifiedChannelLabel(channel: string): string {
 }
 
 export type DeliverResult =
-  | { delivered: true; channel: ApprovalChannel }
+  | { delivered: true; channel: ApprovalChannel; conversational?: boolean; queued?: boolean }
   | {
     delivered: false;
     /**
@@ -82,6 +82,11 @@ export interface ApprovalDisplay {
    * against); this one is only checked against it.
    */
   approvalNumber?: number | null;
+  /**
+   * A card checkout (#2744). The preamble is the whole ask, in the first person. The message
+   * shows no approval number and no expiry timestamp; a reaction binds by message id.
+   */
+  conversational?: boolean;
 }
 
 export interface ApprovalDeliveryDeps {
@@ -101,6 +106,41 @@ export interface ApprovalDeliveryDeps {
 const MAX_DISPLAYS = 500;
 
 const REACT_CTA = 'React 👍 to approve or 👎 to deny this request.';
+
+/** The tool a card checkout's approval replays. Matched by name to avoid an import cycle. */
+const CARD_USE_CONFIRM_TOOL = 'card-use-confirm';
+
+/**
+ * How long a short-lived ask is still good for, as a sentence. Empty when there is no expiry,
+ * it has already passed, or more than 90 minutes remain (a clock time would be the honest
+ * phrasing there). A card checkout's 30 minutes always gets the sentence. No ISO timestamp (#2744).
+ */
+function holdSentence(expiresAt: Date | null, now = Date.now()): string {
+  if (!expiresAt) return '';
+  const minutes = Math.round((expiresAt.getTime() - now) / 60_000);
+  if (minutes <= 0 || minutes > 90) return '';
+  const span = minutes === 1 ? '1 minute' : `${minutes} minutes`;
+  return `I'll hold this for about ${span}. `;
+}
+
+/** The closer of a card-checkout ask: either way of answering, then the question (#2744). */
+export function conversationalClose(channel: ApprovalChannel, expiresAt: Date | null, now = Date.now()): string {
+  const how = channel === 'signal' || channel === 'slack'
+    ? 'A thumbs-up or a yes is enough. '
+    : 'A yes or a no is enough. ';
+  return `${holdSentence(expiresAt, now)}${how}Am I good to proceed?`;
+}
+
+/**
+ * The ask after a restart, when the raise-time wording is gone. The stored description is
+ * "Pay <amount> at <site> with <card> for: <purpose>".
+ */
+function cardUseFallbackPreamble(description: string | null): string {
+  // One line: the purpose is free text, and a line break in it could start a line that looks like
+  // another approval's fingerprint to the delivered-message binder.
+  const facts = (description ?? 'this checkout').replace(/\s+/gu, ' ').trim().replace(/^Pay\s+/u, '').replace(/[.?!]+$/u, '');
+  return `The checkout is ready to go. The page shows ${facts}. I can't process the payment without your approval.`;
+}
 
 /** Leads every unverified-request approval, whoever raised it. */
 export const UNVERIFIED_REQUEST_NOTE =
@@ -199,15 +239,16 @@ export class ApprovalDelivery {
     try {
       // isSystemNotification: an approval must reach the principal even below the send
       // threshold it is asking about. skipNotificationOnBlock: a blocked approval must not
-      // report itself.
-      const result = await this.deps.outboundGateway.send(request, { isSystemNotification: true, skipNotificationOnBlock: true });
+      // report itself. approvalActionLogId rides with a queued send so the flush can bind it.
+      const result = await this.deps.outboundGateway.send(request, this.sendOptions(row.id));
       if (result.success) {
         messageId = result.messageId;
         threadId = result.threadId;
         // Durably queued while the transport is down (#1380): it goes out on reconnect, so
         // the claim stands. messageId is then a queue row id, not the provider's, so it is
-        // not bound; the reaction mapper binds the real message from its "Approval <n>" (or,
-        // unnumbered, "Reference:") line when it is actually delivered.
+        // not bound. The queue row carries this approval's id, and the flush binds the real
+        // message from that. The "Approval <n>" (or, unnumbered, "Reference:") line remains a
+        // fallback for a row queued before that id was stored.
         queued = result.queued === true;
       } else {
         failure = result.blockedReason ?? 'send failed';
@@ -247,7 +288,7 @@ export class ApprovalDelivery {
       }
     }
     logger.info({ rowId: row.id, shortRef, channel, queued }, queued ? 'approval-delivery: queued until the channel reconnects' : 'approval-delivery: delivered');
-    return { delivered: true, channel };
+    return { delivered: true, channel, ...(this.isConversational(row) ? { conversational: true } : {}), ...(queued ? { queued: true } : {}) };
   }
 
   /**
@@ -292,7 +333,7 @@ export class ApprovalDelivery {
         }
         claimedRowId = row.id;
       }
-      const result = await this.deps.outboundGateway.send(request, { isSystemNotification: true, skipNotificationOnBlock: true });
+      const result = await this.deps.outboundGateway.send(request, this.sendOptions(row.id));
       if (!result.success) {
         await undo();
         logger.warn({ rowId: row.id, channel, failure: result.blockedReason }, 'approval-delivery: re-send for verification failed');
@@ -306,7 +347,7 @@ export class ApprovalDelivery {
         }
       }
       logger.info({ rowId: row.id, channel, answeredOn }, 'approval-delivery: re-sent for verification after an unverified answer');
-      return { delivered: true, channel };
+      return { delivered: true, channel, ...(this.isConversational(row) ? { conversational: true } : {}) };
     } catch (err) {
       logger.error({ err, answeredOn }, 'approval-delivery: re-send for verification failed');
       await undo();
@@ -410,9 +451,15 @@ export class ApprovalDelivery {
       );
     }
     const reactable = channel === 'signal' || channel === 'slack';
+    const conversational = this.isConversational(row);
+    // After a restart the registered wording is gone. A card checkout is still said in the
+    // first person, from the description the row kept.
+    const preamble = conversational && registered?.conversational !== true
+      ? cardUseFallbackPreamble(row.description)
+      : display.preamble;
     const leads = [lead, row.requesterUnverified === true ? UNVERIFIED_REQUEST_NOTE : undefined].filter((l): l is string => l !== undefined);
     const body = buildApprovalNotificationBody({
-      preamble: [...leads, display.preamble].join('\n\n'),
+      preamble: [...leads, preamble].join('\n\n'),
       shortRef: row.shortRef ?? String(row.id),
       approvalNumber,
       expiresAt: row.expiresAt ?? new Date(),
@@ -421,13 +468,27 @@ export class ApprovalDelivery {
       // Every channel here is one of the principal's own verified identities.
       recipientTier: 'principal',
       ...(display.extraLines ? { extraLines: display.extraLines } : {}),
-      callToAction: reactable ? REACT_CTA : approvalNumber != null ? replyByNumberCta(approvalNumber) : REPLY_CTA,
+      ...(conversational ? { conversational: true } : {}),
+      callToAction: conversational
+        ? conversationalClose(channel, row.expiresAt)
+        : reactable ? REACT_CTA : approvalNumber != null ? replyByNumberCta(approvalNumber) : REPLY_CTA,
       logger: this.deps.logger,
     });
     if (channel === 'email') {
       return { channel: 'email', to: recipient, subject: `Approval needed — ${row.description ?? row.toolName}`, body };
     }
     return this.plainRequest(channel, recipient, body);
+  }
+
+  /** A card checkout, registered as one or recognized by the tool it replays (#2744). */
+  private isConversational(row: ActionLogRow): boolean {
+    const registered = row.shortRef ? this.displays.get(row.shortRef) : undefined;
+    return registered?.conversational === true || row.toolName === CARD_USE_CONFIRM_TOOL;
+  }
+
+  /** Options for an approval send. The id lets a queued flush bind the real message. */
+  private sendOptions(rowId: number): { isSystemNotification: true; skipNotificationOnBlock: true; approvalActionLogId: number } {
+    return { isSystemNotification: true, skipNotificationOnBlock: true, approvalActionLogId: rowId };
   }
 
   /** A plain message to the principal on an approval channel. */

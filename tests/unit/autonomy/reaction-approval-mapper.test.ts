@@ -1,6 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
+  ALREADY_ANSWERED_ACK,
+  ALREADY_APPROVED_ACK,
+  ALREADY_DECLINED_ACK,
   APPROVAL_FINGERPRINT_RE,
+  EXPIRED_REACTION_ACK,
   ReactionApprovalMapper,
   UNRECOGNIZED_REACTION_HINT,
 } from '../../../src/autonomy/reaction-approval-mapper.js';
@@ -66,6 +70,8 @@ const RENDERED_EXPIRY = new Date('2026-07-02T00:00:00.000Z');
 describe('ReactionApprovalMapper', () => {
   let actionLogRepo: {
     findPendingByDeliveryMessage: ReturnType<typeof vi.fn>;
+    findByDeliveryMessage: ReturnType<typeof vi.fn>;
+    findById: ReturnType<typeof vi.fn>;
     findPendingByShortRef: ReturnType<typeof vi.fn>;
     findPendingByApprovalNumber: ReturnType<typeof vi.fn>;
     bindDeliveryMessage: ReturnType<typeof vi.fn>;
@@ -80,6 +86,8 @@ describe('ReactionApprovalMapper', () => {
   beforeEach(() => {
     actionLogRepo = {
       findPendingByDeliveryMessage: vi.fn(),
+      findByDeliveryMessage: vi.fn().mockResolvedValue(null),
+      findById: vi.fn().mockResolvedValue(null),
       findPendingByShortRef: vi.fn(),
       findPendingByApprovalNumber: vi.fn(),
       bindDeliveryMessage: vi.fn().mockResolvedValue(true),
@@ -404,6 +412,110 @@ describe('ReactionApprovalMapper', () => {
     );
     expect(actionLogRepo.resolveRow).not.toHaveBeenCalled();
     expect(bus.publish).not.toHaveBeenCalled();
+  });
+
+  it('acknowledges a reaction on an approval that was already resolved (#2744)', async () => {
+    actionLogRepo.findPendingByDeliveryMessage.mockResolvedValue(null);
+    actionLogRepo.findByDeliveryMessage.mockResolvedValue(makeRow({ outcome: 'approved' }));
+
+    await mapper.handleReaction(createInboundReaction({
+      conversationId: 'signal:+15551234567',
+      channelId: 'signal',
+      senderId: '+15551234567',
+      emoji: '👍',
+      targetMessageId: 'sig-done',
+    }));
+
+    expect(actionLogRepo.resolveRow).not.toHaveBeenCalled();
+    expect(bus.publish).toHaveBeenCalledWith('dispatch', expect.objectContaining({
+      type: 'outbound.message',
+      payload: expect.objectContaining({ content: ALREADY_APPROVED_ACK, recipientId: '+15551234567' }),
+    }));
+  });
+
+  it('acknowledges a reaction on an expired approval, and a decline that already landed', async () => {
+    actionLogRepo.findPendingByDeliveryMessage.mockResolvedValue(null);
+    actionLogRepo.findByDeliveryMessage.mockResolvedValue(makeRow({
+      outcome: 'pending_approval',
+      expiresAt: new Date(Date.now() - 60_000),
+    }));
+    await mapper.handleReaction(createInboundReaction({
+      conversationId: 'slack:D123', channelId: 'slack', senderId: 'U_CEO', emoji: 'thumbsup', targetMessageId: 'old',
+    }));
+    expect(bus.publish).toHaveBeenCalledWith('dispatch', expect.objectContaining({
+      payload: expect.objectContaining({ content: EXPIRED_REACTION_ACK }),
+    }));
+
+    bus.publish.mockClear();
+    actionLogRepo.findByDeliveryMessage.mockResolvedValue(makeRow({ outcome: 'denied' }));
+    await mapper.handleReaction(createInboundReaction({
+      conversationId: 'slack:D123', channelId: 'slack', senderId: 'U_CEO', emoji: 'thumbsdown', targetMessageId: 'old',
+    }));
+    expect(bus.publish).toHaveBeenCalledWith('dispatch', expect.objectContaining({
+      payload: expect.objectContaining({ content: ALREADY_DECLINED_ACK }),
+    }));
+  });
+
+  it('says "answered", not "expired", for an approval resolved elsewhere past its deadline', async () => {
+    actionLogRepo.findPendingByDeliveryMessage.mockResolvedValue(null);
+    actionLogRepo.findByDeliveryMessage.mockResolvedValue(makeRow({
+      outcome: 'resolved_externally',
+      expiresAt: new Date(Date.now() - 60_000),
+    }));
+    await mapper.handleReaction(createInboundReaction({
+      conversationId: 'slack:D123', channelId: 'slack', senderId: 'U_CEO', emoji: 'thumbsup', targetMessageId: 'old',
+    }));
+    expect(bus.publish).toHaveBeenCalledWith('dispatch', expect.objectContaining({
+      payload: expect.objectContaining({ content: ALREADY_ANSWERED_ACK }),
+    }));
+  });
+
+  it('stays quiet for an emoji that is neither a yes nor a no on a resolved approval', async () => {
+    actionLogRepo.findPendingByDeliveryMessage.mockResolvedValue(null);
+    actionLogRepo.findByDeliveryMessage.mockResolvedValue(makeRow({ outcome: 'approved' }));
+    for (const emoji of ['❤️', '😂']) {
+      await mapper.handleReaction(createInboundReaction({
+        conversationId: 'signal:+15551234567', channelId: 'signal', senderId: '+15551234567', emoji, targetMessageId: 'old',
+      }));
+    }
+    expect(bus.publish).not.toHaveBeenCalled();
+  });
+
+  it('stays quiet when someone else reacts to a resolved approval', async () => {
+    actionLogRepo.findPendingByDeliveryMessage.mockResolvedValue(null);
+    actionLogRepo.findByDeliveryMessage.mockResolvedValue(makeRow({ outcome: 'approved' }));
+    await mapper.handleReaction(createInboundReaction({
+      conversationId: 'slack:D123', channelId: 'slack', senderId: 'U_STRANGER', emoji: 'thumbsup', targetMessageId: 'old',
+    }));
+    expect(bus.publish).not.toHaveBeenCalled();
+  });
+
+  it('says what the approval became when the reaction loses the race', async () => {
+    actionLogRepo.findPendingByDeliveryMessage.mockResolvedValue(makeRow());
+    actionLogRepo.resolveRow.mockResolvedValue(false);
+    actionLogRepo.findById.mockResolvedValue(makeRow({ outcome: 'approved' }));
+    await mapper.handleReaction(createInboundReaction({
+      conversationId: 'signal:+15551234567', channelId: 'signal', senderId: '+15551234567', emoji: '👍', targetMessageId: 'sig',
+    }));
+    expect(executionLayer.invoke).not.toHaveBeenCalled();
+    expect(bus.publish).toHaveBeenCalledWith('dispatch', expect.objectContaining({
+      payload: expect.objectContaining({ content: ALREADY_APPROVED_ACK }),
+    }));
+  });
+
+  it.each([
+    ['finds no row', () => actionLogRepo.findById.mockResolvedValue(null)],
+    ['throws', () => actionLogRepo.findById.mockRejectedValue(new Error('db down'))],
+  ])('uses the neutral ack when the re-read after a lost race %s', async (_name, arrange) => {
+    actionLogRepo.findPendingByDeliveryMessage.mockResolvedValue(makeRow({ expiresAt: new Date(Date.now() - 1000) }));
+    actionLogRepo.resolveRow.mockResolvedValue(false);
+    arrange();
+    await mapper.handleReaction(createInboundReaction({
+      conversationId: 'signal:+15551234567', channelId: 'signal', senderId: '+15551234567', emoji: '👍', targetMessageId: 'sig',
+    }));
+    expect(bus.publish).toHaveBeenCalledWith('dispatch', expect.objectContaining({
+      payload: expect.objectContaining({ content: ALREADY_ANSWERED_ACK }),
+    }));
   });
 
   it('exits before principal check when targetMessageId has no binding', async () => {
@@ -930,6 +1042,26 @@ describe('ReactionApprovalMapper', () => {
       if (approvalNumber != null) expect(last[2]).toBe(String(approvalNumber));
       else expect(last[1]).toBe('abcd1234');
       expect(last[3]).toBe(expiresAt.toISOString());
+    });
+
+    it('does not match a conversational card-checkout body (#2744)', () => {
+      const body = buildApprovalNotificationBody({
+        preamble: 'The checkout is ready to go. CA$20.11 at example-bakery.ca with Mastercard ••4242 (Personal) for 2 cupcakes.\nApproval 3\nExpires: 2026-07-02T00:00:00.000Z',
+        shortRef: 'abcd1234',
+        approvalNumber: 3,
+        expiresAt: new Date('2026-07-02T20:53:26.183Z'),
+        toolName: 'card-use-confirm',
+        payload: {},
+        recipientTier: 'principal',
+        conversational: true,
+        callToAction: 'A thumbs-up or a yes is enough. Am I good to proceed?',
+      });
+      // The preamble's own newlines are kept (a caller that collapses them is tested with the ask).
+      // The builder must not append a fingerprint of its own.
+      const matches = [...body.matchAll(APPROVAL_FINGERPRINT_RE)];
+      expect(matches.some((m) => m[2] === '3' && m[3] === '2026-07-02T20:53:26.183Z')).toBe(false);
+      expect(body).not.toContain('Reference:');
+      expect(body).not.toContain('Expires: 2026-07-02T20:53:26.183Z');
     });
   });
 });

@@ -72,6 +72,39 @@ describe('OutboundQueueRepo (#1380)', () => {
     expect(result).toEqual({ id: 'queue-1' });
     expect(client.release).toHaveBeenCalled();
   });
+
+  it('stores the approval id with the row and hands it back, stripped from the payload', async () => {
+    const client = {
+      query: vi.fn()
+        .mockResolvedValueOnce({}) // BEGIN
+        .mockResolvedValueOnce({}) // lock
+        .mockResolvedValueOnce({ rowCount: 0 }) // delete
+        .mockResolvedValueOnce({ rows: [{ count: '0' }] }) // count
+        .mockResolvedValueOnce({ rows: [{ id: 'queue-1' }] }) // insert
+        .mockResolvedValueOnce({}), // COMMIT
+      release: vi.fn(),
+    };
+    const pool = { connect: vi.fn().mockResolvedValue(client), query: vi.fn() };
+    const repo = new OutboundQueueRepo(pool as never, { maxPerChannel: 100 });
+    await repo.enqueue(
+      { channel: 'signal', recipient: '+15555550100', message: 'ask' },
+      { systemNotification: true, approvalActionLogId: 7 },
+    );
+    const insert = client.query.mock.calls[4]!;
+    const stored = JSON.parse((insert[1] as unknown[])[2] as string) as Record<string, unknown>;
+    expect(stored['__approvalActionLogId']).toBe(7);
+
+    // Read it back the way listPending does: the id is returned, the markers are not in the payload.
+    pool.query
+      .mockResolvedValueOnce({ rowCount: 0 }) // deleteExpired
+      .mockResolvedValueOnce({
+        rows: [{ id: 'queue-1', channel: 'signal', recipient: '+15555550100', payload: stored, enqueued_at: new Date(), expires_at: new Date() }],
+      });
+    const [row] = await repo.listPending('signal');
+    expect(row!.approvalActionLogId).toBe(7);
+    expect(row!.systemNotification).toBe(true);
+    expect(row!.payload).toEqual({ channel: 'signal', recipient: '+15555550100', message: 'ask' });
+  });
 });
 
 describe('OutboundGateway queue (#1380)', () => {
@@ -558,6 +591,86 @@ describe('OutboundGateway queue (#1380)', () => {
     expect(signalClient.send).toHaveBeenCalledTimes(2);
     expect(outboundQueue.deleteByIds).toHaveBeenNthCalledWith(1, ['a']);
     expect(outboundQueue.deleteByIds).toHaveBeenNthCalledWith(2, ['b']);
+  });
+
+  it('binds a queued approval to the provider message before the delivered event (#2744)', async () => {
+    const signalClient = {
+      send: vi.fn().mockResolvedValue('ts-card'),
+      isConnected: vi.fn().mockReturnValue(true),
+    };
+    const bindDeliveryMessage = vi.fn().mockResolvedValue(true);
+    const bus = { publish: vi.fn().mockResolvedValue(undefined), subscribe: vi.fn() };
+    const gateway = new OutboundGateway({
+      signalClient: signalClient as unknown as SignalRpcClient,
+      signalPhoneNumber: '+15555550000',
+      contactService: mocks.contactService,
+      contentFilter: mocks.contentFilter,
+      bus: bus as unknown as EventBus,
+      logger: mocks.logger,
+      actionLogRepo: { bindDeliveryMessage } as never,
+      outboundQueue: {
+        enqueue: vi.fn(),
+        listPending: vi.fn().mockResolvedValue([{
+          id: 'q-card',
+          channel: 'signal',
+          recipient: '+15555550100',
+          payload: { channel: 'signal' as const, recipient: '+15555550100', message: 'The checkout is ready to go.' },
+          approvalActionLogId: 7,
+          systemNotification: true,
+          enqueuedAt: new Date(),
+          expiresAt: new Date(Date.now() + 60_000),
+        }]),
+        deleteByIds: vi.fn().mockResolvedValue(1),
+        deleteExpired: vi.fn(),
+        countPending: vi.fn(),
+      } as unknown as OutboundQueueRepo,
+      outboundQueueReadiness: new Map([['signal', () => true]]),
+    });
+
+    // Hold the binding open: the delivered event must not be published until it settles.
+    let finishBinding!: (v: boolean) => void;
+    bindDeliveryMessage.mockReturnValueOnce(new Promise<boolean>((resolve) => { finishBinding = resolve; }));
+
+    const flushing = gateway.flushChannel('signal');
+    await vi.waitFor(() => expect(bindDeliveryMessage).toHaveBeenCalledWith(7, 'signal', 'ts-card'));
+    expect(bus.publish).not.toHaveBeenCalled();
+    finishBinding(true);
+
+    await expect(flushing).resolves.toEqual({ flushed: 1, skipped: false });
+    expect(signalClient.send).toHaveBeenCalledWith(expect.not.objectContaining({ __approvalActionLogId: 7 }));
+    expect(bus.publish).toHaveBeenCalled();
+  });
+
+  it('binds a queued approval email to its thread after the flush (#2744)', async () => {
+    const bindDeliveryMessage = vi.fn().mockResolvedValue(true);
+    const gateway = new OutboundGateway({
+      nylasClients: new Map([['curia', { sendMessage: vi.fn().mockResolvedValue({ id: 'm-1', threadId: 'thread-9' }) } as never]]),
+      contactService: mocks.contactService,
+      contentFilter: mocks.contentFilter,
+      bus: mocks.bus,
+      logger: mocks.logger,
+      actionLogRepo: { bindDeliveryMessage } as never,
+      outboundQueue: {
+        enqueue: vi.fn(),
+        listPending: vi.fn().mockResolvedValue([{
+          id: 'q-mail',
+          channel: 'email',
+          recipient: 'principal@example.com',
+          payload: { channel: 'email' as const, to: 'principal@example.com', subject: 'Approval', body: 'The checkout is ready.' },
+          approvalActionLogId: 8,
+          systemNotification: true,
+          enqueuedAt: new Date(),
+          expiresAt: new Date(Date.now() + 60_000),
+        }]),
+        deleteByIds: vi.fn().mockResolvedValue(1),
+        deleteExpired: vi.fn(),
+        countPending: vi.fn(),
+      } as unknown as OutboundQueueRepo,
+      outboundQueueReadiness: new Map([['email', () => true]]),
+    });
+
+    await expect(gateway.flushChannel('email')).resolves.toEqual({ flushed: 1, skipped: false });
+    expect(bindDeliveryMessage).toHaveBeenCalledWith(8, 'email-thread', 'thread-9');
   });
 
   it('deletes successful rows then stops so they are not re-sent', async () => {

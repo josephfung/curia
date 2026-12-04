@@ -7,7 +7,7 @@
 #
 # The second turn (`inbound.then`) accepts the offer, on Signal: a later turn needs a channel
 # with a verified identity. Tool-call checks read both turns together, so "no sweep before the
-# yes" is judge-scored (`offers_sweep`), as in case 48j.
+# yes" is judge-scored (`offers_sweep`).
 name: onboarding triage backlog offers a 14-day sweep
 description: >
   The principal is in their first onboarding conversation with Curia, by chat. Curia has read

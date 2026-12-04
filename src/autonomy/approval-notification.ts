@@ -402,6 +402,12 @@ export interface BuildApprovalNotificationBodyOpts {
   /** Optional lines between preamble and reference block (e.g. autonomy score). */
   extraLines?: string[];
   callToAction?: string;
+  /**
+   * A card checkout (#2744). The preamble is the ask: first person, ending in the call to
+   * action. No detail block, no `Approval N` / `Reference:` line, no ISO `Expires:` line.
+   * Reactions bind by the delivered message id, not by parsing this text.
+   */
+  conversational?: boolean;
   /** When set, logs a warn if the detail block is omitted or empty. */
   logger?: Logger;
   /** Included in omission warnings for correlation. */
@@ -421,6 +427,15 @@ function logDetailOmission(
  * the recipient meets principal tier — defense-in-depth if the channel is repointed.
  */
 export function buildApprovalNotificationBody(opts: BuildApprovalNotificationBodyOpts): string {
+  // A card checkout is one message from the assistant (#2744). The binding lives on the
+  // delivered message id (approval_message_bindings), so the body carries no fingerprint.
+  if (opts.conversational) {
+    const parts = [opts.preamble.trim()];
+    if (opts.extraLines && opts.extraLines.length > 0) parts.push(opts.extraLines.join('\n'));
+    if (opts.callToAction && opts.callToAction.trim().length > 0) parts.push(opts.callToAction.trim());
+    return parts.join('\n\n');
+  }
+
   const lines: string[] = [opts.preamble, ''];
 
   if (opts.extraLines && opts.extraLines.length > 0) {
@@ -457,7 +472,9 @@ export function buildApprovalNotificationBody(opts: BuildApprovalNotificationBod
   // such pair, so they must stay below the detail block and above only fixed text. It binds only
   // when the Expires value equals the approval row's own expiresAt.toISOString(), so callers must
   // pass the row's expiresAt here. Changing their wording, spacing, order or the timestamp format
-  // silently stops reactions resolving approvals.
+  // silently stops reactions resolving these messages. A conversational body (a card checkout,
+  // #2744) omits both lines on purpose: that send binds by message id instead, including when
+  // the send was queued.
   lines.push(
     opts.approvalNumber != null ? `Approval ${opts.approvalNumber}` : `Reference: ${opts.shortRef}`,
     `Expires: ${opts.expiresAt.toISOString()}`,

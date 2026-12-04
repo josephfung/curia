@@ -2,10 +2,11 @@
 // check-dist-imports.mjs — fail when the built bundle imports a name a package
 // does not export under Node's own ESM loader.
 //
-// A CommonJS package (web-push, for one) often exposes its functions only on the
-// default export. `import { fn } from 'pkg'` then passes typecheck and vitest,
-// whose interop is lenient, but the built app fails to link at startup
-// (#2410: production crash-looped on web-push). This loads every package that
+// A CommonJS package often exposes its functions only on the default export.
+// `import { fn } from 'pkg'` then passes typecheck and vitest, whose interop is
+// lenient, but the built app fails to link at startup (#2410: production
+// crash-looped on web-push 3.x). The reverse bites when a package moves to ESM
+// and drops its default export (web-push 4.0). This loads every package that
 // dist/index.js imports by name or by default, using plain Node, and checks
 // each binding exists.
 //
