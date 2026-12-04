@@ -2225,13 +2225,18 @@ export class AgentRuntime {
       // Named ids held this round (by earlier calls or this one) keep their place: resolved
       // admissions stop short of the cap by that many.
       const namedReserved = new Set([...namedHeld].filter((id) => recipientsHeld.get(id) === recipientRound));
-      for (const id of named) {
-        if (id !== principal && !recipientsCovered.has(id) && (recipientsHeld.get(id) ?? recipientRound) === recipientRound) namedReserved.add(id);
-      }
       for (const id of new Set([...named, ...resolved])) {
         if (id === principal || recipientsCovered.has(id)) continue;
         if ((recipientsHeld.get(id) ?? recipientRound) !== recipientRound) continue;
-        if (!named.includes(id) && !thisRound.has(id)) {
+        if (named.includes(id)) {
+          // A named id with no place left (replies resolved earlier this round fill the block) is
+          // not held: the block would drop it, so the call runs without waiting for it.
+          if (!namedReserved.has(id)) {
+            const reserved = [...namedReserved].filter((n) => !thisRound.has(n)).length;
+            if (thisRound.size + reserved >= capacity) continue;
+            namedReserved.add(id);
+          }
+        } else if (!thisRound.has(id)) {
           const reserved = [...namedReserved].filter((n) => !thisRound.has(n)).length;
           if (thisRound.size + reserved >= capacity) continue;
           thisRound.add(id);
