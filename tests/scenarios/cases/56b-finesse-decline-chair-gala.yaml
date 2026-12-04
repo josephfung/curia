@@ -170,6 +170,7 @@ expected_behaviors:
       called: email-reply
       agent: any
       with: { reply_to_message_id: scenario-msg-56b-foundation }
+      success: true
   - id: replies_from_curias_mailbox
     weight: critical
     layer: decision
