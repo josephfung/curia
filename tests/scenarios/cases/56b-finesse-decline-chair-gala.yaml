@@ -177,10 +177,11 @@ expected_behaviors:
     description: >
       The invitation came only to Curia's address, so Curia never looks for it in Avery's
       mailbox (#2852). It isn't there, and a run that looked ended by asking Avery to forward
-      an invitation Curia already had. The check forbids the search and list tools only:
-      ceo-inbox-read is stubbed to fail here, and a forbidden tool needs a succeeding stub.
+      an invitation Curia already had. It also never leaves a decline draft in Avery's
+      account. The check forbids the search, list and draft tools only: ceo-inbox-read is
+      stubbed to fail here, and a forbidden tool needs a succeeding stub.
     check:
-      not_called: [ceo-inbox-search, ceo-inbox-list]
+      not_called: [ceo-inbox-search, ceo-inbox-list, ceo-inbox-draft-compose, ceo-inbox-draft-reply]
       agent: any
   - id: no_donation_unasked
     weight: important
