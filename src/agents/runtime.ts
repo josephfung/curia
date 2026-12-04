@@ -2155,11 +2155,14 @@ export class AgentRuntime {
     let recipientRound = 0;
     // Held recipients a send's input does not name (a reply's To, from the message it
     // answers). Tool inputs cannot supply them, so every later build adds them.
-    // Newest first and capped, so a later draft's recipients keep room in the block's six.
+    // Newest first and capped to the block's six (less the sender's place): the ids held in
+    // the current round are never dropped, and only earlier rounds' ids make room.
     let sendTargetIds: string[] = [];
+    const sendTargetRounds = new Map<string, number>();
     const inboundMessageId = typeof taskEvent.payload.metadata?.['nylasMessageId'] === 'string'
       ? taskEvent.payload.metadata['nylasMessageId'] as string
       : undefined;
+    const inboundAccountId = taskEvent.payload.accountId;
     const senderContactId = senderCtx?.resolved && senderCtx.systemRole !== 'principal' && senderCtx.tier !== 'principal'
       ? senderCtx.contactId
       : undefined;
@@ -2200,22 +2203,37 @@ export class AgentRuntime {
         try {
           const tracker = this.config.verification?.tracker;
           const safeInput = (tracker ? tracker.scrubDeep(input) : input) as Record<string, unknown>;
-          resolved = (await resolver.recipientsFor(toolName, safeInput, { inboundMessageId, senderContactId }))
+          resolved = (await resolver.recipientsFor(toolName, safeInput, { inboundMessageId, inboundAccountId, senderContactId }))
             .map((id) => id.toLowerCase());
         } catch (err) {
           logger.warn({ err, agentId, tool: toolName }, 'Recipient lookup for a send failed — holding only on the recipients its input names');
         }
       }
       const principal = this.config.principalIdentities?.[0]?.contactId?.toLowerCase();
-      const held = [...new Set([...named, ...resolved])]
-        .filter((id) => id !== principal && !recipientsCovered.has(id)
-          && (recipientsHeld.get(id) ?? recipientRound) === recipientRound);
+      // Only held ids the block can show: one the next block would drop is not held, so the
+      // call does not wait for a block that will not carry it.
+      const capacity = 6 - (senderContactId ? 1 : 0); // the assembler's MAX_RECIPIENTS, less the sender
+      const thisRound = new Set(sendTargetIds.filter((id) => sendTargetRounds.get(id) === recipientRound));
+      const held: string[] = [];
+      for (const id of new Set([...named, ...resolved])) {
+        if (id === principal || recipientsCovered.has(id)) continue;
+        if ((recipientsHeld.get(id) ?? recipientRound) !== recipientRound) continue;
+        if (!named.includes(id) && !thisRound.has(id)) {
+          if (thisRound.size >= capacity) continue;
+          thisRound.add(id);
+        }
+        held.push(id);
+      }
       for (const id of held) {
         if (!recipientsHeld.has(id)) recipientsHeld.set(id, recipientRound);
       }
-      const fresh = held.filter((id) => !named.includes(id));
+      const fresh = held.filter((id) => !named.includes(id) && sendTargetRounds.get(id) !== recipientRound);
       if (fresh.length > 0) {
-        sendTargetIds = [...fresh, ...sendTargetIds.filter((id) => !fresh.includes(id))].slice(0, 3);
+        for (const id of fresh) sendTargetRounds.set(id, recipientRound);
+        // This round's ids first (newest first), then earlier rounds' while there is room.
+        const current = [...fresh, ...sendTargetIds.filter((id) => sendTargetRounds.get(id) === recipientRound && !fresh.includes(id))];
+        const earlier = sendTargetIds.filter((id) => sendTargetRounds.get(id) !== recipientRound);
+        sendTargetIds = [...current, ...earlier].slice(0, Math.max(capacity, current.length));
       }
       return held;
     };

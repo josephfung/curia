@@ -389,7 +389,7 @@ export interface AgentAssemblyContext {
   principalReach?: (pinnedTools: readonly string[]) => Promise<PrincipalReach | null> | PrincipalReach | null;
   /** Recipient block for drafting agents (#2753). Omitted on every other agent. */
   recipientContext?: RecipientContextSource;
-  /** Recipients of a send or draft call, for the hold that covers them (#2753 follow-up). */
+  /** Recipients of a send or draft call, for the hold that covers them. */
   sendRecipients?: SendRecipientSource;
 }
 

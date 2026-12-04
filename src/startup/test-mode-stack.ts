@@ -1666,7 +1666,10 @@ export async function createTestModeStack(options: TestModeStackOptions = {}): P
         contactService,
         principalContactId: principalContact?.id ?? null,
         logger,
-        inboundSender: createInboundSenderLookup(pool),
+        ...(emailAccounts[0]
+          ? { primaryAccountId: emailAccounts[0].name, inboundSender: createInboundSenderLookup(pool, emailAccounts[0].name) }
+          : {}),
+        selfEmails,
         mailboxes: createTestModePrincipalMailboxes(() => principalPrimaryEmail.current ?? '', logger),
       }),
       principalPrimaryEmail,

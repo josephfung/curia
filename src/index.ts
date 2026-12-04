@@ -3732,16 +3732,20 @@ async function main(): Promise<void> {
     timezone: config.timezone,
   });
   // Who a send or draft call is addressed to, so one written without the recipient
-  // block is held once and redrafted with it (#2753 follow-up).
-  const sendGateway = outboundGateway;
+  // block is held once and redrafted with it.
+  // A reply that names no account uses the first one; the turn's message and the log count only for it.
+  const primaryEmailAccountId = resolvedEmailAccounts[0]?.name;
   const sendRecipients = new SendRecipientResolver({
     contactService,
     principalContactId: principalContact?.id ?? null,
     logger,
-    inboundSender: createInboundSenderLookup(pool),
+    ...(primaryEmailAccountId
+      ? { primaryAccountId: primaryEmailAccountId, inboundSender: createInboundSenderLookup(pool, primaryEmailAccountId) }
+      : {}),
+    selfEmails: resolvedEmailAccounts.map(a => a.selfEmail),
     // No gateway (setup-required mode): no email skill can run, so there is nothing to read.
-    ...(sendGateway
-      ? { curiaMessage: (messageId: string, account?: string) => sendGateway.getEmailMessage(messageId, account) }
+    ...(outboundGateway
+      ? { curiaMessage: (messageId: string, account?: string) => outboundGateway.getEmailMessage(messageId, account) }
       : {}),
     mailboxes: principalMailboxes,
   });

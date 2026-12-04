@@ -651,4 +651,81 @@ describe('recipient context injection (#2753)', () => {
       expect(invoke).toHaveBeenCalledTimes(2);
     }
   });
+
+  it('asks the next block for every recipient the resolver held in the round, up to the block capacity', async () => {
+    const ids = [2, 3, 4, 5].map((n) => `${n}${n}${n}${n}${n}${n}${n}${n}-${n}${n}${n}${n}-4${n}${n}${n}-8${n}${n}${n}-${String(n).repeat(12)}`);
+    const looked: string[] = [];
+    const source = new RecipientContextAssembler({
+      contactService: { getContact: async (id) => { looked.push(id); return undefined; } },
+      entityMemory: entityMemory(),
+      principalContactId: null,
+      logger: createSilentLogger(),
+    });
+    let calls = 0;
+    const provider: LLMProvider = {
+      id: 'mock',
+      chat: async () => {
+        calls += 1;
+        if (calls > 1) return text('Replied.');
+        return {
+          type: 'tool_use' as const,
+          toolCalls: ids.map((_, i) => ({ id: `call-${i}`, name: 'email-reply', input: { reply_to_message_id: `msg-${i}`, body: 'Hi' } })),
+          usage: USAGE,
+          provenance: PROVENANCE,
+        };
+      },
+    };
+    const recipientsFor = vi.fn(async (_tool: string, input: Record<string, unknown>) => [ids[Number(String(input['reply_to_message_id']).slice(4))]!]);
+    const invoke = vi.fn(async () => ({ success: true, data: {} }));
+    const { bus } = runtime(
+      'coordinator', provider, { invoke } as unknown as ExecutionLayer, source, undefined, { recipientsFor }, ['email-reply'],
+    );
+    await bus.publish('dispatch', createAgentTask({
+      agentId: 'coordinator',
+      conversationId: 'conv-four-replies',
+      channelId: 'signal',
+      senderId: '+15555550100',
+      content: 'Reply to all four.',
+      parentEventId: 'parent-1',
+    }));
+    for (const id of ids) expect(looked).toContain(id);
+  });
+
+  it('runs a send at once when the recipient resolver throws, holding only on the ids its input names', async () => {
+    const source = new RecipientContextAssembler({
+      contactService: { getContact: async () => undefined },
+      entityMemory: entityMemory(),
+      principalContactId: null,
+      logger: createSilentLogger(),
+    });
+    let calls = 0;
+    const provider: LLMProvider = {
+      id: 'mock',
+      chat: async () => {
+        calls += 1;
+        if (calls > 1) return text('Replied.');
+        return {
+          type: 'tool_use' as const,
+          toolCalls: [{ id: 'call-1', name: 'email-reply', input: { reply_to_message_id: 'msg-1', body: 'Hi' } }],
+          usage: USAGE,
+          provenance: PROVENANCE,
+        };
+      },
+    };
+    const recipientsFor = vi.fn(async () => { throw new Error('lookup down'); });
+    const invoke = vi.fn(async () => ({ success: true, data: {} }));
+    const { bus } = runtime(
+      'coordinator', provider, { invoke } as unknown as ExecutionLayer, source, undefined, { recipientsFor }, ['email-reply'],
+    );
+    await bus.publish('dispatch', createAgentTask({
+      agentId: 'coordinator',
+      conversationId: 'conv-resolver-throws',
+      channelId: 'signal',
+      senderId: '+15555550100',
+      content: 'Reply.',
+      parentEventId: 'parent-1',
+    }));
+    expect(recipientsFor).toHaveBeenCalledTimes(1);
+    expect(invoke).toHaveBeenCalledTimes(1);
+  });
 });

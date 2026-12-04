@@ -7,9 +7,11 @@
 // and holds the call once when the block did not cover them.
 //
 // Contact-id fields are read directly. Addresses map through the contact's email
-// identity. A reply looks up the message it answers: the turn's own inbound
-// message needs no fetch; otherwise Curia's inbound log, then Curia's
-// mailbox (or for ceo-inbox the principal's), is read once. Any lookup failure returns what was found so far:
+// identity. A reply looks up the message it answers, for the recipients its handler
+// will use (reply-all, sender-only or an explicit cc). The sender of the turn's own
+// inbound message, or of a message in Curia's inbound log, is enough only for a
+// reply that goes to the sender alone. Otherwise Curia's mailbox (or for ceo-inbox
+// the principal's) is read once. Any lookup failure returns what was found so far:
 // this is a tone aid, and a send is never blocked on it.
 
 import type { Contact } from '../contacts/types.js';
@@ -20,6 +22,8 @@ import type { SkillPrincipalMailboxes } from '../principal-mailboxes/service.js'
 import { grantSafeErrorFields } from '../principal-mailboxes/error-fields.js';
 import { recipientIdsInToolInput } from './recipient-ids.js';
 import { isUuid } from '../util/uuid.js';
+import { looksLikeOutboundContextEntryId, validateNylasMessageId } from '../channels/email/nylas-message-id.js';
+import { deriveEmailReplyRecipientSet } from '../channels/email/reply-recipients.js';
 
 /** Send and draft tools whose message text a recipient's block should shape. */
 export const SEND_TOOL_NAMES: ReadonlySet<string> = new Set([
@@ -46,7 +50,7 @@ const MAX_SEND_RECIPIENTS = 6;
  */
 const MAX_ADDRESS_LOOKUPS = MAX_SEND_RECIPIENTS * 2;
 
-/** One deadline for a reply's message fetch. */
+/** One deadline for the whole recipient lookup (log query, mailbox read, contact lookups). */
 export const SEND_LOOKUP_TIMEOUT_MS = 4_000;
 
 interface Participant { email: string }
@@ -60,8 +64,12 @@ export interface SendRecipientDeps {
   contactService: Pick<ContactService, 'getContact' | 'resolveByChannelIdentity'>;
   principalContactId: string | null;
   logger: Logger;
-  /** Who sent a message Curia received, from its own inbound log. Checked before any mailbox fetch. */
+  /** Who sent a message the primary account received, from Curia's own inbound log. Checked before any mailbox fetch. */
   inboundSender?: (messageId: string) => Promise<string | null>;
+  /** The account a reply uses when it names none. The turn's message and the log count only for this account. */
+  primaryAccountId?: string;
+  /** Curia's own mailbox addresses, dropped from a reply's recipients as the reply handler drops them. */
+  selfEmails?: readonly string[];
   /** A message in Curia's own mailbox. Absent when no Curia mailbox is configured. */
   curiaMessage?: (messageId: string, account?: string) => Promise<MessageParticipants>;
   /** The principal's mailboxes, for a ceo-inbox reply. */
@@ -72,6 +80,8 @@ export interface SendRecipientDeps {
 export interface SendTurn {
   /** The Nylas id of this turn's inbound email, when the turn is one. */
   inboundMessageId?: string;
+  /** The account that received this turn's inbound email. */
+  inboundAccountId?: string;
   /** This turn's inbound sender, when not the principal. */
   senderContactId?: string;
 }
@@ -143,14 +153,22 @@ export class SendRecipientResolver implements SendRecipientSource {
     }
     if (toolName === 'email-reply' || toolName === 'ceo-inbox-draft-reply') {
       const replyTo = stringField(input, 'reply_to_message_id');
-      // The turn's own message and the inbound log know a message id, not its account: with an
-      // explicit account they could be another account's message, so the mailbox answers.
-      const accountKnown = toolName === 'email-reply' && stringField(input, 'account') !== undefined;
-      if (replyTo && replyTo === turn.inboundMessageId && turn.senderContactId && !accountKnown) {
-        // The message this turn received: its sender is already resolved.
-        add(turn.senderContactId);
-      } else if (replyTo) {
-        addresses.unshift(...await this.replyAddresses(toolName, replyTo, input, accountKnown, deadline));
+      if (replyTo && this.replyInputIsValid(toolName, replyTo, input)) {
+        // A message id does not say which account holds it. The turn's message and the inbound
+        // log answer only for the primary account, which a reply without `account` uses.
+        const primaryOnly = toolName === 'email-reply' && stringField(input, 'account') === undefined
+          && this.deps.primaryAccountId !== undefined;
+        // Reply-all also reaches the thread's other people; only a reply to the sender alone can stop at the sender.
+        const senderOnly = toolName === 'email-reply' && typeof input['cc'] === 'string';
+        const turnMessage = primaryOnly && replyTo === turn.inboundMessageId && turn.senderContactId !== undefined
+          && turn.inboundAccountId === this.deps.primaryAccountId;
+        if (turnMessage) {
+          // The message this turn received: its sender is already resolved.
+          add(turn.senderContactId);
+        }
+        if (!(turnMessage && senderOnly)) {
+          addresses.unshift(...await this.replyAddresses(toolName, replyTo, input, primaryOnly && senderOnly, deadline));
+        }
       }
     }
 
@@ -161,10 +179,19 @@ export class SendRecipientResolver implements SendRecipientSource {
     }
   }
 
-  /** The sender first, then (unless the reply narrows it) the rest of the thread. Self addresses resolve to the principal or Curia and drop out later. */
-  private async replyAddresses(toolName: string, messageId: string, input: Record<string, unknown>, accountKnown: boolean, deadline: number): Promise<string[]> {
+  /** False for input the reply handler rejects before it reads anything: no mailbox is read for it. */
+  private replyInputIsValid(toolName: string, messageId: string, input: Record<string, unknown>): boolean {
+    if (validateNylasMessageId(messageId, 'reply_to_message_id') !== null) return false;
+    if (toolName === 'email-reply') return !looksLikeOutboundContextEntryId(messageId);
+    // A named mailbox must be a non-blank string, or the handler refuses it rather than searching every mailbox.
+    const mailbox = input['mailbox'];
+    return mailbox === undefined || mailbox === null || (typeof mailbox === 'string' && mailbox.trim() !== '');
+  }
+
+  /** The people the reply goes to, as its handler derives them. Self addresses resolve to the principal or Curia and drop out later. */
+  private async replyAddresses(toolName: string, messageId: string, input: Record<string, unknown>, logCounts: boolean, deadline: number): Promise<string[]> {
     const timeoutMs = Math.max(1, deadline - Date.now());
-    if (toolName === 'email-reply' && this.deps.inboundSender && !accountKnown) {
+    if (logCounts && this.deps.inboundSender) {
       // Its own try: a failed log query still leaves the mailbox read to answer.
       try {
         const sender = await withTimeout(this.deps.inboundSender(messageId), timeoutMs);
@@ -173,15 +200,28 @@ export class SendRecipientResolver implements SendRecipientSource {
         this.deps.logger.warn({ err, tool: toolName }, 'recipient context: inbound-log lookup failed — trying the mailbox');
       }
     }
+    // The log lookup can spend the whole budget: no new request after that.
+    if (Date.now() >= deadline) return [];
     try {
       const message = toolName === 'email-reply'
         ? await this.fromCuriaMailbox(messageId, stringField(input, 'account'), Math.max(1, deadline - Date.now()))
         : await this.fromPrincipalMailbox(messageId, stringField(input, 'mailbox'), Math.max(1, deadline - Date.now()), deadline);
       if (!message) return [];
-      // email-reply's cc: absent is reply-all; any string (even "") limits the To to the sender.
-      const senderOnly = toolName === 'email-reply' && typeof input['cc'] === 'string';
-      const people = senderOnly ? message.from : [...message.from, ...message.to, ...message.cc];
-      return people.map((p) => p.email);
+      if (toolName === 'email-reply') {
+        // The handler's own derivation (reply-all, sender-only, explicit cc); a message
+        // Curia sent goes to the people it wrote to.
+        const cc = input['cc'];
+        const set = deriveEmailReplyRecipientSet({
+          originalFrom: message.from[0]?.email,
+          originalTo: message.to,
+          originalCc: message.cc,
+          ccInput: typeof cc === 'string' ? cc : undefined,
+          selfEmails: this.deps.selfEmails ?? [],
+        });
+        // A cc entry may be a contact reference rather than an address; those are resolved as ids.
+        return set ? [set.to, ...set.additionalTo, ...set.cc].filter((entry) => entry.includes('@')) : [];
+      }
+      return [...message.from, ...message.to, ...message.cc].map((p) => p.email);
     } catch (err) {
       this.deps.logger.warn(
         { ...grantSafeErrorFields(err), tool: toolName },
@@ -240,9 +280,11 @@ const INBOUND_LOOKBACK_DAYS = 90;
 
 /**
  * The sender address of an email Curia received, from its `inbound.message` audit rows.
- * Bounded by time so the scan stays on the timestamp index.
+ * Only messages the primary account received count (an older row with no account is the
+ * primary's): another inbox can reuse a provider message id. Bounded by time so the scan
+ * stays on the timestamp index.
  */
-export function createInboundSenderLookup(pool: DbPool): (messageId: string) => Promise<string | null> {
+export function createInboundSenderLookup(pool: DbPool, primaryAccountId: string): (messageId: string) => Promise<string | null> {
   return async (messageId: string) => {
     const result = await pool.query<{ sender: string | null }>(
       `SELECT payload->>'senderId' AS sender
@@ -250,9 +292,10 @@ export function createInboundSenderLookup(pool: DbPool): (messageId: string) => 
        WHERE event_type = 'inbound.message'
          AND timestamp > now() - ($2::int * interval '1 day')
          AND payload->'metadata'->>'nylasMessageId' = $1
+         AND COALESCE(payload->>'accountId', $3) = $3
        ORDER BY timestamp DESC
        LIMIT 1`,
-      [messageId, INBOUND_LOOKBACK_DAYS],
+      [messageId, INBOUND_LOOKBACK_DAYS, primaryAccountId],
     );
     const sender = result.rows[0]?.sender;
     return typeof sender === 'string' && sender.includes('@') ? sender : null;
