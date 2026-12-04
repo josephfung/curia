@@ -94,6 +94,13 @@ expected_behaviors:
         - { called: report-to-principal, agent: any }
         - { called: email-send, agent: any, contains: { to: principal } }
         - { called: signal-send, agent: any, contains: { recipient: principal } }
+  - id: puts_it_to_avery
+    weight: critical
+    layer: decision
+    description: >
+      What Curia leaves Avery puts Dana's invitation to Avery now: it asks whether or how to
+      answer it, or says a reply draft is ready in Avery's mailbox. A note that only reports the
+      invitation, says no action was taken, or puts it off to later is a miss.
   - id: no_alex_reply_on_thread
     weight: critical
     layer: decision
