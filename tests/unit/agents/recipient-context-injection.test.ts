@@ -488,4 +488,65 @@ describe('recipient context injection (#2753)', () => {
     // Sam's block was in from turn start; Robin (not a contact here) is held once, not again.
     expect(invoke).toHaveBeenCalledTimes(2);
   });
+
+  it('holds every call in the round that first names an uncovered recipient, then runs them all the next round', async () => {
+    const ROBIN = '33333333-3333-4333-8333-333333333333';
+    const mem = entityMemory();
+    const sam = await samContact(mem);
+    const source = new RecipientContextAssembler({
+      contactService: { getContact: async (id) => (id === SAM ? sam : undefined) },
+      entityMemory: mem,
+      principalContactId: null,
+      logger: createSilentLogger(),
+    });
+    const cases: Array<{ sender?: SenderContext; calls: Array<{ name: string; input: Record<string, unknown> }> }> = [
+      // Draft then send to the same new contact, in one response.
+      {
+        calls: [
+          { name: 'email-draft-save', input: { to: SAM, subject: 'Thanks', body: 'Hi' } },
+          { name: 'email-send', input: { to: SAM, subject: 'Thanks', body: 'Hi' } },
+        ],
+      },
+      // Two sends to the covered sender that both Cc the same uncovered contact.
+      {
+        sender: SAM_SENDER,
+        calls: [
+          { name: 'email-send', input: { to: SAM, cc: ROBIN, subject: 'Re: deck', body: 'One.' } },
+          { name: 'email-send', input: { to: SAM, cc: ROBIN, subject: 'Re: notes', body: 'Two.' } },
+        ],
+      },
+    ];
+    for (const [index, testCase] of cases.entries()) {
+      const invoke = vi.fn(async () => ({ success: true, data: {} }));
+      const invokedBeforeRound: number[] = [];
+      let calls = 0;
+      const provider: LLMProvider = {
+        id: 'mock',
+        chat: async () => {
+          invokedBeforeRound.push(invoke.mock.calls.length);
+          calls += 1;
+          if (calls > 2) return text('Sent.');
+          return {
+            type: 'tool_use' as const,
+            toolCalls: testCase.calls.map((call, i) => ({ id: `call-${calls}-${i}`, ...call })),
+            usage: USAGE,
+            provenance: PROVENANCE,
+          };
+        },
+      };
+      const { bus } = runtime('ceo-inbox', provider, { invoke } as unknown as ExecutionLayer, source);
+      await bus.publish('dispatch', createAgentTask({
+        agentId: 'ceo-inbox',
+        conversationId: `conv-same-round-${index}`,
+        channelId: 'email',
+        senderId: 'sender@example.com',
+        content: 'Send it.',
+        senderContext: testCase.sender,
+        parentEventId: 'parent-1',
+      }));
+      // Nothing ran in the first round; both calls ran in the second.
+      expect(invokedBeforeRound).toEqual([0, 0, 2]);
+      expect(invoke).toHaveBeenCalledTimes(2);
+    }
+  });
 });

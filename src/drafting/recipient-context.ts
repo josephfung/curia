@@ -76,11 +76,12 @@ interface FillScope {
 export interface RecipientContextSource {
   /** Changes when a background fill finishes: a block built before it lacks the new note. */
   revision?(): number;
+  /** `contactIds` are the recipients the block shows: fewer than asked when some are unknown or cut. */
   blockFor(
     contactIds: readonly string[],
     scope?: FillScope,
     options?: RecipientBlockOptions,
-  ): Promise<string | null>;
+  ): Promise<{ block: string; contactIds: string[] } | null>;
 }
 
 interface Loaded {
@@ -196,7 +197,7 @@ export class RecipientContextAssembler implements RecipientContextSource {
     contactIds: readonly string[],
     scope: FillScope = {},
     options: RecipientBlockOptions = {},
-  ): Promise<string | null> {
+  ): Promise<{ block: string; contactIds: string[] } | null> {
     const loaded = await this.load(contactIds);
     if (loaded.length === 0) return null;
     const memory = this.deps.entityMemory;

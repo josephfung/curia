@@ -114,7 +114,7 @@ describeIf('recipient drafting fill (#2753)', () => {
       mailboxes,
       timezone: 'America/Toronto',
     });
-    const block = await first.blockFor([created.id]);
+    const block = (await first.blockFor([created.id]))?.block;
     expect(block).toContain('Opens with Hi Sam.');
     expect(searches).toBe(1);
     const stored = readDraftingFact(await entityMemory.getFacts(created.kgNodeId!), HOW_PRINCIPAL_WRITES);
@@ -131,7 +131,7 @@ describeIf('recipient drafting fill (#2753)', () => {
       infraLlm,
       mailboxes,
     });
-    const again = await second.blockFor([created.id]);
+    const again = (await second.blockFor([created.id]))?.block;
     expect(again).toContain('Opens with Hi Sam.');
     expect(searches).toBe(1);
   });

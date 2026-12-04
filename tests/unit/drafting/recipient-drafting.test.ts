@@ -222,10 +222,12 @@ describe('writeDraftingFact', () => {
 
 describe('formatRecipientBlock', () => {
   it('keeps the collected order and tells the model not to quote the block', () => {
-    const block = formatRecipientBlock([
+    const built = formatRecipientBlock([
       view({ contactId: SAM, displayName: 'Sam Lee', relationship: 'a close friend', howTheyWrite: 'Hi Sam' }),
       view({ contactId: ROBIN, displayName: 'Robin Adey', relationship: 'board chair', title: 'Partner', organization: 'Northwind' }),
     ]);
+    expect(built?.contactIds).toEqual([SAM, ROBIN]);
+    const block = built?.block;
     expect(block).toContain('## Recipient context');
     expect(block).toContain('Never quote or paraphrase');
     expect(block).toContain('from the thread itself');
@@ -241,14 +243,14 @@ describe('formatRecipientBlock', () => {
     const block = formatRecipientBlock([
       view({ contactId: SAM, displayName: 'Sam Lee' }),
       view({ contactId: ROBIN, displayName: 'Foundation Events', isOrganization: true, organization: 'Foundation' }),
-    ]);
+    ])?.block;
     const orgSection = block!.slice(block!.indexOf('### Foundation Events'));
     const personSection = block!.slice(block!.indexOf('### Sam Lee'), block!.indexOf('### Foundation Events'));
     expect(orgSection).toContain('An organisation: write to the people the thread names');
     expect(personSection).not.toContain('An organisation');
   });
 
-  it('stays within the character cap', () => {
+  it('stays within the character cap and names only the recipients it kept', () => {
     const views = Array.from({ length: 6 }, (_, i) => view({
       contactId: `00000000-0000-4000-8000-00000000000${i}`,
       displayName: `Person ${i}`,
@@ -256,9 +258,15 @@ describe('formatRecipientBlock', () => {
       howTheyWrite: 'y'.repeat(500),
       connections: ['outbound knows'.repeat(10)],
     }));
-    const block = formatRecipientBlock(views);
-    expect(block).not.toBeNull();
-    expect(block!.length).toBeLessThanOrEqual(RECIPIENT_BLOCK_CHAR_CAP);
+    const built = formatRecipientBlock(views);
+    expect(built).not.toBeNull();
+    expect(built!.block.length).toBeLessThanOrEqual(RECIPIENT_BLOCK_CHAR_CAP);
+    expect(built!.contactIds.length).toBeLessThan(views.length);
+    for (const [i, id] of built!.contactIds.entries()) {
+      expect(id).toBe(views[i]!.contactId);
+      expect(built!.block).toContain(`### Person ${i}`);
+    }
+    expect(built!.block).not.toContain(`### Person ${views.length - 1}`);
   });
 });
 
@@ -317,7 +325,7 @@ describe('RecipientContextAssembler', () => {
       now: () => new Date('2026-12-02T18:00:00Z'),
     });
 
-    const first = await assembler.blockFor([SAM]);
+    const first = (await assembler.blockFor([SAM]))?.block;
     expect(first).toContain('Opens with Hi Sam and stays short.');
     expect(first).toContain('a close friend from school');
     expect(model.prompts[0]).toContain('do not infer closeness from job titles');
@@ -334,7 +342,7 @@ describe('RecipientContextAssembler', () => {
     expect(readDraftingFact(facts, RELATIONSHIP_TO_PRINCIPAL)?.value).toContain('close friend');
     expect(facts.some((fact) => fact.label.startsWith('note:'))).toBe(true);
 
-    const second = await assembler.blockFor([SAM]);
+    const second = (await assembler.blockFor([SAM]))?.block;
     expect(second).toContain('Opens with Hi Sam and stays short.');
     expect(box.client.listMessages).toHaveBeenCalledTimes(1);
   });
@@ -359,7 +367,7 @@ describe('RecipientContextAssembler', () => {
       timezone: 'America/Toronto',
       now: () => new Date('2026-12-02T18:00:00Z'),
     });
-    const block = await assembler.blockFor([SAM]);
+    const block = (await assembler.blockFor([SAM]))?.block;
     expect(block).toContain(`${NO_PRIOR_MAIL_PREFIX}2026-12-02)`);
     const note = readDraftingFact(await entityMemory.getFacts(entity.id), HOW_PRINCIPAL_WRITES);
     expect(note?.value).toBe(`${NO_PRIOR_MAIL_PREFIX}2026-12-02)`);
@@ -383,7 +391,7 @@ describe('RecipientContextAssembler', () => {
       logger: createSilentLogger(),
       mailboxes: unread.api,
     });
-    const block = await assembler.blockFor([SAM]);
+    const block = (await assembler.blockFor([SAM]))?.block;
     expect(block).toContain('(no note yet)');
     expect(readDraftingFact(await entityMemory.getFacts(entity.id), HOW_PRINCIPAL_WRITES)).toBeNull();
 
@@ -396,11 +404,11 @@ describe('RecipientContextAssembler', () => {
       mailboxes: hanging.api,
       sampleTimeoutMs: 30,
     });
-    const timed = await slow.blockFor([SAM]);
+    const timed = (await slow.blockFor([SAM]))?.block;
     expect(timed).toContain('(no note yet)');
     expect(readDraftingFact(await entityMemory.getFacts(entity.id), HOW_PRINCIPAL_WRITES)).toBeNull();
 
-    const again = await slow.blockFor([SAM]);
+    const again = (await slow.blockFor([SAM]))?.block;
     expect(again).toContain('(no note yet)');
     expect(hanging.client.listMessages).toHaveBeenCalledTimes(1);
   });
@@ -424,7 +432,7 @@ describe('RecipientContextAssembler', () => {
       sampleTimeoutMs: 2_000,
     });
     const started = Date.now();
-    const block = await assembler.blockFor([SAM], {}, { fill: 'background' });
+    const block = (await assembler.blockFor([SAM], {}, { fill: 'background' }))?.block;
     expect(Date.now() - started).toBeLessThan(200);
     expect(block).toContain('Avery Chen');
     expect(block).toContain('(no note yet)');
@@ -474,7 +482,7 @@ describe('RecipientContextAssembler', () => {
       infraLlm: llm('Opens with Dear Sam.'),
       mailboxes: box.api,
     });
-    const block = await assembler.blockFor([SAM]);
+    const block = (await assembler.blockFor([SAM]))?.block;
     expect(block).toContain('nickname only');
     expect(box.client.listMessages).not.toHaveBeenCalled();
   });
@@ -509,7 +517,7 @@ describe('RecipientContextAssembler', () => {
         }),
       } as unknown as MailboxApi,
     });
-    const block = await assembler.blockFor([SAM]);
+    const block = (await assembler.blockFor([SAM]))?.block;
     expect(block).toContain('Title: Partner');
     expect(block).toContain('Organisation: Northwind');
     expect(block).toContain('Role: Investor');

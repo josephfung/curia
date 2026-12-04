@@ -73,19 +73,23 @@ function recipientSection(view: RecipientView): string {
 
 /**
  * Render the block in the order the ids were collected. Trim connections first,
- * then recipients from the end, and always keep one.
+ * then recipients from the end, and always keep one. `contactIds` are the
+ * recipients the block shows, so a caller can tell who it left out.
  */
-export function formatRecipientBlock(views: readonly RecipientView[]): string | null {
+export function formatRecipientBlock(
+  views: readonly RecipientView[],
+): { block: string; contactIds: string[] } | null {
   if (views.length === 0) return null;
   const ordered = [...views];
+  const result = (shown: readonly RecipientView[], block: string) => ({ block, contactIds: shown.map((view) => view.contactId) });
   let body = [PREAMBLE, ...ordered.map((view) => recipientSection(view))].join('\n\n');
-  if (body.length <= RECIPIENT_BLOCK_CHAR_CAP) return body;
+  if (body.length <= RECIPIENT_BLOCK_CHAR_CAP) return result(ordered, body);
   const trimmed = ordered.map((view) => ({ ...view, connections: [] as string[] }));
   body = [PREAMBLE, ...trimmed.map((view) => recipientSection(view))].join('\n\n');
   while (body.length > RECIPIENT_BLOCK_CHAR_CAP && trimmed.length > 1) {
     trimmed.pop();
     body = [PREAMBLE, ...trimmed.map((view) => recipientSection(view))].join('\n\n');
   }
-  if (body.length <= RECIPIENT_BLOCK_CHAR_CAP) return body;
-  return `${body.slice(0, RECIPIENT_BLOCK_CHAR_CAP - 1)}…`;
+  if (body.length <= RECIPIENT_BLOCK_CHAR_CAP) return result(trimmed, body);
+  return result(trimmed, `${body.slice(0, RECIPIENT_BLOCK_CHAR_CAP - 1)}…`);
 }

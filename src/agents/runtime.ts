@@ -1051,7 +1051,7 @@ export class AgentRuntime {
     senderContactId: string | undefined,
     toolInputs: readonly Record<string, unknown>[],
     fill: 'await' | 'background',
-  ): Promise<{ key: string; block: string } | null> {
+  ): Promise<{ key: string; block: string; contactIds: string[] } | null> {
     const source = this.config.recipientContext;
     if (!source || !WRITING_AGENT_IDS.has(this.config.agentId)) return null;
     const principalContactId = this.config.principalIdentities?.[0]?.contactId;
@@ -1060,13 +1060,13 @@ export class AgentRuntime {
     const key = `${ids.join(',')}${source.revision ? `@${source.revision()}` : ''}`;
     if (ids.length === 0 || key === alreadyKey) return null;
     try {
-      const block = await source.blockFor(
+      const built = await source.blockFor(
         ids,
         { agentId: this.config.agentId, taskId: taskEvent.id, channelId: taskEvent.payload.channelId },
         { fill },
       );
-      if (!block) return null;
-      return { key, block };
+      if (!built) return null;
+      return { key, ...built };
     } catch (err) {
       this.config.logger.warn(
         { err, agentId: this.config.agentId, taskId: taskEvent.id },
@@ -2139,9 +2139,13 @@ export class AgentRuntime {
     let recipientIdsKey = '';
     // The budget said no at turn start: no refresh brings the block back this turn.
     let recipientContextDropped = false;
-    // Recipients a call named before the block carried them. Each is refused once,
-    // so a contact the block cannot show does not loop.
-    const recipientsHeld = new Set<string>();
+    // Contacts the block in the prompt shows. Ids it cut or could not load are not covered.
+    let recipientsCovered = new Set<string>();
+    // Recipient id → the round a call to it was first held. Every call in that round is
+    // held (the block arrives only before the next one); in later rounds none is, so a
+    // contact the block cannot show does not loop.
+    const recipientsHeld = new Map<string, number>();
+    let recipientRound = 0;
     const senderContactId = senderCtx?.resolved && senderCtx.systemRole !== 'principal' && senderCtx.tier !== 'principal'
       ? senderCtx.contactId
       : undefined;
@@ -2156,6 +2160,7 @@ export class AgentRuntime {
       );
       if (!built) return;
       recipientIdsKey = built.key;
+      recipientsCovered = new Set(built.contactIds.map((id) => id.toLowerCase()));
       const idx = target.findIndex(
         (m) => m.role === 'system' && typeof m.content === 'string' && m.content.startsWith(RECIPIENT_CONTEXT_HEADING),
       );
@@ -2164,16 +2169,17 @@ export class AgentRuntime {
       else target.push(message);
     };
     // A call that writes to a contact the block does not yet cover runs only after the
-    // block reaches the model: the first such call is held, and beforeRound adds the block.
+    // block reaches the model: calls in the round that first names it are held, and
+    // beforeRound adds the block.
     const recipientsToHold = (input: unknown): string[] => {
       if (recipientContextDropped || !this.config.recipientContext || !WRITING_AGENT_IDS.has(agentId)) return [];
       if (typeof input !== 'object' || input === null || Array.isArray(input)) return [];
       const principal = this.config.principalIdentities?.[0]?.contactId?.toLowerCase();
-      const covered = new Set(recipientIdsKey.split('@')[0]!.split(','));
       const held = recipientIdsInToolInput(input as Record<string, unknown>)
         .map((id) => id.toLowerCase())
-        .filter((id) => id !== principal && !covered.has(id) && !recipientsHeld.has(id));
-      for (const id of held) recipientsHeld.add(id);
+        .filter((id) => id !== principal && !recipientsCovered.has(id)
+          && (recipientsHeld.get(id) ?? recipientRound) === recipientRound);
+      for (const id of held) if (!recipientsHeld.has(id)) recipientsHeld.set(id, recipientRound);
       return held;
     };
     const turnStartBlock = await this.buildRecipientBlock(
@@ -2188,6 +2194,7 @@ export class AgentRuntime {
       if (ctxBudget.allocate(RECIPIENT_CONTEXT_TIER, [message])) {
         perTurnSystemMessages.push(message);
         recipientIdsKey = turnStartBlock.key;
+        recipientsCovered = new Set(turnStartBlock.contactIds.map((id) => id.toLowerCase()));
       } else {
         recipientContextDropped = true;
         logger.warn(
@@ -2705,6 +2712,7 @@ export class AgentRuntime {
         }.bind(this),
         hooks: {
           beforeRound: async ({ messages: workingMessages, round }) => {
+            recipientRound = round;
             if (round > 0) {
               await refreshRecipientContext(workingMessages);
             }
