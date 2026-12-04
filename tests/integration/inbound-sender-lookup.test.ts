@@ -3,6 +3,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import pg from 'pg';
 import { createInboundSenderLookup } from '../../src/drafting/send-recipients.js';
+import { requireCuriaTestDatabase } from './require-test-db.js';
 
 const { Pool } = pg;
 const DATABASE_URL = process.env.DATABASE_URL;
@@ -14,6 +15,7 @@ describeIf('createInboundSenderLookup', () => {
 
   beforeAll(async () => {
     pool = new Pool({ connectionString: DATABASE_URL });
+    await requireCuriaTestDatabase(pool);
     const insert = (age: string, messageId: string, senderId: string) => pool.query(
       // Acknowledged, so the inbound replay never picks these rows up. audit_log is
       // append-only, so they stay; the tag keeps them apart from every other test.
