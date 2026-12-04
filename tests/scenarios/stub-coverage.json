@@ -747,6 +747,10 @@
       "model": "deepseek/deepseek-v4.1-flash",
       "recordedAt": "2026-11-22T01:04:59.119Z"
     },
+    "finesse 59f casual invite from vendor who is a friend": {
+      "unstubbed": null,
+      "reason": "New in #2850; not yet run (paid suite). The first run records coverage."
+    },
     "forward with no note schedules the meeting": {
       "unstubbed": 0,
       "runs": 5,
