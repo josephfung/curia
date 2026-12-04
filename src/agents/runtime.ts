@@ -2228,19 +2228,17 @@ export class AgentRuntime {
       for (const id of new Set([...named, ...resolved])) {
         if (id === principal || recipientsCovered.has(id)) continue;
         if ((recipientsHeld.get(id) ?? recipientRound) !== recipientRound) continue;
-        if (named.includes(id)) {
-          // A named id with no place left (replies resolved earlier this round fill the block) is
-          // not held: the block would drop it, so the call runs without waiting for it.
-          if (!namedReserved.has(id)) {
-            const reserved = [...namedReserved].filter((n) => !thisRound.has(n)).length;
-            if (thisRound.size + reserved >= capacity) continue;
-            namedReserved.add(id);
-          }
-        } else if (!thisRound.has(id)) {
+        // An id that already has a place this round (named or resolved) keeps it: only a
+        // recipient new to the round is checked against the cap.
+        const placed = thisRound.has(id) || namedReserved.has(id);
+        if (!placed) {
+          // No place left (earlier holds this round fill the block): not held, since the block
+          // would drop it, so the call runs without waiting for it.
           const reserved = [...namedReserved].filter((n) => !thisRound.has(n)).length;
           if (thisRound.size + reserved >= capacity) continue;
-          thisRound.add(id);
         }
+        if (named.includes(id)) namedReserved.add(id);
+        else thisRound.add(id);
         held.push(id);
       }
       for (const id of held) {
@@ -2251,7 +2249,7 @@ export class AgentRuntime {
       // round needs room too: earlier rounds' targets give way to it.
       // Counted across the whole round: an id an earlier call named still needs its place.
       for (const id of held) if (named.includes(id)) namedHeld.add(id);
-      const namedNew = [...namedHeld].filter((id) => recipientsHeld.get(id) === recipientRound && !sendTargetIds.includes(id)).length;
+      const namedNew = [...namedHeld].filter((id) => recipientsHeld.get(id) === recipientRound && !sendTargetIds.includes(id) && !fresh.includes(id)).length;
       if (fresh.length > 0 || namedNew > 0) {
         for (const id of fresh) sendTargetRounds.set(id, recipientRound);
         // This round's ids first (newest first), then earlier rounds' while there is room.

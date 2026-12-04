@@ -815,6 +815,53 @@ describe('recipient context injection (#2753)', () => {
     expect(JSON.stringify(invoke.mock.calls)).toContain('email-send');
   });
 
+  it('holds a call to a recipient that already has a place this round, even when the block is full', async () => {
+    const all = [2, 3, 4, 5, 6, 7].map((n) => `${n}${n}${n}${n}${n}${n}${n}${n}-${n}${n}${n}${n}-4${n}${n}${n}-8${n}${n}${n}-${String(n).repeat(12)}`);
+    const reply = (i: number) => ({ id: `call-${i}`, name: 'email-reply', input: { reply_to_message_id: `msg-${i}`, body: 'Hi' } });
+    const send = { id: 'call-named', name: 'email-send', input: { to: all[0]!, subject: 'Hello', body: 'Hi' } };
+    const cases = [
+      // Six replies reserve all six places, then a send names the first reply's recipient.
+      [...all.map((_, i) => reply(i)), send],
+      // A send names a recipient, five replies fill the rest, then a reply resolves to the named one.
+      [send, ...all.slice(1).map((_, i) => reply(i + 1)), reply(0)],
+    ];
+    for (const [index, toolCalls] of cases.entries()) {
+      const source = new RecipientContextAssembler({
+        contactService: { getContact: async () => undefined },
+        entityMemory: entityMemory(),
+        principalContactId: null,
+        logger: createSilentLogger(),
+      });
+      const invoke = vi.fn(async () => ({ success: true, data: {} }));
+      const invokedBeforeRound: number[] = [];
+      let calls = 0;
+      const provider: LLMProvider = {
+        id: 'mock',
+        chat: async () => {
+          invokedBeforeRound.push(invoke.mock.calls.length);
+          calls += 1;
+          if (calls > 1) return text('Done.');
+          return { type: 'tool_use' as const, toolCalls, usage: USAGE, provenance: PROVENANCE };
+        },
+      };
+      const recipientsFor = vi.fn(async (tool: string, input: Record<string, unknown>) =>
+        tool === 'email-reply' ? [all[Number(String(input['reply_to_message_id']).slice(4))]!] : []);
+      const { bus } = runtime(
+        'coordinator', provider, { invoke } as unknown as ExecutionLayer, source, undefined, { recipientsFor }, ['email-reply', 'email-send'],
+      );
+      await bus.publish('dispatch', createAgentTask({
+        agentId: 'coordinator',
+        conversationId: `conv-repeat-in-full-round-${index}`,
+        channelId: 'signal',
+        senderId: '+15555550100',
+        content: 'Reply to six, and write to one of them again.',
+        parentEventId: 'parent-1',
+      }));
+      // Six distinct recipients fit the block: every call in the round was held.
+      expect(invokedBeforeRound).toEqual([0, 0]);
+    }
+  });
+
   it('runs a send at once when the recipient resolver throws, holding only on the ids its input names', async () => {
     const source = new RecipientContextAssembler({
       contactService: { getContact: async () => undefined },
