@@ -20,6 +20,7 @@ import type { Contact, SenderContext } from '../../../src/contacts/types.js';
 import type { SkillPrincipalMailboxes } from '../../../src/principal-mailboxes/service.js';
 import { ConversationEntityState } from '../../../src/entity-context/conversation-entities.js';
 import type { ResolvedEntityCard } from '../../../src/agents/resolved-entities.js';
+import type { SendRecipientSource } from '../../../src/drafting/send-recipients.js';
 
 const SAM = '22222222-2222-4222-8222-222222222222';
 
@@ -124,6 +125,8 @@ function runtime(
   execution: ExecutionLayer,
   source: RecipientContextAssembler,
   conversationEntities?: ConversationEntityState,
+  sendRecipients?: SendRecipientSource,
+  offeredTools: string[] = [],
 ): { bus: EventBus; budgets: ContextBudgetEvent[] } {
   const logger = createLogger('error');
   const bus = new EventBus(logger);
@@ -141,6 +144,10 @@ function runtime(
     executionLayer: execution,
     recipientContext: source,
     conversationEntities,
+    sendRecipients,
+    ...(offeredTools.length > 0
+      ? { skillToolDefs: offeredTools.map((name) => ({ name, description: name, input_schema: { type: 'object' as const, properties: {} } })) }
+      : {}),
   });
   rt.register();
   return { bus, budgets };
@@ -489,6 +496,101 @@ describe('recipient context injection (#2753)', () => {
     expect(invoke).toHaveBeenCalledTimes(2);
   });
 
+  it('holds a reply whose recipient only the send resolver knows, then runs it with that recipient\'s block', async () => {
+    const mem = entityMemory();
+    const sam = await samContact(mem);
+    const source = new RecipientContextAssembler({
+      contactService: { getContact: async (id) => (id === SAM ? sam : undefined) },
+      entityMemory: mem,
+      principalContactId: null,
+      logger: createSilentLogger(),
+    });
+    // The reply names no contact: its To is the sender of the message it answers.
+    const bodies = ['Thanks, Sam.', 'Thanks, Sam, and good to hear from you.'];
+    const seen: (string | undefined)[] = [];
+    let calls = 0;
+    const provider: LLMProvider = {
+      id: 'mock',
+      chat: async ({ messages }) => {
+        seen.push(blockIn(messages));
+        calls += 1;
+        if (calls > 2) return text('Replied.');
+        return {
+          type: 'tool_use' as const,
+          toolCalls: [{
+            id: `call-${calls}`,
+            name: 'email-reply',
+            input: { reply_to_message_id: 'msg-from-sam', body: bodies[calls - 1] },
+          }],
+          usage: USAGE,
+          provenance: PROVENANCE,
+        };
+      },
+    };
+    const recipientsFor = vi.fn(async () => [SAM]);
+    const invoke = vi.fn(async () => ({ success: true, data: {} }));
+    const { bus } = runtime(
+      'coordinator', provider, { invoke } as unknown as ExecutionLayer, source, undefined, { recipientsFor }, ['email-reply'],
+    );
+    await bus.publish('dispatch', createAgentTask({
+      agentId: 'coordinator',
+      conversationId: 'conv-reply',
+      channelId: 'signal',
+      senderId: '+15555550100',
+      content: 'Reply to Sam and thank him.',
+      metadata: { nylasMessageId: 'msg-from-sam' },
+      parentEventId: 'parent-1',
+    }));
+    expect(recipientsFor).toHaveBeenCalledWith(
+      'email-reply',
+      { reply_to_message_id: 'msg-from-sam', body: bodies[0] },
+      { inboundMessageId: 'msg-from-sam', senderContactId: undefined },
+    );
+    expect(seen[0]).toBeUndefined();
+    expect(seen[1]).toContain('Sam Lee');
+    // Held once without the block; the second round's body is the one that ran.
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(invoke).toHaveBeenCalledWith('email-reply', { reply_to_message_id: 'msg-from-sam', body: bodies[1] }, undefined, expect.anything());
+  });
+
+  it('does not run the recipient lookup for a tool the turn does not offer', async () => {
+    const mem = entityMemory();
+    const source = new RecipientContextAssembler({
+      contactService: { getContact: async () => undefined },
+      entityMemory: mem,
+      principalContactId: null,
+      logger: createSilentLogger(),
+    });
+    let calls = 0;
+    const provider: LLMProvider = {
+      id: 'mock',
+      chat: async () => {
+        calls += 1;
+        if (calls > 1) return text('Done.');
+        return {
+          type: 'tool_use' as const,
+          toolCalls: [{ id: 'call-1', name: 'ceo-inbox-draft-reply', input: { reply_to_message_id: 'msg-p', body: 'Hi' } }],
+          usage: USAGE,
+          provenance: PROVENANCE,
+        };
+      },
+    };
+    const recipientsFor = vi.fn(async () => [SAM]);
+    const invoke = vi.fn(async () => ({ success: false, error: 'disabled' }));
+    const { bus } = runtime(
+      'coordinator', provider, { invoke } as unknown as ExecutionLayer, source, undefined, { recipientsFor }, ['email-reply'],
+    );
+    await bus.publish('dispatch', createAgentTask({
+      agentId: 'coordinator',
+      conversationId: 'conv-not-offered',
+      channelId: 'signal',
+      senderId: '+15555550100',
+      content: 'Reply.',
+      parentEventId: 'parent-1',
+    }));
+    expect(recipientsFor).not.toHaveBeenCalled();
+  });
+
   it('holds every call in the round that first names an uncovered recipient, then runs them all the next round', async () => {
     const ROBIN = '33333333-3333-4333-8333-333333333333';
     const mem = entityMemory();
@@ -548,5 +650,253 @@ describe('recipient context injection (#2753)', () => {
       expect(invokedBeforeRound).toEqual([0, 0, 2]);
       expect(invoke).toHaveBeenCalledTimes(2);
     }
+  });
+
+  it('asks the next block for every recipient the resolver held in the round, up to the block capacity', async () => {
+    const ids = [2, 3, 4, 5].map((n) => `${n}${n}${n}${n}${n}${n}${n}${n}-${n}${n}${n}${n}-4${n}${n}${n}-8${n}${n}${n}-${String(n).repeat(12)}`);
+    const looked: string[] = [];
+    const source = new RecipientContextAssembler({
+      contactService: { getContact: async (id) => { looked.push(id); return undefined; } },
+      entityMemory: entityMemory(),
+      principalContactId: null,
+      logger: createSilentLogger(),
+    });
+    let calls = 0;
+    const provider: LLMProvider = {
+      id: 'mock',
+      chat: async () => {
+        calls += 1;
+        if (calls > 1) return text('Replied.');
+        return {
+          type: 'tool_use' as const,
+          toolCalls: ids.map((_, i) => ({ id: `call-${i}`, name: 'email-reply', input: { reply_to_message_id: `msg-${i}`, body: 'Hi' } })),
+          usage: USAGE,
+          provenance: PROVENANCE,
+        };
+      },
+    };
+    const recipientsFor = vi.fn(async (_tool: string, input: Record<string, unknown>) => [ids[Number(String(input['reply_to_message_id']).slice(4))]!]);
+    const invoke = vi.fn(async () => ({ success: true, data: {} }));
+    const { bus } = runtime(
+      'coordinator', provider, { invoke } as unknown as ExecutionLayer, source, undefined, { recipientsFor }, ['email-reply'],
+    );
+    await bus.publish('dispatch', createAgentTask({
+      agentId: 'coordinator',
+      conversationId: 'conv-four-replies',
+      channelId: 'signal',
+      senderId: '+15555550100',
+      content: 'Reply to all four.',
+      parentEventId: 'parent-1',
+    }));
+    for (const id of ids) expect(looked).toContain(id);
+  });
+
+  it('makes room for a recipient a later call names when earlier replies already filled the block', async () => {
+    const all = [2, 3, 4, 5, 6, 7, 8].map((n) => `${n}${n}${n}${n}${n}${n}${n}${n}-${n}${n}${n}${n}-4${n}${n}${n}-8${n}${n}${n}-${String(n).repeat(12)}`);
+    const targets = all.slice(0, 6);
+    const named = all[6]!;
+    const looked: string[] = [];
+    const source = new RecipientContextAssembler({
+      contactService: { getContact: async (id) => { looked.push(id); return undefined; } },
+      entityMemory: entityMemory(),
+      principalContactId: null,
+      logger: createSilentLogger(),
+    });
+    let calls = 0;
+    const provider: LLMProvider = {
+      id: 'mock',
+      chat: async () => {
+        calls += 1;
+        if (calls > 2) return text('Done.');
+        const toolCalls = calls === 1
+          ? targets.map((_, i) => ({ id: `call-${i}`, name: 'email-reply', input: { reply_to_message_id: `msg-${i}`, body: 'Hi' } }))
+          : [{ id: 'call-named', name: 'email-send', input: { to: named, subject: 'Hello', body: 'Hi' } }];
+        return { type: 'tool_use' as const, toolCalls, usage: USAGE, provenance: PROVENANCE };
+      },
+    };
+    const recipientsFor = vi.fn(async (tool: string, input: Record<string, unknown>) =>
+      tool === 'email-reply' ? [targets[Number(String(input['reply_to_message_id']).slice(4))]!] : []);
+    const invoke = vi.fn(async () => ({ success: true, data: {} }));
+    const { bus } = runtime(
+      'coordinator', provider, { invoke } as unknown as ExecutionLayer, source, undefined, { recipientsFor }, ['email-reply', 'email-send'],
+    );
+    await bus.publish('dispatch', createAgentTask({
+      agentId: 'coordinator',
+      conversationId: 'conv-named-after-full-block',
+      channelId: 'signal',
+      senderId: '+15555550100',
+      content: 'Reply to all six, then write to a seventh.',
+      parentEventId: 'parent-1',
+    }));
+    expect(looked).toContain(named);
+  });
+
+  it('keeps a place for a recipient an earlier call named when later replies resolve a full block', async () => {
+    const all = [2, 3, 4, 5, 6, 7, 8].map((n) => `${n}${n}${n}${n}${n}${n}${n}${n}-${n}${n}${n}${n}-4${n}${n}${n}-8${n}${n}${n}-${String(n).repeat(12)}`);
+    const named = all[6]!;
+    const targets = all.slice(0, 6);
+    const looked: string[] = [];
+    const source = new RecipientContextAssembler({
+      contactService: { getContact: async (id) => { looked.push(id); return undefined; } },
+      entityMemory: entityMemory(),
+      principalContactId: null,
+      logger: createSilentLogger(),
+    });
+    let calls = 0;
+    const provider: LLMProvider = {
+      id: 'mock',
+      chat: async () => {
+        calls += 1;
+        if (calls > 1) return text('Done.');
+        const toolCalls = [
+          { id: 'call-named', name: 'email-send', input: { to: named, subject: 'Hello', body: 'Hi' } },
+          ...targets.map((_, i) => ({ id: `call-${i}`, name: 'email-reply', input: { reply_to_message_id: `msg-${i}`, body: 'Hi' } })),
+        ];
+        return { type: 'tool_use' as const, toolCalls, usage: USAGE, provenance: PROVENANCE };
+      },
+    };
+    const recipientsFor = vi.fn(async (tool: string, input: Record<string, unknown>) =>
+      tool === 'email-reply' ? [targets[Number(String(input['reply_to_message_id']).slice(4))]!] : []);
+    const invoke = vi.fn(async () => ({ success: true, data: {} }));
+    const { bus } = runtime(
+      'coordinator', provider, { invoke } as unknown as ExecutionLayer, source, undefined, { recipientsFor }, ['email-reply', 'email-send'],
+    );
+    await bus.publish('dispatch', createAgentTask({
+      agentId: 'coordinator',
+      conversationId: 'conv-named-first-then-full',
+      channelId: 'signal',
+      senderId: '+15555550100',
+      content: 'Write to one, then reply to six.',
+      parentEventId: 'parent-1',
+    }));
+    expect(looked).toContain(named);
+  });
+
+  it('does not hold a call naming a recipient when replies resolved earlier in the round fill the block', async () => {
+    const all = [2, 3, 4, 5, 6, 7, 8].map((n) => `${n}${n}${n}${n}${n}${n}${n}${n}-${n}${n}${n}${n}-4${n}${n}${n}-8${n}${n}${n}-${String(n).repeat(12)}`);
+    const named = all[6]!;
+    const targets = all.slice(0, 6);
+    const looked: string[] = [];
+    const source = new RecipientContextAssembler({
+      contactService: { getContact: async (id) => { looked.push(id); return undefined; } },
+      entityMemory: entityMemory(),
+      principalContactId: null,
+      logger: createSilentLogger(),
+    });
+    let calls = 0;
+    const provider: LLMProvider = {
+      id: 'mock',
+      chat: async () => {
+        calls += 1;
+        if (calls > 1) return text('Done.');
+        const toolCalls = [
+          ...targets.map((_, i) => ({ id: `call-${i}`, name: 'email-reply', input: { reply_to_message_id: `msg-${i}`, body: 'Hi' } })),
+          { id: 'call-named', name: 'email-send', input: { to: named, subject: 'Hello', body: 'Hi' } },
+        ];
+        return { type: 'tool_use' as const, toolCalls, usage: USAGE, provenance: PROVENANCE };
+      },
+    };
+    const recipientsFor = vi.fn(async (tool: string, input: Record<string, unknown>) =>
+      tool === 'email-reply' ? [targets[Number(String(input['reply_to_message_id']).slice(4))]!] : []);
+    const invoke = vi.fn(async () => ({ success: true, data: {} }));
+    const { bus } = runtime(
+      'coordinator', provider, { invoke } as unknown as ExecutionLayer, source, undefined, { recipientsFor }, ['email-reply', 'email-send'],
+    );
+    await bus.publish('dispatch', createAgentTask({
+      agentId: 'coordinator',
+      conversationId: 'conv-full-then-named-same-round',
+      channelId: 'signal',
+      senderId: '+15555550100',
+      content: 'Reply to six, and write to a seventh in the same round.',
+      parentEventId: 'parent-1',
+    }));
+    // The six held replies keep their places; the named send has none, so it ran at once.
+    for (const id of targets) expect(looked).toContain(id);
+    expect(JSON.stringify(invoke.mock.calls)).toContain('email-send');
+  });
+
+  it('holds a call to a recipient that already has a place this round, even when the block is full', async () => {
+    const all = [2, 3, 4, 5, 6, 7].map((n) => `${n}${n}${n}${n}${n}${n}${n}${n}-${n}${n}${n}${n}-4${n}${n}${n}-8${n}${n}${n}-${String(n).repeat(12)}`);
+    const reply = (i: number) => ({ id: `call-${i}`, name: 'email-reply', input: { reply_to_message_id: `msg-${i}`, body: 'Hi' } });
+    const send = { id: 'call-named', name: 'email-send', input: { to: all[0]!, subject: 'Hello', body: 'Hi' } };
+    const cases = [
+      // Six replies reserve all six places, then a send names the first reply's recipient.
+      [...all.map((_, i) => reply(i)), send],
+      // A send names a recipient, five replies fill the rest, then a reply resolves to the named one.
+      [send, ...all.slice(1).map((_, i) => reply(i + 1)), reply(0)],
+    ];
+    for (const [index, toolCalls] of cases.entries()) {
+      const source = new RecipientContextAssembler({
+        contactService: { getContact: async () => undefined },
+        entityMemory: entityMemory(),
+        principalContactId: null,
+        logger: createSilentLogger(),
+      });
+      const invoke = vi.fn(async () => ({ success: true, data: {} }));
+      const invokedBeforeRound: number[] = [];
+      let calls = 0;
+      const provider: LLMProvider = {
+        id: 'mock',
+        chat: async () => {
+          invokedBeforeRound.push(invoke.mock.calls.length);
+          calls += 1;
+          if (calls > 1) return text('Done.');
+          return { type: 'tool_use' as const, toolCalls, usage: USAGE, provenance: PROVENANCE };
+        },
+      };
+      const recipientsFor = vi.fn(async (tool: string, input: Record<string, unknown>) =>
+        tool === 'email-reply' ? [all[Number(String(input['reply_to_message_id']).slice(4))]!] : []);
+      const { bus } = runtime(
+        'coordinator', provider, { invoke } as unknown as ExecutionLayer, source, undefined, { recipientsFor }, ['email-reply', 'email-send'],
+      );
+      await bus.publish('dispatch', createAgentTask({
+        agentId: 'coordinator',
+        conversationId: `conv-repeat-in-full-round-${index}`,
+        channelId: 'signal',
+        senderId: '+15555550100',
+        content: 'Reply to six, and write to one of them again.',
+        parentEventId: 'parent-1',
+      }));
+      // Six distinct recipients fit the block: every call in the round was held.
+      expect(invokedBeforeRound).toEqual([0, 0]);
+    }
+  });
+
+  it('runs a send at once when the recipient resolver throws, holding only on the ids its input names', async () => {
+    const source = new RecipientContextAssembler({
+      contactService: { getContact: async () => undefined },
+      entityMemory: entityMemory(),
+      principalContactId: null,
+      logger: createSilentLogger(),
+    });
+    let calls = 0;
+    const provider: LLMProvider = {
+      id: 'mock',
+      chat: async () => {
+        calls += 1;
+        if (calls > 1) return text('Replied.');
+        return {
+          type: 'tool_use' as const,
+          toolCalls: [{ id: 'call-1', name: 'email-reply', input: { reply_to_message_id: 'msg-1', body: 'Hi' } }],
+          usage: USAGE,
+          provenance: PROVENANCE,
+        };
+      },
+    };
+    const recipientsFor = vi.fn(async () => { throw new Error('lookup down'); });
+    const invoke = vi.fn(async () => ({ success: true, data: {} }));
+    const { bus } = runtime(
+      'coordinator', provider, { invoke } as unknown as ExecutionLayer, source, undefined, { recipientsFor }, ['email-reply'],
+    );
+    await bus.publish('dispatch', createAgentTask({
+      agentId: 'coordinator',
+      conversationId: 'conv-resolver-throws',
+      channelId: 'signal',
+      senderId: '+15555550100',
+      content: 'Reply.',
+      parentEventId: 'parent-1',
+    }));
+    expect(recipientsFor).toHaveBeenCalledTimes(1);
+    expect(invoke).toHaveBeenCalledTimes(1);
   });
 });

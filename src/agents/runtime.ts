@@ -69,10 +69,11 @@ import {
   UNRESOLVED_SENDER_HEAD,
 } from './prompts/sender-line.js';
 import { isLateDelegationWake, renderLateWakeSenderBlock } from './prompts/late-wake-sender.js';
-import { isLivePrincipalTurn, isUnauthenticatedPrincipal } from '../contacts/principal.js';
+import { isLivePrincipalTurn, isUnauthenticatedPrincipal, hasUnauthenticatedPrincipalLineage } from '../contacts/principal.js';
 import { isLiveTurnGrantActive } from '../autonomy/live-turn-grants.js';
 import type { OnboardingTurnContextSource } from '../onboarding/turn-context.js';
-import type { RecipientContextSource } from '../drafting/recipient-context.js';
+import { MAX_RECIPIENTS, type RecipientContextSource } from '../drafting/recipient-context.js';
+import { SEND_TOOL_NAMES, type SendRecipientSource } from '../drafting/send-recipients.js';
 import {
   collectRecipientContactIds,
   RECIPIENT_CONTEXT_TIER,
@@ -487,6 +488,11 @@ export interface AgentConfig {
    * ceo-inbox. Absent on every other agent, and absent in tests that don't draft.
    */
   recipientContext?: RecipientContextSource;
+  /**
+   * Who a send or draft call is addressed to, including recipients its input does not
+   * name (a reply's To comes from the message it answers). Feeds the recipient hold.
+   */
+  sendRecipients?: SendRecipientSource;
 }
 
 /** The skill a live principal turn activates while onboarding is open (#2360). */
@@ -1051,11 +1057,12 @@ export class AgentRuntime {
     senderContactId: string | undefined,
     toolInputs: readonly Record<string, unknown>[],
     fill: 'await' | 'background',
+    sendTargetIds: readonly string[] = [],
   ): Promise<{ key: string; block: string; contactIds: string[] } | null> {
     const source = this.config.recipientContext;
     if (!source || !WRITING_AGENT_IDS.has(this.config.agentId)) return null;
     const principalContactId = this.config.principalIdentities?.[0]?.contactId;
-    const ids = collectRecipientContactIds({ principalContactId, senderContactId, toolInputs });
+    const ids = collectRecipientContactIds({ principalContactId, senderContactId, sendTargetIds, toolInputs });
     // A background fill that finished since the last build changes the facts, not the ids.
     const key = `${ids.join(',')}${source.revision ? `@${source.revision()}` : ''}`;
     if (ids.length === 0 || key === alreadyKey) return null;
@@ -2146,6 +2153,18 @@ export class AgentRuntime {
     // contact the block cannot show does not loop.
     const recipientsHeld = new Map<string, number>();
     let recipientRound = 0;
+    // Named ids held so far; with `recipientsHeld`'s round they say which were held this round.
+    const namedHeld = new Set<string>();
+    // Held recipients a send's input does not name (a reply's To, from the message it
+    // answers). Tool inputs cannot supply them, so every later build adds them.
+    // Newest first and capped to the block's cap (`MAX_RECIPIENTS`, less the sender's place): the ids held in
+    // the current round are never dropped, and only earlier rounds' ids make room.
+    let sendTargetIds: string[] = [];
+    const sendTargetRounds = new Map<string, number>();
+    const inboundMessageId = typeof taskEvent.payload.metadata?.['nylasMessageId'] === 'string'
+      ? taskEvent.payload.metadata['nylasMessageId'] as string
+      : undefined;
+    const inboundAccountId = taskEvent.payload.accountId;
     const senderContactId = senderCtx?.resolved && senderCtx.systemRole !== 'principal' && senderCtx.tier !== 'principal'
       ? senderCtx.contactId
       : undefined;
@@ -2157,6 +2176,7 @@ export class AgentRuntime {
         senderContactId,
         toolUseInputs(target),
         'background',
+        sendTargetIds,
       );
       if (!built) return;
       recipientIdsKey = built.key;
@@ -2171,15 +2191,72 @@ export class AgentRuntime {
     // A call that writes to a contact the block does not yet cover runs only after the
     // block reaches the model: calls in the round that first names it are held, and
     // beforeRound adds the block.
-    const recipientsToHold = (input: unknown): string[] => {
+    // For a send or draft tool, the resolver adds recipients the input does not name.
+    const recipientsToHold = async (toolName: string, input: unknown): Promise<string[]> => {
       if (recipientContextDropped || !this.config.recipientContext || !WRITING_AGENT_IDS.has(agentId)) return [];
       if (typeof input !== 'object' || input === null || Array.isArray(input)) return [];
+      const named = recipientIdsInToolInput(input as Record<string, unknown>).map((id) => id.toLowerCase());
+      let resolved: string[] = [];
+      const resolver = this.config.sendRecipients;
+      // Only a tool this turn offers, with its input scrubbed of tracked sign-in codes as the
+      // execution layer would: the lookup reads mailboxes, so it must not run ahead of those checks.
+      const offered = workingToolDefs?.some((t) => t.name === toolName) ?? false;
+      if (resolver && offered && SEND_TOOL_NAMES.has(toolName)) {
+        try {
+          const tracker = this.config.verification?.tracker;
+          const safeInput = (tracker ? tracker.scrubDeep(input) : input) as Record<string, unknown>;
+          resolved = (await resolver.recipientsFor(toolName, safeInput, {
+            inboundMessageId,
+            inboundAccountId,
+            senderContactId,
+            ...(hasUnauthenticatedPrincipalLineage(taskEvent.payload.metadata) ? { senderOnly: true } : {}),
+          }))
+            .map((id) => id.toLowerCase());
+        } catch (err) {
+          logger.warn({ err, agentId, tool: toolName }, 'Recipient lookup for a send failed — holding only on the recipients its input names');
+        }
+      }
       const principal = this.config.principalIdentities?.[0]?.contactId?.toLowerCase();
-      const held = recipientIdsInToolInput(input as Record<string, unknown>)
-        .map((id) => id.toLowerCase())
-        .filter((id) => id !== principal && !recipientsCovered.has(id)
-          && (recipientsHeld.get(id) ?? recipientRound) === recipientRound);
-      for (const id of held) if (!recipientsHeld.has(id)) recipientsHeld.set(id, recipientRound);
+      // Only held ids the block can show: one the next block would drop is not held, so the
+      // call does not wait for a block that will not carry it.
+      const capacity = MAX_RECIPIENTS - (senderContactId ? 1 : 0); // the block's cap, less the sender
+      const thisRound = new Set(sendTargetIds.filter((id) => sendTargetRounds.get(id) === recipientRound));
+      const held: string[] = [];
+      // Named ids held this round (by earlier calls or this one) keep their place: resolved
+      // admissions stop short of the cap by that many.
+      const namedReserved = new Set([...namedHeld].filter((id) => recipientsHeld.get(id) === recipientRound));
+      for (const id of new Set([...named, ...resolved])) {
+        if (id === principal || recipientsCovered.has(id)) continue;
+        if ((recipientsHeld.get(id) ?? recipientRound) !== recipientRound) continue;
+        // An id that already has a place this round (named or resolved) keeps it: only a
+        // recipient new to the round is checked against the cap.
+        const placed = thisRound.has(id) || namedReserved.has(id);
+        if (!placed) {
+          // No place left (earlier holds this round fill the block): not held, since the block
+          // would drop it, so the call runs without waiting for it.
+          const reserved = [...namedReserved].filter((n) => !thisRound.has(n)).length;
+          if (thisRound.size + reserved >= capacity) continue;
+        }
+        if (named.includes(id)) namedReserved.add(id);
+        else thisRound.add(id);
+        held.push(id);
+      }
+      for (const id of held) {
+        if (!recipientsHeld.has(id)) recipientsHeld.set(id, recipientRound);
+      }
+      const fresh = held.filter((id) => !named.includes(id) && sendTargetRounds.get(id) !== recipientRound);
+      // The block ranks send targets ahead of ids a tool input names, so a named id held this
+      // round needs room too: earlier rounds' targets give way to it.
+      // Counted across the whole round: an id an earlier call named still needs its place.
+      for (const id of held) if (named.includes(id)) namedHeld.add(id);
+      const namedNew = [...namedHeld].filter((id) => recipientsHeld.get(id) === recipientRound && !sendTargetIds.includes(id) && !fresh.includes(id)).length;
+      if (fresh.length > 0 || namedNew > 0) {
+        for (const id of fresh) sendTargetRounds.set(id, recipientRound);
+        // This round's ids first (newest first), then earlier rounds' while there is room.
+        const current = [...fresh, ...sendTargetIds.filter((id) => sendTargetRounds.get(id) === recipientRound && !fresh.includes(id))];
+        const earlier = sendTargetIds.filter((id) => sendTargetRounds.get(id) !== recipientRound);
+        sendTargetIds = [...current, ...earlier].slice(0, Math.max(capacity - namedNew, current.length));
+      }
       return held;
     };
     const turnStartBlock = await this.buildRecipientBlock(
@@ -3123,7 +3200,7 @@ export class AgentRuntime {
               success: false,
               error: `Tool '${toolCall.name}' is not available on this turn.`,
             };
-          } else if (recipientsToHold(skillInput).length > 0) {
+          } else if ((await recipientsToHold(toolCall.name, skillInput)).length > 0) {
             // Not an error (#2753): the call re-runs once the model has the recipient block.
             logger.info({ agentId, tool: toolCall.name }, 'Held a call to a recipient whose context was not yet in the prompt');
             result = markCrossTurnHold({

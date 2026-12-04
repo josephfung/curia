@@ -93,6 +93,7 @@ import { readSkillResource } from '../skills/skill-resources.js';
 import { parseExtraPiiPatterns } from '../pii/scrubber.js';
 import { createRecordingOutboundGateway, createRecordingPrincipalMailbox, createTestModePrincipalMailboxes, needsMailClient, NO_MAIL_CLIENT, PerRunFailOpenLimiter, subscribeRecordingRelays, type SendRecorder } from './test-mode-sends.js';
 import { RecipientContextAssembler } from '../drafting/recipient-context.js';
+import { SendRecipientResolver, createInboundSenderLookup } from '../drafting/send-recipients.js';
 import { createVerificationRuntime, type VerificationRuntime } from '../verification/index.js';
 import { createLogger, type Logger } from '../logger.js';
 import { createPool, type DbPool } from '../db/connection.js';
@@ -1659,6 +1660,19 @@ export async function createTestModeStack(options: TestModeStackOptions = {}): P
         logger,
         mailboxes: createTestModePrincipalMailboxes(() => principalPrimaryEmail.current ?? '', logger),
         timezone: config.timezone,
+      }),
+      // The suite has no Curia mailbox to read, so only a sender-only reply on the primary
+      // account resolves (from the turn's sender or the inbound log). A later-turn reply-all
+      // reads the thread and is not measured here.
+      sendRecipients: new SendRecipientResolver({
+        contactService,
+        principalContactId: principalContact?.id ?? null,
+        logger,
+        ...(emailAccounts[0]
+          ? { primaryAccountId: emailAccounts[0].name, inboundSender: createInboundSenderLookup(pool, emailAccounts[0].name) }
+          : {}),
+        selfEmails,
+        mailboxes: createTestModePrincipalMailboxes(() => principalPrimaryEmail.current ?? '', logger),
       }),
       principalPrimaryEmail,
       principalProfile,

@@ -24,6 +24,7 @@ import { loadConfig, loadYamlConfig, resolveTasksConfig, resolveHealthConfig, re
 import { createVerificationRuntime } from './verification/index.js';
 import { createLogger } from './logger.js';
 import { RecipientContextAssembler } from './drafting/recipient-context.js';
+import { SendRecipientResolver, createInboundSenderLookup } from './drafting/send-recipients.js';
 import { HttpAdapter, scheduleProcessExit } from './channels/http/http-adapter.js';
 import { WebPushService } from './channels/web/push-service.js';
 import { loadVapidSetup, logVapidReadiness } from './channels/web/vapid.js';
@@ -3730,6 +3731,24 @@ async function main(): Promise<void> {
     mailboxes: principalMailboxes,
     timezone: config.timezone,
   });
+  // Who a send or draft call is addressed to, so one written without the recipient
+  // block is held once and redrafted with it.
+  // A reply that names no account uses the first one; the turn's message and the log count only for it.
+  const primaryEmailAccountId = resolvedEmailAccounts[0]?.name;
+  const sendRecipients = new SendRecipientResolver({
+    contactService,
+    principalContactId: principalContact?.id ?? null,
+    logger,
+    ...(primaryEmailAccountId
+      ? { primaryAccountId: primaryEmailAccountId, inboundSender: createInboundSenderLookup(pool, primaryEmailAccountId) }
+      : {}),
+    selfEmails: resolvedEmailAccounts.map(a => a.selfEmail),
+    // No gateway (setup-required mode): no email skill can run, so there is nothing to read.
+    ...(outboundGateway
+      ? { curiaMessage: (messageId: string, account?: string) => outboundGateway.getEmailMessage(messageId, account) }
+      : {}),
+    mailboxes: principalMailboxes,
+  });
   const assemblyContext: AgentAssemblyContext = {
     logger,
     bus,
@@ -3758,6 +3777,7 @@ async function main(): Promise<void> {
     // Shared hot-reload array/holder (#1514) — passed by reference.
     principalIdentities,
     recipientContext,
+    sendRecipients,
     principalPrimaryEmail,
     principalProfile,
     agentContactId: agentIdentityContactId,
