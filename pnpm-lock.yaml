@@ -13,6 +13,7 @@ overrides:
   uuid: ^11.1.1
   ws: '>=8.23.0'
   form-data: '>=4.0.6'
+  cross-spawn: ^7.1.2
   esbuild: '>=0.28.1'
   undici: '>=8.12.4'
   '@opentelemetry/core': '>=2.8.0'
@@ -2892,8 +2893,8 @@ packages:
     resolution: {integrity: sha512-VLCgQYlnbRJv76ZJesXhlqNvUU58rPxscLqWf1OavLJXwkir3ouJ4GTSHLtZ+MHXv8d5TxxLppzrThtz2Np63w==}
     hasBin: true
 
-  cross-spawn@7.0.6:
-    resolution: {integrity: sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==}
+  cross-spawn@7.1.2:
+    resolution: {integrity: sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg==}
     engines: {node: '>= 8'}
 
   css-select@5.2.2:
@@ -7112,7 +7113,7 @@ snapshots:
       ajv-formats: 3.0.1(ajv@8.20.0)
       content-type: 1.0.5
       cors: 2.8.6
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.2
       eventsource: 3.0.7
       eventsource-parser: 3.1.1
       express: 5.3.0
@@ -7307,7 +7308,7 @@ snapshots:
 
   '@opencode-ai/sdk@1.19.6':
     dependencies:
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.2
     optional: true
 
   '@openredaction/core@1.1.5(pdf-parse@2.4.5)':
@@ -7407,7 +7408,7 @@ snapshots:
 
   '@posthog/core@1.23.1':
     dependencies:
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.2
 
   '@protobufjs/aspromise@1.1.2':
     optional: true
@@ -8497,7 +8498,7 @@ snapshots:
 
   cronstrue@3.43.0: {}
 
-  cross-spawn@7.0.6:
+  cross-spawn@7.1.2:
     dependencies:
       path-key: 3.1.1
       shebang-command: 2.0.0
@@ -8814,7 +8815,7 @@ snapshots:
       '@humanwhocodes/retry': 0.4.3
       '@types/estree': 1.0.10
       ajv: 6.15.0
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.2
       debug: 4.4.3
       escape-string-regexp: 4.0.0
       eslint-scope: 9.1.2

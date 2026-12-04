@@ -189,6 +189,13 @@ overrides:
   #     responses
   ws: '>=8.23.0'
   form-data: '>=4.0.6'   # CVE-2026-12143
+  # Unpinned, the tree resolved 7.0.6 (MCP SDK, eslint, promptfoo's posthog/opencode SDKs):
+  #   - CVE-2026-137199 (CRITICAL, <6.0.7 and 7.0.0-7.0.x): arguments forwarded through a
+  #     batch file are re-parsed by cmd.exe, so a crafted argument runs commands (Windows only)
+  # Caret, not >=: 8.0.0 is ESM-only with a new engines floor, and every consumer asks
+  # for ^7. Set at 7.1.2, the newest 7.x release, since 7.1.0-7.1.2 shipped within nine
+  # hours of each other and no advisory yet says which of them is the last affected.
+  cross-spawn: '^7.1.2'
   esbuild: '>=0.28.1'    # GHSA-gv7w-rqvm-qjhr (dev-server SSRF)
   # Reached via promptfoo. The old >=7.28.0 floor did NOT "patch all": it admitted the
   # whole 8.x line, and 8.0.0-8.10.1 carry twelve advisories the 7.x floor says nothing
