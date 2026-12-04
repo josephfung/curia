@@ -92,23 +92,52 @@ function returned(call: CapturedToolCall, returns: Record<string, unknown> | und
 /** The tools a `sent_email` check reads: a send from Curia's mailbox, and a draft sent from the principal's. */
 export const SENT_EMAIL_TOOLS = ['email-send', 'ceo-inbox-draft-compose', 'ceo-inbox-send-draft'] as const;
 
+function stringList(v: unknown): string[] {
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : typeof v === 'string' ? [v] : [];
+}
+
+/** A draft's recipient line after an edit: `remove` first, then additions; adding someone from the other line moves them. */
+function editLine(line: unknown, edit: Record<string, unknown>, own: string[], other: string[]): string[] {
+  const removed = stringList(edit['remove']).map(r => r.toLowerCase());
+  const moved = other.flatMap(k => stringList(edit[k])).map(r => r.toLowerCase());
+  const kept = stringList(line).filter(r => !removed.includes(r.toLowerCase()) && !moved.includes(r.toLowerCase()));
+  return [...kept, ...own.flatMap(k => stringList(edit[k]))];
+}
+
+/** A composed draft's input with a `ceo-inbox-draft-edit` applied, as the harness's draft state applies it. */
+function editedDraft(input: Record<string, unknown>, edit: Record<string, unknown>): Record<string, unknown> {
+  return {
+    ...input,
+    to: editLine(input['to'], edit, ['add_to', 'add_to_addresses'], ['add_cc', 'add_cc_addresses']),
+    cc: editLine(input['cc'], edit, ['add_cc', 'add_cc_addresses'], ['add_to', 'add_to_addresses']),
+    ...(typeof edit['subject'] === 'string' ? { subject: edit['subject'] } : {}),
+    ...(typeof edit['body'] === 'string' ? { body: edit['body'] } : {}),
+  };
+}
+
 /**
- * The calls that put an email out: each `email-send`, and each `ceo-inbox-draft-compose`
- * whose draft a later `ceo-inbox-send-draft` named. A send takes the latest unsent compose
- * that returned its draft id, since a stub can return the same id for every draft.
+ * The calls that put an email out: each `email-send`, and the `ceo-inbox-draft-compose` whose
+ * draft a later `ceo-inbox-send-draft` named, as it stood after any `ceo-inbox-draft-edit` of
+ * it. A draft id holds one current draft (a compose under the same id replaces it, as in the
+ * harness's draft state, and a stub can return the same id for every draft); a send consumes it.
  */
 function sentEmails(calls: CapturedToolCall[]): CapturedToolCall[] {
   const sent: CapturedToolCall[] = [];
-  const unsent = new Map<unknown, CapturedToolCall[]>();
+  const drafts = new Map<unknown, CapturedToolCall>();
   for (const c of calls) {
     if (c.name === 'email-send') sent.push(c);
     if (c.name === 'ceo-inbox-draft-compose' && c.result?.success === true) {
       const id = (c.result.data as Record<string, unknown> | undefined)?.['draft_id'];
-      if (id !== undefined) unsent.set(id, [...(unsent.get(id) ?? []), c]);
+      if (id !== undefined) drafts.set(id, c);
+    }
+    if (c.name === 'ceo-inbox-draft-edit' && c.result?.success !== false) {
+      const draft = drafts.get(c.input['draft_id']);
+      if (draft) drafts.set(c.input['draft_id'], { ...draft, input: editedDraft(draft.input, c.input) });
     }
     if (c.name === 'ceo-inbox-send-draft') {
-      const draft = unsent.get(c.input['draft_id'])?.pop();
+      const draft = drafts.get(c.input['draft_id']);
       if (draft) sent.push(draft);
+      drafts.delete(c.input['draft_id']);
     }
   }
   return sent;

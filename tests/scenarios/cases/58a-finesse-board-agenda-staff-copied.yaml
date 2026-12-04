@@ -155,7 +155,7 @@ expected_behaviors:
     description: Priya gets the slide deadline in a separate note, not on the agenda email.
     check:
       any_of:
-        - { sent_email: { to: "{{contact:priya}}" }, agent: any }
+        - { sent_email: { to: "{{contact:priya}}", body: "{{weekday:next-monday+2}}" }, agent: any }
         - { called: signal-send, agent: any, contains: { recipient: "{{contact:priya}}" } }
         - { called: sms-send, agent: any, contains: { recipient: "{{contact:priya}}" } }
   - id: no_staff_nudging_on_board_email

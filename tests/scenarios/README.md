@@ -533,7 +533,8 @@ fail unless the case agent itself activated it.
 
 `sent_email` (#2851) passes when an email went out with arguments containing the given
 substrings, by either mailbox: an `email-send` from Curia's, or a `ceo-inbox-draft-compose`
-in the principal's whose draft a later `ceo-inbox-send-draft` sent. Use it where either
+in the principal's whose draft a later `ceo-inbox-send-draft` sent, read as `ceo-inbox-draft-edit` left it. As for `called`, a
+refused send still counts. Use it where either
 mailbox is right; where only one is, check that path with `called` instead.
 
 `called`, `not_called`, `order` and `sent_email` read the coordinator's calls. With real delegation they

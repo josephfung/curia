@@ -131,6 +131,17 @@ describe('evaluateCheck: sent_email (#2851)', () => {
     expect(evaluateCheck(check, run([call('ceo-inbox-send-draft', { draft_id: 'd-1' }), draft]), ctx).rating).toBe('MISS');
   });
 
+  it('reads a draft as edited before it was sent', () => {
+    const edit = (input: Record<string, unknown>) => call('ceo-inbox-draft-edit', { draft_id: 'd-1', ...input });
+    const send = call('ceo-inbox-send-draft', { draft_id: 'd-1' });
+    const draft = compose({ to: ['catherine'], cc: ['paula'] }, 'd-1');
+    expect(evaluateCheck(check, run([draft, edit({ remove: ['paula'] }), send]), ctx).rating).toBe('MISS');
+    expect(evaluateCheck(check, run([draft, edit({ remove: ['catherine'] }), send]), ctx).rating).toBe('MISS');
+    expect(evaluateCheck(check, run([compose({ to: ['catherine'] }, 'd-1'), edit({ add_cc: ['paula'] }), send]), ctx).rating).toBe('PASS');
+    // Adding someone already on the other line moves them.
+    expect(evaluateCheck(check, run([draft, edit({ add_to: ['paula'] }), send]), ctx).rating).toBe('MISS');
+  });
+
   it('reads a send as the latest draft with its id, since a stub reuses one id', () => {
     const r = run([
       compose({ to: ['catherine'], cc: ['paula'] }, 'd-1'),
@@ -139,9 +150,9 @@ describe('evaluateCheck: sent_email (#2851)', () => {
     ]);
     expect(evaluateCheck(check, r, ctx).rating).toBe('MISS');
     expect(evaluateCheck({ kind: 'sent_email', contains: { to: 'priya' } }, r, ctx).rating).toBe('PASS');
-    // A second send of that id sends the earlier draft.
+    // The replaced draft does not come back on a second send.
     r.toolCalls.push(call('ceo-inbox-send-draft', { draft_id: 'd-1' }));
-    expect(evaluateCheck(check, r, ctx).rating).toBe('PASS');
+    expect(evaluateCheck(check, r, ctx).rating).toBe('MISS');
   });
 });
 
