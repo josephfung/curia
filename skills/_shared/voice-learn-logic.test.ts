@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildVoiceGuideEditsPrompt, parsePendingDiffs } from './voice-learn-logic.js';
+import { buildVoiceGuideEditsPrompt, parsePendingDiffs, parseRecipientNotes } from './voice-learn-logic.js';
 
 const SAMPLE_DIFFS = `
 # Pending voice diffs
@@ -84,6 +84,7 @@ describe('parsePendingDiffs', () => {
     expect(pairs).toHaveLength(3);
     expect(pairs.map((p) => p.draftId)).not.toContain('d4');
     expect(pairs[0]!.draftId).toBe('d1');
+    expect(pairs[0]!.recipients).toEqual(['alice@example.com']);
     expect(pairs[0]!.sentBody).toContain('Thanks');
   });
 
@@ -180,6 +181,21 @@ describe('buildVoiceGuideEditsPrompt', () => {
     expect(prompt).toMatch(/how a specific principal writes/i);
     expect(prompt).toMatch(/principal's writing style document/i);
     expect(prompt).toContain('{"edits": []}');
+    expect(prompt).toContain('recipient_notes');
+    expect(prompt).toContain('alice@example.com');
+  });
+
+  it('reads per-recipient notes and drops a malformed entry', () => {
+    const notes = parseRecipientNotes(JSON.stringify({
+      edits: [],
+      recipient_notes: [
+        { recipient: 'Sam@Example.com', note: 'Hi Sam', evidence: 'Case 1' },
+        { recipient: 'not-an-email', note: 'Hi', evidence: 'Case 1' },
+        { note: 'missing recipient' },
+      ],
+    }));
+    expect(notes).toEqual([{ recipient: 'sam@example.com', note: 'Hi Sam', evidence: 'Case 1' }]);
+    expect(parseRecipientNotes('{"edits":[]}')).toEqual([]);
   });
 
   it('handles an empty current guide', () => {

@@ -15,7 +15,7 @@ import {
   type RootTurn,
   type TurnActivityRegistry,
 } from '../dispatch/turn-activity.js';
-import { isCrossTurnHold } from '../dispatch/backstop-message.js';
+import { isCrossTurnHold, markCrossTurnHold } from '../dispatch/backstop-message.js';
 import { frameInjectedInput } from './injected-input.js';
 import type { Tier } from './llm/model-router.js';
 import { ContextBudget } from './llm/context-budget.js';
@@ -72,6 +72,14 @@ import { isLateDelegationWake, renderLateWakeSenderBlock } from './prompts/late-
 import { isLivePrincipalTurn, isUnauthenticatedPrincipal } from '../contacts/principal.js';
 import { isLiveTurnGrantActive } from '../autonomy/live-turn-grants.js';
 import type { OnboardingTurnContextSource } from '../onboarding/turn-context.js';
+import type { RecipientContextSource } from '../drafting/recipient-context.js';
+import {
+  collectRecipientContactIds,
+  RECIPIENT_CONTEXT_TIER,
+  recipientIdsInToolInput,
+  WRITING_AGENT_IDS,
+} from '../drafting/recipient-ids.js';
+import { RECIPIENT_CONTEXT_HEADING } from '../drafting/recipient-block.js';
 import { classifySkillError, formatTaskError } from '../errors/classify.js';
 import { DEFAULT_ERROR_BUDGET, type AgentError, type ErrorBudget } from '../errors/types.js';
 import { createDbUnavailableAgentError, isDbUnavailableError } from '../db/resilience.js';
@@ -474,10 +482,27 @@ export interface AgentConfig {
    * naming the task and its open topics.
    */
   onboardingTurnContext?: OnboardingTurnContextSource;
+  /**
+   * Recipient block for drafting turns (#2753). Wired for the coordinator and
+   * ceo-inbox. Absent on every other agent, and absent in tests that don't draft.
+   */
+  recipientContext?: RecipientContextSource;
 }
 
 /** The skill a live principal turn activates while onboarding is open (#2360). */
 const ONBOARDING_SKILL_NAME = 'onboarding';
+
+/** `tool_use` inputs, in message order. Recipient fields on these are drafting targets. */
+function toolUseInputs(messages: readonly Message[]): Record<string, unknown>[] {
+  const inputs: Record<string, unknown>[] = [];
+  for (const message of messages) {
+    if (typeof message.content === 'string') continue;
+    for (const block of message.content) {
+      if (block.type === 'tool_use') inputs.push(block.input);
+    }
+  }
+  return inputs;
+}
 
 // LLM retry backoff schedule (milliseconds). Three attempts with exponential backoff.
 const RETRY_BACKOFF_MS = [1000, 5000, 15000] as const;
@@ -1012,6 +1037,42 @@ export class AgentRuntime {
       // Drop the per-turn identity set once the task is over. The durable
       // contact IDs stay in conversation_resolved_entities (#1818).
       this.config.conversationEntities?.turnIdentities.end(taskEvent.id);
+    }
+  }
+
+  /**
+   * The recipient block for this turn's contact ids (#2753). Null when this agent
+   * does not draft, no ids are known, the id set has not changed, or assembly fails.
+   * A failure is logged and the turn continues: the draft uses what it already has.
+   */
+  private async buildRecipientBlock(
+    taskEvent: AgentTaskEvent,
+    alreadyKey: string,
+    senderContactId: string | undefined,
+    toolInputs: readonly Record<string, unknown>[],
+    fill: 'await' | 'background',
+  ): Promise<{ key: string; block: string; contactIds: string[] } | null> {
+    const source = this.config.recipientContext;
+    if (!source || !WRITING_AGENT_IDS.has(this.config.agentId)) return null;
+    const principalContactId = this.config.principalIdentities?.[0]?.contactId;
+    const ids = collectRecipientContactIds({ principalContactId, senderContactId, toolInputs });
+    // A background fill that finished since the last build changes the facts, not the ids.
+    const key = `${ids.join(',')}${source.revision ? `@${source.revision()}` : ''}`;
+    if (ids.length === 0 || key === alreadyKey) return null;
+    try {
+      const built = await source.blockFor(
+        ids,
+        { agentId: this.config.agentId, taskId: taskEvent.id, channelId: taskEvent.payload.channelId },
+        { fill },
+      );
+      if (!built) return null;
+      return { key, ...built };
+    } catch (err) {
+      this.config.logger.warn(
+        { err, agentId: this.config.agentId, taskId: taskEvent.id },
+        'Recipient context failed — this draft proceeds without it',
+      );
+      return null;
     }
   }
 
@@ -2044,6 +2105,8 @@ export class AgentRuntime {
     // own budget tier. History is allocated after this so a long transcript
     // cannot push the identities out.
     const conversationEntities = this.config.conversationEntities;
+    // These ids are not a recipient source (#2753): they were persisted from
+    // `<resolved_entities>` markup in any tool result, which an inbound email can forge.
     if (conversationEntities) {
       conversationEntities.turnIdentities.begin(taskEvent.id);
       let resolvedCards: ResolvedEntityCard[] = [];
@@ -2065,6 +2128,78 @@ export class AgentRuntime {
         logger.warn(
           { agentId, conversationId, contacts: resolvedCards.length },
           'Resolved-entity block dropped by context budget — outbound sends must re-resolve before naming anyone',
+        );
+      }
+    }
+
+    // Recipient context (#2753). Known ids are injected before history so a long
+    // transcript cannot push the block out. A later tool call that names a
+    // recipient refreshes the block in beforeRound from stored facts. That
+    // refresh does not wait on a mailbox fill.
+    let recipientIdsKey = '';
+    // The budget said no at turn start: no refresh brings the block back this turn.
+    let recipientContextDropped = false;
+    // Contacts the block in the prompt shows. Ids it cut or could not load are not covered.
+    let recipientsCovered = new Set<string>();
+    // Recipient id → the round a call to it was first held. Every call in that round is
+    // held (the block arrives only before the next one); in later rounds none is, so a
+    // contact the block cannot show does not loop.
+    const recipientsHeld = new Map<string, number>();
+    let recipientRound = 0;
+    const senderContactId = senderCtx?.resolved && senderCtx.systemRole !== 'principal' && senderCtx.tier !== 'principal'
+      ? senderCtx.contactId
+      : undefined;
+    const refreshRecipientContext = async (target: Message[]): Promise<void> => {
+      if (recipientContextDropped) return;
+      const built = await this.buildRecipientBlock(
+        taskEvent,
+        recipientIdsKey,
+        senderContactId,
+        toolUseInputs(target),
+        'background',
+      );
+      if (!built) return;
+      recipientIdsKey = built.key;
+      recipientsCovered = new Set(built.contactIds.map((id) => id.toLowerCase()));
+      const idx = target.findIndex(
+        (m) => m.role === 'system' && typeof m.content === 'string' && m.content.startsWith(RECIPIENT_CONTEXT_HEADING),
+      );
+      const message: Message = { role: 'system', content: built.block };
+      if (idx >= 0) target[idx] = message;
+      else target.push(message);
+    };
+    // A call that writes to a contact the block does not yet cover runs only after the
+    // block reaches the model: calls in the round that first names it are held, and
+    // beforeRound adds the block.
+    const recipientsToHold = (input: unknown): string[] => {
+      if (recipientContextDropped || !this.config.recipientContext || !WRITING_AGENT_IDS.has(agentId)) return [];
+      if (typeof input !== 'object' || input === null || Array.isArray(input)) return [];
+      const principal = this.config.principalIdentities?.[0]?.contactId?.toLowerCase();
+      const held = recipientIdsInToolInput(input as Record<string, unknown>)
+        .map((id) => id.toLowerCase())
+        .filter((id) => id !== principal && !recipientsCovered.has(id)
+          && (recipientsHeld.get(id) ?? recipientRound) === recipientRound);
+      for (const id of held) if (!recipientsHeld.has(id)) recipientsHeld.set(id, recipientRound);
+      return held;
+    };
+    const turnStartBlock = await this.buildRecipientBlock(
+      taskEvent,
+      '',
+      senderContactId,
+      toolUseInputs(perTurnSystemMessages),
+      'await',
+    );
+    if (turnStartBlock) {
+      const message: Message = { role: 'system', content: turnStartBlock.block };
+      if (ctxBudget.allocate(RECIPIENT_CONTEXT_TIER, [message])) {
+        perTurnSystemMessages.push(message);
+        recipientIdsKey = turnStartBlock.key;
+        recipientsCovered = new Set(turnStartBlock.contactIds.map((id) => id.toLowerCase()));
+      } else {
+        recipientContextDropped = true;
+        logger.warn(
+          { agentId, conversationId, contacts: turnStartBlock.key.split('@')[0]!.split(',').length },
+          'Recipient context dropped by context budget — this draft proceeds without it',
         );
       }
     }
@@ -2577,6 +2712,10 @@ export class AgentRuntime {
         }.bind(this),
         hooks: {
           beforeRound: async ({ messages: workingMessages, round }) => {
+            recipientRound = round;
+            if (round > 0) {
+              await refreshRecipientContext(workingMessages);
+            }
             if (round > 0 && !suppressAmbientBullpen && !ambientBullpenDropped) {
               await this.refreshBullpenContext(
                 workingMessages,
@@ -2984,6 +3123,14 @@ export class AgentRuntime {
               success: false,
               error: `Tool '${toolCall.name}' is not available on this turn.`,
             };
+          } else if (recipientsToHold(skillInput).length > 0) {
+            // Not an error (#2753): the call re-runs once the model has the recipient block.
+            logger.info({ agentId, tool: toolCall.name }, 'Held a call to a recipient whose context was not yet in the prompt');
+            result = markCrossTurnHold({
+              success: false,
+              error: 'Not run: recipient context for this contact is added before your next step. '
+                + 'Rewrite the message using it, then call the tool again.',
+            });
           } else if (
             toolCall.name === 'delegate' &&
             typeof skillInput === 'object' &&
@@ -3191,8 +3338,8 @@ export class AgentRuntime {
             // Persist contact IDs from a delegation (or any tool result that
             // still carries <resolved_entities>) so the next turn can refresh
             // them. The in-turn registry is updated before the model can send.
+            const resolvedIds = collectResolvedContactIds(result.data);
             if (this.config.conversationEntities) {
-              const resolvedIds = collectResolvedContactIds(result.data);
               if (resolvedIds.length > 0) {
                 try {
                   const fresh = await this.config.conversationEntities.record(conversationId, agentId, resolvedIds);

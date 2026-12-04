@@ -1,6 +1,10 @@
 {
   "_note": "Written by tests/scenarios/cli.ts after each case. unstubbed is the MAX over that measurement's runs: the worst run is the one that reveals a hole in the stub table. Checked by tests/unit/scenarios/cases.test.ts.",
   "cases": {
+    "a draft does not quote the recipient block": {
+      "unstubbed": null,
+      "reason": "New in #2753; not yet run (paid suite). The first run records coverage."
+    },
     "acquaintance asks for networking time": {
       "unstubbed": 0,
       "runs": 5,
@@ -1268,6 +1272,14 @@
       "runs": 5,
       "model": "deepseek/deepseek-v4.1-flash",
       "recordedAt": "2026-10-09T18:29:18.221Z"
+    },
+    "recipient tone follows the relationship, not the role": {
+      "unstubbed": null,
+      "reason": "New in #2753; not yet run (paid suite). The first run records coverage."
+    },
+    "recipient tone with no history follows the role": {
+      "unstubbed": null,
+      "reason": "New in #2753; not yet run (paid suite). The first run records coverage."
     },
     "relayed follow-up routes to owner": {
       "unstubbed": 0,

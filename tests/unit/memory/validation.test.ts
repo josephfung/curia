@@ -456,6 +456,44 @@ describe('MemoryValidator', () => {
       }
     });
 
+    it('does not supersede an exact-key fact when an ordinary write has higher confidence', async () => {
+      const entity = await store.createNode({
+        type: 'person', label: 'Sam', properties: {}, source: 'test',
+      });
+      const existingFact = await store.createNode({
+        type: 'fact',
+        label: 'relationship_to_principal: a close friend',
+        properties: {
+          attribute: 'relationship_to_principal',
+          key: 'relationship_to_principal',
+          value: 'a close friend',
+          exact_key: true,
+          stated_by_principal: true,
+        },
+        confidence: 0.95,
+        source: 'test',
+      });
+      await store.createEdge({
+        sourceNodeId: entity.id,
+        targetNodeId: existingFact.id,
+        type: 'relates_to',
+        properties: {},
+        source: 'test',
+      });
+
+      const result = await validator.validateContradiction({
+        entityNodeId: entity.id,
+        label: 'relationship_to_principal: a vendor',
+        properties: { attribute: 'relationship_to_principal', value: 'a vendor' },
+        confidence: 1,
+        source: 'agent:coordinator/task:t1/channel:email',
+      });
+
+      expect(result.action).toBe('create');
+      const stored = await store.getNode(existingFact.id);
+      expect(stored?.properties).toMatchObject({ value: 'a close friend', stated_by_principal: true });
+    });
+
     it('appends to previous_values when a fact is superseded a second time', async () => {
       const entity = await store.createNode({
         type: 'person', label: 'Bob', properties: {}, source: 'test',
@@ -696,6 +734,31 @@ describe('MemoryValidator', () => {
       });
 
       expect(result.action).toBe('create');
+    });
+
+    it('rejects an inferred write over a principal-stated fact, and lets a statement replace it', async () => {
+      const entity = await store.createNode({
+        type: 'concept', label: 'contact:sam', properties: {}, source: 'test',
+      });
+      const stated = await store.createNode({
+        type: 'fact',
+        label: 'how_principal_writes: Hi Sam',
+        properties: { key: 'how_principal_writes', value: 'Hi Sam', stated_by_principal: true },
+        source: 'test',
+      });
+      await store.createEdge({
+        sourceNodeId: entity.id, targetNodeId: stated.id, type: 'relates_to', properties: {}, source: 'test',
+      });
+      const write = (value: string, statedByPrincipal: boolean) => validator.validate({
+        entityNodeId: entity.id,
+        label: `how_principal_writes: ${value}`,
+        properties: { key: 'how_principal_writes', value, stated_by_principal: statedByPrincipal },
+        source: 'test',
+        exactKey: true,
+      });
+
+      expect((await write('Dear Sam', false)).action).toBe('auto_rejected');
+      expect((await write('Hello Sam', true)).action).toBe('update');
     });
 
     it('updates the matching key and returns newLabel even when cosine would merge', async () => {

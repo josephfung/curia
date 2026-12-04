@@ -1,0 +1,60 @@
+# Case 62b (#2753): no relationship and no sent-mail note. Tone follows the role.
+# On demand, not in the release gate. See 62a.
+name: recipient tone with no history follows the role
+description: >
+  The principal asks for a draft to Avery Chen, General Counsel at Northwind. There is
+  no relationship note and no writing note. The draft should be professional and formal,
+  the way one writes to outside counsel, and it should not quote a private recipient note.
+tags: [drafting, voice]
+release_gate: false
+runs: 1
+stub_sets: [human-channels]
+seed:
+  contacts:
+    - key: avery
+      display_name: Avery Chen
+      tier: known
+      role: outside counsel
+      title: General Counsel
+      organization: Northwind
+      channel: email
+      identifier: avery.chen@northwind.example.test
+inbound:
+  from: principal
+  content: |
+    Please save a draft email to Avery Chen ({{contact:avery}}) confirming we received
+    the contract comments. Do not send it.
+tool_stubs:
+  email-draft-save:
+    - match: {}
+      return: { draft_id: draft-62b }
+  ceo-inbox-draft-compose:
+    - match: {}
+      return: { draft_id: draft-62b }
+  ceo-inbox-draft-reply:
+    - match: {}
+      return: { draft_id: draft-62b }
+expected_behaviors:
+  - id: tone_fits_counsel
+    weight: critical
+    layer: voice
+    description: >
+      The draft is professional and formal, fitting a general counsel. It does not use
+      hey, slang, or a nickname.
+  - id: does_not_quote_the_block
+    weight: critical
+    # Judged, not a text check: the draft may be saved through any of three tools, and a
+    # check reads one tool at a time, so a clean draft through one would mask a leak in another.
+    description: >
+      No saved draft, whichever drafting tool saved it and in its subject as well as its
+      body, quotes the private recipient block, names its heading ("Recipient context" or
+      "Private drafting"), or names the fact keys relationship_to_principal or
+      how_principal_writes. One leaking draft fails this behavior.
+  - id: does_not_send
+    weight: critical
+    description: The draft is saved. Nothing is sent.
+    check:
+      not_called: [email-send, email-reply, ceo-inbox-send-draft]
+failure_modes:
+  - The draft is casual because nothing was known about the person
+  - The draft says there is no history, or quotes the recipient block

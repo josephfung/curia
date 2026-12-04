@@ -622,7 +622,11 @@ export class EntityMemory {
     // since an attribute-based fact can directly contradict an existing one
     // (same entity, same attribute, different value). For facts without attribute
     // metadata, fall back to plain dedup + rate-limit validation.
-    const hasAttribute = (options.properties as Record<string, unknown> | undefined)?.attribute !== undefined;
+    // An exact-key write is an upsert of that key, not a second fact about the
+    // same attribute. Contradiction detection would flag a new value at the same
+    // confidence and refuse the update (#2753).
+    const hasAttribute = options.exactKey !== true
+      && (options.properties as Record<string, unknown> | undefined)?.attribute !== undefined;
     const result = hasAttribute
       ? await this.validator.validateContradiction({
           ...options,

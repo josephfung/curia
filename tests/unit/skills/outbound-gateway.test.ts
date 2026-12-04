@@ -1135,6 +1135,7 @@ describe('OutboundGateway', () => {
         principalIncluded: false,
         principalIsSoleRecipient: false,
         gating: 'tier',
+        subject: baseRequest.subject,
       });
     });
 
@@ -1220,6 +1221,7 @@ describe('OutboundGateway', () => {
         principalIncluded: false,
         principalIsSoleRecipient: false,
         gating: 'tier',
+        subject: baseRequest.subject,
       });
     });
   });

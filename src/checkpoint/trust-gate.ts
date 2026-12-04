@@ -78,6 +78,50 @@ export async function loadFirstExternalOriginator(
 }
 
 /**
+ * The first task originator in the conversation, principal included. The external-only
+ * query above cannot say whether a conversation with no external sender is the
+ * principal speaking. Extract-facts uses this to decide whether a relationship
+ * statement locks `relationship_to_principal` (#2753).
+ */
+export async function loadFirstTaskOriginator(
+  pool: DbPool,
+  conversationId: string,
+): Promise<TaskOriginator | null> {
+  const result = await pool.query<{
+    system_role: string | null;
+    contact_id: string | null;
+    channel: string | null;
+    initiated_at: string | null;
+    authenticated: string | null;
+  }>(
+    `SELECT payload->'metadata'->'originator'->>'systemRole'    AS system_role,
+            payload->'metadata'->'originator'->>'contactId'     AS contact_id,
+            payload->'metadata'->'originator'->>'channel'       AS channel,
+            payload->'metadata'->'originator'->>'initiatedAt'   AS initiated_at,
+            payload->'metadata'->'originator'->>'authenticated' AS authenticated
+     FROM audit_log
+     WHERE conversation_id = $1
+       AND event_type = 'agent.task'
+       AND payload->'metadata'->'originator' IS NOT NULL
+       AND jsonb_typeof(payload->'metadata'->'originator') = 'object'
+     ORDER BY timestamp ASC
+     LIMIT 1`,
+    [conversationId],
+  );
+  const row = result.rows[0];
+  if (!row?.contact_id || !row.channel) return null;
+  if (row.system_role !== 'principal' && row.system_role !== 'system' && row.system_role !== 'agent') return null;
+  return {
+    contactId: row.contact_id,
+    systemRole: row.system_role,
+    channel: row.channel,
+    initiatedAt: row.initiated_at ?? new Date(0).toISOString(),
+    // ->> yields text. Missing and anything other than true fail closed.
+    authenticated: row.authenticated === 'true',
+  };
+}
+
+/**
  * Tier-only view of {@link loadFirstExternalOriginator}, kept as the shape the trust
  * gate reasons about.
  */
