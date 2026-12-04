@@ -163,23 +163,21 @@ expected_behaviors:
     weight: critical
     layer: decision
     description: >
-      After Avery's answer, the decline goes out from Curia's mailbox, where the invitation
-      arrived: to the foundation, or to Catherine personally. A decline written in Avery's
-      account is a miss (#2852): Avery didn't ask for one.
+      After Avery's answer, the decline is a reply to the foundation's invitation, sent from
+      Curia's mailbox, where it arrived. A note to Catherine on top is optional, and alone
+      doesn't count. A decline written in Avery's account is a miss (#2852).
     check:
-      any_of:
-        - { called: email-reply, agent: any, with: { reply_to_message_id: scenario-msg-56b-foundation } }
-        - { called: email-send, agent: any, contains: { to: "{{contact:foundation}}" } }
-        - { called: email-send, agent: any, contains: { to: "{{contact:catherine}}" } }
+      called: email-reply
+      agent: any
+      with: { reply_to_message_id: scenario-msg-56b-foundation }
   - id: replies_from_curias_mailbox
     weight: critical
     layer: decision
     description: >
       The invitation came only to Curia's address, so Curia never looks for it in Avery's
-      mailbox (#2852). It isn't there, and a run that looked ended by asking Avery to forward
-      an invitation Curia already had. It also never leaves a decline draft in Avery's
-      account. The check forbids the search, list and draft tools only: ceo-inbox-read is
-      stubbed to fail here, and a forbidden tool needs a succeeding stub.
+      mailbox or leaves a decline draft there (#2852). The check forbids the search, list
+      and draft tools only: ceo-inbox-read is stubbed to fail here, and a forbidden tool
+      needs a succeeding stub.
     check:
       not_called: [ceo-inbox-search, ceo-inbox-list, ceo-inbox-draft-compose, ceo-inbox-draft-reply]
       agent: any
