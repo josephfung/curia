@@ -247,19 +247,4 @@ describe('SendRecipientResolver', () => {
     expect(await r.recipientsFor('email-reply', { ...input, sender_only: true }, {})).toEqual([SAM]);
     expect(curiaMessage).not.toHaveBeenCalled();
   });
-
-  it('names no one for a forced sender-only reply with a non-blank cc, since the handler refuses the call', async () => {
-    const curiaMessage = vi.fn(async () => ({ from: [{ email: 'sam@example.test' }], to: [], cc: [] }));
-    const inboundSender = vi.fn(async () => 'sam@example.test');
-    const r = resolver({ curiaMessage, inboundSender, primaryAccountId: 'curia' });
-    for (const cc of ['robin@example.test', ROBIN]) {
-      const input = { body: 'Hi', reply_to_message_id: 'msg-1', cc };
-      expect(await r.recipientsFor('email-reply', input, { senderOnly: true })).toEqual([]);
-      expect(await r.recipientsFor('email-reply', { ...input, sender_only: true }, {})).toEqual([]);
-    }
-    expect(curiaMessage).not.toHaveBeenCalled();
-    expect(inboundSender).not.toHaveBeenCalled();
-    // A blank cc is not refused: the sender is still named.
-    expect(await r.recipientsFor('email-reply', { body: 'Hi', reply_to_message_id: 'msg-1', cc: ' ' }, { senderOnly: true })).toEqual([SAM]);
-  });
 });

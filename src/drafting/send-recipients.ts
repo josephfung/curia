@@ -150,10 +150,6 @@ export class SendRecipientResolver implements SendRecipientSource {
     const referenceSkill = RECIPIENT_REFERENCE_SKILLS[toolName];
     if (referenceSkill && findRetiredRecipientField(referenceSkill, input) !== null) return;
 
-    // The handler refuses a non-blank cc in sender-only mode before resolving anything: it names no one.
-    if (toolName === 'email-reply' && (turn.senderOnly === true || input['sender_only'] === true)
-      && typeof input['cc'] === 'string' && input['cc'].trim() !== '') return;
-
     for (const id of recipientIdsInToolInput(input)) add(id);
 
     const addresses: string[] = [];
