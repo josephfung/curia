@@ -247,4 +247,12 @@ describe('SendRecipientResolver', () => {
     expect(await r.recipientsFor('email-reply', { ...input, sender_only: true }, {})).toEqual([SAM]);
     expect(curiaMessage).not.toHaveBeenCalled();
   });
+
+  it('does not look up a literal cc when sender-only mode is forced, since the handler refuses it', async () => {
+    const curiaMessage = vi.fn(async () => ({ from: [{ email: 'sam@example.test' }], to: [], cc: [] }));
+    const r = resolver({ curiaMessage, inboundSender: async () => 'sam@example.test', primaryAccountId: 'curia' });
+    const input = { body: 'Hi', reply_to_message_id: 'msg-1', cc: 'robin@example.test' };
+    expect(await r.recipientsFor('email-reply', input, { senderOnly: true })).toEqual([SAM]);
+    expect(await r.recipientsFor('email-reply', { ...input, sender_only: true }, {})).toEqual([SAM]);
+  });
 });

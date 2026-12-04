@@ -158,7 +158,8 @@ export class SendRecipientResolver implements SendRecipientSource {
     if (toolName === 'email-reply') {
       // `cc` is a comma-separated string whose entries may be literal addresses.
       const cc = input['cc'];
-      if (typeof cc === 'string') addresses.push(...cc.split(',').map((entry) => entry.trim()).filter((entry) => entry.includes('@')));
+      // The handler refuses a literal cc in sender-only mode before it sends, so it is not looked up.
+      if (typeof cc === 'string' && turn.senderOnly !== true && input['sender_only'] !== true) addresses.push(...cc.split(',').map((entry) => entry.trim()).filter((entry) => entry.includes('@')));
     }
     if (toolName === 'email-reply' || toolName === 'ceo-inbox-draft-reply') {
       const replyTo = stringField(input, 'reply_to_message_id');

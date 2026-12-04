@@ -2222,11 +2222,18 @@ export class AgentRuntime {
       const capacity = MAX_RECIPIENTS - (senderContactId ? 1 : 0); // the block's cap, less the sender
       const thisRound = new Set(sendTargetIds.filter((id) => sendTargetRounds.get(id) === recipientRound));
       const held: string[] = [];
+      // Named ids held this round (by earlier calls or this one) keep their place: resolved
+      // admissions stop short of the cap by that many.
+      const namedReserved = new Set([...namedHeld].filter((id) => recipientsHeld.get(id) === recipientRound));
+      for (const id of named) {
+        if (id !== principal && !recipientsCovered.has(id) && (recipientsHeld.get(id) ?? recipientRound) === recipientRound) namedReserved.add(id);
+      }
       for (const id of new Set([...named, ...resolved])) {
         if (id === principal || recipientsCovered.has(id)) continue;
         if ((recipientsHeld.get(id) ?? recipientRound) !== recipientRound) continue;
         if (!named.includes(id) && !thisRound.has(id)) {
-          if (thisRound.size >= capacity) continue;
+          const reserved = [...namedReserved].filter((n) => !thisRound.has(n)).length;
+          if (thisRound.size + reserved >= capacity) continue;
           thisRound.add(id);
         }
         held.push(id);

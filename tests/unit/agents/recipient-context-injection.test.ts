@@ -731,6 +731,47 @@ describe('recipient context injection (#2753)', () => {
     expect(looked).toContain(named);
   });
 
+  it('keeps a place for a recipient an earlier call named when later replies resolve a full block', async () => {
+    const all = [2, 3, 4, 5, 6, 7, 8].map((n) => `${n}${n}${n}${n}${n}${n}${n}${n}-${n}${n}${n}${n}-4${n}${n}${n}-8${n}${n}${n}-${String(n).repeat(12)}`);
+    const named = all[6]!;
+    const targets = all.slice(0, 6);
+    const looked: string[] = [];
+    const source = new RecipientContextAssembler({
+      contactService: { getContact: async (id) => { looked.push(id); return undefined; } },
+      entityMemory: entityMemory(),
+      principalContactId: null,
+      logger: createSilentLogger(),
+    });
+    let calls = 0;
+    const provider: LLMProvider = {
+      id: 'mock',
+      chat: async () => {
+        calls += 1;
+        if (calls > 1) return text('Done.');
+        const toolCalls = [
+          { id: 'call-named', name: 'email-send', input: { to: named, subject: 'Hello', body: 'Hi' } },
+          ...targets.map((_, i) => ({ id: `call-${i}`, name: 'email-reply', input: { reply_to_message_id: `msg-${i}`, body: 'Hi' } })),
+        ];
+        return { type: 'tool_use' as const, toolCalls, usage: USAGE, provenance: PROVENANCE };
+      },
+    };
+    const recipientsFor = vi.fn(async (tool: string, input: Record<string, unknown>) =>
+      tool === 'email-reply' ? [targets[Number(String(input['reply_to_message_id']).slice(4))]!] : []);
+    const invoke = vi.fn(async () => ({ success: true, data: {} }));
+    const { bus } = runtime(
+      'coordinator', provider, { invoke } as unknown as ExecutionLayer, source, undefined, { recipientsFor }, ['email-reply', 'email-send'],
+    );
+    await bus.publish('dispatch', createAgentTask({
+      agentId: 'coordinator',
+      conversationId: 'conv-named-first-then-full',
+      channelId: 'signal',
+      senderId: '+15555550100',
+      content: 'Write to one, then reply to six.',
+      parentEventId: 'parent-1',
+    }));
+    expect(looked).toContain(named);
+  });
+
   it('runs a send at once when the recipient resolver throws, holding only on the ids its input names', async () => {
     const source = new RecipientContextAssembler({
       contactService: { getContact: async () => undefined },
