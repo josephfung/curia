@@ -3,8 +3,8 @@ name: scheduling
 description: >
   Rules for the principal's meetings: who writes, when to ask first. Load when they want a
   meeting moved, cut, cancelled or set up (even one named by person, or a change someone asked
-  that they OK), are late, want room made or an excuse, or a message has a booking link or
-  time ask. Not for opinions.
+  that they OK), are late, want room made or an excuse, or get a booking link, time ask or
+  invite. Not for opinions.
 version: "0.1.0"
 tools: []
 ---
@@ -46,5 +46,6 @@ skill-activate({ skill: "scheduling", reference: "<file>" }):
 - `reschedule.md`: the principal wants their calendar changed: move, shorten or cancel a
   meeting, get them time with someone, or make room by moving other things.
 - `booking-page.md`: the message has a booking-page link (Calendly, a Google booking page).
-- `time-request.md`: someone other than the principal asks for the principal's time, and the
-  principal has not told you what to do about it.
+- `time-request.md`: someone other than the principal asks for the principal's time or
+  invites them to something (a walk, a drink), and the principal has not told you how to
+  answer it (a yes or no to going is not that).
