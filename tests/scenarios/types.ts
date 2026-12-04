@@ -239,6 +239,15 @@ export interface SeedContact {
    * Dispatcher makes for an unknown sender answers yes (#2227).
    */
   principalWrote?: boolean;
+  /**
+   * Drafting facts on the contact's KG node (#2753). `stated` defaults to true, so a
+   * first-draft fill does not replace them.
+   */
+  facts?: Array<{
+    key: 'relationship_to_principal' | 'how_principal_writes';
+    value: string;
+    stated?: boolean;
+  }>;
 }
 
 /**

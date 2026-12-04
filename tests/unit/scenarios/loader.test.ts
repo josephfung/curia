@@ -928,11 +928,24 @@ expected_behaviors:
     const plain = loadScenarioCase(write('a.yaml', CC));
     expect(plain.inbound.email?.senderVerified).toBeUndefined();
     expect(plain.seed.contacts[0]!.principalWrote).toBeUndefined();
-    const c = loadScenarioCase(write('a.yaml', CC
+    const c = loadScenarioCase(write('b.yaml', CC
       .replace('    cc: [curia]\n', '    cc: [curia]\n    sender_verified: true\n')
       .replace('      identifier: dana@lumen.example.test\n', '      identifier: dana@lumen.example.test\n      principal_wrote: true\n')));
     expect(c.inbound.email?.senderVerified).toBe(true);
     expect(c.seed.contacts[0]!.principalWrote).toBe(true);
+  });
+
+  it('reads recipient drafting facts (#2753)', () => {
+    const withFacts = CC.replace(
+      '      identifier: dana@lumen.example.test\n',
+      '      identifier: dana@lumen.example.test\n      facts:\n        - key: relationship_to_principal\n          value: a close friend\n        - key: how_principal_writes\n          value: Hi Dana\n          stated: false\n',
+    );
+    const loaded = loadScenarioCase(write('facts.yaml', withFacts));
+    expect(loaded.seed.contacts[0]!.facts).toEqual([
+      { key: 'relationship_to_principal', value: 'a close friend' },
+      { key: 'how_principal_writes', value: 'Hi Dana', stated: false },
+    ]);
+    expect(() => loadScenarioCase(write('bad.yaml', withFacts.replace('relationship_to_principal', 'closeness')))).toThrow(/key must be one of/);
   });
 
   it.each([

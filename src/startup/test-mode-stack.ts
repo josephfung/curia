@@ -92,6 +92,7 @@ import {
 import { readSkillResource } from '../skills/skill-resources.js';
 import { parseExtraPiiPatterns } from '../pii/scrubber.js';
 import { createRecordingOutboundGateway, createRecordingPrincipalMailbox, createTestModePrincipalMailboxes, needsMailClient, NO_MAIL_CLIENT, PerRunFailOpenLimiter, subscribeRecordingRelays, type SendRecorder } from './test-mode-sends.js';
+import { RecipientContextAssembler } from '../drafting/recipient-context.js';
 import { createVerificationRuntime, type VerificationRuntime } from '../verification/index.js';
 import { createLogger, type Logger } from '../logger.js';
 import { createPool, type DbPool } from '../db/connection.js';
@@ -1648,6 +1649,17 @@ export async function createTestModeStack(options: TestModeStackOptions = {}): P
       channelAccounts: { email: selfEmails[0], signal: signalPhoneNumber, sms: smsFromNumber },
       selfEmails,
       principalIdentities,
+      // No infrastructure LLM here: a first draft does not invent a writing note from
+      // mail the suite cannot read. Seeded facts still render when the graph is on.
+      // With the graph off, the block is the contact row only (#2753).
+      recipientContext: new RecipientContextAssembler({
+        contactService,
+        ...(entityMemory ? { entityMemory } : {}),
+        principalContactId: principalContact?.id ?? null,
+        logger,
+        mailboxes: createTestModePrincipalMailboxes(() => principalPrimaryEmail.current ?? '', logger),
+        timezone: config.timezone,
+      }),
       principalPrimaryEmail,
       principalProfile,
       agentContactId,

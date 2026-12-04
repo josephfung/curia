@@ -479,7 +479,7 @@ Approval does not remove the raw OKF evidence. `pending-diffs.md` is append-only
 job tracks what it has read with a checkpoint (`voice_learn.diffs_checkpoint`); the
 sent-mail observer drops pairs older than 90 days on each append, and a 90-day idle TTL
 expires the document if appends stop (retention rule in [spec 04](04-channels.md)). This
-loop does **not** use the knowledge graph for voice state.
+loop keeps the global guide on `/shared/principal/writing-style.md`. A note about how the principal writes to one recipient is a fact on that contact (`how_principal_writes`), written by this job without a proposal. Who the recipient is to the principal (`relationship_to_principal`) is the other fact. Both are drafting context (#2753), not guide state.
 
 ---
 

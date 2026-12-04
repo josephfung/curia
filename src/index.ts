@@ -23,6 +23,7 @@ import { runner } from 'node-pg-migrate';
 import { loadConfig, loadYamlConfig, resolveTasksConfig, resolveHealthConfig, resolveLateDeliveryConfig, resolveApprovalExpiryConfig, resolveReportFallbackConfig, resolveIdentityGateMode, resolveAutonomyGating, resolveVerificationConfig, resolveRelayBudgetConfig, resolveTurnInjectionConfig, resolveOutboundJudgeConfig, resolveOutboundRedactionConfig, OutboundConfigError, type OutboundJudgeSettings, type OutboundRedactionSettings } from './config.js';
 import { createVerificationRuntime } from './verification/index.js';
 import { createLogger } from './logger.js';
+import { RecipientContextAssembler } from './drafting/recipient-context.js';
 import { HttpAdapter, scheduleProcessExit } from './channels/http/http-adapter.js';
 import { WebPushService } from './channels/web/push-service.js';
 import { loadVapidSetup, logVapidReadiness } from './channels/web/vapid.js';
@@ -3717,6 +3718,18 @@ async function main(): Promise<void> {
   // assembleAgent() so smoke, scenarios and the render script get the same agents.
   // `browserService` is a reassigned `let`; the liveness closure needs a stable binding.
   const assemblyBrowserService = browserService;
+  // The contact row is enough for title, organisation, role and correspondence counts.
+  // Facts and the sent-mail fill need the knowledge graph; without it the block
+  // still renders and says the two notes are not stated (#2753).
+  const recipientContext = new RecipientContextAssembler({
+    contactService,
+    ...(entityMemory ? { entityMemory } : {}),
+    principalContactId: principalContact?.id ?? null,
+    logger,
+    infraLlm: infraLlmService,
+    mailboxes: principalMailboxes,
+    timezone: config.timezone,
+  });
   const assemblyContext: AgentAssemblyContext = {
     logger,
     bus,
@@ -3744,6 +3757,7 @@ async function main(): Promise<void> {
     selfEmails: resolvedEmailAccounts.map(a => a.selfEmail),
     // Shared hot-reload array/holder (#1514) — passed by reference.
     principalIdentities,
+    recipientContext,
     principalPrimaryEmail,
     principalProfile,
     agentContactId: agentIdentityContactId,

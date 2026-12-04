@@ -7,8 +7,10 @@ import { createCheckpointExtractionSkipped } from '../bus/events.js';
 import type { ToolResult } from '../skills/types.js';
 import type { ChannelPolicyConfig } from '../contacts/types.js';
 import type { VerificationRuntime } from '../verification/index.js';
+import { isPrincipalOriginated } from '../contacts/principal.js';
 import {
   loadFirstExternalOriginator,
+  loadFirstTaskOriginator,
   resolveChannelTrust,
   shouldSkipCheckpointKgExtraction,
 } from './trust-gate.js';
@@ -134,19 +136,68 @@ export class ConversationCheckpointProcessor {
     // Undefined for principal/system/agent-originated conversations, which have no
     // external counterpart to disambiguate against.
     const subjectContactId = firstExternal === 'none' ? undefined : firstExternal.contactId ?? undefined;
+    // No external sender: the first task may still be the principal, a system job, or an
+    // agent. extract-facts locks a drafting fact only for an authenticated principal.
+    const principalOriginator = firstExternal === 'none'
+      ? await loadFirstTaskOriginator(this.pool, conversationId)
+      : null;
+    const speakerOptions = principalOriginator && isPrincipalOriginated({ originator: principalOriginator })
+      ? { taskMetadata: { originator: principalOriginator } }
+      : undefined;
+
+    // Only the principal's own words may lock a drafting fact. Curia's briefs to itself are
+    // stored as role 'user' too, flagged synthetic, so these turns come from working_memory with
+    // that flag excluded rather than from the batch. A failed or empty read locks nothing.
+    let lockOptions = speakerOptions;
+    let principalTranscript = '';
+    if (speakerOptions) {
+      try {
+        const rows = await this.pool.query<{ content: string }>(
+          `SELECT content FROM working_memory
+           WHERE conversation_id = $1 AND agent_id = $2 AND role = 'user' AND synthetic = false
+             AND sender_contact_id = $5
+             AND archived = false AND ($3::timestamptz IS NULL OR created_at > $3)
+             AND ($4::timestamptz IS NULL OR created_at <= $4)
+           ORDER BY created_at ASC`,
+          [conversationId, agentId, event.payload.since || null, event.payload.through || null, principalOriginator?.contactId ?? null],
+        );
+        // working_memory keeps no per-turn authentication flag, but each task's originator does
+        // (audit_log). A principal-identity task that did not authenticate (SPF or DKIM failed,
+        // SMS) could be a forged turn that joined the conversation, and a follow-up joining that
+        // task later creates no task of its own, so the check spans the whole conversation, not
+        // just this window: once such a task exists, lock nothing here.
+        const unauthenticated = await this.pool.query<{ n: string }>(
+          `SELECT count(*) AS n FROM audit_log
+           WHERE conversation_id = $1 AND event_type = 'agent.task'
+             AND payload->'metadata'->'originator'->>'systemRole' = 'principal'
+             AND COALESCE(payload->'metadata'->'originator'->>'authenticated', 'false') <> 'true'`,
+          [conversationId],
+        );
+        if (Number(unauthenticated.rows[0]?.n ?? 0) === 0) {
+          const joined = rows.rows.map(r => `User: ${r.content}`).join('\n\n');
+          principalTranscript = this.verification ? this.verification.tracker.scrubText(joined) : joined;
+        }
+      } catch (err) {
+        this.logger.warn({ err, conversationId }, 'Checkpoint principal-turn lookup failed — extracting without a principal speaker');
+      }
+      if (principalTranscript === '') lockOptions = undefined;
+    }
 
     const results = await Promise.allSettled(
-      CHECKPOINT_TOOLS.map(skill =>
-        this.executionLayer.invoke(
-          skill.name,
-          // Only extract-facts accepts the hint; extract-relationships has no single
-          // subject to disambiguate, so it keeps the original input shape.
-          skill.name === 'extract-facts' && subjectContactId !== undefined
-            ? { text: transcript, source, subject_contact_id: subjectContactId }
-            : { text: transcript, source },
-          callerContext,
-        ),
-      ),
+      CHECKPOINT_TOOLS.map(skill => {
+        // A drafting fact is locked as the principal's statement, so the extraction that may
+        // lock one reads only the principal's own turns: Curia's replies are not theirs.
+        const text = skill.name === 'extract-facts' && lockOptions ? principalTranscript : transcript;
+        const input = skill.name === 'extract-facts' && subjectContactId !== undefined
+          ? { text, source, subject_contact_id: subjectContactId }
+          : { text, source };
+        // Only extract-facts accepts the hint; extract-relationships has no single
+        // subject to disambiguate, so it keeps the original input shape. The fourth
+        // argument is the principal speaker, and only extract-facts reads it.
+        return skill.name === 'extract-facts' && lockOptions
+          ? this.executionLayer.invoke(skill.name, input, callerContext, lockOptions)
+          : this.executionLayer.invoke(skill.name, input, callerContext);
+      }),
     );
 
     results.forEach((result, index) => {

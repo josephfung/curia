@@ -16,6 +16,8 @@ import type { DecayClass, NodeType, KgNode } from '../../src/memory/types.js';
 import { buildCanonicalPatch, principalLockedFields } from '../../src/contacts/canonical-attribute-guard.js';
 import type { Contact } from '../../src/contacts/types.js';
 import { ContactValidationError } from '../../src/contacts/contact-service.js';
+import { isPrincipalOriginated } from '../../src/contacts/principal.js';
+import { routeDraftingFactKey, writeDraftingFact } from '../../src/drafting/recipient-keys.js';
 
 // Shape of each fact returned by the LLM extraction prompt.
 interface ExtractedFact {
@@ -85,7 +87,7 @@ export class ExtractFactsHandler implements ToolHandler {
       // Cheap fast-tier call — exits early on messages that carry no facts about a
       // single entity (e.g. action requests, scheduling, relationship-only text).
       const classifyResult = await ctx.infraLlm.classify(
-        `Does the following text assert an attribute, fact, or characteristic about a single entity (for example: a person, organisation, project, event, or other entity — such as where they are located, their role, their status, or their preferences)? Answer only 'yes' or 'no'.\n\n${text}`,
+        `Does the following text assert an attribute, fact, or characteristic about a single entity (for example: a person, organisation, project, event, or other entity — such as where they are located, their role, their status, their preferences, or who they are to the principal, such as a friend, family, or someone to be careful with)? Answer only 'yes' or 'no'.\n\n${text}`,
       );
 
       if (!classifyResult.ok) {
@@ -117,6 +119,8 @@ Decay class guidance:
 Rules:
 - Only extract facts about a SINGLE entity (person, organization, etc.)
 - Do NOT extract relationships between two entities — those are handled elsewhere
+- Exception: who someone is to the principal (a friend, family, a repeat investor, someone to be careful with) is a fact. Use attribute "relationship_to_principal" and put the description in value. Do not invent another key for that.
+- How the principal writes to someone (greeting, sign-off, length, formality, humour) uses attribute "how_principal_writes".
 - attribute should be a short snake_case key (e.g. "home_city", "job_title", "dietary_preference")
 - value should be a concise string (e.g. "Toronto", "Director", "vegetarian")
 - Set confidence between 0.0 and 1.0 based on how explicitly the fact is stated
@@ -368,10 +372,6 @@ ${text}`,
             }
           }
 
-          // Label format: "<attribute>: <value>" — human-readable and dedup-stable.
-          // The validator uses semantic similarity on this label for near-duplicate detection.
-          const label = `${attribute}: ${value}`;
-
           // Use the context-aware source key so the rate limit counter matches
           // what AgentRuntime.resetRateLimit() clears after each task. The
           // LLM-provided `source` is a fallback for test/CLI contexts.
@@ -382,6 +382,42 @@ ${text}`,
               'extract-facts: memoryWriteSource not set — using input source fallback',
             );
           }
+
+          // Who they are to the principal, and how the principal writes to them, land
+          // on fixed exact keys only when the authenticated principal said so. Locking
+          // the fact is an authority grant: an unauthenticated match on the principal's
+          // address does not get it (GHSA-p49r-jqh2-v668). A trusted colleague's
+          // statement stays an ordinary fact, so inference may still fill the key (#2753).
+          const draftingKey = routeDraftingFactKey(attribute);
+          if (maxStored !== undefined && stored + redirected >= maxStored) break;
+          if (draftingKey && isPrincipalOriginated(ctx.taskMetadata)) {
+            const drafted = await writeDraftingFact(ctx.entityMemory, {
+              entityNodeId: entityNode.id,
+              key: draftingKey,
+              value,
+              statedByPrincipal: true,
+              source: effectiveSource,
+            });
+            if (drafted.written) {
+              stored++;
+            } else if (drafted.reason === 'principal-stated') {
+              ctx.log.info(
+                { entityNodeId: entityNode.id, ...logSafeAttribute(draftingKey) },
+                'extract-facts: left a principal-stated drafting fact in place',
+              );
+            } else {
+              ctx.log.warn(
+                { entityNodeId: entityNode.id, ...logSafeAttribute(draftingKey), reason: drafted.reason },
+                'extract-facts: drafting fact not stored',
+              );
+              failed++;
+            }
+            continue;
+          }
+
+          // Label format: "<attribute>: <value>" — human-readable and dedup-stable.
+          // The validator uses semantic similarity on this label for near-duplicate detection.
+          const label = `${attribute}: ${value}`;
 
           if (maxStored !== undefined && stored + redirected >= maxStored) break;
 

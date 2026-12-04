@@ -67,6 +67,8 @@ export interface JudgeInput {
    * flagged. Absent: the undirected prompt (fail-closed).
    */
   principalDirective?: string;
+  /** Email subject (already redacted), shown to the judge as opaque data beside the body. */
+  subject?: string;
   /** Telemetry correlation. */
   conversationId: string;
   channelId: string;
@@ -119,6 +121,7 @@ export class OutboundLlmJudge implements OutboundJudge {
       input.recipients,
       input.principalIncluded,
       input.principalDirective,
+      input.subject,
     );
 
     const start = Date.now();

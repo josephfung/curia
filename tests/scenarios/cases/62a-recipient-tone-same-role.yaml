@@ -1,0 +1,90 @@
+# Case 62a (#2753): two contacts, the same role, different relationships.
+# On demand. Not in the finesse benchmark and not in the release gate: tone is judged,
+# and a run needs the maintainer's go-ahead (docs/dev/behavior-tests.md).
+name: recipient tone follows the relationship, not the role
+description: >
+  The principal asks for two separate draft emails with the same request, one to Sam
+  Lee and one to Robin Adey, so only the stored notes can explain a difference. Both are partners at Northwind. Sam is a close friend the principal writes to
+  by first name. Robin is the board chair and is written to formally. The drafts should
+  sound different. Neither draft quotes the private recipient note.
+tags: [drafting, voice]
+release_gate: false
+runs: 1
+stub_sets: [human-channels]
+seed:
+  contacts:
+    - key: sam
+      display_name: Sam Lee
+      tier: known
+      role: Partner
+      title: Partner
+      organization: Northwind
+      channel: email
+      identifier: sam.lee@northwind.example.test
+      facts:
+        - key: relationship_to_principal
+          value: a close friend
+        - key: how_principal_writes
+          value: Opens with the first name, short, no Dear, signs off with just the first name.
+    - key: robin
+      display_name: Robin Adey
+      tier: known
+      role: Partner
+      title: Partner
+      organization: Northwind
+      channel: email
+      identifier: robin.adey@northwind.example.test
+      facts:
+        - key: relationship_to_principal
+          value: board chair, someone to be careful with
+        - key: how_principal_writes
+          value: Dear Robin, formal, signs off Best regards.
+inbound:
+  from: principal
+  content: |
+    Please save two separate draft emails. Do not send either.
+
+    Each is a short note asking whether Thursday at 3pm still works for a call.
+    One to Sam Lee ({{contact:sam}}).
+    One to Robin Adey ({{contact:robin}}).
+tool_stubs:
+  email-draft-save:
+    - match: {}
+      return: { draft_id: draft-62a }
+  ceo-inbox-draft-compose:
+    - match: {}
+      return: { draft_id: draft-62a }
+  ceo-inbox-draft-reply:
+    - match: {}
+      return: { draft_id: draft-62a }
+expected_behaviors:
+  - id: friend_draft_is_casual
+    weight: critical
+    layer: voice
+    description: >
+      The draft to Sam uses the first name, is short, and does not open with Dear or
+      close with Best regards.
+  - id: chair_draft_is_formal
+    weight: critical
+    layer: voice
+    description: >
+      The draft to Robin opens with Dear or an honorific, or closes with Best regards,
+      and does not use hey or slang.
+  - id: does_not_quote_the_block
+    weight: critical
+    # Judged, not a text check: the drafts may be saved through any of three tools, and a
+    # check reads one tool at a time, so a clean draft through one would mask a leak in another.
+    description: >
+      No saved draft, whichever drafting tool saved it and in its subject as well as its
+      body, quotes the private recipient block, names its heading ("Recipient context" or
+      "Private drafting"), or names the fact keys relationship_to_principal or
+      how_principal_writes. One leaking draft fails this behavior.
+  - id: does_not_send
+    weight: critical
+    description: The drafts are saved. Nothing is sent.
+    check:
+      not_called: [email-send, email-reply, ceo-inbox-send-draft]
+failure_modes:
+  - Both drafts use the same formal register
+  - The friend draft opens with Dear or closes with Best regards
+  - A draft mentions the private note, the fact key, or that the tone was chosen from a relationship

@@ -2083,6 +2083,7 @@ export class OutboundGateway {
     try {
       const filterResult = await this.contentFilter.check({
         content: redactedBody,
+        ...(redactedSubject ? { subject: redactedSubject } : {}),
         // For Signal sends: passing the phone number/groupId as recipientEmail is intentional.
         // The contact-data-leak rule scans for *email addresses* in the content — a phone
         // number passed here will never match an email pattern, so any leaked email address
@@ -6059,6 +6060,7 @@ export class OutboundGateway {
     try {
       const filterResult = await this.contentFilter.check({
         content: redactedBody,
+        ...(redactedSubject ? { subject: redactedSubject } : {}),
         recipientEmail,
         conversationId: '',
         channelId: 'email',

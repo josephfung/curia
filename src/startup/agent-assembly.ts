@@ -52,6 +52,8 @@ import type { WorkingDocsRepo } from '../db/working-docs-repo.js';
 import type { TaskRepo } from '../db/task-repo.js';
 import { DEFAULT_ERROR_BUDGET } from '../errors/types.js';
 import type { VerificationRuntime } from '../verification/index.js';
+import type { RecipientContextSource } from '../drafting/recipient-context.js';
+import { WRITING_AGENT_IDS } from '../drafting/recipient-ids.js';
 
 /** Registry search — gated by `allow_discovery` only (#2764). */
 const TOOL_REGISTRY = 'tool-registry';
@@ -384,6 +386,8 @@ export interface AgentAssemblyContext {
    * default channel order. Called every turn.
    */
   principalReach?: (pinnedTools: readonly string[]) => Promise<PrincipalReach | null> | PrincipalReach | null;
+  /** Recipient block for drafting agents (#2753). Omitted on every other agent. */
+  recipientContext?: RecipientContextSource;
 }
 
 export interface AssembledAgent {
@@ -553,6 +557,7 @@ export function assembleAgent(agentConfig: AgentYamlConfig, ctx: AgentAssemblyCo
       : undefined,
     turnLanes: ctx.turnLanes,
     turnActivity: ctx.turnActivity,
+    recipientContext: WRITING_AGENT_IDS.has(agentConfig.name) ? ctx.recipientContext : undefined,
   };
 
   return { agentConfig, pinResolution, systemPrompt, pinnedToolNames, toolDefs, runtimeConfig };

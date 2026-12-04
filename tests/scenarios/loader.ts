@@ -7,6 +7,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import * as path from 'node:path';
 import * as yaml from 'js-yaml';
 import { hasBacklog, type PrincipalBacklogCounts } from '../../src/agents/prompts/backlog-line.js';
+import { DRAFTING_FACT_KEYS, isDraftingFactKey } from '../../src/drafting/recipient-keys.js';
 import { APPROVAL_CHANNELS, type ApprovalChannel } from '../../src/autonomy/approval-delivery.js';
 import { parsePinnedContext } from '../../src/agents/pinned-context.js';
 import { isKnownPiiLabel } from '../../src/pii/scrubber.js';
@@ -115,7 +116,8 @@ const VERIFICATION_KEYS = ['key', 'site', 'page_domain', 'delivery', 'browser_se
 const VERIFICATION_DELIVERIES: readonly SeedVerification['delivery'][] = ['email', 'sms', 'app'];
 const VERIFICATION_STATUSES: readonly SeedVerification['status'][] = ['pending', 'expired', 'satisfied', 'abandoned'];
 const BACKLOG_KEYS = ['decay_warnings', 'pending_approvals', 'principal_tasks'] as const;
-const CONTACT_KEYS = ['key', 'display_name', 'tier', 'kind', 'role', 'title', 'organization', 'channel', 'identifier', 'principal_wrote'] as const;
+const CONTACT_KEYS = ['key', 'display_name', 'tier', 'kind', 'role', 'title', 'organization', 'channel', 'identifier', 'principal_wrote', 'facts'] as const;
+const CONTACT_FACT_KEYS = ['key', 'value', 'stated'] as const;
 const ENTRY_KEYS = ['key', 'channel', 'agent', 'content', 'expected_reply', 'delegation_hint', 'metadata', 'recipients', 'replies', 'sent_minutes_ago', 'expires_in_hours', 'resume'] as const;
 const RESUME_KEYS = ['agent', 'original_task', 'context'] as const;
 const REPLY_KEYS = ['from', 'content'] as const;
@@ -578,6 +580,7 @@ function parseContacts(raw: Raw, file: string): SeedContact[] {
     }
     const title = optStr(c, 'title', file, where);
     const organization = optStr(c, 'organization', file, where);
+    const facts = parseContactFacts(c['facts'], file, where);
     return {
       key: str(c, 'key', file, where),
       displayName: str(c, 'display_name', file, where),
@@ -589,6 +592,32 @@ function parseContacts(raw: Raw, file: string): SeedContact[] {
       channel: str(c, 'channel', file, where),
       identifier: str(c, 'identifier', file, where),
       ...(principalWrote === true ? { principalWrote: true } : {}),
+      ...(facts !== undefined ? { facts } : {}),
+    };
+  });
+}
+
+function parseContactFacts(raw: unknown, file: string, where: string): SeedContact['facts'] {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw) || raw.length === 0) {
+    throw new CaseError(file, `${where}: 'facts' must be a non-empty list`);
+  }
+  return raw.map((entry, i) => {
+    const at = `${where}.facts[${i}]`;
+    if (!isObject(entry)) throw new CaseError(file, `${at} must be a mapping`);
+    onlyKeys(entry, CONTACT_FACT_KEYS, file, at);
+    const key = str(entry, 'key', file, at);
+    if (!isDraftingFactKey(key)) {
+      throw new CaseError(file, `${at}: key must be one of ${DRAFTING_FACT_KEYS.join(', ')}`);
+    }
+    const stated = entry['stated'];
+    if (stated !== undefined && typeof stated !== 'boolean') {
+      throw new CaseError(file, `${at}: stated must be true or false`);
+    }
+    return {
+      key,
+      value: str(entry, 'value', file, at),
+      ...(stated !== undefined ? { stated } : {}),
     };
   });
 }

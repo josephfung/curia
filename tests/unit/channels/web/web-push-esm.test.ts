@@ -2,14 +2,15 @@ import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-// The built app runs under Node's own ESM loader, where web-push (CommonJS)
-// exposes only WebPushError as a named export. Vitest's interop is more lenient,
-// so a named import of generateVAPIDKeys passed the unit tests and crashed the
-// deployed app at startup. This runs the real loader in a child process.
+// The built app runs under Node's own ESM loader, which is stricter than
+// Vitest's interop: a named import Vitest accepts can still fail to link in the
+// deployed app (#2410, when web-push was CommonJS). web-push is ESM since 4.0;
+// this runs the real loader in a child process to confirm the named exports
+// vapid.ts imports are there.
 describe('web-push under Node ESM', () => {
-  it('provides every function vapid.ts reads from the default export', () => {
+  it('provides every named export vapid.ts imports', () => {
     const script = [
-      "import webpush from 'web-push';",
+      "import * as webpush from 'web-push';",
       "const names = ['generateVAPIDKeys', 'sendNotification', 'setVapidDetails', 'WebPushError'];",
       "const missing = names.filter((name) => typeof webpush[name] !== 'function');",
       'process.stdout.write(JSON.stringify(missing));',

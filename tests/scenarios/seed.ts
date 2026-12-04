@@ -1107,11 +1107,40 @@ async function seedContact(stack: TestModeStack, contact: SeedContact): Promise<
       verified: true,
     });
     if (contact.tier === 'trusted') await stack.contactService.setTier(created.id, 'trusted');
+    if (contact.facts && contact.facts.length > 0) await seedDraftingFacts(stack, kgNodeId, contact.facts);
   } catch (err) {
     await deleteContact(stack, created.id, kgNodeId);
     throw err;
   }
   return { id: created.id, kgNodeId };
+}
+
+/** Exact-key drafting facts the recipient block reads (#2753). Originals are not inferred. */
+async function seedDraftingFacts(
+  stack: TestModeStack,
+  kgNodeId: string,
+  facts: NonNullable<SeedContact['facts']>,
+): Promise<void> {
+  for (const fact of facts) {
+    const stated = fact.stated !== false;
+    const properties = {
+      attribute: fact.key,
+      key: fact.key,
+      value: fact.value,
+      stated_by_principal: stated,
+    };
+    const node = await stack.pool.query<{ id: string }>(
+      `INSERT INTO kg_nodes (type, label, properties, confidence, decay_class, source, sensitivity)
+       VALUES ('fact', $1, $2::jsonb, $3, 'slow_decay', $4, 'confidential')
+       RETURNING id`,
+      [`${fact.key}: ${fact.value}`, JSON.stringify(properties), stated ? 0.95 : 0.7, SCENARIO_KG_SOURCE],
+    );
+    await stack.pool.query(
+      `INSERT INTO kg_edges (source_node_id, target_node_id, type, source)
+       VALUES ($1, $2, 'relates_to', $3)`,
+      [kgNodeId, node.rows[0]!.id, SCENARIO_KG_SOURCE],
+    );
+  }
 }
 
 /**
@@ -1120,6 +1149,18 @@ async function seedContact(stack: TestModeStack, contact: SeedContact): Promise<
  * survives even if a bug ever linked one to a fixture.
  */
 async function deleteContact(stack: TestModeStack, id: string, kgNodeId: string | null): Promise<void> {
+  // Fact nodes seeded for drafting (#2753) are not the contact's node. Edges cascade
+  // from the person node, which would leave the facts behind, so remove them first.
+  if (kgNodeId) {
+    await stack.pool.query(
+      `DELETE FROM kg_nodes WHERE type = 'fact' AND source = $2 AND id IN (
+         SELECT target_node_id FROM kg_edges WHERE source_node_id = $1
+         UNION
+         SELECT source_node_id FROM kg_edges WHERE target_node_id = $1
+       )`,
+      [kgNodeId, SCENARIO_KG_SOURCE],
+    );
+  }
   // Not archiveAnchoredNode: the node is removed outright below, scoped to our tag.
   await stack.contactService.deleteContact(id, { archiveAnchoredNode: false });
   if (kgNodeId) {
