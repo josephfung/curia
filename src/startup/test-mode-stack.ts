@@ -1661,7 +1661,9 @@ export async function createTestModeStack(options: TestModeStackOptions = {}): P
         mailboxes: createTestModePrincipalMailboxes(() => principalPrimaryEmail.current ?? '', logger),
         timezone: config.timezone,
       }),
-      // A reply's sender comes from the inbound log; the suite has no Curia mailbox to read.
+      // The suite has no Curia mailbox to read, so only a sender-only reply on the primary
+      // account resolves (from the turn's sender or the inbound log). A later-turn reply-all
+      // reads the thread and is not measured here.
       sendRecipients: new SendRecipientResolver({
         contactService,
         principalContactId: principalContact?.id ?? null,

@@ -38,7 +38,8 @@ import { sampleSentToContact, type SentMailExcerpt } from './sent-mail-sample.js
 
 /** Used only when the fill has no task to count against. A task-scoped key is reset with that task. */
 const FILL_SOURCE = 'system:recipient-context';
-const MAX_RECIPIENTS = 6;
+/** The most recipients one block carries; the runtime's hold and the send resolver size to it. */
+export const MAX_RECIPIENTS = 6;
 /** One budget for the sent-mail page and the note call together. */
 const FILL_DEADLINE_MS = 6_000;
 /** After a failed or timed-out fill, leave that contact alone for an hour. */

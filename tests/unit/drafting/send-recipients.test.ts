@@ -66,7 +66,7 @@ describe('SendRecipientResolver', () => {
     const curiaMessage = vi.fn(async () => participants('sam@example.test'));
     const ids = await resolver({ inboundSender, curiaMessage, primaryAccountId: 'curia' }).recipientsFor(
       'email-reply',
-      { reply_to_message_id: 'msg-1', cc: '' },
+      { body: 'Hi', reply_to_message_id: 'msg-1', cc: '' },
       { inboundMessageId: 'msg-1', inboundAccountId: 'curia', senderContactId: SAM },
     );
     expect(ids).toEqual([SAM]);
@@ -78,7 +78,7 @@ describe('SendRecipientResolver', () => {
     const curiaMessage = vi.fn(async () => ({ from: [{ email: 'sam@example.test' }], to: [{ email: 'curia@example.test' }, { email: 'robin@example.test' }], cc: [] }));
     const ids = await resolver({ curiaMessage, primaryAccountId: 'curia', selfEmails: ['curia@example.test'] }).recipientsFor(
       'email-reply',
-      { reply_to_message_id: 'msg-1' },
+      { body: 'Hi', reply_to_message_id: 'msg-1' },
       { inboundMessageId: 'msg-1', inboundAccountId: 'curia', senderContactId: SAM },
     );
     expect(ids).toEqual([SAM, ROBIN]);
@@ -88,7 +88,7 @@ describe('SendRecipientResolver', () => {
   it("finds a later sender-only reply's recipient in the inbound log before reading Curia's mailbox", async () => {
     const curiaMessage = vi.fn(async () => participants('sam@example.test'));
     const ids = await resolver({ inboundSender: async () => 'robin@example.test', curiaMessage, primaryAccountId: 'curia' })
-      .recipientsFor('email-reply', { reply_to_message_id: 'msg-old', cc: '' }, {});
+      .recipientsFor('email-reply', { body: 'Hi', reply_to_message_id: 'msg-old', cc: '' }, {});
     expect(ids).toEqual([ROBIN]);
     expect(curiaMessage).not.toHaveBeenCalled();
   });
@@ -98,12 +98,12 @@ describe('SendRecipientResolver', () => {
     const curiaMessage = vi.fn(async () => participants('sam@example.test'));
     const other = await resolver({ inboundSender, curiaMessage, primaryAccountId: 'curia' }).recipientsFor(
       'email-reply',
-      { reply_to_message_id: 'msg-1', cc: '' },
+      { body: 'Hi', reply_to_message_id: 'msg-1', cc: '' },
       { inboundMessageId: 'msg-1', inboundAccountId: 'acct-2', senderContactId: SAM },
     );
     // Not the turn's sender (Sam): the primary-account log answers.
     expect(other).toEqual([ROBIN]);
-    const unknown = await resolver({ inboundSender, curiaMessage }).recipientsFor('email-reply', { reply_to_message_id: 'msg-1', cc: '' }, {});
+    const unknown = await resolver({ inboundSender, curiaMessage }).recipientsFor('email-reply', { body: 'Hi', reply_to_message_id: 'msg-1', cc: '' }, {});
     expect(unknown).toEqual([SAM]);
     expect(inboundSender).toHaveBeenCalledTimes(1);
   });
@@ -113,10 +113,10 @@ describe('SendRecipientResolver', () => {
     const list = vi.fn(async () => [{ id: 'mb-1' }]);
     const mailboxes = { list, gatewayClient: async () => ({ getMessage: async () => participants('sam@example.test') }) } as unknown as Pick<SkillPrincipalMailboxes, 'list' | 'gatewayClient'>;
     const r = resolver({ curiaMessage, mailboxes });
-    expect(await r.recipientsFor('email-reply', { reply_to_message_id: '..' }, {})).toEqual([]);
-    expect(await r.recipientsFor('ceo-inbox-draft-reply', { reply_to_message_id: 'a b' }, {})).toEqual([]);
+    expect(await r.recipientsFor('email-reply', { body: 'Hi', reply_to_message_id: '..' }, {})).toEqual([]);
+    expect(await r.recipientsFor('ceo-inbox-draft-reply', { body: 'Hi', reply_to_message_id: 'a b' }, {})).toEqual([]);
     // An explicit blank mailbox is refused by the handler, not widened to every mailbox.
-    expect(await r.recipientsFor('ceo-inbox-draft-reply', { reply_to_message_id: 'msg-p', mailbox: '  ' }, {})).toEqual([]);
+    expect(await r.recipientsFor('ceo-inbox-draft-reply', { body: 'Hi', reply_to_message_id: 'msg-p', mailbox: '  ' }, {})).toEqual([]);
     expect(curiaMessage).not.toHaveBeenCalled();
     expect(list).not.toHaveBeenCalled();
   });
@@ -124,7 +124,7 @@ describe('SendRecipientResolver', () => {
   it("sends a follow-up on a message Curia sent to the people it wrote to", async () => {
     const curiaMessage = async () => participants('curia@example.test', 'robin@example.test');
     const ids = await resolver({ curiaMessage, selfEmails: ['curia@example.test'] })
-      .recipientsFor('email-reply', { reply_to_message_id: 'm', cc: '' }, {});
+      .recipientsFor('email-reply', { body: 'Hi', reply_to_message_id: 'm', cc: '' }, {});
     expect(ids).toEqual([ROBIN]);
   });
 
@@ -132,12 +132,12 @@ describe('SendRecipientResolver', () => {
     const fromMailbox = await resolver({
       inboundSender: async () => null,
       curiaMessage: async () => participants('sam@example.test', 'curia@example.test'),
-    }).recipientsFor('email-reply', { reply_to_message_id: 'msg-old' }, {});
+    }).recipientsFor('email-reply', { body: 'Hi', reply_to_message_id: 'msg-old' }, {});
     expect(fromMailbox).toEqual([SAM]);
 
     const failed = await resolver({
       curiaMessage: async () => { throw new Error('nylas down'); },
-    }).recipientsFor('email-reply', { reply_to_message_id: 'msg-old', cc: ROBIN }, {});
+    }).recipientsFor('email-reply', { body: 'Hi', reply_to_message_id: 'msg-old', cc: ROBIN }, {});
     expect(failed).toEqual([ROBIN]);
   });
 
@@ -145,16 +145,16 @@ describe('SendRecipientResolver', () => {
     const curiaMessage = async () => participants('sam@example.test', 'robin@example.test');
     const r = resolver({ inboundSender: async () => null, curiaMessage });
     // Sender-only (`cc: ""`): Robin, from the original's To, is not a recipient.
-    expect(await r.recipientsFor('email-reply', { reply_to_message_id: 'm', cc: '' }, {})).toEqual([SAM]);
+    expect(await r.recipientsFor('email-reply', { body: 'Hi', reply_to_message_id: 'm', cc: '' }, {})).toEqual([SAM]);
     // A literal cc address is resolved, an already-covered sender notwithstanding.
-    expect(await r.recipientsFor('email-reply', { reply_to_message_id: 'm', cc: 'Robin@example.test' }, {})).toEqual([SAM, ROBIN]);
+    expect(await r.recipientsFor('email-reply', { body: 'Hi', reply_to_message_id: 'm', cc: 'Robin@example.test' }, {})).toEqual([SAM, ROBIN]);
     expect(await r.recipientsFor(
       'email-reply',
-      { reply_to_message_id: 'in', cc: 'robin@example.test, principal' },
+      { body: 'Hi', reply_to_message_id: 'in', cc: 'robin@example.test, principal' },
       { inboundMessageId: 'in', senderContactId: SAM },
     )).toEqual([SAM, ROBIN]);
     // Reply-all (no cc): everyone on the message.
-    expect(await r.recipientsFor('email-reply', { reply_to_message_id: 'm' }, {})).toEqual([SAM, ROBIN]);
+    expect(await r.recipientsFor('email-reply', { body: 'Hi', reply_to_message_id: 'm' }, {})).toEqual([SAM, ROBIN]);
   });
 
   it('asks the mailbox, not the turn or the inbound log, when the reply names an account', async () => {
@@ -162,7 +162,7 @@ describe('SendRecipientResolver', () => {
     const curiaMessage = vi.fn(async () => participants('sam@example.test'));
     const ids = await resolver({ inboundSender, curiaMessage }).recipientsFor(
       'email-reply',
-      { reply_to_message_id: 'in', account: 'acct-2' },
+      { body: 'Hi', reply_to_message_id: 'in', account: 'acct-2' },
       { inboundMessageId: 'in', senderContactId: ROBIN },
     );
     expect(ids).toEqual([SAM]);
@@ -176,7 +176,7 @@ describe('SendRecipientResolver', () => {
       inboundSender: () => new Promise<string | null>(() => {}),
       curiaMessage: () => new Promise(() => {}),
     });
-    expect(await r.recipientsFor('email-reply', { reply_to_message_id: 'm', cc: ROBIN }, {})).toEqual([ROBIN]);
+    expect(await r.recipientsFor('email-reply', { body: 'Hi', reply_to_message_id: 'm', cc: ROBIN }, {})).toEqual([ROBIN]);
   });
 
   it("reads a ceo-inbox reply's sender from the principal's mailbox", async () => {
@@ -189,7 +189,30 @@ describe('SendRecipientResolver', () => {
         },
       }),
     } as unknown as Pick<SkillPrincipalMailboxes, 'list' | 'gatewayClient'>;
-    const ids = await resolver({ mailboxes }).recipientsFor('ceo-inbox-draft-reply', { reply_to_message_id: 'msg-p' }, {});
+    const ids = await resolver({ mailboxes }).recipientsFor('ceo-inbox-draft-reply', { body: 'Hi', reply_to_message_id: 'msg-p' }, {});
     expect(ids).toEqual([SAM]);
+  });
+
+  it("reads no mailbox for a blank body, and keeps an explicit mailbox id verbatim", async () => {
+    const getMessage = vi.fn(async () => participants('sam@example.test'));
+    const list = vi.fn(async () => [{ id: 'work' }]);
+    const gatewayClient = vi.fn(async () => ({ getMessage }));
+    const mailboxes = { list, gatewayClient } as unknown as Pick<SkillPrincipalMailboxes, 'list' | 'gatewayClient'>;
+    const r = resolver({ mailboxes });
+    expect(await r.recipientsFor('ceo-inbox-draft-reply', { reply_to_message_id: 'msg-p', body: '  ' }, {})).toEqual([]);
+    expect(await r.recipientsFor('ceo-inbox-draft-reply', { reply_to_message_id: 'msg-p' }, {})).toEqual([]);
+    // The handler treats ' work ' as an unknown mailbox id, so nothing is read for it.
+    expect(await r.recipientsFor('ceo-inbox-draft-reply', { body: 'Hi', reply_to_message_id: 'msg-p', mailbox: ' work ' }, {})).toEqual([]);
+    expect(getMessage).not.toHaveBeenCalled();
+    expect(await r.recipientsFor('ceo-inbox-draft-reply', { body: 'Hi', reply_to_message_id: 'msg-p', mailbox: 'work' }, {})).toEqual([SAM]);
+  });
+
+  it("answers the sender alone when the turn's requester is unverified or the input says sender_only", async () => {
+    const curiaMessage = vi.fn(async () => ({ from: [{ email: 'sam@example.test' }], to: [{ email: 'robin@example.test' }], cc: [] }));
+    const r = resolver({ curiaMessage, inboundSender: async () => 'sam@example.test', primaryAccountId: 'curia' });
+    const input = { body: 'Hi', reply_to_message_id: 'msg-1' };
+    expect(await r.recipientsFor('email-reply', input, { senderOnly: true })).toEqual([SAM]);
+    expect(await r.recipientsFor('email-reply', { ...input, sender_only: true }, {})).toEqual([SAM]);
+    expect(curiaMessage).not.toHaveBeenCalled();
   });
 });

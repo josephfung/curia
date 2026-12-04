@@ -22,6 +22,7 @@ import type { SkillPrincipalMailboxes } from '../principal-mailboxes/service.js'
 import { grantSafeErrorFields } from '../principal-mailboxes/error-fields.js';
 import { recipientIdsInToolInput } from './recipient-ids.js';
 import { isUuid } from '../util/uuid.js';
+import { MAX_RECIPIENTS } from './recipient-context.js';
 import { looksLikeOutboundContextEntryId, validateNylasMessageId } from '../channels/email/nylas-message-id.js';
 import { deriveEmailReplyRecipientSet } from '../channels/email/reply-recipients.js';
 
@@ -41,7 +42,7 @@ export const SEND_TOOL_NAMES: ReadonlySet<string> = new Set([
 const ADDRESS_FIELDS = ['to_addresses', 'cc_addresses', 'add_to_addresses', 'add_cc_addresses'] as const;
 
 /** At most this many recipients are resolved per call, matching the block's own cap. */
-const MAX_SEND_RECIPIENTS = 6;
+const MAX_SEND_RECIPIENTS = MAX_RECIPIENTS;
 
 /**
  * At most this many distinct addresses are looked up per call. A long thread or a pasted
@@ -84,6 +85,8 @@ export interface SendTurn {
   inboundAccountId?: string;
   /** This turn's inbound sender, when not the principal. */
   senderContactId?: string;
+  /** The turn's requester is unverified: the reply handler answers the original sender alone. */
+  senderOnly?: boolean;
 }
 
 export interface SendRecipientSource {
@@ -159,7 +162,9 @@ export class SendRecipientResolver implements SendRecipientSource {
         const primaryOnly = toolName === 'email-reply' && stringField(input, 'account') === undefined
           && this.deps.primaryAccountId !== undefined;
         // Reply-all also reaches the thread's other people; only a reply to the sender alone can stop at the sender.
-        const senderOnly = toolName === 'email-reply' && typeof input['cc'] === 'string';
+        // The handler also answers the sender alone for an unverified requester or `sender_only`.
+        const senderOnly = toolName === 'email-reply'
+          && (typeof input['cc'] === 'string' || turn.senderOnly === true || input['sender_only'] === true);
         const turnMessage = primaryOnly && replyTo === turn.inboundMessageId && turn.senderContactId !== undefined
           && turn.inboundAccountId === this.deps.primaryAccountId;
         if (turnMessage) {
@@ -183,6 +188,9 @@ export class SendRecipientResolver implements SendRecipientSource {
   private replyInputIsValid(toolName: string, messageId: string, input: Record<string, unknown>): boolean {
     if (validateNylasMessageId(messageId, 'reply_to_message_id') !== null) return false;
     if (toolName === 'email-reply') return !looksLikeOutboundContextEntryId(messageId);
+    // The handler refuses a blank body before it reads anything.
+    const body = input['body'];
+    if (typeof body !== 'string' || body.trim() === '') return false;
     // A named mailbox must be a non-blank string, or the handler refuses it rather than searching every mailbox.
     const mailbox = input['mailbox'];
     return mailbox === undefined || mailbox === null || (typeof mailbox === 'string' && mailbox.trim() !== '');
@@ -205,7 +213,7 @@ export class SendRecipientResolver implements SendRecipientSource {
     try {
       const message = toolName === 'email-reply'
         ? await this.fromCuriaMailbox(messageId, stringField(input, 'account'), Math.max(1, deadline - Date.now()))
-        : await this.fromPrincipalMailbox(messageId, stringField(input, 'mailbox'), Math.max(1, deadline - Date.now()), deadline);
+        : await this.fromPrincipalMailbox(messageId, typeof input['mailbox'] === 'string' ? input['mailbox'] : undefined,Math.max(1, deadline - Date.now()), deadline);
       if (!message) return [];
       if (toolName === 'email-reply') {
         // The handler's own derivation (reply-all, sender-only, explicit cc); a message

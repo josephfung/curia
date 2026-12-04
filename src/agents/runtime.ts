@@ -69,10 +69,10 @@ import {
   UNRESOLVED_SENDER_HEAD,
 } from './prompts/sender-line.js';
 import { isLateDelegationWake, renderLateWakeSenderBlock } from './prompts/late-wake-sender.js';
-import { isLivePrincipalTurn, isUnauthenticatedPrincipal } from '../contacts/principal.js';
+import { isLivePrincipalTurn, isUnauthenticatedPrincipal, hasUnauthenticatedPrincipalLineage } from '../contacts/principal.js';
 import { isLiveTurnGrantActive } from '../autonomy/live-turn-grants.js';
 import type { OnboardingTurnContextSource } from '../onboarding/turn-context.js';
-import type { RecipientContextSource } from '../drafting/recipient-context.js';
+import { MAX_RECIPIENTS, type RecipientContextSource } from '../drafting/recipient-context.js';
 import { SEND_TOOL_NAMES, type SendRecipientSource } from '../drafting/send-recipients.js';
 import {
   collectRecipientContactIds,
@@ -2203,7 +2203,12 @@ export class AgentRuntime {
         try {
           const tracker = this.config.verification?.tracker;
           const safeInput = (tracker ? tracker.scrubDeep(input) : input) as Record<string, unknown>;
-          resolved = (await resolver.recipientsFor(toolName, safeInput, { inboundMessageId, inboundAccountId, senderContactId }))
+          resolved = (await resolver.recipientsFor(toolName, safeInput, {
+            inboundMessageId,
+            inboundAccountId,
+            senderContactId,
+            ...(hasUnauthenticatedPrincipalLineage(taskEvent.payload.metadata) ? { senderOnly: true } : {}),
+          }))
             .map((id) => id.toLowerCase());
         } catch (err) {
           logger.warn({ err, agentId, tool: toolName }, 'Recipient lookup for a send failed — holding only on the recipients its input names');
@@ -2212,7 +2217,7 @@ export class AgentRuntime {
       const principal = this.config.principalIdentities?.[0]?.contactId?.toLowerCase();
       // Only held ids the block can show: one the next block would drop is not held, so the
       // call does not wait for a block that will not carry it.
-      const capacity = 6 - (senderContactId ? 1 : 0); // the assembler's MAX_RECIPIENTS, less the sender
+      const capacity = MAX_RECIPIENTS - (senderContactId ? 1 : 0); // the block's cap, less the sender
       const thisRound = new Set(sendTargetIds.filter((id) => sendTargetRounds.get(id) === recipientRound));
       const held: string[] = [];
       for (const id of new Set([...named, ...resolved])) {
@@ -2228,12 +2233,15 @@ export class AgentRuntime {
         if (!recipientsHeld.has(id)) recipientsHeld.set(id, recipientRound);
       }
       const fresh = held.filter((id) => !named.includes(id) && sendTargetRounds.get(id) !== recipientRound);
-      if (fresh.length > 0) {
+      // The block ranks send targets ahead of ids a tool input names, so a named id held this
+      // round needs room too: earlier rounds' targets give way to it.
+      const namedNew = held.filter((id) => named.includes(id) && !sendTargetIds.includes(id)).length;
+      if (fresh.length > 0 || namedNew > 0) {
         for (const id of fresh) sendTargetRounds.set(id, recipientRound);
         // This round's ids first (newest first), then earlier rounds' while there is room.
         const current = [...fresh, ...sendTargetIds.filter((id) => sendTargetRounds.get(id) === recipientRound && !fresh.includes(id))];
         const earlier = sendTargetIds.filter((id) => sendTargetRounds.get(id) !== recipientRound);
-        sendTargetIds = [...current, ...earlier].slice(0, Math.max(capacity, current.length));
+        sendTargetIds = [...current, ...earlier].slice(0, Math.max(capacity - namedNew, current.length));
       }
       return held;
     };

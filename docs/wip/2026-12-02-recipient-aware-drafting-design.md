@@ -38,7 +38,7 @@ Turn start, for `coordinator` and `ceo-inbox` only, after resolved entities and 
 The hold above sees only the contact ids a call's input names. A reply's To comes from the message it answers, and an address-only field names no contact, so those calls ran without the block. For the send and draft tools (`email-send`, `email-reply`, `email-draft-save`, `signal-send`, `sms-send`, `slack-send`, `ceo-inbox-draft-compose`, `ceo-inbox-draft-reply`, `ceo-inbox-draft-edit`), `SendRecipientResolver` adds who the call is really addressed to:
 
 - raw addresses, through the contact's email identity (never Curia, an automated sender or the principal);
-- for a reply, the sender of the message it answers: the turn's own sender when it answers the turn's inbound message, otherwise Curia's `inbound.message` log, then a read of Curia's mailbox, or for `ceo-inbox-draft-reply` the principal's mailbox.
+- for a reply, the people its handler would address, derived as the handler derives them (reply-all, sender-only, or an explicit `cc`). Only a sender-only reply on the primary account can stop at the turn's own sender or Curia's `inbound.message` log. Any other reply reads the message it answers from Curia's mailbox, or for `ceo-inbox-draft-reply` the principal's mailbox, after the input passes the handler's own checks. The test-mode suite has no mailbox, so it does not measure a later-turn reply-all.
 
 Those recipients go through the same hold, once per turn, and rank right after the sender in every later block build. A lookup that fails or times out holds only on the ids the input names: this is a tone aid, not a gate.
 
