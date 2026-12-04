@@ -1,4 +1,3 @@
 ### Security
 
-- **Drive auth** — client cache compares credentials directly instead of hashing the OAuth secret (CodeQL #397).
-- **Onboarding playbook** — heading comment stripping also removes comments closed with `--!>` (CodeQL #398).
+- **cross-spawn** — override pinned to ^7.1.2, clearing a CRITICAL Windows command-injection advisory (CVE-2026-137199).

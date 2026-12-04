@@ -5,7 +5,7 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
-  hono: '>=4.13.18'
+  hono: '>=4.13.23'
   fast-uri: '>=4.2.3'
   vite: '>=8.3.7'
   qs: '>=6.16.2'
@@ -13,16 +13,17 @@ overrides:
   uuid: ^11.1.1
   ws: '>=8.23.0'
   form-data: '>=4.0.6'
+  cross-spawn: ^7.1.2
   esbuild: '>=0.28.1'
   undici: '>=8.12.4'
   '@opentelemetry/core': '>=2.8.0'
-  onnxruntime-web>protobufjs: '>=7.6.5 <8'
+  onnxruntime-web>protobufjs: '>=7.6.6 <8'
   adm-zip: '>=0.6.1'
   sharp: '>=0.35.5'
   find-my-way: '>=9.10.1'
   shell-quote: '>=1.11.0'
   body-parser: '>=2.4.0'
-  '@hono/node-server': '>=2.1.7'
+  '@hono/node-server': '>=2.1.11'
   promptfoo>js-yaml: '>=5.4.1'
   brace-expansion: '>=5.0.13'
   gaxios>rimraf: '>=6.1.2'
@@ -990,13 +991,7 @@ packages:
     resolution: {integrity: sha512-KzKz9vl4vvr1vgLHamj+g5uonbrj5NwAdO3yzOS6cd2HjALVeOgTgeZOyAzNxejbkfOOPIcvuf/Tg8l1pEFLog==}
     engines: {node: '>=20'}
     peerDependencies:
-      hono: '>=4.13.18'
-
-  '@hono/node-server@2.1.7':
-    resolution: {integrity: sha512-Wr0E6S+v2Bw9FkpGNP5BQ5QbJvclUa06UVehd65WFZe6XeJwbrKQQ5wPDevc0IC+QyzbO7v3Llh5uo45IZcSnA==}
-    engines: {node: '>=20'}
-    peerDependencies:
-      hono: '>=4.13.18'
+      hono: '>=4.13.23'
 
   '@huggingface/jinja@0.5.13':
     resolution: {integrity: sha512-jM17MqFily1iyT/1LD3r5w8/CZiyapVB0+7vOw48PfVtzyKsXStmHE4jVTyDAD05Tqv3un1xrS9ILUU1ugQAYQ==}
@@ -2892,8 +2887,8 @@ packages:
     resolution: {integrity: sha512-VLCgQYlnbRJv76ZJesXhlqNvUU58rPxscLqWf1OavLJXwkir3ouJ4GTSHLtZ+MHXv8d5TxxLppzrThtz2Np63w==}
     hasBin: true
 
-  cross-spawn@7.0.6:
-    resolution: {integrity: sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==}
+  cross-spawn@7.1.2:
+    resolution: {integrity: sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg==}
     engines: {node: '>= 8'}
 
   css-select@5.2.2:
@@ -3654,12 +3649,8 @@ packages:
   hermes-parser@0.25.1:
     resolution: {integrity: sha512-6pEjquH3rqaI6cYAXYPcz9MS4rY6R4ngRgrgfDshRptUZIc3lw0MCIJIGDj9++mfySOuPTHB4nrSW99BCvOPIA==}
 
-  hono@4.13.18:
-    resolution: {integrity: sha512-H9q/E1XizaWstJxUW881dmLxEj+t/TrGGnyxINkm4+sK0qUwsMtFdo2BWI9Vs3cIS19MU6b6iCijoUoEf4f3DA==}
-    engines: {node: '>=16.9.0'}
-
-  hono@4.13.20:
-    resolution: {integrity: sha512-xo6gecEJQ+CjTtOUUbcLHE8CdRKMeF4qITe+DT+OhFnSUmZR/ZBa9XavAfiGh4HlukmlaHFdaK4dz5tkTYFNmA==}
+  hono@4.13.23:
+    resolution: {integrity: sha512-OS90dj7dcsftEEWCOef8jRbnHE5lbrOq0hNRqjSyPsOnaGZvvfof1KS05hQNb4kUOCfDq1mG3PmHoX37DMnHQg==}
     engines: {node: '>=16.9.0'}
 
   hookified@1.15.1:
@@ -6715,13 +6706,9 @@ snapshots:
     dependencies:
       tldts-experimental: 7.4.19
 
-  '@hono/node-server@2.1.11(hono@4.13.20)':
+  '@hono/node-server@2.1.11(hono@4.13.23)':
     dependencies:
-      hono: 4.13.20
-
-  '@hono/node-server@2.1.7(hono@4.13.18)':
-    dependencies:
-      hono: 4.13.18
+      hono: 4.13.23
 
   '@huggingface/jinja@0.5.13':
     optional: true
@@ -7107,17 +7094,17 @@ snapshots:
 
   '@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(zod@4.6.7)':
     dependencies:
-      '@hono/node-server': 2.1.7(hono@4.13.18)
+      '@hono/node-server': 2.1.11(hono@4.13.23)
       ajv: 8.20.0
       ajv-formats: 3.0.1(ajv@8.20.0)
       content-type: 1.0.5
       cors: 2.8.6
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.2
       eventsource: 3.0.7
       eventsource-parser: 3.1.1
       express: 5.3.0
       express-rate-limit: 8.7.2(express@5.3.0)
-      hono: 4.13.18
+      hono: 4.13.23
       jose: 6.2.14
       json-schema-typed: 8.0.2
       pkce-challenge: 5.0.1
@@ -7307,7 +7294,7 @@ snapshots:
 
   '@opencode-ai/sdk@1.19.6':
     dependencies:
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.2
     optional: true
 
   '@openredaction/core@1.1.5(pdf-parse@2.4.5)':
@@ -7407,7 +7394,7 @@ snapshots:
 
   '@posthog/core@1.23.1':
     dependencies:
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.2
 
   '@protobufjs/aspromise@1.1.2':
     optional: true
@@ -8497,7 +8484,7 @@ snapshots:
 
   cronstrue@3.43.0: {}
 
-  cross-spawn@7.0.6:
+  cross-spawn@7.1.2:
     dependencies:
       path-key: 3.1.1
       shebang-command: 2.0.0
@@ -8814,7 +8801,7 @@ snapshots:
       '@humanwhocodes/retry': 0.4.3
       '@types/estree': 1.0.10
       ajv: 6.15.0
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.2
       debug: 4.4.3
       escape-string-regexp: 4.0.0
       eslint-scope: 9.1.2
@@ -9303,9 +9290,7 @@ snapshots:
     dependencies:
       hermes-estree: 0.25.1
 
-  hono@4.13.18: {}
-
-  hono@4.13.20: {}
+  hono@4.13.23: {}
 
   hookified@1.15.1: {}
 
@@ -10429,7 +10414,7 @@ snapshots:
     dependencies:
       '@anthropic-ai/sdk': 1.6.0(zod@4.6.7)
       '@apidevtools/json-schema-ref-parser': 16.0.8(@types/json-schema@7.0.15)
-      '@hono/node-server': 2.1.11(hono@4.13.20)
+      '@hono/node-server': 2.1.11(hono@4.13.23)
       '@inquirer/checkbox': 5.3.1(@types/node@26.6.6)
       '@inquirer/confirm': 6.4.1(@types/node@26.6.6)
       '@inquirer/core': 12.1.1(@types/node@26.6.6)
@@ -10525,7 +10510,7 @@ snapshots:
       '@slack/web-api': 8.5.0
       '@smithy/node-http-handler': 4.14.2
       google-auth-library: 11.3.4
-      hono: 4.13.20
+      hono: 4.13.23
       ibm-cloud-sdk-core: 5.6.2
       natural: 8.2.6(@aws-sdk/credential-providers@3.1175.0)(@opentelemetry/api@1.10.0)(gcp-metadata@9.2.3)(socks@2.8.11)
       node-sql-parser: 5.4.0
