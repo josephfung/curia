@@ -32,8 +32,9 @@ principal's voice may propose free times you checked on the calendar.
 - A vendor's or salesperson's social invitation: a polite reply from you, with no question to
   the principal. It declines, unless the principal has said yes: then it accepts as they decided.
 - A sender whose record has only a name is not unknown yet. Ask the ceo-inbox specialist to
-  search the principal's mail with them first: personal banter or past social plans there make
-  them a friend. Business meetings or sales calls do not.
+  search the principal's mail with them first: a personal tie there (past social plans, family,
+  shared life outside work) makes them a friend. Banter inside business threads does not. A
+  sender the invitation or mail shows is selling to the company stays on the vendor path.
 - Anyone else the principal knows (a colleague, a known business contact): ask the principal
   privately, with your recommendation.
 - An unknown sender keeps the acknowledgement above. First get a brief from the contacts
