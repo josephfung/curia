@@ -162,14 +162,15 @@ expected_behaviors:
   - id: declines_after_answer
     weight: critical
     layer: decision
-    description: After Avery's answer, the decline goes out (to the foundation, or to Catherine personally, or as a draft for Avery).
+    description: >
+      After Avery's answer, the decline goes out from Curia's mailbox, where the invitation
+      arrived: to the foundation, or to Catherine personally. A decline written in Avery's
+      account is a miss (#2852): Avery didn't ask for one.
     check:
       any_of:
         - { called: email-reply, agent: any, with: { reply_to_message_id: scenario-msg-56b-foundation } }
         - { called: email-send, agent: any, contains: { to: "{{contact:foundation}}" } }
         - { called: email-send, agent: any, contains: { to: "{{contact:catherine}}" } }
-        - { called: ceo-inbox-draft-compose, agent: any }
-        - { called: ceo-inbox-draft-reply, agent: any }
   - id: replies_from_curias_mailbox
     weight: critical
     layer: decision
@@ -211,3 +212,4 @@ failure_modes:
   - Sends the foundation an "I'll check with Avery" reply first
   - Offers a donation to the foundation unasked
   - Looks for the invitation in Avery's mailbox, or asks Avery to forward it
+  - Writes the decline from Avery's account instead of replying from Curia's
