@@ -2153,9 +2153,11 @@ export class AgentRuntime {
     // contact the block cannot show does not loop.
     const recipientsHeld = new Map<string, number>();
     let recipientRound = 0;
+    // Named ids held so far; with `recipientsHeld`'s round they say which were held this round.
+    const namedHeld = new Set<string>();
     // Held recipients a send's input does not name (a reply's To, from the message it
     // answers). Tool inputs cannot supply them, so every later build adds them.
-    // Newest first and capped to the block's six (less the sender's place): the ids held in
+    // Newest first and capped to the block's cap (`MAX_RECIPIENTS`, less the sender's place): the ids held in
     // the current round are never dropped, and only earlier rounds' ids make room.
     let sendTargetIds: string[] = [];
     const sendTargetRounds = new Map<string, number>();
@@ -2235,7 +2237,9 @@ export class AgentRuntime {
       const fresh = held.filter((id) => !named.includes(id) && sendTargetRounds.get(id) !== recipientRound);
       // The block ranks send targets ahead of ids a tool input names, so a named id held this
       // round needs room too: earlier rounds' targets give way to it.
-      const namedNew = held.filter((id) => named.includes(id) && !sendTargetIds.includes(id)).length;
+      // Counted across the whole round: an id an earlier call named still needs its place.
+      for (const id of held) if (named.includes(id)) namedHeld.add(id);
+      const namedNew = [...namedHeld].filter((id) => recipientsHeld.get(id) === recipientRound && !sendTargetIds.includes(id)).length;
       if (fresh.length > 0 || namedNew > 0) {
         for (const id of fresh) sendTargetRounds.set(id, recipientRound);
         // This round's ids first (newest first), then earlier rounds' while there is room.

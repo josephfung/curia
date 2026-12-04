@@ -16,12 +16,20 @@ const BY_ADDRESS: Record<string, string> = {
   'robin@example.test': ROBIN,
   'curia@example.test': CURIA,
   'avery@example.test': PRINCIPAL,
+  'old@example.test': ROBIN,
 };
 const KIND: Record<string, ContactKind> = { [SAM]: 'person', [ROBIN]: 'organization', [CURIA]: 'agent', [PRINCIPAL]: 'principal' };
+
+// An address whose identity row is defunct: it still resolves to its former owner.
+const DEFUNCT = new Set(['old@example.test']);
 
 function resolver(overrides: Partial<SendRecipientDeps> = {}): SendRecipientResolver {
   return new SendRecipientResolver({
     contactService: {
+      getIdentitiesForContact: async (id: string) =>
+        Object.entries(BY_ADDRESS).filter(([, owner]) => owner === id).map(([address]) => ({
+          channel: 'email', channelIdentifier: address, status: DEFUNCT.has(address) ? 'defunct' : 'active',
+        }) as Awaited<ReturnType<SendRecipientDeps['contactService']['getIdentitiesForContact']>>[number]),
       getContact: async (id: string) => (KIND[id] ? ({ id, kind: KIND[id] } as Contact) : undefined),
       resolveByChannelIdentity: async (_channel: string, address: string) =>
         BY_ADDRESS[address] ? ({ contactId: BY_ADDRESS[address], verified: true } as Awaited<ReturnType<SendRecipientDeps['contactService']['resolveByChannelIdentity']>>) : null,
@@ -49,13 +57,21 @@ describe('SendRecipientResolver', () => {
     expect(ids).toEqual([SAM]);
   });
 
+  it('ignores a defunct address, and the raw fields of a send skill that takes references only', async () => {
+    const r = resolver();
+    expect(await r.recipientsFor('ceo-inbox-draft-compose', { to_addresses: ['old@example.test', 'sam@example.test'] }, {})).toEqual([SAM]);
+    // email-send's retired cc_addresses refuses the whole call; its to_addresses is not an input at all.
+    expect(await r.recipientsFor('email-send', { to: SAM, cc_addresses: ['robin@example.test'] }, {})).toEqual([]);
+    expect(await r.recipientsFor('email-send', { to: SAM, to_addresses: ['robin@example.test'] }, {})).toEqual([SAM]);
+  });
+
   it('looks up a bounded number of distinct addresses, however long the list', async () => {
     const lookups = vi.fn(async () => null);
     const r = resolver({
-      contactService: { getContact: async () => undefined, resolveByChannelIdentity: lookups },
+      contactService: { getContact: async () => undefined, resolveByChannelIdentity: lookups, getIdentitiesForContact: async () => [] },
     });
     const strangers = Array.from({ length: 200 }, (_, i) => `stranger${i}@example.test`);
-    await r.recipientsFor('email-send', { to_addresses: ['Dup@example.test', 'dup@example.test', ...strangers] }, {});
+    await r.recipientsFor('ceo-inbox-draft-compose', { to_addresses: ['Dup@example.test', 'dup@example.test', ...strangers] }, {});
     expect(lookups).toHaveBeenCalledTimes(12);
     expect(lookups).toHaveBeenNthCalledWith(1, 'email', 'dup@example.test');
     expect(lookups).toHaveBeenNthCalledWith(2, 'email', 'stranger0@example.test');
@@ -85,6 +101,20 @@ describe('SendRecipientResolver', () => {
     expect(curiaMessage).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps a sender-only reply to the sender when the mailbox read answers, whatever else the thread holds', async () => {
+    const curiaMessage = vi.fn(async () => ({ from: [{ email: 'sam@example.test' }], to: [{ email: 'curia@example.test' }, { email: 'robin@example.test' }], cc: [] }));
+    const deps = { curiaMessage, primaryAccountId: 'curia', selfEmails: ['curia@example.test'] };
+    // An explicit account skips the inbound-log shortcuts and reads the mailbox.
+    const named = await resolver(deps).recipientsFor('email-reply', { body: 'Hi', reply_to_message_id: 'msg-1', account: 'acct-2' }, { senderOnly: true });
+    expect(named).toEqual([SAM]);
+    const flagged = await resolver({ ...deps, inboundSender: async () => null })
+      .recipientsFor('email-reply', { body: 'Hi', reply_to_message_id: 'msg-1', sender_only: true }, {});
+    expect(flagged).toEqual([SAM]);
+    // A message Curia sent: the handler refuses a sender-only reply, so nobody is checked.
+    const own = vi.fn(async () => participants('curia@example.test', 'robin@example.test'));
+    expect(await resolver({ ...deps, curiaMessage: own }).recipientsFor('email-reply', { body: 'Hi', reply_to_message_id: 'msg-2', sender_only: true }, {})).toEqual([]);
+  });
+
   it("finds a later sender-only reply's recipient in the inbound log before reading Curia's mailbox", async () => {
     const curiaMessage = vi.fn(async () => participants('sam@example.test'));
     const ids = await resolver({ inboundSender: async () => 'robin@example.test', curiaMessage, primaryAccountId: 'curia' })
@@ -110,6 +140,8 @@ describe('SendRecipientResolver', () => {
 
   it("reads no mailbox for input the reply handlers reject", async () => {
     const curiaMessage = vi.fn(async () => participants('sam@example.test'));
+    // A reply without a body is refused before any read, email-reply included.
+    expect(await resolver({ curiaMessage }).recipientsFor('email-reply', { reply_to_message_id: 'msg-1' }, {})).toEqual([]);
     const list = vi.fn(async () => [{ id: 'mb-1' }]);
     const mailboxes = { list, gatewayClient: async () => ({ getMessage: async () => participants('sam@example.test') }) } as unknown as Pick<SkillPrincipalMailboxes, 'list' | 'gatewayClient'>;
     const r = resolver({ curiaMessage, mailboxes });

@@ -22,6 +22,7 @@ import type { SkillPrincipalMailboxes } from '../principal-mailboxes/service.js'
 import { grantSafeErrorFields } from '../principal-mailboxes/error-fields.js';
 import { recipientIdsInToolInput } from './recipient-ids.js';
 import { isUuid } from '../util/uuid.js';
+import { RECIPIENT_REFERENCE_SKILLS, findRetiredRecipientField } from '../skills/_shared/recipient-reference.js';
 import { MAX_RECIPIENTS } from './recipient-context.js';
 import { looksLikeOutboundContextEntryId, validateNylasMessageId } from '../channels/email/nylas-message-id.js';
 import { deriveEmailReplyRecipientSet } from '../channels/email/reply-recipients.js';
@@ -62,7 +63,7 @@ interface MessageParticipants {
 }
 
 export interface SendRecipientDeps {
-  contactService: Pick<ContactService, 'getContact' | 'resolveByChannelIdentity'>;
+  contactService: Pick<ContactService, 'getContact' | 'resolveByChannelIdentity' | 'getIdentitiesForContact'>;
   principalContactId: string | null;
   logger: Logger;
   /** Who sent a message the primary account received, from Curia's own inbound log. Checked before any mailbox fetch. */
@@ -145,10 +146,15 @@ export class SendRecipientResolver implements SendRecipientSource {
       ids.push(key);
     };
 
+    // A call carrying a retired raw-address input is refused whole by the handler: it names no one.
+    const referenceSkill = RECIPIENT_REFERENCE_SKILLS[toolName];
+    if (referenceSkill && findRetiredRecipientField(referenceSkill, input) !== null) return;
+
     for (const id of recipientIdsInToolInput(input)) add(id);
 
     const addresses: string[] = [];
-    for (const field of ADDRESS_FIELDS) addresses.push(...addressList(input, field));
+    // The send skills take references, not these raw-address fields; only the ceo-inbox drafts read them.
+    if (!referenceSkill) for (const field of ADDRESS_FIELDS) addresses.push(...addressList(input, field));
     if (toolName === 'email-reply') {
       // `cc` is a comma-separated string whose entries may be literal addresses.
       const cc = input['cc'];
@@ -163,8 +169,8 @@ export class SendRecipientResolver implements SendRecipientSource {
           && this.deps.primaryAccountId !== undefined;
         // Reply-all also reaches the thread's other people; only a reply to the sender alone can stop at the sender.
         // The handler also answers the sender alone for an unverified requester or `sender_only`.
-        const senderOnly = toolName === 'email-reply'
-          && (typeof input['cc'] === 'string' || turn.senderOnly === true || input['sender_only'] === true);
+        const forcedSenderOnly = toolName === 'email-reply' && (turn.senderOnly === true || input['sender_only'] === true);
+        const senderOnly = forcedSenderOnly || (toolName === 'email-reply' && typeof input['cc'] === 'string');
         const turnMessage = primaryOnly && replyTo === turn.inboundMessageId && turn.senderContactId !== undefined
           && turn.inboundAccountId === this.deps.primaryAccountId;
         if (turnMessage) {
@@ -172,7 +178,7 @@ export class SendRecipientResolver implements SendRecipientSource {
           add(turn.senderContactId);
         }
         if (!(turnMessage && senderOnly)) {
-          addresses.unshift(...await this.replyAddresses(toolName, replyTo, input, primaryOnly && senderOnly, deadline));
+          addresses.unshift(...await this.replyAddresses(toolName, replyTo, input, primaryOnly && senderOnly, forcedSenderOnly, deadline));
         }
       }
     }
@@ -187,17 +193,17 @@ export class SendRecipientResolver implements SendRecipientSource {
   /** False for input the reply handler rejects before it reads anything: no mailbox is read for it. */
   private replyInputIsValid(toolName: string, messageId: string, input: Record<string, unknown>): boolean {
     if (validateNylasMessageId(messageId, 'reply_to_message_id') !== null) return false;
-    if (toolName === 'email-reply') return !looksLikeOutboundContextEntryId(messageId);
     // The handler refuses a blank body before it reads anything.
     const body = input['body'];
     if (typeof body !== 'string' || body.trim() === '') return false;
+    if (toolName === 'email-reply') return !looksLikeOutboundContextEntryId(messageId);
     // A named mailbox must be a non-blank string, or the handler refuses it rather than searching every mailbox.
     const mailbox = input['mailbox'];
     return mailbox === undefined || mailbox === null || (typeof mailbox === 'string' && mailbox.trim() !== '');
   }
 
   /** The people the reply goes to, as its handler derives them. Self addresses resolve to the principal or Curia and drop out later. */
-  private async replyAddresses(toolName: string, messageId: string, input: Record<string, unknown>, logCounts: boolean, deadline: number): Promise<string[]> {
+  private async replyAddresses(toolName: string, messageId: string, input: Record<string, unknown>, logCounts: boolean, forcedSenderOnly: boolean, deadline: number): Promise<string[]> {
     const timeoutMs = Math.max(1, deadline - Date.now());
     if (logCounts && this.deps.inboundSender) {
       // Its own try: a failed log query still leaves the mailbox read to answer.
@@ -213,7 +219,7 @@ export class SendRecipientResolver implements SendRecipientSource {
     try {
       const message = toolName === 'email-reply'
         ? await this.fromCuriaMailbox(messageId, stringField(input, 'account'), Math.max(1, deadline - Date.now()))
-        : await this.fromPrincipalMailbox(messageId, typeof input['mailbox'] === 'string' ? input['mailbox'] : undefined,Math.max(1, deadline - Date.now()), deadline);
+        : await this.fromPrincipalMailbox(messageId, typeof input['mailbox'] === 'string' ? input['mailbox'] : undefined, Math.max(1, deadline - Date.now()), deadline);
       if (!message) return [];
       if (toolName === 'email-reply') {
         // The handler's own derivation (reply-all, sender-only, explicit cc); a message
@@ -226,6 +232,8 @@ export class SendRecipientResolver implements SendRecipientSource {
           ccInput: typeof cc === 'string' ? cc : undefined,
           selfEmails: this.deps.selfEmails ?? [],
         });
+        // The handler drops the rest of the thread for a sender-only reply, and refuses one to a message Curia sent.
+        if (forcedSenderOnly) return set && set.toIsOriginalSender ? [set.to] : [];
         // A cc entry may be a contact reference rather than an address; those are resolved as ids.
         return set ? [set.to, ...set.additionalTo, ...set.cc].filter((entry) => entry.includes('@')) : [];
       }
@@ -273,6 +281,11 @@ export class SendRecipientResolver implements SendRecipientSource {
     try {
       const resolved = await this.deps.contactService.resolveByChannelIdentity('email', address.trim().toLowerCase());
       if (!resolved) return null;
+      // A defunct or bounced identity still resolves: its former owner is not who the address reaches now.
+      const identities = await this.deps.contactService.getIdentitiesForContact(resolved.contactId);
+      const active = identities.some((identity) => identity.channel === 'email'
+        && identity.channelIdentifier.toLowerCase() === address.trim().toLowerCase() && identity.status === 'active');
+      if (!active) return null;
       const contact: Contact | undefined = await this.deps.contactService.getContact(resolved.contactId);
       if (!contact || contact.kind === 'agent' || contact.kind === 'automated' || contact.kind === 'principal') return null;
       return contact.id;
