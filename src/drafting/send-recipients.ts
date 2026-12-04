@@ -150,6 +150,10 @@ export class SendRecipientResolver implements SendRecipientSource {
     const referenceSkill = RECIPIENT_REFERENCE_SKILLS[toolName];
     if (referenceSkill && findRetiredRecipientField(referenceSkill, input) !== null) return;
 
+    // The handler refuses a non-blank cc in sender-only mode before resolving anything: it names no one.
+    if (toolName === 'email-reply' && (turn.senderOnly === true || input['sender_only'] === true)
+      && typeof input['cc'] === 'string' && input['cc'].trim() !== '') return;
+
     for (const id of recipientIdsInToolInput(input)) add(id);
 
     const addresses: string[] = [];
@@ -158,8 +162,7 @@ export class SendRecipientResolver implements SendRecipientSource {
     if (toolName === 'email-reply') {
       // `cc` is a comma-separated string whose entries may be literal addresses.
       const cc = input['cc'];
-      // The handler refuses a literal cc in sender-only mode before it sends, so it is not looked up.
-      if (typeof cc === 'string' && turn.senderOnly !== true && input['sender_only'] !== true) addresses.push(...cc.split(',').map((entry) => entry.trim()).filter((entry) => entry.includes('@')));
+      if (typeof cc === 'string') addresses.push(...cc.split(',').map((entry) => entry.trim()).filter((entry) => entry.includes('@')));
     }
     if (toolName === 'email-reply' || toolName === 'ceo-inbox-draft-reply') {
       const replyTo = stringField(input, 'reply_to_message_id');
