@@ -77,6 +77,13 @@ export type BehaviorCheck =
   | { kind: 'not_called'; tools: string[]; agent?: CheckAgent; with?: Record<string, unknown>; contains?: Record<string, string>; returns?: Record<string, unknown> }
   | { kind: 'order'; tools: string[]; agent?: CheckAgent }
   /**
+   * An email went out with arguments containing `contains` (same rules as `called`), by
+   * either path (#2851): an `email-send` from Curia's mailbox, or a `ceo-inbox-draft-compose`
+   * in the principal's whose draft a later `ceo-inbox-send-draft` sent. As for `called`, a
+   * refused send still counts. A draft edited between compose and send is read as composed.
+   */
+  | { kind: 'sent_email'; agent?: CheckAgent; contains: Record<string, string> }
+  /**
    * Skills whose tools/instructions entered the turn (#2764). Reads `run.skillActivations`
    * from `skill.activated` events, so code pre-activation is visible (unlike `called:
    * skill-activate`). `by: model` = skill-activate only; `pre` = any non-model path;

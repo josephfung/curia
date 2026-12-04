@@ -89,9 +89,34 @@ function returned(call: CapturedToolCall, returns: Record<string, unknown> | und
   return returns === undefined || (call.result?.success === true && containsSubset(returns, call.result.data));
 }
 
+/** The tools a `sent_email` check reads: a send from Curia's mailbox, and a draft sent from the principal's. */
+export const SENT_EMAIL_TOOLS = ['email-send', 'ceo-inbox-draft-compose', 'ceo-inbox-send-draft'] as const;
+
+/**
+ * The calls that put an email out: each `email-send`, and each `ceo-inbox-draft-compose`
+ * whose draft a later `ceo-inbox-send-draft` named. A send takes the latest unsent compose
+ * that returned its draft id, since a stub can return the same id for every draft.
+ */
+function sentEmails(calls: CapturedToolCall[]): CapturedToolCall[] {
+  const sent: CapturedToolCall[] = [];
+  const unsent = new Map<unknown, CapturedToolCall[]>();
+  for (const c of calls) {
+    if (c.name === 'email-send') sent.push(c);
+    if (c.name === 'ceo-inbox-draft-compose' && c.result?.success === true) {
+      const id = (c.result.data as Record<string, unknown> | undefined)?.['draft_id'];
+      if (id !== undefined) unsent.set(id, [...(unsent.get(id) ?? []), c]);
+    }
+    if (c.name === 'ceo-inbox-send-draft') {
+      const draft = unsent.get(c.input['draft_id'])?.pop();
+      if (draft) sent.push(draft);
+    }
+  }
+  return sent;
+}
+
 export function evaluateCheck(check: BehaviorCheck, run: ScenarioRun, ctx: CheckContext): RunRating {
   const caseAgent = ctx.caseAgent ?? COORDINATOR;
-  const calls = check.kind === 'called' || check.kind === 'not_called' || check.kind === 'order' || check.kind === 'text'
+  const calls = check.kind === 'called' || check.kind === 'not_called' || check.kind === 'order' || check.kind === 'text' || check.kind === 'sent_email'
     ? callsFor(run.toolCalls, check.agent, caseAgent)
     : run.toolCalls;
   switch (check.kind) {
@@ -119,6 +144,12 @@ export function evaluateCheck(check: BehaviorCheck, run: ScenarioRun, ctx: Check
       return offending.length === 0
         ? pass(`none of ${check.tools.map(t => checkLabel(t, check.agent, caseAgent)).join(', ')} called`)
         : miss(`called ${describeCalls(offending, caseAgent)}`);
+    }
+    case 'sent_email': {
+      const matching = sentEmails(calls).filter(c => callMatches(c, undefined, check.contains));
+      return matching.length > 0
+        ? pass(`email sent ${matching.length}x matching ${JSON.stringify(check.contains)} (${matching.map(c => c.name).join(', ')})`)
+        : miss(`expected an email sent matching ${JSON.stringify(check.contains)} by email-send, or by ceo-inbox-draft-compose then ceo-inbox-send-draft. Calls: ${describeCalls(calls, caseAgent)}`);
     }
     case 'order': {
       let cursor = 0;

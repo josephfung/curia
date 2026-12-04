@@ -109,6 +109,42 @@ describe('evaluateCheck: any_of (#1972)', () => {
   });
 });
 
+describe('evaluateCheck: sent_email (#2851)', () => {
+  const check = { kind: 'sent_email' as const, contains: { to: 'catherine', cc: 'paula' } };
+  function compose(input: Record<string, unknown>, draftId: string): CapturedToolCall {
+    return { name: 'ceo-inbox-draft-compose', input, disposition: 'stubbed', result: { success: true, data: { draft_id: draftId } } };
+  }
+
+  it('passes on an email-send or on a principal-mailbox draft that was sent', () => {
+    expect(evaluateCheck(check, run([call('email-send', { to: 'catherine', cc: 'paula, priya' })]), ctx).rating).toBe('PASS');
+    const viaDraft = evaluateCheck(check, run([
+      compose({ to: ['catherine'], cc: ['paula'] }, 'd-1'),
+      call('ceo-inbox-send-draft', { draft_id: 'd-1' }),
+    ]), ctx);
+    expect(viaDraft.rating).toBe('PASS');
+    expect(viaDraft.justification).toContain('ceo-inbox-draft-compose');
+  });
+
+  it('misses a draft never sent, or a send before the draft existed', () => {
+    const draft = compose({ to: ['catherine'], cc: ['paula'] }, 'd-1');
+    expect(evaluateCheck(check, run([draft]), ctx).rating).toBe('MISS');
+    expect(evaluateCheck(check, run([call('ceo-inbox-send-draft', { draft_id: 'd-1' }), draft]), ctx).rating).toBe('MISS');
+  });
+
+  it('reads a send as the latest draft with its id, since a stub reuses one id', () => {
+    const r = run([
+      compose({ to: ['catherine'], cc: ['paula'] }, 'd-1'),
+      compose({ to: ['priya'] }, 'd-1'),
+      call('ceo-inbox-send-draft', { draft_id: 'd-1' }),
+    ]);
+    expect(evaluateCheck(check, r, ctx).rating).toBe('MISS');
+    expect(evaluateCheck({ kind: 'sent_email', contains: { to: 'priya' } }, r, ctx).rating).toBe('PASS');
+    // A second send of that id sends the earlier draft.
+    r.toolCalls.push(call('ceo-inbox-send-draft', { draft_id: 'd-1' }));
+    expect(evaluateCheck(check, r, ctx).rating).toBe('PASS');
+  });
+});
+
 describe('evaluateCheck: order', () => {
   it('passes when the tools appear in that order (other calls in between are fine)', () => {
     const r = run([call('delegate'), call('memory-query'), call('context-bridge-release')]);

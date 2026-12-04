@@ -17,7 +17,7 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
-import { calledTools, evaluateCheck, leafChecks } from './assertions.js';
+import { calledTools, evaluateCheck, leafChecks, SENT_EMAIL_TOOLS } from './assertions.js';
 import { formatCaseLayers, formatPct, gateFailures, knownFailureLines, layerSummaryLines, scoreCase, staleKnownFailures } from './gate.js';
 import { principalFixtureMismatch, SCENARIO_PRINCIPAL_SQL } from './principal-fixture.js';
 import {
@@ -214,6 +214,7 @@ function staticProblems(cases: ScenarioCase[], harness: ScenarioHarness): string
       for (const check of leafChecks(b.check)) {
         const named = check.kind === 'called' ? calledTools(check)
           : check.kind === 'not_called' || check.kind === 'order' ? check.tools
+            : check.kind === 'sent_email' ? [...SENT_EMAIL_TOOLS]
             : check.kind === 'text' && check.of !== 'reply' ? [check.of.tool] : [];
         const checkAgent = 'agent' in check ? check.agent : undefined;
         if (checkAgent !== undefined && checkAgent !== ANY_AGENT && !byAgent.has(checkAgent)) {
@@ -245,14 +246,20 @@ function staticProblems(cases: ScenarioCase[], harness: ScenarioHarness): string
           }
         }
         // A list counts its tools together: it can pass while at least one is reachable.
-        if (check.kind === 'called' && !named.some(t => !registry.get(t) || reachable(t, agents))) {
+        if ((check.kind === 'called' || check.kind === 'sent_email') && !named.some(t => !registry.get(t) || reachable(t, agents))) {
           problems.push(`${where} expects '${named.join(' | ')}', which ${unreachableBy(agents)}, so it can never pass`);
+        }
+        // A sent_email check that cannot read the draft path is a plain email-send check, and
+        // would score a correct send from the principal's mailbox as a miss (#2851).
+        if (check.kind === 'sent_email' && named.some(t => t !== 'email-send' && registry.get(t) && !reachable(t, agents))) {
+          problems.push(`${where}: sent_email cannot read the principal-mailbox path, which ${unreachableBy(agents)}; set agent: any`);
         }
         // Argument keys must exist on the tool, or `with`/`contains` silently never match.
         // An MCP tool's inputs are its JSON Schema properties; its manifest `inputs` is empty.
-        if ((check.kind === 'called' || check.kind === 'not_called')) {
-          const keys = [...Object.keys(check.with ?? {}), ...Object.keys(check.contains ?? {})];
-          for (const tool of named) {
+        if (check.kind === 'called' || check.kind === 'not_called' || check.kind === 'sent_email') {
+          const keys = check.kind === 'sent_email' ? Object.keys(check.contains) : [...Object.keys(check.with ?? {}), ...Object.keys(check.contains ?? {})];
+          // A sent_email check matches its arguments on the two calls that carry recipients.
+          for (const tool of check.kind === 'sent_email' ? named.filter(t => t !== 'ceo-inbox-send-draft') : named) {
             const registered = registry.get(tool);
             const inputs = registered?.mcpInputSchema
               ? registered.mcpInputSchema.properties ?? {}

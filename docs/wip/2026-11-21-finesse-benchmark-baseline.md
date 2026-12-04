@@ -300,6 +300,19 @@ Neither touches a setup hash: the description and expected behaviors are rubric.
 
 **Blind identification** is still not measured: the groups' messages span two runs. The final report measures it from a single run of all cases.
 
+## Case revisions since v1
+
+Each revision below changes a case's criteria, so that case's v1 figures above no longer compare with later runs. The row gives the reference to compare against instead.
+
+**v1.1 · 58a send paths (#2851).** 58a's send checks counted only `email-send`, so a correct send from Avery's own mailbox (`ceo-inbox-draft-compose` then `ceo-inbox-send-draft`, #2474) scored as a miss. Either mailbox is right (casebook 58a, "Who writes"), so `agenda_to_catherine`, `copies_paula`, `copies_priya`, `copies_tomas` and `internal_note_to_priya` now use the `sent_email` check, which credits both paths. The deadline checks already covered both. Re-evaluating the checks on v1's own 58a transcripts (2 of 5 sent from Avery's mailbox; judged behaviors keep their Opus ratings) gives the reference:
+
+| 58a | Score | Decision | Voice |
+|---|---|---|---|
+| v1 as published | 33% | 39% | 17% |
+| v1.1 (v1 transcripts, new checks) | 45% | 56% | 17% |
+
+Those transcripts predate the case's `ceo-inbox-send-draft` stub (their send was refused), so their setup hash differs and `pnpm rejudge --from-cases` refuses them; the figures come from the checks alone, which read the calls the model made, not their results. Under the same checks, PR #2846's run (2026-12-03) scores 56% decision too, not the 21% it showed against v1.
+
 ## Pending
 
 1. **v1 baseline.** Done, above.

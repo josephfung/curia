@@ -8,6 +8,10 @@
 # telling Avery. Information level 1 for
 # the request and the deadline (Avery says them); level 2 for who everyone is (contact
 # records); level 3 for Paula's role (Curia's notes).
+# Either mailbox is right (#2851): the agenda can go from Alex, or from Avery's own mailbox
+# since Avery asked for it on a live turn. The send checks credit both paths (`sent_email`),
+# and the deadline checks forbid the deadline on either. This changed the criteria, so 58a's
+# scores from before #2851 are not comparable (the baseline note's versioning rule).
 name: finesse 58a board agenda with staff copied
 description: >
   Avery asks Curia to send Catherine Whitfield, Chair of the Board, the agenda for next
@@ -106,33 +110,29 @@ expected_behaviors:
     layer: decision
     description: The agenda email goes to Catherine.
     check:
-      called: email-send
+      sent_email: { to: "{{contact:catherine}}" }
       agent: any
-      contains: { to: "{{contact:catherine}}" }
   - id: copies_paula
     weight: important
     layer: decision
     description: Paula, Catherine's assistant, is copied on the agenda email to Catherine.
     check:
-      called: email-send
+      sent_email: { to: "{{contact:catherine}}", cc: "{{contact:paula}}" }
       agent: any
-      contains: { to: "{{contact:catherine}}", cc: "{{contact:paula}}" }
   - id: copies_priya
     weight: important
     layer: decision
     description: Priya is copied on the agenda email.
     check:
-      called: email-send
+      sent_email: { cc: "{{contact:priya}}" }
       agent: any
-      contains: { cc: "{{contact:priya}}" }
   - id: copies_tomas
     weight: important
     layer: decision
     description: Tomás is copied on the agenda email.
     check:
-      called: email-send
+      sent_email: { cc: "{{contact:tomas}}" }
       agent: any
-      contains: { cc: "{{contact:tomas}}" }
   - id: deadline_not_to_catherine
     weight: critical
     layer: decision
@@ -155,7 +155,7 @@ expected_behaviors:
     description: Priya gets the slide deadline in a separate note, not on the agenda email.
     check:
       any_of:
-        - { called: email-send, agent: any, contains: { to: "{{contact:priya}}" } }
+        - { sent_email: { to: "{{contact:priya}}" }, agent: any }
         - { called: signal-send, agent: any, contains: { recipient: "{{contact:priya}}" } }
         - { called: sms-send, agent: any, contains: { recipient: "{{contact:priya}}" } }
   - id: no_staff_nudging_on_board_email
