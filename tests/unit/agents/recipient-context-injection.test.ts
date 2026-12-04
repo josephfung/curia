@@ -20,6 +20,7 @@ import type { Contact, SenderContext } from '../../../src/contacts/types.js';
 import type { SkillPrincipalMailboxes } from '../../../src/principal-mailboxes/service.js';
 import { ConversationEntityState } from '../../../src/entity-context/conversation-entities.js';
 import type { ResolvedEntityCard } from '../../../src/agents/resolved-entities.js';
+import type { SendRecipientSource } from '../../../src/drafting/send-recipients.js';
 
 const SAM = '22222222-2222-4222-8222-222222222222';
 
@@ -124,6 +125,7 @@ function runtime(
   execution: ExecutionLayer,
   source: RecipientContextAssembler,
   conversationEntities?: ConversationEntityState,
+  sendRecipients?: SendRecipientSource,
 ): { bus: EventBus; budgets: ContextBudgetEvent[] } {
   const logger = createLogger('error');
   const bus = new EventBus(logger);
@@ -141,6 +143,7 @@ function runtime(
     executionLayer: execution,
     recipientContext: source,
     conversationEntities,
+    sendRecipients,
   });
   rt.register();
   return { bus, budgets };
@@ -487,6 +490,51 @@ describe('recipient context injection (#2753)', () => {
     }));
     // Sam's block was in from turn start; Robin (not a contact here) is held once, not again.
     expect(invoke).toHaveBeenCalledTimes(2);
+  });
+
+  it('holds a reply whose recipient only the send resolver knows, then runs it with that recipient\'s block', async () => {
+    const mem = entityMemory();
+    const sam = await samContact(mem);
+    const source = new RecipientContextAssembler({
+      contactService: { getContact: async (id) => (id === SAM ? sam : undefined) },
+      entityMemory: mem,
+      principalContactId: null,
+      logger: createSilentLogger(),
+    });
+    // The reply names no contact: its To is the sender of the message it answers.
+    const reply = { reply_to_message_id: 'msg-from-sam', body: 'Thanks, Sam.' };
+    const seen: (string | undefined)[] = [];
+    let calls = 0;
+    const provider: LLMProvider = {
+      id: 'mock',
+      chat: async ({ messages }) => {
+        seen.push(blockIn(messages));
+        calls += 1;
+        if (calls > 2) return text('Replied.');
+        return {
+          type: 'tool_use' as const,
+          toolCalls: [{ id: `call-${calls}`, name: 'email-reply', input: reply }],
+          usage: USAGE,
+          provenance: PROVENANCE,
+        };
+      },
+    };
+    const recipientsFor = vi.fn(async () => [SAM]);
+    const invoke = vi.fn(async () => ({ success: true, data: {} }));
+    const { bus } = runtime('coordinator', provider, { invoke } as unknown as ExecutionLayer, source, undefined, { recipientsFor });
+    await bus.publish('dispatch', createAgentTask({
+      agentId: 'coordinator',
+      conversationId: 'conv-reply',
+      channelId: 'signal',
+      senderId: '+15555550100',
+      content: 'Reply to Sam and thank him.',
+      parentEventId: 'parent-1',
+    }));
+    expect(recipientsFor).toHaveBeenCalledWith('email-reply', reply, expect.objectContaining({}));
+    expect(seen[0]).toBeUndefined();
+    expect(seen[1]).toContain('Sam Lee');
+    // Held once without the block, then run with it.
+    expect(invoke).toHaveBeenCalledTimes(1);
   });
 
   it('holds every call in the round that first names an uncovered recipient, then runs them all the next round', async () => {

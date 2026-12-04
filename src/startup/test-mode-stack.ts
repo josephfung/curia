@@ -93,6 +93,7 @@ import { readSkillResource } from '../skills/skill-resources.js';
 import { parseExtraPiiPatterns } from '../pii/scrubber.js';
 import { createRecordingOutboundGateway, createRecordingPrincipalMailbox, createTestModePrincipalMailboxes, needsMailClient, NO_MAIL_CLIENT, PerRunFailOpenLimiter, subscribeRecordingRelays, type SendRecorder } from './test-mode-sends.js';
 import { RecipientContextAssembler } from '../drafting/recipient-context.js';
+import { SendRecipientResolver, createInboundSenderLookup } from '../drafting/send-recipients.js';
 import { createVerificationRuntime, type VerificationRuntime } from '../verification/index.js';
 import { createLogger, type Logger } from '../logger.js';
 import { createPool, type DbPool } from '../db/connection.js';
@@ -1659,6 +1660,14 @@ export async function createTestModeStack(options: TestModeStackOptions = {}): P
         logger,
         mailboxes: createTestModePrincipalMailboxes(() => principalPrimaryEmail.current ?? '', logger),
         timezone: config.timezone,
+      }),
+      // A reply's sender comes from the inbound log; the suite has no Curia mailbox to read.
+      sendRecipients: new SendRecipientResolver({
+        contactService,
+        principalContactId: principalContact?.id ?? null,
+        logger,
+        inboundSender: createInboundSenderLookup(pool),
+        mailboxes: createTestModePrincipalMailboxes(() => principalPrimaryEmail.current ?? '', logger),
       }),
       principalPrimaryEmail,
       principalProfile,

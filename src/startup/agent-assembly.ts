@@ -53,6 +53,7 @@ import type { TaskRepo } from '../db/task-repo.js';
 import { DEFAULT_ERROR_BUDGET } from '../errors/types.js';
 import type { VerificationRuntime } from '../verification/index.js';
 import type { RecipientContextSource } from '../drafting/recipient-context.js';
+import type { SendRecipientSource } from '../drafting/send-recipients.js';
 import { WRITING_AGENT_IDS } from '../drafting/recipient-ids.js';
 
 /** Registry search — gated by `allow_discovery` only (#2764). */
@@ -388,6 +389,8 @@ export interface AgentAssemblyContext {
   principalReach?: (pinnedTools: readonly string[]) => Promise<PrincipalReach | null> | PrincipalReach | null;
   /** Recipient block for drafting agents (#2753). Omitted on every other agent. */
   recipientContext?: RecipientContextSource;
+  /** Recipients of a send or draft call, for the hold that covers them (#2753 follow-up). */
+  sendRecipients?: SendRecipientSource;
 }
 
 export interface AssembledAgent {
@@ -558,6 +561,7 @@ export function assembleAgent(agentConfig: AgentYamlConfig, ctx: AgentAssemblyCo
     turnLanes: ctx.turnLanes,
     turnActivity: ctx.turnActivity,
     recipientContext: WRITING_AGENT_IDS.has(agentConfig.name) ? ctx.recipientContext : undefined,
+    sendRecipients: WRITING_AGENT_IDS.has(agentConfig.name) ? ctx.sendRecipients : undefined,
   };
 
   return { agentConfig, pinResolution, systemPrompt, pinnedToolNames, toolDefs, runtimeConfig };

@@ -73,6 +73,7 @@ import { isLivePrincipalTurn, isUnauthenticatedPrincipal } from '../contacts/pri
 import { isLiveTurnGrantActive } from '../autonomy/live-turn-grants.js';
 import type { OnboardingTurnContextSource } from '../onboarding/turn-context.js';
 import type { RecipientContextSource } from '../drafting/recipient-context.js';
+import { SEND_TOOL_NAMES, type SendRecipientSource } from '../drafting/send-recipients.js';
 import {
   collectRecipientContactIds,
   RECIPIENT_CONTEXT_TIER,
@@ -487,6 +488,11 @@ export interface AgentConfig {
    * ceo-inbox. Absent on every other agent, and absent in tests that don't draft.
    */
   recipientContext?: RecipientContextSource;
+  /**
+   * Who a send or draft call is addressed to, including recipients its input does not
+   * name (a reply's To comes from the message it answers). Feeds the recipient hold.
+   */
+  sendRecipients?: SendRecipientSource;
 }
 
 /** The skill a live principal turn activates while onboarding is open (#2360). */
@@ -1051,11 +1057,12 @@ export class AgentRuntime {
     senderContactId: string | undefined,
     toolInputs: readonly Record<string, unknown>[],
     fill: 'await' | 'background',
+    sendTargetIds: readonly string[] = [],
   ): Promise<{ key: string; block: string; contactIds: string[] } | null> {
     const source = this.config.recipientContext;
     if (!source || !WRITING_AGENT_IDS.has(this.config.agentId)) return null;
     const principalContactId = this.config.principalIdentities?.[0]?.contactId;
-    const ids = collectRecipientContactIds({ principalContactId, senderContactId, toolInputs });
+    const ids = collectRecipientContactIds({ principalContactId, senderContactId, sendTargetIds, toolInputs });
     // A background fill that finished since the last build changes the facts, not the ids.
     const key = `${ids.join(',')}${source.revision ? `@${source.revision()}` : ''}`;
     if (ids.length === 0 || key === alreadyKey) return null;
@@ -2146,6 +2153,12 @@ export class AgentRuntime {
     // contact the block cannot show does not loop.
     const recipientsHeld = new Map<string, number>();
     let recipientRound = 0;
+    // Held recipients a send's input does not name (a reply's To, from the message it
+    // answers). Tool inputs cannot supply them, so every later build adds them.
+    const sendTargetIds = new Set<string>();
+    const inboundMessageId = typeof taskEvent.payload.metadata?.['nylasMessageId'] === 'string'
+      ? taskEvent.payload.metadata['nylasMessageId'] as string
+      : undefined;
     const senderContactId = senderCtx?.resolved && senderCtx.systemRole !== 'principal' && senderCtx.tier !== 'principal'
       ? senderCtx.contactId
       : undefined;
@@ -2157,6 +2170,7 @@ export class AgentRuntime {
         senderContactId,
         toolUseInputs(target),
         'background',
+        [...sendTargetIds],
       );
       if (!built) return;
       recipientIdsKey = built.key;
@@ -2171,15 +2185,29 @@ export class AgentRuntime {
     // A call that writes to a contact the block does not yet cover runs only after the
     // block reaches the model: calls in the round that first names it are held, and
     // beforeRound adds the block.
-    const recipientsToHold = (input: unknown): string[] => {
+    // For a send or draft tool, the resolver adds recipients the input does not name.
+    const recipientsToHold = async (toolName: string, input: unknown): Promise<string[]> => {
       if (recipientContextDropped || !this.config.recipientContext || !WRITING_AGENT_IDS.has(agentId)) return [];
       if (typeof input !== 'object' || input === null || Array.isArray(input)) return [];
+      const named = recipientIdsInToolInput(input as Record<string, unknown>).map((id) => id.toLowerCase());
+      let resolved: string[] = [];
+      const resolver = this.config.sendRecipients;
+      if (resolver && SEND_TOOL_NAMES.has(toolName)) {
+        try {
+          resolved = (await resolver.recipientsFor(toolName, input as Record<string, unknown>, { inboundMessageId, senderContactId }))
+            .map((id) => id.toLowerCase());
+        } catch (err) {
+          logger.warn({ err, agentId, tool: toolName }, 'Recipient lookup for a send failed — holding only on the recipients its input names');
+        }
+      }
       const principal = this.config.principalIdentities?.[0]?.contactId?.toLowerCase();
-      const held = recipientIdsInToolInput(input as Record<string, unknown>)
-        .map((id) => id.toLowerCase())
+      const held = [...new Set([...named, ...resolved])]
         .filter((id) => id !== principal && !recipientsCovered.has(id)
           && (recipientsHeld.get(id) ?? recipientRound) === recipientRound);
-      for (const id of held) if (!recipientsHeld.has(id)) recipientsHeld.set(id, recipientRound);
+      for (const id of held) {
+        if (!recipientsHeld.has(id)) recipientsHeld.set(id, recipientRound);
+        if (!named.includes(id)) sendTargetIds.add(id);
+      }
       return held;
     };
     const turnStartBlock = await this.buildRecipientBlock(
@@ -3123,7 +3151,7 @@ export class AgentRuntime {
               success: false,
               error: `Tool '${toolCall.name}' is not available on this turn.`,
             };
-          } else if (recipientsToHold(skillInput).length > 0) {
+          } else if ((await recipientsToHold(toolCall.name, skillInput)).length > 0) {
             // Not an error (#2753): the call re-runs once the model has the recipient block.
             logger.info({ agentId, tool: toolCall.name }, 'Held a call to a recipient whose context was not yet in the prompt');
             result = markCrossTurnHold({

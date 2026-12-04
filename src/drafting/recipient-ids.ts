@@ -27,6 +27,8 @@ export interface RecipientIdOptions {
   principalContactId?: string;
   /** Inbound sender, already known not to be the principal. */
   senderContactId?: string;
+  /** Recipients of a held send that its input does not name (a reply's To). They rank right after the sender. */
+  sendTargetIds?: readonly string[];
   /** `tool_use` inputs, in the order the model called them. */
   toolInputs?: readonly Record<string, unknown>[];
   limit?: number;
@@ -34,7 +36,7 @@ export interface RecipientIdOptions {
 
 /**
  * Contact ids a writing turn might draft to, in collection order: the inbound
- * sender, then recipient contact ids from tool calls (latest call first, To before
+ * sender, then recipients of held sends, then recipient contact ids from tool calls (latest call first, To before
  * Cc within a call). The principal's own id is left out.
  */
 export function collectRecipientContactIds(options: RecipientIdOptions = {}): string[] {
@@ -51,6 +53,7 @@ export function collectRecipientContactIds(options: RecipientIdOptions = {}): st
     ordered.push(key);
   };
   if (options.senderContactId) add(options.senderContactId);
+  for (const id of options.sendTargetIds ?? []) add(id);
   // The latest call is the draft in progress, so it goes first; earlier calls are fallbacks.
   const toolInputs = options.toolInputs ?? [];
   for (let i = toolInputs.length - 1; i >= 0; i--) {

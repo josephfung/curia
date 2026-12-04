@@ -1,0 +1,97 @@
+// Who a send or draft call is addressed to (#2753 follow-up).
+
+import { describe, expect, it, vi } from 'vitest';
+import { createSilentLogger } from '../../../src/logger.js';
+import { SendRecipientResolver, type SendRecipientDeps } from '../../../src/drafting/send-recipients.js';
+import type { Contact, ContactKind } from '../../../src/contacts/types.js';
+import type { SkillPrincipalMailboxes } from '../../../src/principal-mailboxes/service.js';
+
+const PRINCIPAL = '11111111-1111-4111-8111-111111111111';
+const SAM = '22222222-2222-4222-8222-222222222222';
+const ROBIN = '33333333-3333-4333-8333-333333333333';
+const CURIA = '44444444-4444-4444-8444-444444444444';
+
+const BY_ADDRESS: Record<string, string> = {
+  'sam@example.test': SAM,
+  'robin@example.test': ROBIN,
+  'curia@example.test': CURIA,
+  'avery@example.test': PRINCIPAL,
+};
+const KIND: Record<string, ContactKind> = { [SAM]: 'person', [ROBIN]: 'organization', [CURIA]: 'agent', [PRINCIPAL]: 'principal' };
+
+function resolver(overrides: Partial<SendRecipientDeps> = {}): SendRecipientResolver {
+  return new SendRecipientResolver({
+    contactService: {
+      getContact: async (id: string) => (KIND[id] ? ({ id, kind: KIND[id] } as Contact) : undefined),
+      resolveByChannelIdentity: async (_channel: string, address: string) =>
+        BY_ADDRESS[address] ? ({ contactId: BY_ADDRESS[address], verified: true } as Awaited<ReturnType<SendRecipientDeps['contactService']['resolveByChannelIdentity']>>) : null,
+    },
+    principalContactId: PRINCIPAL,
+    logger: createSilentLogger(),
+    ...overrides,
+  });
+}
+
+const participants = (from: string, ...to: string[]) => ({ from: [{ email: from }], to: to.map((email) => ({ email })), cc: [] });
+
+describe('SendRecipientResolver', () => {
+  it('reads contact ids from recipient fields and drops the principal and non-send tools', async () => {
+    const r = resolver();
+    expect(await r.recipientsFor('email-send', { to: `${SAM}#work, principal`, cc: ROBIN }, {})).toEqual([SAM, ROBIN]);
+    expect(await r.recipientsFor('signal-send', { recipient: PRINCIPAL }, {})).toEqual([]);
+    expect(await r.recipientsFor('contact-lookup', { to: SAM }, {})).toEqual([]);
+  });
+
+  it('maps raw addresses to contacts, never Curia or the principal', async () => {
+    const ids = await resolver().recipientsFor('ceo-inbox-draft-compose', {
+      to_addresses: ['sam@example.test', 'curia@example.test', 'avery@example.test', 'stranger@example.test'],
+    }, {});
+    expect(ids).toEqual([SAM]);
+  });
+
+  it("answers a reply to this turn's own inbound message from the sender, with no lookup", async () => {
+    const inboundSender = vi.fn(async () => 'robin@example.test');
+    const ids = await resolver({ inboundSender }).recipientsFor(
+      'email-reply',
+      { reply_to_message_id: 'msg-1' },
+      { inboundMessageId: 'msg-1', senderContactId: SAM },
+    );
+    expect(ids).toEqual([SAM]);
+    expect(inboundSender).not.toHaveBeenCalled();
+  });
+
+  it("finds a later reply's recipient in the inbound log before reading Curia's mailbox", async () => {
+    const curiaMessage = vi.fn(async () => participants('sam@example.test'));
+    const ids = await resolver({ inboundSender: async () => 'robin@example.test', curiaMessage })
+      .recipientsFor('email-reply', { reply_to_message_id: 'msg-old' }, {});
+    expect(ids).toEqual([ROBIN]);
+    expect(curiaMessage).not.toHaveBeenCalled();
+  });
+
+  it("falls back to Curia's mailbox, and treats a failed read as no recipients", async () => {
+    const fromMailbox = await resolver({
+      inboundSender: async () => null,
+      curiaMessage: async () => participants('sam@example.test', 'curia@example.test'),
+    }).recipientsFor('email-reply', { reply_to_message_id: 'msg-old' }, {});
+    expect(fromMailbox).toEqual([SAM]);
+
+    const failed = await resolver({
+      curiaMessage: async () => { throw new Error('nylas down'); },
+    }).recipientsFor('email-reply', { reply_to_message_id: 'msg-old', cc: ROBIN }, {});
+    expect(failed).toEqual([ROBIN]);
+  });
+
+  it("reads a ceo-inbox reply's sender from the principal's mailbox", async () => {
+    const mailboxes = {
+      list: async () => [{ id: 'mb-1' }, { id: 'mb-2' }],
+      gatewayClient: async (id: string) => ({
+        getMessage: async () => {
+          if (id === 'mb-1') throw new Error('not found');
+          return participants('sam@example.test', 'avery@example.test');
+        },
+      }),
+    } as unknown as Pick<SkillPrincipalMailboxes, 'list' | 'gatewayClient'>;
+    const ids = await resolver({ mailboxes }).recipientsFor('ceo-inbox-draft-reply', { reply_to_message_id: 'msg-p' }, {});
+    expect(ids).toEqual([SAM]);
+  });
+});
