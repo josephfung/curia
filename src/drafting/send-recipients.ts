@@ -39,6 +39,13 @@ const ADDRESS_FIELDS = ['to_addresses', 'cc_addresses', 'add_to_addresses', 'add
 /** At most this many recipients are resolved per call, matching the block's own cap. */
 const MAX_SEND_RECIPIENTS = 6;
 
+/**
+ * At most this many distinct addresses are looked up per call. A long thread or a pasted
+ * list must not turn one send into hundreds of contact queries; many addresses resolve to
+ * no contact, so the id cap alone does not bound the work.
+ */
+const MAX_ADDRESS_LOOKUPS = MAX_SEND_RECIPIENTS * 2;
+
 /** One deadline for a reply's message fetch. */
 export const SEND_LOOKUP_TIMEOUT_MS = 4_000;
 
@@ -128,7 +135,8 @@ export class SendRecipientResolver implements SendRecipientSource {
       }
     }
 
-    for (const address of addresses) {
+    const distinct = [...new Set(addresses.map((address) => address.trim().toLowerCase()))].slice(0, MAX_ADDRESS_LOOKUPS);
+    for (const address of distinct) {
       if (ids.length >= MAX_SEND_RECIPIENTS) break;
       add(await this.contactForAddress(address));
     }

@@ -49,6 +49,18 @@ describe('SendRecipientResolver', () => {
     expect(ids).toEqual([SAM]);
   });
 
+  it('looks up a bounded number of distinct addresses, however long the list', async () => {
+    const lookups = vi.fn(async () => null);
+    const r = resolver({
+      contactService: { getContact: async () => undefined, resolveByChannelIdentity: lookups },
+    });
+    const strangers = Array.from({ length: 200 }, (_, i) => `stranger${i}@example.test`);
+    await r.recipientsFor('email-send', { to_addresses: ['Dup@example.test', 'dup@example.test', ...strangers] }, {});
+    expect(lookups).toHaveBeenCalledTimes(12);
+    expect(lookups).toHaveBeenNthCalledWith(1, 'email', 'dup@example.test');
+    expect(lookups).toHaveBeenNthCalledWith(2, 'email', 'stranger0@example.test');
+  });
+
   it("answers a reply to this turn's own inbound message from the sender, with no lookup", async () => {
     const inboundSender = vi.fn(async () => 'robin@example.test');
     const ids = await resolver({ inboundSender }).recipientsFor(
