@@ -71,7 +71,8 @@ describe('check-dist-imports', () => {
       'import { helper } from "./chunk.js";',
       '',
     ].join('\n'));
-    expect(output).toContain('resolve under Node ESM');
+    // Exact count: a checker that silently skipped the fixture imports would print 0.
+    expect(output).toContain('2 bindings from 2 packages resolve under Node ESM');
     expect(status).toBe(0);
   });
 
