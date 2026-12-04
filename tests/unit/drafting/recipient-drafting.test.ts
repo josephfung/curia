@@ -263,31 +263,18 @@ describe('formatRecipientBlock', () => {
 });
 
 describe('collectRecipientContactIds', () => {
-  it('takes the sender, then To and Cc, then resolved ids, and skips bare ids', () => {
+  it('takes the sender, then To and Cc, and skips bare ids and the principal', () => {
     const noise = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
     const cc = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
-    const resolved = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
     const ids = collectRecipientContactIds({
       principalContactId: PRINCIPAL,
       senderContactId: SAM,
-      toolInputs: [{ to: `${ROBIN}#work`, cc: `not-a-person, ${cc}`, subject: noise }],
-      resolvedIds: [resolved, PRINCIPAL, 'not-an-id'],
+      toolInputs: [{ to: `${ROBIN}#work`, cc: `not-a-person, ${cc}, ${PRINCIPAL}`, subject: noise }],
     });
-    expect(ids).toEqual([SAM, ROBIN, cc, resolved]);
+    expect(ids).toEqual([SAM, ROBIN, cc]);
     expect(ids).not.toContain(PRINCIPAL);
     expect(ids).not.toContain(noise);
     expect(ids.length).toBeLessThanOrEqual(RECIPIENT_ID_CANDIDATE_CAP);
-  });
-
-  it('keeps a tool call\'s recipient ahead of a long lookup result', () => {
-    const lookup = Array.from({ length: 14 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`);
-    const ids = collectRecipientContactIds({
-      resolvedIds: lookup,
-      toolInputs: [{ to: ROBIN }],
-      limit: 3,
-    });
-    expect(ids[0]).toBe(ROBIN);
-    expect(ids).toHaveLength(3);
   });
 
   it('puts the latest tool call\'s recipients first, To before Cc, earlier calls after', () => {

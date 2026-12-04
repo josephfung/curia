@@ -15,7 +15,7 @@ import {
   type RootTurn,
   type TurnActivityRegistry,
 } from '../dispatch/turn-activity.js';
-import { isCrossTurnHold } from '../dispatch/backstop-message.js';
+import { isCrossTurnHold, markCrossTurnHold } from '../dispatch/backstop-message.js';
 import { frameInjectedInput } from './injected-input.js';
 import type { Tier } from './llm/model-router.js';
 import { ContextBudget } from './llm/context-budget.js';
@@ -76,6 +76,7 @@ import type { RecipientContextSource } from '../drafting/recipient-context.js';
 import {
   collectRecipientContactIds,
   RECIPIENT_CONTEXT_TIER,
+  recipientIdsInToolInput,
   WRITING_AGENT_IDS,
 } from '../drafting/recipient-ids.js';
 import { RECIPIENT_CONTEXT_HEADING } from '../drafting/recipient-block.js';
@@ -490,13 +491,6 @@ export interface AgentConfig {
 
 /** The skill a live principal turn activates while onboarding is open (#2360). */
 const ONBOARDING_SKILL_NAME = 'onboarding';
-
-/** A tool result's top-level `resolvedContactIds`, which a tool's code sets, not its text. */
-function structuredResolvedIds(data: unknown): string[] {
-  if (data === null || typeof data !== 'object') return [];
-  const ids = (data as Record<string, unknown>)['resolvedContactIds'];
-  return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [];
-}
 
 /** `tool_use` inputs, in message order. Recipient fields on these are drafting targets. */
 function toolUseInputs(messages: readonly Message[]): Record<string, unknown>[] {
@@ -1057,12 +1051,11 @@ export class AgentRuntime {
     senderContactId: string | undefined,
     toolInputs: readonly Record<string, unknown>[],
     fill: 'await' | 'background',
-    resolvedIds: readonly string[] = [],
   ): Promise<{ key: string; block: string } | null> {
     const source = this.config.recipientContext;
     if (!source || !WRITING_AGENT_IDS.has(this.config.agentId)) return null;
     const principalContactId = this.config.principalIdentities?.[0]?.contactId;
-    const ids = collectRecipientContactIds({ principalContactId, senderContactId, toolInputs, resolvedIds });
+    const ids = collectRecipientContactIds({ principalContactId, senderContactId, toolInputs });
     // A background fill that finished since the last build changes the facts, not the ids.
     const key = `${ids.join(',')}${source.revision ? `@${source.revision()}` : ''}`;
     if (ids.length === 0 || key === alreadyKey) return null;
@@ -2146,8 +2139,9 @@ export class AgentRuntime {
     let recipientIdsKey = '';
     // The budget said no at turn start: no refresh brings the block back this turn.
     let recipientContextDropped = false;
-    // Ids a delegated lookup returned as structured data, for the mid-turn refresh.
-    const delegateResolvedIds = new Set<string>();
+    // Recipients a call named before the block carried them. Each is refused once,
+    // so a contact the block cannot show does not loop.
+    const recipientsHeld = new Set<string>();
     const senderContactId = senderCtx?.resolved && senderCtx.systemRole !== 'principal' && senderCtx.tier !== 'principal'
       ? senderCtx.contactId
       : undefined;
@@ -2159,7 +2153,6 @@ export class AgentRuntime {
         senderContactId,
         toolUseInputs(target),
         'background',
-        [...delegateResolvedIds],
       );
       if (!built) return;
       recipientIdsKey = built.key;
@@ -2169,6 +2162,19 @@ export class AgentRuntime {
       const message: Message = { role: 'system', content: built.block };
       if (idx >= 0) target[idx] = message;
       else target.push(message);
+    };
+    // A call that writes to a contact the block does not yet cover runs only after the
+    // block reaches the model: the first such call is held, and beforeRound adds the block.
+    const recipientsToHold = (input: unknown): string[] => {
+      if (recipientContextDropped || !this.config.recipientContext || !WRITING_AGENT_IDS.has(agentId)) return [];
+      if (typeof input !== 'object' || input === null || Array.isArray(input)) return [];
+      const principal = this.config.principalIdentities?.[0]?.contactId?.toLowerCase();
+      const covered = new Set(recipientIdsKey.split('@')[0]!.split(','));
+      const held = recipientIdsInToolInput(input as Record<string, unknown>)
+        .map((id) => id.toLowerCase())
+        .filter((id) => id !== principal && !covered.has(id) && !recipientsHeld.has(id));
+      for (const id of held) recipientsHeld.add(id);
+      return held;
     };
     const turnStartBlock = await this.buildRecipientBlock(
       taskEvent,
@@ -3109,6 +3115,14 @@ export class AgentRuntime {
               success: false,
               error: `Tool '${toolCall.name}' is not available on this turn.`,
             };
+          } else if (recipientsToHold(skillInput).length > 0) {
+            // Not an error (#2753): the call re-runs once the model has the recipient block.
+            logger.info({ agentId, tool: toolCall.name }, 'Held a call to a recipient whose context was not yet in the prompt');
+            result = markCrossTurnHold({
+              success: false,
+              error: 'Not run: recipient context for this contact is added before your next step. '
+                + 'Rewrite the message using it, then call the tool again.',
+            });
           } else if (
             toolCall.name === 'delegate' &&
             typeof skillInput === 'object' &&
@@ -3317,8 +3331,6 @@ export class AgentRuntime {
             // still carries <resolved_entities>) so the next turn can refresh
             // them. The in-turn registry is updated before the model can send.
             const resolvedIds = collectResolvedContactIds(result.data);
-            // Recipient context takes only the structured field, never markup in result text (#2753).
-            for (const id of structuredResolvedIds(result.data)) delegateResolvedIds.add(id);
             if (this.config.conversationEntities) {
               if (resolvedIds.length > 0) {
                 try {

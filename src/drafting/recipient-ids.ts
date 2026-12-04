@@ -1,11 +1,10 @@
 // Which contacts a drafting turn is writing to (#2753).
 //
-// Ids come from structure the platform produced: the inbound sender, recipient
-// fields on tool calls, and the structured ids a delegated lookup returned. Text is
-// never parsed: a `<resolved_entities>` block in a message or tool result could be
-// forged, so it is not a recipient. Nor are the conversation's re-injected contacts:
-// they were persisted from that same markup. The assembler drops any id that is not
-// a contact.
+// Ids come from structure the platform produced: the inbound sender and recipient
+// fields on tool calls. Text is never parsed: a `<resolved_entities>` block in a
+// message or tool result could be forged, so it is not a recipient. Nor are the
+// conversation's re-injected contacts, or a delegate's `resolvedContactIds`: both
+// come from that same markup. The assembler drops any id that is not a contact.
 
 import { isUuid } from '../util/uuid.js';
 
@@ -30,15 +29,13 @@ export interface RecipientIdOptions {
   senderContactId?: string;
   /** `tool_use` inputs, in the order the model called them. */
   toolInputs?: readonly Record<string, unknown>[];
-  /** Ids a delegated lookup returned as structured data (`resolvedContactIds`). */
-  resolvedIds?: readonly string[];
   limit?: number;
 }
 
 /**
  * Contact ids a writing turn might draft to, in collection order: the inbound
  * sender, then recipient contact ids from tool calls (latest call first, To before
- * Cc within a call), then `resolvedIds`. The principal's own id is left out.
+ * Cc within a call). The principal's own id is left out.
  */
 export function collectRecipientContactIds(options: RecipientIdOptions = {}): string[] {
   const limit = options.limit ?? RECIPIENT_ID_CANDIDATE_CAP;
@@ -54,14 +51,11 @@ export function collectRecipientContactIds(options: RecipientIdOptions = {}): st
     ordered.push(key);
   };
   if (options.senderContactId) add(options.senderContactId);
-  // Explicit recipients before resolved ids: the assembler keeps the first few, and the
-  // contact a tool call is addressed to must not be cut by a long lookup result. The
-  // latest call is the draft in progress, so it goes first; earlier calls are fallbacks.
+  // The latest call is the draft in progress, so it goes first; earlier calls are fallbacks.
   const toolInputs = options.toolInputs ?? [];
   for (let i = toolInputs.length - 1; i >= 0; i--) {
     for (const id of recipientIdsInToolInput(toolInputs[i]!)) add(id);
   }
-  for (const id of options.resolvedIds ?? []) add(id);
   return ordered.slice(0, limit);
 }
 

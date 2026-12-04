@@ -324,7 +324,7 @@ describe('recipient context injection (#2753)', () => {
     expect(seen.every((block) => block === undefined)).toBe(true);
   });
 
-  it('refreshes from the ids a delegated lookup returned as structured data', async () => {
+  it('does not take recipients from a delegate\'s resolvedContactIds, which come from specialist text', async () => {
     const mem = entityMemory();
     const sam = await samContact(mem);
     const source = new RecipientContextAssembler({
@@ -356,11 +356,11 @@ describe('recipient context injection (#2753)', () => {
       content: 'Write to Sam.',
       parentEventId: 'parent-1',
     }));
-    expect(seen[0]).toBeUndefined();
-    expect(seen[1]).toContain('Hi Sam');
+    expect(calls).toBe(2);
+    expect(seen.every((block) => block === undefined)).toBe(true);
   });
 
-  it('refreshes from a recipient field on a tool call without waiting for a mailbox', async () => {
+  it('holds the first send to a recipient without a block, and runs it once the block is in, without waiting for a mailbox', async () => {
     const mem = entityMemory();
     const { entity } = await mem.createEntity({ type: 'person', label: 'Sam Lee', properties: {}, source: 'test' });
     const sam: Contact = {
@@ -413,10 +413,10 @@ describe('recipient context injection (#2753)', () => {
       chat: async ({ messages }) => {
         calls += 1;
         seen.push(blockIn(messages));
-        if (calls === 1) {
+        if (calls <= 2) {
           return {
             type: 'tool_use' as const,
-            toolCalls: [{ id: 'call-send', name: 'email-send', input: { to: SAM, subject: 'Thanks', body: 'Hi' } }],
+            toolCalls: [{ id: `call-send-${calls}`, name: 'email-send', input: { to: SAM, subject: 'Thanks', body: 'Hi' } }],
             usage: USAGE,
             provenance: PROVENANCE,
           };
@@ -424,7 +424,8 @@ describe('recipient context injection (#2753)', () => {
         return text('Drafted.');
       },
     };
-    const execution = { invoke: vi.fn(async () => ({ success: true, data: {} })) } as unknown as ExecutionLayer;
+    const invoke = vi.fn(async () => ({ success: true, data: {} }));
+    const execution = { invoke } as unknown as ExecutionLayer;
     const { bus } = runtime('ceo-inbox', provider, execution, source);
     const started = Date.now();
     await bus.publish('dispatch', createAgentTask({
@@ -439,5 +440,52 @@ describe('recipient context injection (#2753)', () => {
     expect(seen[0]).toBeUndefined();
     expect(seen[1]).toContain('Sam Lee');
     expect(seen[1]).toContain('(no note yet)');
+    // Held once before the block was in, then run with the block in context.
+    expect(invoke).toHaveBeenCalledTimes(1);
+  });
+
+  it('holds a Cc to an uncovered contact once, and does not hold a send to the covered sender', async () => {
+    const ROBIN = '33333333-3333-4333-8333-333333333333';
+    const mem = entityMemory();
+    const sam = await samContact(mem);
+    const source = new RecipientContextAssembler({
+      contactService: { getContact: async (id) => (id === SAM ? sam : undefined) },
+      entityMemory: mem,
+      principalContactId: null,
+      logger: createSilentLogger(),
+    });
+    const inputs = [
+      { to: SAM, subject: 'Re: deck', body: 'Here it is.' },
+      { to: SAM, cc: ROBIN, subject: 'Re: deck', body: 'Adding Robin.' },
+      { to: SAM, cc: ROBIN, subject: 'Re: deck', body: 'Adding Robin.' },
+    ];
+    let calls = 0;
+    const provider: LLMProvider = {
+      id: 'mock',
+      chat: async () => {
+        calls += 1;
+        const input = inputs[calls - 1];
+        if (!input) return text('Sent.');
+        return {
+          type: 'tool_use' as const,
+          toolCalls: [{ id: `call-${calls}`, name: 'email-draft-save', input }],
+          usage: USAGE,
+          provenance: PROVENANCE,
+        };
+      },
+    };
+    const invoke = vi.fn(async () => ({ success: true, data: {} }));
+    const { bus } = runtime('coordinator', provider, { invoke } as unknown as ExecutionLayer, source);
+    await bus.publish('dispatch', createAgentTask({
+      agentId: 'coordinator',
+      conversationId: 'conv-cc',
+      channelId: 'signal',
+      senderId: '+15555550123',
+      content: 'Can you send me the deck?',
+      senderContext: SAM_SENDER,
+      parentEventId: 'parent-1',
+    }));
+    // Sam's block was in from turn start; Robin (not a contact here) is held once, not again.
+    expect(invoke).toHaveBeenCalledTimes(2);
   });
 });
