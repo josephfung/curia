@@ -408,21 +408,27 @@ export class OnboardingService {
 
   /**
    * Record the people the principal answered about, so they are not suggested again. A normalised,
-   * deduplicated union with what is already recorded. Nothing is recorded before onboarding has state.
+   * deduplicated union with what is already recorded. Returns whether they are recorded: false only
+   * when onboarding has no state (none is created), true also when they were all recorded already.
    */
-  async recordPeopleAnswered(emails: string[]): Promise<void> {
+  async recordPeopleAnswered(emails: string[]): Promise<boolean> {
     const added = emails.map(normaliseAddress).filter((e) => e !== '');
-    await updateOnboardingState(this.deps, (s) => {
+    const { state } = await updateOnboardingState(this.deps, (s) => {
       const known = s.peopleAnswered ?? [];
       const merged = [...new Set([...known, ...added])];
       return merged.length === known.length ? null : { ...s, peopleAnswered: merged };
     });
+    return state !== null;
   }
 
-  /** Record that the drafts news reached the principal. Keeps the first time (one announcement per run). */
-  async recordDraftsAnnounced(now: Date): Promise<void> {
+  /**
+   * Record that the drafts news reached the principal. Keeps the first time (one announcement per
+   * run). Returns whether it is recorded: false only when onboarding has no state.
+   */
+  async recordDraftsAnnounced(now: Date): Promise<boolean> {
     const at = now.toISOString();
-    await updateOnboardingState(this.deps, (s) => (s.draftsAnnouncedAt ? null : { ...s, draftsAnnouncedAt: at }));
+    const { state } = await updateOnboardingState(this.deps, (s) => (s.draftsAnnouncedAt ? null : { ...s, draftsAnnouncedAt: at }));
+    return state !== null;
   }
 
   /**

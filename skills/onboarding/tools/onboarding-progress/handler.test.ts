@@ -605,15 +605,25 @@ describe('onboarding-progress', () => {
 
     it('people_answered records the addresses', async () => {
       const w = makeWorld();
-      const spy = vi.spyOn(w.service, 'recordPeopleAnswered').mockResolvedValue(undefined);
+      const spy = vi.spyOn(w.service, 'recordPeopleAnswered').mockResolvedValue(true);
       const result = await w.run({ op: 'people_answered', emails: ['john@x.com', 'Jane@Y.com'] });
       expect(result).toEqual({ success: true, data: { recorded: true } });
       expect(spy).toHaveBeenCalledWith(['john@x.com', 'Jane@Y.com']);
     });
 
+    it('reports recorded false, with a reason and no failure, when onboarding has no state', async () => {
+      const w = makeWorld();
+      w.store.delete('onboarding/state');
+      const answered = await w.run({ op: 'people_answered', emails: ['john@x.com'] });
+      const announced = await w.run({ op: 'drafts_announced' });
+      for (const result of [answered, announced]) {
+        expect(result).toEqual({ success: true, data: { recorded: false, reason: 'no onboarding state' } });
+      }
+    });
+
     it('drafts_announced records the announcement', async () => {
       const w = makeWorld();
-      const spy = vi.spyOn(w.service, 'recordDraftsAnnounced').mockResolvedValue(undefined);
+      const spy = vi.spyOn(w.service, 'recordDraftsAnnounced').mockResolvedValue(true);
       const result = await w.run({ op: 'drafts_announced' });
       expect(result).toEqual({ success: true, data: { recorded: true } });
       expect(spy).toHaveBeenCalledTimes(1);

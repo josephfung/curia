@@ -651,6 +651,22 @@ describe('OnboardingService suggested people', () => {
     expect((await readOnboardingState(h.configStore))?.peopleAnswered).toEqual(['john@x.com', 'a@y.com', 'b@y.com']);
   });
 
+  it('both record methods return false, and create no state, when onboarding has none', async () => {
+    const h = makeHarness();
+    expect(await h.service.recordPeopleAnswered(['a@y.com'])).toBe(false);
+    expect(await h.service.recordDraftsAnnounced(new Date('2026-11-23T10:00:00.000Z'))).toBe(false);
+    expect(await readOnboardingState(h.configStore)).toBeNull();
+  });
+
+  it('both record methods return true when the state exists, including a repeat that changes nothing', async () => {
+    const h = makeHarness();
+    await h.configStore.set('onboarding', 'state', onboardingState());
+    expect(await h.service.recordPeopleAnswered(['a@y.com'])).toBe(true);
+    expect(await h.service.recordPeopleAnswered(['A@y.com'])).toBe(true);
+    expect(await h.service.recordDraftsAnnounced(new Date('2026-11-23T10:00:00.000Z'))).toBe(true);
+    expect(await h.service.recordDraftsAnnounced(new Date('2026-11-23T11:00:00.000Z'))).toBe(true);
+  });
+
   it('recordDraftsAnnounced keeps the first announcement time', async () => {
     const h = makeHarness();
     await h.configStore.set('onboarding', 'state', onboardingState());
