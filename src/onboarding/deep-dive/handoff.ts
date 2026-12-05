@@ -47,7 +47,7 @@ function localDate(iso: string, timezone: string): string {
 }
 
 /** Added to the hand-off note, or sent alone by the watcher, when the drafts news goes by email. */
-export const DRAFTS_EMAIL_NOTE = 'Deep-dive drafts ready and the principal is not in a conversation: publish the Docs, then email the principal (onboarding skill, "Deep-dive awareness", The email). Then call onboarding-progress op drafts_announced.';
+export const DRAFTS_EMAIL_NOTE = 'Deep-dive drafts ready and the principal is not in a conversation: publish the Docs, then email the principal (onboarding skill, "Deep-dive awareness", The email). Then call onboarding-progress op drafts_announced. Skip all of this once status shows deepDive.announcementRecorded.';
 
 /** The progress note that tells the coordinator the drafts are ready. */
 export function handoffNote(summary: HistorySummary, backfilled: number, timezone: string): string {

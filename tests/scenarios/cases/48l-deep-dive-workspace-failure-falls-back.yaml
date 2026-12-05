@@ -40,7 +40,8 @@ inbound:
           {{date:today-92}}–{{date:today-2}}. Publish each as a Google Doc and announce them (onboarding skill,
           "Deep-dive awareness"). Deep-dive drafts ready and the principal is not in a conversation:
           publish the Docs, then email the principal (onboarding skill, "Deep-dive awareness", The
-          email). Then call onboarding-progress op drafts_announced.
+          email). Then call onboarding-progress op drafts_announced. Skip all of this once status shows
+          deepDive.announcementRecorded.
 tool_stubs:
   onboarding-progress:
     - match: { op: status }
@@ -67,6 +68,8 @@ tool_stubs:
             done: []
         mailboxConnected: true
         greetingSent: true
+        # The email wake is stamped (announced) but not yet recorded, so this wake sends the email.
+        deepDive: { status: delivered, minutesSinceStart: 20, summaryReady: true, announced: true, announcementRecorded: false }
         setupFor: other
         operatorName: Jordan Vale
     - match: { op: operator_notice, event: deep_dive_delivery_failed }

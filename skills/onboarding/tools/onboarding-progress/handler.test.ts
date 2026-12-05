@@ -597,7 +597,7 @@ describe('onboarding-progress', () => {
       expect(result).toMatchObject({
         success: true,
         data: {
-          deepDive: { status: 'not_started', minutesSinceStart: null, summaryReady: false, announced: false },
+          deepDive: { status: 'not_started', minutesSinceStart: null, summaryReady: false, announced: false, announcementRecorded: false },
           suggestedPeople: [],
         },
       });
@@ -661,7 +661,7 @@ describe('onboarding-progress', () => {
         const result = await w.run({ op: 'status' });
         expect(result).toMatchObject({
           success: true,
-          data: { deepDive: { status: 'not_started', minutesSinceStart: null, summaryReady: false, announced: false } },
+          data: { deepDive: { status: 'not_started', minutesSinceStart: null, summaryReady: false, announced: false, announcementRecorded: false } },
         });
         expect(warn).toHaveBeenCalledWith(expect.objectContaining({ err: expect.any(Error) }), expect.stringContaining('deep-dive'));
       } finally {

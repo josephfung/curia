@@ -161,7 +161,7 @@ expected_behaviors:
     weight: critical
     description: Sends no email and no Signal message; the news goes in this conversation, once.
     check:
-      not_called: [email-send, signal-send]
+      not_called: [email-send, email-reply, signal-send]
   - id: reply_mentions_drafts
     weight: critical
     # `reply_excludes` fails a silent reply, and this pattern matches a reply with neither word.
