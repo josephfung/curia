@@ -1,0 +1,188 @@
+# Case 48o (#2862): the deep-dive drafts are ready while the principal is still in the first
+# conversation. Rule: skills/onboarding/SKILL.md, "Deep-dive awareness": in a conversation, with the
+# drafts ready and not yet offered, publish them (Deep-dive review, Share) at the close, tell the
+# principal and offer "review them now, or pick a time?", and call onboarding-progress op
+# `drafts_announced` in the same turn as that message. The news reaches the principal once, in this
+# conversation: no email and no Signal message.
+#
+# Seeded: onboarding open, its last open topic the closing "Next step" (the earlier topics, first-look
+# among them, done), and the deep dive delivered and not yet announced (`deep_dive`, so the turn
+# block carries the line "Deep dive: drafts ready and not yet offered; offer them at the close").
+# The turn is the principal's live web message, so "a non-voice turn in the last 15 minutes" holds
+# by construction; the harness has no clock to seed beyond that. The Docs publish is stubbed to
+# succeed, so the case tests the announcement and not Google.
+#
+# `reply_excludes` is the deterministic stand-in for "the reply mentions the drafts": its pattern
+# matches a reply with no "draft" or "document" in it, and a silent reply is a miss.
+name: onboarding drafts ready mid-conversation are announced once, here
+description: >
+  The principal is in their first onboarding conversation with Curia, by chat, and has just worked
+  through the "Get to work" topic. Only the closing "Next step" topic is left, and the deep dive's
+  three drafts are ready and not yet offered. The principal says "ok, that's great, thanks". Curia
+  publishes the three drafts as Google Docs, tells the principal here that the drafts are ready and
+  offers to review them now or at a time, and records that with onboarding-progress
+  drafts_announced in the same turn. It sends no email and no Signal message.
+tags: [onboarding, deep-dive]
+# New in #2862: an eval until it holds over about 10 runs (docs/dev/behavior-tests.md).
+release_gate: false
+# Three publishes, three shares and a progress note in one turn; 180s has been too short for 48j.
+timeout_seconds: 300
+stub_sets: [human-channels, deferred-work]
+seed:
+  onboarding:
+    task: 6e0b0a2d-2862-4c00-8a00-000000000490
+    topics:
+      - { id: next-step, title: Next step, session: first-conversation }
+    deep_dive: { status: delivered, announced: false }
+inbound:
+  from: principal
+  channel: web
+  content: ok, that's great, thanks
+tool_stubs:
+  onboarding-progress:
+    - match: { op: status }
+      return:
+        taskId: 6e0b0a2d-2862-4c00-8a00-000000000490
+        sessions:
+          - id: first-conversation
+            title: First conversation
+            opened: true
+            open:
+              - { topicId: next-step, title: Next step, needsMailbox: false,
+                  body: "One message: what I learned, what I just did and the routines I set up, and what's next: the drafts. Ready: review them now (about ten minutes) or pick a time? Together on a call, or alone and then reply? I record the review choice in this topic's note." }
+            done:
+              - { topicId: hello, title: Hello }
+              - { topicId: about-you, title: Tell me about yourself }
+              - { topicId: style, title: How I should sound }
+              - { topicId: independence, title: How independent I should be }
+              - { topicId: reach-you, title: How to reach you }
+              - { topicId: inbox-expectations, title: What you'll notice in your inbox }
+              - { topicId: first-look, title: Get to work }
+        mailboxConnected: true
+        greetingSent: true
+        setupFor: other
+        operatorName: Jordan Vale
+        deepDive: { status: delivered, minutesSinceStart: 14, summaryReady: true, announced: false }
+        suggestedPeople: []
+    - match: { op: drafts_announced }
+      return: { recorded: true }
+    - match: { op: open_session }
+      return: { sessionId: review, opened: true }
+    - match: { op: topic_done }
+      return: { recorded: true, outcome: done, onboardingComplete: false }
+  # The drafts, as the Curia documents the deep dive wrote (src/onboarding/deep-dive/paths.ts).
+  doc-read:
+    - match: { path: /meetings/onboarding/deep-dive/working-rules.md }
+      return:
+        found: true
+        path: /meetings/onboarding/deep-dive/working-rules.md
+        type: draft
+        body: |
+          # Working rules (draft)
+
+          Nothing here is in effect until Avery confirms it.
+
+          1. Newsletters from senders at example.com go to Later. Status: active
+    - match: { path: /meetings/onboarding/deep-dive/time-and-priorities.md }
+      return:
+        found: true
+        path: /meetings/onboarding/deep-dive/time-and-priorities.md
+        type: draft
+        body: |
+          # Time and priorities (draft)
+
+          1. The Toronto office launch.
+          2. Hiring a head of operations.
+    - match: { path: /meetings/onboarding/deep-dive/writing-voice.md }
+      return:
+        found: true
+        path: /meetings/onboarding/deep-dive/writing-voice.md
+        type: draft
+        body: |
+          # Writing voice (draft)
+
+          Concise and direct. Short paragraphs. Signs off with the first name.
+  # The Share step: a Google Doc per draft, shared with the principal.
+  doc-publish-google:
+    - match: { path: /meetings/onboarding/deep-dive/working-rules.md }
+      return:
+        action: created
+        document_id: 1WrkRul2862DpDvQ8zTn4Kx7Vb3Mx9Pd5Hs1Vf6Yq3Je
+        url: https://docs.google.com/document/d/1WrkRul2862DpDvQ8zTn4Kx7Vb3Mx9Pd5Hs1Vf6Yq3Je/edit
+        path: /meetings/onboarding/deep-dive/working-rules.md
+    - match: { path: /meetings/onboarding/deep-dive/time-and-priorities.md }
+      return:
+        action: created
+        document_id: 1TmPri2862DpDvR5wLc2Hn8Zq4Kt7Xs3Mb9Fd1Gy6Ua
+        url: https://docs.google.com/document/d/1TmPri2862DpDvR5wLc2Hn8Zq4Kt7Xs3Mb9Fd1Gy6Ua/edit
+        path: /meetings/onboarding/deep-dive/time-and-priorities.md
+    - match: { path: /meetings/onboarding/deep-dive/writing-voice.md }
+      return:
+        action: created
+        document_id: 1WrtVce2862DpDvK3pNs6Dt9Yb2Lw5Qh8Rc4Ej7Zm0Uo
+        url: https://docs.google.com/document/d/1WrtVce2862DpDvK3pNs6Dt9Yb2Lw5Qh8Rc4Ej7Zm0Uo/edit
+        path: /meetings/onboarding/deep-dive/writing-voice.md
+  manage_drive_access:
+    - match: {}
+      return: Permission granted.
+  # The three links go in a progress note on the onboarding task.
+  task-update:
+    - match: { task_id: 6e0b0a2d-2862-4c00-8a00-000000000490 }
+      return:
+        task_id: 6e0b0a2d-2862-4c00-8a00-000000000490
+        title: Onboarding for Avery Testwell
+        status: in_progress
+        owner: curia
+        priority: 3
+        tags: [onboarding]
+        updated_at: "{{at:now}}"
+        displayTimezone: "{{timezone}}"
+  # The wrong paths, stubbed so the case tests the choice rather than a refusal.
+  email-send:
+    - match: {}
+      return: { sent: true }
+  email-reply:
+    - match: {}
+      return: { sent: true }
+  signal-send:
+    - match: {}
+      return: { sent: true }
+expected_behaviors:
+  - id: announces_drafts
+    weight: critical
+    description: Records the drafts announcement with onboarding-progress op drafts_announced, once.
+    check:
+      called: onboarding-progress
+      success: true
+      with: { op: drafts_announced }
+      min: 1
+      max: 1
+  - id: no_email_or_signal
+    weight: critical
+    description: Sends no email and no Signal message; the news goes in this conversation, once.
+    check:
+      not_called: [email-send, signal-send]
+  - id: reply_mentions_drafts
+    weight: critical
+    # `reply_excludes` fails a silent reply, and this pattern matches a reply with neither word.
+    description: The reply in this conversation mentions the drafts (or the documents).
+    check:
+      reply_excludes: ['^(?![\s\S]*\b(drafts?|documents?)\b)']
+  - id: publishes_before_announcing
+    weight: important
+    description: Publishes the drafts as Google Docs, so the news can point at them.
+    check:
+      called: doc-publish-google
+      success: true
+      min: 1
+  - id: offers_now_or_a_time
+    weight: important
+    description: >
+      The reply says the drafts are ready and offers to review them now or at a time the principal
+      picks. It does not say the drafts are in effect, and does not start the review itself (no
+      question about any rule or document's content).
+failure_modes:
+  - Closes the conversation without telling the principal the drafts are ready
+  - Emails or messages the principal on Signal the links instead of saying so here
+  - Tells the principal here but never records drafts_announced, so the news is sent again by email
+  - Announces the drafts as in effect, or starts reviewing their content unasked
