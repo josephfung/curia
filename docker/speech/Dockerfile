@@ -86,8 +86,9 @@ if config.ws_protocol_class is None:
     raise SystemExit("uvicorn has no WebSocket implementation: /stt would answer 404")
 print("uvicorn WebSocket protocol:", config.ws_protocol_class.__module__)
 PY
-# pip runs only at build time. Removing it keeps its CVEs out of the image, and its
-# vendored pkg_resources too: even the newest pip carries an old setuptools copy.
+# pip runs only at build time. Uninstalling it removes pip and its vendored code from the
+# runtime filesystem (base-image layers still hold the files), including its vendored
+# pkg_resources: even the newest pip carries an old setuptools copy.
 RUN python -m pip uninstall -y pip
 COPY docker/speech/decode.py docker/speech/download.py docker/speech/engine.py \
      docker/speech/entrypoint.py docker/speech/limits.py docker/speech/normalize.py \
