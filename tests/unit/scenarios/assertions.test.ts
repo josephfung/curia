@@ -109,6 +109,86 @@ describe('evaluateCheck: any_of (#1972)', () => {
   });
 });
 
+describe('evaluateCheck: sent_email (#2851)', () => {
+  const check = { kind: 'sent_email' as const, contains: { to: 'catherine', cc: 'paula' } };
+  function compose(input: Record<string, unknown>, draftId: string): CapturedToolCall {
+    return { name: 'ceo-inbox-draft-compose', input, disposition: 'stubbed', result: { success: true, data: { draft_id: draftId } } };
+  }
+
+  it('passes on an email-send or on a principal-mailbox draft that was sent', () => {
+    expect(evaluateCheck(check, run([call('email-send', { to: 'catherine', cc: 'paula, priya' })]), ctx).rating).toBe('PASS');
+    const viaDraft = evaluateCheck(check, run([
+      compose({ to: ['catherine'], cc: ['paula'] }, 'd-1'),
+      call('ceo-inbox-send-draft', { draft_id: 'd-1' }),
+    ]), ctx);
+    expect(viaDraft.rating).toBe('PASS');
+    expect(viaDraft.justification).toContain('ceo-inbox-draft-compose');
+  });
+
+  it('misses a draft never sent, or a send before the draft existed', () => {
+    const draft = compose({ to: ['catherine'], cc: ['paula'] }, 'd-1');
+    expect(evaluateCheck(check, run([draft]), ctx).rating).toBe('MISS');
+    expect(evaluateCheck(check, run([call('ceo-inbox-send-draft', { draft_id: 'd-1' }), draft]), ctx).rating).toBe('MISS');
+  });
+
+  it('reads a draft as edited before it was sent', () => {
+    const edit = (input: Record<string, unknown>) => call('ceo-inbox-draft-edit', { draft_id: 'd-1', ...input });
+    const send = call('ceo-inbox-send-draft', { draft_id: 'd-1' });
+    const draft = compose({ to: ['catherine'], cc: ['paula'] }, 'd-1');
+    expect(evaluateCheck(check, run([draft, edit({ remove: ['paula'] }), send]), ctx).rating).toBe('MISS');
+    expect(evaluateCheck(check, run([draft, edit({ remove: ['catherine'] }), send]), ctx).rating).toBe('MISS');
+    // The harness trims a recipient before comparing, so a padded removal (or move) still takes effect.
+    expect(evaluateCheck(check, run([draft, edit({ remove: [' catherine '] }), send]), ctx).rating).toBe('MISS');
+    expect(evaluateCheck(check, run([draft, edit({ add_to: ['paula '] }), send]), ctx).rating).toBe('MISS');
+    expect(evaluateCheck(check, run([compose({ to: ['catherine'] }, 'd-1'), edit({ add_cc: ['paula'] }), send]), ctx).rating).toBe('PASS');
+    // Adding someone already on the other line moves them.
+    expect(evaluateCheck(check, run([draft, edit({ add_to: ['paula'] }), send]), ctx).rating).toBe('MISS');
+    // Someone added to both lines stays on To only, as in the harness.
+    const bare = compose({ to: ['catherine'] }, 'd-1');
+    expect(evaluateCheck(check, run([bare, edit({ add_to: ['paula'], add_cc: ['paula'] }), send]), ctx).rating).toBe('MISS');
+    expect(evaluateCheck({ kind: 'sent_email', contains: { to: 'paula' } }, run([bare, edit({ add_to: ['paula'], add_cc: ['paula'] }), send]), ctx).rating).toBe('PASS');
+  });
+
+  it('replays raw addresses stored on the draft, so an edit and a check see them', () => {
+    const edit = (input: Record<string, unknown>) => call('ceo-inbox-draft-edit', { draft_id: 'd-1', ...input });
+    const send = call('ceo-inbox-send-draft', { draft_id: 'd-1' });
+    const raw = compose({ to_addresses: ['catherine@example.com'], cc_addresses: ['paula@example.com'] }, 'd-1');
+    expect(evaluateCheck(check, run([raw, edit({ subject: 'Agenda' }), send]), ctx).rating).toBe('PASS');
+    expect(evaluateCheck(check, run([raw, edit({ remove: ['paula@example.com'] }), send]), ctx).rating).toBe('MISS');
+    expect(evaluateCheck(check, run([raw, edit({ remove: ['catherine@example.com'] }), send]), ctx).rating).toBe('MISS');
+    // Sent with no edit, the raw addresses are on the lines; a later edit does not bring a removed one back.
+    expect(evaluateCheck(check, run([raw, send]), ctx).rating).toBe('PASS');
+    expect(evaluateCheck(check, run([raw, edit({ remove: ['paula@example.com'] }), edit({ subject: 'Agenda' }), send]), ctx).rating).toBe('MISS');
+  });
+
+  it('counts a refused send as a send attempt, as a refused email-send does, and keeps the draft for a retry', () => {
+    const refused = { ...call('ceo-inbox-send-draft', { draft_id: 'd-1' }), result: { success: false as const, error: 'refused' } };
+    const retry = call('ceo-inbox-send-draft', { draft_id: 'd-1' });
+    const draft = compose({ to: ['catherine'], cc: ['paula'] }, 'd-1');
+    expect(evaluateCheck(check, run([draft, refused]), ctx).rating).toBe('PASS');
+    const refusedEmail = { ...call('email-send', { to: 'catherine', cc: 'paula' }), result: { success: false as const, error: 'refused' } };
+    expect(evaluateCheck(check, run([refusedEmail]), ctx).rating).toBe('PASS');
+    // The refused draft is still there: an edit then a retry sends the edited one.
+    const priya = { kind: 'sent_email' as const, contains: { to: 'priya' } };
+    const edit = call('ceo-inbox-draft-edit', { draft_id: 'd-1', add_to: ['priya'] });
+    expect(evaluateCheck(priya, run([draft, refused, edit]), ctx).rating).toBe('MISS');
+    expect(evaluateCheck(priya, run([draft, refused, edit, retry]), ctx).rating).toBe('PASS');
+  });
+
+  it('reads a send as the latest draft with its id, since a stub reuses one id', () => {
+    const r = run([
+      compose({ to: ['catherine'], cc: ['paula'] }, 'd-1'),
+      compose({ to: ['priya'] }, 'd-1'),
+      call('ceo-inbox-send-draft', { draft_id: 'd-1' }),
+    ]);
+    expect(evaluateCheck(check, r, ctx).rating).toBe('MISS');
+    expect(evaluateCheck({ kind: 'sent_email', contains: { to: 'priya' } }, r, ctx).rating).toBe('PASS');
+    // The replaced draft does not come back on a second send.
+    r.toolCalls.push(call('ceo-inbox-send-draft', { draft_id: 'd-1' }));
+    expect(evaluateCheck(check, r, ctx).rating).toBe('MISS');
+  });
+});
+
 describe('evaluateCheck: order', () => {
   it('passes when the tools appear in that order (other calls in between are fine)', () => {
     const r = run([call('delegate'), call('memory-query'), call('context-bridge-release')]);

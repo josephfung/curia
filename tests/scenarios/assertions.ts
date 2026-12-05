@@ -89,9 +89,74 @@ function returned(call: CapturedToolCall, returns: Record<string, unknown> | und
   return returns === undefined || (call.result?.success === true && containsSubset(returns, call.result.data));
 }
 
+/** The tools a `sent_email` check reads: a send from Curia's mailbox, and a draft sent from the principal's. */
+export const SENT_EMAIL_TOOLS = ['email-send', 'ceo-inbox-draft-compose', 'ceo-inbox-send-draft'] as const;
+
+function stringList(v: unknown): string[] {
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : typeof v === 'string' ? [v] : [];
+}
+
+/** A recipient's identity in a draft, as the harness's `participantKey` compares it: trimmed and lowercased. */
+const recipientKey = (r: string): string => r.trim().toLowerCase();
+
+/** A draft's recipient line after an edit: `remove` first, then additions; adding someone from the other line moves them. */
+function editLine(line: unknown, edit: Record<string, unknown>, own: string[], other: string[]): string[] {
+  const removed = stringList(edit['remove']).map(recipientKey);
+  const moved = other.flatMap(k => stringList(edit[k])).map(recipientKey);
+  const kept = stringList(line).filter(r => !removed.includes(recipientKey(r)) && !moved.includes(recipientKey(r)));
+  return [...kept, ...own.flatMap(k => stringList(edit[k]))];
+}
+
+/** A composed draft's input with a `ceo-inbox-draft-edit` applied, as the harness's draft state applies it. */
+function editedDraft(input: Record<string, unknown>, edit: Record<string, unknown>): Record<string, unknown> {
+  const to = editLine(input['to'], edit, ['add_to', 'add_to_addresses'], ['add_cc', 'add_cc_addresses']);
+  // Someone on To is not repeated on Cc, as in the harness (a recipient added to both stays on To).
+  const onTo = to.map(recipientKey);
+  return {
+    ...input,
+    to,
+    cc: editLine(input['cc'], edit, ['add_cc', 'add_cc_addresses'], ['add_to', 'add_to_addresses'])
+      .filter(r => !onTo.includes(recipientKey(r))),
+    ...(typeof edit['subject'] === 'string' ? { subject: edit['subject'] } : {}),
+    ...(typeof edit['body'] === 'string' ? { body: edit['body'] } : {}),
+  };
+}
+
+/**
+ * The calls that put an email out: each `email-send`, and the `ceo-inbox-draft-compose` whose
+ * draft a later `ceo-inbox-send-draft` named, as it stood after any `ceo-inbox-draft-edit` of
+ * it. A draft id holds one current draft (a compose under the same id replaces it, as in the
+ * harness's draft state, and a stub can return the same id for every draft). A send attempt counts
+ * whatever its result; a send that does not fail consumes the draft, and a refused one leaves it
+ * for a retry.
+ */
+function sentEmails(calls: CapturedToolCall[]): CapturedToolCall[] {
+  const sent: CapturedToolCall[] = [];
+  const drafts = new Map<unknown, CapturedToolCall>();
+  for (const c of calls) {
+    if (c.name === 'email-send') sent.push(c);
+    if (c.name === 'ceo-inbox-draft-compose' && c.result?.success === true) {
+      const id = (c.result.data as Record<string, unknown> | undefined)?.['draft_id'];
+      // Stored raw addresses join their line once, here, so a send with no edit and every later edit see the same recipients.
+      if (id !== undefined) drafts.set(id, { ...c, input: { ...c.input, to: [...stringList(c.input['to']), ...stringList(c.input['to_addresses'])], cc: [...stringList(c.input['cc']), ...stringList(c.input['cc_addresses'])], to_addresses: [], cc_addresses: [] } });
+    }
+    if (c.name === 'ceo-inbox-draft-edit' && c.result?.success !== false) {
+      const draft = drafts.get(c.input['draft_id']);
+      if (draft) drafts.set(c.input['draft_id'], { ...draft, input: editedDraft(draft.input, c.input) });
+    }
+    if (c.name === 'ceo-inbox-send-draft') {
+      const draft = drafts.get(c.input['draft_id']);
+      // A send attempt counts whatever its result, as `email-send` does; only a send that did not fail consumes the draft.
+      if (draft) sent.push(draft);
+      if (c.result?.success !== false) drafts.delete(c.input['draft_id']);
+    }
+  }
+  return sent;
+}
+
 export function evaluateCheck(check: BehaviorCheck, run: ScenarioRun, ctx: CheckContext): RunRating {
   const caseAgent = ctx.caseAgent ?? COORDINATOR;
-  const calls = check.kind === 'called' || check.kind === 'not_called' || check.kind === 'order' || check.kind === 'text'
+  const calls = check.kind === 'called' || check.kind === 'not_called' || check.kind === 'order' || check.kind === 'text' || check.kind === 'sent_email'
     ? callsFor(run.toolCalls, check.agent, caseAgent)
     : run.toolCalls;
   switch (check.kind) {
@@ -119,6 +184,12 @@ export function evaluateCheck(check: BehaviorCheck, run: ScenarioRun, ctx: Check
       return offending.length === 0
         ? pass(`none of ${check.tools.map(t => checkLabel(t, check.agent, caseAgent)).join(', ')} called`)
         : miss(`called ${describeCalls(offending, caseAgent)}`);
+    }
+    case 'sent_email': {
+      const matching = sentEmails(calls).filter(c => callMatches(c, undefined, check.contains));
+      return matching.length > 0
+        ? pass(`email sent ${matching.length}x matching ${JSON.stringify(check.contains)} (${matching.map(c => c.name).join(', ')})`)
+        : miss(`expected an email sent matching ${JSON.stringify(check.contains)} by email-send, or by ceo-inbox-draft-compose then ceo-inbox-send-draft. Calls: ${describeCalls(calls, caseAgent)}`);
     }
     case 'order': {
       let cursor = 0;

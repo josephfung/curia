@@ -287,6 +287,13 @@ describe('loadScenarioCase', () => {
     expect(() => loadScenarioCase(write('bad3.yaml', body))).toThrow(/any_of/);
   });
 
+  it('parses a sent_email check, and rejects one with no arguments (#2851)', () => {
+    const checkText = '    check:\n      called: delegate\n      with: { agent: ceo-inbox }\n      contains: { task: "{{entry:offsite}}" }\n      max: 1';
+    const c = loadScenarioCase(write('sent.yaml', VALID.replace(checkText, '    check:\n      sent_email: { to: kevin, cc: paula }\n      agent: coordinator')));
+    expect(c.expectedBehaviors[0]!.check).toEqual({ kind: 'sent_email', contains: { to: 'kevin', cc: 'paula' }, agent: 'coordinator' });
+    expect(() => loadScenarioCase(write('bad-sent.yaml', VALID.replace(checkText, '    check:\n      sent_email: {}')))).toThrow(/sent_email/);
+  });
+
   it('loads seed.backlog, absent counts as zero (prompt trim PR 7)', () => {
     const body = VALID.replace('seed:\n', 'seed:\n  backlog: { pending_approvals: 2 }\n');
     const c = loadScenarioCase(write('backlog.yaml', body));
