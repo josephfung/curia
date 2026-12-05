@@ -29,6 +29,7 @@ import {
 type RestartUi =
   | { kind: 'idle' }
   | { kind: 'restarting'; previousBootedAt: string; startedAtMs: number }
+  | { kind: 'checking' }
   | { kind: 'done' }
   | { kind: 'failed'; message: string };
 
@@ -98,8 +99,19 @@ export function ApplyStep(props: {
       const decision = evaluateRestartPoll({ previousBootedAt, startedAtMs, nowMs: Date.now(), timeoutMs: slowAfterMs, fetch: fetched });
       if (decision.kind === 'succeeded') {
         setSlow(false);
-        setUi({ kind: 'done' });
+        // The restart finished, but the step list is still the pre-restart one: say the checks
+        // are running, and show the result only once they have been read again. (The state
+        // change below ends this effect, so `cancelled` no longer guards what follows.)
+        setUi({ kind: 'checking' });
         await onSaved();
+        setUi({ kind: 'done' });
+        return;
+      }
+      if (decision.kind === 'timeout' && fetched.kind === 'http_error' && !isGatewayStatus(fetched.status)) {
+        // Past the ceiling, only Curia being down (no answer, or the proxy's gateway error) is
+        // worth waiting on. Anything else is a refusal that will not clear by itself.
+        setSlow(false);
+        setUi({ kind: 'failed', message: `Curia answered with HTTP ${fetched.status} instead of restarting. Try again.` });
         return;
       }
       if (decision.kind === 'timeout' && fetched.kind === 'ok') {
@@ -131,7 +143,7 @@ export function ApplyStep(props: {
       // session, say) passes the server's own message through.
       let current: Response;
       try {
-        current = await apiFetch('/api/system');
+        current = await apiFetch('/api/system', { signal: AbortSignal.timeout(POLL_REQUEST_TIMEOUT_MS) });
       } catch (err) {
         console.error('[ApplyStep] could not read the start time before restarting:', err);
         throw new Error(NOT_ANSWERING);
@@ -145,7 +157,8 @@ export function ApplyStep(props: {
       const previousBootedAt = parsed.snapshot.bootedAt;
       let res: Response | null = null;
       try {
-        res = await apiFetch('/api/system/restart', { method: 'POST' });
+        // A POST that never answers has an unknown outcome: it starts the watcher too.
+        res = await apiFetch('/api/system/restart', { method: 'POST', signal: AbortSignal.timeout(POLL_REQUEST_TIMEOUT_MS) });
       } catch (err) {
         // No answer: the connection dropped as Curia went down. Watch for it to come back; if
         // it never went down, the poll ends in a failure once the ceiling passes.
@@ -164,7 +177,7 @@ export function ApplyStep(props: {
   }
 
   // Required steps still open after the restart, each with what it's waiting for (#2863).
-  const stillOpen = ui.kind === 'done' ? (props.checklist?.tasks.filter((t) => !t.optional && t.status !== 'done') ?? []) : [];
+  const stillOpen = ui.kind === 'done' ? (props.checklist?.tasks.filter((t) => !t.optional && t.status !== 'done' && !t.restart_required) ?? []) : [];
 
   return (
     <div>
@@ -180,6 +193,7 @@ export function ApplyStep(props: {
             : 'Restarting… this page reconnects by itself.'}
         </StatusLine>
       )}
+      {ui.kind === 'checking' && <StatusLine kind="neutral">Restarted. Checking every step again…</StatusLine>}
       {ui.kind === 'done' && <StatusLine kind="ok">Restarted. Every step was checked again.</StatusLine>}
       {stillOpen.length > 0 && (
         <div className="setup-note">
@@ -190,8 +204,8 @@ export function ApplyStep(props: {
       {ui.kind === 'failed' && <p className="setup-status attention" role="alert">{ui.message}</p>}
       {/* Once the restart lands, the step's job is done: the button moves on. */}
       <StepFooter
-        primary={ui.kind === 'done' ? 'Continue' : ui.kind === 'restarting' ? 'Restarting…' : 'Apply and restart'}
-        primaryDisabled={ui.kind === 'restarting'}
+        primary={ui.kind === 'done' ? 'Continue' : ui.kind === 'restarting' ? 'Restarting…' : ui.kind === 'checking' ? 'Checking…' : 'Apply and restart'}
+        primaryDisabled={ui.kind === 'restarting' || ui.kind === 'checking'}
         onPrimary={ui.kind === 'done' ? props.onContinue : () => void restart()}
         onHelp={props.onHelp}
       />

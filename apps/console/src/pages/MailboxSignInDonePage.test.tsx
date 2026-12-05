@@ -189,6 +189,21 @@ describe('MailboxSignInDonePage', () => {
     expect(host.querySelector('a')).toBeNull();
   });
 
+  it('ignores a stored path whose backslash form the browser reads as another origin', async () => {
+    window.sessionStorage.setItem('curia:mailbox-signin-return', '/\\evil.example/x');
+    await mount('?result=connected&target=principal&restart=0');
+    expect(host.querySelector('a')).toBeNull();
+  });
+
+  it('keeps the link back when the wait times out, since Curia may still be down', async () => {
+    window.sessionStorage.setItem('curia:mailbox-signin-return', '/setup?step=email');
+    fetchMock.mockRejectedValue(new Error('down'));
+    await mount('?result=connected&target=curia&restart=1', { pollIntervalMs: 5, maxWaitMs: 30 });
+    await wait(80);
+    expect(host.textContent).toContain('refresh');
+    expect(host.querySelector('a')).toBeNull();
+  });
+
   it('holds the link back while Curia restarts', async () => {
     window.sessionStorage.setItem('curia:mailbox-signin-return', '/setup?step=email');
     fetchMock.mockRejectedValue(new Error('down'));

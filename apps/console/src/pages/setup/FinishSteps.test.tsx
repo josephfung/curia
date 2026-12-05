@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // The last Setup step (#2360): "Not right now" asks first, in words that depend on who Curia
 // is set up for (design §3); Start's refusals each say what to do.
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { Checklist } from './setup-steps.js';
@@ -34,7 +34,7 @@ async function render(setupFor: SetupFor, route: MessagingRoute = 'app'): Promis
 async function clickButton(label: string): Promise<void> {
   const button = Array.from(document.querySelectorAll('button')).find((b) => b.textContent === label)!;
   await act(async () => { button.click(); });
-  await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  await act(async () => { await (vi.isFakeTimers() ? vi.advanceTimersByTimeAsync(0) : new Promise((r) => setTimeout(r, 0))); });
 }
 
 const SYSTEM = {
@@ -65,6 +65,7 @@ afterEach(() => {
   root = null;
   host = null;
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe('StartStep — Not right now', () => {
@@ -165,16 +166,25 @@ describe('ApplyStep — the restart (#2863)', () => {
     return { onSaved };
   }
 
+  // Fake timers: the polls and the ceiling run on a clock the test moves, not on sleeps.
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] }); });
+
   async function settle(ms: number): Promise<void> {
-    await act(async () => { await new Promise((r) => setTimeout(r, ms)); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  }
+
+  /** The first GET /api/system is the read before restarting (old start time); the rest are polls. */
+  function systemReads(poll: () => Response): () => Response {
+    let first = true;
+    return () => { if (first) { first = false; return booted(OLD); } return poll(); };
   }
 
   it('reads a 502 from the restart request as restarting, rides out 502 polls, and resumes by itself', async () => {
     const polls: Response[] = [gateway(), gateway(), booted(NEW)];
-    vi.stubGlobal('fetch', vi.fn(async (path: string, init?: RequestInit) => {
+    const read = systemReads(() => polls.shift() ?? booted(NEW));
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
       if (path === '/api/system/restart') return gateway();
-      if (path === '/api/system' && init?.signal) return polls.shift() ?? booted(NEW);
-      return booted(OLD);
+      return read();
     }));
     const { onSaved } = await renderApply({ ...READY, setupComplete: false });
     await clickButton('Apply and restart');
@@ -187,10 +197,10 @@ describe('ApplyStep — the restart (#2863)', () => {
 
   it('keeps waiting past the usual ceiling, saying it’s slow, instead of failing', async () => {
     let back = false;
-    vi.stubGlobal('fetch', vi.fn(async (path: string, init?: RequestInit) => {
+    const read = systemReads(() => (back ? booted(NEW) : gateway()));
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
       if (path === '/api/system/restart') return new Response('{}', { status: 202, headers: { 'content-type': 'application/json' } });
-      if (path === '/api/system' && init?.signal) return back ? booted(NEW) : gateway();
-      return booted(OLD);
+      return read();
     }));
     await renderApply({ ...READY, setupComplete: false }, { slowAfterMs: 20 });
     await clickButton('Apply and restart');
@@ -203,9 +213,10 @@ describe('ApplyStep — the restart (#2863)', () => {
   });
 
   it('after the restart, lists each required step still open with its reason', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (path: string, init?: RequestInit) => {
+    const read = systemReads(() => booted(NEW));
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
       if (path === '/api/system/restart') return new Response('{}', { status: 202, headers: { 'content-type': 'application/json' } });
-      return init?.signal ? booted(NEW) : booted(OLD);
+      return read();
     }));
     const tasks = [
       { id: 'voice', label: 'Voice', optional: false, status: 'pending' as const, detail: 'The speech service isn’t reachable.', credential_how_to: null, docs_url: null },
@@ -217,10 +228,42 @@ describe('ApplyStep — the restart (#2863)', () => {
     expect(host!.textContent).toContain('Voice: The speech service isn’t reachable.');
     expect(host!.textContent).not.toContain('Search:');
   });
+
+  it('says the checks are running until onSaved resolves, and leaves restart-only steps out of the list', async () => {
+    const read = systemReads(() => booted(NEW));
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+      if (path === '/api/system/restart') return new Response('{}', { status: 202, headers: { 'content-type': 'application/json' } });
+      return read();
+    }));
+    const tasks = [
+      { id: 'messaging', label: 'Messaging', optional: false, status: 'pending' as const, restart_required: true as const, detail: 'Signal is saved and starts after the restart.', credential_how_to: null, docs_url: null },
+      { id: 'voice', label: 'Voice', optional: false, status: 'pending' as const, detail: 'The speech service isn’t reachable.', credential_how_to: null, docs_url: null },
+    ];
+    let finish: () => void = () => {};
+    const onSaved = vi.fn(() => new Promise<void>((resolve) => { finish = resolve; }));
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => {
+      root!.render(<ApplyStep checklist={{ setupFor: 'self', tasks, setupComplete: false, missing: ['messaging', 'voice'] }} onSaved={onSaved} onContinue={() => {}} pollIntervalMs={5} slowAfterMs={10_000} />);
+    });
+    await clickButton('Apply and restart');
+    await settle(30);
+    expect(host!.textContent).toContain('Checking every step again');
+    expect(host!.textContent).not.toContain('Every step was checked again.');
+    expect(host!.textContent).not.toContain('Still to do');
+    expect(Array.from(host!.querySelectorAll('button')).find((b) => b.textContent === 'Checking…')?.disabled).toBe(true);
+    await act(async () => { finish(); await vi.advanceTimersByTimeAsync(0); });
+    expect(host!.textContent).toContain('Restarted. Every step was checked again.');
+    expect(host!.textContent).toContain('Voice: The speech service isn’t reachable.');
+    expect(host!.textContent).not.toContain('Messaging:');
+  });
 });
 
 describe('ApplyStep — when the restart never happens (#2863)', () => {
   const booted = (at: string) => new Response(JSON.stringify({ system: { ...SYSTEM.system, bootedAt: at } }), { status: 200, headers: { 'content-type': 'application/json' } });
+
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] }); });
 
   async function renderApply(slowAfterMs: number): Promise<void> {
     host = document.createElement('div');
@@ -236,10 +279,24 @@ describe('ApplyStep — when the restart never happens (#2863)', () => {
     vi.stubGlobal('fetch', vi.fn(async (path: string) => (path === '/api/system/restart' ? new Response('', { status: 502 }) : booted(SYSTEM.system.bootedAt))));
     await renderApply(20);
     await clickButton('Apply and restart');
-    await act(async () => { await new Promise((r) => setTimeout(r, 60)); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(60); });
     expect(host!.querySelector('[role="alert"]')?.textContent).toBe('Curia is answering but didn’t restart. Try again.');
     const button = Array.from(host!.querySelectorAll('button')).find((b) => b.textContent === 'Apply and restart');
     expect(button?.disabled).toBe(false);
+    logged.mockRestore();
+  });
+
+  it('past the ceiling, a non-gateway HTTP error ends the wait with its status instead of polling forever', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    let reads = 0;
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+      if (path === '/api/system/restart') return new Response('', { status: 502 });
+      return reads++ === 0 ? booted(SYSTEM.system.bootedAt) : new Response('{}', { status: 500 });
+    }));
+    await renderApply(20);
+    await clickButton('Apply and restart');
+    await act(async () => { await vi.advanceTimersByTimeAsync(60); });
+    expect(host!.querySelector('[role="alert"]')?.textContent).toContain('HTTP 500');
     logged.mockRestore();
   });
 

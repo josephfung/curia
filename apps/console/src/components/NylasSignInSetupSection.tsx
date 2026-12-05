@@ -100,8 +100,11 @@ function StepMessage({ msg }: { msg: { notice?: string; error?: string } | undef
  * there. Settings says "under Channels → Email"; the Setup page says "in the Email step".
  * restartAction: shown after the "Restart Curia" line, so a page that has a restart step can
  * link to it (#2863).
+ * onChanged: called after any action here (including the automatic ones) has been re-checked.
  */
-export function NylasSignInSetupSection({ keyLocation = 'under Channels → Email', restartAction }: { keyLocation?: string; restartAction?: ReactNode } = {}) {
+export function NylasSignInSetupSection({ keyLocation = 'under Channels → Email', restartAction, onChanged }: { keyLocation?: string; restartAction?: ReactNode; onChanged?: () => void } = {}) {
+  const onChangedRef = useRef(onChanged);
+  onChangedRef.current = onChanged;
   const [status, setStatus] = useState<SignInStatus | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   // True while any action or the first-load chain's steps run (see hold()).
@@ -175,7 +178,11 @@ export function NylasSignInSetupSection({ keyLocation = 'under Channels → Emai
       if (!res.ok) throw new Error(await errorMessage(res));
       if (!mounted.current) return undefined; // left the page: no re-check, no broadcast
       setMessages({ [step]: { notice: done } });
-      return await check();
+      const next = await check();
+      // Readiness may have changed (a callback registered on its own, say): the page that hosts
+      // this panel re-reads its own checklist.
+      onChangedRef.current?.();
+      return next;
     } catch (err) {
       console.error(`[NylasSignInSetupSection] ${step} action failed:`, err);
       if (mounted.current) setMessages({ [step]: { error: err instanceof Error ? err.message : 'unknown error' } });
@@ -197,7 +204,9 @@ export function NylasSignInSetupSection({ keyLocation = 'under Channels → Emai
       // chain steps aside rather than run alongside it.
       if (pending.current > 0) return;
       release = hold();
-      const regionUnknown = (s.region === undefined && !BLOCKING.has(s.reason ?? '')) || s.reason === 'bad_api_key';
+      // A saved key waiting for the restart is still probed: the region is read from the saved
+      // key, and finding it now keeps a fresh EU key to one restart instead of two.
+      const regionUnknown = (s.region === undefined && (s.reason === 'restart_required' || !BLOCKING.has(s.reason ?? ''))) || s.reason === 'bad_api_key';
       if (regionUnknown) {
         const after = await act('region', () => apiFetch(`${BASE}/discover-region`, jsonInit('POST', {})), 'Region detected and saved.', true);
         if (!mounted.current || !after) return;

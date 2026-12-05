@@ -115,7 +115,11 @@ export function stepReason(step: StepId, checklist: Checklist | null): string | 
   if (!checklist || isExtra(step) || step === 'apply' || step === 'start') return null;
   const task = checklist.tasks.find((t) => t.id === step);
   if (!task || task.status === 'done') return null;
-  if (task.restart_required) return 'Waiting for Apply & restart.';
+  // Only the channel's own "saved, starts after the restart" text becomes the generic line: a
+  // restart-flagged task with another blocker (a missing number) keeps its own reason.
+  if (task.restart_required && (task.detail === undefined || task.detail === null || /starts after the restart/.test(task.detail))) {
+    return 'Waiting for Apply & restart.';
+  }
   return task.detail ?? null;
 }
 

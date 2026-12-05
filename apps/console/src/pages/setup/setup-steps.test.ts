@@ -69,6 +69,9 @@ describe('stepReason (#2863)', () => {
     expect(stepReason('voice', c)).toBe('The speech service isn’t reachable.');
     expect(stepReason('messaging', c)).toBe('Waiting for Apply & restart.');
     expect(stepReason('email', c)).toBeNull();
+    // Saved but the principal's number is missing: a restart can't fix that, so say so.
+    const missing = checklist([task('messaging', 'pending', { restart_required: true, detail: "Add the principal's Signal number." })]);
+    expect(stepReason('messaging', missing)).toBe("Add the principal's Signal number.");
     expect(stepReason('working_style', c)).toBeNull();
     expect(stepReason('apply', c)).toBeNull();
     expect(stepReason('voice', null)).toBeNull();

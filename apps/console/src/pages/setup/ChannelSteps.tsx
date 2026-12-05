@@ -1,6 +1,7 @@
 // The channel steps (#2358): Email, Messaging, Voice, and the Business Apps steps, Email &
-// calendar and Google Workspace (#2683). Both email steps carry the Nylas sign-in panel (#2863). Each takes its credentials inline (ChannelForms.tsx)
-// and shows its live check from the Setup checklist.
+// calendar and Google Workspace (#2683). Both email steps carry the Nylas sign-in panel (#2863).
+// Each takes its credentials inline (ChannelForms.tsx) and shows its live check from the Setup
+// checklist.
 // Messaging and Voice also save the route the operator picks, which their checks read.
 import { useEffect, useRef, useState, type JSX } from 'react';
 import { Link } from '@tanstack/react-router';
@@ -146,7 +147,7 @@ export function EmailStep({ task, onSaved, onContinue, onHelp }: StepProps): JSX
         onChanged={async () => { setKeyVersion((v) => v + 1); await onSaved(); }}
       />
       <div className="setup-panel">
-        <NylasSignInSetupSection key={keyVersion} keyLocation="in the field above" restartAction={APPLY_LINK} />
+        <NylasSignInSetupSection key={keyVersion} keyLocation="in the field above" restartAction={APPLY_LINK} onChanged={() => { void onSaved(); }} />
       </div>
       <div className="setup-section">
         <span className="setup-section-label">Curia’s mailbox</span>
@@ -179,7 +180,7 @@ export function SignInStep({ task, principal, onSaved, onContinue, onHelp }: Ste
         onChanged={async () => { setKeyVersion((v) => v + 1); await onSaved(); }}
       />
       <div className="setup-panel">
-        <NylasSignInSetupSection key={keyVersion} keyLocation="in the field above" restartAction={APPLY_LINK} />
+        <NylasSignInSetupSection key={keyVersion} keyLocation="in the field above" restartAction={APPLY_LINK} onChanged={() => { void onSaved(); }} />
       </div>
       <div className="setup-actions">
         <ConnectWithGoogle target="principal" hideUnlessReady />

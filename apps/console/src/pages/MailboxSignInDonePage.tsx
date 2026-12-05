@@ -69,7 +69,13 @@ export function consoleReturnPath(): string | null {
   } catch (err) {
     console.error('[MailboxSignInDonePage] could not read the page to return to:', err);
   }
-  return stored !== null && stored.startsWith('/') && !stored.startsWith('//') ? stored : null;
+  if (stored === null || !stored.startsWith('/')) return null;
+  // Resolve it the way the browser will: "/\host" and the like become another origin.
+  try {
+    return new URL(stored, window.location.origin).origin === window.location.origin ? stored : null;
+  } catch {
+    return null;
+  }
 }
 
 const CLOSE_WINDOW = 'You can close this window.';
@@ -197,7 +203,7 @@ export default function MailboxSignInDonePage(
             {restartState === 'timeout' && 'Curia is taking longer than expected to restart. Please refresh this page in a minute.'}
           </p>
         )}
-        {back !== null && (!restart || restartState !== 'waiting') && (
+        {back !== null && (!restart || restartState === 'back') && (
           <p><a href={back}>Back to Curia</a></p>
         )}
       </div>
