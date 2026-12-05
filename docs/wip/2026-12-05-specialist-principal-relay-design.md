@@ -44,7 +44,7 @@ forwarding of undelivered text. See ADR-072.
 ## Changes
 
 1. **`bullpen-post`:** `topic` is optional and defaults to the first non-blank line of
-   `content`, cut at 80 characters. Content with no text is still refused.
+   `content`, cut at 80 code points. Content with no text is still refused.
 2. **`ceo-inbox-draft-compose`:** on a `scheduler` or `bullpen` turn, the principal-only
    refusal names the Bullpen route. Any other channel keeps the coordinator wording.
 3. **Scheduler scope note** (`formatTaskTailBlocks`): a specialist that pins `bullpen`

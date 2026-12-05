@@ -11,7 +11,7 @@ import { isToolResult, requirePublishContext, requiredString, runBullpenTool } f
 const DERIVED_TOPIC_MAX = 80;
 
 /** The opening line of the content, cut at DERIVED_TOPIC_MAX characters. '' when it has no text. */
-export function topicFromContent(content: string): string {
+function topicFromContent(content: string): string {
   const firstLine = content.split('\n').map((line) => line.trim()).find((line) => line.length > 0) ?? '';
   // By code point, so the cut never splits an emoji.
   const chars = Array.from(firstLine);
