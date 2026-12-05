@@ -4057,7 +4057,7 @@ describe('AgentRuntime skill-activate (#1495)', () => {
     };
 
     async function runTurn(
-      payload: { liveTurn?: boolean; liveTurnGrantId?: string; metadata?: Record<string, unknown> },
+      payload: { liveTurn?: boolean; liveTurnGrantId?: string; channelId?: string; metadata?: Record<string, unknown> },
       activation: unknown = { skill: 'onboarding', tools: ['onboarding-progress'], skippedTools: [], instructions: '## Onboarding\nWork the topics.' },
     ) {
       const logger = createLogger('error');
@@ -4126,6 +4126,8 @@ describe('AgentRuntime skill-activate (#1495)', () => {
     it('activates the onboarding skill and puts the block in the prompt', async () => {
       const r = await runTurn({ liveTurn: true, metadata: principal });
       expect(r.forPrincipalTurn).toHaveBeenCalledTimes(1);
+      // The turn's own channel is recorded with it (#2862): the drafts news routes by it.
+      expect(r.forPrincipalTurn).toHaveBeenCalledWith(expect.any(Date), 'web');
       expect(r.mockExecution.resolveSkillActivationForAgent).toHaveBeenCalledWith('onboarding', 'coordinator');
       expect(r.tools).toContain('onboarding-progress');
       // Skill body is an after-history system row; onboarding status block stays in the user prompt.
@@ -4159,6 +4161,11 @@ describe('AgentRuntime skill-activate (#1495)', () => {
       // The re-rendered guidance keeps its closing marker, after the block (#2741).
       expect(r.user.endsWith(`${TURN_GUIDANCE_FOOTER}\n\nWhat is on my calendar today?`)).toBe(true);
       expect(r.user.indexOf(TURN_GUIDANCE_FOOTER)).toBeGreaterThan(block);
+    });
+
+    it('passes a live voice turn\'s channel through, so the drafts news is held during a call (#2862)', async () => {
+      const r = await runTurn({ liveTurn: true, channelId: 'voice', metadata: principal });
+      expect(r.forPrincipalTurn).toHaveBeenCalledWith(expect.any(Date), 'voice');
     });
 
     it('leaves the block out when the onboarding skill cannot be activated', async () => {

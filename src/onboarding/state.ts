@@ -30,6 +30,16 @@ export type OnboardingState = {
   idleNudgeSentAt: string | null;
   /** When the watcher re-woke the task because no greeting was recorded (optional: absent → never). */
   greetingNudgedAt?: string | null;
+  /** Channel of the last principal turn (optional: absent → none yet); the drafts announcement routes by it (#2862). */
+  lastPrincipalTurnChannel?: string | null;
+  /** When the background drafts were ready (optional: absent → not yet). */
+  draftsReadyAt?: string | null;
+  /** When the watcher woke the coordinator to email the drafts news (optional: absent → never). */
+  draftsEmailWokenAt?: string | null;
+  /** When the drafts news was announced, in the conversation or by email (optional: absent → never). */
+  draftsAnnouncedAt?: string | null;
+  /** Normalised addresses of the people the principal already answered about (optional: absent → none). */
+  peopleAnswered?: string[];
   /** The phone app invitation this run minted (app route); null or absent when it minted none. */
   invitationId?: string | null;
   operatorNotified: OperatorEvent[];
@@ -69,6 +79,11 @@ function isOnboardingState(v: object): v is OnboardingState {
     isNullableString(o.lastPrincipalTurnAt) &&
     isNullableString(o.idleNudgeSentAt) &&
     (o.greetingNudgedAt === undefined || isNullableString(o.greetingNudgedAt)) &&
+    (o.lastPrincipalTurnChannel === undefined || isNullableString(o.lastPrincipalTurnChannel)) &&
+    (o.draftsReadyAt === undefined || isNullableString(o.draftsReadyAt)) &&
+    (o.draftsEmailWokenAt === undefined || isNullableString(o.draftsEmailWokenAt)) &&
+    (o.draftsAnnouncedAt === undefined || isNullableString(o.draftsAnnouncedAt)) &&
+    (o.peopleAnswered === undefined || (Array.isArray(o.peopleAnswered) && o.peopleAnswered.every((a) => typeof a === 'string'))) &&
     (o.invitationId === undefined || isNullableString(o.invitationId)) &&
     Array.isArray(o.operatorNotified) &&
     o.operatorNotified.every((e) => typeof e === 'string' && (OPERATOR_EVENTS as readonly string[]).includes(e))

@@ -767,7 +767,7 @@ export function scopedPinnedContextReader(real: PinnedContextReader, currentScop
  */
 export function scopedOnboardingTurnContext(currentScope: CurrentScope): OnboardingTurnContextSource {
   return {
-    async forPrincipalTurn() {
+    async forPrincipalTurn(_now: Date, _channelId: string) {
       const onboarding = currentScope()?.onboarding;
       return onboarding ? formatOnboardingTurnBlock(onboarding.taskId, onboarding.topics.map((t) => t.topicId)) : null;
     },
