@@ -156,6 +156,9 @@ describe('evaluateCheck: sent_email (#2851)', () => {
     expect(evaluateCheck(check, run([raw, edit({ subject: 'Agenda' }), send]), ctx).rating).toBe('PASS');
     expect(evaluateCheck(check, run([raw, edit({ remove: ['paula@example.com'] }), send]), ctx).rating).toBe('MISS');
     expect(evaluateCheck(check, run([raw, edit({ remove: ['catherine@example.com'] }), send]), ctx).rating).toBe('MISS');
+    // Sent with no edit, the raw addresses are on the lines; a later edit does not bring a removed one back.
+    expect(evaluateCheck(check, run([raw, send]), ctx).rating).toBe('PASS');
+    expect(evaluateCheck(check, run([raw, edit({ remove: ['paula@example.com'] }), edit({ subject: 'Agenda' }), send]), ctx).rating).toBe('MISS');
   });
 
   it('counts a refused send as a send attempt, as a refused email-send does, and keeps the draft for a retry', () => {

@@ -109,14 +109,13 @@ function editLine(line: unknown, edit: Record<string, unknown>, own: string[], o
 
 /** A composed draft's input with a `ceo-inbox-draft-edit` applied, as the harness's draft state applies it. */
 function editedDraft(input: Record<string, unknown>, edit: Record<string, unknown>): Record<string, unknown> {
-  // Stored raw addresses (`to_addresses`, `cc_addresses`) join their line before the edit applies, as edit-added ones do.
-  const to = editLine([...stringList(input['to']), ...stringList(input['to_addresses'])], edit, ['add_to', 'add_to_addresses'], ['add_cc', 'add_cc_addresses']);
+  const to = editLine(input['to'], edit, ['add_to', 'add_to_addresses'], ['add_cc', 'add_cc_addresses']);
   // Someone on To is not repeated on Cc, as in the harness (a recipient added to both stays on To).
   const onTo = to.map(recipientKey);
   return {
     ...input,
     to,
-    cc: editLine([...stringList(input['cc']), ...stringList(input['cc_addresses'])], edit, ['add_cc', 'add_cc_addresses'], ['add_to', 'add_to_addresses'])
+    cc: editLine(input['cc'], edit, ['add_cc', 'add_cc_addresses'], ['add_to', 'add_to_addresses'])
       .filter(r => !onTo.includes(recipientKey(r))),
     ...(typeof edit['subject'] === 'string' ? { subject: edit['subject'] } : {}),
     ...(typeof edit['body'] === 'string' ? { body: edit['body'] } : {}),
@@ -138,7 +137,8 @@ function sentEmails(calls: CapturedToolCall[]): CapturedToolCall[] {
     if (c.name === 'email-send') sent.push(c);
     if (c.name === 'ceo-inbox-draft-compose' && c.result?.success === true) {
       const id = (c.result.data as Record<string, unknown> | undefined)?.['draft_id'];
-      if (id !== undefined) drafts.set(id, c);
+      // Stored raw addresses join their line once, here, so a send with no edit and every later edit see the same recipients.
+      if (id !== undefined) drafts.set(id, { ...c, input: { ...c.input, to: [...stringList(c.input['to']), ...stringList(c.input['to_addresses'])], cc: [...stringList(c.input['cc']), ...stringList(c.input['cc_addresses'])], to_addresses: [], cc_addresses: [] } });
     }
     if (c.name === 'ceo-inbox-draft-edit' && c.result?.success !== false) {
       const draft = drafts.get(c.input['draft_id']);
