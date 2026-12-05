@@ -19,6 +19,7 @@ import {
 import type { CalibrationDeps, CalibrationInput, CalibrationResult } from '../../../../src/onboarding/deep-dive/calibration.js';
 import { ONBOARDING_CREATED_BY } from '../../../../src/onboarding/constants.js';
 import { DRAFTS_EMAIL_NOTE } from '../../../../src/onboarding/deep-dive/handoff.js';
+import { decideDraftsRoute } from '../../../../src/onboarding/drafts-announcement.js';
 import {
   ONBOARDING_NAMESPACE,
   ONBOARDING_STATE_KEY,
@@ -868,18 +869,35 @@ describe('runDeepDive hand-off: where the drafts news goes (#2862)', () => {
     expect(await readOnboardingState(t.configStore)).toEqual(before);
   });
 
-  it('a wake that fails after the email stamp tells the operator deep_dive_delivery_failed', async () => {
+  it('a wake that fails after the email stamp releases it and tells the operator deep_dive_delivery_failed', async () => {
     const t = setup({ openTask: true, docs: { [SUMMARY_PATH]: summaryDoc() } });
     await t.seed(drafting);
     await writeOnboardingState(t.configStore, onboarding({ lastPrincipalTurnAt: minutesAgo(60), lastPrincipalTurnChannel: 'app' }));
     t.scheduler.enqueueTaskWake.mockRejectedValueOnce(new Error('scheduler down'));
     await runDeepDive(t.deps, drafting);
     expect(await t.read()).toMatchObject({ status: 'delivered', reviewTaskId: 'onb-1' });
-    expect(await readOnboardingState(t.configStore)).toMatchObject({
-      draftsEmailWokenAt: NOW.toISOString(),
-      operatorNotified: ['deep_dive_delivery_failed'],
-    });
+    const s = await readOnboardingState(t.configStore);
+    // Released, so the watcher's next tick emails them (and the turn block can offer them).
+    expect(s).toMatchObject({ draftsReadyAt: NOW.toISOString(), draftsEmailWokenAt: null, operatorNotified: ['deep_dive_delivery_failed'] });
+    expect(decideDraftsRoute(s!, NOW)).toBe('email');
     expect(t.notifyOperator).toHaveBeenCalledWith('onb-1', 'deep_dive_delivery_failed', {});
+  });
+
+  it('recording the drafts as ready that fails still notes them and wakes the coordinator to email them', async () => {
+    const t = setup({ openTask: true, docs: { [SUMMARY_PATH]: summaryDoc() } });
+    await t.seed(drafting);
+    await writeOnboardingState(t.configStore, onboarding({ lastPrincipalTurnAt: minutesAgo(5), lastPrincipalTurnChannel: 'app' }));
+    const set = t.configStore.set;
+    t.configStore.set = async (ns: string, k: string, v: string) => {
+      if (ns === ONBOARDING_NAMESPACE && k === ONBOARDING_STATE_KEY) throw new Error('store down');
+      return set(ns, k, v);
+    };
+    await runDeepDive(t.deps, drafting);
+    expect(await t.read()).toMatchObject({ status: 'delivered', reviewTaskId: 'onb-1' });
+    expect(t.taskRepo.updateTask).toHaveBeenCalledWith('onb-1', { progressNote: `${NOTE} ${DRAFTS_EMAIL_NOTE}` });
+    expect(t.scheduler.enqueueTaskWake).toHaveBeenCalledWith(expect.objectContaining({ taskId: 'onb-1' }));
+    // The news went out: no delivery notice.
+    expect(t.notifyOperator).not.toHaveBeenCalled();
   });
 });
 
