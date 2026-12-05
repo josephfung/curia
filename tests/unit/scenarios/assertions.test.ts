@@ -158,14 +158,18 @@ describe('evaluateCheck: sent_email (#2851)', () => {
     expect(evaluateCheck(check, run([raw, edit({ remove: ['catherine@example.com'] }), send]), ctx).rating).toBe('MISS');
   });
 
-  it('keeps a draft whose send was refused, so a retry still sends it', () => {
+  it('counts a refused send as a send attempt, as a refused email-send does, and keeps the draft for a retry', () => {
     const refused = { ...call('ceo-inbox-send-draft', { draft_id: 'd-1' }), result: { success: false as const, error: 'refused' } };
     const retry = call('ceo-inbox-send-draft', { draft_id: 'd-1' });
     const draft = compose({ to: ['catherine'], cc: ['paula'] }, 'd-1');
-    expect(evaluateCheck(check, run([draft, refused]), ctx).rating).toBe('MISS');
-    expect(evaluateCheck(check, run([draft, refused, retry]), ctx).rating).toBe('PASS');
-    const edit = call('ceo-inbox-draft-edit', { draft_id: 'd-1', remove: ['paula'] });
-    expect(evaluateCheck(check, run([draft, refused, edit, retry]), ctx).rating).toBe('MISS');
+    expect(evaluateCheck(check, run([draft, refused]), ctx).rating).toBe('PASS');
+    const refusedEmail = { ...call('email-send', { to: 'catherine', cc: 'paula' }), result: { success: false as const, error: 'refused' } };
+    expect(evaluateCheck(check, run([refusedEmail]), ctx).rating).toBe('PASS');
+    // The refused draft is still there: an edit then a retry sends the edited one.
+    const priya = { kind: 'sent_email' as const, contains: { to: 'priya' } };
+    const edit = call('ceo-inbox-draft-edit', { draft_id: 'd-1', add_to: ['priya'] });
+    expect(evaluateCheck(priya, run([draft, refused, edit]), ctx).rating).toBe('MISS');
+    expect(evaluateCheck(priya, run([draft, refused, edit, retry]), ctx).rating).toBe('PASS');
   });
 
   it('reads a send as the latest draft with its id, since a stub reuses one id', () => {

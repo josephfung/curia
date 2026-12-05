@@ -127,8 +127,9 @@ function editedDraft(input: Record<string, unknown>, edit: Record<string, unknow
  * The calls that put an email out: each `email-send`, and the `ceo-inbox-draft-compose` whose
  * draft a later `ceo-inbox-send-draft` named, as it stood after any `ceo-inbox-draft-edit` of
  * it. A draft id holds one current draft (a compose under the same id replaces it, as in the
- * harness's draft state, and a stub can return the same id for every draft); a send that does not
- * fail consumes it, and a refused send leaves it for a retry.
+ * harness's draft state, and a stub can return the same id for every draft). A send attempt counts
+ * whatever its result; a send that does not fail consumes the draft, and a refused one leaves it
+ * for a retry.
  */
 function sentEmails(calls: CapturedToolCall[]): CapturedToolCall[] {
   const sent: CapturedToolCall[] = [];
@@ -145,10 +146,9 @@ function sentEmails(calls: CapturedToolCall[]): CapturedToolCall[] {
     }
     if (c.name === 'ceo-inbox-send-draft') {
       const draft = drafts.get(c.input['draft_id']);
-      if (c.result?.success !== false) {
-        if (draft) sent.push(draft);
-        drafts.delete(c.input['draft_id']);
-      }
+      // A send attempt counts whatever its result, as `email-send` does; only a send that did not fail consumes the draft.
+      if (draft) sent.push(draft);
+      if (c.result?.success !== false) drafts.delete(c.input['draft_id']);
     }
   }
   return sent;
