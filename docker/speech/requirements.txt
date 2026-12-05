@@ -1,6 +1,8 @@
 # Pinned. sherpa-onnx 2.0 is the GPL-free line and publishes an aarch64 wheel.
 # moonshine-voice 0.1.6 publishes manylinux aarch64, so Kokoro is not amd64-only.
-fastapi==0.121.3
+fastapi==0.165.0
+# Transitive through fastapi, pinned so its CVE floor (>=1.3.1) is explicit.
+starlette==1.10.0
 uvicorn==0.38.0
 # uvicorn serves WebSockets only with one of these installed. Without it the /stt
 # upgrade every live call makes gets a 404 (#2470). Not uvicorn[standard]: that also
