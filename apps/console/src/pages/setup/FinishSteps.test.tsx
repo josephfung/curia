@@ -218,3 +218,35 @@ describe('ApplyStep — the restart (#2863)', () => {
     expect(host!.textContent).not.toContain('Search:');
   });
 });
+
+describe('ApplyStep — when the restart never happens (#2863)', () => {
+  const booted = (at: string) => new Response(JSON.stringify({ system: { ...SYSTEM.system, bootedAt: at } }), { status: 200, headers: { 'content-type': 'application/json' } });
+
+  async function renderApply(slowAfterMs: number): Promise<void> {
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => {
+      root!.render(<ApplyStep checklist={{ ...READY, setupComplete: false }} onSaved={async () => {}} onContinue={() => {}} pollIntervalMs={5} slowAfterMs={slowAfterMs} />);
+    });
+  }
+
+  it('fails once the ceiling passes while Curia answers with the old start time, so the button works again', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => (path === '/api/system/restart' ? new Response('', { status: 502 }) : booted(SYSTEM.system.bootedAt))));
+    await renderApply(20);
+    await clickButton('Apply and restart');
+    await act(async () => { await new Promise((r) => setTimeout(r, 60)); });
+    expect(host!.querySelector('[role="alert"]')?.textContent).toBe('Curia is answering but didn’t restart. Try again.');
+    const button = Array.from(host!.querySelectorAll('button')).find((b) => b.textContent === 'Apply and restart');
+    expect(button?.disabled).toBe(false);
+    logged.mockRestore();
+  });
+
+  it('passes a refusal other than a gateway error through, instead of “not answering”', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: 'Session expired' }), { status: 401, headers: { 'content-type': 'application/json' } })));
+    await renderApply(10_000);
+    await clickButton('Apply and restart');
+    expect(host!.querySelector('[role="alert"]')?.textContent).toBe('Session expired');
+  });
+});

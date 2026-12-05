@@ -18,7 +18,6 @@ import {
   helloText,
   invitationMessage,
   notRightNowText,
-  readBootedAt,
   RESTART_SLOW,
   ROUTE_LABEL,
   signalText,
@@ -103,7 +102,14 @@ export function ApplyStep(props: {
         await onSaved();
         return;
       }
-      // Past the usual ceiling: say so, and keep waiting. Curia comes back by itself.
+      if (decision.kind === 'timeout' && fetched.kind === 'ok') {
+        // Answering with the old start time past the ceiling: the restart never happened
+        // (the request was lost on the way). End here so the button works again.
+        setSlow(false);
+        setUi({ kind: 'failed', message: 'Curia is answering but didn’t restart. Try again.' });
+        return;
+      }
+      // Down past the usual ceiling: say so, and keep waiting. Curia comes back by itself.
       if (decision.kind === 'timeout') setSlow(true);
       pollTimer = setTimeout(() => void pollOnce(), pollIntervalMs);
     }
@@ -120,22 +126,34 @@ export function ApplyStep(props: {
     if (posting.current) return;
     posting.current = true;
     try {
-      let previousBootedAt: string;
+      // Read before restarting: only a new bootedAt says Curia is back. Curia down (no answer,
+      // or the proxy's gateway error) reads as not answering; any other refusal (an expired
+      // session, say) passes the server's own message through.
+      let current: Response;
       try {
-        previousBootedAt = await readBootedAt();
+        current = await apiFetch('/api/system');
       } catch (err) {
         console.error('[ApplyStep] could not read the start time before restarting:', err);
         throw new Error(NOT_ANSWERING);
       }
+      if (isGatewayStatus(current.status)) throw new Error(NOT_ANSWERING);
+      if (!current.ok) throw new Error(await errorMessage(current));
+      let body: unknown = null;
+      try { body = await current.json(); } catch { body = null; }
+      const parsed = parseSystemPollResponse(current.status, body);
+      if (parsed.kind !== 'ok') throw new Error('Could not read the server’s start time.');
+      const previousBootedAt = parsed.snapshot.bootedAt;
       let res: Response | null = null;
       try {
         res = await apiFetch('/api/system/restart', { method: 'POST' });
       } catch (err) {
-        // No answer: the connection dropped as Curia went down. Watch for it to come back.
+        // No answer: the connection dropped as Curia went down. Watch for it to come back; if
+        // it never went down, the poll ends in a failure once the ceiling passes.
         console.error('[ApplyStep] the restart request got no answer; watching for Curia to come back:', err);
       }
       if (res && res.status === 429) throw new Error('Too many restarts in a row. Try again in a few minutes.');
       if (res && !res.ok && !isGatewayStatus(res.status)) throw new Error(await errorMessage(res));
+      if (res && !res.ok) console.error(`[ApplyStep] the restart request got HTTP ${res.status} from the proxy; watching for Curia to come back`);
       setSlow(false);
       setUi({ kind: 'restarting', previousBootedAt, startedAtMs: Date.now() });
     } catch (err) {

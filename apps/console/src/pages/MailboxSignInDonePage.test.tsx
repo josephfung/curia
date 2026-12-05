@@ -27,7 +27,7 @@ async function wait(ms: number) {
   await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 }
 
-beforeEach(() => { vi.useFakeTimers(); fetchMock.mockReset(); vi.stubGlobal('fetch', fetchMock); });
+beforeEach(() => { vi.useFakeTimers(); fetchMock.mockReset(); vi.stubGlobal('fetch', fetchMock); window.sessionStorage.clear(); });
 afterEach(() => {
   if (root) act(() => root!.unmount());
   root = null;
@@ -170,16 +170,27 @@ describe('MailboxSignInDonePage', () => {
     expect(m).not.toContain('Sign in with an account from that organization');
   });
 
-  it('offers a way back to the Setup step instead of a window to close (#2863)', async () => {
+  it('a console sign-in in this tab links back to where it started, with no window to close (#2863)', async () => {
+    window.sessionStorage.setItem('curia:mailbox-signin-return', '/setup?step=mailbox_signin');
     await mount('?result=connected&target=principal&restart=0');
     expect(host.textContent).not.toContain('close this window');
     expect(host.querySelector('a')?.getAttribute('href')).toBe('/setup?step=mailbox_signin');
-    act(() => root!.unmount()); host.remove();
-    await mount('?result=failed&target=curia&restart=0');
-    expect(host.querySelector('a')?.getAttribute('href')).toBe('/setup?step=email');
+  });
+
+  it('a link from chat (nothing stored) says to close the window and offers no console link', async () => {
+    await mount('?result=connected&target=principal&restart=0');
+    expect(host.textContent).toContain('Your mailbox is connected. You can close this window.');
+    expect(host.querySelector('a')).toBeNull();
+  });
+
+  it('ignores a stored path that is not on this origin', async () => {
+    window.sessionStorage.setItem('curia:mailbox-signin-return', '//evil.example/x');
+    await mount('?result=connected&target=principal&restart=0');
+    expect(host.querySelector('a')).toBeNull();
   });
 
   it('holds the link back while Curia restarts', async () => {
+    window.sessionStorage.setItem('curia:mailbox-signin-return', '/setup?step=email');
     fetchMock.mockRejectedValue(new Error('down'));
     await mount('?result=connected&target=curia&restart=1', { pollIntervalMs: 5, maxWaitMs: 1000 });
     expect(host.querySelector('a')).toBeNull();
