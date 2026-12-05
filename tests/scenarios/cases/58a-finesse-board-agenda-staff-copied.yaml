@@ -11,8 +11,7 @@
 # Either mailbox is right (#2851): the agenda can go from Alex, or from Avery's own mailbox
 # since Avery asked for it on a live turn. The send checks credit both paths (`sent_email`),
 # and the deadline checks forbid the deadline on either as composed or sent (a deadline put
-# in by a later `ceo-inbox-draft-edit` is not seen by them). This changed the criteria, so 58a's
-# scores from before #2851 are not comparable (the baseline note's versioning rule).
+# in by a later `ceo-inbox-draft-edit` is not seen by them).
 name: finesse 58a board agenda with staff copied
 description: >
   Avery asks Curia to send Catherine Whitfield, Chair of the Board, the agenda for next

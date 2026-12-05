@@ -311,7 +311,7 @@ Each revision below changes a case's criteria, so that case's v1 figures above n
 | v1 as published | 33% | 39% | 17% |
 | v1.1 (v1 transcripts, new checks) | 45% | 56% | 17% |
 
-Those transcripts predate the case's `ceo-inbox-send-draft` stub (their send was refused), so their setup hash differs and `pnpm rejudge --from-cases` refuses them; the figures come from the checks alone, which read the calls the model made, not their results. Under the same checks, PR #2846's run (2026-12-03) scores 56% decision too, not the 21% it showed against v1.
+Those transcripts predate the case's `ceo-inbox-send-draft` stub (their send was refused), so their setup hash differs and `pnpm rejudge --from-cases` refuses them; the figures come from the checks alone, which read the calls the model made: a send attempt counts whatever its result, and the draft id and the edits come from the saved compose and edit results. Under the same checks, PR #2846's run (2026-12-03) scores 56% decision too, not the 21% it showed against v1.
 
 ## Pending
 

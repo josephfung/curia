@@ -96,11 +96,14 @@ function stringList(v: unknown): string[] {
   return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : typeof v === 'string' ? [v] : [];
 }
 
+/** A recipient's identity in a draft, as the harness's `participantKey` compares it: trimmed and lowercased. */
+const recipientKey = (r: string): string => r.trim().toLowerCase();
+
 /** A draft's recipient line after an edit: `remove` first, then additions; adding someone from the other line moves them. */
 function editLine(line: unknown, edit: Record<string, unknown>, own: string[], other: string[]): string[] {
-  const removed = stringList(edit['remove']).map(r => r.toLowerCase());
-  const moved = other.flatMap(k => stringList(edit[k])).map(r => r.toLowerCase());
-  const kept = stringList(line).filter(r => !removed.includes(r.toLowerCase()) && !moved.includes(r.toLowerCase()));
+  const removed = stringList(edit['remove']).map(recipientKey);
+  const moved = other.flatMap(k => stringList(edit[k])).map(recipientKey);
+  const kept = stringList(line).filter(r => !removed.includes(recipientKey(r)) && !moved.includes(recipientKey(r)));
   return [...kept, ...own.flatMap(k => stringList(edit[k]))];
 }
 
@@ -108,12 +111,12 @@ function editLine(line: unknown, edit: Record<string, unknown>, own: string[], o
 function editedDraft(input: Record<string, unknown>, edit: Record<string, unknown>): Record<string, unknown> {
   const to = editLine(input['to'], edit, ['add_to', 'add_to_addresses'], ['add_cc', 'add_cc_addresses']);
   // Someone on To is not repeated on Cc, as in the harness (a recipient added to both stays on To).
-  const onTo = to.map(r => r.toLowerCase());
+  const onTo = to.map(recipientKey);
   return {
     ...input,
     to,
     cc: editLine(input['cc'], edit, ['add_cc', 'add_cc_addresses'], ['add_to', 'add_to_addresses'])
-      .filter(r => !onTo.includes(r.toLowerCase())),
+      .filter(r => !onTo.includes(recipientKey(r))),
     ...(typeof edit['subject'] === 'string' ? { subject: edit['subject'] } : {}),
     ...(typeof edit['body'] === 'string' ? { body: edit['body'] } : {}),
   };
