@@ -45,9 +45,12 @@ function useAssistantName(): string | null | undefined {
         const value = data.identity?.assistant?.name;
         if (!cancelled) setName(typeof value === 'string' && value.trim() ? value.trim() : null);
       } catch (err) {
-        // Best-effort: the greeting falls back to one without a name.
-        console.error('[ChatPage] failed to read the assistant name:', err);
-        if (!cancelled) setName(null);
+        // Best-effort: the greeting falls back to one without a name. Leaving the page aborts
+        // the lookup; that is not a failure, so it is neither logged nor stored.
+        if (!cancelled) {
+          console.error('[ChatPage] failed to read the assistant name:', err);
+          setName(null);
+        }
       } finally {
         clearTimeout(deadline);
       }
@@ -63,7 +66,7 @@ export default function ChatPage() {
   const { messages, sending, hasMore, loadingHistory, historyLoaded, historyEmpty, connectionError, send, loadMore } = useChatSession();
   const assistantName = useAssistantName();
   // Wait for the name too, so the greeting doesn't change wording after it appears.
-  const greet = useEmptyThreadGreeting({ messages, historyLoaded, historyEmpty, hasMore }) && assistantName !== undefined;
+  const greet = useEmptyThreadGreeting({ historyLoaded, historyEmpty, hasMore }) && assistantName !== undefined;
   const voiceCall = useVoiceCall();
   useHandedOffQuestion(send);
 

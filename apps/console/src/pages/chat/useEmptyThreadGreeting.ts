@@ -8,18 +8,18 @@ import { useEffect, useState } from 'react';
  * lives in the browser only: never saved, never sent to the model.
  */
 export function useEmptyThreadGreeting(session: {
-  messages: readonly unknown[];
   historyLoaded: boolean;
   hasMore: boolean;
-  /** The first history response was empty. Absent: judged from `messages`. */
-  historyEmpty?: boolean;
+  /**
+   * The first history response was empty. Required, and not judged from the messages on screen:
+   * a message sent while history loaded is there already, but the thread was still empty.
+   */
+  historyEmpty: boolean;
 }): boolean {
-  const { messages, historyLoaded, hasMore } = session;
-  // A message sent while history loaded is on screen already, but the thread was still empty.
-  const empty = session.historyEmpty ?? messages.length === 0;
+  const { historyLoaded, hasMore, historyEmpty } = session;
   const [greet, setGreet] = useState(false);
   useEffect(() => {
-    if (historyLoaded && empty && !hasMore) setGreet(true);
-  }, [historyLoaded, empty, hasMore]);
+    if (historyLoaded && historyEmpty && !hasMore) setGreet(true);
+  }, [historyLoaded, historyEmpty, hasMore]);
   return greet;
 }

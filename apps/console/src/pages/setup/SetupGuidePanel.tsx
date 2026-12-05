@@ -56,7 +56,7 @@ export function SetupGuidePanel(props: {
   onShowSteps: () => void;
 }): JSX.Element {
   const { step, stepName } = props;
-  const { messages, sending, hasMore, loadingHistory, historyLoaded, connectionError, send, loadMore } = useChatSession({ setupStep: step });
+  const { messages, sending, hasMore, loadingHistory, historyLoaded, historyEmpty, connectionError, send, loadMore } = useChatSession({ setupStep: step });
   const [markers, setMarkers] = useState<StepMarker[]>([]);
   const lastStep = useRef(step);
   const lastMessageId = useRef<string | null>(null);
@@ -71,7 +71,7 @@ export function SetupGuidePanel(props: {
   }, [props.hidden]);
   const historyPending = useRef(true);
   historyPending.current = !historyLoaded && messages.length === 0;
-  const greet = useEmptyThreadGreeting({ messages, historyLoaded, hasMore });
+  const greet = useEmptyThreadGreeting({ historyLoaded, historyEmpty, hasMore });
 
   // A marker each time the open step changes. None before the history has loaded: it would
   // sit above messages it came after.

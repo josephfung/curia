@@ -263,8 +263,9 @@ Nothing is sent on the principal's behalf when chat first opens. Instead, a
 chat surface whose history comes back empty shows a fixed opening line from
 Curia (`useEmptyThreadGreeting` in `apps/console/src/pages/chat/`): the Chat
 page greets by the configured assistant name and invites the principal to
-start onboarding, and the Setup guide panel offers help with setup. The greeting lives in the browser only: it is never saved and never
-sent to the model.
+start onboarding, and the Setup guide panel offers help with setup. The
+greeting lives in the browser only: it is never saved and never sent to the
+model.
 
 ### Conversation approach (v0.2.0 — outcome-backward concierge)
 
