@@ -43,7 +43,8 @@ function useAssistantName(): string | null | undefined {
         if (!res.ok) throw new Error(`identity fetch returned ${res.status}`);
         const data = await res.json() as { identity?: { assistant?: { name?: unknown } } };
         const value = data.identity?.assistant?.name;
-        if (!cancelled) setName(typeof value === 'string' && value.trim() ? value.trim() : null);
+        if (typeof value !== 'string' || !value.trim()) throw new Error('identity response has no assistant name');
+        if (!cancelled) setName(value.trim());
       } catch (err) {
         // Best-effort: the greeting falls back to one without a name. Leaving the page aborts
         // the lookup; that is not a failure, so it is neither logged nor stored.

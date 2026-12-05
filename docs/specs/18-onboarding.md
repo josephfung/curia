@@ -259,7 +259,7 @@ The agent itself has no per-conversation state.
 
 ### Empty-thread greeting
 
-Nothing is sent on the principal's behalf when chat first opens. Instead, a
+No automatic onboarding kickoff is sent when chat first opens. Instead, a
 chat surface whose history comes back empty shows a fixed opening line from
 Curia (`useEmptyThreadGreeting` in `apps/console/src/pages/chat/`): the Chat
 page greets by the configured assistant name and invites the principal to

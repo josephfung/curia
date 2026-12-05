@@ -157,7 +157,20 @@ describe('chat handoff through the real router (#2351)', () => {
     }
   });
 
-  it('sends an Ask Curia question exactly once, without putting it in the URL', async () => {
+  it('greets without a name, and logs it, when the name is blank', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      mocks.assistantName = '   ';
+      await openApp('/chat');
+      await waitForSelector('.msg-bubble.agent');
+      expect(document.querySelector('.msg-bubble.agent')?.textContent).toBe("Hi there! When you're ready to get me onboarded, let me know!");
+      expect(logged).toHaveBeenCalled();
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
+  it('sends an Ask Curia question exactly once,without putting it in the URL', async () => {
     await openApp('/');
     await askCuria('What did I commit to?');
     await waitForSelector('.chat-page');
