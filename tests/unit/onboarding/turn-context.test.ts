@@ -64,7 +64,7 @@ describe('createOnboardingTurnContext', () => {
     await writeOnboardingState(store, state);
     store.set.mockClear();
     const source = createOnboardingTurnContext({ taskRepo: repoWith(false), configStore: store, stateLock: passthroughLock, logger });
-    expect(await source.forPrincipalTurn(NOW)).toBeNull();
+    expect(await source.forPrincipalTurn(NOW, 'web')).toBeNull();
     expect(store.set).not.toHaveBeenCalled();
   });
 
@@ -72,7 +72,7 @@ describe('createOnboardingTurnContext', () => {
     const store = fakeStore();
     await writeOnboardingState(store, state);
     const source = createOnboardingTurnContext({ taskRepo: repoWith(true), configStore: store, stateLock: passthroughLock, logger });
-    const block = await source.forPrincipalTurn(NOW);
+    const block = await source.forPrincipalTurn(NOW, 'web');
     expect(block).toContain('task parent-1');
     expect(block).toContain('Open topics this session: address, inbox-expectations.');
     expect(block).not.toContain('How you like to be addressed');
@@ -84,10 +84,27 @@ describe('createOnboardingTurnContext', () => {
     expect((await readOnboardingState(store))?.lastPrincipalTurnAt).toBe(NOW.toISOString());
   });
 
+  it('records the turn\'s channel with its time', async () => {
+    const store = fakeStore();
+    await writeOnboardingState(store, state);
+    const source = createOnboardingTurnContext({ taskRepo: repoWith(true), configStore: store, stateLock: passthroughLock, logger });
+    await source.forPrincipalTurn(NOW, 'web');
+    expect(await readOnboardingState(store)).toMatchObject({
+      lastPrincipalTurnAt: NOW.toISOString(),
+      lastPrincipalTurnChannel: 'web',
+    });
+    const later = new Date(NOW.getTime() + 60_000);
+    await source.forPrincipalTurn(later, 'signal');
+    expect(await readOnboardingState(store)).toMatchObject({
+      lastPrincipalTurnAt: later.toISOString(),
+      lastPrincipalTurnChannel: 'signal',
+    });
+  });
+
   it('does not create state when it is missing', async () => {
     const store = fakeStore();
     const source = createOnboardingTurnContext({ taskRepo: repoWith(true), configStore: store, stateLock: passthroughLock, logger });
-    expect(await source.forPrincipalTurn(NOW)).toContain('task parent-1');
+    expect(await source.forPrincipalTurn(NOW, 'web')).toContain('task parent-1');
     expect(store.set).not.toHaveBeenCalled();
   });
 
@@ -101,7 +118,7 @@ describe('createOnboardingTurnContext', () => {
       stateLock: passthroughLock,
       logger: log,
     });
-    expect(await source.forPrincipalTurn(NOW)).toBeNull();
+    expect(await source.forPrincipalTurn(NOW, 'web')).toBeNull();
     expect(error).toHaveBeenCalled();
   });
 });
@@ -119,7 +136,7 @@ describe('topic ids from task tags', () => {
     const warn = vi.fn();
     const spyLogger = { ...logger, warn, error: vi.fn() } as unknown as typeof logger;
     const store = fakeStore();
-    const block = await createOnboardingTurnContext({ taskRepo, configStore: store, stateLock: passthroughLock, logger: spyLogger }).forPrincipalTurn(NOW);
+    const block = await createOnboardingTurnContext({ taskRepo, configStore: store, stateLock: passthroughLock, logger: spyLogger }).forPrincipalTurn(NOW, 'web');
     expect(block).toContain('Open topics this session: style.');
     expect(block).not.toContain('SYSTEM');
     expect(block).not.toContain('aaaa');

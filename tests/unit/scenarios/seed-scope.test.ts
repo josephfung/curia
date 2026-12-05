@@ -130,13 +130,13 @@ describe('scoped views with overlapping runs', () => {
     };
     const now = new Date();
     const [a, b] = await Promise.all([
-      context.run(onboarding, () => view.forPrincipalTurn(now)),
-      context.run(run('B', []), () => view.forPrincipalTurn(now)),
+      context.run(onboarding, () => view.forPrincipalTurn(now, 'web')),
+      context.run(run('B', []), () => view.forPrincipalTurn(now, 'web')),
     ]);
     expect(a).toBe(formatOnboardingTurnBlock('6e0b0a2d-2360-4c00-8a00-00000000048a', ['style']));
     expect(a).toContain('task 6e0b0a2d-2360-4c00-8a00-00000000048a. Open topics this session: style.');
     expect(b).toBeNull();
-    expect(await view.forPrincipalTurn(now)).toBeNull();
+    expect(await view.forPrincipalTurn(now, 'web')).toBeNull();
   });
 
   it('serve each run only its own pinned documents and settings, never the database\'s (#2339)', async () => {
