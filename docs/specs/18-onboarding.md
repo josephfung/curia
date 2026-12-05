@@ -570,7 +570,7 @@ limit.
 is already live, so principal-authorized writes apply without an approval prompt.
 
 **Voice.** Before a voice session the coordinator parks an agenda (`meeting-agenda-park`)
-from the open topics (at most 10, the last ones joined if more are open), a short summary of
+from the open topics (at most 10; any more are taken in chat after the call), a short summary of
 each topic rather than its full playbook text and, for "Tell me about yourself", the research
 brief, within the tool's 6,000-character context, with the onboarding task as its owner. The call loads it (#2359). Choices made on the
 call are applied through `async-offramp` with a live-turn grant (#2495); the minutes
@@ -618,8 +618,11 @@ out is listed with a `count_error` (the offer still stands); a partial count is 
 ### Sessions on the calendar
 
 At the end of each session Curia and the principal agree the next one, and only that one is
-booked: a busy event on the principal's calendar with the principal the only attendee, or,
-with no calendar yet, a scheduler job. Either way the onboarding task's own wake time is also
+booked. The first conversation is the exception: its close books the Review only when the
+drafts are ready and the principal picks a time; when they aren't ready yet, nothing is booked
+and the drafts news (in the conversation or by email) leads to the Review. A booking is a
+busy event on the principal's calendar with the principal the only attendee, or, with no
+calendar yet, a scheduler job. Either way the onboarding task's own wake time is also
 set to the agreed session time (`task-update` `wake_at`), which is what the idle-nudge check
 reads as "next session booked": a pending (or, mid-wake, deferred) wake of the parent task, or a
 pending agenda it owns.
