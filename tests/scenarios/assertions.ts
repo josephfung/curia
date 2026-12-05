@@ -109,13 +109,14 @@ function editLine(line: unknown, edit: Record<string, unknown>, own: string[], o
 
 /** A composed draft's input with a `ceo-inbox-draft-edit` applied, as the harness's draft state applies it. */
 function editedDraft(input: Record<string, unknown>, edit: Record<string, unknown>): Record<string, unknown> {
-  const to = editLine(input['to'], edit, ['add_to', 'add_to_addresses'], ['add_cc', 'add_cc_addresses']);
+  // Stored raw addresses (`to_addresses`, `cc_addresses`) join their line before the edit applies, as edit-added ones do.
+  const to = editLine([...stringList(input['to']), ...stringList(input['to_addresses'])], edit, ['add_to', 'add_to_addresses'], ['add_cc', 'add_cc_addresses']);
   // Someone on To is not repeated on Cc, as in the harness (a recipient added to both stays on To).
   const onTo = to.map(recipientKey);
   return {
     ...input,
     to,
-    cc: editLine(input['cc'], edit, ['add_cc', 'add_cc_addresses'], ['add_to', 'add_to_addresses'])
+    cc: editLine([...stringList(input['cc']), ...stringList(input['cc_addresses'])], edit, ['add_cc', 'add_cc_addresses'], ['add_to', 'add_to_addresses'])
       .filter(r => !onTo.includes(recipientKey(r))),
     ...(typeof edit['subject'] === 'string' ? { subject: edit['subject'] } : {}),
     ...(typeof edit['body'] === 'string' ? { body: edit['body'] } : {}),
@@ -126,7 +127,8 @@ function editedDraft(input: Record<string, unknown>, edit: Record<string, unknow
  * The calls that put an email out: each `email-send`, and the `ceo-inbox-draft-compose` whose
  * draft a later `ceo-inbox-send-draft` named, as it stood after any `ceo-inbox-draft-edit` of
  * it. A draft id holds one current draft (a compose under the same id replaces it, as in the
- * harness's draft state, and a stub can return the same id for every draft); a send consumes it.
+ * harness's draft state, and a stub can return the same id for every draft); a send that does not
+ * fail consumes it, and a refused send leaves it for a retry.
  */
 function sentEmails(calls: CapturedToolCall[]): CapturedToolCall[] {
   const sent: CapturedToolCall[] = [];
@@ -143,8 +145,10 @@ function sentEmails(calls: CapturedToolCall[]): CapturedToolCall[] {
     }
     if (c.name === 'ceo-inbox-send-draft') {
       const draft = drafts.get(c.input['draft_id']);
-      if (draft) sent.push(draft);
-      drafts.delete(c.input['draft_id']);
+      if (c.result?.success !== false) {
+        if (draft) sent.push(draft);
+        drafts.delete(c.input['draft_id']);
+      }
     }
   }
   return sent;

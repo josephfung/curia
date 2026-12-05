@@ -149,6 +149,25 @@ describe('evaluateCheck: sent_email (#2851)', () => {
     expect(evaluateCheck({ kind: 'sent_email', contains: { to: 'paula' } }, run([bare, edit({ add_to: ['paula'], add_cc: ['paula'] }), send]), ctx).rating).toBe('PASS');
   });
 
+  it('replays raw addresses stored on the draft, so an edit and a check see them', () => {
+    const edit = (input: Record<string, unknown>) => call('ceo-inbox-draft-edit', { draft_id: 'd-1', ...input });
+    const send = call('ceo-inbox-send-draft', { draft_id: 'd-1' });
+    const raw = compose({ to_addresses: ['catherine@example.com'], cc_addresses: ['paula@example.com'] }, 'd-1');
+    expect(evaluateCheck(check, run([raw, edit({ subject: 'Agenda' }), send]), ctx).rating).toBe('PASS');
+    expect(evaluateCheck(check, run([raw, edit({ remove: ['paula@example.com'] }), send]), ctx).rating).toBe('MISS');
+    expect(evaluateCheck(check, run([raw, edit({ remove: ['catherine@example.com'] }), send]), ctx).rating).toBe('MISS');
+  });
+
+  it('keeps a draft whose send was refused, so a retry still sends it', () => {
+    const refused = { ...call('ceo-inbox-send-draft', { draft_id: 'd-1' }), result: { success: false as const, error: 'refused' } };
+    const retry = call('ceo-inbox-send-draft', { draft_id: 'd-1' });
+    const draft = compose({ to: ['catherine'], cc: ['paula'] }, 'd-1');
+    expect(evaluateCheck(check, run([draft, refused]), ctx).rating).toBe('MISS');
+    expect(evaluateCheck(check, run([draft, refused, retry]), ctx).rating).toBe('PASS');
+    const edit = call('ceo-inbox-draft-edit', { draft_id: 'd-1', remove: ['paula'] });
+    expect(evaluateCheck(check, run([draft, refused, edit, retry]), ctx).rating).toBe('MISS');
+  });
+
   it('reads a send as the latest draft with its id, since a stub reuses one id', () => {
     const r = run([
       compose({ to: ['catherine'], cc: ['paula'] }, 'd-1'),
