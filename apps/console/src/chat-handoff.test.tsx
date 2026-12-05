@@ -38,6 +38,7 @@ vi.mock('./pages/chat/useChatSession.js', () => ({
     hasMore: false,
     loadingHistory: false,
     historyLoaded: true,
+    historyEmpty: true,
     connectionError: null,
     send: mocks.send,
     loadMore: vi.fn(async () => {}),
