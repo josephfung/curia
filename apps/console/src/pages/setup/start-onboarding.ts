@@ -158,11 +158,16 @@ export function helloText(route: MessagingRoute | null, assistantName: string | 
   return `${assistantName ?? 'Curia'} is saying hello on ${ROUTE_LABEL[route]}. It can take a few minutes to arrive.`;
 }
 
-/** The assistant's first name from GET /api/identity ("Sam" from "Sam Curia"), or null until read or on a failure. */
-export function useAssistantFirstName(enabled: boolean): string | null {
+/**
+ * The assistant's first name from GET /api/identity ("Sam" from "Sam Curia"), or null until read or on a failure.
+ * A failed read (the proxy answers 502 during a restart) is tried again when `retryKey` changes, e.g. once
+ * Curia is back; a name already read is kept.
+ */
+export function useAssistantFirstName(enabled: boolean, retryKey?: string): string | null {
   const [name, setName] = useState<string | null>(null);
+  const read = useRef(false);
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || read.current) return;
     const ctrl = new AbortController();
     void (async () => {
       try {
@@ -171,7 +176,7 @@ export function useAssistantFirstName(enabled: boolean): string | null {
         const data = await res.json() as { identity?: { assistant?: { name?: unknown } } };
         const full = data.identity?.assistant?.name;
         const first = typeof full === 'string' ? full.trim().split(/\s+/)[0] : '';
-        if (!ctrl.signal.aborted && first) setName(first);
+        if (!ctrl.signal.aborted && first) { read.current = true; setName(first); }
       } catch (err) {
         if (ctrl.signal.aborted) return;
         // The hello line falls back to "Curia"; nothing else depends on the name.
@@ -179,7 +184,7 @@ export function useAssistantFirstName(enabled: boolean): string | null {
       }
     })();
     return () => ctrl.abort();
-  }, [enabled]);
+  }, [enabled, retryKey]);
   return name;
 }
 

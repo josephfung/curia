@@ -303,7 +303,7 @@ export function OnboardingStarted(props: {
   const invitation = flow.invitation;
   const self = setupFor === 'self';
   const message = invitation ? invitationMessage(invitation.url, setupFor, principal) : null;
-  const assistantName = useAssistantFirstName(!invitation && props.route !== null && props.route !== 'app');
+  const assistantName = useAssistantFirstName(!invitation && props.route !== null && props.route !== 'app', flow.restart);
   const hello = invitation ? null : helloText(props.route, assistantName);
 
   async function copy(text: string): Promise<void> {

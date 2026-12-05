@@ -151,6 +151,20 @@ describe('nylas-setup routes', () => {
     expect(audited(opts).map(p => [p['action'], p['stage']])).toEqual([['nylas_region', 'requested'], ['nylas_region', 'completed']]);
   });
 
+  it('POST /discover-region refuses to save a region probed for a key that was replaced meanwhile', async () => {
+    const s = setup();
+    s.opts.probeRegion = vi.fn(async () => {
+      s.store['channel.email.nylas_api_key'] = 'nyk_replacement_key';
+      return { region: 'eu' as const, unreachable: false };
+    });
+    await build(s.opts);
+    const res = await req('POST', '/api/registry/nylas/discover-region');
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error).toMatch(/changed while/);
+    expect(s.secrets.set).not.toHaveBeenCalled();
+    expect(audited(s.opts)).toEqual([]);
+  });
+
   it('POST /discover-region 422s when neither region accepts the key, and writes nothing', async () => {
     const { opts, secrets } = setup({ probeRegion: vi.fn(async () => ({ region: null, unreachable: false })) });
     await build(opts);

@@ -96,21 +96,28 @@ export default function SetupPage(): JSX.Element {
   }
 
   // Resolves false when the checklist could not be read, so Apply can say so instead of "checked".
-  const load = useCallback(async (): Promise<boolean> => {
+  // A superseded load reports the newest load's outcome, never its own: a failed read must not
+  // come back as "checked" because another load started meanwhile.
+  const latestLoad = useRef<Promise<boolean>>(Promise.resolve(true));
+  const load = useCallback((): Promise<boolean> => {
     const seq = ++loadSeq.current;
-    try {
-      const [checklist, fields, principal] = await Promise.all([fetchChecklist(), fetchSetupFields(), fetchPrincipal()]);
-      if (seq !== loadSeq.current) return true; // a newer load owns the outcome
-      setData({ checklist, fields, principal });
-      setLoadError(null);
-      void ensureGuide();
-      return true;
-    } catch (err) {
-      if (seq !== loadSeq.current) return true;
-      console.error('[SetupPage] failed to load the Setup checklist:', err);
-      setLoadError(err instanceof Error ? err.message : 'Could not load Setup.');
-      return false;
-    }
+    const run = (async (): Promise<boolean> => {
+      try {
+        const [checklist, fields, principal] = await Promise.all([fetchChecklist(), fetchSetupFields(), fetchPrincipal()]);
+        if (seq !== loadSeq.current) return latestLoad.current; // a newer load owns the outcome
+        setData({ checklist, fields, principal });
+        setLoadError(null);
+        void ensureGuide();
+        return true;
+      } catch (err) {
+        if (seq !== loadSeq.current) return latestLoad.current;
+        console.error('[SetupPage] failed to load the Setup checklist:', err);
+        setLoadError(err instanceof Error ? err.message : 'Could not load Setup.');
+        return false;
+      }
+    })();
+    latestLoad.current = run;
+    return run;
   }, [ensureGuide]);
   const refresh = useCallback(async (): Promise<void> => { await load(); }, [load]);
 

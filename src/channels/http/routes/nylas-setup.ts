@@ -231,6 +231,13 @@ export async function nylasSetupRoutes(app: FastifyInstance, options: NylasSetup
       }
       return reply.status(422).send({ error: 'Neither Nylas region accepted the API key. Check the key.' });
     }
+    // The probe took a while: if the operator saved a different key meanwhile, this region
+    // belongs to the old key and must not overwrite the one the new key's discovery sets.
+    const stillSaved = await requireKey(reply);
+    if (stillSaved === undefined) return;
+    if (stillSaved !== key) {
+      return reply.status(409).send({ error: 'The API key changed while the region was being checked. Check again.' });
+    }
     if (!await saveRegion(request, reply, probe.region)) return;
     return reply.send({ region: probe.region });
   });
