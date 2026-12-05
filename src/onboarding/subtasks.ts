@@ -7,7 +7,7 @@
 import type { TaskRepo } from '../db/task-repo.js';
 import type { TaskRow } from '../db/queries/tasks.js';
 import type { Logger } from '../logger.js';
-import { ONBOARDING_CREATED_BY, REVIEW_DOCUMENT_TOPICS, REVIEW_NEXT_STEP_TOPIC, REVIEW_SESSION } from './constants.js';
+import { DEEP_DIVE_TASK_TAG, ONBOARDING_CREATED_BY, REVIEW_DOCUMENT_TOPICS, REVIEW_NEXT_STEP_TOPIC, REVIEW_SESSION } from './constants.js';
 
 const TOPIC_TAG_PREFIX = 'onboarding:topic:';
 const SESSION_TAG_PREFIX = 'onboarding:session:';
@@ -21,6 +21,8 @@ export const ONGOING_RHYTHM_SESSION = 'ongoing-rhythm';
 export const RECURRING_SESSION = 'weekly';
 /** Tag on a topic subtask the principal declined (completed, but nothing was applied). */
 export const DECLINED_TAG = 'onboarding:declined';
+/** Opens onboarding's Review (#2862); a standalone deep-dive review task skips it. */
+export const DRIVES_IMPORTS_TOPIC = 'drives-imports';
 /**
  * A topic id as the playbook parser produces it. Ids ride into live principal turns (the onboarding
  * turn block), and the tag a model can rewrite with task-update is where they are read from, so
@@ -40,6 +42,11 @@ function tagValue(tags: readonly string[], prefix: string): string | null {
 
 export function isOpenTask(task: Pick<TaskRow, 'status'>): boolean {
   return !TERMINAL_STATUSES.has(task.status);
+}
+
+/** A standalone deep-dive review task: tagged deep-dive and made by onboarding (a tag alone is spoofable). */
+export function isDeepDiveTask(task: Pick<TaskRow, 'tags' | 'createdBy'>): boolean {
+  return task.tags.includes(DEEP_DIVE_TASK_TAG) && task.createdBy === ONBOARDING_CREATED_BY;
 }
 
 /** Every child of the onboarding task, whoever created it. */
