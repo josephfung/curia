@@ -761,6 +761,8 @@ describe('AgentRuntime', () => {
       resolvedModel: 'mock-model',
       bus,
       logger: createLogger('error'),
+      // The coordinator pins bullpen in production, so only the coordinator exclusion keeps the relay note off.
+      pinnedSkillNames: ['bullpen'],
     });
     runtime.register();
 

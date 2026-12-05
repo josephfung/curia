@@ -31,12 +31,11 @@ export class BullpenPostHandler implements ToolHandler {
       }
       const content = requiredString(ctx, 'content');
       if (typeof content !== 'string') return content;
-      // A missing topic is named from the opening line: the thread is still worth opening,
-      // and in prod the refusal lost scheduled ceo-inbox updates to the principal (#2822).
       const rawTopic = input['topic'];
       if (!content.trim()) {
         return { success: false, error: "Missing required field: 'content' (the opening message has no text)" };
       }
+      // A missing topic is named from the opening line of the content (#2822, ADR-072).
       const topic = typeof rawTopic === 'string' && rawTopic.trim() ? rawTopic.trim() : topicFromContent(content);
 
       // Trim and reject blank/whitespace-only participant IDs
