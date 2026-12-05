@@ -13,6 +13,8 @@ const mocks = vi.hoisted(() => ({
   send: vi.fn(async (_text: string) => {}),
   // When set, the session check waits on it, holding a navigation in beforeLoad.
   sessionGate: null as Promise<void> | null,
+  // What GET /api/identity answers for the chat greeting's name; null fails the request.
+  assistantName: 'Nova' as string | null,
 }));
 
 vi.mock('./api', () => ({
@@ -20,8 +22,13 @@ vi.mock('./api', () => ({
     if (mocks.sessionGate) await mocks.sessionGate;
     return { valid: true, configured: true };
   }),
-  // Sidebar's principal/version lookups: never settle, so nothing logs.
-  apiFetch: vi.fn(() => new Promise(() => {})),
+  // The chat greeting's name lookup answers; Sidebar's principal/version lookups never
+  // settle, so nothing logs.
+  apiFetch: vi.fn((path: string) => {
+    if (path !== '/api/identity') return new Promise(() => {});
+    if (mocks.assistantName === null) return Promise.resolve(new Response('{}', { status: 503 }));
+    return Promise.resolve(new Response(JSON.stringify({ identity: { assistant: { name: mocks.assistantName } } })));
+  }),
 }));
 
 vi.mock('./pages/chat/useChatSession.js', () => ({
@@ -57,7 +64,7 @@ vi.mock('./pages/DashboardPage', async () => {
 });
 
 const { router } = await import('./router');
-const { CHAT_GREETING } = await import('./pages/ChatPage');
+const { chatGreeting } = await import('./pages/ChatPage');
 const { takeHandedOffQuestion } = await import('./pages/chat/ask-handoff.js');
 
 let root: Root | null = null;
@@ -111,6 +118,7 @@ describe('chat handoff through the real router (#2351)', () => {
   beforeEach(() => {
     mocks.send.mockClear();
     mocks.sessionGate = null;
+    mocks.assistantName = 'Nova';
   });
 
   afterEach(() => {
@@ -126,13 +134,26 @@ describe('chat handoff through the real router (#2351)', () => {
     expect(mocks.send).not.toHaveBeenCalled();
   });
 
-  it('greets on an empty thread instead of opening blank (#2864)', async () => {
+  it('greets on an empty thread by the configured name instead of opening blank (#2864)', async () => {
     await openApp('/chat');
-    await waitForSelector('.chat-page');
-    await settle();
+    await waitForSelector('.msg-bubble.agent');
     const bubbles = [...document.querySelectorAll('.msg-bubble.agent')].map((el) => el.textContent);
-    expect(bubbles).toEqual([CHAT_GREETING.text]);
+    expect(bubbles).toEqual(["Hi, I'm Nova. When you're ready to get me onboarded, let me know!"]);
     expect(mocks.send).not.toHaveBeenCalled();
+  });
+
+  it('greets without a name when the name cannot be read', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      mocks.assistantName = null;
+      await openApp('/chat');
+      await waitForSelector('.msg-bubble.agent');
+      expect(document.querySelector('.msg-bubble.agent')?.textContent).toBe(chatGreeting(null).text);
+      expect(chatGreeting(null).text).not.toContain("I'm");
+      expect(logged).toHaveBeenCalled();
+    } finally {
+      logged.mockRestore();
+    }
   });
 
   it('sends an Ask Curia question exactly once, without putting it in the URL', async () => {

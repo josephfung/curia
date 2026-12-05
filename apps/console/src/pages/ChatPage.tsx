@@ -3,6 +3,7 @@ import { MobileMenuContext } from '../context/MobileMenu.js';
 import { Sidebar } from '../components/Sidebar.js';
 import { Topbar } from '../components/Topbar.js';
 import { useTheme } from '../hooks/useTheme.js';
+import { apiFetch } from '../api.js';
 import { ChatThread } from './chat/ChatThread.js';
 import { ChatComposer } from './chat/ChatComposer.js';
 import { useChatSession } from './chat/useChatSession.js';
@@ -13,22 +14,49 @@ import { useEmptyThreadGreeting } from './chat/useEmptyThreadGreeting.js';
 import type { Message } from './chat/types.js';
 
 /**
- * Curia's opening line on a thread with no history (#2864). Chat is where the principal
- * lands after setup, so it opens the first conversation instead of leaving the page blank.
+ * The opening line on a thread with no history (#2864). Chat is where the principal lands
+ * after setup, so it invites onboarding instead of leaving the page blank. `name` is the
+ * configured assistant name; null when it couldn't be read, so no wrong name is shown.
  */
-export const CHAT_GREETING: Message = {
-  id: 'chat-greeting',
-  kind: 'agent',
-  text: "Hi, I'm Curia. I'm here to take work off your plate: email, calendar and follow-ups. "
-    + "A good place to start is how you like to work: how brief I should be, and when to check "
-    + 'with you before I act. Or ask me anything.',
-};
+export function chatGreeting(name: string | null): Message {
+  const hello = name ? `Hi, I'm ${name}.` : 'Hi there!';
+  return {
+    id: 'chat-greeting',
+    kind: 'agent',
+    text: `${hello} When you're ready to get me onboarded, let me know!`,
+  };
+}
+
+/** The configured assistant name: undefined while loading, null when it couldn't be read. */
+function useAssistantName(): string | null | undefined {
+  const [name, setName] = useState<string | null | undefined>(undefined);
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await apiFetch('/api/identity');
+        if (!res.ok) throw new Error(`identity fetch returned ${res.status}`);
+        const data = await res.json() as { identity?: { assistant?: { name?: unknown } } };
+        const value = data.identity?.assistant?.name;
+        if (!cancelled) setName(typeof value === 'string' && value.trim() ? value.trim() : null);
+      } catch (err) {
+        // Best-effort: the greeting falls back to one without a name.
+        console.error('[ChatPage] failed to read the assistant name:', err);
+        if (!cancelled) setName(null);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+  return name;
+}
 
 export default function ChatPage() {
   const [theme, setTheme] = useTheme();
   const [mobileOpen, setMobileOpen] = useState(false);
   const { messages, sending, hasMore, loadingHistory, historyLoaded, connectionError, send, loadMore } = useChatSession();
-  const greet = useEmptyThreadGreeting({ messages, historyLoaded, hasMore });
+  const assistantName = useAssistantName();
+  // Wait for the name too, so the greeting doesn't change wording after it appears.
+  const greet = useEmptyThreadGreeting({ messages, historyLoaded, hasMore }) && assistantName !== undefined;
   const voiceCall = useVoiceCall();
   useHandedOffQuestion(send);
 
@@ -52,7 +80,7 @@ export default function ChatPage() {
               <p className="chat-connection" role="status">{connectionError}</p>
             )}
             <ChatThread
-              messages={greet ? [CHAT_GREETING, ...messages] : messages}
+              messages={greet ? [chatGreeting(assistantName ?? null), ...messages] : messages}
               hasMore={hasMore}
               loadingHistory={loadingHistory}
               loadMore={loadMore}
