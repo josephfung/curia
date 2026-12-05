@@ -15,7 +15,9 @@ ENV TARGETARCH=$TARGETARCH \
     FFMPEG_AMD64_SHA=$FFMPEG_AMD64_SHA \
     FFMPEG_ARM64_SHA=$FFMPEG_ARM64_SHA
 
+# upgrade: the base image lags Debian security fixes (libpam, libzstd, zlib).
 RUN apt-get update \
+    && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
     && python - <<'PY'
@@ -84,6 +86,9 @@ if config.ws_protocol_class is None:
     raise SystemExit("uvicorn has no WebSocket implementation: /stt would answer 404")
 print("uvicorn WebSocket protocol:", config.ws_protocol_class.__module__)
 PY
+# pip runs only at build time. Removing it keeps its CVEs out of the image, and its
+# vendored pkg_resources too: even the newest pip carries an old setuptools copy.
+RUN python -m pip uninstall -y pip
 COPY docker/speech/decode.py docker/speech/download.py docker/speech/engine.py \
      docker/speech/entrypoint.py docker/speech/limits.py docker/speech/normalize.py \
      docker/speech/progress.py \
