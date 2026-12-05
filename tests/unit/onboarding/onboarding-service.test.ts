@@ -636,6 +636,13 @@ describe('OnboardingService.deepDiveSnapshot', () => {
       status: 'delivered', announced: true, announcementRecorded: recorded,
     });
   });
+  it('does not count an announcement recorded before this run started (a re-run on a standalone review task)', async () => {
+    const h = makeHarness();
+    await h.configStore.set('onboarding', 'deep_dive', deepDiveState({ status: 'delivered' }));
+    // The run started at 10:00; this announcement was for the run before it.
+    await h.configStore.set('onboarding', 'state', onboardingState({ draftsAnnouncedAt: '2026-11-23T09:30:00.000Z' }));
+    expect(await h.service.deepDiveSnapshot(NOW)).toMatchObject({ status: 'delivered', announcementRecorded: false });
+  });
 });
 
 describe('OnboardingService suggested people', () => {
