@@ -123,7 +123,8 @@ right?" instead of a blank page.
 
   Curia offers them: "From your email, John comes up a lot. Add him?"
 - **Summary not stored yet** when the conversation reaches `people-from-email`: Curia doesn't wait.
-  The topic carries over to the start of the Review session, which always follows the summary.
+  The topic carries over to the Review session, right after Drives and imports; the Review always
+  follows the summary.
   *(Builder-check call.)*
 - **What confirmation does:** a confirmed person is stored as a key person, a contact with their
   relationship (`contact-create` or an update to the backfilled contact), the way About you
@@ -150,7 +151,7 @@ The menu lives in the playbook as text, so it can be edited without code:
 | **Your safety net** | mailbox (sent mail) | Find things the principal asked for in the last two weeks that haven't arrived (intros, meeting requests, documents); list them | Watch each one: a task with a wake time, and a follow-up when it's still missing, at their autonomy band |
 | **Calendar conflicts** | calendar | Find overlaps in the next two weeks; propose a fix for each | Make the fixes they approve. Moving a meeting messages others, so under Ask first it asks |
 | **Week-ahead list** | mailbox + calendar | Ask which day and time (e.g. Sunday evening); produce this week's list now | A scheduler job on that day and time |
-| **Meeting prep** | calendar | For the next one-off work meeting, create a private "Prep: <meeting>" event over its first 15 minutes with a briefing (below) | A standing routine for new and upcoming meetings |
+| **Meeting prep** | calendar | For the next one-off work meeting, create a principal-only "Prep: <meeting>" event over its first 15 minutes with a briefing (below) | A standing routine for new and upcoming meetings |
 | **Protect personal time** | calendar | Ask what time they wish they had (a workout, a walk, room between meetings); find slots over the next two weeks; show them | Place recurring holds where the calendar is free; propose moves for the rest, at their autonomy band |
 | *(nothing connected)* **Research someone** / **Draft the email you've been putting off** | nothing | Do it | — |
 
