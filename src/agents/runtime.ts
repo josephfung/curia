@@ -1657,6 +1657,8 @@ export class AgentRuntime {
       channelId: taskEvent.payload.channelId,
       conversationId,
       hasToolAllowlist: toolAllowlist !== undefined,
+      // The coordinator sends to the principal itself; a specialist asks it (#2822).
+      relaysToPrincipal: this.config.agentId !== 'coordinator' && pinnedSkillNames.has('bullpen'),
     });
     if (taskTail.trim()) turnContextParts.push(taskTail.trim());
 

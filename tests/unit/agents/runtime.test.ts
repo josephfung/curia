@@ -782,11 +782,46 @@ describe('AgentRuntime', () => {
     expect(user).toContain('Outbound-context entries are informational');
     // Positive success-path cue — without this, bare "report" in a task drifts to bullpen (#1828).
     expect(user).toContain('Record the outcome of this run by calling `scheduler-report`');
-    expect(user).toContain('do not use the bullpen to report');
+    expect(user).toContain('do not use the bullpen to record the run');
     // Bare job UUID must NOT appear — agents mistook it for a bullpen thread_id (#1828).
     expect(user).not.toContain('Job ID (pass to scheduler-report)');
     expect(user).not.toContain('123e4567-e89b-12d3-a456-426614174000');
     expect(system).not.toContain('## Scheduled Task — Scope Restriction');
+    // The coordinator sends to the principal itself: no relay sentence (#2822).
+    expect(user).not.toContain('Please send this to the principal:');
+  });
+
+  // #2822: a scheduled ceo-inbox run's update reached no one. A specialist that pins the
+  // bullpen is told how to reach the principal; one without it is not pointed at a tool it lacks.
+  it.each([
+    { pinnedSkillNames: ['bullpen'], relays: true },
+    { pinnedSkillNames: [] as string[], relays: false },
+  ])('tells a scheduled specialist how to reach the principal when it pins bullpen: $relays', async ({ pinnedSkillNames, relays }) => {
+    const provider = createMockProvider('Done.');
+    const runtime = new AgentRuntime({
+      agentId: 'ceo-inbox',
+      systemPrompt: 'You triage the inbox.',
+      provider,
+      resolvedModel: 'mock-model',
+      bus,
+      logger: createLogger('error'),
+      pinnedSkillNames,
+    });
+    runtime.register();
+
+    await bus.publish('dispatch', createAgentTask({
+      agentId: 'ceo-inbox',
+      conversationId: 'scheduler:123e4567-e89b-12d3-a456-426614174000:run-002',
+      channelId: 'scheduler',
+      senderId: 'scheduler',
+      content: JSON.stringify({ task: 'Triage the inbox and tell me what needs me.' }),
+      parentEventId: 'parent-sched-relay',
+    }));
+
+    const chatCall = (provider.chat as ReturnType<typeof vi.fn>).mock.calls[0]![0] as { messages: Array<{ role: string; content: string }> };
+    const user = lastUserContent(chatCall.messages);
+    expect(user).toContain('Record the outcome of this run by calling `scheduler-report`');
+    expect(user.includes('participants ["coordinator"] and content starting "Please send this to the principal:"')).toBe(relays);
   });
 
   it('still puts the scheduler fence in turn context when conversationId does not match scheduler format', async () => {

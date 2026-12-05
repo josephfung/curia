@@ -391,6 +391,24 @@ describe('CeoInboxDraftComposeHandler', () => {
       expect(error).toContain('No draft was saved.');
     });
 
+    // #2822: a scheduled run's reply reaches no one, so "the coordinator sends it" lost every update.
+    it.each(['scheduler', 'bullpen'])('on a %s turn, points the refusal at a Bullpen post to the coordinator', async (channelId) => {
+      const ctx = { ...buildCtx({ to: ['principal'], subject: 'Inbox pass', body: 'Done.' }), channelId };
+      const error = refused(await handler.execute(ctx));
+      expect(error).toMatch(/only to the principal/);
+      expect(error).toContain('bullpen-post');
+      expect(error).toContain('["coordinator"]');
+      expect(error).not.toContain('email-send');
+      expect(error).toContain('No draft was saved.');
+    });
+
+    it('keeps the coordinator wording on a delegated turn', async () => {
+      const ctx = { ...buildCtx({ to: ['principal'], subject: 'Refresh done', body: 'Link.' }), channelId: 'internal' };
+      const error = refused(await handler.execute(ctx));
+      expect(error).toContain('so the coordinator sends it to the principal with email-send');
+      expect(error).not.toContain('bullpen-post');
+    });
+
     it('marks the principal-only refusal as a policy hold, not a failure (#2587)', async () => {
       const result = await handler.execute(buildCtx({ to: ['principal'], subject: 'Refresh done', body: 'Link.' }));
       expect(result).toMatchObject({ success: false, errorType: 'POLICY_HOLD' });

@@ -53,8 +53,20 @@ describe('bullpen-post', () => {
     expect(publishCall[1].payload.mentionedAgentIds).toEqual(['coordinator', 'agent-b', 'agent-c']);
   });
 
+  // A missing topic cost scheduled ceo-inbox runs their principal updates (#2822).
   it.each([
-    [{ participants: ['agent-b'], content: 'x' }, "Missing required field: 'topic'"],
+    ['omitted', undefined, '\n  Please send this to the principal:\nInbox pass done.', 'Please send this to the principal:'],
+    ['blank', '  ', 'Heads up', 'Heads up'],
+    ['omitted, long opening line', undefined, 'x'.repeat(100), `${'x'.repeat(79)}…`],
+  ])('names a thread whose topic is %s from the opening line of content', async (_label, topic, content, expected) => {
+    const ctx = makeCtx({ topic, participants: ['coordinator'], content });
+    expect((await handler.execute(ctx)).success).toBe(true);
+    const publishCall = publishCalls(ctx)[0]! as [string, { payload: Record<string, unknown> }];
+    expect(publishCall[1].payload.topic).toBe(expected);
+  });
+
+  it.each([
+    [{ participants: ['agent-b'], content: ' \n ' }, "Missing required field: 'content' (the opening message has no text)"],
     [{ topic: 't', content: 'x' }, "Missing required field: 'participants' (non-empty string array)"],
     [{ topic: 't', participants: [], content: 'x' }, "Missing required field: 'participants' (non-empty string array)"],
     [{ topic: 't', participants: ['agent-b'] }, "Missing required field: 'content'"],

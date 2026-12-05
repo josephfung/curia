@@ -400,6 +400,9 @@ export function formatTaskTailBlocks(task: {
   conversationId: string;
   /** True when the task carries a per-turn tool allowlist (#1951). */
   hasToolAllowlist: boolean;
+  /** True for a specialist that pins `bullpen`: it reaches the principal through the
+   *  coordinator, since a scheduled run's reply text reaches no one (#2822). */
+  relaysToPrincipal?: boolean;
 }): string {
   let tail = '';
 
@@ -429,8 +432,16 @@ export function formatTaskTailBlocks(task: {
     } else if (parseSchedulerRunJobId(task.conversationId)) {
       fence +=
         ' Record the outcome of this run by calling `scheduler-report` with a summary — `job_id` is derived automatically; do not pass one. ' +
-        'This is the only way to report a scheduled run; do not use the bullpen to report, and do not treat any id in the task payload as a bullpen `thread_id`. ' +
+        'This is the only way to report a scheduled run; do not use the bullpen to record the run, and do not treat any id in the task payload as a bullpen `thread_id`. ' +
         'If you find no work matching the task description, call `scheduler-report` with a one-line summary stating that no work was found, then exit.';
+    }
+    // Recording a run is not telling the principal: scheduler-report reaches no one, and
+    // neither does reply text (#2822). The coordinator owns the principal channel (ADR-072).
+    if (task.relaysToPrincipal && !task.hasToolAllowlist) {
+      fence +=
+        ' Your reply text reaches no one on a scheduled run. When the task asks you to tell the principal something, ' +
+        'call `bullpen-post` with participants ["coordinator"] and content starting "Please send this to the principal:" followed by the message; ' +
+        'the coordinator sends it.';
     }
     tail += fence;
   }

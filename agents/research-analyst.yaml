@@ -106,4 +106,6 @@ pinned_skills:
   - memory-query
   - memory-store
   - contact-update
+  # A scheduled research run reaches the principal through the coordinator (#2822, ADR-072).
+  - bullpen
 allow_discovery: false
