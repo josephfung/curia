@@ -726,11 +726,18 @@ describe('OnboardingService suggested people', () => {
     expect((await readOnboardingState(h.configStore))?.draftsAnnouncedAt).toBeUndefined();
   });
 
-  it('recordDraftsAnnounced keeps the first announcement time', async () => {
+  it('recordDraftsAnnounced records a re-run\'s announcement over an earlier run\'s, so a later wake sees it', async () => {
     const h = makeHarness();
-    await h.configStore.set('onboarding', 'state', onboardingState({ draftsReadyAt: '2026-11-23T09:30:00.000Z' }));
-    await h.service.recordDraftsAnnounced(new Date('2026-11-23T10:00:00.000Z'));
-    await h.service.recordDraftsAnnounced(new Date('2026-11-23T11:00:00.000Z'));
-    expect((await readOnboardingState(h.configStore))?.draftsAnnouncedAt).toBe('2026-11-23T10:00:00.000Z');
+    const now = new Date('2026-11-23T10:30:00.000Z');
+    // A re-run (started 10:00) delivered to a standalone review task: onboarding state still holds
+    // the earlier run's drafts and announcement.
+    await h.configStore.set('onboarding', 'deep_dive', deepDiveState({ status: 'delivered' }));
+    await h.configStore.set('onboarding', 'state', onboardingState({
+      draftsReadyAt: '2026-11-23T09:00:00.000Z', draftsAnnouncedAt: '2026-11-23T09:30:00.000Z',
+    }));
+    expect(await h.service.deepDiveSnapshot(now)).toMatchObject({ announcementRecorded: false });
+
+    expect(await h.service.recordDraftsAnnounced(new Date('2026-11-23T10:20:00.000Z'))).toBe('recorded');
+    expect(await h.service.deepDiveSnapshot(now)).toMatchObject({ announcementRecorded: true });
   });
 });

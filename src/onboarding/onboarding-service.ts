@@ -456,9 +456,11 @@ export class OnboardingService {
   }
 
   /**
-   * Record that the drafts news reached the principal. Keeps the first time (one announcement per
-   * run). Records nothing when onboarding has no state, or before any drafts were delivered
-   * (draftsReadyAt unset): an early call must not swallow the real announcement.
+   * Record that the drafts news reached the principal, at the latest time: a re-run delivered to a
+   * standalone review task leaves an earlier run's time in place, and only a time since the current
+   * run started counts as recorded (deepDiveSnapshot). Records nothing when onboarding has no state,
+   * or before any drafts were delivered (draftsReadyAt unset): an early call must not swallow the
+   * real announcement.
    */
   async recordDraftsAnnounced(now: Date): Promise<DraftsAnnouncedResult> {
     const at = now.toISOString();
@@ -468,7 +470,7 @@ export class OnboardingService {
         noDrafts = true;
         return null;
       }
-      return s.draftsAnnouncedAt ? null : { ...s, draftsAnnouncedAt: at };
+      return { ...s, draftsAnnouncedAt: at };
     });
     if (state === null) return 'no_state';
     return noDrafts ? 'no_drafts' : 'recorded';
