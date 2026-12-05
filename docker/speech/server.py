@@ -19,6 +19,8 @@ import os
 import queue
 import threading
 import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -93,7 +95,16 @@ PARAKEET = threading.Semaphore(1)
 # A live call waits this long, then keeps the streaming final. A voice note
 # holds the semaphore for the whole note and must not stall the call's reader.
 LIVE_PARAKEET_WAIT_S = 0.5
-app = FastAPI()
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    # Starlette 1.0 removed on_event; lifespan is the startup hook now.
+    _startup()
+    yield
+
+
+app = FastAPI(lifespan=_lifespan)
 
 
 def load_engines() -> None:
@@ -201,7 +212,6 @@ def _wait_until_ready() -> None:
         os._exit(1)
 
 
-@app.on_event("startup")
 def _startup() -> None:
     # HF must not try the network: this container has no egress. Weights were
     # prefetched into the models volume.
