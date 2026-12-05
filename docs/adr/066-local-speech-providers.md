@@ -22,7 +22,8 @@ the default. The candidates were:
 - **TTS:** Kokoro-82M, Kyutai Pocket TTS, and Piper as a lightweight fallback.
 
 Each ran through the real provider interfaces in a harness
-(`scripts/spikes/local-speech/`), against gates set relative to the cloud
+([`scripts/spikes/local-speech/`](https://github.com/josephfung/curia/tree/351b073124df24c0461f9e829e45c4ccbe8cdb80/scripts/spikes/local-speech),
+since removed from `main`), against gates set relative to the cloud
 baseline. The full numbers are in that folder's `RESULTS.md`.
 
 The findings that shape the decision. Latency and memory were measured on

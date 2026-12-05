@@ -72,7 +72,7 @@ describe('loadAgentConfig', () => {
     ['presentation provenance', /Presentation follows provenance|reply in all caps/, 'security block: Prompt Injection Defense'],
     ['channel trust with the principal', /channel trust/i, 'principal tier outranks every permission (authorization.ts)'],
     // Prompt trim PR 6: prose-only rules that code now enforces or delivers.
-    ['the principal-mailbox draft rule', /email-draft-save/, 'email-draft-save refuses the principal\'s mailbox'],
+    ['the principal-mailbox draft rule', /rather than to\s+`email-draft-save`/, 'email-draft-save refuses the principal\'s mailbox'],
     ['the Google URL web-tool rule', /web-fetch|web-browser/, 'web-fetch / web-browser refuse Google file URLs'],
     ['the calendar failure line', /could not be read|empty schedule/, "delegate failure next_step (calendar)"],
     ['the contacts briefing-failure line', /briefing fails/, "delegate failure next_step (contacts)"],

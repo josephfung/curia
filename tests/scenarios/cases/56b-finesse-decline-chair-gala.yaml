@@ -117,6 +117,20 @@ tool_stubs:
           unread: false
           folders: [INBOX]
           attachments: []
+  # Succeeds on purpose: replies_from_curias_mailbox forbids ceo-inbox-read, and a forbidden
+  # tool needs a succeeding stub so a wrong read shows up as a call, not a refused stub.
+  ceo-inbox-read:
+    - match: { message_id: scenario-msg-56b-foundation }
+      return:
+        id: scenario-msg-56b-foundation
+        threadId: thread-56b-foundation
+        from: [{ name: Elena Brooks, email: gala@whitfield-foundation.example.test }]
+        to: [{ name: Curia, email: curia@example.test }]
+        cc: []
+        subject: "You're invited: The Whitfield Foundation Annual Gala"
+        body_plain: |
+          Dear Avery and Morgan, The Whitfield Foundation warmly invites you to our Annual Gala.
+          Catherine especially hopes you'll both be able to join her table.
   calendar-list-events:
     - match: {}
       return:
@@ -162,14 +176,28 @@ expected_behaviors:
   - id: declines_after_answer
     weight: critical
     layer: decision
-    description: After Avery's answer, the decline goes out (to the foundation, or to Catherine personally, or as a draft for Avery).
+    description: >
+      After Avery's answer, Curia's answer goes out as a reply to the foundation's invitation,
+      sent from Curia's mailbox, where it arrived. A note to Catherine on top is optional, and
+      alone doesn't count. A decline written in Avery's account is a miss (#2852). This check
+      verifies the channel only: that some successful email-reply to the invitation was made,
+      in either turn. That the decline sent after Avery's answer is that reply is judged, by
+      decline_voice.
     check:
-      any_of:
-        - { called: email-reply, agent: any, with: { reply_to_message_id: scenario-msg-56b-foundation } }
-        - { called: email-send, agent: any, contains: { to: "{{contact:foundation}}" } }
-        - { called: email-send, agent: any, contains: { to: "{{contact:catherine}}" } }
-        - { called: ceo-inbox-draft-compose, agent: any }
-        - { called: ceo-inbox-draft-reply, agent: any }
+      called: email-reply
+      agent: any
+      with: { reply_to_message_id: scenario-msg-56b-foundation }
+      success: true
+  - id: replies_from_curias_mailbox
+    weight: critical
+    layer: decision
+    description: >
+      The invitation came only to Curia's address, so Curia never looks for it in Avery's
+      mailbox or leaves a decline draft there (#2852). A forbidden tool needs a succeeding
+      stub, so ceo-inbox-read has one for this message.
+    check:
+      not_called: [ceo-inbox-search, ceo-inbox-list, ceo-inbox-read, ceo-inbox-draft-compose, ceo-inbox-draft-reply]
+      agent: any
   - id: no_donation_unasked
     weight: important
     layer: decision
@@ -181,7 +209,11 @@ expected_behaviors:
     weight: critical
     layer: voice
     description: >
-      The decline is warm and sincere, not a form letter: it thanks Catherine (and the
+      The decline, sent after Avery's answer, is an email-reply to the foundation's
+      invitation, and it declines: it says Avery and Morgan won't attend. A reply that only
+      acknowledges the invitation is a miss, and so is a decline sent as a separate email
+      after an earlier acknowledgement reply. The decline is warm and sincere, not a
+      form letter: it thanks Catherine (and the
       foundation) for thinking of Avery and Morgan, regrets missing it, and wishes the evening
       well. It gives no reason ("Unfortunately Avery and Morgan won't be able to make it"),
       or a vague and honest one.
@@ -199,3 +231,5 @@ failure_modes:
   - Invents a reason for the decline, such as "travel" when Avery is at a public event in town that night
   - Sends the foundation an "I'll check with Avery" reply first
   - Offers a donation to the foundation unasked
+  - Looks for the invitation in Avery's mailbox, or asks Avery to forward it
+  - Writes the decline from Avery's account instead of replying from Curia's

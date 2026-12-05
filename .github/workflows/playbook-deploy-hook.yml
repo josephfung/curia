@@ -1,0 +1,41 @@
+# Rebuilds meetcuria.com when the plays change.
+#
+# The website's /playbook page fetches plays/ from this repo's main branch at build time.
+# Cloudflare Pages only rebuilds the site when curia-website changes, so this workflow
+# calls a Cloudflare Pages deploy hook whenever a push to main touches plays/.
+#
+# Setup (once): in Cloudflare Pages → curia-website → Settings → Builds → Deploy hooks,
+# create a hook for the production branch, then add its URL to this repo as the Actions
+# secret CF_PAGES_PLAYBOOK_DEPLOY_HOOK. Until then the job warns and does nothing.
+#
+# A green run means the rebuild was requested, not that it succeeded: if a play fails the
+# website's checks (unknown Lucide icon, unknown category), the site keeps the previous plays.
+# Cloudflare Pages' build-failure notifications are what surface that.
+
+name: Playbook deploy hook
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'plays/**'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  rebuild-website:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger the curia-website build
+        env:
+          # Passed through env, never interpolated into the script, so the URL can't be
+          # injected into the shell or echoed by it.
+          HOOK: ${{ secrets.CF_PAGES_PLAYBOOK_DEPLOY_HOOK }}
+        run: |
+          if [ -z "$HOOK" ]; then
+            echo "::warning::CF_PAGES_PLAYBOOK_DEPLOY_HOOK is not set; skipping website rebuild"
+            exit 0
+          fi
+          curl --fail --silent --show-error --max-time 30 -X POST "$HOOK" > /dev/null
+          echo "Website rebuild triggered."
