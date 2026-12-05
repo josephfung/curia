@@ -769,7 +769,7 @@ export function scopedOnboardingTurnContext(currentScope: CurrentScope): Onboard
   return {
     async forPrincipalTurn(_now: Date, _channelId: string) {
       const onboarding = currentScope()?.onboarding;
-      return onboarding ? formatOnboardingTurnBlock(onboarding.taskId, onboarding.topics.map((t) => t.topicId)) : null;
+      return onboarding ? formatOnboardingTurnBlock(onboarding.taskId, onboarding.topics.map((t) => t.topicId), onboarding.deepDive) : null;
     },
     // Scenario cases seed their own state; nothing to record.
     async recordTurn() {},

@@ -3,6 +3,7 @@ import pino from 'pino';
 import { createOnboardingTurnContext, formatOnboardingTurnBlock } from '../../../src/onboarding/turn-context.js';
 import { readOnboardingState, writeOnboardingState, type OnboardingState, type OnboardingStateLock } from '../../../src/onboarding/state.js';
 import { ONBOARDING_CREATED_BY } from '../../../src/onboarding/constants.js';
+import { DEEP_DIVE_KEY, type DeepDiveState } from '../../../src/onboarding/deep-dive/state.js';
 import type { TaskRow } from '../../../src/db/queries/tasks.js';
 
 const logger = pino({ level: 'silent' });
@@ -151,6 +152,72 @@ describe('createOnboardingTurnContext', () => {
     });
     expect(await source.forPrincipalTurn(NOW, 'web')).toBeNull();
     expect(error).toHaveBeenCalled();
+  });
+});
+
+const BASE_BLOCK = formatOnboardingTurnBlock('parent-1', ['address', 'inbox-expectations']);
+const IN_PROGRESS_LINE = ' Deep dive: in progress (usually ready about 11 minutes after it starts).';
+const OFFER_LINE = ' Deep dive: drafts ready and not yet offered; offer them at the close (onboarding skill, "Deep-dive awareness").';
+
+function deepDiveState(status: DeepDiveState['status']): DeepDiveState {
+  return {
+    status, startedAt: '2026-11-21T14:50:00.000Z', updatedAt: '2026-11-21T14:55:00.000Z', mailboxIds: [],
+    summaryPath: null, draftPaths: [], reviewTaskId: null, backfilled: null, spendUsd: 0, requests: 0,
+    rateLimited: 0, error: null,
+  };
+}
+
+describe('the deep-dive line in the turn block', () => {
+  it.each([
+    ['scanning', 'scanning', null, IN_PROGRESS_LINE],
+    ['drafting', 'drafting', null, IN_PROGRESS_LINE],
+    ['delivered, not announced', 'delivered', null, OFFER_LINE],
+    ['delivered, announced', 'delivered', '2026-11-21T14:59:00.000Z', ''],
+    ['failed', 'failed', null, ''],
+  ] as const)('forPrincipalTurn with a %s run', async (_name, status, announcedAt, line) => {
+    const store = fakeStore();
+    await writeOnboardingState(store, { ...state, draftsAnnouncedAt: announcedAt });
+    await store.set('onboarding', DEEP_DIVE_KEY, JSON.stringify(deepDiveState(status)));
+    const source = createOnboardingTurnContext({ taskRepo: repoWith(true), configStore: store, stateLock: passthroughLock, logger });
+    const block = await source.forPrincipalTurn(NOW, 'web');
+    expect(block).toBe(line ? `${BASE_BLOCK.slice(0, -1)}${line}]` : BASE_BLOCK);
+  });
+
+  it('adds nothing when no deep dive has started', async () => {
+    const store = fakeStore();
+    await writeOnboardingState(store, state);
+    const source = createOnboardingTurnContext({ taskRepo: repoWith(true), configStore: store, stateLock: passthroughLock, logger });
+    expect(await source.forPrincipalTurn(NOW, 'web')).toBe(BASE_BLOCK);
+  });
+
+  it('fails open: an unreadable deep-dive state returns the block without the line, and logs', async () => {
+    const store = fakeStore();
+    await writeOnboardingState(store, state);
+    const error = vi.fn();
+    const log = { ...logger, error, warn: vi.fn() } as unknown as typeof logger;
+    const failing = {
+      set: store.set,
+      get: async (ns: string, key: string) => {
+        if (key === DEEP_DIVE_KEY) throw new Error('config store down');
+        return store.data.get(`${ns}/${key}`) ?? null;
+      },
+    };
+    const source = createOnboardingTurnContext({ taskRepo: repoWith(true), configStore: failing, stateLock: passthroughLock, logger: log });
+    expect(await source.forPrincipalTurn(NOW, 'web')).toBe(BASE_BLOCK);
+    expect(error).toHaveBeenCalledTimes(1);
+  });
+
+  it('formatOnboardingTurnBlock appends the line inside the bracket, and nothing for the quiet states', () => {
+    expect(formatOnboardingTurnBlock('t1', ['a'], { status: 'drafting', announced: false }))
+      .toBe(`${formatOnboardingTurnBlock('t1', ['a']).slice(0, -1)}${IN_PROGRESS_LINE}]`);
+    expect(formatOnboardingTurnBlock('t1', ['a'], { status: 'delivered', announced: false })).toContain(OFFER_LINE);
+    for (const quiet of [
+      { status: 'delivered', announced: true },
+      { status: 'failed', announced: false },
+      { status: 'not_started', announced: false },
+    ] as const) {
+      expect(formatOnboardingTurnBlock('t1', ['a'], quiet)).toBe(formatOnboardingTurnBlock('t1', ['a']));
+    }
   });
 });
 
