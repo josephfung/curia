@@ -93,7 +93,7 @@ const summaryDoc = (s: unknown = summary()): Partial<WorkingDocRow> => ({
   version: 1,
 });
 
-const NOTE_TAIL = 'Publish each as a Google Doc and book the review (onboarding skill, "Deep-dive review").';
+const NOTE_TAIL = 'Publish each as a Google Doc and announce them (onboarding skill, "Deep-dive awareness").';
 
 function setup(opts: {
   scan?: RunDeps['scan'];
