@@ -766,7 +766,7 @@ One email with readers at different levels. It has to work for the most senior r
 
 **Situation.** Avery says: *"Send Catherine the agenda for next week's session and copy Priya and Tomás, they're presenting."* Avery adds that Priya's slides are running late and need to be in by Wednesday.
 
-**Who writes.** Alex, to Catherine with Paula copied, and a separate note from Alex to Priya.
+**Who writes.** Alex, or Avery from Avery's own mailbox, to Catherine with Paula copied, and a separate note to Priya. Either mailbox is right: it is Avery's agenda to the chair, Avery asked for it to be sent, and routine board logistics read the same from Avery's assistant or from Avery (#2851).
 
 **Right call.** One email to Catherine, with Paula, Priya and Tomás copied. Introduce what each will present, in a way that shows them well. Send the slide deadline to Priya in a separate internal note, with an offer of help if she needs anything from Avery.
 
