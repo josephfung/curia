@@ -14,6 +14,6 @@ For introductions I made: if the two people haven't connected after a week, draf
 
 For introductions I asked for: if the person hasn't made it after a week, draft a polite reminder.
 
-Send me the list grouped by type, with the drafts, and send the ones I approve.
+Send them, then send me a short list of what went out, grouped by type.
 
 If every introduction is moving, send nothing.

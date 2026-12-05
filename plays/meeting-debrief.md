@@ -4,7 +4,7 @@ category: calendar
 when: After meetings
 icon: notebook-pen
 order: 60
-summary: Decisions, owners and follow-up drafts
+summary: Decisions, owners, and the follow-up email sent
 ---
 After each meeting that matters, debrief it while it's fresh. That means external meetings, first meetings, and anything I said would need follow-up. Work from the meeting notes or recording if there is one; otherwise ask me two or three quick questions about how it went.
 

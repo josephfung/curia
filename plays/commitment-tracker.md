@@ -12,7 +12,7 @@ Look through my sent email, meeting notes and messages from the past month for c
 
 Send me the list in three groups: overdue, due this week, and coming up. For each, give a one-line description and a link to where I made it.
 
-For the simple ones, such as sending a document, making an intro or confirming a time, draft the email so I can send it in one click.
+For the simple ones, such as sending a document, making an intro or confirming a time, draft the email and send it.
 
 Take items off the list when you see I've delivered them.
 
