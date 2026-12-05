@@ -55,6 +55,13 @@ The website build clones this folder from `main`. A workflow
 (`.github/workflows/playbook-deploy-hook.yml`) rebuilds the site whenever `plays/` changes on
 `main`.
 
+Two things are checked only by the website build, not by this repo's test: that each `icon`
+is a real Lucide icon, and that each `category` matches the website's list
+(`src/playbook/categories.js` in curia-website). If either is wrong, the site build fails and
+**the site keeps showing the previous plays**. The workflow still goes green, because it only
+requests the rebuild. Check the icon name at lucide.dev, and preview with `CURIA_PLAYS_DIR`
+before merging a new icon or category.
+
 To preview edits before pushing, run the website locally against your checkout:
 
 ```bash

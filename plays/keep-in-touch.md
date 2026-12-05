@@ -14,4 +14,4 @@ Pick the five most worth reconnecting with. For each, tell me who they are, when
 
 Draft a short, personal note to each in my voice: no "just checking in", and no ask in the first message.
 
-Send the notes I approve.
+Send the notes, then tell me who you wrote to.

@@ -4,7 +4,7 @@ category: finance
 when: Weekly
 icon: hand-coins
 order: 50
-summary: Polite reminders drafted for overdue invoices
+summary: Polite, escalating reminders sent for overdue invoices
 ---
 Every Tuesday morning, check which invoices I've sent are overdue, using my sent invoices and any payment confirmations in my email.
 

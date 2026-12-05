@@ -7,6 +7,10 @@
 # Setup (once): in Cloudflare Pages → curia-website → Settings → Builds → Deploy hooks,
 # create a hook for the production branch, then add its URL to this repo as the Actions
 # secret CF_PAGES_PLAYBOOK_DEPLOY_HOOK. Until then the job warns and does nothing.
+#
+# A green run means the rebuild was requested, not that it succeeded: if a play fails the
+# website's checks (unknown Lucide icon, unknown category), the site keeps the previous plays.
+# Cloudflare Pages' build-failure notifications are what surface that.
 
 name: Playbook deploy hook
 
