@@ -49,6 +49,8 @@ forwarding of undelivered text. See ADR-072.
    refusal names the Bullpen route. Any other channel keeps the coordinator wording.
 3. **Scheduler scope note** (`formatTaskTailBlocks`): a specialist that pins `bullpen`
    gets a short addition naming the call. Not the coordinator, and not a tool-allowlisted turn.
+   Such a specialist no longer gets `scheduler-delivery` (`!relaysToPrincipal` in runtime.ts):
+   the note carries the `NO_REPLY` ending, the one-post rule and the escalation formats.
    The existing guard now reads "do not use the bullpen to record the run": recording
    the run is still `scheduler-report` (#1828).
 4. **research-analyst** pins `bullpen`.

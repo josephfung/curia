@@ -74,6 +74,7 @@ describe('bullpen-post', () => {
   });
 
   it.each([
+    [{ participants: ['agent-b'], topic: 'Heads up', content: ' \n ' }, "Missing required field: 'content' (the opening message has no text)"],
     [{ participants: ['agent-b'], content: ' \n ' }, "Missing required field: 'content' (the opening message has no text)"],
     [{ topic: 't', content: 'x' }, "Missing required field: 'participants' (non-empty string array)"],
     [{ topic: 't', participants: [], content: 'x' }, "Missing required field: 'participants' (non-empty string array)"],
