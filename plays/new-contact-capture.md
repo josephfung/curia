@@ -1,17 +1,14 @@
 ---
-title: New contact capture
+title: New contacts
 category: people
-when: After meetings
+when: Always on
 icon: user-plus
 order: 40
-summary: Adds new people with how you met and why they matter
+summary: Everyone who writes to you is recorded in your contacts automatically
+built_in: true
 ---
-After every meeting or email thread with someone who isn't yet in my contacts, add them.
+Curia does this out of the box. As it works through your inbox, it records every sender. People it already knows get their history updated, and new people are added to your contacts, so the next time they write Curia knows who they are. Over time it learns who matters from how often and how closely you work with them.
 
-For each new person, record their name, email, company and role, and how we met: the meeting, event or introduction, the date, and who connected us. Add why they matter: what we talked about, what they're working on, and anything we agreed to do. Note any personal details they shared that I'd want to remember, such as family, interests or an upcoming trip.
-
-If they already exist under a different email or a misspelling, update the existing contact instead of creating a duplicate.
-
-Skip automated senders, support desks and people I'm only copied with once and will never deal with again.
-
-Once a week, send me a short list of who you added, so I can correct anything.
+To change it, just ask Curia:
+- "Tell me who you added this week."
+- "Add a note to Sam's contact: we met at the investor dinner."

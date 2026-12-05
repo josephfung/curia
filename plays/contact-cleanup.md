@@ -1,19 +1,14 @@
 ---
-title: Contact cleanup
+title: Duplicate contacts
 category: people
-when: Weekly
+when: Mondays
 icon: users
 order: 50
-summary: Duplicates and out-of-date details
+summary: Spots likely duplicate contacts and asks you to confirm before merging
+built_in: true
 ---
-Every Monday morning, tidy up my contacts.
+Curia does this out of the box. Every Monday morning it scans your contacts for likely duplicates: the same person under two email addresses, a nickname and a full name, or a personal and a work address. It doesn't merge on a guess. Each likely pair becomes a short review task for you, and it only merges once you confirm, keeping every address, phone number and note.
 
-Find duplicate contacts: the same person under two emails, a nickname and a full name, or a personal and a work address. Where the evidence is clear, merge them and keep every email address, phone number and note.
-
-Find details that have gone out of date: someone who changed jobs, a new title in their email signature, a new phone number, a bounced email address. Update them when the newer information is clear.
-
-When you're unsure whether two contacts are the same person, don't guess; add them to a short list for me instead.
-
-Send me a summary: how many you merged, what you updated, and the uncertain pairs to decide on.
-
-If there's nothing to clean up, send nothing.
+To change it, just ask Curia:
+- "Remind me about duplicate reviews I haven't answered."
+- "Show me the duplicates you've found this month."

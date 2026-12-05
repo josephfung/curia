@@ -34,6 +34,18 @@ Every weekday at 8am, send me one short email about today…
 | Body | The prompt. This is exactly what **Copy prompt** copies. |
 
 Front matter is flat `key: value` lines: no nesting, lists or multi-line values.
+
+## Built-in plays
+
+Some plays document what Curia already does out of the box, so visitors can see it. Mark
+them with `built_in: true` in the front matter. The website shows a "Built in" badge and no
+copy button for them.
+
+A built-in's body describes the behaviour instead of giving a prompt: what Curia does and
+when, then a few example requests for adjusting it ("To change it, just ask Curia:"). It
+has no `[fill-ins]`, and is 30–200 words. Keep it true to the code: when Curia's built-in
+behaviour changes, update its play in the same PR. Don't add a copyable play that
+duplicates a built-in; Curia would run both.
 `tests/unit/plays.test.ts` checks every file.
 
 ## Writing a prompt

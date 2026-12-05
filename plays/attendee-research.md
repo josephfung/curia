@@ -14,4 +14,6 @@ If they're with a company I don't know, add a few lines on the company: size, st
 
 Keep each person to a short paragraph. Use only public, professional information, and say where you found anything surprising.
 
+Save each summary to that person's contact record, so you have the background next time they come up.
+
 If everyone in the meeting is someone I already know, send nothing.

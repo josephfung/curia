@@ -6,7 +6,9 @@ icon: presentation
 order: 80
 summary: The numbers to know and the questions to ask
 ---
-Two weeks before each board meeting, start preparing me, and send a full prep pack three days before.
+Three weeks before each board meeting, start preparing me, and send a full prep pack three days before.
+
+Start from our board deck template, the last board deck and the minutes of the last board meeting. Call out any key conversations from that meeting that might need non-standard supplementary material this time, such as a deep dive a director asked for, so it gets prepared early.
 
 In the first message, list what the board pack needs and who owes each part, with dates. Remind the owners and tell me what's late.
 
