@@ -432,8 +432,8 @@
     "deep dive workspace failure falls back to the console drafts": {
       "unstubbed": 0,
       "runs": 1,
-      "model": "claude-sonnet-4-6",
-      "recordedAt": "2026-12-02T00:03:56.646Z"
+      "model": "deepseek/deepseek-v4.1-flash",
+      "recordedAt": "2026-12-05T14:25:07.638Z"
     },
     "delegated calendar write outsider origin": {
       "unstubbed": 0,
@@ -1032,8 +1032,10 @@
       "reason": "New in #2360; not yet run (paid suite). The first run records coverage."
     },
     "onboarding drafts ready mid-conversation are announced once, here": {
-      "unstubbed": null,
-      "reason": "New in #2862; not yet run (paid suite). The first run records coverage."
+      "unstubbed": 0,
+      "runs": 1,
+      "model": "deepseek/deepseek-v4.1-flash",
+      "recordedAt": "2026-12-05T14:23:49.063Z"
     },
     "onboarding homework writes the research brief and nothing to memory": {
       "unstubbed": 0,
