@@ -13,7 +13,7 @@ import { isOpenTask, listChildren, topicSubtasks } from './subtasks.js';
 
 export interface OnboardingTurnContextSource {
   /** The block for a live principal turn, or null when no onboarding is open (or the lookup failed). */
-  forPrincipalTurn(now: Date): Promise<string | null>;
+  forPrincipalTurn(now: Date, channelId: string): Promise<string | null>;
 }
 
 /**
@@ -38,12 +38,12 @@ export function createOnboardingTurnContext(deps: {
 }): OnboardingTurnContextSource {
   const { taskRepo, configStore, stateLock, logger } = deps;
   return {
-    async forPrincipalTurn(now: Date): Promise<string | null> {
+    async forPrincipalTurn(now: Date, channelId: string): Promise<string | null> {
       try {
         const parent = await findOpenOnboardingTask(taskRepo);
         if (!parent) return null;
         const open = topicSubtasks(await listChildren(taskRepo, parent.id), logger).filter((s) => isOpenTask(s.task));
-        await recordPrincipalTurn({ configStore, stateLock, logger }, now);
+        await recordPrincipalTurn({ configStore, stateLock, logger }, now, channelId);
         return formatOnboardingTurnBlock(parent.id, open.map((s) => s.topicId));
       } catch (err) {
         // Fail open: a broken lookup must not break the principal's chat.
@@ -55,16 +55,21 @@ export function createOnboardingTurnContext(deps: {
 }
 
 /**
- * Stamp lastPrincipalTurnAt, atomically with every other state update: a watcher tick that read
- * the state before this turn cannot write back a snapshot without it. Missing state is left
- * alone: this path never creates it.
+ * Stamp lastPrincipalTurnAt and the turn's channel, atomically with every other state update: a
+ * watcher tick that read the state before this turn cannot write back a snapshot without them.
+ * Missing state is left alone: this path never creates it.
  */
 async function recordPrincipalTurn(
   deps: { configStore: Pick<ConfigStore, 'get' | 'set'>; stateLock: OnboardingStateLock; logger: Logger },
   now: Date,
+  channelId: string,
 ): Promise<void> {
   try {
-    await updateOnboardingState(deps, (state) => ({ ...state, lastPrincipalTurnAt: now.toISOString() }));
+    await updateOnboardingState(deps, (state) => ({
+      ...state,
+      lastPrincipalTurnAt: now.toISOString(),
+      lastPrincipalTurnChannel: channelId,
+    }));
   } catch (err) {
     // The idle nudge reads this; a missed stamp is not worth dropping the turn's context.
     deps.logger.error({ err }, 'onboarding: failed to record the principal turn — idle nudge timing may be early');

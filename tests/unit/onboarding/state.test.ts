@@ -62,10 +62,36 @@ describe('onboarding state', () => {
     { followUpsSent: 'two' },
     { operatorNotified: ['made_up'] },
     { taskId: 5 },
+    { lastPrincipalTurnChannel: 3 },
+    { draftsReadyAt: 3 },
+    { draftsEmailWokenAt: 3 },
+    { draftsAnnouncedAt: 3 },
+    { peopleAnswered: [1] },
+    { peopleAnswered: 'a@example.com' },
   ])('returns null for a wrongly shaped state %j', async (patch) => {
     const store = fakeStore();
     store.data.set('onboarding/state', JSON.stringify({ ...sample, ...patch }));
     expect(await readOnboardingState(store, logger)).toBeNull();
+  });
+
+  it('loads a state written before #2862, with none of the drafts or channel fields', async () => {
+    const store = fakeStore();
+    store.data.set('onboarding/state', JSON.stringify(sample));
+    expect(await readOnboardingState(store, logger)).toEqual(sample);
+  });
+
+  it('round-trips the #2862 fields, null or set', async () => {
+    const store = fakeStore();
+    const full: OnboardingState = {
+      ...sample,
+      lastPrincipalTurnChannel: 'web',
+      draftsReadyAt: '2026-11-20T11:00:00.000Z',
+      draftsEmailWokenAt: null,
+      draftsAnnouncedAt: null,
+      peopleAnswered: ['a@example.com'],
+    };
+    await writeOnboardingState(store, full);
+    expect(await readOnboardingState(store)).toEqual(full);
   });
 });
 
