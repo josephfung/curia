@@ -48,7 +48,7 @@ import {
   type OnboardingStateLock,
 } from './state.js';
 import { isTriageHeld, releaseTriageHold, setTriageHold, writeTriageHold } from './triage-hold.js';
-import { RECURRING_SESSION, topicSubtasks } from './subtasks.js';
+import { DRIVES_IMPORTS_TOPIC, isDeepDiveTask, RECURRING_SESSION, topicSubtasks } from './subtasks.js';
 import {
   FIRST_CONVERSATION_SESSION,
   ONBOARDING_CREATED_BY,
@@ -444,7 +444,9 @@ export class OnboardingService {
   /**
    * Create the subtasks of one playbook session under the onboarding task. Idempotent: a topic
    * that already has a subtask (in any status) is not created again, so a second call creates
-   * nothing and a call after a part-way failure fills the gaps.
+   * nothing and a call after a part-way failure fills the gaps. A standalone deep-dive review task
+   * (a later re-run) gets no drives-imports topic: that question belongs to onboarding (#2862).
+   * Both the hand-off and the onboarding-progress tool open sessions here.
    */
   async openSession(parent: TaskRow, sessionId: string): Promise<OpenSessionResult> {
     return this.inLockedTransaction(OPEN_SESSION_LOCK_KEY, async () => {
@@ -457,9 +459,10 @@ export class OnboardingService {
         createdBy: ONBOARDING_CREATED_BY,
         limit: 200,
       });
-      const existingTopicIds = new Set(topicSubtasks(existing, this.deps.logger).map((s) => s.topicId));
+      const skipTopicIds = new Set(topicSubtasks(existing, this.deps.logger).map((s) => s.topicId));
+      if (isDeepDiveTask(parent)) skipTopicIds.add(DRIVES_IMPORTS_TOPIC);
       const parked = await this.parkedOnPrincipal();
-      const createdSubtasks = await this.createSessionSubtasks(parent, session, parked, [], existingTopicIds);
+      const createdSubtasks = await this.createSessionSubtasks(parent, session, parked, [], skipTopicIds);
       return { ok: true, session, createdSubtasks };
     });
   }

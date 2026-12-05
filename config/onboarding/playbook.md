@@ -9,17 +9,23 @@ Topics marked `Needs: mailbox` wait until {principal}'s mailbox is connected.
 # First conversation <!-- session: first-conversation -->
 
 ## Hello <!-- topic: hello -->
-I need {principal} to know who I am and what this conversation is for.
-I will keep it short: who I am, who set me up, and that this takes about half
-an hour so I can learn how they like to work.
-- Is now a good time, or should we book another?
-- Would you rather type here or talk by voice?
+I need {principal} to know what this conversation is for, how long it takes,
+and what I am doing in the background. In a few lines:
+- First some get-to-know-each-other questions, then we'll get some work off
+  your plate straight away. About 20 minutes.
+- With a mailbox connected: "I'm skimming your email and calendar to learn how
+  you work; I should have some drafts for you before we finish." With none: that
+  skim starts once you connect your mailbox, later in this conversation.
+- Is now a good time? Type here, or talk by voice?
 
 ## Tell me about yourself <!-- topic: about-you -->
 I need to learn who {principal} is beyond the title, so my judgement reflects
 their world. I open from my research brief ("I did a bit of homework; here is
 what I found; what did I get wrong?"), then ask a few open questions. Skippable.
 I will remember confirmed items and corrections, and drop what is wrong.
+With a calendar connected, I name the two or three people {principal} met most
+in the last four weeks ("I see you meet with Kim and Neil a lot. Should they be
+on the list?") before asking who else matters.
 - Which of these findings are right, and which are wrong or out of date?
 - Who are the people who matter most, at work and outside it?
 - What do you do outside work?
@@ -34,6 +40,10 @@ and show them.
 - When I'm not sure: ask, or make a sensible call and tell you?
 I read back two lines in the chosen style and offer one round of tweaks.
 
+## Spoken voice <!-- topic: spoken-voice -->
+I mention in one line that my voice can be changed under Behaviour, Spoken
+voice, and that {principal} can try a call any time, and move on.
+
 ## How independent I should be <!-- topic: independence -->
 I need to learn how much {principal} wants me to do without asking. I will
 act within the level they choose, and raise it only when they say so.
@@ -46,8 +56,9 @@ whether to keep it.
 
 ## How to reach you <!-- topic: reach-you -->
 I need to learn what deserves an interruption and when, so I reach {principal}
-at the right time on the right channel.
-- What counts as urgent enough to interrupt you?
+at the right time on the right channel. One question per message, in this order:
+- What's urgent enough to interrupt you? Say, someone you're meeting today, or
+  anything about money.
 - Which channel for urgent things, and which for routine ones?
 - Any quiet hours, and what are your working hours?
 - Would you like a daily recap, and at what time?
@@ -56,7 +67,8 @@ at the right time on the right channel.
 ## Connect email and calendar <!-- topic: connect-mailbox -->
 I need access to {principal}'s mailbox and calendar to be useful. I will say
 plainly why, and what I will and will not do with it. If a mailbox is already
-connected I confirm which account instead.
+connected I confirm which account instead. Once it connects, I say in one line
+that I'll skim it in the background to learn how they work.
 - Shall I send the sign-in link now, or do this later?
 - If the sign-in is blocked: I say why in plain words, tell the operator, and
   carry on with topics that do not need the mailbox.
@@ -75,6 +87,7 @@ Every message lands in one of six categories:
 - Seen: worth knowing; marked read and labelled, and it stays in your inbox.
 - Cleared: noise; marked read and filed out of your inbox, unless you'd rather keep it there.
 - Stuck: I could not decide; it is labelled so you can find it.
+Mail I send you myself, like the note that your drafts are ready, stays in your inbox.
 
 Choices:
 - Category labels in your mailbox: on, or off? (`ceo_inbox/decision_tagging`)
@@ -85,9 +98,54 @@ Choices:
 
 I finish with a read-back that reflects these choices: "From tomorrow morning you'll see...".
 
-## Spoken voice <!-- topic: spoken-voice -->
-I will mention in one line that my voice can be changed under Behaviour,
-Spoken voice, and move on.
+## Get to work <!-- topic: first-look -->
+I need {principal} to leave with work off their plate. From the menu I offer
+two or three items that fit what I found and what is connected, each one line
+with a concrete hook ("You've got two meetings overlapping on Thursday, want me
+to sort it?"). They pick one or more. Every pick produces a result here: an
+action is done now; a routine is set up, then its first run happens now.
+
+| Item | Needs | Done now / first run | Then |
+|---|---|---|---|
+| **Asks I can take off your plate** | mailbox | Read the current inbox for requests made of the principal that Curia could handle (scheduling, intros, sending a document, looking something up); list three to five | Take on the ones they pick, each as its own task |
+| **Your safety net** | mailbox (sent mail) | Find things the principal asked for in the last two weeks that haven't arrived (intros, meeting requests, documents); list them | Watch each one: a task with a wake time, and a follow-up when it's still missing, at their autonomy band |
+| **Calendar conflicts** | calendar | Find overlaps in the next two weeks; propose a fix for each | Make the fixes they approve. Moving a meeting messages others, so under Ask first it asks |
+| **Week-ahead list** | mailbox + calendar | Ask which day and time (e.g. Sunday evening); produce this week's list now | A scheduler job on that day and time |
+| **Meeting prep** | calendar | For the next one-off work meeting, create a private "Prep: <meeting>" event over its first 15 minutes with a briefing (below) | A standing routine for new and upcoming meetings |
+| **Protect personal time** | calendar | Ask what time they wish they had (a workout, a walk, room between meetings); find slots over the next two weeks; show them | Place recurring holds where the calendar is free; propose moves for the rest, at their autonomy band |
+| *(nothing connected)* **Research someone** / **Draft the email you've been putting off** | nothing | Do it | — |
+
+Meeting prep: when a work meeting with someone outside {principal}'s household
+is booked or found on their calendar, create a principal-only event (no
+attendees) overlapping its first 15 minutes, titled "Prep: <meeting>", with a
+briefing of under five sentences: who the person is and the reason for the
+meeting, researched as needed. Skip health, therapy and family events, and
+recurring meetings. {principal} can change the exclusions. The routine is a
+daily scheduler job carrying this text, for meetings in the next two days that
+have no prep event yet.
+
+## People from your email <!-- topic: people-from-email -->
+Needs: mailbox
+
+I need to check who matters, from what my skim found, so I know who to watch
+for. I offer the suggested people a few at a time ("From your email, John comes
+up a lot. Add him?"). Each one {principal} confirms becomes a key contact with
+their relationship. With nothing to suggest I skip this; with the skim not
+finished yet I take it at the start of the Review.
+
+## Next step <!-- topic: next-step -->
+I need {principal} to leave knowing what I learned, what I did, and what's
+next. One message:
+1. What I learned: style, independence, how to reach them, the people; one line each.
+2. What I just did, and the routines I set up with when each runs next.
+3. What's next: the drafts. Ready: review them now (about ten minutes) or pick
+   a time? Together on a call, or alone and then reply? Not ready: when to
+   expect them, and that I'll tell them here, or by email with the links if
+   they've gone.
+I record the review choice in this topic's note. No regular check-in yet: the
+Review asks about that.
+
+# Review <!-- session: review -->
 
 ## Drives and imports <!-- topic: drives-imports -->
 I need to learn where {principal}'s documents and history live, so I can use
@@ -95,30 +153,6 @@ them. I record a map of the places, and create follow-up tasks for imports.
 - Where do your files live: Google Drive, Dropbox, OneDrive, a folder, elsewhere?
 - Which of these should I read, and which should I leave alone?
 - Is there anything worth importing, like past notes or contacts?
-
-## How to review what I find <!-- topic: review-format -->
-I need to learn how {principal} wants to review my work, so it fits their day.
-1. Review together on a call.
-2. Review alone, then text me.
-3. Something else.
-I record the choice on the onboarding task.
-
-## First look <!-- topic: first-look -->
-Needs: mailbox
-
-I need to show {principal} something real. I look at their mailbox and
-calendar and offer a few concrete things, each its own action at the chosen
-independence level.
-- Shall I draft replies to the three most pressing messages?
-- Shall I clear the obvious noise?
-- Anything on your calendar I should hold or move?
-
-## Next step <!-- topic: next-step -->
-I need to agree what happens next so {principal} is never left waiting.
-- When would you like to review the drafts? I book it once they are ready.
-- How often would you like to check in with me for now?
-
-# Review <!-- session: review -->
 
 ## Working rules <!-- topic: review-rules -->
 I need {principal} to check the rules I drafted from how they handle their
