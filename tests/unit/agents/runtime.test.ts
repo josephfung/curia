@@ -4099,7 +4099,7 @@ describe('AgentRuntime skill-activate (#1495)', () => {
         logger,
         executionLayer: mockExecution,
         skillToolDefs: [skillActivateToolDef],
-        onboardingTurnContext: { forPrincipalTurn },
+        onboardingTurnContext: { forPrincipalTurn, recordTurn: vi.fn() },
       }).register();
       await bus.publish('dispatch', createAgentTask({
         agentId: 'coordinator',

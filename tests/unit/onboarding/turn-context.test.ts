@@ -101,6 +101,37 @@ describe('createOnboardingTurnContext', () => {
     });
   });
 
+  it('recordTurn stamps the time and channel for a turn that never reaches the coordinator (voice)', async () => {
+    const store = fakeStore();
+    await writeOnboardingState(store, { ...state, lastPrincipalTurnChannel: 'web' });
+    const source = createOnboardingTurnContext({ taskRepo: repoWith(true), configStore: store, stateLock: passthroughLock, logger });
+    await source.recordTurn(NOW, 'voice');
+    expect(await readOnboardingState(store)).toMatchObject({
+      lastPrincipalTurnAt: NOW.toISOString(),
+      lastPrincipalTurnChannel: 'voice',
+    });
+  });
+
+  it('recordTurn does nothing when no onboarding task is open, and logs a failed lookup', async () => {
+    const store = fakeStore();
+    await writeOnboardingState(store, state);
+    store.set.mockClear();
+    await createOnboardingTurnContext({ taskRepo: repoWith(false), configStore: store, stateLock: passthroughLock, logger })
+      .recordTurn(NOW, 'voice');
+    expect(store.set).not.toHaveBeenCalled();
+
+    const error = vi.fn();
+    const log = { ...logger, error, warn: vi.fn() } as unknown as typeof logger;
+    await createOnboardingTurnContext({
+      taskRepo: { listTasks: vi.fn().mockRejectedValue(new Error('db down')) },
+      configStore: store,
+      stateLock: passthroughLock,
+      logger: log,
+    }).recordTurn(NOW, 'voice');
+    expect(error).toHaveBeenCalled();
+    expect(store.set).not.toHaveBeenCalled();
+  });
+
   it('does not create state when it is missing', async () => {
     const store = fakeStore();
     const source = createOnboardingTurnContext({ taskRepo: repoWith(true), configStore: store, stateLock: passthroughLock, logger });

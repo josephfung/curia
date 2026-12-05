@@ -771,6 +771,8 @@ export function scopedOnboardingTurnContext(currentScope: CurrentScope): Onboard
       const onboarding = currentScope()?.onboarding;
       return onboarding ? formatOnboardingTurnBlock(onboarding.taskId, onboarding.topics.map((t) => t.topicId)) : null;
     },
+    // Scenario cases seed their own state; nothing to record.
+    async recordTurn() {},
   };
 }
 

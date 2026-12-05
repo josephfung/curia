@@ -337,6 +337,7 @@ function makeRuntime(overrides: {
   bargeInOnSpeechStart?: boolean;
   bargeInSpeechStartMinDbfs?: number;
   readPriorities?: () => Promise<string | null>;
+  onPrincipalTurn?: (now: Date) => Promise<void>;
 }) {
   const bus = new EventBus(logger);
   const events: BusEvent[] = [];
@@ -372,6 +373,7 @@ function makeRuntime(overrides: {
     bargeInOnSpeechStart: overrides.bargeInOnSpeechStart,
     bargeInSpeechStartMinDbfs: overrides.bargeInSpeechStartMinDbfs,
     readPriorities: overrides.readPriorities,
+    onPrincipalTurn: overrides.onPrincipalTurn,
   });
   if (overrides.bridge) runtime.configureTools(overrides.bridge);
   return { runtime, bus, events, stt, transport, tts, store };
@@ -4766,6 +4768,53 @@ describe('VoiceRuntime barge-in on speech onset (#2401)', () => {
     plain.stt.emit({ text: 'thanks that is all', isFinal: false, confidence: 0.9 });
     expect(plain.transport.clearQueuedAudioCount).toBe(0);
     await plain.runtime.endSession('tail', 'test');
+  });
+});
+
+describe('VoiceRuntime principal turn callback (#2862)', () => {
+  async function callerTurns(
+    caller: ReturnType<typeof principalCaller>,
+    onPrincipalTurn: (now: Date) => Promise<void>,
+    sessionId: string,
+  ) {
+    const llm = new FakeStreamProvider([replyScript('Sure.'), replyScript('Done.')]);
+    const { runtime, stt } = makeRuntime({ llm, tts: new SlowTtsProvider(1, 1), onPrincipalTurn });
+    await runtime.startSession({
+      sessionId,
+      conversationId: `voice:${sessionId}`,
+      roomName: `voice-${sessionId}`,
+      agentToken: 'tok',
+      openingGreeting: false,
+      caller,
+    });
+    stt.emit({ text: 'first', isFinal: true, speechFinal: true });
+    await runtime.awaitIdle(sessionId);
+    stt.emit({ text: 'second', isFinal: true, speechFinal: true });
+    await runtime.awaitIdle(sessionId);
+    return llm;
+  }
+
+  it('calls it once per principal user turn', async () => {
+    const onPrincipalTurn = vi.fn(async () => {});
+    await callerTurns(principalCaller(), onPrincipalTurn, 'opt-principal');
+    expect(onPrincipalTurn).toHaveBeenCalledTimes(2);
+    expect(onPrincipalTurn).toHaveBeenCalledWith(expect.any(Date));
+  });
+
+  it('does not call it for a non-principal caller', async () => {
+    const onPrincipalTurn = vi.fn(async () => {});
+    await callerTurns(partnerCaller(), onPrincipalTurn, 'opt-partner');
+    expect(onPrincipalTurn).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['rejects', async () => { throw new Error('state write failed'); }],
+    ['throws synchronously', (() => { throw new Error('boom'); }) as () => Promise<void>],
+  ])('does not fail the turn when the callback %s', async (_label, cb) => {
+    const onPrincipalTurn = vi.fn(cb);
+    const llm = await callerTurns(principalCaller(), onPrincipalTurn, `opt-throw-${_label.replace(' ', '-')}`);
+    expect(onPrincipalTurn).toHaveBeenCalledTimes(2);
+    expect(llm.seenMessages).toHaveLength(2);
   });
 });
 

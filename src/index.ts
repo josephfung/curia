@@ -279,7 +279,7 @@ import { createOperatorEmailLookup } from './notifications/operator-setting.js';
 import { createOperatorNotifier } from './onboarding/notify-operator.js';
 import { isNextSessionBooked, OnboardingWatcher } from './onboarding/watcher.js';
 import { readCurrentInvitationTiming } from './channels/http/pairing-invitations.js';
-import { createOnboardingTurnContext } from './onboarding/turn-context.js';
+import { createOnboardingTurnContext, type OnboardingTurnContextSource } from './onboarding/turn-context.js';
 import { createOnboardingStateLock } from './onboarding/state.js';
 import { DeepDiveService } from './onboarding/deep-dive/service.js';
 import { readWorkingHoursFact } from './contacts/working-hours-fact.js';
@@ -1226,6 +1226,8 @@ async function main(): Promise<void> {
   // never open a LiveKit room. Constructing VoiceRuntime outside that gate
   // (LiveKit only for the console transport) is a possible follow-up.
   let voiceRuntimeRef: VoiceRuntime | undefined;
+  // Assigned once the onboarding turn context exists (after the voice runtime is built).
+  let onboardingTurnContextForVoice: OnboardingTurnContextSource | undefined;
   // Batch STT/TTS for text-channel voice notes (#1597). Needs Deepgram + Cartesia
   // (+ voice id) only — not LiveKit. Signal/Slack inbound (#1600) injects this
   // into the adapters; outbound voice notes (#1601) will too.
@@ -2650,6 +2652,10 @@ async function main(): Promise<void> {
       // a container `ws://localhost:7880` is the container itself (#2357).
       const voiceLivekitUrl = liveKitJoinUrl(config.voiceLivekitManagementUrl);
       const voiceRuntime = new VoiceRuntime({
+        // Voice runs its own turn loop, so the coordinator never sees a call's turns: tell
+        // onboarding the principal spoke on 'voice' (#2862). The context is created later
+        // (it needs the task repo), so the closure reads it at call time.
+        onPrincipalTurn: async (now) => { await onboardingTurnContextForVoice?.recordTurn(now, 'voice'); },
         bus,
         logger,
         sessionStore: voiceSessionStore,
@@ -3709,6 +3715,7 @@ async function main(): Promise<void> {
   // The deep-dive-run tool: the principal's explicit re-run, during onboarding or after it.
   executionLayer.setDeepDiveService(deepDive);
   const onboardingTurnContext = createOnboardingTurnContext({ taskRepo, configStore: triageConfig, stateLock: onboardingStateLock, logger });
+  onboardingTurnContextForVoice = onboardingTurnContext;
 
   // Agents that pin a skill with heartbeat: true — read by the BacklogHeartbeat to
   // know which source_agent_ids it may wake (and as the fallback target list).
