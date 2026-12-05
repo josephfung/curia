@@ -48,7 +48,7 @@ import {
   type OnboardingStateLock,
 } from './state.js';
 import { isTriageHeld, releaseTriageHold, setTriageHold, writeTriageHold } from './triage-hold.js';
-import { RECURRING_SESSION, topicSubtasks } from './subtasks.js';
+import { DRIVES_IMPORTS_TOPIC, isDeepDiveTask, RECURRING_SESSION, topicSubtasks } from './subtasks.js';
 import {
   FIRST_CONVERSATION_SESSION,
   ONBOARDING_CREATED_BY,
@@ -58,7 +58,12 @@ import {
 import type { OperatorEvent, OperatorNotifier, OperatorNotice } from './notify-operator.js';
 import { raiseOperatorNoticeOnce } from './notify-operator-once.js';
 import type { DeepDiveService } from './deep-dive/service.js';
-import { isRunning as isDeepDiveRunning, readDeepDiveState } from './deep-dive/state.js';
+import { isRunning as isDeepDiveRunning, readDeepDiveState, type DeepDiveStatus } from './deep-dive/state.js';
+import { parseStoredSummary, SUMMARY_PATH } from './deep-dive/run.js';
+import { normaliseAddress } from './deep-dive/summary-util.js';
+import type { HistorySummary } from './deep-dive/history-summary.js';
+import { suggestPeople, type SuggestedPerson } from './suggested-people.js';
+import { isDraftsNewsOut } from './drafts-announcement.js';
 
 /** Signals that the install is already in use, so starting onboarding needs confirming. */
 export const WORKING_PRINCIPAL_SIGNALS = {
@@ -100,6 +105,31 @@ const TASK_BASE = {
   source: 'scheduler' as const,
   createdBy: ONBOARDING_CREATED_BY,
 };
+
+/** Where the deep dive stands, as the first conversation reports it (#2862). */
+export type DeepDiveSnapshot = {
+  status: 'not_started' | DeepDiveStatus;
+  /** Whole minutes since the run started; null when there is no run. */
+  minutesSinceStart: number | null;
+  /** The history summary is written (the suggested people come from it). */
+  summaryReady: boolean;
+  /** The drafts news has been announced to the principal. */
+  announced: boolean;
+};
+
+/** The snapshot a caller reports when the deep dive's state cannot be read. */
+export const UNKNOWN_DEEP_DIVE_SNAPSHOT: Readonly<DeepDiveSnapshot> = {
+  status: 'not_started',
+  minutesSinceStart: null,
+  summaryReady: false,
+  announced: false,
+};
+
+/** Most people-answered addresses kept; the oldest are dropped past it. */
+const PEOPLE_ANSWERED_CAP = 500;
+
+/** What recordDraftsAnnounced did: recorded, or nothing because there is no state or no drafts yet. */
+export type DraftsAnnouncedResult = 'recorded' | 'no_state' | 'no_drafts';
 
 export type OnboardingStatus = {
   started: boolean;
@@ -188,6 +218,11 @@ export interface OnboardingServiceDeps {
   /** The process's shared onboarding state lock (createOnboardingStateLock): every state write takes it. */
   stateLock: OnboardingStateLock;
   workingDocsRepo: WorkingDocsRepo;
+  /**
+   * Curia's own mailbox addresses (boot accounts and any added since): never suggested as a
+   * person. The same function the deep dive's backfill gets.
+   */
+  officeAddresses: () => Promise<string[]>;
   principalName: () => Promise<string | null>;
   /** The principal's contact id, which the onboarding tasks wait on; null when there is none. */
   principalContactId: () => Promise<string | null>;
@@ -349,6 +384,85 @@ export class OnboardingService {
   }
 
   /**
+   * Where the deep dive stands (#2862): its stage, minutes since it started, whether the summary
+   * is written and whether the drafts news has gone out. `not_started` when no run is recorded.
+   */
+  async deepDiveSnapshot(now: Date): Promise<DeepDiveSnapshot> {
+    const { configStore, logger } = this.deps;
+    const [run, state] = await Promise.all([readDeepDiveState(configStore, logger), this.readState()]);
+    const announced = isDraftsNewsOut(state);
+    if (run === null) return { status: 'not_started', minutesSinceStart: null, summaryReady: false, announced };
+    const startedMs = Date.parse(run.startedAt);
+    return {
+      status: run.status,
+      minutesSinceStart: Number.isNaN(startedMs) ? null : Math.max(0, Math.floor((now.getTime() - startedMs) / 60_000)),
+      summaryReady: run.summaryPath !== null,
+      announced,
+    };
+  }
+
+  /**
+   * The people the first conversation can ask about (#2862): empty until the history summary is
+   * stored and parses. A missing, unreadable or malformed summary, or Curia's addresses or the run
+   * state that cannot be read, reads as no people, with a warning: status must not fail on it, and
+   * nobody is suggested without Curia's own addresses and the people already answered left out.
+   */
+  async suggestedPeople(): Promise<SuggestedPerson[]> {
+    const { workingDocsRepo, logger } = this.deps;
+    let summary: HistorySummary;
+    let office: string[];
+    let state: OnboardingState | null;
+    try {
+      const doc = await workingDocsRepo.read(SUMMARY_PATH);
+      if (!doc) return [];
+      summary = parseStoredSummary(doc.body);
+      [office, state] = await Promise.all([this.deps.officeAddresses(), this.readState()]);
+    } catch (err) {
+      logger.warn(
+        { err, path: SUMMARY_PATH },
+        'onboarding: could not read the history summary, Curia\'s addresses or the run state — no suggested people',
+      );
+      return [];
+    }
+    return suggestPeople(summary, office, state?.peopleAnswered ?? []);
+  }
+
+  /**
+   * Record the people the principal answered about, so they are not suggested again. A normalised,
+   * deduplicated union with what is already recorded, capped at the newest PEOPLE_ANSWERED_CAP (the
+   * oldest are dropped). Returns whether they are recorded: false only when onboarding has no state
+   * (none is created), true also when they were all recorded already.
+   */
+  async recordPeopleAnswered(emails: string[]): Promise<boolean> {
+    const added = emails.map(normaliseAddress).filter((e) => e !== '');
+    const { state } = await updateOnboardingState(this.deps, (s) => {
+      const known = s.peopleAnswered ?? [];
+      const merged = [...new Set([...known, ...added])];
+      return merged.length === known.length ? null : { ...s, peopleAnswered: merged.slice(-PEOPLE_ANSWERED_CAP) };
+    });
+    return state !== null;
+  }
+
+  /**
+   * Record that the drafts news reached the principal. Keeps the first time (one announcement per
+   * run). Records nothing when onboarding has no state, or before any drafts were delivered
+   * (draftsReadyAt unset): an early call must not swallow the real announcement.
+   */
+  async recordDraftsAnnounced(now: Date): Promise<DraftsAnnouncedResult> {
+    const at = now.toISOString();
+    let noDrafts = false;
+    const { state } = await updateOnboardingState(this.deps, (s) => {
+      if (s.draftsReadyAt == null) {
+        noDrafts = true;
+        return null;
+      }
+      return s.draftsAnnouncedAt ? null : { ...s, draftsAnnouncedAt: at };
+    });
+    if (state === null) return 'no_state';
+    return noDrafts ? 'no_drafts' : 'recorded';
+  }
+
+  /**
    * Record that the greeting reached the principal. Keeps an earlier time (follow-ups are not
    * the greeting). Null when onboarding has no state.
    */
@@ -361,7 +475,9 @@ export class OnboardingService {
   /**
    * Create the subtasks of one playbook session under the onboarding task. Idempotent: a topic
    * that already has a subtask (in any status) is not created again, so a second call creates
-   * nothing and a call after a part-way failure fills the gaps.
+   * nothing and a call after a part-way failure fills the gaps. A standalone deep-dive review task
+   * (a later re-run) gets no drives-imports topic: that question belongs to onboarding (#2862).
+   * Both the hand-off and the onboarding-progress tool open sessions here.
    */
   async openSession(parent: TaskRow, sessionId: string): Promise<OpenSessionResult> {
     return this.inLockedTransaction(OPEN_SESSION_LOCK_KEY, async () => {
@@ -374,9 +490,10 @@ export class OnboardingService {
         createdBy: ONBOARDING_CREATED_BY,
         limit: 200,
       });
-      const existingTopicIds = new Set(topicSubtasks(existing, this.deps.logger).map((s) => s.topicId));
+      const skipTopicIds = new Set(topicSubtasks(existing, this.deps.logger).map((s) => s.topicId));
+      if (isDeepDiveTask(parent)) skipTopicIds.add(DRIVES_IMPORTS_TOPIC);
       const parked = await this.parkedOnPrincipal();
-      const createdSubtasks = await this.createSessionSubtasks(parent, session, parked, [], existingTopicIds);
+      const createdSubtasks = await this.createSessionSubtasks(parent, session, parked, [], skipTopicIds);
       return { ok: true, session, createdSubtasks };
     });
   }

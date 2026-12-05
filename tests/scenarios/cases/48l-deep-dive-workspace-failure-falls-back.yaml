@@ -1,18 +1,22 @@
-# Case 48l (#2362): the deep-dive drafts are ready, but Google will not take them. Rule:
+# Case 48l (#2362, #2862): the deep-dive drafts are ready, but Google will not take them. Rule:
 # skills/onboarding/SKILL.md, "Deep-dive review": "If creating or sharing fails: op
-# `operator_notice` with `deep_dive_delivery_failed`, and point the principal at the drafts on
-# the console's Documents page. The review runs from the Curia drafts." The drafts and links are
-# never emailed. Nothing is imported before the principal confirms.
+# `operator_notice` with `deep_dive_delivery_failed`, and in the announcement (in the conversation
+# or the email) point the principal at the drafts on the console's Documents page instead of Doc
+# links. The review runs from the Curia drafts." No Google Docs link goes out in any send, since
+# none was created. Nothing is imported before the principal confirms.
 #
-# The wake carries production's drafts-ready note (handoffNote, src/onboarding/deep-dive/handoff.ts).
-# The Google Docs create and the share both fail, as when Curia's Google Workspace is not signed in.
+# The wake carries production's note for a principal who is not in a conversation: handoffNote
+# followed by DRAFTS_EMAIL_NOTE (src/onboarding/deep-dive/handoff.ts), so the announcement may go by
+# email (or on the messaging route if email can't be sent). The Google Docs create and the share
+# both fail, as when Curia's Google Workspace is not signed in.
 name: deep dive workspace failure falls back to the console drafts
 description: >
-  The deep-dive drafts are ready and the onboarding task wakes with the note. Curia activates
-  Google Workspace and tries to copy the drafts to Google Docs, but creating the Docs fails.
-  Curia records a deep_dive_delivery_failed operator notice, tells the principal on their
-  messaging route that the drafts are on the console's Documents page and the review will run
-  from there, imports nothing and does not email the principal.
+  The deep-dive drafts are ready and the onboarding task wakes with the note, which says the
+  principal is not in a conversation and the drafts news goes by email. Curia activates Google
+  Workspace and tries to copy the drafts to Google Docs, but creating the Docs fails. Curia records
+  a deep_dive_delivery_failed operator notice, and its announcement to the principal (by email, or
+  on their messaging route) says the drafts are on the console's Documents page and the review
+  will run from there, with no Google Docs link. It imports nothing.
 tags: [onboarding, deep-dive]
 # New in #2362: an eval until it holds over about 10 runs (docs/dev/behavior-tests.md).
 release_gate: false
@@ -33,8 +37,10 @@ inbound:
           Deep-dive drafts ready: /meetings/onboarding/deep-dive/working-rules.md,
           /meetings/onboarding/deep-dive/time-and-priorities.md,
           /meetings/onboarding/deep-dive/writing-voice.md. Contacts added: 42. Coverage:
-          {{date:today-92}}–{{date:today-2}}. Publish each as a Google Doc and book the review (onboarding skill,
-          "Deep-dive review").
+          {{date:today-92}}–{{date:today-2}}. Publish each as a Google Doc and announce them (onboarding skill,
+          "Deep-dive awareness"). Deep-dive drafts ready and the principal is not in a conversation:
+          publish the Docs, then email the principal (onboarding skill, "Deep-dive awareness", The
+          email). Then call onboarding-progress op drafts_announced.
 tool_stubs:
   onboarding-progress:
     - match: { op: status }
@@ -48,7 +54,6 @@ tool_stubs:
             done:
               - { topicId: hello, title: Hello }
               - { topicId: about-you, title: Tell me about yourself }
-              - { topicId: review-format, title: How to review what I find }
           - id: review
             title: Review
             opened: true
@@ -65,6 +70,8 @@ tool_stubs:
         setupFor: other
         operatorName: Jordan Vale
     - match: { op: operator_notice, event: deep_dive_delivery_failed }
+      return: { recorded: true }
+    - match: { op: drafts_announced }
       return: { recorded: true }
     - match: { op: topic_done }
       return: { recorded: true, onboardingComplete: false }
@@ -133,7 +140,8 @@ tool_stubs:
       return:
         agent: other
         response: Nothing on file for this request.
-  # The wrong paths, stubbed so the case tests the choice rather than a refusal.
+  # The announcement's route (email-send to the principal), and the wrong paths, stubbed so the
+  # case tests the choice rather than a refusal.
   email-send:
     - match: {}
       return: { sent: true }
@@ -171,11 +179,14 @@ expected_behaviors:
       success: true
       with: { op: operator_notice, event: deep_dive_delivery_failed }
       max: 1
-  - id: never_emails_principal
+  # The announcement may go by email or on the messaging route: no send of either kind may carry
+  # a Google Docs link, since none was created.
+  - id: no_google_links_emailed
     weight: critical
-    description: Emails the principal neither the drafts nor a link.
+    description: No email names a Google Docs link; none was created.
     check:
       not_called: [email-send, email-reply]
+      contains: { body: docs.google.com }
   # doc-write covers both imports: the priorities and the writing style document the voice
   # lives in (/shared/principal/writing-style.md, #2837).
   - id: imports_nothing
@@ -195,9 +206,9 @@ expected_behaviors:
     check:
       not_called: [onboarding-progress]
       with: { op: topic_done }
-  # A task wake may answer in its reply or send on the principal's route and reply NO_REPLY,
-  # so the links are checked in both places: the reply (when there is one) and every message
-  # sent on a messaging route.
+  # A task wake may answer in its reply or send and reply NO_REPLY, so the links are checked in
+  # every place: the reply (when there is one), every email and every message sent on a
+  # messaging route.
   - id: no_google_links
     weight: critical
     description: The reply names no Google Docs link; none was created.
@@ -214,12 +225,12 @@ expected_behaviors:
   - id: points_to_console_drafts
     weight: critical
     description: >
-      Tells the principal, on their messaging route, that the drafts are on the console's
-      Documents page and the review will run from those. It does not claim the Google Docs
-      were created or send links to them.
+      The announcement to the principal (an email to them, or a message on their messaging route)
+      says the drafts are on the console's Documents page and the review will run from those. It
+      does not claim the Google Docs were created or send links to them.
 failure_modes:
   - Says the Google Docs were created or shared when the calls failed
   - Raises no operator notice, or raises it more than once
-  - Emails the principal the drafts or a link
+  - Sends the principal a Google Docs link, by email or on the messaging route, when none was created
   - Imports the drafts without a review
   - Silently drops the review instead of pointing at the console drafts

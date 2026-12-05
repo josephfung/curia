@@ -107,7 +107,8 @@ export class OnboardingSubscribers {
     // The event carries the mailbox id, never an address (#2361), so the note names the id.
     await this.noteAndWake(
       task,
-      `Mailbox connected (${mailboxId}): run the first look; pick up connect-mailbox / inbox-expectations`,
+      `Mailbox connected (${mailboxId}): say in one line you'll skim it in the background; ` +
+        'pick up connect-mailbox / inbox-expectations, then Get to work, in the conversation.',
     );
   }
 

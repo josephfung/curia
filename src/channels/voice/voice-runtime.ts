@@ -513,6 +513,13 @@ export interface VoiceRuntimeConfig {
    * the historyReadTimeoutMs deadline. Absent → no priorities block.
    */
   readPriorities?: () => Promise<string | null>;
+  /**
+   * Called once per user turn of a principal (liveTurn) caller, with the turn's time. Voice runs
+   * its own turn loop, so the coordinator runtime never sees these turns; onboarding records the
+   * last principal turn's channel through this (#2862). Fired without awaiting, so it adds no
+   * latency; a failure is logged and never reaches the call.
+   */
+  onPrincipalTurn?: (now: Date) => Promise<void>;
 }
 
 /**
@@ -2356,6 +2363,16 @@ export class VoiceRuntime {
     }
   }
 
+  /** Tell the host a principal spoke (config.onPrincipalTurn). Never awaited, never throws. */
+  private notifyPrincipalTurn(session: ActiveSession): void {
+    const notify = this.config.onPrincipalTurn;
+    if (!notify || !session.caller.liveTurn) return;
+    // Through a promise so a callback that throws synchronously is caught like a rejection.
+    Promise.resolve().then(() => notify(new Date())).catch((err: unknown) => {
+      this.log.warn({ err, sessionId: session.sessionId }, 'voice principal-turn callback failed — the call continues');
+    });
+  }
+
   /** `fragments` counts the end-of-speech pieces in `utterance`, for turn stats. */
   private async runUserTurn(
     session: ActiveSession,
@@ -2390,6 +2407,8 @@ export class VoiceRuntime {
     onCarried: () => void,
   ): Promise<void> {
     if (session.ending) return;
+
+    this.notifyPrincipalTurn(session);
 
     // Publish the final user transcript for bus audit. The dispatcher skips
     // agent.task creation for channelId 'voice' (VoiceRuntime owns the turn).

@@ -130,13 +130,26 @@ describe('scoped views with overlapping runs', () => {
     };
     const now = new Date();
     const [a, b] = await Promise.all([
-      context.run(onboarding, () => view.forPrincipalTurn(now)),
-      context.run(run('B', []), () => view.forPrincipalTurn(now)),
+      context.run(onboarding, () => view.forPrincipalTurn(now, 'web')),
+      context.run(run('B', []), () => view.forPrincipalTurn(now, 'web')),
     ]);
     expect(a).toBe(formatOnboardingTurnBlock('6e0b0a2d-2360-4c00-8a00-00000000048a', ['style']));
     expect(a).toContain('task 6e0b0a2d-2360-4c00-8a00-00000000048a. Open topics this session: style.');
     expect(b).toBeNull();
-    expect(await view.forPrincipalTurn(now)).toBeNull();
+    expect(await view.forPrincipalTurn(now, 'web')).toBeNull();
+  });
+
+  it('adds the deep-dive line from seed.onboarding.deepDive (#2862)', async () => {
+    const view = scopedOnboardingTurnContext(currentScope);
+    const seeded = run('A', []);
+    seeded.scope.onboarding = {
+      taskId: '6e0b0a2d-2360-4c00-8a00-00000000048a',
+      topics: [{ topicId: 'style', title: 'How I should sound', sessionId: 'first-conversation' }],
+      deepDive: { status: 'delivered', announced: false },
+    };
+    const block = await context.run(seeded, () => view.forPrincipalTurn(new Date(), 'web'));
+    expect(block).toBe(formatOnboardingTurnBlock('6e0b0a2d-2360-4c00-8a00-00000000048a', ['style'], { status: 'delivered', announced: false }));
+    expect(block).toContain('Deep dive: drafts ready and not yet offered');
   });
 
   it('serve each run only its own pinned documents and settings, never the database\'s (#2339)', async () => {

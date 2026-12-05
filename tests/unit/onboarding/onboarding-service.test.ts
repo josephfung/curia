@@ -9,6 +9,8 @@ import type { WorkingDocsRepo } from '../../../src/db/working-docs-repo.js';
 import type { MessagingRoute, VoiceRoute } from '../../../src/settings/registry.js';
 import { isTriageHeld } from '../../../src/onboarding/triage-hold.js';
 import { readOnboardingState } from '../../../src/onboarding/state.js';
+import { SUMMARY_PATH } from '../../../src/onboarding/deep-dive/run.js';
+import type { HistorySummary } from '../../../src/onboarding/deep-dive/history-summary.js';
 
 const logger = pino({ level: 'silent' });
 const PRINCIPAL_CONTACT_ID = '00000000-0000-4000-8000-0000000000a1';
@@ -55,6 +57,10 @@ function makeHarness(opts: {
   persistentStore?: boolean;
   /** Whether a principal mailbox is connected (for the deep dive). Defaults false. */
   hasMailbox?: boolean | 'unwired';
+  /** The body stored at the deep-dive summary path; absent: no such doc. */
+  summaryBody?: string;
+  /** Curia's own addresses (the suggested people leave them out); an Error makes the lookup throw. */
+  officeAddresses?: string[] | Error;
 } = {}) {
   const setup: SetupRow = {
     completed_at: '2026-11-20T12:00:00.000Z',
@@ -149,7 +155,10 @@ function makeHarness(opts: {
     }),
   };
   const workingDocsRepo = {
-    read: vi.fn(async () => ({ body: PLAYBOOK, frontmatter: { editable_by: 'console' } })),
+    read: vi.fn(async (path: string) =>
+      path === SUMMARY_PATH
+        ? opts.summaryBody === undefined ? null : { body: opts.summaryBody, frontmatter: {} }
+        : { body: PLAYBOOK, frontmatter: { editable_by: 'console' } }),
     create: vi.fn(),
   } as unknown as WorkingDocsRepo;
   const mintInvitation = vi.fn(async () => ({ id: 'inv-1', pairUrl: 'https://curia.example.com/pair#c=tok', expiresAt: '2026-11-22T12:00:00.000Z' }));
@@ -165,6 +174,10 @@ function makeHarness(opts: {
     configStore,
     stateLock: (fn) => fn(),
     workingDocsRepo,
+    officeAddresses: async () => {
+      if (opts.officeAddresses instanceof Error) throw opts.officeAddresses;
+      return opts.officeAddresses ?? [];
+    },
     principalName: async () => 'Avery Example',
     principalContactId: async () => PRINCIPAL_CONTACT_ID,
     principalHasIdentity: async () => opts.hasIdentity ?? true,
@@ -532,5 +545,179 @@ describe('OnboardingService.status', () => {
 
     parent.status = 'done';
     expect(await h.service.status()).toMatchObject({ started: true, taskId: result.taskId, showDashboardAlert: false });
+  });
+});
+
+/** A run state as the deep-dive service writes it. */
+function deepDiveState(over: Record<string, unknown> = {}): string {
+  return JSON.stringify({
+    status: 'drafting',
+    startedAt: '2026-11-23T10:00:00.000Z',
+    updatedAt: '2026-11-23T10:05:00.000Z',
+    mailboxIds: ['personal'],
+    summaryPath: null,
+    draftPaths: [],
+    reviewTaskId: null,
+    backfilled: null,
+    spendUsd: 0,
+    requests: 0,
+    rateLimited: 0,
+    error: null,
+    ...over,
+  });
+}
+
+function onboardingState(over: Record<string, unknown> = {}): string {
+  return JSON.stringify({
+    taskId: 'task-1',
+    startedAt: '2026-11-23T09:00:00.000Z',
+    route: 'signal',
+    greetingSentAt: null,
+    followUpsSent: 0,
+    lastFollowUpAt: null,
+    lastPrincipalTurnAt: null,
+    idleNudgeSentAt: null,
+    operatorNotified: [],
+    ...over,
+  });
+}
+
+function summaryBody(over: Partial<HistorySummary> = {}): string {
+  const summary: HistorySummary = {
+    version: 1,
+    generatedAt: '2026-11-23T10:04:00.000Z',
+    window: { from: '2026-08-25T00:00:00.000Z', to: '2026-11-23T00:00:00.000Z' },
+    coverage: { messagesRead: 0, eventsRead: 0, requests: 0, rateLimited: 0, errors: 0, truncated: false },
+    principalAddresses: ['boss@example.org'],
+    correspondents: [
+      { email: 'john@x.com', name: 'John', domain: 'x.com', kind: 'person', received: 5, sent: 5, twoWay: true, medianReplyMinutes: null, evidence: {} },
+      { email: 'curia@office.example.org', name: 'Curia', domain: 'office.example.org', kind: 'person', received: 9, sent: 9, twoWay: true, medianReplyMinutes: null, evidence: {} },
+      { email: 'jane@x.com', name: 'Jane', domain: 'x.com', kind: 'person', received: 2, sent: 2, twoWay: true, medianReplyMinutes: null, evidence: {} },
+    ],
+    unopened: [],
+    handedOff: [],
+    recurringMeetings: [],
+    meetingShape: { medianMinutes: 0, bufferMinutesMedian: 0, keptClearBlocks: [], declinedOrMoved: 0, evidence: {} },
+    timeSpent: [],
+    voiceSample: [],
+    ...over,
+  };
+  return '```json\n' + JSON.stringify(summary) + '\n```';
+}
+
+describe('OnboardingService.deepDiveSnapshot', () => {
+  const NOW = new Date('2026-11-23T10:30:00.000Z');
+
+  it('reports not_started when there is no deep-dive state', async () => {
+    const h = makeHarness();
+    expect(await h.service.deepDiveSnapshot(NOW)).toEqual({
+      status: 'not_started', minutesSinceStart: null, summaryReady: false, announced: false,
+    });
+  });
+
+  it('reports the stage, the whole minutes since it started, and whether the summary is ready', async () => {
+    const h = makeHarness();
+    await h.configStore.set('onboarding', 'deep_dive', deepDiveState({ summaryPath: SUMMARY_PATH }));
+    expect(await h.service.deepDiveSnapshot(NOW)).toEqual({
+      status: 'drafting', minutesSinceStart: 30, summaryReady: true, announced: false,
+    });
+  });
+
+  it.each([
+    ['announced in the conversation', { draftsAnnouncedAt: '2026-11-23T10:20:00.000Z' }],
+    // The email wake counts too: the conversation must not announce them a second time.
+    ['woken to email them', { draftsEmailWokenAt: '2026-11-23T10:20:00.000Z' }],
+  ])('reports announced once the drafts news has gone out (%s)', async (_label, over) => {
+    const h = makeHarness();
+    await h.configStore.set('onboarding', 'deep_dive', deepDiveState({ status: 'delivered' }));
+    await h.configStore.set('onboarding', 'state', onboardingState(over));
+    expect(await h.service.deepDiveSnapshot(NOW)).toMatchObject({ status: 'delivered', announced: true });
+  });
+});
+
+describe('OnboardingService suggested people', () => {
+  it('is empty until the summary exists, and when the stored summary is malformed', async () => {
+    expect(await makeHarness().service.suggestedPeople()).toEqual([]);
+    expect(await makeHarness({ summaryBody: 'not a summary' }).service.suggestedPeople()).toEqual([]);
+  });
+
+  it('lists the summary people, leaving out Curia and the people already answered', async () => {
+    const h = makeHarness({ summaryBody: summaryBody(), officeAddresses: ['curia@office.example.org'] });
+    await h.configStore.set('onboarding', 'state', onboardingState());
+    expect((await h.service.suggestedPeople()).map((p) => p.email)).toEqual(['john@x.com', 'jane@x.com']);
+
+    await h.service.recordPeopleAnswered(['John@X.com']);
+    expect((await h.service.suggestedPeople()).map((p) => p.email)).toEqual(['jane@x.com']);
+  });
+
+  it('is empty, with a warning, when the office addresses cannot be read: never suggests without that exclusion', async () => {
+    const h = makeHarness({ summaryBody: summaryBody(), officeAddresses: new Error('mailbox list down') });
+    await h.configStore.set('onboarding', 'state', onboardingState());
+    const warn = vi.spyOn(logger, 'warn');
+    try {
+      expect(await h.service.suggestedPeople()).toEqual([]);
+      expect(warn).toHaveBeenCalledWith(expect.objectContaining({ err: expect.any(Error) }), expect.stringContaining('no suggested people'));
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('is empty, with a warning, when the onboarding state cannot be read', async () => {
+    const h = makeHarness({ summaryBody: summaryBody() });
+    h.configStore.get.mockImplementation(async (ns: string, key: string) => {
+      if (ns === 'onboarding' && key === 'state') throw new Error('store down');
+      return null;
+    });
+    expect(await h.service.suggestedPeople()).toEqual([]);
+  });
+
+  it('recordPeopleAnswered keeps the newest 500 addresses', async () => {
+    const h = makeHarness();
+    const old = Array.from({ length: 500 }, (_, i) => `p${i}@x.com`);
+    await h.configStore.set('onboarding', 'state', onboardingState({ peopleAnswered: old }));
+    await h.service.recordPeopleAnswered(['new1@x.com', 'new2@x.com']);
+    const stored = (await readOnboardingState(h.configStore))?.peopleAnswered ?? [];
+    expect(stored).toHaveLength(500);
+    expect(stored.slice(0, 2)).toEqual(['p2@x.com', 'p3@x.com']);
+    expect(stored.slice(-2)).toEqual(['new1@x.com', 'new2@x.com']);
+  });
+
+  it('recordPeopleAnswered unions the lists, normalised and without repeats', async () => {
+    const h = makeHarness();
+    await h.configStore.set('onboarding', 'state', onboardingState());
+    await h.service.recordPeopleAnswered([' John@X.com ', 'a@y.com']);
+    await h.service.recordPeopleAnswered(['john@x.com', 'b@y.com']);
+    expect((await readOnboardingState(h.configStore))?.peopleAnswered).toEqual(['john@x.com', 'a@y.com', 'b@y.com']);
+  });
+
+  it('both record methods record nothing, and create no state, when onboarding has none', async () => {
+    const h = makeHarness();
+    expect(await h.service.recordPeopleAnswered(['a@y.com'])).toBe(false);
+    expect(await h.service.recordDraftsAnnounced(new Date('2026-11-23T10:00:00.000Z'))).toBe('no_state');
+    expect(await readOnboardingState(h.configStore)).toBeNull();
+  });
+
+  it('both record methods record when the state exists, including a repeat that changes nothing', async () => {
+    const h = makeHarness();
+    await h.configStore.set('onboarding', 'state', onboardingState({ draftsReadyAt: '2026-11-23T09:30:00.000Z' }));
+    expect(await h.service.recordPeopleAnswered(['a@y.com'])).toBe(true);
+    expect(await h.service.recordPeopleAnswered(['A@y.com'])).toBe(true);
+    expect(await h.service.recordDraftsAnnounced(new Date('2026-11-23T10:00:00.000Z'))).toBe('recorded');
+    expect(await h.service.recordDraftsAnnounced(new Date('2026-11-23T11:00:00.000Z'))).toBe('recorded');
+  });
+
+  it('recordDraftsAnnounced records nothing before any drafts were delivered', async () => {
+    const h = makeHarness();
+    await h.configStore.set('onboarding', 'state', onboardingState());
+    expect(await h.service.recordDraftsAnnounced(new Date('2026-11-23T10:00:00.000Z'))).toBe('no_drafts');
+    expect((await readOnboardingState(h.configStore))?.draftsAnnouncedAt).toBeUndefined();
+  });
+
+  it('recordDraftsAnnounced keeps the first announcement time', async () => {
+    const h = makeHarness();
+    await h.configStore.set('onboarding', 'state', onboardingState({ draftsReadyAt: '2026-11-23T09:30:00.000Z' }));
+    await h.service.recordDraftsAnnounced(new Date('2026-11-23T10:00:00.000Z'));
+    await h.service.recordDraftsAnnounced(new Date('2026-11-23T11:00:00.000Z'));
+    expect((await readOnboardingState(h.configStore))?.draftsAnnouncedAt).toBe('2026-11-23T10:00:00.000Z');
   });
 });

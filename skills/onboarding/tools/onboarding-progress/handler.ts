@@ -13,7 +13,12 @@
 // three document topics are closed.
 
 import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skills/types.js';
-import type { OnboardingService } from '../../../../src/onboarding/onboarding-service.js';
+import {
+  UNKNOWN_DEEP_DIVE_SNAPSHOT,
+  type DeepDiveSnapshot,
+  type OnboardingService,
+} from '../../../../src/onboarding/onboarding-service.js';
+import { isDraftsNewsOut } from '../../../../src/onboarding/drafts-announcement.js';
 import type { PlaybookSession, PlaybookTopic } from '../../../../src/onboarding/playbook.js';
 import type { TaskRepo } from '../../../../src/db/task-repo.js';
 import type { TaskRow } from '../../../../src/db/queries/tasks.js';
@@ -29,6 +34,7 @@ import { boundTaskFromMetadata } from '../../../../src/agents/resumable-task.js'
 import type { OperatorEvent } from '../../../../src/onboarding/notify-operator.js';
 import {
   DECLINED_TAG,
+  isDeepDiveTask,
   isOpenTask,
   listChildren,
   ONGOING_RHYTHM_SESSION,
@@ -38,7 +44,7 @@ import {
   type TopicSubtask,
 } from '../../../../src/onboarding/subtasks.js';
 
-const OPS = ['status', 'open_session', 'topic_done', 'greeting_sent', 'operator_notice'] as const;
+const OPS = ['status', 'open_session', 'topic_done', 'greeting_sent', 'operator_notice', 'people_answered', 'drafts_announced'] as const;
 /**
  * The only operator notice the model may raise (#2710): trouble only it can see. Unanswered
  * greetings, expired invitations and blocked sign-ins are raised by the code that detects them,
@@ -48,6 +54,9 @@ const OPS = ['status', 'open_session', 'topic_done', 'greeting_sent', 'operator_
 const TOOL_OPERATOR_EVENTS = ['web_search_failed', 'deep_dive_delivery_failed'] as const;
 const OUTCOMES = ['done', 'declined'] as const;
 const NOTE_MAX = 2000;
+/** How many addresses one people_answered call takes, and the longest an address may be. */
+const PEOPLE_ANSWERED_MAX = 20;
+const EMAIL_MAX = 254;
 const HOMEWORK_TAG = 'onboarding:homework';
 /** How far up a task's parents the root lookup walks before giving up. */
 const ROOT_DEPTH_MAX = 20;
@@ -90,6 +99,8 @@ export class OnboardingProgressHandler implements ToolHandler {
         case 'open_session': return await openSession(deps, input);
         case 'topic_done': return await topicDone(deps, input);
         case 'greeting_sent': return await greetingSent(deps);
+        case 'people_answered': return await peopleAnswered(deps, input);
+        case 'drafts_announced': return await draftsAnnounced(deps);
         default: return await operatorNotice(deps, input);
       }
     } catch (err) {
@@ -97,11 +108,6 @@ export class OnboardingProgressHandler implements ToolHandler {
       return fail(err instanceof Error ? err.message : String(err));
     }
   }
-}
-
-/** A standalone deep-dive review task: tagged deep-dive and made by onboarding (a tag alone is spoofable). */
-function isDeepDiveTask(task: TaskRow): boolean {
-  return task.tags.includes(DEEP_DIVE_TASK_TAG) && task.createdBy === ONBOARDING_CREATED_BY;
 }
 
 /**
@@ -204,7 +210,26 @@ async function completeIfDone({ svc, repo, parent, ctx }: Deps): Promise<boolean
   }
   await repo.completeTask(parent.id, 'Onboarding complete: every topic is done.', ctx.agentId);
   ctx.log.info({ taskId: parent.id }, 'onboarding: complete');
+  await warnIfDraftsUnannounced({ svc, parent, ctx });
   return true;
+}
+
+/**
+ * Onboarding just completed: the watcher stops with it, so drafts that were ready but never
+ * announced (in the conversation or by email) will not be announced now. Says so in the log; the
+ * drafts themselves stay in /meetings/onboarding/deep-dive/. Never throws: completion stands.
+ */
+async function warnIfDraftsUnannounced({ svc, parent, ctx }: Pick<Deps, 'svc' | 'parent' | 'ctx'>): Promise<void> {
+  try {
+    const state = await svc.readState();
+    if (state === null || state.taskId !== parent.id || state.draftsReadyAt == null || isDraftsNewsOut(state)) return;
+    ctx.log.warn(
+      { taskId: parent.id, draftsReadyAt: state.draftsReadyAt },
+      'onboarding: complete, but the deep-dive drafts were never announced (in the conversation or by email); nothing will announce them now',
+    );
+  } catch (err) {
+    ctx.log.warn({ err, taskId: parent.id }, 'onboarding: complete, but could not read whether the deep-dive drafts were announced');
+  }
 }
 
 async function status(deps: Deps): Promise<ToolResult> {
@@ -217,13 +242,15 @@ async function status(deps: Deps): Promise<ToolResult> {
   } catch (err) {
     ctx.log.warn({ err, taskId: parent.id }, 'onboarding: completing the onboarding task failed during status — topics still returned');
   }
-  const [playbook, children, name, state, setup, mailboxConnected] = await Promise.all([
+  const [playbook, children, name, state, setup, mailboxConnected, deepDive, suggestedPeople] = await Promise.all([
     svc.playbook(),
     listChildren(repo, parent.id),
     svc.principalDisplayName(),
     svc.readState(),
     svc.setupContext(),
     isMailboxConnected(ctx),
+    deepDiveSnapshot(deps),
+    svc.suggestedPeople(),
   ]);
   // The weekly section is for recurring sessions after onboarding, not onboarding topics.
   const sessions = offeredSessions(parent, playbook);
@@ -255,6 +282,8 @@ async function status(deps: Deps): Promise<ToolResult> {
       setupFor: setup.setupFor,
       operatorName: setup.operatorName,
       onboardingComplete,
+      deepDive,
+      suggestedPeople,
     },
   };
 }
@@ -329,6 +358,16 @@ async function topicDone(deps: Deps, input: Record<string, unknown>): Promise<To
   return { success: true, data: { topicId, sessionId: sub.sessionId, outcome, onboardingComplete } };
 }
 
+/** The deep dive for status. An unreadable one reads as not started, with a warning: status must still answer. */
+async function deepDiveSnapshot({ svc, parent, ctx }: Deps): Promise<DeepDiveSnapshot> {
+  try {
+    return await svc.deepDiveSnapshot(new Date());
+  } catch (err) {
+    ctx.log.warn({ err, taskId: parent.id }, 'onboarding-progress: could not read the deep-dive state — reporting it as not started');
+    return { ...UNKNOWN_DEEP_DIVE_SNAPSHOT };
+  }
+}
+
 /** Whether any principal mailbox is connected. A directory error reads as not connected. */
 async function isMailboxConnected(ctx: ToolContext): Promise<boolean> {
   if (!ctx.mailboxDirectory) return false;
@@ -344,6 +383,30 @@ async function greetingSent({ svc }: Deps): Promise<ToolResult> {
   const at = await svc.markGreetingSent();
   if (!at) return fail('Onboarding has no recorded state, so the greeting cannot be recorded.');
   return { success: true, data: { recorded: true } };
+}
+
+/** 1 to PEOPLE_ANSWERED_MAX strings that each look like an address; null when the input is not that. */
+function addressList(v: unknown): string[] | null {
+  if (!Array.isArray(v) || v.length === 0 || v.length > PEOPLE_ANSWERED_MAX) return null;
+  if (!v.every((e) => typeof e === 'string' && e.includes('@') && e.length <= EMAIL_MAX)) return null;
+  return v as string[];
+}
+
+async function peopleAnswered({ svc }: Deps, input: Record<string, unknown>): Promise<ToolResult> {
+  const emails = addressList(input.emails);
+  if (!emails) return fail(`people_answered requires emails: 1 to ${PEOPLE_ANSWERED_MAX} addresses, each containing @`);
+  return recordedResult(await svc.recordPeopleAnswered(emails));
+}
+
+async function draftsAnnounced({ svc }: Deps): Promise<ToolResult> {
+  const result = await svc.recordDraftsAnnounced(new Date());
+  if (result === 'no_drafts') return { success: true, data: { recorded: false, reason: 'no drafts delivered yet' } };
+  return recordedResult(result === 'recorded');
+}
+
+/** Nothing recorded is not a failure: there is no onboarding state and nothing for the model to retry. */
+function recordedResult(recorded: boolean): ToolResult {
+  return { success: true, data: recorded ? { recorded } : { recorded, reason: 'no onboarding state' } };
 }
 
 async function operatorNotice({ svc, parent }: Deps, input: Record<string, unknown>): Promise<ToolResult> {

@@ -48,3 +48,8 @@ export const BUSY_WAKE_RETRIES = 10;
 
 /** The session id of the first conversation (the playbook's opening session). */
 export const FIRST_CONVERSATION_SESSION = 'first-conversation';
+
+/** The principal counts as in a live conversation when their last turn was less than this long ago (#2862). */
+export const LIVE_CONVERSATION_MINUTES = 15;
+/** How long the drafts news is held for a principal who has not started the conversation, in hours (#2862). */
+export const UNSTARTED_DRAFTS_HOLD_HOURS = 24;

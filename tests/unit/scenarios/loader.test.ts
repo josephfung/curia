@@ -190,6 +190,15 @@ describe('loadScenarioCase', () => {
     });
   });
 
+  it('loads seed.onboarding.deep_dive: the deep dive\'s stage and whether its drafts were announced (#2862)', () => {
+    const withDeepDive = (block: string) => VALID.replace('seed:\n', `seed:\n  onboarding:\n    task: ${WAKE_TASK_ID}\n    deep_dive: ${block}\n`);
+    const c = loadScenarioCase(write('deep-dive.yaml', withDeepDive('{ status: delivered, announced: false }')));
+    expect(c.seed.onboarding).toEqual({ taskId: WAKE_TASK_ID, topics: [], deepDive: { status: 'delivered', announced: false } });
+    expect(resolveDatePlaceholders(c.seed, 'America/Toronto').onboarding).toEqual(c.seed.onboarding);
+    expect(() => loadScenarioCase(write('dd-bad-status.yaml', withDeepDive('{ status: done, announced: false }')))).toThrow(/deep_dive.*status/);
+    expect(() => loadScenarioCase(write('dd-no-announced.yaml', withDeepDive('{ status: scanning }')))).toThrow(/announced/);
+  });
+
   it.each([
     ['a follow-up whose after is not a trigger', 'after: later\n    from: principal\n    content: "wait"', /first_tool_call or \{ ms: N \}/],
     ['a follow-up delay of zero', 'after: { ms: 0 }\n    from: principal\n    content: "wait"', /integer from 1 to/],
