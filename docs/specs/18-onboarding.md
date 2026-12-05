@@ -556,7 +556,7 @@ confirmed in one line; a vague "later" gets two concrete times, once.
 
 | Tool | Does | Risk |
 |---|---|---|
-| `onboarding-progress` | `status` (open and done topics with their playbook text, mailbox connected, greeting sent, who Setup was for, the operator's name, the deep dive as `deepDive` (stage, minutes since it started, summary ready, announced: true once the drafts news was given or its email wake recorded; read as not started if its state is unreadable), and up to five `suggestedPeople` from the history summary (two-way correspondents by volume, then recurring-meeting attendees; never Curia's or the principal's addresses or anyone already answered; empty if any of those cannot be read)); `open_session` (create a later session's topics; idempotent); `topic_done` (done or declined, with a note); `greeting_sent`; `people_answered` (the addresses the principal answered about, so they are not suggested again); `drafts_announced` (the drafts news was given, in the conversation or by email; records nothing before any drafts were delivered); `operator_notice`. Onboarding completes when the Ongoing rhythm topics exist and every topic subtask is closed, checked after each `topic_done` and on every `status`; completing with drafts ready but never announced logs a warning | low |
+| `onboarding-progress` | `status` (open and done topics with their playbook text, mailbox connected, greeting sent, who Setup was for, the operator's name, the deep dive as `deepDive` (stage, minutes since it started, summary ready, announced: true once the drafts news was given or its email wake recorded; announcementRecorded: `drafts_announced` recorded since the current run started, so a later wake does not email them again; read as not started if its state is unreadable), and up to five `suggestedPeople` from the history summary (two-way correspondents by volume, then recurring-meeting attendees; never Curia's or the principal's addresses or anyone already answered; empty if any of those cannot be read)); `open_session` (create a later session's topics; idempotent); `topic_done` (done or declined, with a note); `greeting_sent`; `people_answered` (the addresses the principal answered about, so they are not suggested again); `drafts_announced` (the drafts news was given, in the conversation or by email; records nothing before any drafts were delivered); `operator_notice`. Onboarding completes when the Ongoing rhythm topics exist and every topic subtask is closed, checked after each `topic_done` and on every `status`; completing with drafts ready but never announced logs a warning | low |
 | `office-tone-update` | Writes `tone.style` and/or `tone.verbosity` (0 to 100). No other agent writes tone | low |
 | `onboarding-triage-release` | Lifts the triage hold, live, then counts each mailbox's unread backlog before its start line ([backlog offer](#the-backlog-offer)). Refused until the inbox topic is done; a declined topic leaves triage held | low |
 | `onboarding-start` | A start the principal asked for | low |
@@ -570,8 +570,9 @@ limit.
 is already live, so principal-authorized writes apply without an approval prompt.
 
 **Voice.** Before a voice session the coordinator parks an agenda (`meeting-agenda-park`)
-from the open topics, their playbook text and, for "Tell me about yourself", the research
-brief, with the onboarding task as its owner. The call loads it (#2359). Choices made on the
+from the open topics (at most 10, the last ones joined if more are open), a short summary of
+each topic rather than its full playbook text and, for "Tell me about yourself", the research
+brief, within the tool's 6,000-character context, with the onboarding task as its owner. The call loads it (#2359). Choices made on the
 call are applied through `async-offramp` with a live-turn grant (#2495); the minutes
 follow-up marks covered topics done.
 
