@@ -30,6 +30,8 @@ vi.mock('./pages/chat/useChatSession.js', () => ({
     sending: false,
     hasMore: false,
     loadingHistory: false,
+    historyLoaded: true,
+    connectionError: null,
     send: mocks.send,
     loadMore: vi.fn(async () => {}),
   }),
@@ -55,6 +57,7 @@ vi.mock('./pages/DashboardPage', async () => {
 });
 
 const { router } = await import('./router');
+const { CHAT_GREETING } = await import('./pages/ChatPage');
 const { takeHandedOffQuestion } = await import('./pages/chat/ask-handoff.js');
 
 let root: Root | null = null;
@@ -120,6 +123,15 @@ describe('chat handoff through the real router (#2351)', () => {
     await openApp('/chat?q=Email+the+board+deck+to+someone&t=1');
     await waitForSelector('.chat-page');
     await settle();
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+
+  it('greets on an empty thread instead of opening blank (#2864)', async () => {
+    await openApp('/chat');
+    await waitForSelector('.chat-page');
+    await settle();
+    const bubbles = [...document.querySelectorAll('.msg-bubble.agent')].map((el) => el.textContent);
+    expect(bubbles).toEqual([CHAT_GREETING.text]);
     expect(mocks.send).not.toHaveBeenCalled();
   });
 

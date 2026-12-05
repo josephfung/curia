@@ -172,7 +172,6 @@ afterEach(() => {
   container = null;
   vi.unstubAllGlobals();
   vi.clearAllMocks();
-  localStorage.removeItem('curia:onboarding:welcome-banner-pending');
   probeSetupStep = null;
 });
 
@@ -313,41 +312,6 @@ describe('useChatSession catch-up', () => {
     expect(container?.querySelector('[data-testid="sending"]')?.textContent).toBe('yes');
     expect(texts().filter((text) => text === 'Done.')).toHaveLength(1);
     expect(texts().filter((text) => text === 'ok')).toHaveLength(2);
-  });
-
-  it('posts the onboarding kickoff once when the tab comes online during load', async () => {
-    history = [];
-    localStorage.setItem('curia:onboarding:welcome-banner-pending', '1');
-    let releaseHistory: () => void = () => {};
-    const historyGate = new Promise<Response>((resolve) => {
-      releaseHistory = () => resolve(json(200, { messages: [], hasMore: false }));
-    });
-    let posts = 0;
-    apiFetch.mockImplementation((path: string) => {
-      if (String(path).startsWith('/api/chat/conversation')) {
-        return Promise.resolve(json(200, { conversationId: 'conv-1' }));
-      }
-      if (String(path).startsWith('/api/chat/history')) return historyGate;
-      if (String(path) === '/api/chat/messages') {
-        posts += 1;
-        return Promise.resolve(json(202, { conversationId: 'conv-1' }));
-      }
-      return Promise.resolve(json(404, {}));
-    });
-    container = document.createElement('div');
-    document.body.appendChild(container);
-    root = createRoot(container);
-    await act(async () => {
-      root!.render(<Probe />);
-    });
-    await flush();
-    window.dispatchEvent(new Event('online'));
-    releaseHistory();
-    await flush();
-    await act(async () => { latestSource().open(); });
-    await flush();
-    expect(posts).toBe(1);
-    expect(texts()).toContain('Just finished setup — say hi!');
   });
 
   it('posts once when two sends start while the thread id is loading', async () => {

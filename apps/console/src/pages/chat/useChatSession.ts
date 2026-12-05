@@ -5,11 +5,7 @@ import { apiFetch } from '../../api.js';
 import { makeMessage, mergeLiveTail, nextReconnectDelayMs, parseSseEvent, pickRecoveredReply } from './chat-utils.js';
 import type { Message, HistoryMessage, SseEvent } from './types.js';
 
-// Onboarding kickoff. Its only writer was the old setup wizard (removed in #2358); what the
-// principal's first conversation starts with is #2360's, so nothing sets it today.
-const ONBOARDING_KICKOFF_KEY = 'curia:onboarding:welcome-banner-pending';
 const LEGACY_CONVERSATION_KEY = 'curia:chat:conversationId';
-const KICKOFF_TEXT = 'Just finished setup — say hi!';
 const CANT_REACH_TEXT = "Can't reach Curia, retrying";
 /** Reconnect when no SSE bytes, including the data ping, have arrived. */
 const STREAM_SILENCE_MS = 60_000;
@@ -154,19 +150,6 @@ export function useChatSession(options: ChatSessionOptions = {}): ChatSession {
   // One identical SSE reply is dropped after catch-up already rendered it.
   // A later repeat is a real message and is kept.
   const suppressNextReply = useRef<string | null>(null);
-
-  const pendingKickoff = useRef(
-    (() => {
-      if (typeof window === 'undefined') return false;
-      try {
-        // getItem throws SecurityError in Safari private mode. The key stays
-        // until the kickoff is actually sent, so a cancelled open can retry.
-        return localStorage.getItem(ONBOARDING_KICKOFF_KEY) !== null;
-      } catch {
-        return false;
-      }
-    })(),
-  );
 
   const appendEvent = useCallback((parsed: SseEvent) => {
     if (parsed.kind === 'user') {
@@ -350,7 +333,7 @@ export function useChatSession(options: ChatSessionOptions = {}): ChatSession {
     return conversationPromise.current;
   }, [navigate]);
 
-  const loadInitialHistory = useCallback(async (convId: string): Promise<boolean> => {
+  const loadInitialHistory = useCallback(async (convId: string): Promise<void> => {
     setLoadingHistory(true);
     try {
       const res = await apiFetch(
@@ -365,7 +348,7 @@ export function useChatSession(options: ChatSessionOptions = {}): ChatSession {
       }
       const data = (await res.json()) as HistoryResponse;
       setHistoryLoaded(true);
-      if (data.messages.length === 0) return false;
+      if (data.messages.length === 0) return;
       const loaded = historyToMessages(data.messages);
       // The stream opens after this load, so the only rows already on screen
       // are this tab's own: the page replaces them and keeps a send in flight.
@@ -374,7 +357,6 @@ export function useChatSession(options: ChatSessionOptions = {}): ChatSession {
       setHasMore(data.hasMore);
       const first = data.messages[0];
       if (first) oldestTimestamp.current = first.timestamp;
-      return true;
     } finally {
       setLoadingHistory(false);
     }
@@ -589,7 +571,7 @@ export function useChatSession(options: ChatSessionOptions = {}): ChatSession {
       console.error('[useChatSession] failed to clear the legacy conversation id:', err);
     }
     // True while an open is waiting on history. resume() must not start a
-    // second one: both would see an empty thread and post the kickoff.
+    // second one alongside it.
     let opening = false;
 
     const openThread = (attempt = 0) => {
@@ -602,23 +584,11 @@ export function useChatSession(options: ChatSessionOptions = {}): ChatSession {
         try {
           const id = await ensureConversationId();
           if (cancelled) return;
-          const hadHistory = await loadInitialHistory(id);
+          await loadInitialHistory(id);
           if (cancelled) return;
           threadReady.current = true;
           setConnectionError(null);
           if (document.visibilityState === 'visible') openStream(id);
-          // Read here, not at effect start. A cancelled run leaves the flag
-          // for the next one. A wizard re-run must not post "say hi" into a
-          // thread that already has messages.
-          if (pendingKickoff.current && !hadHistory) {
-            pendingKickoff.current = false;
-            try {
-              localStorage.removeItem(ONBOARDING_KICKOFF_KEY);
-            } catch (err) {
-              console.error('[useChatSession] failed to clear onboarding kickoff flag:', err);
-            }
-            void send(KICKOFF_TEXT);
-          }
         } catch (err) {
           if (err instanceof SessionEnded) return;
           console.error('[useChatSession] failed to open the shared thread:', err);

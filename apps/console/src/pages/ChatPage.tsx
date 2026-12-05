@@ -9,11 +9,26 @@ import { useChatSession } from './chat/useChatSession.js';
 import { useVoiceCall } from './chat/useVoiceCall.js';
 import { VoiceCallBar } from './chat/VoiceCallBar.js';
 import { useHandedOffQuestion } from './chat/ask-handoff.js';
+import { useEmptyThreadGreeting } from './chat/useEmptyThreadGreeting.js';
+import type { Message } from './chat/types.js';
+
+/**
+ * Curia's opening line on a thread with no history (#2864). Chat is where the principal
+ * lands after setup, so it opens the first conversation instead of leaving the page blank.
+ */
+export const CHAT_GREETING: Message = {
+  id: 'chat-greeting',
+  kind: 'agent',
+  text: "Hi, I'm Curia. I'm here to take work off your plate: email, calendar and follow-ups. "
+    + "A good place to start is how you like to work: how brief I should be, and when to check "
+    + 'with you before I act. Or ask me anything.',
+};
 
 export default function ChatPage() {
   const [theme, setTheme] = useTheme();
   const [mobileOpen, setMobileOpen] = useState(false);
-  const { messages, sending, hasMore, loadingHistory, connectionError, send, loadMore } = useChatSession();
+  const { messages, sending, hasMore, loadingHistory, historyLoaded, connectionError, send, loadMore } = useChatSession();
+  const greet = useEmptyThreadGreeting({ messages, historyLoaded, hasMore });
   const voiceCall = useVoiceCall();
   useHandedOffQuestion(send);
 
@@ -37,7 +52,7 @@ export default function ChatPage() {
               <p className="chat-connection" role="status">{connectionError}</p>
             )}
             <ChatThread
-              messages={messages}
+              messages={greet ? [CHAT_GREETING, ...messages] : messages}
               hasMore={hasMore}
               loadingHistory={loadingHistory}
               loadMore={loadMore}
