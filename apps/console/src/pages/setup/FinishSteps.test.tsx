@@ -15,7 +15,7 @@ vi.mock('@tanstack/react-router', () => ({
   ),
 }));
 
-const { StartStep } = await import('./FinishSteps.js');
+const { ApplyStep, StartStep } = await import('./FinishSteps.js');
 
 const READY: Checklist = { setupFor: 'self', tasks: [], setupComplete: true, missing: [] };
 
@@ -48,6 +48,7 @@ function stubStart(start: (body: unknown) => { status: number; body: unknown }, 
     const json = (r: { status: number; body: unknown }) => new Response(JSON.stringify(r.body), { status: r.status, headers: { 'content-type': 'application/json' } });
     if (path === '/api/setup/complete') return json({ status: 200, body: { inSetup: false } });
     if (path === '/api/system') return json(system);
+    if (path === '/api/identity') return json({ status: 200, body: { configured: true, identity: { assistant: { name: 'Sam Curia' } } } });
     if (path === '/api/onboarding/start') {
       const body: unknown = JSON.parse(String(init?.body));
       startBodies.push(body);
@@ -112,7 +113,10 @@ describe('StartStep — Start onboarding', () => {
     await act(async () => { confirm.click(); });
     await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
     expect(bodies).toEqual([{ confirmWorkingPrincipal: false }, { confirmWorkingPrincipal: true }]);
-    expect(host!.textContent).toContain('Curia has said hello on Signal.');
+    // Start only hands the greeting over, so the line says it is on its way, by the chosen name (#2863).
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect(host!.textContent).toContain('Sam is saying hello on Signal. It can take a few minutes to arrive.');
+    expect(host!.textContent).not.toContain('has said hello');
   });
 
   it('starts even when the server’s start time can’t be read, and says a restart can’t be watched', async () => {
@@ -141,5 +145,76 @@ describe('StartStep — Start onboarding', () => {
     await render('other', 'signal');
     await clickButton('Start onboarding');
     expect(host!.textContent).toContain('Onboarding has already started.');
+  });
+});
+
+describe('ApplyStep — the restart (#2863)', () => {
+  const booted = (at: string) => new Response(JSON.stringify({ system: { ...SYSTEM.system, bootedAt: at } }), { status: 200, headers: { 'content-type': 'application/json' } });
+  const gateway = () => new Response('', { status: 502 });
+  const OLD = SYSTEM.system.bootedAt;
+  const NEW = '2026-11-21T00:05:00.000Z';
+
+  async function renderApply(checklist: Checklist, opts: { slowAfterMs?: number } = {}): Promise<{ onSaved: ReturnType<typeof vi.fn> }> {
+    const onSaved = vi.fn(async () => {});
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => {
+      root!.render(<ApplyStep checklist={checklist} onSaved={onSaved} onContinue={() => {}} pollIntervalMs={5} slowAfterMs={opts.slowAfterMs ?? 10_000} />);
+    });
+    return { onSaved };
+  }
+
+  async function settle(ms: number): Promise<void> {
+    await act(async () => { await new Promise((r) => setTimeout(r, ms)); });
+  }
+
+  it('reads a 502 from the restart request as restarting, rides out 502 polls, and resumes by itself', async () => {
+    const polls: Response[] = [gateway(), gateway(), booted(NEW)];
+    vi.stubGlobal('fetch', vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === '/api/system/restart') return gateway();
+      if (path === '/api/system' && init?.signal) return polls.shift() ?? booted(NEW);
+      return booted(OLD);
+    }));
+    const { onSaved } = await renderApply({ ...READY, setupComplete: false });
+    await clickButton('Apply and restart');
+    expect(host!.textContent).toContain('Restarting…');
+    expect(host!.textContent).not.toContain('502');
+    await settle(60);
+    expect(host!.textContent).toContain('Restarted. Every step was checked again.');
+    expect(onSaved).toHaveBeenCalledOnce();
+  });
+
+  it('keeps waiting past the usual ceiling, saying it’s slow, instead of failing', async () => {
+    let back = false;
+    vi.stubGlobal('fetch', vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === '/api/system/restart') return new Response('{}', { status: 202, headers: { 'content-type': 'application/json' } });
+      if (path === '/api/system' && init?.signal) return back ? booted(NEW) : gateway();
+      return booted(OLD);
+    }));
+    await renderApply({ ...READY, setupComplete: false }, { slowAfterMs: 20 });
+    await clickButton('Apply and restart');
+    await settle(60);
+    expect(host!.textContent).toContain('taking longer than usual');
+    expect(host!.querySelector('[role="alert"]')).toBeNull();
+    back = true;
+    await settle(30);
+    expect(host!.textContent).toContain('Restarted. Every step was checked again.');
+  });
+
+  it('after the restart, lists each required step still open with its reason', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === '/api/system/restart') return new Response('{}', { status: 202, headers: { 'content-type': 'application/json' } });
+      return init?.signal ? booted(NEW) : booted(OLD);
+    }));
+    const tasks = [
+      { id: 'voice', label: 'Voice', optional: false, status: 'pending' as const, detail: 'The speech service isn’t reachable.', credential_how_to: null, docs_url: null },
+      { id: 'web_research', label: 'Search', optional: true, status: 'pending' as const, detail: 'x', credential_how_to: null, docs_url: null },
+    ];
+    await renderApply({ setupFor: 'self', tasks, setupComplete: false, missing: ['voice'] });
+    await clickButton('Apply and restart');
+    await settle(30);
+    expect(host!.textContent).toContain('Voice: The speech service isn’t reachable.');
+    expect(host!.textContent).not.toContain('Search:');
   });
 });

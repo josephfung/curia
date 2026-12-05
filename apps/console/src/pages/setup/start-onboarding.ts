@@ -148,9 +148,39 @@ export function unreachableText(route: MessagingRoute | null, principal: string)
   return `Curia can’t reach ${principal} on ${label} yet. Check that the ${label} channel is on in Channels and that ${principal}’s ${label} details are on their contact.`;
 }
 
-/** What Curia did on a messaging route other than the app. */
-export function helloText(route: MessagingRoute | null): string | null {
-  return route && route !== 'app' ? `Curia has said hello on ${ROUTE_LABEL[route]}.` : null;
+/**
+ * What Curia is doing on a messaging route other than the app. Start only hands the greeting to
+ * Curia, which writes and sends it a little later, so this says it is on its way, never that it
+ * arrived (#2863). `assistantName` is the first name chosen in Setup; null reads "Curia".
+ */
+export function helloText(route: MessagingRoute | null, assistantName: string | null): string | null {
+  if (!route || route === 'app') return null;
+  return `${assistantName ?? 'Curia'} is saying hello on ${ROUTE_LABEL[route]}. It can take a few minutes to arrive.`;
+}
+
+/** The assistant's first name from GET /api/identity ("Sam" from "Sam Curia"), or null until read or on a failure. */
+export function useAssistantFirstName(enabled: boolean): string | null {
+  const [name, setName] = useState<string | null>(null);
+  useEffect(() => {
+    if (!enabled) return;
+    const ctrl = new AbortController();
+    void (async () => {
+      try {
+        const res = await apiFetch('/api/identity', { signal: ctrl.signal });
+        if (!res.ok) throw new Error(await errorMessage(res));
+        const data = await res.json() as { identity?: { assistant?: { name?: unknown } } };
+        const full = data.identity?.assistant?.name;
+        const first = typeof full === 'string' ? full.trim().split(/\s+/)[0] : '';
+        if (!ctrl.signal.aborted && first) setName(first);
+      } catch (err) {
+        if (ctrl.signal.aborted) return;
+        // The hello line falls back to "Curia"; nothing else depends on the name.
+        console.error('[onboarding] could not read the assistant’s name:', err);
+      }
+    })();
+    return () => ctrl.abort();
+  }, [enabled]);
+  return name;
 }
 
 type StartBody =

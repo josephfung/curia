@@ -98,8 +98,10 @@ function StepMessage({ msg }: { msg: { notice?: string; error?: string } | undef
 /**
  * keyLocation: where the API key is entered, for the two lines that send the operator
  * there. Settings says "under Channels → Email"; the Setup page says "in the Email step".
+ * restartAction: shown after the "Restart Curia" line, so a page that has a restart step can
+ * link to it (#2863).
  */
-export function NylasSignInSetupSection({ keyLocation = 'under Channels → Email' }: { keyLocation?: string } = {}) {
+export function NylasSignInSetupSection({ keyLocation = 'under Channels → Email', restartAction }: { keyLocation?: string; restartAction?: ReactNode } = {}) {
   const [status, setStatus] = useState<SignInStatus | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   // True while any action or the first-load chain's steps run (see hold()).
@@ -262,7 +264,7 @@ export function NylasSignInSetupSection({ keyLocation = 'under Channels → Emai
       : (status.detail || 'Sign-in is not set up yet.');
     summary = (
       <div className="settings-callout settings-callout-readonly" role="status">
-        <p><strong>Not ready.</strong> {why} {checkAgain}</p>
+        <p><strong>Not ready.</strong> {why} {status.reason === 'restart_required' && restartAction} {checkAgain}</p>
       </div>
     );
   }

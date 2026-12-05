@@ -27,17 +27,18 @@ export function assistantFullName(firstName: string): string {
 
 // Default email signature from a first name. Pre-populated into the signature
 // field (not just shown as a placeholder) so a fresh install ships with a
-// sensible signature the operator can keep or edit:
+// sensible signature the operator can keep or edit. The 🤖 tells recipients at a
+// glance that they are writing to an assistant (#2863):
 //
 //   --
-//   Sam Curia
+//   Sam Curia 🤖
 //   Digital EA
 //
 // NOTE: `defaultSignature(DEFAULT_ASSISTANT_FIRST_NAME)` must match the seed
 // `DEFAULT_OFFICE_IDENTITY.assistant.emailSignature` in src/identity/defaults.ts
 // — that backend seed is what the wizard actually loads on a fresh install.
 export function defaultSignature(firstName: string): string {
-  return `--\n${assistantFullName(firstName)}\nDigital EA`;
+  return `--\n${assistantFullName(firstName)} 🤖\nDigital EA`;
 }
 
 // The signature the gateway sends when the signature field is empty: the assistant's

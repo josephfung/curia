@@ -1,8 +1,9 @@
 // The channel steps (#2358): Email, Messaging, Voice, and the Business Apps steps, Email &
-// calendar and Google Workspace (#2683). Each takes its credentials inline (ChannelForms.tsx)
+// calendar and Google Workspace (#2683). Both email steps carry the Nylas sign-in panel (#2863). Each takes its credentials inline (ChannelForms.tsx)
 // and shows its live check from the Setup checklist.
 // Messaging and Voice also save the route the operator picks, which their checks read.
 import { useEffect, useRef, useState, type JSX } from 'react';
+import { Link } from '@tanstack/react-router';
 import { ConnectWithGoogle } from '../../components/ConnectWithGoogle.js';
 import { EmailAccountsSection } from '../../components/EmailAccountsSection.js';
 import { NylasSignInSetupSection } from '../../components/NylasSignInSetupSection.js';
@@ -93,9 +94,15 @@ function TaskStatus({ task }: { task: ChecklistTask | undefined }): JSX.Element 
 // operator somewhere Setup doesn't let them go (Settings is behind Setup).
 const NYLAS_KEY_FIELD: readonly FieldSpec[] = [{ key: 'nylas_api_key', label: 'Nylas API key', hint: 'from dashboard-v3.nylas.com' }];
 
+/** For the Nylas panel's "Restart Curia" line: a key saved after boot needs Apply & restart. */
+const APPLY_LINK = <Link to="/setup" search={{ step: 'apply' }}>Go to Apply &amp; restart</Link>;
+
 export function EmailStep({ task, onSaved, onContinue, onHelp }: StepProps): JSX.Element {
   const [error, setError] = useState<string | null>(null);
   const save = useSaveAndContinue(onContinue);
+  // The Nylas panel reads the key itself; remount it after a save so it checks again and
+  // registers the callback (#2863: Connect with Google stayed off until the later step did).
+  const [keyVersion, setKeyVersion] = useState(0);
 
   // Connect with Google adds Curia's mailbox on the server, then restarts Curia, without
   // turning the channel on. So on arrival turn it on if the key and a mailbox are both
@@ -136,8 +143,11 @@ export function EmailStep({ task, onSaved, onContinue, onHelp }: StepProps): JSX
         fields={NYLAS_KEY_FIELD}
         ref={save.register('key')}
         incompleteNote="Saved. Now connect Curia’s mailbox below."
-        onChanged={onSaved}
+        onChanged={async () => { setKeyVersion((v) => v + 1); await onSaved(); }}
       />
+      <div className="setup-panel">
+        <NylasSignInSetupSection key={keyVersion} keyLocation="in the field above" restartAction={APPLY_LINK} />
+      </div>
       <div className="setup-section">
         <span className="setup-section-label">Curia’s mailbox</span>
         <span className="setup-hint">Connect a Google account for Curia to send from. It starts when you apply and restart.</span>
@@ -169,7 +179,7 @@ export function SignInStep({ task, principal, onSaved, onContinue, onHelp }: Ste
         onChanged={async () => { setKeyVersion((v) => v + 1); await onSaved(); }}
       />
       <div className="setup-panel">
-        <NylasSignInSetupSection key={keyVersion} keyLocation="in the field above" />
+        <NylasSignInSetupSection key={keyVersion} keyLocation="in the field above" restartAction={APPLY_LINK} />
       </div>
       <div className="setup-actions">
         <ConnectWithGoogle target="principal" hideUnlessReady />

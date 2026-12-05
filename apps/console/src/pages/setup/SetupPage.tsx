@@ -22,6 +22,7 @@ import {
   nextStep,
   principalLabel,
   stepMark,
+  stepReason,
   STEPS,
   type Checklist,
   type StepId,
@@ -207,6 +208,7 @@ export default function SetupPage(): JSX.Element {
           const heading = label !== lastGroup ? <div className="setup-group" key={`g-${s.group}`}>{label}</div> : null;
           lastGroup = label;
           const mark = stepMark(s.id, checklist);
+          const reason = stepReason(s.id, checklist);
           return (
             <div key={s.id}>
               {heading}
@@ -217,8 +219,11 @@ export default function SetupPage(): JSX.Element {
                 onClick={() => goTo(s.id)}
               >
                 <span className="setup-dot" aria-hidden="true">{mark === 'done' ? '✓' : ''}</span>
-                {s.name}
-                <span className="sr-only">{mark === 'done' ? ' (done)' : mark === 'attention' ? ' (needs a restart)' : mark === 'locked' ? ' (locked)' : ''}</span>
+                <span className="setup-step-text">
+                  {s.name}
+                  <span className="sr-only">{mark === 'done' ? ' (done)' : mark === 'attention' ? ' (needs a restart)' : mark === 'locked' ? ' (locked)' : ''}</span>
+                  {reason && <span className="setup-step-why" title={reason}>{reason}</span>}
+                </span>
               </button>
             </div>
           );

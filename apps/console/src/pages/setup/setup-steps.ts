@@ -107,6 +107,19 @@ export function stepMark(step: StepId, checklist: Checklist | null): StepMark {
 }
 
 /**
+ * Why a required step has no ✓ yet, for the step list (#2863): its check's own reason, so a
+ * step that looks finished says what is still missing. Null for a done step, the extras, the
+ * two Finish steps, and before the checklist loads. A step waiting only for the restart says so.
+ */
+export function stepReason(step: StepId, checklist: Checklist | null): string | null {
+  if (!checklist || isExtra(step) || step === 'apply' || step === 'start') return null;
+  const task = checklist.tasks.find((t) => t.id === step);
+  if (!task || task.status === 'done') return null;
+  if (task.restart_required) return 'Waiting for Apply & restart.';
+  return task.detail ?? null;
+}
+
+/**
  * An extra is ticked only once it has something set up: the Tavily key. Working style and Capabilities are never ticked: their checks are always done
  * (the defaults are fine), so a tick would say nothing about whether the operator chose
  * anything.

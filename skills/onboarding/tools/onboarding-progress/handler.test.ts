@@ -340,6 +340,21 @@ describe('onboarding-progress', () => {
     expect(result.data).toMatchObject({ setupFor: 'other', operatorName: 'Jordan Operator' });
   });
 
+  it('status gives the assistant’s first name to introduce itself by (#2863)', async () => {
+    const w = makeWorld();
+    const identity = (name: string) => ({ get: () => ({ assistant: { name } }) }) as unknown as ToolContext['officeIdentityService'];
+    const named = await w.run({ op: 'status' }, { officeIdentityService: identity('Sam Curia') });
+    if (!named.success) throw new Error(named.error);
+    expect(named.data).toMatchObject({ assistantFirstName: 'Sam' });
+    // No identity service, or a blank name: null, never a guess.
+    const none = await w.run({ op: 'status' });
+    if (!none.success) throw new Error(none.error);
+    expect(none.data).toMatchObject({ assistantFirstName: null });
+    const blank = await w.run({ op: 'status' }, { officeIdentityService: identity('  ') });
+    if (!blank.success) throw new Error(blank.error);
+    expect(blank.data).toMatchObject({ assistantFirstName: null });
+  });
+
   it('status reads an unreadable mailbox directory as not connected', async () => {
     const w = makeWorld();
     const mailboxDirectory = { list: vi.fn(async () => { throw new Error('directory down'); }) };

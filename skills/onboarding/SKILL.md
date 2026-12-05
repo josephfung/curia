@@ -20,7 +20,7 @@ The onboarding task's subtasks are the topics. The playbook (`/meetings/onboardi
 
 One short message on the principal's channel, then record it with `onboarding-progress` op `greeting_sent`:
 
-- who you are, and who set you up: `operatorName` from `status`, or "you" when `setupFor` is `self` (with no operator name, say you were set up for them);
+- who you are, by your first name (`assistantFirstName` from `status`), and who set you up: `operatorName` from `status`, or "you" when `setupFor` is `self` (with no operator name, say you were set up for them);
 - a first conversation of about half an hour, so you can learn how they like to work;
 - how to do it: reply here to chat, or tap to call (or call on Signal) for voice.
 

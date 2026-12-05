@@ -170,6 +170,21 @@ describe('MailboxSignInDonePage', () => {
     expect(m).not.toContain('Sign in with an account from that organization');
   });
 
+  it('offers a way back to the Setup step instead of a window to close (#2863)', async () => {
+    await mount('?result=connected&target=principal&restart=0');
+    expect(host.textContent).not.toContain('close this window');
+    expect(host.querySelector('a')?.getAttribute('href')).toBe('/setup?step=mailbox_signin');
+    act(() => root!.unmount()); host.remove();
+    await mount('?result=failed&target=curia&restart=0');
+    expect(host.querySelector('a')?.getAttribute('href')).toBe('/setup?step=email');
+  });
+
+  it('holds the link back while Curia restarts', async () => {
+    fetchMock.mockRejectedValue(new Error('down'));
+    await mount('?result=connected&target=curia&restart=1', { pollIntervalMs: 5, maxWaitMs: 1000 });
+    expect(host.querySelector('a')).toBeNull();
+  });
+
   it('does not poll without restart=1', async () => {
     await mount('?result=connected&target=principal&restart=0', { pollIntervalMs: 5 });
     await wait(30);

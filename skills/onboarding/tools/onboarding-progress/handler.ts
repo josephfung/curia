@@ -207,6 +207,16 @@ async function completeIfDone({ svc, repo, parent, ctx }: Deps): Promise<boolean
   return true;
 }
 
+/**
+ * The first name chosen for the assistant in Setup ("Sam" from "Sam Curia"), so the greeting
+ * introduces it by that name rather than as "Curia" (#2863). Null when the identity service is
+ * not in context or the name is blank; the greeting then goes by the identity block.
+ */
+function assistantFirstName(ctx: ToolContext): string | null {
+  const full = ctx.officeIdentityService?.get().assistant.name ?? '';
+  return full.trim().split(/\s+/)[0] || null;
+}
+
 async function status(deps: Deps): Promise<ToolResult> {
   const { svc, repo, parent, ctx } = deps;
   // A completion that failed after the last topic_done is retried here.
@@ -254,6 +264,7 @@ async function status(deps: Deps): Promise<ToolResult> {
       greetingSent: state?.greetingSentAt != null,
       setupFor: setup.setupFor,
       operatorName: setup.operatorName,
+      assistantFirstName: assistantFirstName(ctx),
       onboardingComplete,
     },
   };

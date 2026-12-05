@@ -22,9 +22,9 @@ export function resultMessage(result: string, target: Target | null): ResultMess
   const whose = target === 'curia' ? "Curia's mailbox" : target === 'principal' ? 'Your mailbox' : 'The mailbox';
   switch (result) {
     case 'connected':
-      return { ok: true, title: 'Connected', body: `${whose} is connected. You can close this window.` };
+      return { ok: true, title: 'Connected', body: `${whose} is connected.` };
     case 'reconnected':
-      return { ok: true, title: 'Reconnected', body: `${whose} was already set up and has been reconnected with a fresh sign-in. You can close this window.` };
+      return { ok: true, title: 'Reconnected', body: `${whose} was already set up and has been reconnected with a fresh sign-in.` };
     case 'expired':
       return { ok: false, title: 'Link expired', body: 'This sign-in link has expired. Ask Curia for a new one.' };
     case 'not_found':
@@ -52,6 +52,17 @@ export function resultMessage(result: string, target: Target | null): ResultMess
     default:
       return { ok: false, title: 'Something went wrong', body: 'Something went wrong with the sign-in and Curia could not tell what happened. Ask Curia for a new link and try again.' };
   }
+}
+
+/**
+ * Where "Back to Curia" goes (#2863). The console's sign-in navigates this same tab here, so
+ * there is no window to close: the link returns to the Setup step the sign-in started from.
+ * Once Setup is over, /setup sends the operator on to the console's home page.
+ */
+export function backHref(target: Target | null): string {
+  if (target === 'curia') return '/setup?step=email';
+  if (target === 'principal') return '/setup?step=mailbox_signin';
+  return '/';
 }
 
 export type RestartState = 'waiting' | 'back' | 'timeout';
@@ -173,6 +184,9 @@ export default function MailboxSignInDonePage(
             {restartState === 'back' && 'Curia is back. Check Channels → Email to confirm the mailbox is running.'}
             {restartState === 'timeout' && 'Curia is taking longer than expected to restart. Please refresh this page in a minute.'}
           </p>
+        )}
+        {(!restart || restartState !== 'waiting') && (
+          <p><a href={backHref(target)}>Back to Curia</a></p>
         )}
       </div>
     </div>
