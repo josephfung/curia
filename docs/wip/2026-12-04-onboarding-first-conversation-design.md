@@ -256,16 +256,13 @@ already asks about cadence.
 - **Unit:** `suggestedPeople` derivation (two-way only, exclusions, cap of five, empty before the
   summary); `deepDive` in `status`; the turn block's deep-dive line; the announcement rule (live
   conversation in the last 15 minutes / on a call / not started / gone → email; exactly once).
-- **Behaviour (scenarios, `tests/scenarios/cases/48*`):** update the cases whose topics moved,
-  and add cases for:
-  - the opening: plan, length, background skim;
-  - reach-you asking one question per message;
-  - the delegation moment producing a first-run result in the conversation;
-  - drafts ready mid-conversation being offered in the conversation and nowhere else;
-  - drafts ready after the principal left arriving as one email with the links;
-  - a Safety-net follow-up being drafted and put to the principal under Ask first.
+- **Behaviour (scenarios):** one new case only: drafts ready mid-conversation are offered in that
+  conversation and nowhere else. Onboarding runs once per install, so the rest is covered by unit
+  tests and a read of the playbook and skill. Existing `48*` cases are updated only where this
+  change breaks them (moved topics), with no new assertions. *Decided 2026-12-04.*
 
-  Paid runs: targeted cases only, with the maintainer's agreement and a cost estimate first.
+  Paid runs: that case plus any broken ones, with the maintainer's agreement and a cost estimate
+  first.
 
 ## Left to the builder
 
