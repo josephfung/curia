@@ -26,8 +26,8 @@ export interface BackfillDeps {
   logger: Logger;
 }
 
-type Source = 'email_participant' | 'calendar_attendee';
-interface Candidate {
+export type Source = 'email_participant' | 'calendar_attendee';
+export interface Candidate {
   email: string;
   name: string;
   source: Source;
@@ -40,7 +40,7 @@ const RESOURCE_DOMAIN = 'resource.calendar.google.com';
  * The correspondents who write both ways (people only), busiest first, then the recurring-meeting
  * attendees not already listed, in the order of how many recurring meetings they attend.
  */
-function candidatesOf(summary: HistorySummary, officeAddresses: readonly string[]): Candidate[] {
+export function backfillCandidates(summary: HistorySummary, officeAddresses: readonly string[]): Candidate[] {
   const principal = new Set(summary.principalAddresses.map(normaliseAddress));
   const office = new Set(officeAddresses.map(normalizeForComparison));
   const usable = (email: string): boolean =>
@@ -75,7 +75,7 @@ export async function backfillContacts(
   summary: HistorySummary,
 ): Promise<{ created: number; existing: number; skipped: number }> {
   const { contactService, logger } = deps;
-  const all = candidatesOf(summary, await deps.officeAddresses());
+  const all = backfillCandidates(summary, await deps.officeAddresses());
   let created = 0;
   let existing = 0;
   let skipped = 0;
