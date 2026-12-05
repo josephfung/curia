@@ -160,16 +160,20 @@ export function helloText(route: MessagingRoute | null, assistantName: string | 
 
 /**
  * The assistant's first name from GET /api/identity ("Sam" from "Sam Curia"), or null until read or on a failure.
- * A failed read (the proxy answers 502 during a restart) is tried again when `retryKey` changes, e.g. once
- * Curia is back; a name already read is kept.
+ * A failed read (the proxy answers 502 during a restart) is tried again on a short backoff, and again when
+ * `retryKey` changes (e.g. once Curia is back), so no restart outcome leaves the line on "Curia"; a name
+ * already read is kept.
  */
+const NAME_RETRY_DELAYS_MS = [2000, 4000, 8000, 16000, 30000];
+
 export function useAssistantFirstName(enabled: boolean, retryKey?: string): string | null {
   const [name, setName] = useState<string | null>(null);
   const read = useRef(false);
   useEffect(() => {
     if (!enabled || read.current) return;
     const ctrl = new AbortController();
-    void (async () => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const attempt = async (n: number): Promise<void> => {
       try {
         const res = await apiFetch('/api/identity', { signal: ctrl.signal });
         if (!res.ok) throw new Error(await errorMessage(res));
@@ -181,9 +185,12 @@ export function useAssistantFirstName(enabled: boolean, retryKey?: string): stri
         if (ctrl.signal.aborted) return;
         // The hello line falls back to "Curia"; nothing else depends on the name.
         console.error('[onboarding] could not read the assistant’s name:', err);
+        const delay = NAME_RETRY_DELAYS_MS[n];
+        if (delay !== undefined) timer = setTimeout(() => { void attempt(n + 1); }, delay);
       }
-    })();
-    return () => ctrl.abort();
+    };
+    void attempt(0);
+    return () => { ctrl.abort(); clearTimeout(timer); };
   }, [enabled, retryKey]);
   return name;
 }

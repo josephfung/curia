@@ -131,6 +131,31 @@ describe('StartStep — Start onboarding', () => {
     logged.mockRestore();
   });
 
+  it('keeps trying to read the assistant’s name after a 502, even when the restart state never changes', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    let identityReads = 0;
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+      const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+      if (path === '/api/setup/complete') return json(200, { inSetup: false });
+      // Start time unreadable, so the restart stays 'unknown' and never reaches 'back'.
+      if (path === '/api/system') return json(500, { error: 'boom' });
+      if (path === '/api/identity') {
+        identityReads += 1;
+        return identityReads === 1 ? json(502, { error: 'bad gateway' }) : json(200, { configured: true, identity: { assistant: { name: 'Sam Curia' } } });
+      }
+      if (path === '/api/onboarding/start') return json(200, { ok: true, taskId: 't1', invitation: null, restartScheduled: true });
+      return json(404, { error: 'unexpected' });
+    }));
+    await render('other', 'signal');
+    await clickButton('Start onboarding');
+    expect(host!.textContent).toContain('Curia is saying hello on Signal.');
+    await act(async () => { await vi.advanceTimersByTimeAsync(2500); });
+    expect(host!.textContent).toContain('Sam is saying hello on Signal.');
+    expect(identityReads).toBe(2);
+    logged.mockRestore();
+  });
+
   it('started_invitation_unaudited reads as started, with the Devices hint', async () => {
     stubStart(() => ({ status: 500, body: { code: 'started_invitation_unaudited', error: 'x', taskId: 't1', restartScheduled: false } }));
     await render('other', 'app');
