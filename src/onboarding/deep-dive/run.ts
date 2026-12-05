@@ -136,7 +136,7 @@ export async function runDeepDive(deps: RunDeps, state: DeepDiveState): Promise<
     let current = await backfillStage(deps, scanned.state, summary, now, advance);
     current = await draftStage(deps, current, summary, now, advance);
     current = await calibrateStage(deps, current, summary, now, advance);
-    current = await handoffStage(deps, current, summary, advance);
+    current = await handoffStage(deps, current, summary, now, advance);
     logger.info(
       { startedAt, reviewTaskId: current.reviewTaskId, backfilled: current.backfilled, spendUsd: current.spendUsd },
       'deep-dive: drafts delivered',
