@@ -38,7 +38,7 @@ import {
   type TopicSubtask,
 } from '../../../../src/onboarding/subtasks.js';
 
-const OPS = ['status', 'open_session', 'topic_done', 'greeting_sent', 'operator_notice'] as const;
+const OPS = ['status', 'open_session', 'topic_done', 'greeting_sent', 'operator_notice', 'people_answered', 'drafts_announced'] as const;
 /**
  * The only operator notice the model may raise (#2710): trouble only it can see. Unanswered
  * greetings, expired invitations and blocked sign-ins are raised by the code that detects them,
@@ -48,6 +48,9 @@ const OPS = ['status', 'open_session', 'topic_done', 'greeting_sent', 'operator_
 const TOOL_OPERATOR_EVENTS = ['web_search_failed', 'deep_dive_delivery_failed'] as const;
 const OUTCOMES = ['done', 'declined'] as const;
 const NOTE_MAX = 2000;
+/** How many addresses one people_answered call takes, and the longest an address may be. */
+const PEOPLE_ANSWERED_MAX = 20;
+const EMAIL_MAX = 254;
 const HOMEWORK_TAG = 'onboarding:homework';
 /** How far up a task's parents the root lookup walks before giving up. */
 const ROOT_DEPTH_MAX = 20;
@@ -90,6 +93,8 @@ export class OnboardingProgressHandler implements ToolHandler {
         case 'open_session': return await openSession(deps, input);
         case 'topic_done': return await topicDone(deps, input);
         case 'greeting_sent': return await greetingSent(deps);
+        case 'people_answered': return await peopleAnswered(deps, input);
+        case 'drafts_announced': return await draftsAnnounced(deps);
         default: return await operatorNotice(deps, input);
       }
     } catch (err) {
@@ -227,13 +232,15 @@ async function status(deps: Deps): Promise<ToolResult> {
   } catch (err) {
     ctx.log.warn({ err, taskId: parent.id }, 'onboarding: completing the onboarding task failed during status — topics still returned');
   }
-  const [playbook, children, name, state, setup, mailboxConnected] = await Promise.all([
+  const [playbook, children, name, state, setup, mailboxConnected, deepDive, suggestedPeople] = await Promise.all([
     svc.playbook(),
     listChildren(repo, parent.id),
     svc.principalDisplayName(),
     svc.readState(),
     svc.setupContext(),
     isMailboxConnected(ctx),
+    svc.deepDiveSnapshot(new Date()),
+    svc.suggestedPeople(),
   ]);
   // The weekly section is for recurring sessions after onboarding, not onboarding topics.
   const sessions = offeredSessions(parent, playbook);
@@ -266,6 +273,8 @@ async function status(deps: Deps): Promise<ToolResult> {
       operatorName: setup.operatorName,
       assistantFirstName: assistantFirstName(ctx),
       onboardingComplete,
+      deepDive,
+      suggestedPeople,
     },
   };
 }
@@ -354,6 +363,25 @@ async function isMailboxConnected(ctx: ToolContext): Promise<boolean> {
 async function greetingSent({ svc }: Deps): Promise<ToolResult> {
   const at = await svc.markGreetingSent();
   if (!at) return fail('Onboarding has no recorded state, so the greeting cannot be recorded.');
+  return { success: true, data: { recorded: true } };
+}
+
+/** 1 to PEOPLE_ANSWERED_MAX strings that each look like an address; null when the input is not that. */
+function addressList(v: unknown): string[] | null {
+  if (!Array.isArray(v) || v.length === 0 || v.length > PEOPLE_ANSWERED_MAX) return null;
+  if (!v.every((e) => typeof e === 'string' && e.includes('@') && e.length <= EMAIL_MAX)) return null;
+  return v as string[];
+}
+
+async function peopleAnswered({ svc }: Deps, input: Record<string, unknown>): Promise<ToolResult> {
+  const emails = addressList(input.emails);
+  if (!emails) return fail(`people_answered requires emails: 1 to ${PEOPLE_ANSWERED_MAX} addresses, each containing @`);
+  await svc.recordPeopleAnswered(emails);
+  return { success: true, data: { recorded: true } };
+}
+
+async function draftsAnnounced({ svc }: Deps): Promise<ToolResult> {
+  await svc.recordDraftsAnnounced(new Date());
   return { success: true, data: { recorded: true } };
 }
 

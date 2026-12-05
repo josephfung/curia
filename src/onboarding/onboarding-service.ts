@@ -58,7 +58,11 @@ import {
 import type { OperatorEvent, OperatorNotifier, OperatorNotice } from './notify-operator.js';
 import { raiseOperatorNoticeOnce } from './notify-operator-once.js';
 import type { DeepDiveService } from './deep-dive/service.js';
-import { isRunning as isDeepDiveRunning, readDeepDiveState } from './deep-dive/state.js';
+import { isRunning as isDeepDiveRunning, readDeepDiveState, type DeepDiveStatus } from './deep-dive/state.js';
+import { parseStoredSummary, SUMMARY_PATH } from './deep-dive/run.js';
+import { normaliseAddress } from './deep-dive/summary-util.js';
+import type { HistorySummary } from './deep-dive/history-summary.js';
+import { suggestPeople, type SuggestedPerson } from './suggested-people.js';
 
 /** Signals that the install is already in use, so starting onboarding needs confirming. */
 export const WORKING_PRINCIPAL_SIGNALS = {
@@ -99,6 +103,17 @@ const TASK_BASE = {
   owner: 'curia' as const,
   source: 'scheduler' as const,
   createdBy: ONBOARDING_CREATED_BY,
+};
+
+/** Where the deep dive stands, as the first conversation reports it (#2862). */
+export type DeepDiveSnapshot = {
+  status: 'not_started' | DeepDiveStatus;
+  /** Whole minutes since the run started; null when there is no run. */
+  minutesSinceStart: number | null;
+  /** The history summary is written (the suggested people come from it). */
+  summaryReady: boolean;
+  /** The drafts news has been announced to the principal. */
+  announced: boolean;
 };
 
 export type OnboardingStatus = {
@@ -188,6 +203,11 @@ export interface OnboardingServiceDeps {
   /** The process's shared onboarding state lock (createOnboardingStateLock): every state write takes it. */
   stateLock: OnboardingStateLock;
   workingDocsRepo: WorkingDocsRepo;
+  /**
+   * Curia's own mailbox addresses (boot accounts and any added since): never suggested as a
+   * person. The same function the deep dive's backfill gets.
+   */
+  officeAddresses: () => Promise<string[]>;
   principalName: () => Promise<string | null>;
   /** The principal's contact id, which the onboarding tasks wait on; null when there is none. */
   principalContactId: () => Promise<string | null>;
@@ -346,6 +366,63 @@ export class OnboardingService {
    */
   async deepDiveRunning(): Promise<boolean> {
     return isDeepDiveRunning(await readDeepDiveState(this.deps.configStore, this.deps.logger));
+  }
+
+  /**
+   * Where the deep dive stands (#2862): its stage, minutes since it started, whether the summary
+   * is written and whether the drafts news has gone out. `not_started` when no run is recorded.
+   */
+  async deepDiveSnapshot(now: Date): Promise<DeepDiveSnapshot> {
+    const { configStore, logger } = this.deps;
+    const [run, state] = await Promise.all([readDeepDiveState(configStore, logger), this.readState()]);
+    const announced = state?.draftsAnnouncedAt != null;
+    if (run === null) return { status: 'not_started', minutesSinceStart: null, summaryReady: false, announced };
+    const startedMs = Date.parse(run.startedAt);
+    return {
+      status: run.status,
+      minutesSinceStart: Number.isNaN(startedMs) ? null : Math.max(0, Math.floor((now.getTime() - startedMs) / 60_000)),
+      summaryReady: run.summaryPath !== null,
+      announced,
+    };
+  }
+
+  /**
+   * The people the first conversation can ask about (#2862): empty until the history summary is
+   * stored and parses. A missing, unreadable or malformed summary reads as no people, with a
+   * warning: status must not fail on it.
+   */
+  async suggestedPeople(): Promise<SuggestedPerson[]> {
+    const { workingDocsRepo, logger } = this.deps;
+    let summary: HistorySummary;
+    try {
+      const doc = await workingDocsRepo.read(SUMMARY_PATH);
+      if (!doc) return [];
+      summary = parseStoredSummary(doc.body);
+    } catch (err) {
+      logger.warn({ err, path: SUMMARY_PATH }, 'onboarding: could not read the history summary — no suggested people');
+      return [];
+    }
+    const [office, state] = await Promise.all([this.deps.officeAddresses(), this.readState()]);
+    return suggestPeople(summary, office, state?.peopleAnswered ?? []);
+  }
+
+  /**
+   * Record the people the principal answered about, so they are not suggested again. A normalised,
+   * deduplicated union with what is already recorded. Nothing is recorded before onboarding has state.
+   */
+  async recordPeopleAnswered(emails: string[]): Promise<void> {
+    const added = emails.map(normaliseAddress).filter((e) => e !== '');
+    await updateOnboardingState(this.deps, (s) => {
+      const known = s.peopleAnswered ?? [];
+      const merged = [...new Set([...known, ...added])];
+      return merged.length === known.length ? null : { ...s, peopleAnswered: merged };
+    });
+  }
+
+  /** Record that the drafts news reached the principal. Keeps the first time (one announcement per run). */
+  async recordDraftsAnnounced(now: Date): Promise<void> {
+    const at = now.toISOString();
+    await updateOnboardingState(this.deps, (s) => (s.draftsAnnouncedAt ? null : { ...s, draftsAnnouncedAt: at }));
   }
 
   /**
