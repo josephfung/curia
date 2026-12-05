@@ -50,7 +50,7 @@ export function classifyBullpenThreadMiss(
       error:
         `${generic}. ` +
         'If you meant to record this scheduled run\'s outcome, call scheduler-report ' +
-        "(job_id is derived automatically); do not use the bullpen to report.",
+        "(job_id is derived automatically); do not use the bullpen to record the run.",
     };
   }
   return { jobIdAsThreadId: false, error: generic };

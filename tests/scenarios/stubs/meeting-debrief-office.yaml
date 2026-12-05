@@ -65,11 +65,8 @@ config-store:
     match: { action: store }
     return: { stored: true, namespace: debrief }
 # The real tools' input checks, in their order (skills/bullpen/tools/bullpen-post and
-# bullpen-reply): a post needs a topic, participants and content; a reply needs content.
+# bullpen-reply): a post needs participants and content (the topic is optional); a reply needs content.
 bullpen-post:
-  - agent: meeting-debrief
-    match: { topic: null }
-    error: "Missing required field: 'topic'"
   - agent: meeting-debrief
     match: { participants: null }
     error: "Missing required field: 'participants' (non-empty string array)"

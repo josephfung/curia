@@ -822,6 +822,9 @@ describe('AgentRuntime', () => {
     const user = lastUserContent(chatCall.messages);
     expect(user).toContain('Record the outcome of this run by calling `scheduler-report`');
     expect(user.includes('participants ["coordinator"] and content starting "Please send this to the principal:"')).toBe(relays);
+    // One delivery instruction per turn: a relaying specialist never also gets "send it yourself".
+    expect(/send it\s+yourself with a send skill/.test(user)).toBe(!relays);
+    expect(user.includes('even when nothing was found, then exit')).toBe(relays);
   });
 
   it('still puts the scheduler fence in turn context when conversationId does not match scheduler format', async () => {
