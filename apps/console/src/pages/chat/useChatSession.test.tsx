@@ -210,6 +210,10 @@ describe('useChatSession historyLoaded', () => {
     await flush();
     expect(texts()).toContain('q2');
     expect(container?.querySelector('[data-testid="history-empty"]')?.textContent).toBe('yes');
+    // Let the pending send finish (it waits for the stream to open) before teardown.
+    await act(async () => { latestSource().open(); });
+    await flush();
+    expect(apiFetch).toHaveBeenCalledWith('/api/chat/messages', expect.anything());
   });
 
   it('stays false when the first history request fails', async () => {
