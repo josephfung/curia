@@ -821,8 +821,23 @@ describe('runDeepDive hand-off: where the drafts news goes (#2862)', () => {
     expect(t.scheduler.runTaskWakeEarly).not.toHaveBeenCalled();
     const s = await readOnboardingState(t.configStore);
     expect(s?.draftsReadyAt).toBe(NOW.toISOString());
-    expect(s?.draftsEmailWokenAt).toBeUndefined();
+    expect(s?.draftsEmailWokenAt).toBeNull();
     expect(await t.read()).toMatchObject({ status: 'delivered', reviewTaskId: 'onb-1' });
+  });
+
+  it.each([
+    ['the principal away', { lastPrincipalTurnAt: minutesAgo(60), lastPrincipalTurnChannel: 'app' }, NOW.toISOString(), true],
+    ['a voice call live', { lastPrincipalTurnAt: minutesAgo(5), lastPrincipalTurnChannel: 'voice' }, null, false],
+  ])('a re-run\'s new delivery resets the earlier announcement, with %s', async (_label, over, emailWokenAt, woken) => {
+    const earlier = '2026-11-22T12:00:00.000Z';
+    const t = await handOff(onboarding({ ...over, draftsReadyAt: earlier, draftsAnnouncedAt: earlier, draftsEmailWokenAt: earlier }));
+    expect(await readOnboardingState(t.configStore)).toMatchObject({
+      draftsReadyAt: NOW.toISOString(),
+      draftsAnnouncedAt: null,
+      draftsEmailWokenAt: emailWokenAt,
+    });
+    expect(t.taskRepo.updateTask).toHaveBeenCalledWith('onb-1', { progressNote: woken ? `${NOTE} ${DRAFTS_EMAIL_NOTE}` : NOTE });
+    expect(t.scheduler.enqueueTaskWake).toHaveBeenCalledTimes(woken ? 1 : 0);
   });
 
   it('once the principal has left, records the email wake and wakes the coordinator to email the drafts', async () => {

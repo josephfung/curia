@@ -98,8 +98,7 @@ export async function handoffStage(
     } else {
       // in_conversation: the turn block shows the drafts ready and the conversation announces them.
       // hold: the watcher emails them once the hold runs out. Either way nobody is woken now; the
-      // note waits for the task's next wake. none (the news already went out for an earlier run):
-      // the note alone, no second announcement.
+      // note waits for the task's next wake.
       logger.info({ taskId: parent.id, route }, 'deep-dive: drafts ready on the onboarding task; not waking the coordinator');
       await deps.taskRepo.updateTask(parent.id, { progressNote: note });
     }
@@ -124,8 +123,9 @@ export async function handoffStage(
 
 /**
  * On the onboarding run's own task, record the drafts as ready and return where the news goes;
- * when that is email, the email wake is recorded in the same update, so the watcher never sends a
- * second. Null when the task is no run's (onboarding state is missing, or names another task):
+ * an earlier delivery's announcement stamps are cleared, so this delivery is announced in its
+ * turn. When the route is email, the email wake is recorded in the same update, so the watcher
+ * never sends a second. Null when the task is no run's (onboarding state is missing, or names another task):
  * a standalone review task, which the caller wakes now, with onboarding state left as it is.
  *
  * The task is matched against the state's taskId under the lock rather than against the open
@@ -137,7 +137,8 @@ async function recordDraftsReady(deps: RunDeps, taskId: string, now: Date): Prom
   let route = null as DraftsRoute | null;
   await updateOnboardingState(deps, (s) => {
     if (s.taskId !== taskId) return null;
-    const ready = { ...s, draftsReadyAt: now.toISOString() };
+    // One announcement per run: a new delivery (a forced re-run) clears the last one's stamps.
+    const ready = { ...s, draftsReadyAt: now.toISOString(), draftsAnnouncedAt: null, draftsEmailWokenAt: null };
     route = decideDraftsRoute(ready, now);
     return route === 'email' ? { ...ready, draftsEmailWokenAt: now.toISOString() } : ready;
   });
