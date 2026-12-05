@@ -55,6 +55,12 @@ Alternatives considered:
      scheduler scope note naming the call. The coordinator does not get it.
    - A tool refusal that redirects a principal-bound message names the Bullpen route on a
      scheduler or Bullpen turn. On a delegated turn it keeps "reply, and the coordinator sends it".
+   - A post from a scheduled run gets no #1917 "originating turn owns the reply" stamp:
+     a scheduled run is never the turn a running delegation waits on, so its relay is not
+     suppressed when the coordinator happens to have a delegation to the same specialist
+     open. `agent.discuss` carries the posting turn's `senderChannelId` for this. Posts
+     from delegated and Bullpen-woken turns keep the stamp, because a later round of the
+     delegated thread arrives on a Bullpen wake.
 4. **A specialist that runs scheduled work it may report on pins `bullpen`.** Today that
    is calendar, ceo-inbox, meeting-debrief and research-analyst. contacts' jobs only
    record their run with `scheduler-report`. diagnostics and setup-wizard run only when

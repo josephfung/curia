@@ -90,7 +90,11 @@ export class BullpenDispatcher {
     // others get FYI. close_after replies with no explicit mentions auto-mention the
     // thread opener in bullpen-reply so consult hand-offs wake the originator.
     const otherParticipants = participants.filter((id) => id !== senderAgentId);
-    const owners = await this.originTurnsStillOpen(threadId, senderAgentId, otherParticipants);
+    // A scheduled run is never the turn a running delegation is waiting on, so its post
+    // (a relay to the principal, say) must not be suppressed by one (#2822).
+    const owners = event.payload.senderChannelId === 'scheduler'
+      ? new Map<string, OriginTurnOwnsReply>()
+      : await this.originTurnsStillOpen(threadId, senderAgentId, otherParticipants);
 
     let dispatched = 0;
     let skippedUnregistered = 0;

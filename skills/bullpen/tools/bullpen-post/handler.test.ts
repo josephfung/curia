@@ -26,6 +26,14 @@ describe('bullpen-post', () => {
     expect(publishCall[1].payload.threadClosed).toBeUndefined();
   });
 
+  // BullpenDispatcher reads it: a scheduled run's post gets no reply-ownership stamp (#2822).
+  it('carries the posting turn\'s channel on agent.discuss', async () => {
+    const ctx = { ...makeCtx({ participants: ['coordinator'], content: 'Please send this to the principal: done.' }), channelId: 'scheduler' };
+    expect((await handler.execute(ctx)).success).toBe(true);
+    const publishCall = publishCalls(ctx)[0]! as [string, { payload: Record<string, unknown> }];
+    expect(publishCall[1].payload.senderChannelId).toBe('scheduler');
+  });
+
   it('rejects a participant that is not a known agent and names the valid ones (#1898)', async () => {
     const registry = new AgentRegistry();
     registry.register('coordinator', { role: 'coordinator', description: 'Coordinator' });

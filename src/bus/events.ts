@@ -600,6 +600,10 @@ interface AgentDiscussPayload {
    *  BullpenDispatcher into the resulting agent.task metadata so that skills invoked
    *  during bullpen work can pass the elevated-skill gate for principal-authorized tasks. */
   originator?: import('../contacts/types.js').TaskOriginator;
+  /** Channel of the task that posted (e.g. "scheduler", "bullpen", "internal"). A scheduled
+   *  run is never a delegation's turn, so BullpenDispatcher gives its post no #1917
+   *  reply-ownership stamp (#2822). Absent on events from older publishers. */
+  senderChannelId?: string;
 }
 
 // Contact event payloads — emitted by the dispatch layer during contact resolution (Contacts Phase A).

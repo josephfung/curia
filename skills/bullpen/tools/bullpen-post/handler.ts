@@ -115,6 +115,7 @@ export class BullpenPostHandler implements ToolHandler {
         // on the reply tasks it creates for each participant. This ensures
         // isPrincipalOriginated() returns correctly for principal-authorized bullpen work.
         originator,
+        ...(ctx.channelId !== undefined ? { senderChannelId: ctx.channelId } : {}),
         parentEventId: bp.taskEventId,
       })).catch((publishErr: unknown) => {
         ctx.log.error(

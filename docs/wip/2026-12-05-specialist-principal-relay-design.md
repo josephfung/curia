@@ -52,7 +52,15 @@ forwarding of undelivered text. See ADR-072.
    The existing guard now reads "do not use the bullpen to record the run": recording
    the run is still `scheduler-report` (#1828).
 4. **research-analyst** pins `bullpen`.
-5. **Docs:** ADR-072, and the "Reaching the principal" section of `CLAUDE.md`.
+5. **No reply-ownership stamp on a scheduled run's post** (#1917 stamp, `BullpenDispatcher`):
+   the stamp matches any running delegation from the woken agent to the sender. If the
+   coordinator had a delegation to ceo-inbox running, a scheduled ceo-inbox relay landing
+   meanwhile was told "do not send them a confirmation" and its send was refused.
+   `bullpen-post`/`bullpen-reply` now put the turn's channel on `agent.discuss`
+   (`senderChannelId`), and a `scheduler` post skips the lookup. Matching the stamp to
+   the delegated task id was tried and rejected: later rounds of the delegated thread
+   come from Bullpen-wake tasks and would lose the stamp.
+6. **Docs:** ADR-072, and the "Reaching the principal" section of `CLAUDE.md`.
 
 ## Not changed
 
