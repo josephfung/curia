@@ -11,6 +11,7 @@ import type { RecordedReview } from '../../src/startup/test-mode-sends.js';
 import type { PrincipalSendEntry } from '../../src/skills/principal-send/send-ledger.js';
 import type { SendLevel } from '../../src/skills/principal-send/send-level.js';
 import type { VerificationDelivery, VerificationStatus } from '../../src/verification/types.js';
+import type { DeepDiveSnapshot } from '../../src/onboarding/onboarding-service.js';
 import type { LiveSearchTally } from '../shared/live-search.js';
 import type { ObservedToolCall } from '../shared/turn-capture.js';
 import type { UsageBreakdown } from '../shared/usage.js';
@@ -222,6 +223,11 @@ export interface SeedOnboarding {
   taskId: string;
   /** The open topic subtasks, in playbook order. Empty: the block lists none. */
   topics: Array<{ topicId: string; title: string; sessionId: string }>;
+  /**
+   * Where the deep dive stands (#2862): the block's deep-dive line comes from it, as production
+   * reads it from the deep-dive and onboarding state. Absent: the block carries no line.
+   */
+  deepDive?: { status: DeepDiveSnapshot['status']; announced: boolean };
 }
 
 /** A contact to create for the run. Referenced elsewhere as `{{contact:<key>}}`. */
