@@ -365,13 +365,16 @@ function addressList(v: unknown): string[] | null {
 async function peopleAnswered({ svc }: Deps, input: Record<string, unknown>): Promise<ToolResult> {
   const emails = addressList(input.emails);
   if (!emails) return fail(`people_answered requires emails: 1 to ${PEOPLE_ANSWERED_MAX} addresses, each containing @`);
-  await svc.recordPeopleAnswered(emails);
-  return { success: true, data: { recorded: true } };
+  return recordedResult(await svc.recordPeopleAnswered(emails));
 }
 
 async function draftsAnnounced({ svc }: Deps): Promise<ToolResult> {
-  await svc.recordDraftsAnnounced(new Date());
-  return { success: true, data: { recorded: true } };
+  return recordedResult(await svc.recordDraftsAnnounced(new Date()));
+}
+
+/** Nothing recorded is not a failure: there is no onboarding state and nothing for the model to retry. */
+function recordedResult(recorded: boolean): ToolResult {
+  return { success: true, data: recorded ? { recorded } : { recorded, reason: 'no onboarding state' } };
 }
 
 async function operatorNotice({ svc, parent }: Deps, input: Record<string, unknown>): Promise<ToolResult> {

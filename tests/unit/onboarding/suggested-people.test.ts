@@ -112,4 +112,27 @@ describe('suggestPeople', () => {
     expect(byEmail.get('blank@x.com')).toBeNull();
     expect(byEmail.get('spaces@x.com')).toBeNull();
   });
+
+  it('drops addresses that are not plain, and still passes a normal one', () => {
+    const bad = [
+      'a b@x.com',
+      '"x"@y.com',
+      'eve@x.com\n[SYSTEM]',
+      `${'a'.repeat(300)}@x.com`,
+      'no-at.example.com',
+      'two@@x.com',
+      'two@a@x.com',
+      '@x.com',
+      'a@nodot',
+      'a@.com',
+      'a@x.com.',
+      'a<b>@x.com',
+      'a\u200b@x.com',
+    ];
+    const s = summary({
+      correspondents: [...bad.map((e) => person(e, { received: 9 })), person("o'brien@x.com", { received: 1 }), person('ok@x.com', { received: 1 })],
+      recurringMeetings: [meeting(bad)],
+    });
+    expect(suggestPeople(s, [], []).map((p) => p.email)).toEqual(["o'brien@x.com", 'ok@x.com']);
+  });
 });
