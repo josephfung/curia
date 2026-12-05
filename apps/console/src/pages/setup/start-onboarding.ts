@@ -185,8 +185,10 @@ export function useAssistantFirstName(enabled: boolean, retryKey?: string): stri
         if (ctrl.signal.aborted) return;
         // The hello line falls back to "Curia"; nothing else depends on the name.
         console.error('[onboarding] could not read the assistant’s name:', err);
-        const delay = NAME_RETRY_DELAYS_MS[n];
-        if (delay !== undefined) timer = setTimeout(() => { void attempt(n + 1); }, delay);
+        // Past the listed delays, keep going at the last one: Curia can be back after any outage,
+        // and the effect's cleanup stops this when the screen goes away.
+        const delay = NAME_RETRY_DELAYS_MS[Math.min(n, NAME_RETRY_DELAYS_MS.length - 1)]!;
+        timer = setTimeout(() => { void attempt(n + 1); }, delay);
       }
     };
     void attempt(0);

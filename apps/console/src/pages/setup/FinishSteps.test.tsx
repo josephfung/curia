@@ -156,6 +156,32 @@ describe('StartStep — Start onboarding', () => {
     logged.mockRestore();
   });
 
+  it('still reads the assistant’s name when Curia returns after the listed retries are used up', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    let identityReads = 0;
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+      const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+      if (path === '/api/setup/complete') return json(200, { inSetup: false });
+      if (path === '/api/system') return json(500, { error: 'boom' });
+      if (path === '/api/identity') {
+        identityReads += 1;
+        // The first six reads (the first try and all five retries) get a 502.
+        return identityReads <= 6 ? json(502, { error: 'bad gateway' }) : json(200, { configured: true, identity: { assistant: { name: 'Sam Curia' } } });
+      }
+      if (path === '/api/onboarding/start') return json(200, { ok: true, taskId: 't1', invitation: null, restartScheduled: true });
+      return json(404, { error: 'unexpected' });
+    }));
+    await render('other', 'signal');
+    await clickButton('Start onboarding');
+    await act(async () => { await vi.advanceTimersByTimeAsync(61000); });
+    expect(identityReads).toBe(6);
+    expect(host!.textContent).toContain('Curia is saying hello on Signal.');
+    await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
+    expect(host!.textContent).toContain('Sam is saying hello on Signal.');
+    logged.mockRestore();
+  });
+
   it('started_invitation_unaudited reads as started, with the Devices hint', async () => {
     stubStart(() => ({ status: 500, body: { code: 'started_invitation_unaudited', error: 'x', taskId: 't1', restartScheduled: false } }));
     await render('other', 'app');
