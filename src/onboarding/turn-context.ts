@@ -14,6 +14,12 @@ import { isOpenTask, listChildren, topicSubtasks } from './subtasks.js';
 export interface OnboardingTurnContextSource {
   /** The block for a live principal turn, or null when no onboarding is open (or the lookup failed). */
   forPrincipalTurn(now: Date, channelId: string): Promise<string | null>;
+  /**
+   * Record a principal turn that never reaches the coordinator runtime (a voice call: VoiceRuntime
+   * runs its own loop). Stamps the turn's time and channel while an onboarding task is open;
+   * returns no block and never throws.
+   */
+  recordTurn(now: Date, channelId: string): Promise<void>;
 }
 
 /**
@@ -50,6 +56,15 @@ export function createOnboardingTurnContext(deps: {
         logger.error({ err }, 'onboarding: turn context lookup failed — this turn proceeds without it');
         return null;
       }
+    },
+    async recordTurn(now: Date, channelId: string): Promise<void> {
+      try {
+        if (!(await findOpenOnboardingTask(taskRepo))) return;
+      } catch (err) {
+        logger.error({ err }, 'onboarding: turn lookup failed — this turn is not recorded');
+        return;
+      }
+      await recordPrincipalTurn({ configStore, stateLock, logger }, now, channelId);
     },
   };
 }
