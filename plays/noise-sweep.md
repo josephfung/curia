@@ -1,0 +1,19 @@
+---
+title: Noise sweep
+category: email
+when: Monthly
+icon: mail-x
+order: 60
+summary: Newsletters you never open, with suggested unsubscribes
+---
+On the first Saturday of each month, look at the newsletters, marketing emails and automated notifications that reached my inbox over the past month.
+
+Work out which ones I never open or never act on, and which ones arrive far more often than I read them.
+
+Send me a short list, grouped into three parts: unsubscribe (I never read these), filter out of my inbox (useful to keep but not to see), and keep. For each, show the sender and roughly how many messages it sent this month.
+
+Once I reply with what I agree to, unsubscribe me from those senders and set up filters so the others skip my inbox.
+
+Never touch emails from real people, receipts, or anything from my bank, my accountant or a government agency.
+
+If there's nothing worth cutting, send one line saying so.
