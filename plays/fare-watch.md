@@ -6,7 +6,7 @@ icon: trending-down
 order: 40
 summary: Alerts you when a route drops below your target price
 ---
-Watch flight prices for [the route, such as Toronto to London] around [the dates, or a range like "any week in March"], for [cabin class].
+Watch flight prices for [the route, such as New York to London] around [the dates, or a range like "any week in March"], for [cabin class].
 
 Check prices every morning. When the best fare drops below [my target price], send me a message right away with the airline, dates, times, number of stops, total price and a link to book.
 
