@@ -59,8 +59,8 @@ function makeHarness(opts: {
   hasMailbox?: boolean | 'unwired';
   /** The body stored at the deep-dive summary path; absent: no such doc. */
   summaryBody?: string;
-  /** Curia's own addresses (the suggested people leave them out). */
-  officeAddresses?: string[];
+  /** Curia's own addresses (the suggested people leave them out); an Error makes the lookup throw. */
+  officeAddresses?: string[] | Error;
 } = {}) {
   const setup: SetupRow = {
     completed_at: '2026-11-20T12:00:00.000Z',
@@ -174,7 +174,10 @@ function makeHarness(opts: {
     configStore,
     stateLock: (fn) => fn(),
     workingDocsRepo,
-    officeAddresses: async () => opts.officeAddresses ?? [],
+    officeAddresses: async () => {
+      if (opts.officeAddresses instanceof Error) throw opts.officeAddresses;
+      return opts.officeAddresses ?? [];
+    },
     principalName: async () => 'Avery Example',
     principalContactId: async () => PRINCIPAL_CONTACT_ID,
     principalHasIdentity: async () => opts.hasIdentity ?? true,
@@ -620,10 +623,14 @@ describe('OnboardingService.deepDiveSnapshot', () => {
     });
   });
 
-  it('reports announced once the drafts news has gone out', async () => {
+  it.each([
+    ['announced in the conversation', { draftsAnnouncedAt: '2026-11-23T10:20:00.000Z' }],
+    // The email wake counts too: the conversation must not announce them a second time.
+    ['woken to email them', { draftsEmailWokenAt: '2026-11-23T10:20:00.000Z' }],
+  ])('reports announced once the drafts news has gone out (%s)', async (_label, over) => {
     const h = makeHarness();
     await h.configStore.set('onboarding', 'deep_dive', deepDiveState({ status: 'delivered' }));
-    await h.configStore.set('onboarding', 'state', onboardingState({ draftsAnnouncedAt: '2026-11-23T10:20:00.000Z' }));
+    await h.configStore.set('onboarding', 'state', onboardingState(over));
     expect(await h.service.deepDiveSnapshot(NOW)).toMatchObject({ status: 'delivered', announced: true });
   });
 });
@@ -643,6 +650,38 @@ describe('OnboardingService suggested people', () => {
     expect((await h.service.suggestedPeople()).map((p) => p.email)).toEqual(['jane@x.com']);
   });
 
+  it('is empty, with a warning, when the office addresses cannot be read: never suggests without that exclusion', async () => {
+    const h = makeHarness({ summaryBody: summaryBody(), officeAddresses: new Error('mailbox list down') });
+    await h.configStore.set('onboarding', 'state', onboardingState());
+    const warn = vi.spyOn(logger, 'warn');
+    try {
+      expect(await h.service.suggestedPeople()).toEqual([]);
+      expect(warn).toHaveBeenCalledWith(expect.objectContaining({ err: expect.any(Error) }), expect.stringContaining('no suggested people'));
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('is empty, with a warning, when the onboarding state cannot be read', async () => {
+    const h = makeHarness({ summaryBody: summaryBody() });
+    h.configStore.get.mockImplementation(async (ns: string, key: string) => {
+      if (ns === 'onboarding' && key === 'state') throw new Error('store down');
+      return null;
+    });
+    expect(await h.service.suggestedPeople()).toEqual([]);
+  });
+
+  it('recordPeopleAnswered keeps the newest 500 addresses', async () => {
+    const h = makeHarness();
+    const old = Array.from({ length: 500 }, (_, i) => `p${i}@x.com`);
+    await h.configStore.set('onboarding', 'state', onboardingState({ peopleAnswered: old }));
+    await h.service.recordPeopleAnswered(['new1@x.com', 'new2@x.com']);
+    const stored = (await readOnboardingState(h.configStore))?.peopleAnswered ?? [];
+    expect(stored).toHaveLength(500);
+    expect(stored.slice(0, 2)).toEqual(['p2@x.com', 'p3@x.com']);
+    expect(stored.slice(-2)).toEqual(['new1@x.com', 'new2@x.com']);
+  });
+
   it('recordPeopleAnswered unions the lists, normalised and without repeats', async () => {
     const h = makeHarness();
     await h.configStore.set('onboarding', 'state', onboardingState());
@@ -651,25 +690,32 @@ describe('OnboardingService suggested people', () => {
     expect((await readOnboardingState(h.configStore))?.peopleAnswered).toEqual(['john@x.com', 'a@y.com', 'b@y.com']);
   });
 
-  it('both record methods return false, and create no state, when onboarding has none', async () => {
+  it('both record methods record nothing, and create no state, when onboarding has none', async () => {
     const h = makeHarness();
     expect(await h.service.recordPeopleAnswered(['a@y.com'])).toBe(false);
-    expect(await h.service.recordDraftsAnnounced(new Date('2026-11-23T10:00:00.000Z'))).toBe(false);
+    expect(await h.service.recordDraftsAnnounced(new Date('2026-11-23T10:00:00.000Z'))).toBe('no_state');
     expect(await readOnboardingState(h.configStore)).toBeNull();
   });
 
-  it('both record methods return true when the state exists, including a repeat that changes nothing', async () => {
+  it('both record methods record when the state exists, including a repeat that changes nothing', async () => {
     const h = makeHarness();
-    await h.configStore.set('onboarding', 'state', onboardingState());
+    await h.configStore.set('onboarding', 'state', onboardingState({ draftsReadyAt: '2026-11-23T09:30:00.000Z' }));
     expect(await h.service.recordPeopleAnswered(['a@y.com'])).toBe(true);
     expect(await h.service.recordPeopleAnswered(['A@y.com'])).toBe(true);
-    expect(await h.service.recordDraftsAnnounced(new Date('2026-11-23T10:00:00.000Z'))).toBe(true);
-    expect(await h.service.recordDraftsAnnounced(new Date('2026-11-23T11:00:00.000Z'))).toBe(true);
+    expect(await h.service.recordDraftsAnnounced(new Date('2026-11-23T10:00:00.000Z'))).toBe('recorded');
+    expect(await h.service.recordDraftsAnnounced(new Date('2026-11-23T11:00:00.000Z'))).toBe('recorded');
+  });
+
+  it('recordDraftsAnnounced records nothing before any drafts were delivered', async () => {
+    const h = makeHarness();
+    await h.configStore.set('onboarding', 'state', onboardingState());
+    expect(await h.service.recordDraftsAnnounced(new Date('2026-11-23T10:00:00.000Z'))).toBe('no_drafts');
+    expect((await readOnboardingState(h.configStore))?.draftsAnnouncedAt).toBeUndefined();
   });
 
   it('recordDraftsAnnounced keeps the first announcement time', async () => {
     const h = makeHarness();
-    await h.configStore.set('onboarding', 'state', onboardingState());
+    await h.configStore.set('onboarding', 'state', onboardingState({ draftsReadyAt: '2026-11-23T09:30:00.000Z' }));
     await h.service.recordDraftsAnnounced(new Date('2026-11-23T10:00:00.000Z'));
     await h.service.recordDraftsAnnounced(new Date('2026-11-23T11:00:00.000Z'));
     expect((await readOnboardingState(h.configStore))?.draftsAnnouncedAt).toBe('2026-11-23T10:00:00.000Z');

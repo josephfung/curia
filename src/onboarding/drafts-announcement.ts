@@ -38,3 +38,11 @@ export function decideDraftsRoute(s: OnboardingState, now: Date): DraftsRoute {
   if (nowMs - lastTurnAt >= LIVE_CONVERSATION_MINUTES * MINUTE_MS) return 'email';
   return s.lastPrincipalTurnChannel === 'voice' ? 'hold' : 'in_conversation';
 }
+
+/**
+ * Whether the drafts news has gone out: announced in the conversation, or the coordinator woken to
+ * email it. Either way the conversation must not announce it again (#2862).
+ */
+export function isDraftsNewsOut(state: Pick<OnboardingState, 'draftsAnnouncedAt' | 'draftsEmailWokenAt'> | null): boolean {
+  return state?.draftsAnnouncedAt != null || state?.draftsEmailWokenAt != null;
+}

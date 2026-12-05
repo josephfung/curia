@@ -11,6 +11,7 @@ import type { Logger } from '../logger.js';
 import { findOpenOnboardingTask, type OnboardingStateLock, readOnboardingState, updateOnboardingState } from './state.js';
 import { readDeepDiveState } from './deep-dive/state.js';
 import type { DeepDiveSnapshot } from './onboarding-service.js';
+import { isDraftsNewsOut } from './drafts-announcement.js';
 import { isOpenTask, listChildren, topicSubtasks } from './subtasks.js';
 
 export interface OnboardingTurnContextSource {
@@ -103,7 +104,7 @@ async function readDeepDive(
       readDeepDiveState(deps.configStore, deps.logger),
       readOnboardingState(deps.configStore, deps.logger),
     ]);
-    return { status: run?.status ?? 'not_started', announced: state?.draftsAnnouncedAt != null };
+    return { status: run?.status ?? 'not_started', announced: isDraftsNewsOut(state) };
   } catch (err) {
     deps.logger.error({ err }, 'onboarding: deep-dive state read failed — this turn block has no deep-dive line');
     return undefined;
@@ -127,7 +128,10 @@ async function recordPrincipalTurn(
       lastPrincipalTurnChannel: channelId,
     }));
   } catch (err) {
-    // The idle nudge reads this; a missed stamp is not worth dropping the turn's context.
-    deps.logger.error({ err }, 'onboarding: failed to record the principal turn — idle nudge timing may be early');
+    // The idle nudge and the drafts routing read this; a missed stamp is not worth dropping the turn's context.
+    deps.logger.error(
+      { err },
+      'onboarding: failed to record the principal turn — idle nudge timing may be early, and the drafts news may be routed as if the principal were away',
+    );
   }
 }

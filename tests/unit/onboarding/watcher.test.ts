@@ -219,27 +219,47 @@ describe('OnboardingWatcher.tick', () => {
       expect(t.enqueueTaskWake).not.toHaveBeenCalled();
     });
 
-    it('a wake that fails after the stamp tells the operator once, and is not retried', async () => {
+    it('a wake that fails releases its stamp, so the next tick wakes again; the operator hears once', async () => {
       let calls = 0;
       const t = setup({
         open: true,
         state: { ...replied, draftsReadyAt: READY.toISOString() },
-        // The drafts note fails; the operator notice's own note after it is recorded.
+        // Calls: drafts note (fails), operator notice note, drafts note (fails), drafts note (ok).
         updateTask: async () => {
-          if (++calls === 1) throw new Error('db blip');
+          calls++;
+          if (calls === 1 || calls === 3) throw new Error('db blip');
         },
       });
       await t.seed();
-      await t.watcher.tick(READY);
-      await t.watcher.tick(minutesAfterReady(15));
-      const s = await readOnboardingState(t.configStore);
-      expect(s?.draftsEmailWokenAt).toBe(READY.toISOString());
-      expect(s?.operatorNotified).toEqual(['deep_dive_delivery_failed']);
-      expect(t.taskRepo.updateTask.mock.calls.map((c) => (c as unknown[])[1])).toEqual([
-        { progressNote: DRAFTS_EMAIL_NOTE },
-        { progressNote: 'Operator notice: deep_dive_delivery_failed' },
-      ]);
-      expect(t.enqueueTaskWake).not.toHaveBeenCalled();
+      const error = vi.spyOn(logger, 'error');
+      try {
+        await t.watcher.tick(READY);
+        // Released: the turn block may offer the drafts, and a later tick retries the email.
+        let s = await readOnboardingState(t.configStore);
+        expect(s?.draftsEmailWokenAt).toBeNull();
+        expect(s?.operatorNotified).toEqual(['deep_dive_delivery_failed']);
+
+        await t.watcher.tick(minutesAfterReady(15));
+        // The notice is not raised a second time, and that is logged.
+        expect(error).toHaveBeenCalledWith(
+          expect.objectContaining({ taskId: 't1', event: 'deep_dive_delivery_failed' }),
+          expect.stringContaining('operator notice'),
+        );
+        await t.watcher.tick(minutesAfterReady(30));
+        await t.watcher.tick(minutesAfterReady(45));
+        s = await readOnboardingState(t.configStore);
+        expect(s?.draftsEmailWokenAt).toBe(minutesAfterReady(30).toISOString());
+        expect(s?.operatorNotified).toEqual(['deep_dive_delivery_failed']);
+        expect(t.taskRepo.updateTask.mock.calls.map((c) => (c as unknown[])[1])).toEqual([
+          { progressNote: DRAFTS_EMAIL_NOTE },
+          { progressNote: 'Operator notice: deep_dive_delivery_failed' },
+          { progressNote: DRAFTS_EMAIL_NOTE },
+          { progressNote: DRAFTS_EMAIL_NOTE },
+        ]);
+        expect(t.enqueueTaskWake).toHaveBeenCalledTimes(1);
+      } finally {
+        error.mockRestore();
+      }
     });
   });
 

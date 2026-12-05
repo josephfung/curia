@@ -63,6 +63,7 @@ import { parseStoredSummary, SUMMARY_PATH } from './deep-dive/run.js';
 import { normaliseAddress } from './deep-dive/summary-util.js';
 import type { HistorySummary } from './deep-dive/history-summary.js';
 import { suggestPeople, type SuggestedPerson } from './suggested-people.js';
+import { isDraftsNewsOut } from './drafts-announcement.js';
 
 /** Signals that the install is already in use, so starting onboarding needs confirming. */
 export const WORKING_PRINCIPAL_SIGNALS = {
@@ -115,6 +116,20 @@ export type DeepDiveSnapshot = {
   /** The drafts news has been announced to the principal. */
   announced: boolean;
 };
+
+/** The snapshot a caller reports when the deep dive's state cannot be read. */
+export const UNKNOWN_DEEP_DIVE_SNAPSHOT: Readonly<DeepDiveSnapshot> = {
+  status: 'not_started',
+  minutesSinceStart: null,
+  summaryReady: false,
+  announced: false,
+};
+
+/** Most people-answered addresses kept; the oldest are dropped past it. */
+const PEOPLE_ANSWERED_CAP = 500;
+
+/** What recordDraftsAnnounced did: recorded, or nothing because there is no state or no drafts yet. */
+export type DraftsAnnouncedResult = 'recorded' | 'no_state' | 'no_drafts';
 
 export type OnboardingStatus = {
   started: boolean;
@@ -375,7 +390,7 @@ export class OnboardingService {
   async deepDiveSnapshot(now: Date): Promise<DeepDiveSnapshot> {
     const { configStore, logger } = this.deps;
     const [run, state] = await Promise.all([readDeepDiveState(configStore, logger), this.readState()]);
-    const announced = state?.draftsAnnouncedAt != null;
+    const announced = isDraftsNewsOut(state);
     if (run === null) return { status: 'not_started', minutesSinceStart: null, summaryReady: false, announced };
     const startedMs = Date.parse(run.startedAt);
     return {
@@ -388,47 +403,63 @@ export class OnboardingService {
 
   /**
    * The people the first conversation can ask about (#2862): empty until the history summary is
-   * stored and parses. A missing, unreadable or malformed summary reads as no people, with a
-   * warning: status must not fail on it.
+   * stored and parses. A missing, unreadable or malformed summary, or Curia's addresses or the run
+   * state that cannot be read, reads as no people, with a warning: status must not fail on it, and
+   * nobody is suggested without Curia's own addresses and the people already answered left out.
    */
   async suggestedPeople(): Promise<SuggestedPerson[]> {
     const { workingDocsRepo, logger } = this.deps;
     let summary: HistorySummary;
+    let office: string[];
+    let state: OnboardingState | null;
     try {
       const doc = await workingDocsRepo.read(SUMMARY_PATH);
       if (!doc) return [];
       summary = parseStoredSummary(doc.body);
+      [office, state] = await Promise.all([this.deps.officeAddresses(), this.readState()]);
     } catch (err) {
-      logger.warn({ err, path: SUMMARY_PATH }, 'onboarding: could not read the history summary — no suggested people');
+      logger.warn(
+        { err, path: SUMMARY_PATH },
+        'onboarding: could not read the history summary, Curia\'s addresses or the run state — no suggested people',
+      );
       return [];
     }
-    const [office, state] = await Promise.all([this.deps.officeAddresses(), this.readState()]);
     return suggestPeople(summary, office, state?.peopleAnswered ?? []);
   }
 
   /**
    * Record the people the principal answered about, so they are not suggested again. A normalised,
-   * deduplicated union with what is already recorded. Returns whether they are recorded: false only
-   * when onboarding has no state (none is created), true also when they were all recorded already.
+   * deduplicated union with what is already recorded, capped at the newest PEOPLE_ANSWERED_CAP (the
+   * oldest are dropped). Returns whether they are recorded: false only when onboarding has no state
+   * (none is created), true also when they were all recorded already.
    */
   async recordPeopleAnswered(emails: string[]): Promise<boolean> {
     const added = emails.map(normaliseAddress).filter((e) => e !== '');
     const { state } = await updateOnboardingState(this.deps, (s) => {
       const known = s.peopleAnswered ?? [];
       const merged = [...new Set([...known, ...added])];
-      return merged.length === known.length ? null : { ...s, peopleAnswered: merged };
+      return merged.length === known.length ? null : { ...s, peopleAnswered: merged.slice(-PEOPLE_ANSWERED_CAP) };
     });
     return state !== null;
   }
 
   /**
    * Record that the drafts news reached the principal. Keeps the first time (one announcement per
-   * run). Returns whether it is recorded: false only when onboarding has no state.
+   * run). Records nothing when onboarding has no state, or before any drafts were delivered
+   * (draftsReadyAt unset): an early call must not swallow the real announcement.
    */
-  async recordDraftsAnnounced(now: Date): Promise<boolean> {
+  async recordDraftsAnnounced(now: Date): Promise<DraftsAnnouncedResult> {
     const at = now.toISOString();
-    const { state } = await updateOnboardingState(this.deps, (s) => (s.draftsAnnouncedAt ? null : { ...s, draftsAnnouncedAt: at }));
-    return state !== null;
+    let noDrafts = false;
+    const { state } = await updateOnboardingState(this.deps, (s) => {
+      if (s.draftsReadyAt == null) {
+        noDrafts = true;
+        return null;
+      }
+      return s.draftsAnnouncedAt ? null : { ...s, draftsAnnouncedAt: at };
+    });
+    if (state === null) return 'no_state';
+    return noDrafts ? 'no_drafts' : 'recorded';
   }
 
   /**
