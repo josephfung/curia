@@ -156,8 +156,13 @@ export async function nylasSetupRoutes(app: FastifyInstance, options: NylasSetup
     }
   }
 
-  async function saveRegion(request: FastifyRequest, reply: FastifyReply, region: NylasRegion): Promise<boolean> {
+  // `stillValid` runs after the audit write and just before the save, the last await that can
+  // let a key save slip in; it sends its own reply when it returns false.
+  async function saveRegion(
+    request: FastifyRequest, reply: FastifyReply, region: NylasRegion, stillValid?: () => Promise<boolean>,
+  ): Promise<boolean> {
     if (!await auditRequested(request, reply, NYLAS_REGION_SECRET, 'nylas_region')) return false;
+    if (stillValid && !await stillValid()) return false;
     try {
       await secretsService.set(NYLAS_REGION_SECRET, region);
     } catch (err) {
@@ -231,14 +236,19 @@ export async function nylasSetupRoutes(app: FastifyInstance, options: NylasSetup
       }
       return reply.status(422).send({ error: 'Neither Nylas region accepted the API key. Check the key.' });
     }
-    // The probe took a while: if the operator saved a different key meanwhile, this region
-    // belongs to the old key and must not overwrite the one the new key's discovery sets.
-    const stillSaved = await requireKey(reply);
-    if (stillSaved === undefined) return;
-    if (stillSaved !== key) {
-      return reply.status(409).send({ error: 'The API key changed while the region was being checked. Check again.' });
-    }
-    if (!await saveRegion(request, reply, probe.region)) return;
+    // The probe and the audit write take a while: if the operator saved a different key meanwhile,
+    // this region belongs to the old key and must not overwrite the one the new key's discovery
+    // sets. The check runs right before the save, after the audit write.
+    const keyUnchanged = async (): Promise<boolean> => {
+      const stillSaved = await requireKey(reply);
+      if (stillSaved === undefined) return false;
+      if (stillSaved !== key) {
+        void reply.status(409).send({ error: 'The API key changed while the region was being checked. Check again.' });
+        return false;
+      }
+      return true;
+    };
+    if (!await saveRegion(request, reply, probe.region, keyUnchanged)) return;
     return reply.send({ region: probe.region });
   });
 

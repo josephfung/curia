@@ -162,7 +162,18 @@ describe('nylas-setup routes', () => {
     expect(res.statusCode).toBe(409);
     expect(res.json().error).toMatch(/changed while/);
     expect(s.secrets.set).not.toHaveBeenCalled();
-    expect(audited(s.opts)).toEqual([]);
+    // The check runs after the "requested" audit row; no "completed" row follows a refused save.
+    expect(audited(s.opts).map(p => p['stage'])).toEqual(['requested']);
+  });
+
+  it('POST /discover-region refuses when the key is replaced during the audit write, after the probe', async () => {
+    const s = setup();
+    s.opts.bus.publish = vi.fn(async () => { s.store['channel.email.nylas_api_key'] = 'nyk_replacement_key'; });
+    await build(s.opts);
+    const res = await req('POST', '/api/registry/nylas/discover-region');
+    expect(res.statusCode).toBe(409);
+    expect(s.secrets.set).not.toHaveBeenCalled();
+    expect(s.store['channel.email.nylas_region']).toBeUndefined();
   });
 
   it('POST /discover-region 422s when neither region accepts the key, and writes nothing', async () => {
