@@ -1031,6 +1031,10 @@
       "unstubbed": null,
       "reason": "New in #2360; not yet run (paid suite). The first run records coverage."
     },
+    "onboarding drafts ready mid-conversation are announced once, here": {
+      "unstubbed": null,
+      "reason": "New in #2862; not yet run (paid suite). The first run records coverage."
+    },
     "onboarding homework writes the research brief and nothing to memory": {
       "unstubbed": 0,
       "runs": 1,
