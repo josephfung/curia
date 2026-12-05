@@ -190,7 +190,7 @@
 
 **Interfaces:**
 - Consumes: Task 2's `decideDraftsRoute` and Task 1's fields.
-- Produces: `export const DRAFTS_EMAIL_NOTE = 'Deep-dive drafts ready and the principal is not in a conversation: publish the Docs, then email the principal (onboarding skill, "Deep-dive review", The email). Then call onboarding-progress op drafts_announced.'`
+- Produces: `export const DRAFTS_EMAIL_NOTE = 'Deep-dive drafts ready and the principal is not in a conversation: publish the Docs, then email the principal (onboarding skill, "Deep-dive awareness", The email). Then call onboarding-progress op drafts_announced.'`
 
 - [ ] **Step 1: Write the failing tests.**
   - **Handoff, review on the open onboarding task:**
@@ -247,7 +247,7 @@
   - **New "Deep-dive awareness":**
     - read `deepDive` and the turn-block line;
     - in a conversation, offer the drafts at the close (publish, then "now or a time", then the format), then call `drafts_announced`;
-    - on a wake with `DRAFTS_EMAIL_NOTE`: publish, then **the email** (the exact contents from Global Constraints), then `drafts_announced`.
+    - on a wake with `DRAFTS_EMAIL_NOTE`: publish, then **the email** (the exact contents from Global Constraints), then `drafts_announced`. Put the email under a subsection titled "The email", since `DRAFTS_EMAIL_NOTE` names it.
   - **"Deep-dive review", Share:** drop "Never email the drafts or the links", and point announcements at "Deep-dive awareness".
   - **New "Voice":** the same script through `meeting-agenda-park` context; a long first run is reported after the call.
   - **"Booking the next session":** the first conversation books no regular check-in.
