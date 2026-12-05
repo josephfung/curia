@@ -195,7 +195,7 @@ describe('MailboxSignInDonePage', () => {
     expect(host.querySelector('a')).toBeNull();
   });
 
-  it('keeps the link back when the wait times out, since Curia may still be down', async () => {
+  it('shows no link back when the wait times out, since Curia may still be down', async () => {
     window.sessionStorage.setItem('curia:mailbox-signin-return', '/setup?step=email');
     fetchMock.mockRejectedValue(new Error('down'));
     await mount('?result=connected&target=curia&restart=1', { pollIntervalMs: 5, maxWaitMs: 30 });

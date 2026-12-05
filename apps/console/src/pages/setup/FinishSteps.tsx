@@ -12,7 +12,7 @@ import {
   RESTART_TIMEOUT_MS,
 } from '../system-utils.js';
 import type { MessagingRoute, SetupFor } from './setup-api.js';
-import { stepsLeft, type Checklist } from './setup-steps.js';
+import { isRestartOnly, stepsLeft, type Checklist } from './setup-steps.js';
 import { StatusLine, StepFooter } from './setup-ui.js';
 import {
   helloText,
@@ -30,6 +30,7 @@ type RestartUi =
   | { kind: 'idle' }
   | { kind: 'restarting'; previousBootedAt: string; startedAtMs: number }
   | { kind: 'checking' }
+  | { kind: 'unread' }
   | { kind: 'done' }
   | { kind: 'failed'; message: string };
 
@@ -55,7 +56,8 @@ const NOT_ANSWERING = 'Curia isn’t answering right now, so it wasn’t restart
  */
 export function ApplyStep(props: {
   checklist: Checklist | null;
-  onSaved: () => Promise<void>;
+  /** Re-reads the checklist; false when it could not be read. */
+  onSaved: () => Promise<boolean>;
   onContinue: () => void;
   onHelp?: () => void;
   /** Test seams. */
@@ -103,8 +105,7 @@ export function ApplyStep(props: {
         // are running, and show the result only once they have been read again. (The state
         // change below ends this effect, so `cancelled` no longer guards what follows.)
         setUi({ kind: 'checking' });
-        await onSaved();
-        setUi({ kind: 'done' });
+        setUi({ kind: (await onSaved()) ? 'done' : 'unread' });
         return;
       }
       if (decision.kind === 'timeout' && fetched.kind === 'http_error' && !isGatewayStatus(fetched.status)) {
@@ -176,8 +177,14 @@ export function ApplyStep(props: {
     }
   }
 
-  // Required steps still open after the restart, each with what it's waiting for (#2863).
-  const stillOpen = ui.kind === 'done' ? (props.checklist?.tasks.filter((t) => !t.optional && t.status !== 'done' && !t.restart_required) ?? []) : [];
+  async function recheck(): Promise<void> {
+    setUi({ kind: 'checking' });
+    setUi({ kind: (await onSaved()) ? 'done' : 'unread' });
+  }
+
+  // Required steps still open after the restart, each with what it's waiting for (#2863). A
+  // restart-flagged step with another blocker (a missing number) stays listed.
+  const stillOpen = ui.kind === 'done' ? (props.checklist?.tasks.filter((t) => !t.optional && t.status !== 'done' && !isRestartOnly(t)) ?? []) : [];
 
   return (
     <div>
@@ -194,6 +201,7 @@ export function ApplyStep(props: {
         </StatusLine>
       )}
       {ui.kind === 'checking' && <StatusLine kind="neutral">Restarted. Checking every step again…</StatusLine>}
+      {ui.kind === 'unread' && <StatusLine kind="attention">Curia restarted, but the checks couldn’t be read. Check again.</StatusLine>}
       {ui.kind === 'done' && <StatusLine kind="ok">Restarted. Every step was checked again.</StatusLine>}
       {stillOpen.length > 0 && (
         <div className="setup-note">
@@ -204,9 +212,9 @@ export function ApplyStep(props: {
       {ui.kind === 'failed' && <p className="setup-status attention" role="alert">{ui.message}</p>}
       {/* Once the restart lands, the step's job is done: the button moves on. */}
       <StepFooter
-        primary={ui.kind === 'done' ? 'Continue' : ui.kind === 'restarting' ? 'Restarting…' : ui.kind === 'checking' ? 'Checking…' : 'Apply and restart'}
+        primary={ui.kind === 'done' ? 'Continue' : ui.kind === 'unread' ? 'Check again' : ui.kind === 'restarting' ? 'Restarting…' : ui.kind === 'checking' ? 'Checking…' : 'Apply and restart'}
         primaryDisabled={ui.kind === 'restarting' || ui.kind === 'checking'}
-        onPrimary={ui.kind === 'done' ? props.onContinue : () => void restart()}
+        onPrimary={ui.kind === 'done' ? props.onContinue : ui.kind === 'unread' ? () => void recheck() : () => void restart()}
         onHelp={props.onHelp}
       />
     </div>

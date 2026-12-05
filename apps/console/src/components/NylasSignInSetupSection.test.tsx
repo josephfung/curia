@@ -126,15 +126,15 @@ describe('NylasSignInSetupSection', () => {
     expect(container.textContent).not.toContain(REDIRECT);
   });
 
-  it('says to restart for restart_required (D) and acts on no step by itself', async () => {
+  it('says to restart for restart_required (D) and registers no callback by itself', async () => {
     mocks.respond = () => json({ ...notReady, reason: 'restart_required', detail: 'Restart Curia to finish setting up sign-in.', checks: undefined });
     await mount();
     expect(container.textContent).toContain('Not ready. Restart Curia to finish setting up sign-in.');
-    expect(posts()).toEqual([]);
+    expect(posts()).not.toContain('/api/registry/nylas/callback');
   });
 
   it('finds the region of a saved key waiting for the restart, so a fresh EU key needs one restart', async () => {
-    mocks.respond = () => json({ ...notReady, region: undefined, reason: 'restart_required', detail: 'Restart Curia to finish setting up sign-in.', checks: undefined });
+    mocks.respond = () => json({ ...notReady, region: 'us', reason: 'restart_required', detail: 'Restart Curia to finish setting up sign-in.', checks: undefined });
     await mount();
     expect(posts()).toEqual(['/api/registry/nylas/discover-region']);
   });

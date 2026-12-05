@@ -95,20 +95,24 @@ export default function SetupPage(): JSX.Element {
     }
   }
 
-  const refresh = useCallback(async (): Promise<void> => {
+  // Resolves false when the checklist could not be read, so Apply can say so instead of "checked".
+  const load = useCallback(async (): Promise<boolean> => {
     const seq = ++loadSeq.current;
     try {
       const [checklist, fields, principal] = await Promise.all([fetchChecklist(), fetchSetupFields(), fetchPrincipal()]);
-      if (seq !== loadSeq.current) return;
+      if (seq !== loadSeq.current) return true; // a newer load owns the outcome
       setData({ checklist, fields, principal });
       setLoadError(null);
       void ensureGuide();
+      return true;
     } catch (err) {
-      if (seq !== loadSeq.current) return;
+      if (seq !== loadSeq.current) return true;
       console.error('[SetupPage] failed to load the Setup checklist:', err);
       setLoadError(err instanceof Error ? err.message : 'Could not load Setup.');
+      return false;
     }
   }, [ensureGuide]);
+  const refresh = useCallback(async (): Promise<void> => { await load(); }, [load]);
 
   useEffect(() => { void ensureGuide(); }, [ensureGuide]);
   useEffect(() => { void refresh(); }, [refresh]);
@@ -184,7 +188,7 @@ export default function SetupPage(): JSX.Element {
       case 'google_workspace':
         return <GoogleWorkspaceStep key="google_workspace" task={taskFor('google_workspace')} principal={principal} onSaved={refresh} onContinue={goNext} onHelp={help} />;
       case 'apply':
-        return <ApplyStep checklist={checklist} onSaved={refresh} onContinue={goNext} onHelp={help} />;
+        return <ApplyStep checklist={checklist} onSaved={load} onContinue={goNext} onHelp={help} />;
       case 'start':
         return <StartStep checklist={checklist} principal={principal} setupFor={fields.setupFor} route={fields.messagingRoute} onRefresh={refresh} onHelp={help} />;
       case 'working_style':

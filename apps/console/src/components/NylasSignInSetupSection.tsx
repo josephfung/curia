@@ -204,9 +204,10 @@ export function NylasSignInSetupSection({ keyLocation = 'under Channels → Emai
       // chain steps aside rather than run alongside it.
       if (pending.current > 0) return;
       release = hold();
-      // A saved key waiting for the restart is still probed: the region is read from the saved
-      // key, and finding it now keeps a fresh EU key to one restart instead of two.
-      const regionUnknown = (s.region === undefined && (s.reason === 'restart_required' || !BLOCKING.has(s.reason ?? ''))) || s.reason === 'bad_api_key';
+      // A saved key waiting for the restart is probed whatever region the server reports: it
+      // sends the default 'us' when none was saved, and finding the real one now keeps a fresh
+      // EU key to one restart instead of two.
+      const regionUnknown = s.reason === 'restart_required' || (s.region === undefined && !BLOCKING.has(s.reason ?? '')) || s.reason === 'bad_api_key';
       if (regionUnknown) {
         const after = await act('region', () => apiFetch(`${BASE}/discover-region`, jsonInit('POST', {})), 'Region detected and saved.', true);
         if (!mounted.current || !after) return;

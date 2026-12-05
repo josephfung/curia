@@ -111,13 +111,18 @@ export function stepMark(step: StepId, checklist: Checklist | null): StepMark {
  * step that looks finished says what is still missing. Null for a done step, the extras, the
  * two Finish steps, and before the checklist loads. A step waiting only for the restart says so.
  */
+/** A task whose only blocker is the restart: its channel is saved and starts after Apply. */
+export function isRestartOnly(task: Checklist['tasks'][number]): boolean {
+  return task.restart_required === true && (task.detail === undefined || task.detail === null || /starts after the restart/.test(task.detail));
+}
+
 export function stepReason(step: StepId, checklist: Checklist | null): string | null {
   if (!checklist || isExtra(step) || step === 'apply' || step === 'start') return null;
   const task = checklist.tasks.find((t) => t.id === step);
   if (!task || task.status === 'done') return null;
   // Only the channel's own "saved, starts after the restart" text becomes the generic line: a
   // restart-flagged task with another blocker (a missing number) keeps its own reason.
-  if (task.restart_required && (task.detail === undefined || task.detail === null || /starts after the restart/.test(task.detail))) {
+  if (isRestartOnly(task)) {
     return 'Waiting for Apply & restart.';
   }
   return task.detail ?? null;

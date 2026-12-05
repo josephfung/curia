@@ -156,7 +156,7 @@ describe('ApplyStep — the restart (#2863)', () => {
   const NEW = '2026-11-21T00:05:00.000Z';
 
   async function renderApply(checklist: Checklist, opts: { slowAfterMs?: number } = {}): Promise<{ onSaved: ReturnType<typeof vi.fn> }> {
-    const onSaved = vi.fn(async () => {});
+    const onSaved = vi.fn(async () => true);
     host = document.createElement('div');
     document.body.appendChild(host);
     root = createRoot(host);
@@ -240,7 +240,7 @@ describe('ApplyStep — the restart (#2863)', () => {
       { id: 'voice', label: 'Voice', optional: false, status: 'pending' as const, detail: 'The speech service isn’t reachable.', credential_how_to: null, docs_url: null },
     ];
     let finish: () => void = () => {};
-    const onSaved = vi.fn(() => new Promise<void>((resolve) => { finish = resolve; }));
+    const onSaved = vi.fn(() => new Promise<boolean>((resolve) => { finish = () => resolve(true); }));
     host = document.createElement('div');
     document.body.appendChild(host);
     root = createRoot(host);
@@ -258,6 +258,43 @@ describe('ApplyStep — the restart (#2863)', () => {
     expect(host!.textContent).toContain('Voice: The speech service isn’t reachable.');
     expect(host!.textContent).not.toContain('Messaging:');
   });
+
+  it('keeps listing a restart-flagged step that has another blocker, such as a missing number', async () => {
+    const read = systemReads(() => booted(NEW));
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+      if (path === '/api/system/restart') return new Response('{}', { status: 202, headers: { 'content-type': 'application/json' } });
+      return read();
+    }));
+    const tasks = [
+      { id: 'messaging', label: 'Messaging', optional: false, status: 'pending' as const, restart_required: true as const, detail: 'Add Dana’s Signal number.', credential_how_to: null, docs_url: null },
+    ];
+    await renderApply({ setupFor: 'self', tasks, setupComplete: false, missing: ['messaging'] });
+    await clickButton('Apply and restart');
+    await settle(30);
+    expect(host!.textContent).toContain('Messaging: Add Dana’s Signal number.');
+  });
+
+  it('does not say the steps were checked when the checklist could not be read, and checks again on request', async () => {
+    const read = systemReads(() => booted(NEW));
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+      if (path === '/api/system/restart') return new Response('{}', { status: 202, headers: { 'content-type': 'application/json' } });
+      return read();
+    }));
+    const onSaved = vi.fn<() => Promise<boolean>>().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => {
+      root!.render(<ApplyStep checklist={{ ...READY, setupComplete: false }} onSaved={onSaved} onContinue={() => {}} pollIntervalMs={5} slowAfterMs={10_000} />);
+    });
+    await clickButton('Apply and restart');
+    await settle(30);
+    expect(host!.textContent).toContain('couldn’t be read');
+    expect(host!.textContent).not.toContain('Every step was checked again.');
+    await clickButton('Check again');
+    expect(onSaved).toHaveBeenCalledTimes(2);
+    expect(host!.textContent).toContain('Restarted. Every step was checked again.');
+  });
 });
 
 describe('ApplyStep — when the restart never happens (#2863)', () => {
@@ -270,7 +307,7 @@ describe('ApplyStep — when the restart never happens (#2863)', () => {
     document.body.appendChild(host);
     root = createRoot(host);
     await act(async () => {
-      root!.render(<ApplyStep checklist={{ ...READY, setupComplete: false }} onSaved={async () => {}} onContinue={() => {}} pollIntervalMs={5} slowAfterMs={slowAfterMs} />);
+      root!.render(<ApplyStep checklist={{ ...READY, setupComplete: false }} onSaved={async () => true} onContinue={() => {}} pollIntervalMs={5} slowAfterMs={slowAfterMs} />);
     });
   }
 
