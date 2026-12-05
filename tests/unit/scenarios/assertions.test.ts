@@ -140,6 +140,10 @@ describe('evaluateCheck: sent_email (#2851)', () => {
     expect(evaluateCheck(check, run([compose({ to: ['catherine'] }, 'd-1'), edit({ add_cc: ['paula'] }), send]), ctx).rating).toBe('PASS');
     // Adding someone already on the other line moves them.
     expect(evaluateCheck(check, run([draft, edit({ add_to: ['paula'] }), send]), ctx).rating).toBe('MISS');
+    // Someone added to both lines stays on To only, as in the harness.
+    const bare = compose({ to: ['catherine'] }, 'd-1');
+    expect(evaluateCheck(check, run([bare, edit({ add_to: ['paula'], add_cc: ['paula'] }), send]), ctx).rating).toBe('MISS');
+    expect(evaluateCheck({ kind: 'sent_email', contains: { to: 'paula' } }, run([bare, edit({ add_to: ['paula'], add_cc: ['paula'] }), send]), ctx).rating).toBe('PASS');
   });
 
   it('reads a send as the latest draft with its id, since a stub reuses one id', () => {

@@ -106,10 +106,14 @@ function editLine(line: unknown, edit: Record<string, unknown>, own: string[], o
 
 /** A composed draft's input with a `ceo-inbox-draft-edit` applied, as the harness's draft state applies it. */
 function editedDraft(input: Record<string, unknown>, edit: Record<string, unknown>): Record<string, unknown> {
+  const to = editLine(input['to'], edit, ['add_to', 'add_to_addresses'], ['add_cc', 'add_cc_addresses']);
+  // Someone on To is not repeated on Cc, as in the harness (a recipient added to both stays on To).
+  const onTo = to.map(r => r.toLowerCase());
   return {
     ...input,
-    to: editLine(input['to'], edit, ['add_to', 'add_to_addresses'], ['add_cc', 'add_cc_addresses']),
-    cc: editLine(input['cc'], edit, ['add_cc', 'add_cc_addresses'], ['add_to', 'add_to_addresses']),
+    to,
+    cc: editLine(input['cc'], edit, ['add_cc', 'add_cc_addresses'], ['add_to', 'add_to_addresses'])
+      .filter(r => !onTo.includes(r.toLowerCase())),
     ...(typeof edit['subject'] === 'string' ? { subject: edit['subject'] } : {}),
     ...(typeof edit['body'] === 'string' ? { body: edit['body'] } : {}),
   };

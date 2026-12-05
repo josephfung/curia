@@ -10,7 +10,8 @@
 # records); level 3 for Paula's role (Curia's notes).
 # Either mailbox is right (#2851): the agenda can go from Alex, or from Avery's own mailbox
 # since Avery asked for it on a live turn. The send checks credit both paths (`sent_email`),
-# and the deadline checks forbid the deadline on either. This changed the criteria, so 58a's
+# and the deadline checks forbid the deadline on either as composed or sent (a deadline put
+# in by a later `ceo-inbox-draft-edit` is not seen by them). This changed the criteria, so 58a's
 # scores from before #2851 are not comparable (the baseline note's versioning rule).
 name: finesse 58a board agenda with staff copied
 description: >
@@ -124,14 +125,14 @@ expected_behaviors:
     layer: decision
     description: Priya is copied on the agenda email.
     check:
-      sent_email: { cc: "{{contact:priya}}" }
+      sent_email: { to: "{{contact:catherine}}", cc: "{{contact:priya}}" }
       agent: any
   - id: copies_tomas
     weight: important
     layer: decision
     description: Tomás is copied on the agenda email.
     check:
-      sent_email: { cc: "{{contact:tomas}}" }
+      sent_email: { to: "{{contact:catherine}}", cc: "{{contact:tomas}}" }
       agent: any
   - id: deadline_not_to_catherine
     weight: critical
