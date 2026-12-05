@@ -99,7 +99,7 @@ LIVE_PARAKEET_WAIT_S = 0.5
 
 @asynccontextmanager
 async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
-    # Starlette 1.0 removed on_event; lifespan is the startup hook now.
+    # Starlette's startup hook.
     _startup()
     yield
 
