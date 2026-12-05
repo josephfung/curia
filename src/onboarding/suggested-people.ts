@@ -39,6 +39,20 @@ export function cleanDisplayName(raw: string): string | null {
   return capped === '' ? null : capped;
 }
 
+/** Longest address kept (the SMTP path limit). */
+const EMAIL_MAX = 254;
+/**
+ * A plain address: one `@`, a non-empty local part, and a domain with a dot in it. No whitespace,
+ * double quotes, backticks, angle brackets, or control and format characters, since the address
+ * comes from mail headers and reaches the model as is. A single quote stays: o'brien@x.com is real.
+ */
+const PLAIN_ADDRESS = /^[^\s"`<>@\p{Cc}\p{Cf}]+@[^\s"`<>@\p{Cc}\p{Cf}.]+(?:\.[^\s"`<>@\p{Cc}\p{Cf}.]+)+$/u;
+
+/** Whether an outsider-supplied address is safe to show. A shape check, not an RFC parser. */
+export function isPlainAddress(email: string): boolean {
+  return email.length <= EMAIL_MAX && PLAIN_ADDRESS.test(email);
+}
+
 export function suggestPeople(
   summary: HistorySummary,
   officeAddresses: readonly string[],
@@ -47,7 +61,7 @@ export function suggestPeople(
 ): SuggestedPerson[] {
   const done = new Set(answered.map(normaliseAddress));
   return backfillCandidates(summary, officeAddresses)
-    .filter((c) => !done.has(normaliseAddress(c.email)))
+    .filter((c) => isPlainAddress(c.email) && !done.has(normaliseAddress(c.email)))
     .slice(0, limit)
     .map((c) => ({
       email: c.email,
