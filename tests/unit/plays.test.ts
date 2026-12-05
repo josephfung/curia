@@ -104,7 +104,18 @@ describe('plays (plays/*.md)', () => {
   });
 
   it.each(named)('%s has every field, and no others', (_s, p) => {
-    expect(Object.keys(p.data).sort()).toEqual([...FIELDS].sort());
+    const fields = 'built_in' in p.data ? [...FIELDS, 'built_in'] : FIELDS;
+    expect(Object.keys(p.data).sort()).toEqual([...fields].sort());
+  });
+
+  // A built-in play documents something Curia already does out of the box. Its body describes
+  // that behaviour (the website shows no copy button for it), so it has no fill-ins.
+  it.each(named)('%s marks built-in only as true', (_s, p) => {
+    if ('built_in' in p.data) expect(p.data.built_in).toBe('true');
+  });
+
+  it.each(named.filter(([, p]) => p.data.built_in === 'true'))('%s (built-in) has no fill-ins', (_s, p) => {
+    expect(p.body).not.toMatch(/\[[^\]]+\]/);
   });
 
   it.each(named)('%s uses a known category', (_s, p) => {
@@ -134,10 +145,12 @@ describe('plays (plays/*.md)', () => {
 
   // The spec aims for 80–200 words; the hard bounds here are looser so one slightly
   // short or long prompt doesn't fail the build.
-  it.each(named)('%s has a prompt of 60–250 words', (_s, p) => {
+  // Built-in descriptions are shorter: what Curia does, and a few ways to adjust it.
+  it.each(named)('%s has a body of the right length', (_s, p) => {
     const words = p.body.trim().split(/\s+/).length;
-    expect(words).toBeGreaterThanOrEqual(60);
-    expect(words).toBeLessThanOrEqual(250);
+    const [min, max] = p.data.built_in === 'true' ? [30, 200] : [60, 250];
+    expect(words).toBeGreaterThanOrEqual(min);
+    expect(words).toBeLessThanOrEqual(max);
   });
 
   it.each(named)('%s prompt is portable and directs the action', (_s, p) => {
