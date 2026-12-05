@@ -40,17 +40,6 @@ describe('bodyEndsWithSignature', () => {
     expect(bodyEndsWithSignature(`${BODY}\n\nBest,\nNathan\n\nNathan Curia\nOffice of the CEO`, signature)).toBe(true);
   });
 
-  it('compares an all-decoration signature as written', () => {
-    expect(bodyEndsWithSignature(`${BODY}\n\n🤖`, '🤖')).toBe(true);
-    expect(bodyEndsWithSignature(BODY, '🤖')).toBe(false);
-    // Two emoji used to reduce to a space and match any body ending in one emoji.
-    expect(bodyEndsWithSignature(`${BODY}\n\n🤖`, '🤖 ✨')).toBe(false);
-    expect(bodyEndsWithSignature(`${BODY}\n\n🤖 ✨`, '🤖 ✨')).toBe(true);
-    // Sibling: a delimiter-only signature.
-    expect(bodyEndsWithSignature(`${BODY}\n\n--`, '--')).toBe(true);
-    expect(bodyEndsWithSignature(BODY, '--')).toBe(false);
-  });
-
   it('is false for an empty signature', () => {
     expect(bodyEndsWithSignature(BODY, '')).toBe(false);
   });

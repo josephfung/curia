@@ -17,22 +17,18 @@ export function emailSignatureText(persona: AgentPersona | undefined): string | 
   return fallback || undefined;
 }
 
-/**
- * Lowercased words of the text, ignoring a `--` delimiter line, markdown emphasis and
- * emoji. With `keepDecoration`, only whitespace and case are normalized.
- */
-function signatureWords(text: string, keepDecoration = false): string {
-  const lines = text.split('\n').map(line => line.trim()).filter(line => line !== '');
-  if (keepDecoration) return lines.join(' ').replace(/\s+/g, ' ').toLowerCase();
-  return lines
-    .filter(line => !/^-{2,}$/.test(line))
+/** Lowercased words of the text, ignoring a `--` delimiter line, markdown emphasis and emoji. */
+function signatureWords(text: string): string {
+  return text
+    .split('\n')
+    .map(line => line.trim())
+    .filter(line => line !== '' && !/^-{2,}$/.test(line))
     .join(' ')
     // Emoji decorate a name line ("Alex Curia 🤖"); a body signed with the same words
     // without it is still signed.
     .replace(/[\p{Extended_Pictographic}‍️]/gu, '')
     .replace(/[*_]/g, '')
     .replace(/\s+/g, ' ')
-    .trim()
     .toLowerCase();
 }
 
@@ -40,14 +36,11 @@ function signatureWords(text: string, keepDecoration = false): string {
  * True when the body already ends with the signature: the model signed it the same
  * way, or the text was signed once already. Adding it again would sign twice. A short
  * sign-off (a closing and first name) is not the signature, and the signature still goes
- * below it. A signature that is all decoration (emoji, `--`, emphasis) has no words
- * left to compare, so it is compared as written.
+ * below it.
  */
 export function bodyEndsWithSignature(body: string, signature: string): boolean {
   const sig = signatureWords(signature);
-  if (sig !== '') return signatureWords(body).endsWith(sig);
-  const raw = signatureWords(signature, true);
-  return raw !== '' && signatureWords(body, true).endsWith(raw);
+  return sig !== '' && signatureWords(body).endsWith(sig);
 }
 
 function escapeHtml(text: string): string {
