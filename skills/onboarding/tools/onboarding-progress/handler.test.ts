@@ -122,6 +122,7 @@ function makeWorld(opts: { withParent?: boolean; playbook?: string } = {}) {
     configStore,
     stateLock: (fn) => fn(),
     workingDocsRepo: { read: vi.fn(async () => ({ body: opts.playbook ?? PLAYBOOK, frontmatter: { editable_by: 'console' } })), create: vi.fn() } as unknown as WorkingDocsRepo,
+    officeAddresses: async () => [],
     principalName: async () => 'Avery Example',
     principalContactId: async () => PRINCIPAL_CONTACT_ID,
     principalHasIdentity: async () => true,
@@ -141,7 +142,7 @@ function makeWorld(opts: { withParent?: boolean; playbook?: string } = {}) {
       ...extra,
     } as unknown as ToolContext);
   const sub = (topicId: string) => tasks.find((t) => t.tags.includes(`onboarding:topic:${topicId}`))!;
-  return { run, tasks, taskRepo, notes, sub, store };
+  return { run, tasks, taskRepo, notes, sub, store, service };
 }
 
 describe('onboarding-progress', () => {
@@ -570,5 +571,52 @@ describe('onboarding-progress', () => {
     expect(result.success).toBe(false);
     if (result.success) return;
     expect(result.error).toMatch(/could not be recorded/);
+  });
+
+  describe('the deep dive and suggested people (#2862)', () => {
+    it('status reports the deep dive and no suggested people before the summary exists', async () => {
+      const w = makeWorld();
+      const result = await w.run({ op: 'status' });
+      expect(result).toMatchObject({
+        success: true,
+        data: {
+          deepDive: { status: 'not_started', minutesSinceStart: null, summaryReady: false, announced: false },
+          suggestedPeople: [],
+        },
+      });
+    });
+
+    it('status carries what the service suggests', async () => {
+      const w = makeWorld();
+      vi.spyOn(w.service, 'suggestedPeople').mockResolvedValue([{ email: 'john@x.com', name: 'John', source: 'email' }]);
+      const result = await w.run({ op: 'status' });
+      expect(result).toMatchObject({ success: true, data: { suggestedPeople: [{ email: 'john@x.com', name: 'John', source: 'email' }] } });
+    });
+
+    it('people_answered refuses an empty list, a non-list, more than 20, and an entry that is not an address', async () => {
+      const w = makeWorld();
+      const spy = vi.spyOn(w.service, 'recordPeopleAnswered');
+      for (const emails of [[], 'john@x.com', undefined, Array.from({ length: 21 }, (_, i) => `p${i}@x.com`), ['john@x.com', 'nobody'], [42]]) {
+        const result = await w.run({ op: 'people_answered', emails });
+        expect(result.success).toBe(false);
+      }
+      expect(spy).not.toHaveBeenCalled();
+    });
+
+    it('people_answered records the addresses', async () => {
+      const w = makeWorld();
+      const spy = vi.spyOn(w.service, 'recordPeopleAnswered').mockResolvedValue(undefined);
+      const result = await w.run({ op: 'people_answered', emails: ['john@x.com', 'Jane@Y.com'] });
+      expect(result).toEqual({ success: true, data: { recorded: true } });
+      expect(spy).toHaveBeenCalledWith(['john@x.com', 'Jane@Y.com']);
+    });
+
+    it('drafts_announced records the announcement', async () => {
+      const w = makeWorld();
+      const spy = vi.spyOn(w.service, 'recordDraftsAnnounced').mockResolvedValue(undefined);
+      const result = await w.run({ op: 'drafts_announced' });
+      expect(result).toEqual({ success: true, data: { recorded: true } });
+      expect(spy).toHaveBeenCalledTimes(1);
+    });
   });
 });

@@ -3659,6 +3659,12 @@ async function main(): Promise<void> {
     ...(outboundGateway ? { gateway: outboundGateway } : {}),
     ...(config.appOrigin ? { appOrigin: config.appOrigin } : {}),
   });
+  // Curia's own addresses, boot accounts and any added since (as the inbox filter reads them).
+  // The deep dive's backfill and the first conversation's suggested people share it.
+  const officeAddresses = async (): Promise<string[]> => [
+    ...resolvedEmailAccounts.map((a) => a.selfEmail),
+    ...(await curiaEmailAddresses()),
+  ];
   // The deep dive (#2362): one slow read of the principal's mail and calendar history, started on
   // Start or a mailbox connect during onboarding, resumed by the watcher and at boot.
   const deepDive: DeepDiveService = new DeepDiveService({
@@ -3668,8 +3674,7 @@ async function main(): Promise<void> {
     workingDocsRepo,
     taskRepo,
     contactService,
-    // Curia's own addresses, boot accounts and any added since (as the inbox filter reads them).
-    officeAddresses: async () => [...resolvedEmailAccounts.map((a) => a.selfEmail), ...(await curiaEmailAddresses())],
+    officeAddresses,
     // onboardingService is built below with this service; the hand-off only calls it at run time.
     onboardingService: { openSession: (parent, sessionId) => onboardingService.openSession(parent, sessionId) },
     scheduler: schedulerService,
@@ -3696,6 +3701,7 @@ async function main(): Promise<void> {
     configStore: triageConfig,
     stateLock: onboardingStateLock,
     workingDocsRepo,
+    officeAddresses,
     principalName: async () => (await contactService.findContactBySystemRole('principal'))?.displayName ?? null,
     principalContactId: async () => (await contactService.findContactBySystemRole('principal'))?.id ?? null,
     principalHasIdentity: setupCheckDeps.principalHasIdentity,
