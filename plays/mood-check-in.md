@@ -2,7 +2,7 @@
 title: Mood check-in
 category: health
 when: Daily
-icon: smile
+icon: face-slightly-smiling
 order: 20
 summary: A quick rating, with the pattern shown weekly
 ---

@@ -2,7 +2,7 @@
 title: Monthly look-back
 category: briefings
 when: 1st of the month
-icon: history
+icon: rotate-ccw-clock
 order: 60
 summary: Where your time went, recurring themes, one thing to change
 ---

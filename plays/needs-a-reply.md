@@ -2,7 +2,7 @@
 title: Needs-a-reply digest
 category: email
 when: Daily
-icon: mail-question
+icon: mail-question-mark
 order: 10
 summary: Only the messages that actually need you
 ---
