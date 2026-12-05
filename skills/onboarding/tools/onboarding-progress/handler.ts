@@ -29,6 +29,7 @@ import { boundTaskFromMetadata } from '../../../../src/agents/resumable-task.js'
 import type { OperatorEvent } from '../../../../src/onboarding/notify-operator.js';
 import {
   DECLINED_TAG,
+  isDeepDiveTask,
   isOpenTask,
   listChildren,
   ONGOING_RHYTHM_SESSION,
@@ -102,11 +103,6 @@ export class OnboardingProgressHandler implements ToolHandler {
       return fail(err instanceof Error ? err.message : String(err));
     }
   }
-}
-
-/** A standalone deep-dive review task: tagged deep-dive and made by onboarding (a tag alone is spoofable). */
-function isDeepDiveTask(task: TaskRow): boolean {
-  return task.tags.includes(DEEP_DIVE_TASK_TAG) && task.createdBy === ONBOARDING_CREATED_BY;
 }
 
 /**

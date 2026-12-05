@@ -65,8 +65,8 @@ describe('parsePlaybook', () => {
     ]);
     const first = sessions[0]!;
     expect(first.topics.map((t) => t.id)).toEqual([
-      'hello', 'about-you', 'style', 'independence', 'reach-you', 'connect-mailbox',
-      'inbox-expectations', 'spoken-voice', 'drives-imports', 'review-format', 'first-look', 'next-step',
+      'hello', 'about-you', 'style', 'spoken-voice', 'independence', 'reach-you', 'connect-mailbox',
+      'inbox-expectations', 'first-look', 'people-from-email', 'next-step',
     ]);
     expect(first.topics.find((t) => t.id === 'inbox-expectations')!.needsMailbox).toBe(true);
     expect(first.topics.find((t) => t.id === 'connect-mailbox')!.needsMailbox).toBe(false);
@@ -81,8 +81,8 @@ describe('parsePlaybook', () => {
 
   it('playbook review section has three document topics and next-step', () => {
     const review = parsePlaybook(fs.readFileSync(REAL_PLAYBOOK, 'utf-8')).find((s) => s.id === 'review')!;
-    expect(review.topics.map((t) => t.id)).toEqual(['review-rules', 'review-priorities', 'review-voice', 'next-step']);
-    const [rules, priorities, voice] = review.topics;
+    expect(review.topics.map((t) => t.id)).toEqual(['drives-imports', 'review-rules', 'review-priorities', 'review-voice', 'next-step']);
+    const [, rules, priorities, voice] = review.topics;
     expect(rules!.title).toBe('Working rules');
     expect(priorities!.body).toContain("Here's where your time went. What are you actually trying to move?");
     expect(voice!.title).toBe('Writing voice');

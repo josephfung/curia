@@ -426,6 +426,23 @@ describe('onboarding-progress', () => {
       expect(w.sub('next-step').status).toBe('cancelled');
     });
 
+    it("a standalone deep-dive review task's Review has no drives-imports topic", async () => {
+      // Drives and imports opens onboarding's Review (#2862); a later re-run's review skips it.
+      const playbook = PLAYBOOK.replace(
+        '# Review <!-- session: review -->',
+        '# Review <!-- session: review -->\n## Drives and imports <!-- topic: drives-imports -->\nWhere do your files live?',
+      );
+      const w = reviewWorld({ withParent: true, playbook });
+      const opened = await w.run({ op: 'open_session', session_id: 'review' }, w.bound('dd'));
+      if (!opened.success) throw new Error(opened.error);
+      expect((opened.data as { topics: { topicId: string }[] }).topics.map((t) => t.topicId)).toEqual(['review-rules', 'review-voice', 'next-step']);
+
+      // Onboarding's own Review still opens with it.
+      await w.run({ op: 'open_session', session_id: 'review' }, w.bound('parent'));
+      const imports = w.tasks.filter((t) => t.tags.includes('onboarding:topic:drives-imports'));
+      expect(imports.map((t) => t.parentTaskId)).toEqual(['parent']);
+    });
+
     it('offers only the review session: status lists it alone and open_session refuses the others', async () => {
       const w = reviewWorld();
       const status = await w.run({ op: 'status' }, w.bound('dd'));
