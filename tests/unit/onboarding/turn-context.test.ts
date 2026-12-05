@@ -169,14 +169,16 @@ function deepDiveState(status: DeepDiveState['status']): DeepDiveState {
 
 describe('the deep-dive line in the turn block', () => {
   it.each([
-    ['scanning', 'scanning', null, IN_PROGRESS_LINE],
-    ['drafting', 'drafting', null, IN_PROGRESS_LINE],
-    ['delivered, not announced', 'delivered', null, OFFER_LINE],
-    ['delivered, announced', 'delivered', '2026-11-21T14:59:00.000Z', ''],
-    ['failed', 'failed', null, ''],
-  ] as const)('forPrincipalTurn with a %s run', async (_name, status, announcedAt, line) => {
+    ['scanning', 'scanning', null, null, IN_PROGRESS_LINE],
+    ['drafting', 'drafting', null, null, IN_PROGRESS_LINE],
+    ['delivered, not announced', 'delivered', null, null, OFFER_LINE],
+    ['delivered, announced', 'delivered', '2026-11-21T14:59:00.000Z', null, ''],
+    // The email wake counts: the conversation must not announce the drafts a second time.
+    ['delivered, emailed', 'delivered', null, '2026-11-21T14:59:00.000Z', ''],
+    ['failed', 'failed', null, null, ''],
+  ] as const)('forPrincipalTurn with a %s run', async (_name, status, announcedAt, emailWokenAt, line) => {
     const store = fakeStore();
-    await writeOnboardingState(store, { ...state, draftsAnnouncedAt: announcedAt });
+    await writeOnboardingState(store, { ...state, draftsAnnouncedAt: announcedAt, draftsEmailWokenAt: emailWokenAt });
     await store.set('onboarding', DEEP_DIVE_KEY, JSON.stringify(deepDiveState(status)));
     const source = createOnboardingTurnContext({ taskRepo: repoWith(true), configStore: store, stateLock: passthroughLock, logger });
     const block = await source.forPrincipalTurn(NOW, 'web');

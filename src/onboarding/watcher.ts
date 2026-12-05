@@ -14,7 +14,7 @@ import {
   GREETING_FOLLOWUPS,
   WATCHER_INTERVAL_MINUTES,
 } from './constants.js';
-import { DRAFTS_EMAIL_NOTE } from './deep-dive/handoff.js';
+import { DRAFTS_EMAIL_NOTE, releaseDraftsEmailWake } from './deep-dive/handoff.js';
 import { decideDraftsRoute } from './drafts-announcement.js';
 import { decideNext, type WatcherFacts, type WatcherInvitation } from './followup-policy.js';
 import { notifyOperatorOnce } from './notify-operator-once.js';
@@ -168,22 +168,31 @@ export class OnboardingWatcher {
    * The drafts news the hand-off held (#2862: a voice call, or a conversation not started yet), or
    * whose live conversation has since gone quiet, goes by email once decideDraftsRoute says so.
    * Independent of the follow-up policy, and its own failure does not stop the tick. The email wake
-   * is recorded first, re-decided under the state lock, so it is sent at most once; a note or wake
-   * that fails after that is not retried, and the operator hears deep_dive_delivery_failed.
+   * is recorded first, re-decided under the state lock, so it is sent at most once. A note or wake
+   * that fails after that gives the stamp back (the turn block can offer the drafts, and a later
+   * tick retries the email); the operator hears deep_dive_delivery_failed once per run.
    */
   private async emailHeldDrafts(task: TaskRow, state: OnboardingState, now: Date): Promise<void> {
     try {
       if (decideDraftsRoute(state, now) !== 'email') return;
+      const stampedAt = now.toISOString();
       const stamped = await this.updateState(
         (s) => s.taskId === task.id && decideDraftsRoute(s, now) === 'email',
-        (s) => ({ ...s, draftsEmailWokenAt: now.toISOString() }),
+        (s) => ({ ...s, draftsEmailWokenAt: stampedAt }),
       );
       if (!stamped) return;
       try {
         await noteAndWakeCoordinator(this.o, task, DRAFTS_EMAIL_NOTE);
       } catch (err) {
         this.o.logger.error({ err, taskId: task.id }, 'onboarding: drafts email wake recorded, but the note or the coordinator wake failed');
-        await notifyOperatorOnce(this.noticeDeps(), task.id, 'deep_dive_delivery_failed');
+        await releaseDraftsEmailWake(this.o, task.id, stampedAt);
+        const noticed = await notifyOperatorOnce(this.noticeDeps(), task.id, 'deep_dive_delivery_failed');
+        if (!noticed) {
+          this.o.logger.error(
+            { taskId: task.id, event: 'deep_dive_delivery_failed' },
+            'onboarding: no operator notice for the failed drafts email wake (already raised this run, or it could not be recorded)',
+          );
+        }
       }
     } catch (err) {
       this.o.logger.error({ err, taskId: task.id }, 'onboarding: drafts email check failed');

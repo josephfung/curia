@@ -640,10 +640,54 @@ describe('onboarding-progress', () => {
 
     it('drafts_announced records the announcement', async () => {
       const w = makeWorld();
-      const spy = vi.spyOn(w.service, 'recordDraftsAnnounced').mockResolvedValue(true);
+      const spy = vi.spyOn(w.service, 'recordDraftsAnnounced').mockResolvedValue('recorded');
       const result = await w.run({ op: 'drafts_announced' });
       expect(result).toEqual({ success: true, data: { recorded: true } });
       expect(spy).toHaveBeenCalledTimes(1);
+    });
+
+    it('drafts_announced records nothing before any drafts were delivered', async () => {
+      const w = makeWorld();
+      const result = await w.run({ op: 'drafts_announced' });
+      expect(result).toEqual({ success: true, data: { recorded: false, reason: 'no drafts delivered yet' } });
+      expect(JSON.parse(w.store.get('onboarding/state')!)).not.toHaveProperty('draftsAnnouncedAt');
+    });
+
+    it('status still answers, with a not-started deep dive and a warning, when the deep-dive snapshot throws', async () => {
+      const w = makeWorld();
+      vi.spyOn(w.service, 'deepDiveSnapshot').mockRejectedValue(new Error('store down'));
+      const warn = vi.spyOn(logger, 'warn');
+      try {
+        const result = await w.run({ op: 'status' });
+        expect(result).toMatchObject({
+          success: true,
+          data: { deepDive: { status: 'not_started', minutesSinceStart: null, summaryReady: false, announced: false } },
+        });
+        expect(warn).toHaveBeenCalledWith(expect.objectContaining({ err: expect.any(Error) }), expect.stringContaining('deep-dive'));
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    it('completing with drafts ready but never announced logs a warning naming them', async () => {
+      const w = makeWorld();
+      const state = JSON.parse(w.store.get('onboarding/state')!) as Record<string, unknown>;
+      w.store.set('onboarding/state', JSON.stringify({ ...state, draftsReadyAt: '2026-01-02T00:00:00.000Z' }));
+      const warn = vi.spyOn(logger, 'warn');
+      try {
+        await w.run({ op: 'open_session', session_id: 'first-conversation' });
+        await w.run({ op: 'open_session', session_id: 'ongoing-rhythm' });
+        for (const topic of ['hello', 'inbox-expectations', 'propose-rhythm']) {
+          await w.run({ op: 'topic_done', topic_id: topic, outcome: 'done', note: 'ok' });
+        }
+        expect(w.tasks.find((t) => t.id === 'parent')!.status).toBe('done');
+        expect(warn).toHaveBeenCalledWith(
+          { taskId: 'parent', draftsReadyAt: '2026-01-02T00:00:00.000Z' },
+          expect.stringContaining('never announced'),
+        );
+      } finally {
+        warn.mockRestore();
+      }
     });
   });
 });

@@ -4163,7 +4163,9 @@ describe('AgentRuntime skill-activate (#1495)', () => {
       expect(r.user.indexOf(TURN_GUIDANCE_FOOTER)).toBeGreaterThan(block);
     });
 
-    it('passes a live voice turn\'s channel through, so the drafts news is held during a call (#2862)', async () => {
+    // Pins only that the runtime passes the turn's channelId through unchanged. Live calls reach
+    // are recorded from the voice path (VoiceRuntime's onPrincipalTurn → recordTurn), not here (#2862).
+    it('passes the turn\'s channelId through to forPrincipalTurn unchanged (#2862)', async () => {
       const r = await runTurn({ liveTurn: true, channelId: 'voice', metadata: principal });
       expect(r.forPrincipalTurn).toHaveBeenCalledWith(expect.any(Date), 'voice');
     });
