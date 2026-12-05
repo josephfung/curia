@@ -100,6 +100,7 @@ function Probe(): ReactElement {
       <p data-testid="sending">{current.sending ? 'yes' : 'no'}</p>
       <p data-testid="has-more">{current.hasMore ? 'yes' : 'no'}</p>
       <p data-testid="history-loaded">{current.historyLoaded ? 'yes' : 'no'}</p>
+      <p data-testid="history-empty">{current.historyEmpty ? 'yes' : 'no'}</p>
       <ul>
         {current.messages.map((message) => (
           <li key={message.id} data-id={message.id} data-kind={message.kind}>{message.text}</li>
@@ -172,7 +173,6 @@ afterEach(() => {
   container = null;
   vi.unstubAllGlobals();
   vi.clearAllMocks();
-  localStorage.removeItem('curia:onboarding:welcome-banner-pending');
   probeSetupStep = null;
 });
 
@@ -192,6 +192,28 @@ describe('useChatSession historyLoaded', () => {
     await flush();
     expect(loaded()).toBe('yes');
     expect(texts()).toEqual([]);
+  });
+
+  it('reports an empty first history even when a message was sent while it loaded', async () => {
+    let answer: (() => void) | null = null;
+    history = [];
+    const real = apiFetch.getMockImplementation()!;
+    apiFetch.mockImplementation((path: string) => (String(path).startsWith('/api/chat/history')
+      ? new Promise((resolve) => { answer = () => resolve(real(path)); })
+      : real(path)));
+    await mount();
+    await act(async () => {
+      container?.querySelector<HTMLElement>('[data-testid="send-q2"]')?.click();
+    });
+    await flush();
+    await act(async () => { answer!(); });
+    await flush();
+    expect(texts()).toContain('q2');
+    expect(container?.querySelector('[data-testid="history-empty"]')?.textContent).toBe('yes');
+    // Let the pending send finish (it waits for the stream to open) before teardown.
+    await act(async () => { latestSource().open(); });
+    await flush();
+    expect(apiFetch).toHaveBeenCalledWith('/api/chat/messages', expect.anything());
   });
 
   it('stays false when the first history request fails', async () => {
@@ -313,41 +335,6 @@ describe('useChatSession catch-up', () => {
     expect(container?.querySelector('[data-testid="sending"]')?.textContent).toBe('yes');
     expect(texts().filter((text) => text === 'Done.')).toHaveLength(1);
     expect(texts().filter((text) => text === 'ok')).toHaveLength(2);
-  });
-
-  it('posts the onboarding kickoff once when the tab comes online during load', async () => {
-    history = [];
-    localStorage.setItem('curia:onboarding:welcome-banner-pending', '1');
-    let releaseHistory: () => void = () => {};
-    const historyGate = new Promise<Response>((resolve) => {
-      releaseHistory = () => resolve(json(200, { messages: [], hasMore: false }));
-    });
-    let posts = 0;
-    apiFetch.mockImplementation((path: string) => {
-      if (String(path).startsWith('/api/chat/conversation')) {
-        return Promise.resolve(json(200, { conversationId: 'conv-1' }));
-      }
-      if (String(path).startsWith('/api/chat/history')) return historyGate;
-      if (String(path) === '/api/chat/messages') {
-        posts += 1;
-        return Promise.resolve(json(202, { conversationId: 'conv-1' }));
-      }
-      return Promise.resolve(json(404, {}));
-    });
-    container = document.createElement('div');
-    document.body.appendChild(container);
-    root = createRoot(container);
-    await act(async () => {
-      root!.render(<Probe />);
-    });
-    await flush();
-    window.dispatchEvent(new Event('online'));
-    releaseHistory();
-    await flush();
-    await act(async () => { latestSource().open(); });
-    await flush();
-    expect(posts).toBe(1);
-    expect(texts()).toContain('Just finished setup — say hi!');
   });
 
   it('posts once when two sends start while the thread id is loading', async () => {

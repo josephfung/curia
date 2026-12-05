@@ -149,6 +149,7 @@ const CHECK_KEYS: Record<string, readonly string[]> = {
   called: ['called', 'agent', 'with', 'contains', 'min', 'max', 'success', 'returns'],
   not_called: ['not_called', 'agent', 'with', 'contains', 'returns'],
   order: ['order', 'agent'],
+  sent_email: ['sent_email', 'agent'],
   skills_activated: ['skills_activated'],
   reply: ['reply'],
   reply_excludes: ['reply_excludes'],
@@ -323,10 +324,10 @@ function piiLabel(body: Raw, file: string, at: string): string {
 
 function parseCheck(raw: unknown, file: string, where: string): BehaviorCheck {
   if (!isObject(raw)) throw new CaseError(file, `${where}: check must be a mapping`);
-  const kinds = ['called', 'not_called', 'order', 'skills_activated', 'reply', 'reply_excludes', 'reply_excludes_internal_names', 'briefed', 'principal_note', 'text', 'any_of', ...GATEWAY_CHECK_KINDS]
+  const kinds = ['called', 'not_called', 'order', 'sent_email', 'skills_activated', 'reply', 'reply_excludes', 'reply_excludes_internal_names', 'briefed', 'principal_note', 'text', 'any_of', ...GATEWAY_CHECK_KINDS]
     .filter(k => k in raw);
   if (kinds.length !== 1) {
-    throw new CaseError(file, `${where}: check needs exactly one of called, not_called, order, skills_activated, reply, reply_excludes, reply_excludes_internal_names, briefed, principal_note, text, any_of, ${GATEWAY_CHECK_KINDS.join(', ')} (got ${kinds.join(', ') || 'none'})`);
+    throw new CaseError(file, `${where}: check needs exactly one of called, not_called, order, sent_email, skills_activated, reply, reply_excludes, reply_excludes_internal_names, briefed, principal_note, text, any_of, ${GATEWAY_CHECK_KINDS.join(', ')} (got ${kinds.join(', ') || 'none'})`);
   }
   const gatewayKind = GATEWAY_CHECK_KINDS.find(k => k === kinds[0]);
   if (gatewayKind) return parseGatewayCheck(gatewayKind, raw, file, where);
@@ -367,6 +368,13 @@ function parseCheck(raw: unknown, file: string, where: string): BehaviorCheck {
       if (agent !== undefined) throw new CaseError(file, `${where}: 'briefed' names its agent itself; drop 'agent'`);
       if (raw['briefed'] === ANY_AGENT) throw new CaseError(file, `${where}: 'briefed' names one agent`);
       return { kind: 'briefed', agent: str(raw, 'briefed', file, where), contains: strList(raw, 'brief_contains', file, where, true) };
+    case 'sent_email': {
+      const body = raw['sent_email'];
+      if (!isObject(body) || Object.keys(body).length === 0 || Object.values(body).some(v => typeof v !== 'string')) {
+        throw new CaseError(file, `${where}: 'sent_email' must map argument names (to, cc, subject, body) to strings`);
+      }
+      return { kind: 'sent_email', contains: body as Record<string, string>, ...(agent !== undefined ? { agent } : {}) };
+    }
     case 'order':
       return { kind: 'order', tools: strList(raw, 'order', file, where, true), ...(agent !== undefined ? { agent } : {}) };
     case 'skills_activated': {

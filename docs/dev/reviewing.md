@@ -38,6 +38,16 @@ None of these is worth a finding when the change is otherwise sound:
 - **Comments that explain why** rather than what. Long ones are fine when the reason isn't obvious.
 - **Wording, formatting and style nitpicks** in docs, comments and test cases, unless the text is wrong or misleads.
 
+### When to stop
+
+A finding that is fixed is closed. Review rounds in December 2026 kept reopening fixed findings with the next variant of the same case, and each fix drew the next. On #2846 an authentication guard went from one batch to the whole conversation, then toward a schema change. On #2843 a stale-draft check grew over five commits before it was removed as overbuilt. On #2856 a recipient-ranking rule was asked for in a fourth ordering, each needing more recipients in one round. The maintainer stopped every one of these chains.
+
+- **A fix that closes the reported case closes the finding.** Raise a new variant only as a new finding that stands on its own: a realistic failure scenario, on a send, write or hide path or a correctness bug. "The same problem in a different order" is not enough when each variant is less likely than the last.
+- **The second escalation goes to the maintainer.** If a fixed finding still looks open after two rounds, say so in the review body and leave it. Don't request changes for it again.
+- **Weigh the finding by what the feature is for.** Advisory features shape wording or ranking; they don't decide who gets a message or what is sent. Recipient notes, tone and register hints, and suggestions are examples. A miss there costs some quality, not safety. Accept best effort, and don't ask for guarantees, rare orderings or capacity edge cases.
+- **Don't ask one component to copy another's validation.** When a downstream handler refuses an input, an upstream helper that lets the input through (a lookup, a hold, a pre-check) is harmless: the handler still refuses it. Two copies of the same rules drift apart. On #2856 the recipient resolver was asked to mirror `email-reply`'s sender-only refusal; that was reverted.
+- **Fit the number of findings to the change.** A small PR gets a few findings, most severe first. Put minor points in the review body, not changes requested. Ten findings on a 50-line change usually means the bar is too low, not the change too weak.
+
 ## Reviewing tests
 
 ### Every test the diff adds or changes

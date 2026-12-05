@@ -255,19 +255,17 @@ by the coordinator, following the same pattern as `research-analyst`. The
 coordinator's `${available_specialists}` injection picks it up automatically
 from [agents/setup-wizard.yaml](../../agents/setup-wizard.yaml).
 
-The "first conversation" signal is the kickoff message text
-(`"Just finished setup — say hi!"`) arriving in the task brief — not a
-stored flag. The agent itself has no per-conversation state.
+The agent itself has no per-conversation state.
 
-### Chat auto-kickoff
+### Empty-thread greeting
 
-The chat page (`apps/console/src/pages/chat/useChatSession.ts`) reads
-`localStorage['curia:onboarding:welcome-banner-pending']` on first mount.
-If set, it auto-sends the kickoff text and clears the flag.
-
-The flag is cleared **synchronously in the `useRef` initializer**, not in
-the effect — this prevents React strict mode's double-mount from firing a
-second kickoff in development. The effect itself runs once with empty deps.
+No automatic onboarding kickoff is sent when chat first opens. Instead, a
+chat surface whose history comes back empty shows a fixed opening line from
+Curia (`useEmptyThreadGreeting` in `apps/console/src/pages/chat/`): the Chat
+page greets by the configured assistant name and invites the principal to
+start onboarding, and the Setup guide panel offers help with setup. The
+greeting lives in the browser only: it is never saved and never sent to the
+model.
 
 ### Conversation approach (v0.2.0 — outcome-backward concierge)
 

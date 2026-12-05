@@ -10,11 +10,15 @@ import { SETUP_GUIDE_GREETING, SetupGuidePanel, withStepMarkers } from './SetupG
 
 // The panel's own logic, over a stand-in chat session (useChatSession has its own tests).
 const chat = vi.hoisted(() => ({
-  state: { messages: [] as Message[], loadingHistory: false, historyLoaded: true },
+  state: { messages: [] as Message[], loadingHistory: false, historyLoaded: true } as {
+    messages: Message[]; loadingHistory: boolean; historyLoaded: boolean; historyEmpty?: boolean;
+  },
 }));
 vi.mock('../chat/useChatSession.js', () => ({
   useChatSession: () => ({
     messages: chat.state.messages, sending: false, hasMore: false, loadingHistory: chat.state.loadingHistory, historyLoaded: chat.state.historyLoaded,
+    // The real hook sets it from the server's first response; default to "no messages".
+    historyEmpty: chat.state.historyEmpty ?? (chat.state.historyLoaded && chat.state.messages.length === 0),
     connectionError: null, send: async () => {}, loadMore: async () => {},
   }),
 }));
@@ -156,6 +160,15 @@ describe('SetupGuidePanel', () => {
     render('email');
     expect(lines()).toEqual([SETUP_GUIDE_GREETING.text]);
     chat.state.messages = [msg('a', 'which key?')];
+    render('email');
+    expect(lines()).toEqual([SETUP_GUIDE_GREETING.text, 'which key?']);
+  });
+
+  it('greets when a message was sent before the empty history came back', () => {
+    chat.state = beforeHistory();
+    render('email');
+    // The optimistic row is on screen already, but the server's history was empty.
+    chat.state = { messages: [msg('a', 'which key?')], loadingHistory: false, historyLoaded: true, historyEmpty: true };
     render('email');
     expect(lines()).toEqual([SETUP_GUIDE_GREETING.text, 'which key?']);
   });
