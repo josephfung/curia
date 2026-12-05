@@ -12,7 +12,7 @@ import {
   RESTART_TIMEOUT_MS,
 } from '../system-utils.js';
 import type { MessagingRoute, SetupFor } from './setup-api.js';
-import { isRestartOnly, stepsLeft, type Checklist } from './setup-steps.js';
+import { stepsLeft, type Checklist } from './setup-steps.js';
 import { StatusLine, StepFooter } from './setup-ui.js';
 import {
   helloText,
@@ -46,7 +46,24 @@ export function isGatewayStatus(status: number): boolean {
   return status === 502 || status === 503 || status === 504;
 }
 
-const NOT_ANSWERING = 'Curia isn’t answering right now, so it wasn’t restarted. Try again in a moment.';
+/** The post-restart checklist read is dropped after this long, so Apply never sits on "Checking…". */
+const CHECKLIST_READ_TIMEOUT_MS = 15_000;
+
+/** The Apply outcome once the checklist has been read again; a read that fails or stalls is `unread`. */
+async function readAfterRestart(onSaved: () => Promise<boolean>, timeoutMs: number = CHECKLIST_READ_TIMEOUT_MS): Promise<RestartUi> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), timeoutMs); });
+  try {
+    return { kind: (await Promise.race([onSaved(), deadline])) ? 'done' : 'unread' };
+  } catch (err) {
+    console.error('[ApplyStep] could not read the checklist after the restart:', err);
+    return { kind: 'unread' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const NOT_ANSWERING ='Curia isn’t answering right now, so it wasn’t restarted. Try again in a moment.';
 
 /**
  * One restart turns on everything saved, then every step is checked again. Polls
@@ -105,7 +122,7 @@ export function ApplyStep(props: {
         // are running, and show the result only once they have been read again. (The state
         // change below ends this effect, so `cancelled` no longer guards what follows.)
         setUi({ kind: 'checking' });
-        setUi({ kind: (await onSaved()) ? 'done' : 'unread' });
+        setUi(await readAfterRestart(onSaved));
         return;
       }
       if (decision.kind === 'timeout' && fetched.kind === 'http_error' && !isGatewayStatus(fetched.status)) {
@@ -179,12 +196,12 @@ export function ApplyStep(props: {
 
   async function recheck(): Promise<void> {
     setUi({ kind: 'checking' });
-    setUi({ kind: (await onSaved()) ? 'done' : 'unread' });
+    setUi(await readAfterRestart(onSaved));
   }
 
   // Required steps still open after the restart, each with what it's waiting for (#2863). A
-  // restart-flagged step with another blocker (a missing number) stays listed.
-  const stillOpen = ui.kind === 'done' ? (props.checklist?.tasks.filter((t) => !t.optional && t.status !== 'done' && !isRestartOnly(t)) ?? []) : [];
+  // channel still starting is listed too: the operator checks again rather than meeting a locked Start.
+  const stillOpen = ui.kind === 'done' ? (props.checklist?.tasks.filter((t) => !t.optional && t.status !== 'done') ?? []) : [];
 
   return (
     <div>

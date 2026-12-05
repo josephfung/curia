@@ -229,7 +229,7 @@ describe('ApplyStep — the restart (#2863)', () => {
     expect(host!.textContent).not.toContain('Search:');
   });
 
-  it('says the checks are running until onSaved resolves, and leaves restart-only steps out of the list', async () => {
+  it('says the checks are running until onSaved resolves, and lists a channel still starting', async () => {
     const read = systemReads(() => booted(NEW));
     vi.stubGlobal('fetch', vi.fn(async (path: string) => {
       if (path === '/api/system/restart') return new Response('{}', { status: 202, headers: { 'content-type': 'application/json' } });
@@ -256,7 +256,31 @@ describe('ApplyStep — the restart (#2863)', () => {
     await act(async () => { finish(); await vi.advanceTimersByTimeAsync(0); });
     expect(host!.textContent).toContain('Restarted. Every step was checked again.');
     expect(host!.textContent).toContain('Voice: The speech service isn’t reachable.');
-    expect(host!.textContent).not.toContain('Messaging:');
+    expect(host!.textContent).toContain('Messaging: Signal is saved and starts after the restart.');
+  });
+
+  it('a checklist read that never settles ends in “Check again”, and the retry has the same deadline', async () => {
+    const read = systemReads(() => booted(NEW));
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+      if (path === '/api/system/restart') return new Response('{}', { status: 202, headers: { 'content-type': 'application/json' } });
+      return read();
+    }));
+    const onSaved = vi.fn(() => new Promise<boolean>(() => {}));
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => {
+      root!.render(<ApplyStep checklist={{ ...READY, setupComplete: false }} onSaved={onSaved} onContinue={() => {}} pollIntervalMs={5} slowAfterMs={10_000} />);
+    });
+    await clickButton('Apply and restart');
+    await settle(30);
+    expect(host!.textContent).toContain('Checking…');
+    await settle(15_000);
+    expect(host!.textContent).toContain('couldn’t be read');
+    await clickButton('Check again');
+    expect(host!.textContent).toContain('Checking…');
+    await settle(15_000);
+    expect(host!.textContent).toContain('couldn’t be read');
   });
 
   it('keeps listing a restart-flagged step that has another blocker, such as a missing number', async () => {

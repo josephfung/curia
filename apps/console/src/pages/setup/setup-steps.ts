@@ -106,16 +106,16 @@ export function stepMark(step: StepId, checklist: Checklist | null): StepMark {
   return task.restart_required ? 'attention' : 'todo';
 }
 
-/**
- * Why a required step has no ✓ yet, for the step list (#2863): its check's own reason, so a
- * step that looks finished says what is still missing. Null for a done step, the extras, the
- * two Finish steps, and before the checklist loads. A step waiting only for the restart says so.
- */
 /** A task whose only blocker is the restart: its channel is saved and starts after Apply. */
 export function isRestartOnly(task: Checklist['tasks'][number]): boolean {
   return task.restart_required === true && (task.detail === undefined || task.detail === null || /starts after the restart/.test(task.detail));
 }
 
+/**
+ * Why a required step has no ✓ yet, for the step list (#2863): its check's own reason, so a
+ * step that looks finished says what is still missing. Null for a done step, the extras, the
+ * two Finish steps, and before the checklist loads. A step waiting only for the restart says so.
+ */
 export function stepReason(step: StepId, checklist: Checklist | null): string | null {
   if (!checklist || isExtra(step) || step === 'apply' || step === 'start') return null;
   const task = checklist.tasks.find((t) => t.id === step);
