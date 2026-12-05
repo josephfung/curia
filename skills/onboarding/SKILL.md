@@ -119,11 +119,11 @@ The delegation moment (`first-look`). From the playbook's menu, offer two or thr
 
 ## Deep-dive awareness
 
-The deep dive starts when the mailbox connects and is usually ready about 11 minutes later. `status`'s `deepDive` (`status`, `minutesSinceStart`, `summaryReady`, `announced`) and the turn block's "Deep dive:" line say where it is: give an honest estimate from those, never a promise. The news that the drafts are ready reaches the principal once, in one place: `announced` is true once it was given or its email is under way, so never announce it in the conversation then. A wake whose note says to email the principal still sends that email.
+The deep dive starts when the mailbox connects and is usually ready about 11 minutes later. `status`'s `deepDive` (`status`, `minutesSinceStart`, `summaryReady`, `announced`, `announcementRecorded`) and the turn block's "Deep dive:" line say where it is: give an honest estimate from those, never a promise. The news that the drafts are ready reaches the principal once, in one place: `announced` is true once it was given or its email is under way, so never announce it in the conversation then. A wake whose note says to email the principal still sends that email, unless `announcementRecorded` is true: then it has gone already.
 
 - **In a conversation**, drafts ready and not yet offered: at the close (if the close is already past, offer them now), publish them (Deep-dive review, Share), then tell them and offer "review them now (about ten minutes) or pick a time?", then the format: together on a call, or alone and then reply? Call op `drafts_announced` in the same turn as that message, before waiting for answers. Now: `open_session` `review` and carry on here. A time: book it (Booking the next session).
 - **Not ready at the close:** say when to expect them, and that you'll tell them here if we're still talking, otherwise by email with the links.
-- **A wake whose note says to email the principal:** publish them (Deep-dive review, Share), then send the email below, and call op `drafts_announced` right after it is sent.
+- **A wake whose note says to email the principal** and `announcementRecorded` false: publish them (Deep-dive review, Share), then send the email below, and call op `drafts_announced` right after it is sent.
 
 ### The email
 

@@ -113,8 +113,13 @@ export type DeepDiveSnapshot = {
   minutesSinceStart: number | null;
   /** The history summary is written (the suggested people come from it). */
   summaryReady: boolean;
-  /** The drafts news has been announced to the principal. */
+  /** The drafts news has gone out: announced in the conversation, or its email is under way. */
   announced: boolean;
+  /**
+   * drafts_announced was recorded for this delivery: the news reached the principal. A later wake
+   * that still sees the email note must not send it again (#2862).
+   */
+  announcementRecorded: boolean;
 };
 
 /** The snapshot a caller reports when the deep dive's state cannot be read. */
@@ -123,6 +128,7 @@ export const UNKNOWN_DEEP_DIVE_SNAPSHOT: Readonly<DeepDiveSnapshot> = {
   minutesSinceStart: null,
   summaryReady: false,
   announced: false,
+  announcementRecorded: false,
 };
 
 /** Most people-answered addresses kept; the oldest are dropped past it. */
@@ -391,13 +397,18 @@ export class OnboardingService {
     const { configStore, logger } = this.deps;
     const [run, state] = await Promise.all([readDeepDiveState(configStore, logger), this.readState()]);
     const announced = isDraftsNewsOut(state);
-    if (run === null) return { status: 'not_started', minutesSinceStart: null, summaryReady: false, announced };
+    // Cleared when drafts are delivered, so only this delivery's announcement counts.
+    const announcementRecorded = state?.draftsAnnouncedAt != null;
+    if (run === null) {
+      return { status: 'not_started', minutesSinceStart: null, summaryReady: false, announced, announcementRecorded };
+    }
     const startedMs = Date.parse(run.startedAt);
     return {
       status: run.status,
       minutesSinceStart: Number.isNaN(startedMs) ? null : Math.max(0, Math.floor((now.getTime() - startedMs) / 60_000)),
       summaryReady: run.summaryPath !== null,
       announced,
+      announcementRecorded,
     };
   }
 
@@ -409,14 +420,14 @@ export class OnboardingService {
    */
   async suggestedPeople(): Promise<SuggestedPerson[]> {
     const { workingDocsRepo, logger } = this.deps;
-    let summary: HistorySummary;
-    let office: string[];
-    let state: OnboardingState | null;
     try {
       const doc = await workingDocsRepo.read(SUMMARY_PATH);
       if (!doc) return [];
-      summary = parseStoredSummary(doc.body);
-      [office, state] = await Promise.all([this.deps.officeAddresses(), this.readState()]);
+      const summary: HistorySummary = parseStoredSummary(doc.body);
+      const [office, state] = await Promise.all([this.deps.officeAddresses(), this.readState()]);
+      // Inside the try: the parser checks list entries are objects, not their fields, so an
+      // edited summary can still throw here.
+      return suggestPeople(summary, office, state?.peopleAnswered ?? []);
     } catch (err) {
       logger.warn(
         { err, path: SUMMARY_PATH },
@@ -424,7 +435,6 @@ export class OnboardingService {
       );
       return [];
     }
-    return suggestPeople(summary, office, state?.peopleAnswered ?? []);
   }
 
   /**

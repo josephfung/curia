@@ -611,7 +611,7 @@ describe('OnboardingService.deepDiveSnapshot', () => {
   it('reports not_started when there is no deep-dive state', async () => {
     const h = makeHarness();
     expect(await h.service.deepDiveSnapshot(NOW)).toEqual({
-      status: 'not_started', minutesSinceStart: null, summaryReady: false, announced: false,
+      status: 'not_started', minutesSinceStart: null, summaryReady: false, announced: false, announcementRecorded: false,
     });
   });
 
@@ -619,19 +619,22 @@ describe('OnboardingService.deepDiveSnapshot', () => {
     const h = makeHarness();
     await h.configStore.set('onboarding', 'deep_dive', deepDiveState({ summaryPath: SUMMARY_PATH }));
     expect(await h.service.deepDiveSnapshot(NOW)).toEqual({
-      status: 'drafting', minutesSinceStart: 30, summaryReady: true, announced: false,
+      status: 'drafting', minutesSinceStart: 30, summaryReady: true, announced: false, announcementRecorded: false,
     });
   });
 
   it.each([
-    ['announced in the conversation', { draftsAnnouncedAt: '2026-11-23T10:20:00.000Z' }],
-    // The email wake counts too: the conversation must not announce them a second time.
-    ['woken to email them', { draftsEmailWokenAt: '2026-11-23T10:20:00.000Z' }],
-  ])('reports announced once the drafts news has gone out (%s)', async (_label, over) => {
+    ['announced in the conversation', { draftsAnnouncedAt: '2026-11-23T10:20:00.000Z' }, true],
+    // The email wake counts too: the conversation must not announce them a second time. It is not
+    // recorded yet, so the woken run still sends the email.
+    ['woken to email them', { draftsEmailWokenAt: '2026-11-23T10:20:00.000Z' }, false],
+  ])('reports announced once the drafts news has gone out (%s)', async (_label, over, recorded) => {
     const h = makeHarness();
     await h.configStore.set('onboarding', 'deep_dive', deepDiveState({ status: 'delivered' }));
     await h.configStore.set('onboarding', 'state', onboardingState(over));
-    expect(await h.service.deepDiveSnapshot(NOW)).toMatchObject({ status: 'delivered', announced: true });
+    expect(await h.service.deepDiveSnapshot(NOW)).toMatchObject({
+      status: 'delivered', announced: true, announcementRecorded: recorded,
+    });
   });
 });
 
@@ -639,6 +642,9 @@ describe('OnboardingService suggested people', () => {
   it('is empty until the summary exists, and when the stored summary is malformed', async () => {
     expect(await makeHarness().service.suggestedPeople()).toEqual([]);
     expect(await makeHarness({ summaryBody: 'not a summary' }).service.suggestedPeople()).toEqual([]);
+    // Passes the parser (entries are objects) but has no attendees: building the list throws.
+    const meetingWithoutFields = { recurringMeetings: [{}] } as unknown as Partial<HistorySummary>;
+    expect(await makeHarness({ summaryBody: summaryBody(meetingWithoutFields) }).service.suggestedPeople()).toEqual([]);
   });
 
   it('lists the summary people, leaving out Curia and the people already answered', async () => {
