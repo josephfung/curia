@@ -397,12 +397,14 @@ export class OnboardingService {
     const { configStore, logger } = this.deps;
     const [run, state] = await Promise.all([readDeepDiveState(configStore, logger), this.readState()]);
     const announced = isDraftsNewsOut(state);
-    // Cleared when drafts are delivered, so only this delivery's announcement counts.
-    const announcementRecorded = state?.draftsAnnouncedAt != null;
     if (run === null) {
-      return { status: 'not_started', minutesSinceStart: null, summaryReady: false, announced, announcementRecorded };
+      return { status: 'not_started', minutesSinceStart: null, summaryReady: false, announced, announcementRecorded: false };
     }
     const startedMs = Date.parse(run.startedAt);
+    // Only an announcement recorded since this run started counts: a re-run delivered to a
+    // standalone review task leaves onboarding state, and an earlier run's stamp, untouched.
+    const announcedMs = Date.parse(state?.draftsAnnouncedAt ?? '');
+    const announcementRecorded = !Number.isNaN(announcedMs) && !Number.isNaN(startedMs) && announcedMs >= startedMs;
     return {
       status: run.status,
       minutesSinceStart: Number.isNaN(startedMs) ? null : Math.max(0, Math.floor((now.getTime() - startedMs) / 60_000)),
