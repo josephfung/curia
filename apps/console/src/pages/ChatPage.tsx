@@ -27,14 +27,19 @@ export function chatGreeting(name: string | null): Message {
   };
 }
 
+const IDENTITY_TIMEOUT_MS = 5000;
+
 /** The configured assistant name: undefined while loading, null when it couldn't be read. */
 function useAssistantName(): string | null | undefined {
   const [name, setName] = useState<string | null | undefined>(undefined);
   useEffect(() => {
     let cancelled = false;
+    const controller = new AbortController();
+    // A stalled lookup must not hold the greeting back: past the deadline it goes out nameless.
+    const deadline = setTimeout(() => controller.abort(), IDENTITY_TIMEOUT_MS);
     void (async () => {
       try {
-        const res = await apiFetch('/api/identity');
+        const res = await apiFetch('/api/identity', { signal: controller.signal });
         if (!res.ok) throw new Error(`identity fetch returned ${res.status}`);
         const data = await res.json() as { identity?: { assistant?: { name?: unknown } } };
         const value = data.identity?.assistant?.name;
@@ -43,9 +48,11 @@ function useAssistantName(): string | null | undefined {
         // Best-effort: the greeting falls back to one without a name.
         console.error('[ChatPage] failed to read the assistant name:', err);
         if (!cancelled) setName(null);
+      } finally {
+        clearTimeout(deadline);
       }
     })();
-    return () => { cancelled = true; };
+    return () => { cancelled = true; clearTimeout(deadline); controller.abort(); };
   }, []);
   return name;
 }
@@ -53,10 +60,10 @@ function useAssistantName(): string | null | undefined {
 export default function ChatPage() {
   const [theme, setTheme] = useTheme();
   const [mobileOpen, setMobileOpen] = useState(false);
-  const { messages, sending, hasMore, loadingHistory, historyLoaded, connectionError, send, loadMore } = useChatSession();
+  const { messages, sending, hasMore, loadingHistory, historyLoaded, historyEmpty, connectionError, send, loadMore } = useChatSession();
   const assistantName = useAssistantName();
   // Wait for the name too, so the greeting doesn't change wording after it appears.
-  const greet = useEmptyThreadGreeting({ messages, historyLoaded, hasMore }) && assistantName !== undefined;
+  const greet = useEmptyThreadGreeting({ messages, historyLoaded, historyEmpty, hasMore }) && assistantName !== undefined;
   const voiceCall = useVoiceCall();
   useHandedOffQuestion(send);
 

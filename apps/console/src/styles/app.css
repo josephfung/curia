@@ -2327,6 +2327,7 @@ table.records-table tbody tr.active td { background: transparent; }
    <br>. Under pre-wrap those render as extra blank lines (#2864), so spacing
    comes from the margins below only. */
 .msg-bubble .msg-html { white-space: normal; }
+.msg-bubble .msg-html code { white-space: pre-wrap; }
 .msg-bubble.agent p { margin: 0 0 8px; }
 .msg-bubble.agent p:last-child { margin-bottom: 0; }
 .msg-bubble.agent ul,

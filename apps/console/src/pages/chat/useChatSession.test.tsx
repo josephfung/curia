@@ -100,6 +100,7 @@ function Probe(): ReactElement {
       <p data-testid="sending">{current.sending ? 'yes' : 'no'}</p>
       <p data-testid="has-more">{current.hasMore ? 'yes' : 'no'}</p>
       <p data-testid="history-loaded">{current.historyLoaded ? 'yes' : 'no'}</p>
+      <p data-testid="history-empty">{current.historyEmpty ? 'yes' : 'no'}</p>
       <ul>
         {current.messages.map((message) => (
           <li key={message.id} data-id={message.id} data-kind={message.kind}>{message.text}</li>
@@ -191,6 +192,24 @@ describe('useChatSession historyLoaded', () => {
     await flush();
     expect(loaded()).toBe('yes');
     expect(texts()).toEqual([]);
+  });
+
+  it('reports an empty first history even when a message was sent while it loaded', async () => {
+    let answer: (() => void) | null = null;
+    history = [];
+    const real = apiFetch.getMockImplementation()!;
+    apiFetch.mockImplementation((path: string) => (String(path).startsWith('/api/chat/history')
+      ? new Promise((resolve) => { answer = () => resolve(real(path)); })
+      : real(path)));
+    await mount();
+    await act(async () => {
+      container?.querySelector<HTMLElement>('[data-testid="send-q2"]')?.click();
+    });
+    await flush();
+    await act(async () => { answer!(); });
+    await flush();
+    expect(texts()).toContain('q2');
+    expect(container?.querySelector('[data-testid="history-empty"]')?.textContent).toBe('yes');
   });
 
   it('stays false when the first history request fails', async () => {

@@ -259,14 +259,11 @@ The agent itself has no per-conversation state.
 
 ### Empty-thread greeting
 
-Nothing is sent on the principal's behalf when chat first opens. The old
-auto-sent "say hi" kickoff lost its only trigger when the form wizard was
-removed (#2358) and was deleted in #2864. Instead, a chat surface whose
-history comes back empty shows a fixed opening line from Curia
-(`useEmptyThreadGreeting` in `apps/console/src/pages/chat/`): the Chat page
-greets by the configured assistant name and invites the principal to start
-onboarding, and the Setup guide panel offers help with
-Setup. The greeting lives in the browser only: it is never saved and never
+Nothing is sent on the principal's behalf when chat first opens. Instead, a
+chat surface whose history comes back empty shows a fixed opening line from
+Curia (`useEmptyThreadGreeting` in `apps/console/src/pages/chat/`): the Chat
+page greets by the configured assistant name and invites the principal to
+start onboarding, and the Setup guide panel offers help with setup. The greeting lives in the browser only: it is never saved and never
 sent to the model.
 
 ### Conversation approach (v0.2.0 — outcome-backward concierge)

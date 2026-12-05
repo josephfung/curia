@@ -148,7 +148,7 @@ describe('chat handoff through the real router (#2351)', () => {
       mocks.assistantName = null;
       await openApp('/chat');
       await waitForSelector('.msg-bubble.agent');
-      expect(document.querySelector('.msg-bubble.agent')?.textContent).toBe(chatGreeting(null).text);
+      expect(document.querySelector('.msg-bubble.agent')?.textContent).toBe("Hi there! When you're ready to get me onboarded, let me know!");
       expect(chatGreeting(null).text).not.toContain("I'm");
       expect(logged).toHaveBeenCalled();
     } finally {
