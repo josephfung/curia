@@ -148,9 +148,53 @@ export function unreachableText(route: MessagingRoute | null, principal: string)
   return `Curia can’t reach ${principal} on ${label} yet. Check that the ${label} channel is on in Channels and that ${principal}’s ${label} details are on their contact.`;
 }
 
-/** What Curia did on a messaging route other than the app. */
-export function helloText(route: MessagingRoute | null): string | null {
-  return route && route !== 'app' ? `Curia has said hello on ${ROUTE_LABEL[route]}.` : null;
+/**
+ * What Curia is doing on a messaging route other than the app. Start only hands the greeting to
+ * Curia, which writes and sends it a little later, so this says it is on its way, never that it
+ * arrived (#2863). `assistantName` is the first name chosen in Setup; null reads "Curia".
+ */
+export function helloText(route: MessagingRoute | null, assistantName: string | null): string | null {
+  if (!route || route === 'app') return null;
+  return `${assistantName ?? 'Curia'} is saying hello on ${ROUTE_LABEL[route]}. It can take a few minutes to arrive.`;
+}
+
+/**
+ * The assistant's first name from GET /api/identity ("Sam" from "Sam Curia"), or null until read or on a failure.
+ * A failed read (the proxy answers 502 during a restart) is tried again on a short backoff, and again when
+ * `retryKey` changes (e.g. once Curia is back), so no restart outcome leaves the line on "Curia"; a name
+ * already read is kept.
+ */
+const NAME_RETRY_DELAYS_MS = [2000, 4000, 8000, 16000, 30000];
+
+export function useAssistantFirstName(enabled: boolean, retryKey?: string): string | null {
+  const [name, setName] = useState<string | null>(null);
+  const read = useRef(false);
+  useEffect(() => {
+    if (!enabled || read.current) return;
+    const ctrl = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const attempt = async (n: number): Promise<void> => {
+      try {
+        const res = await apiFetch('/api/identity', { signal: ctrl.signal });
+        if (!res.ok) throw new Error(await errorMessage(res));
+        const data = await res.json() as { identity?: { assistant?: { name?: unknown } } };
+        const full = data.identity?.assistant?.name;
+        const first = typeof full === 'string' ? full.trim().split(/\s+/)[0] : '';
+        if (!ctrl.signal.aborted && first) { read.current = true; setName(first); }
+      } catch (err) {
+        if (ctrl.signal.aborted) return;
+        // The hello line falls back to "Curia"; nothing else depends on the name.
+        console.error('[onboarding] could not read the assistant’s name:', err);
+        // Past the listed delays, keep going at the last one: Curia can be back after any outage,
+        // and the effect's cleanup stops this when the screen goes away.
+        const delay = NAME_RETRY_DELAYS_MS[Math.min(n, NAME_RETRY_DELAYS_MS.length - 1)]!;
+        timer = setTimeout(() => { void attempt(n + 1); }, delay);
+      }
+    };
+    void attempt(0);
+    return () => { ctrl.abort(); clearTimeout(timer); };
+  }, [enabled, retryKey]);
+  return name;
 }
 
 type StartBody =

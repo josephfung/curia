@@ -8,7 +8,6 @@ import { invitationSummary } from '../devices/invitation-state.js';
 import {
   evaluateRestartPoll,
   parseSystemPollResponse,
-  restartPollRemainingMs,
   RESTART_POLL_INTERVAL_MS,
   RESTART_TIMEOUT_MS,
 } from '../system-utils.js';
@@ -19,10 +18,10 @@ import {
   helloText,
   invitationMessage,
   notRightNowText,
-  readBootedAt,
   RESTART_SLOW,
   ROUTE_LABEL,
   signalText,
+  useAssistantFirstName,
   useStartOnboarding,
   type StartFlow,
 } from './start-onboarding.js';
@@ -30,82 +29,163 @@ import {
 type RestartUi =
   | { kind: 'idle' }
   | { kind: 'restarting'; previousBootedAt: string; startedAtMs: number }
+  | { kind: 'checking' }
+  | { kind: 'unread' }
   | { kind: 'done' }
   | { kind: 'failed'; message: string };
 
+/** One poll that never answers must not hold the loop: it is dropped after this long. */
+const POLL_REQUEST_TIMEOUT_MS = 10_000;
+
+/**
+ * The proxy in front of Curia answers 502, 503 or 504 while the app itself is down. A restart
+ * request that gets one (or no answer at all) most likely reached Curia, which went down before
+ * the reply made it back (#2863), so it is watched like any other restart.
+ */
+export function isGatewayStatus(status: number): boolean {
+  return status === 502 || status === 503 || status === 504;
+}
+
+/** The post-restart checklist read is dropped after this long, so Apply never sits on "Checking…". */
+const CHECKLIST_READ_TIMEOUT_MS = 15_000;
+
+/** The Apply outcome once the checklist has been read again; a read that fails or stalls is `unread`. */
+async function readAfterRestart(onSaved: () => Promise<boolean>, timeoutMs: number = CHECKLIST_READ_TIMEOUT_MS): Promise<RestartUi> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), timeoutMs); });
+  try {
+    return { kind: (await Promise.race([onSaved(), deadline])) ? 'done' : 'unread' };
+  } catch (err) {
+    console.error('[ApplyStep] could not read the checklist after the restart:', err);
+    return { kind: 'unread' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const NOT_ANSWERING ='Curia isn’t answering right now, so it wasn’t restarted. Try again in a moment.';
+
 /**
  * One restart turns on everything saved, then every step is checked again. Polls
- * GET /api/system until bootedAt changes, as Settings → System → About does.
+ * GET /api/system until bootedAt changes, as Settings → System → About does. While Curia is
+ * down the step says it is restarting and keeps polling, past the usual ceiling too (it then
+ * says it's taking longer), so the operator never needs to reload into the proxy's 502 (#2863).
  */
 export function ApplyStep(props: {
   checklist: Checklist | null;
-  onSaved: () => Promise<void>;
+  /** Re-reads the checklist; false when it could not be read. */
+  onSaved: () => Promise<boolean>;
   onContinue: () => void;
   onHelp?: () => void;
+  /** Test seams. */
+  pollIntervalMs?: number;
+  slowAfterMs?: number;
 }): JSX.Element {
   const [ui, setUi] = useState<RestartUi>({ kind: 'idle' });
+  const [slow, setSlow] = useState(false);
   const posting = useRef(false);
   const waiting = props.checklist?.tasks.filter((t) => !t.optional && t.restart_required) ?? [];
   const { onSaved } = props;
+  const pollIntervalMs = props.pollIntervalMs ?? RESTART_POLL_INTERVAL_MS;
+  const slowAfterMs = props.slowAfterMs ?? RESTART_TIMEOUT_MS;
 
   useEffect(() => {
     if (ui.kind !== 'restarting') return;
     const { previousBootedAt, startedAtMs } = ui;
     let cancelled = false;
     let pollTimer: ReturnType<typeof setTimeout> | undefined;
+    let requestTimer: ReturnType<typeof setTimeout> | undefined;
     let controller: AbortController | undefined;
-    const remaining = restartPollRemainingMs(startedAtMs, Date.now(), RESTART_TIMEOUT_MS);
-    const deadline = setTimeout(() => {
-      cancelled = true;
-      controller?.abort();
-      setUi({ kind: 'failed', message: 'Curia hasn’t come back yet. Check that its container restarted, then reload this page.' });
-    }, remaining);
 
     async function pollOnce(): Promise<void> {
       if (cancelled) return;
       controller = new AbortController();
+      const ctrl = controller;
+      requestTimer = setTimeout(() => ctrl.abort(), POLL_REQUEST_TIMEOUT_MS);
       let fetched: ReturnType<typeof parseSystemPollResponse> | { kind: 'transport_error' };
       try {
-        const res = await apiFetch('/api/system', { signal: controller.signal });
+        const res = await apiFetch('/api/system', { signal: ctrl.signal });
         let body: unknown = null;
         try { body = await res.json(); } catch { body = null; }
         fetched = parseSystemPollResponse(res.status, body);
       } catch {
-        // The server is down mid-restart: expected, so keep polling until the deadline.
+        // The server is down mid-restart (or the request was dropped): expected, keep polling.
         fetched = { kind: 'transport_error' };
+      } finally {
+        clearTimeout(requestTimer);
       }
       if (cancelled) return;
-      const decision = evaluateRestartPoll({ previousBootedAt, startedAtMs, nowMs: Date.now(), timeoutMs: RESTART_TIMEOUT_MS, fetch: fetched });
+      const decision = evaluateRestartPoll({ previousBootedAt, startedAtMs, nowMs: Date.now(), timeoutMs: slowAfterMs, fetch: fetched });
       if (decision.kind === 'succeeded') {
-        clearTimeout(deadline);
-        setUi({ kind: 'done' });
-        await onSaved();
+        setSlow(false);
+        // The restart finished, but the step list is still the pre-restart one: say the checks
+        // are running, and show the result only once they have been read again. (The state
+        // change below ends this effect, so `cancelled` no longer guards what follows.)
+        setUi({ kind: 'checking' });
+        setUi(await readAfterRestart(onSaved));
         return;
       }
-      if (decision.kind === 'timeout') {
-        clearTimeout(deadline);
-        setUi({ kind: 'failed', message: 'Curia hasn’t come back yet. Check that its container restarted, then reload this page.' });
+      if (decision.kind === 'timeout' && fetched.kind === 'http_error' && !isGatewayStatus(fetched.status)) {
+        // Past the ceiling, only Curia being down (no answer, or the proxy's gateway error) is
+        // worth waiting on. Anything else is a refusal that will not clear by itself.
+        setSlow(false);
+        setUi({ kind: 'failed', message: `Curia answered with HTTP ${fetched.status} instead of restarting. Try again.` });
         return;
       }
-      pollTimer = setTimeout(() => void pollOnce(), RESTART_POLL_INTERVAL_MS);
+      if (decision.kind === 'timeout' && fetched.kind === 'ok') {
+        // Answering with the old start time past the ceiling: the restart never happened
+        // (the request was lost on the way). End here so the button works again.
+        setSlow(false);
+        setUi({ kind: 'failed', message: 'Curia is answering but didn’t restart. Try again.' });
+        return;
+      }
+      // Down past the usual ceiling: say so, and keep waiting. Curia comes back by itself.
+      if (decision.kind === 'timeout') setSlow(true);
+      pollTimer = setTimeout(() => void pollOnce(), pollIntervalMs);
     }
     void pollOnce();
     return () => {
       cancelled = true;
-      clearTimeout(deadline);
       if (pollTimer !== undefined) clearTimeout(pollTimer);
+      clearTimeout(requestTimer);
       controller?.abort();
     };
-  }, [ui, onSaved]);
+  }, [ui, onSaved, pollIntervalMs, slowAfterMs]);
 
   async function restart(): Promise<void> {
     if (posting.current) return;
     posting.current = true;
     try {
-      const previousBootedAt = await readBootedAt();
-      const res = await apiFetch('/api/system/restart', { method: 'POST' });
-      if (res.status === 429) throw new Error('Too many restarts in a row. Try again in a few minutes.');
-      if (!res.ok) throw new Error(await errorMessage(res));
+      // Read before restarting: only a new bootedAt says Curia is back. Curia down (no answer,
+      // or the proxy's gateway error) reads as not answering; any other refusal (an expired
+      // session, say) passes the server's own message through.
+      let current: Response;
+      try {
+        current = await apiFetch('/api/system', { signal: AbortSignal.timeout(POLL_REQUEST_TIMEOUT_MS) });
+      } catch (err) {
+        console.error('[ApplyStep] could not read the start time before restarting:', err);
+        throw new Error(NOT_ANSWERING);
+      }
+      if (isGatewayStatus(current.status)) throw new Error(NOT_ANSWERING);
+      if (!current.ok) throw new Error(await errorMessage(current));
+      let body: unknown = null;
+      try { body = await current.json(); } catch { body = null; }
+      const parsed = parseSystemPollResponse(current.status, body);
+      if (parsed.kind !== 'ok') throw new Error('Could not read the server’s start time.');
+      const previousBootedAt = parsed.snapshot.bootedAt;
+      let res: Response | null = null;
+      try {
+        // A POST that never answers has an unknown outcome: it starts the watcher too.
+        res = await apiFetch('/api/system/restart', { method: 'POST', signal: AbortSignal.timeout(POLL_REQUEST_TIMEOUT_MS) });
+      } catch (err) {
+        // No answer: the connection dropped as Curia went down. Watch for it to come back; if
+        // it never went down, the poll ends in a failure once the ceiling passes.
+        console.error('[ApplyStep] the restart request got no answer; watching for Curia to come back:', err);
+      }
+      if (res && res.status === 429) throw new Error('Too many restarts in a row. Try again in a few minutes.');
+      if (res && !res.ok && !isGatewayStatus(res.status)) throw new Error(await errorMessage(res));
+      if (res && !res.ok) console.error(`[ApplyStep] the restart request got HTTP ${res.status} from the proxy; watching for Curia to come back`);
+      setSlow(false);
       setUi({ kind: 'restarting', previousBootedAt, startedAtMs: Date.now() });
     } catch (err) {
       setUi({ kind: 'failed', message: err instanceof Error ? err.message : 'Could not restart.' });
@@ -114,6 +194,15 @@ export function ApplyStep(props: {
     }
   }
 
+  async function recheck(): Promise<void> {
+    setUi({ kind: 'checking' });
+    setUi(await readAfterRestart(onSaved));
+  }
+
+  // Required steps still open after the restart, each with what it's waiting for (#2863). A
+  // channel still starting is listed too: the operator checks again rather than meeting a locked Start.
+  const stillOpen = ui.kind === 'done' ? (props.checklist?.tasks.filter((t) => !t.optional && t.status !== 'done') ?? []) : [];
+
   return (
     <div>
       <h2>Apply and restart</h2>
@@ -121,14 +210,28 @@ export function ApplyStep(props: {
       {waiting.length > 0 && ui.kind === 'idle' && (
         <StatusLine kind="attention">Waiting for a restart: {waiting.map((t) => t.label).join(', ')}.</StatusLine>
       )}
-      {ui.kind === 'restarting' && <StatusLine kind="neutral">Restarting… this page reconnects by itself.</StatusLine>}
+      {ui.kind === 'restarting' && (
+        <StatusLine kind="neutral">
+          {slow
+            ? 'Still restarting… this is taking longer than usual. This page carries on by itself; if nothing changes in a few minutes, check that Curia’s container is running.'
+            : 'Restarting… this page reconnects by itself.'}
+        </StatusLine>
+      )}
+      {ui.kind === 'checking' && <StatusLine kind="neutral">Restarted. Checking every step again…</StatusLine>}
+      {ui.kind === 'unread' && <StatusLine kind="attention">Curia restarted, but the checks couldn’t be read. Check again.</StatusLine>}
       {ui.kind === 'done' && <StatusLine kind="ok">Restarted. Every step was checked again.</StatusLine>}
+      {stillOpen.length > 0 && (
+        <div className="setup-note">
+          Still to do:
+          <ul>{stillOpen.map((t) => <li key={t.id}>{t.label}: {t.detail ?? 'Not set up yet.'}</li>)}</ul>
+        </div>
+      )}
       {ui.kind === 'failed' && <p className="setup-status attention" role="alert">{ui.message}</p>}
       {/* Once the restart lands, the step's job is done: the button moves on. */}
       <StepFooter
-        primary={ui.kind === 'done' ? 'Continue' : ui.kind === 'restarting' ? 'Restarting…' : 'Apply and restart'}
-        primaryDisabled={ui.kind === 'restarting'}
-        onPrimary={ui.kind === 'done' ? props.onContinue : () => void restart()}
+        primary={ui.kind === 'done' ? 'Continue' : ui.kind === 'unread' ? 'Check again' : ui.kind === 'restarting' ? 'Restarting…' : ui.kind === 'checking' ? 'Checking…' : 'Apply and restart'}
+        primaryDisabled={ui.kind === 'restarting' || ui.kind === 'checking'}
+        onPrimary={ui.kind === 'done' ? props.onContinue : ui.kind === 'unread' ? () => void recheck() : () => void restart()}
         onHelp={props.onHelp}
       />
     </div>
@@ -200,7 +303,8 @@ export function OnboardingStarted(props: {
   const invitation = flow.invitation;
   const self = setupFor === 'self';
   const message = invitation ? invitationMessage(invitation.url, setupFor, principal) : null;
-  const hello = invitation ? null : helloText(props.route);
+  const assistantName = useAssistantFirstName(!invitation && props.route !== null && props.route !== 'app', flow.restart);
+  const hello = invitation ? null : helloText(props.route, assistantName);
 
   async function copy(text: string): Promise<void> {
     try {

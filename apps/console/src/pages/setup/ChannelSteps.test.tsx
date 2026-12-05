@@ -5,7 +5,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { MessagingStep, VoiceStep, speechChoice, speechSaveError } from './ChannelSteps.js';
+import { EmailStep, MessagingStep, VoiceStep, speechChoice, speechSaveError } from './ChannelSteps.js';
 import type { ChecklistTask } from './setup-steps.js';
 import type { MessagingRoute, SetupFields } from './setup-api.js';
 
@@ -396,5 +396,33 @@ describe('VoiceStep local speech', () => {
     await settle();
     expect(onContinue).toHaveBeenCalledTimes(1);
     expect(calls.some((p) => p.startsWith('/api/registry/channels'))).toBe(false);
+  });
+});
+
+describe('Email step — Nylas sign-in (#2863)', () => {
+  it('registers the sign-in callback itself, so Connect with Google works without the later step', async () => {
+    let registered = false;
+    const calls: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (path: string, init?: RequestInit) => {
+      calls.push(`${init?.method ?? 'GET'} ${path}`);
+      if (path === '/api/registry/nylas/signin') {
+        return json(200, registered
+          ? { ready: true, region: 'us', callbackUrl: 'https://curia.example/api/mailbox-signin/callback', environment: 'sandbox' }
+          : { ready: false, reason: 'callback_unregistered', detail: 'Register the sign-in callback URL with Nylas.', region: 'us',
+            callbackUrl: 'https://curia.example/api/mailbox-signin/callback', environment: 'sandbox', checks: { callbackRegistered: false } });
+      }
+      if (path === '/api/registry/nylas/callback') { registered = true; return json(200, { ok: true }); }
+      return json(200, {});
+    }));
+    const page = newPage();
+    page.root = createRoot(page.host);
+    await act(async () => {
+      page.root!.render(<EmailStep task={undefined} principal="Dana" onSaved={async () => {}} onContinue={() => {}} />);
+    });
+    for (let i = 0; i < 5; i++) await settle();
+    expect(calls).toContain('POST /api/registry/nylas/callback');
+    expect(page.host.textContent).toContain('Ready.');
+    const connect = Array.from(page.host.querySelectorAll('button')).find((b) => b.textContent === 'Connect with Google');
+    expect(connect?.disabled).toBe(false);
   });
 });

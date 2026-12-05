@@ -5,8 +5,9 @@
 // reads only those three values, never a token or grant, and renders every one as plain text.
 // The outcome list is the server's own (imported, so a new outcome cannot drift past this page).
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { CuriaWordmark } from '../components/Icons';
+import { SIGNIN_RETURN_KEY } from '../components/ConnectWithGoogle.js';
 // Dependency-free server module, safe in the browser bundle.
 import { MAILBOX_SIGNIN_OUTCOMES } from '../../../../src/nylas/signin-outcome.js';
 
@@ -22,9 +23,9 @@ export function resultMessage(result: string, target: Target | null): ResultMess
   const whose = target === 'curia' ? "Curia's mailbox" : target === 'principal' ? 'Your mailbox' : 'The mailbox';
   switch (result) {
     case 'connected':
-      return { ok: true, title: 'Connected', body: `${whose} is connected. You can close this window.` };
+      return { ok: true, title: 'Connected', body: `${whose} is connected.` };
     case 'reconnected':
-      return { ok: true, title: 'Reconnected', body: `${whose} was already set up and has been reconnected with a fresh sign-in. You can close this window.` };
+      return { ok: true, title: 'Reconnected', body: `${whose} was already set up and has been reconnected with a fresh sign-in.` };
     case 'expired':
       return { ok: false, title: 'Link expired', body: 'This sign-in link has expired. Ask Curia for a new one.' };
     case 'not_found':
@@ -53,6 +54,31 @@ export function resultMessage(result: string, target: Target | null): ResultMess
       return { ok: false, title: 'Something went wrong', body: 'Something went wrong with the sign-in and Curia could not tell what happened. Ask Curia for a new link and try again.' };
   }
 }
+
+/**
+ * Where "Back to Curia" goes, or null (#2863). The console's Connect with Google navigates this
+ * same tab here and leaves the page it started from in sessionStorage, so there is no window to
+ * close: the link goes back there. A link Curia sent in chat opens in a fresh tab with nothing
+ * stored (and the principal may have no console session), so it gets null and the page says
+ * to close the window. Only a same-origin path is accepted.
+ */
+export function consoleReturnPath(): string | null {
+  let stored: string | null = null;
+  try {
+    stored = window.sessionStorage.getItem(SIGNIN_RETURN_KEY);
+  } catch (err) {
+    console.error('[MailboxSignInDonePage] could not read the page to return to:', err);
+  }
+  if (stored === null || !stored.startsWith('/')) return null;
+  // Resolve it the way the browser will: "/\host" and the like become another origin.
+  try {
+    return new URL(stored, window.location.origin).origin === window.location.origin ? stored : null;
+  } catch {
+    return null;
+  }
+}
+
+const CLOSE_WINDOW = 'You can close this window.';
 
 export type RestartState = 'waiting' | 'back' | 'timeout';
 
@@ -160,19 +186,25 @@ export default function MailboxSignInDonePage(
   const msg = resultMessage(result, target);
   const restart = params.get('restart') === '1' && msg.ok;
   const restartState = useRestartWait(restart, { pollIntervalMs, maxWaitMs, since: params.get('since') });
+  const back = useMemo(consoleReturnPath, []);
 
   return (
     <div className="login-root">
       <div className="login-card">
         <div className="login-wordmark" aria-label="Curia"><CuriaWordmark /></div>
         <h2>{msg.title}</h2>
-        <p className={msg.ok ? undefined : 'login-error'} role={msg.ok ? 'status' : 'alert'}>{msg.body}</p>
+        <p className={msg.ok ? undefined : 'login-error'} role={msg.ok ? 'status' : 'alert'}>
+          {msg.body}{msg.ok && back === null ? ` ${CLOSE_WINDOW}` : ''}
+        </p>
         {restart && (
           <p role="status">
             {restartState === 'waiting' && 'Curia is restarting to start using this mailbox. This takes a minute or so.'}
             {restartState === 'back' && 'Curia is back. Check Channels → Email to confirm the mailbox is running.'}
             {restartState === 'timeout' && 'Curia is taking longer than expected to restart. Please refresh this page in a minute.'}
           </p>
+        )}
+        {back !== null && (!restart || restartState === 'back') && (
+          <p><a href={back}>Back to Curia</a></p>
         )}
       </div>
     </div>

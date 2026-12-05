@@ -22,6 +22,7 @@ import {
   nextStep,
   principalLabel,
   stepMark,
+  stepReason,
   STEPS,
   type Checklist,
   type StepId,
@@ -94,20 +95,31 @@ export default function SetupPage(): JSX.Element {
     }
   }
 
-  const refresh = useCallback(async (): Promise<void> => {
+  // Resolves false when the checklist could not be read, so Apply can say so instead of "checked".
+  // A superseded load reports the newest load's outcome, never its own: a failed read must not
+  // come back as "checked" because another load started meanwhile.
+  const latestLoad = useRef<Promise<boolean>>(Promise.resolve(true));
+  const load = useCallback((): Promise<boolean> => {
     const seq = ++loadSeq.current;
-    try {
-      const [checklist, fields, principal] = await Promise.all([fetchChecklist(), fetchSetupFields(), fetchPrincipal()]);
-      if (seq !== loadSeq.current) return;
-      setData({ checklist, fields, principal });
-      setLoadError(null);
-      void ensureGuide();
-    } catch (err) {
-      if (seq !== loadSeq.current) return;
-      console.error('[SetupPage] failed to load the Setup checklist:', err);
-      setLoadError(err instanceof Error ? err.message : 'Could not load Setup.');
-    }
+    const run = (async (): Promise<boolean> => {
+      try {
+        const [checklist, fields, principal] = await Promise.all([fetchChecklist(), fetchSetupFields(), fetchPrincipal()]);
+        if (seq !== loadSeq.current) return latestLoad.current; // a newer load owns the outcome
+        setData({ checklist, fields, principal });
+        setLoadError(null);
+        void ensureGuide();
+        return true;
+      } catch (err) {
+        if (seq !== loadSeq.current) return latestLoad.current;
+        console.error('[SetupPage] failed to load the Setup checklist:', err);
+        setLoadError(err instanceof Error ? err.message : 'Could not load Setup.');
+        return false;
+      }
+    })();
+    latestLoad.current = run;
+    return run;
   }, [ensureGuide]);
+  const refresh = useCallback(async (): Promise<void> => { await load(); }, [load]);
 
   useEffect(() => { void ensureGuide(); }, [ensureGuide]);
   useEffect(() => { void refresh(); }, [refresh]);
@@ -183,7 +195,7 @@ export default function SetupPage(): JSX.Element {
       case 'google_workspace':
         return <GoogleWorkspaceStep key="google_workspace" task={taskFor('google_workspace')} principal={principal} onSaved={refresh} onContinue={goNext} onHelp={help} />;
       case 'apply':
-        return <ApplyStep checklist={checklist} onSaved={refresh} onContinue={goNext} onHelp={help} />;
+        return <ApplyStep checklist={checklist} onSaved={load} onContinue={goNext} onHelp={help} />;
       case 'start':
         return <StartStep checklist={checklist} principal={principal} setupFor={fields.setupFor} route={fields.messagingRoute} onRefresh={refresh} onHelp={help} />;
       case 'working_style':
@@ -207,6 +219,7 @@ export default function SetupPage(): JSX.Element {
           const heading = label !== lastGroup ? <div className="setup-group" key={`g-${s.group}`}>{label}</div> : null;
           lastGroup = label;
           const mark = stepMark(s.id, checklist);
+          const reason = stepReason(s.id, checklist);
           return (
             <div key={s.id}>
               {heading}
@@ -217,8 +230,11 @@ export default function SetupPage(): JSX.Element {
                 onClick={() => goTo(s.id)}
               >
                 <span className="setup-dot" aria-hidden="true">{mark === 'done' ? '✓' : ''}</span>
-                {s.name}
-                <span className="sr-only">{mark === 'done' ? ' (done)' : mark === 'attention' ? ' (needs a restart)' : mark === 'locked' ? ' (locked)' : ''}</span>
+                <span className="setup-step-text">
+                  {s.name}
+                  <span className="sr-only">{mark === 'done' ? ' (done)' : mark === 'attention' ? ' (needs a restart)' : mark === 'locked' ? ' (locked)' : ''}</span>
+                  {reason && <span className="setup-step-why" title={reason}>{reason}</span>}
+                </span>
               </button>
             </div>
           );

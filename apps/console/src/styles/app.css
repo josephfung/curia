@@ -3976,6 +3976,12 @@ table.records-table tbody tr.active td { background: transparent; }
 .setup-step.attention .setup-dot { border-color: var(--app-amber); }
 .setup-step.attention .setup-dot::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--app-amber); }
 .setup-step.locked { color: var(--app-fg-muted); }
+/* Why an open step has no ✓ yet (#2863): its check's reason, two lines at most. */
+.setup-step-text { display: flex; flex-direction: column; min-width: 0; }
+.setup-step-why {
+  font-size: 11.5px; font-weight: 400; color: var(--app-fg-muted); line-height: 1.35;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
 
 .setup-pane {
   background: var(--app-card); border: 1px solid var(--app-border); border-radius: 12px;

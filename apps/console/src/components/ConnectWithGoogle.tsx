@@ -8,6 +8,22 @@ import { apiFetch } from '../api.js';
 
 interface Readiness { ready: boolean; detail?: string; failed?: boolean }
 
+/**
+ * The console page a same-tab sign-in started from, kept in this tab's sessionStorage so the
+ * done page can offer the way back (#2863). A link Curia sends in chat opens in a fresh tab
+ * without it, and that page keeps "You can close this window".
+ */
+export const SIGNIN_RETURN_KEY = 'curia:mailbox-signin-return';
+
+function rememberSignInReturn(): void {
+  try {
+    window.sessionStorage.setItem(SIGNIN_RETURN_KEY, `${window.location.pathname}${window.location.search}`);
+  } catch (err) {
+    // Storage blocked: the done page then says to close the window instead of linking back.
+    console.error('[ConnectWithGoogle] could not remember the page to return to:', err);
+  }
+}
+
 /** Fired on `window` by the Nylas setup panel after a readiness check; `detail` is the result. */
 export const SIGNIN_READINESS_EVENT = 'curia:nylas-signin-readiness';
 
@@ -99,6 +115,7 @@ export function ConnectWithGoogle({ target, label, address, disabled = false, bu
       // Usually the console was opened at another address than APP_ORIGIN, which the link is built from.
       if (!sameOrigin) throw new Error('The sign-in link is for a different address than this page, so it was not opened; open the console at its APP_ORIGIN address and try again.');
       if (ctrl.signal.aborted) return;
+      rememberSignInReturn();
       window.location.assign(d.url);
     } catch (e) {
       if (ctrl.signal.aborted) return; // the view was left; nothing to report to

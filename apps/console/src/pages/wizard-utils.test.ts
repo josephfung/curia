@@ -15,6 +15,7 @@ import {
   PRINCIPAL_NAME_MAX_LENGTH,
   assistantFullName,
   defaultSignature,
+  DEFAULT_ASSISTANT_FIRST_NAME,
   fallbackEmailSignature,
   detectBrowserTimezone,
   validateProfileEmail,
@@ -30,7 +31,11 @@ describe('assistantFullName', () => {
 
 describe('defaultSignature', () => {
   it('builds the full default signature block', () => {
-    expect(defaultSignature('Sam')).toBe('--\nSam Curia\nDigital EA');
+    expect(defaultSignature('Sam')).toBe('--\nSam Curia 🤖\nDigital EA');
+  });
+
+  it('matches the backend seed a fresh install loads (#2863)', () => {
+    expect(defaultSignature(DEFAULT_ASSISTANT_FIRST_NAME)).toBe(DEFAULT_OFFICE_IDENTITY.assistant.emailSignature);
   });
 });
 

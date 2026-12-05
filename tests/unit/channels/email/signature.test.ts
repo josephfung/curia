@@ -15,6 +15,15 @@ describe('bodyEndsWithSignature', () => {
     expect(bodyEndsWithSignature(`${BODY}\n\n__nathan curia__\noffice of the ceo`, signature)).toBe(true);
   });
 
+  it('ignores emoji: the seeded default signature matches a plain name-and-title sign-off', () => {
+    const seeded = '--\nAlex Curia 🤖\nDigital EA';
+    expect(bodyEndsWithSignature(`${BODY}\n\nAlex Curia\nDigital EA`, seeded)).toBe(true);
+    // The reverse: an emoji in the body, none in the configured signature.
+    expect(bodyEndsWithSignature(`${BODY}\n\nNathan Curia 🤖\nOffice of the CEO`, signature)).toBe(true);
+    // Emoji alone does not make a different signature match.
+    expect(bodyEndsWithSignature(`${BODY}\n\nAlex 🤖\nDigital EA`, seeded)).toBe(false);
+  });
+
   it('is false for a closing and first name alone', () => {
     expect(bodyEndsWithSignature(`${BODY}\n\nBest,\nNathan`, signature)).toBe(false);
   });

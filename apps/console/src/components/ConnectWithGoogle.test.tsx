@@ -14,7 +14,7 @@ vi.mock('../api.js', () => ({
   apiFetch: vi.fn(async (path: string, init?: RequestInit) => mocks.respond(path, init)),
 }));
 
-const { ConnectWithGoogle, SIGNIN_READINESS_EVENT } = await import('./ConnectWithGoogle.js');
+const { ConnectWithGoogle, SIGNIN_READINESS_EVENT, SIGNIN_RETURN_KEY } = await import('./ConnectWithGoogle.js');
 
 const json = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -35,7 +35,7 @@ const btn = (text: string) => [...container.querySelectorAll('button')].find(b =
 
 beforeEach(() => {
   assign.mockReset();
-  Object.defineProperty(window, 'location', { configurable: true, value: { origin: 'https://curia.example.com', href: 'https://curia.example.com/', search: '', assign } });
+  Object.defineProperty(window, 'location', { configurable: true, value: { origin: 'https://curia.example.com', href: 'https://curia.example.com/', pathname: '/setup', search: '?step=email', assign } });
 });
 afterEach(() => { if (root) act(() => root!.unmount()); root = null; container?.remove(); });
 
@@ -57,6 +57,18 @@ describe('ConnectWithGoogle', () => {
     expect(btn('Connect with Google')!.disabled).toBe(true);
     await act(async () => { window.dispatchEvent(new CustomEvent(SIGNIN_READINESS_EVENT, { detail: { ready: true } })); });
     expect(btn('Connect with Google')!.disabled).toBe(false);
+  });
+
+  it('notes the page it started from before navigating, for the done page’s way back (#2863)', async () => {
+    window.sessionStorage.clear();
+    mocks.respond = (path) => (path === '/api/registry/nylas/signin'
+      ? json({ ready: true })
+      : json({ url: 'https://curia.example.com/api/mailbox-signin/start/abc' }));
+    await mount();
+    await act(async () => { btn('Connect with Google')!.click(); });
+    await settle();
+    expect(assign).toHaveBeenCalledWith('https://curia.example.com/api/mailbox-signin/start/abc');
+    expect(window.sessionStorage.getItem(SIGNIN_RETURN_KEY)).toBe('/setup?step=email');
   });
 
   it('does not navigate when the view unmounts while the link request is pending (A5)', async () => {

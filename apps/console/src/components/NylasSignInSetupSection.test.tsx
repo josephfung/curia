@@ -44,11 +44,11 @@ async function settle(ms = 20) {
   await act(async () => { await new Promise(r => setTimeout(r, ms)); });
 }
 
-async function mount() {
+async function mount(props: { onChanged?: () => void } = {}) {
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
-  await act(async () => { root!.render(<NylasSignInSetupSection />); });
+  await act(async () => { root!.render(<NylasSignInSetupSection {...props} />); });
   await settle();
 }
 
@@ -126,11 +126,28 @@ describe('NylasSignInSetupSection', () => {
     expect(container.textContent).not.toContain(REDIRECT);
   });
 
-  it('says to restart for restart_required (D) and acts on no step by itself', async () => {
+  it('says to restart for restart_required (D) and registers no callback by itself', async () => {
     mocks.respond = () => json({ ...notReady, reason: 'restart_required', detail: 'Restart Curia to finish setting up sign-in.', checks: undefined });
     await mount();
     expect(container.textContent).toContain('Not ready. Restart Curia to finish setting up sign-in.');
-    expect(posts()).toEqual([]);
+    expect(posts()).not.toContain('/api/registry/nylas/callback');
+  });
+
+  it('finds the region of a saved key waiting for the restart, so a fresh EU key needs one restart', async () => {
+    mocks.respond = () => json({ ...notReady, region: 'us', reason: 'restart_required', detail: 'Restart Curia to finish setting up sign-in.', checks: undefined });
+    await mount();
+    expect(posts()).toEqual(['/api/registry/nylas/discover-region']);
+  });
+
+  it('tells the host page after an automatic action, so its checklist is read again', async () => {
+    let registered = false;
+    mocks.respond = (path) => {
+      if (path.endsWith('/callback')) { registered = true; return json({ ok: true }); }
+      return json({ ...notReady, reason: registered ? 'no_google_connector' : 'callback_unregistered', checks: { callbackRegistered: registered, googleConnector: false } });
+    };
+    const onChanged = vi.fn();
+    await mount({ onChanged });
+    expect(onChanged).toHaveBeenCalledOnce();
   });
 
   it('falls back to the server detail for a reason it does not know (M)', async () => {

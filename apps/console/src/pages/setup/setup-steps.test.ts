@@ -13,6 +13,7 @@ import {
   principalLabel,
   setupRedirect,
   stepMark,
+  stepReason,
   stepsLeft,
   STEPS,
   type Checklist,
@@ -54,6 +55,26 @@ describe('the steps', () => {
     expect(nextStep('who')).toBe('curia_name');
     expect(nextStep('apply')).toBe('start');
     expect(nextStep('start')).toBeNull();
+  });
+});
+
+describe('stepReason (#2863)', () => {
+  it('gives an open step its check’s reason, and nothing for done, extra or Finish steps', () => {
+    const c = checklist([
+      task('voice', 'pending', { detail: 'The speech service isn’t reachable.' }),
+      task('messaging', 'pending', { restart_required: true, detail: 'Signal is saved and starts after the restart.' }),
+      task('email', 'done', { detail: 'note on a done task' }),
+      task('working_style', 'pending', { optional: true, detail: 'x' }),
+    ]);
+    expect(stepReason('voice', c)).toBe('The speech service isn’t reachable.');
+    expect(stepReason('messaging', c)).toBe('Waiting for Apply & restart.');
+    expect(stepReason('email', c)).toBeNull();
+    // Saved but the principal's number is missing: a restart can't fix that, so say so.
+    const missing = checklist([task('messaging', 'pending', { restart_required: true, detail: "Add the principal's Signal number." })]);
+    expect(stepReason('messaging', missing)).toBe("Add the principal's Signal number.");
+    expect(stepReason('working_style', c)).toBeNull();
+    expect(stepReason('apply', c)).toBeNull();
+    expect(stepReason('voice', null)).toBeNull();
   });
 });
 

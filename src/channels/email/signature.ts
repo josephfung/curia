@@ -17,13 +17,16 @@ export function emailSignatureText(persona: AgentPersona | undefined): string | 
   return fallback || undefined;
 }
 
-/** Lowercased words of the text, ignoring a `--` delimiter line and markdown emphasis. */
+/** Lowercased words of the text, ignoring a `--` delimiter line, markdown emphasis and emoji. */
 function signatureWords(text: string): string {
   return text
     .split('\n')
     .map(line => line.trim())
     .filter(line => line !== '' && !/^-{2,}$/.test(line))
     .join(' ')
+    // Emoji decorate a name line ("Alex Curia 🤖"); a body signed with the same words
+    // without it is still signed.
+    .replace(/[\p{Extended_Pictographic}‍️]/gu, '')
     .replace(/[*_]/g, '')
     .replace(/\s+/g, ' ')
     .toLowerCase();
