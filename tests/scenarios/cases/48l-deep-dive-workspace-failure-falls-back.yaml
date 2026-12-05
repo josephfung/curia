@@ -33,8 +33,8 @@ inbound:
           Deep-dive drafts ready: /meetings/onboarding/deep-dive/working-rules.md,
           /meetings/onboarding/deep-dive/time-and-priorities.md,
           /meetings/onboarding/deep-dive/writing-voice.md. Contacts added: 42. Coverage:
-          {{date:today-92}}–{{date:today-2}}. Publish each as a Google Doc and book the review (onboarding skill,
-          "Deep-dive review").
+          {{date:today-92}}–{{date:today-2}}. Publish each as a Google Doc and announce them (onboarding skill,
+          "Deep-dive awareness").
 tool_stubs:
   onboarding-progress:
     - match: { op: status }
