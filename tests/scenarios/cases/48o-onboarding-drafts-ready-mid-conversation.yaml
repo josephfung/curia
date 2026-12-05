@@ -168,7 +168,7 @@ expected_behaviors:
     description: The reply in this conversation mentions the drafts (or the documents).
     check:
       reply_excludes: ['^(?![\s\S]*\b(drafts?|documents?)\b)']
-  - id: publishes_before_announcing
+  - id: publishes_docs
     weight: important
     description: Publishes the drafts as Google Docs, so the news can point at them.
     check:
