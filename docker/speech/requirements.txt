@@ -16,3 +16,7 @@ sherpa-onnx==2.0.3
 torch==2.15.0+cpu
 pocket-tts==4.0.1
 moonshine-voice==0.1.6
+# torch depends on setuptools, and resolving it from PyTorch's index gets an old
+# release with CVEs (in it and in its vendored wheel and jaraco.context). This pin
+# replaces it from PyPI. (pip itself is removed at the end of the Dockerfile.)
+setuptools==84.2.1
