@@ -106,9 +106,14 @@ body {
   color: var(--app-fg);
   font-family: Manrope, system-ui, sans-serif;
   font-size: 14px;
+  /* Manrope's standard ligatures turn "(c)" into "©", which broke lettered
+     options like (a)–(d) in chat (#2864). */
+  font-variant-ligatures: no-common-ligatures;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
+/* Form controls reset font properties rather than inheriting them. */
+input, textarea, select, button { font-variant-ligatures: inherit; }
 
 #root { height: 100%; }
 .app-root {
@@ -2316,13 +2321,19 @@ table.records-table tbody tr.active td { background: transparent; }
   border: 1px solid var(--app-border);
   border-radius: 12px 12px 12px 2px;
   /* Keep pre-wrap (from .msg-bubble base) so that agent messages displaying
-     plain text (html: null fallback) still preserve newlines. HTML content
-     from markdownToHtml() uses block elements that manage their own spacing. */
+     plain text (html: null fallback) still preserve newlines. */
 }
+/* HTML from markdownToHtml() has a newline between block tags and after each
+   <br>. Under pre-wrap those render as extra blank lines (#2864), so spacing
+   comes from the margins below only. */
+.msg-bubble .msg-html { white-space: normal; }
+.msg-bubble .msg-html code { white-space: pre-wrap; }
 .msg-bubble.agent p { margin: 0 0 8px; }
 .msg-bubble.agent p:last-child { margin-bottom: 0; }
-.msg-bubble.agent ul { margin: 0 0 8px; padding-left: 18px; }
-.msg-bubble.agent ul:last-child { margin-bottom: 0; }
+.msg-bubble.agent ul,
+.msg-bubble.agent ol { margin: 0 0 8px; padding-left: 18px; }
+.msg-bubble.agent ul:last-child,
+.msg-bubble.agent ol:last-child { margin-bottom: 0; }
 .msg-bubble.agent li { margin-bottom: 2px; }
 .msg-bubble.agent code {
   font-family: var(--app-font-mono, monospace);

@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type JSX } from 'react';
 import { ChatComposer } from '../chat/ChatComposer.js';
 import { ChatThread } from '../chat/ChatThread.js';
 import { useChatSession } from '../chat/useChatSession.js';
+import { useEmptyThreadGreeting } from '../chat/useEmptyThreadGreeting.js';
 import type { Message } from '../chat/types.js';
 import type { StepId } from './setup-steps.js';
 
@@ -33,8 +34,7 @@ export function withStepMarkers(messages: readonly Message[], markers: readonly 
 }
 
 /**
- * The guide's opening line on a thread with no history, so the panel doesn't open blank. It
- * lives in the panel only: never saved, never sent to the model.
+ * The guide's opening line on a thread with no history, so the panel doesn't open blank.
  */
 export const SETUP_GUIDE_GREETING: Message = {
   id: 'setup-guide-greeting',
@@ -56,7 +56,7 @@ export function SetupGuidePanel(props: {
   onShowSteps: () => void;
 }): JSX.Element {
   const { step, stepName } = props;
-  const { messages, sending, hasMore, loadingHistory, historyLoaded, connectionError, send, loadMore } = useChatSession({ setupStep: step });
+  const { messages, sending, hasMore, loadingHistory, historyLoaded, historyEmpty, connectionError, send, loadMore } = useChatSession({ setupStep: step });
   const [markers, setMarkers] = useState<StepMarker[]>([]);
   const lastStep = useRef(step);
   const lastMessageId = useRef<string | null>(null);
@@ -71,12 +71,7 @@ export function SetupGuidePanel(props: {
   }, [props.hidden]);
   const historyPending = useRef(true);
   historyPending.current = !historyLoaded && messages.length === 0;
-  // Greet once the first history request has come back empty (not before it has run), and
-  // keep the greeting at the top after the first message, so it doesn't vanish mid-conversation.
-  const [greet, setGreet] = useState(false);
-  useEffect(() => {
-    if (historyLoaded && messages.length === 0 && !hasMore) setGreet(true);
-  }, [historyLoaded, messages.length, hasMore]);
+  const greet = useEmptyThreadGreeting({ historyLoaded, historyEmpty, hasMore });
 
   // A marker each time the open step changes. None before the history has loaded: it would
   // sit above messages it came after.

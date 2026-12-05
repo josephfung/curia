@@ -111,7 +111,7 @@ export function ChatThread({ messages, hasMore, loadingHistory, loadMore }: Chat
                 // inserting any markup. LLM output such as <script> becomes
                 // &lt;script&gt; before bold/italic/code patterns are applied.
                 // No raw user input ever reaches dangerouslySetInnerHTML.
-                <span dangerouslySetInnerHTML={{ __html: msg.html }} />
+                <div className="msg-html" dangerouslySetInnerHTML={{ __html: msg.html }} />
               ) : (
                 // Safe: linkifyText() escapes all HTML entities before adding anchor tags,
                 // so user-supplied text cannot inject markup. Only http/https URLs are linked.
