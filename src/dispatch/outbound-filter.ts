@@ -55,6 +55,13 @@ export interface FilterRecipient {
 
 export interface FilterCheckInput {
   content: string;
+  /**
+   * The text as the model wrote it, when the gateway converted it for the channel before
+   * filtering (#2886: Signal and SMS plain text). Only the system-prompt-fragment rule also
+   * scans it, so a marker keeps matching through the conversion's punctuation changes.
+   * Every other rule, and the judges, read `content`: the text that goes out.
+   */
+  promptMarkerSource?: string;
   /** Email subject, when the channel has one. The recipient-context leak rule checks it too. */
   subject?: string;
   recipientEmail: string;
@@ -325,7 +332,7 @@ export class OutboundContentFilter {
 
     // Stage 1: deterministic rules
     const findings: FilterFinding[] = [
-      ...this.checkSystemPromptFragments(normalizedContent, principalIsSoleRecipient),
+      ...this.checkSystemPromptFragmentsIn(normalizedContent, input.promptMarkerSource, principalIsSoleRecipient),
       ...this.checkInternalStructure(normalizedContent, principalIsSoleRecipient),
       ...this.checkSecretPatterns(normalizedContent),
       // Tier-keyed: off under band gating (#2159).
@@ -392,19 +399,23 @@ export class OutboundContentFilter {
    * at any time. Blocking principal-bound messages for identity phrasing is worse
    * than useless — it suppresses legitimate output. Mirrors Stage 2's
    * principalIsSoleRecipient short-circuit in OutboundLlmJudge.review().
+   *
+   * `source` is the pre-conversion text (FilterCheckInput.promptMarkerSource): a marker
+   * found in either text is one finding.
    */
-  private checkSystemPromptFragments(
+  private checkSystemPromptFragmentsIn(
     content: string,
+    source: string | undefined,
     principalIsSoleRecipient: boolean,
   ): FilterFinding[] {
     const findings: FilterFinding[] = [];
-    const normalizedContent = normalizeFragmentText(content);
+    const texts = [content, ...(source !== undefined ? [normalizeForMatching(source)] : [])].map(normalizeFragmentText);
 
     for (const marker of this.config.systemPromptMarkers) {
       const normalizedMarker = normalizeFragmentText(marker);
       // A marker that normalizes to empty would match everything — skip it defensively.
       if (!normalizedMarker) continue;
-      if (normalizedContent.includes(normalizedMarker)) {
+      if (texts.some((text) => text.includes(normalizedMarker))) {
         // Do NOT echo the matched marker text: markers are live system-prompt lines,
         // so putting one in the detail (which is logged and can reach block
         // notifications) would re-disclose the very prompt content this rule exists

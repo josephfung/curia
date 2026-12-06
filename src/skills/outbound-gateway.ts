@@ -1557,6 +1557,21 @@ export class OutboundGateway {
       requesterUnverified?: boolean;
     },
   ): Promise<OutboundSendResult> {
+    // Signal and SMS show markdown and em dashes literally (#2886), so the message becomes plain
+    // text before anything reads it: the redactor, the content filter, the band review and the
+    // audit all see exactly what goes out, and a removed marker cannot fuse text they would
+    // have caught (`555-**867**-5309`). The model's own text is kept for the prompt-marker
+    // rule alone, whose markers keep their dashes.
+    let promptMarkerSource: string | undefined;
+    // The email test only narrows the type to a request with `message`.
+    if (request.channel !== 'email' && isPlainTextChannel(request.channel)) {
+      const plain = toPlainChatText(request.message);
+      if (plain !== request.message) {
+        promptMarkerSource = request.message;
+        request = { ...request, message: plain };
+      }
+    }
+
     // Closes the second outbound surface (#2474, design D1): a send through an account bound to
     // the principal's own mailbox would bypass the principal-mailbox send path. Runs before every
     // other step so nothing is gated, recorded or published for it. Fail-closed: a refusal sends nothing.
@@ -2092,6 +2107,8 @@ export class OutboundGateway {
       const filterResult = await this.contentFilter.check({
         content: redactedBody,
         ...(redactedSubject ? { subject: redactedSubject } : {}),
+        // Only the prompt-marker rule reads it; it reports a fingerprint, never text (#2886).
+        ...(promptMarkerSource !== undefined ? { promptMarkerSource } : {}),
         // For Signal sends: passing the phone number/groupId as recipientEmail is intentional.
         // The contact-data-leak rule scans for *email addresses* in the content — a phone
         // number passed here will never match an email pattern, so any leaked email address
@@ -2322,13 +2339,6 @@ export class OutboundGateway {
     // Only the review fills detectedItems; naming it here keeps a future path that detects
     // without reviewing from sending raw behind a redacted audit copy.
     const rawOnWire = bandReviewRuns && detectedItems.length > 0;
-    // Signal and SMS show markdown and em dashes literally (#2886): the wire and the audit copy
-    // go out as plain text. Only now, so the content filter and band review above rule on the
-    // text as the model wrote it: a prompt marker's dashes still match.
-    if (isPlainTextChannel(request.channel)) {
-      sendBody = toPlainChatText(sendBody);
-      redactedBody = toPlainChatText(redactedBody);
-    }
     // The outbound.delivered content never carries raw values: the redacted copy whenever the
     // wire may be raw (#2312), an intact replay's included.
     const auditBody = redactedBody;

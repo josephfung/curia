@@ -508,7 +508,7 @@ describe('OutboundGateway', () => {
     const written = '**Urgent** — reaches you right away';
     const plain = 'Urgent: reaches you right away';
 
-    it('sends and audits a Signal message as plain text, after the filter has read it as written', async () => {
+    it('converts a Signal message before the filter, sending and auditing the plain text', async () => {
       const signalClient = makeSignalClient();
       const gateway = new OutboundGateway({
         signalClient: signalClient as unknown as import('../../../src/channels/signal/signal-rpc-client.js').SignalRpcClient,
@@ -524,8 +524,11 @@ describe('OutboundGateway', () => {
 
       expect(result.success).toBe(true);
       expect(signalClient.send).toHaveBeenCalledWith(expect.objectContaining({ message: plain }));
-      // The filter's prompt-marker match runs on the model's own text, dashes included.
-      expect((mocks.contentFilter.check as ReturnType<typeof vi.fn>).mock.calls[0]![0].content).toBe(written);
+      // The filter reads what goes out; its prompt-marker rule also gets the model's own text.
+      expect((mocks.contentFilter.check as ReturnType<typeof vi.fn>).mock.calls[0]![0]).toMatchObject({
+        content: plain,
+        promptMarkerSource: written,
+      });
       const delivered = (mocks.bus.publish as ReturnType<typeof vi.fn>).mock.calls
         .map((call) => call[1] as BusEvent)
         .find((evt) => evt.type === 'outbound.delivered');
