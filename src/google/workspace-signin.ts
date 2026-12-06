@@ -520,6 +520,10 @@ export class GoogleWorkspaceSignInService {
     }
     const { reasons, project } = driveErrorFacts(body);
     this.deps.logger.warn({ status: res.status, reasons }, 'google workspace: Drive refused the status check');
+    // Drive reports a quota as a 403 with a rate-limit reason: a transient, like a 429, not a refusal.
+    if (res.status === 403 && reasons.some((r) => r === 'userRateLimitExceeded' || r === 'rateLimitExceeded')) {
+      throw new WorkspaceCheckUnavailableError('Google Drive could not complete the sign-in check (HTTP 403, rate limited).');
+    }
     if (reasons.includes('accessNotConfigured') || reasons.includes('SERVICE_DISABLED')) {
       const where = project !== null
         ? ` Enable it at https://console.cloud.google.com/apis/library/drive.googleapis.com?project=${project}`

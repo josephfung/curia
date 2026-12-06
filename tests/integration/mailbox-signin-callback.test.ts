@@ -335,6 +335,16 @@ describeIf('mailbox sign-in callback', () => {
     expectOneFinished('failed');
   });
 
+  it('logs an error naming the stalled onboarding acknowledgement when mailbox_signin.finished cannot be published after a resumed connect (#2885)', async () => {
+    nylasGrant('code-1', 'grant-boss-0001', 'Boss@Example.com');
+    deps.bus.publishDetached = async () => { throw new Error('bus down'); };
+    const res = await handleMailboxSignInCallback({ state: await token(), code: 'code-1' }, deps);
+    // The mailbox is connected; only the resumed turn that acknowledges it is lost.
+    expect(res.outcome).toBe('connected');
+    const err = logLines.find((l) => l['level'] === 50 && String(l['msg']).includes('could not publish mailbox_signin.finished'));
+    expect(String(err?.['msg'])).toMatch(/onboarding acknowledgement/);
+  });
+
   it('adds a second mailbox with no principal_mailbox.connected event, keeping the default', async () => {
     nylasGrant('code-1', 'grant-boss-0001', 'boss@example.com');
     await handleMailboxSignInCallback({ state: await token(), code: 'code-1' }, deps);

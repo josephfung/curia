@@ -298,6 +298,8 @@ describe('GoogleWorkspaceSignInService.status', () => {
   it.each([
     ['a server error', () => new Response('oops', { status: 503 })],
     ['a rate limit', () => new Response('{}', { status: 429 })],
+    ['a per-user rate limit as a 403', () => new Response(JSON.stringify({ error: { code: 403, errors: [{ reason: 'userRateLimitExceeded' }] } }), { status: 403 })],
+    ['a rate limit as a 403', () => new Response(JSON.stringify({ error: { code: 403, errors: [{ reason: 'rateLimitExceeded' }] } }), { status: 403 })],
   ])('throws, rather than guessing, when Drive gives %s', async (_n, drive) => {
     await writeWorkspaceToken('curia@example.com', saved, home);
     driveAnswer = drive;

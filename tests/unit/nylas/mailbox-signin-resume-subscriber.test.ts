@@ -134,6 +134,8 @@ describe('resumesPrincipalConversation (#2885)', () => {
     ['an internal channel', { ...origin, channelId: 'scheduler' }],
     ['a restart-bound sign-in', { ...origin, restartScheduled: true }],
     ['a resume token that does not decode', { ...origin, resumeToken: 'not-a-token' }],
+    // VoiceAdapter ignores bus outbound.message, so no acknowledgement would be spoken: the wake must still fire.
+    ['a voice call', { ...origin, channelId: 'voice', conversationId: 'voice:call-1' }],
     ['a link the operator’s conversation sent', { ...origin, originator: { ...ORIGINATOR, systemRole: null, contactId: 'operator' } }],
     ['a malformed originator', { ...origin, originator: { contactId: 'ceo' } }],
   ])('is false for %s, which resumes no conversation of the principal’s', (_n, o) => {
