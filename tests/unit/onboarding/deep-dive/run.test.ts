@@ -159,8 +159,9 @@ function setup(opts: {
   const contactService = {
     resolveByChannelIdentity: vi.fn(async () => null),
     createContactWithKgOutcome: vi.fn(async () => ({ contact: { id: `c-${nextContact++}` }, kgNodeCreated: true })),
-    linkIdentity: vi.fn(async () => undefined),
+    linkIdentity: vi.fn(async () => ({ verified: true })),
     deleteContact: vi.fn(async () => undefined),
+    updateScoringFields: vi.fn(async () => undefined),
   };
   const onboardingService = {
     openSession: vi.fn(async () => ({ ok: true as const, session: { id: 'review' }, createdSubtasks: 3 })),
@@ -259,6 +260,23 @@ describe('runDeepDive', () => {
     expect(t.workingDocsRepo.create).not.toHaveBeenCalledWith(expect.objectContaining({ path: SUMMARY_PATH }));
     expect(t.workingDocsRepo.update).not.toHaveBeenCalledWith(SUMMARY_PATH, expect.anything());
     expect(await t.read()).toMatchObject({ status: 'delivered', summaryPath: SUMMARY_PATH, backfilled: 2 });
+  });
+
+  it('passes the knowledge graph to the backfill, which links the principal to the contacts (#2885)', async () => {
+    const t = setup({ docs: { [SUMMARY_PATH]: summaryDoc() } });
+    let n = 0;
+    t.contactService.createContactWithKgOutcome.mockImplementation(async () => ({ contact: { id: `c-${n}`, kgNodeId: `node-${n++}` }, kgNodeCreated: true }) as never);
+    const upsertEdge = vi.fn(async () => ({ edge: {}, created: true }));
+    const deps: RunDeps = {
+      ...t.deps,
+      graph: {
+        principalNodeId: async () => 'principal-node',
+        entityMemory: { upsertEdge, findEntities: vi.fn(async () => []), createEntity: vi.fn(async () => ({ entity: { id: 'org-node' }, created: true })) } as never,
+      },
+    };
+    await t.seed(drafting);
+    await runDeepDive(deps, drafting);
+    expect(upsertEdge).toHaveBeenCalledWith('principal-node', 'node-0', 'relates_to', expect.objectContaining({ relationship: 'correspondent' }), 'system:onboarding-deep-dive', expect.any(Number));
   });
 
   it('rescans when the stored summary has gone', async () => {
