@@ -28,8 +28,12 @@ const PARK_CLOSE = '\uE001';
 const SENTINELS = /[\uE000\uE001]/g;
 const PLACEHOLDER = /\uE000(\d+)\uE001/g;
 
-/** Fenced blocks, then inline code spans: parked before anything else looks at the text. */
-const CODE = /```[\s\S]*?```|`[^`\n]+`/g;
+/**
+ * Fenced blocks (backtick or tilde), then inline code spans: parked before anything else
+ * looks at the text. A fence closes on its own marker run, so a shorter run inside the
+ * body (three backticks in a four-backtick block) does not end it.
+ */
+const CODE = /(`{3,}|~{3,})[\s\S]*?\1|`[^`\n]+`/g;
 
 /**
  * A URL may hold `*`, `__` or a dash. It does not end in a marker or sentence punctuation,
@@ -61,7 +65,8 @@ export function toPlainChatText(input: string): string {
     .replace(/\r\n?/g, '\n')
     .replace(CODE, park)
     .replace(MARKDOWN_LINK, (_m, label: string, url: string) => (label.trim() === url ? url : `${label} (${url})`))
-    .replace(URL_SPAN, park);
+    // A URL may run straight into a parked code span: keep that span's text, not its placeholder.
+    .replace(URL_SPAN, (url) => park(url.replace(PLACEHOLDER, (_m, idx: string) => parked[Number(idx)] ?? '')));
 
   const lines = text.split('\n').map(stripMarkdownLine);
   // The last non-blank line: a line before it has more text below.
@@ -79,11 +84,13 @@ export function toPlainChatText(input: string): string {
  */
 function plainLine(stripped: string, moreBelow: boolean): string {
   let line = replaceEmDashes(stripped, moreBelow);
-  for (let previous = stripped; line !== previous;) {
-    previous = line;
-    line = replaceEmDashes(stripMarkdownLine(line), moreBelow);
+  for (;;) {
+    // Strip first: a marker can stand in front of another (`- - item`, `**- first**`) with
+    // no em dash left to change the line.
+    const next = replaceEmDashes(stripMarkdownLine(line), moreBelow);
+    if (next === line) return line;
+    line = next;
   }
-  return line;
 }
 
 // ---------------------------------------------------------------------------
@@ -155,6 +162,9 @@ const LABEL_MAX_WORDS = 3;
 /** A remainder of at most this many words is an afterthought: "thanks.", "not Monday.". */
 const AFTERTHOUGHT_MAX_WORDS = 2;
 
+/** Text ending in a number or a time of day: the left side of a range. */
+const NUMBER_END = /\d(?:\s?[ap]m)?$/i;
+
 function firstWord(text: string): string {
   const word = text.trimStart().split(/\s+/, 1)[0] ?? '';
   return word.replace(/’/g, "'").replace(/[^\w']+$/, '').toLowerCase();
@@ -204,7 +214,7 @@ function joinAcrossDash(before: string, after: string, moreBelow: boolean): stri
   // At the end of a line: a colon when more follows below (a list), otherwise nothing.
   if (right === '') return moreBelow && !/[.!?,;:]$/.test(left) ? `${left}:` : left;
   // A range written with an em dash ("9—5", "3pm — 4pm") keeps its meaning as an en dash.
-  if (/\d(?:\s?[ap]m)?$/i.test(left) && /^\d/.test(right)) return `${left}–${right}`;
+  if (NUMBER_END.test(left) && /^\d/.test(right)) return `${left}–${right}`;
   // Punctuation already ends the words before it: the dash adds nothing.
   if (/[.!?]$/.test(left)) return `${left} ${capitalize(right)}`;
   if (/[,;:]$/.test(left)) return `${left} ${right}`;
@@ -236,6 +246,8 @@ function replaceEmDashes(line: string, moreBelow: boolean): string {
       && out.trim() !== ''
       && !/[.!?,;:]$/.test(out.trimEnd())
       && segment.trim() !== ''
+      // "9—5 — weekdays": the first dash is a range, not the start of a pair.
+      && !(NUMBER_END.test(out.trimEnd()) && /^\s*\d/.test(segment))
       && !/[.!?](?=\s|$)/.test(segment)
       && !CLAUSE_OPENERS.has(firstWord(segment))
     ) {

@@ -219,7 +219,7 @@ export interface OutboundSendResult {
    * held for the digest) where redaction changed something; absent otherwise.
    */
   redactions?: Array<{ label: string; field: 'body' | 'subject' }>;
-  /** The body as delivered. Set with `redactions`; send skills use it for outbound context. */
+  /** The body as delivered. Set with `redactions`, or when Signal/SMS plain-text conversion changed it; send skills use it for outbound context. */
   sentContent?: string;
   /** The email subject as delivered. Set with `redactions` on email sends; skills return it in place of the input subject. */
   sentSubject?: string;
@@ -2463,7 +2463,7 @@ export class OutboundGateway {
       }
       if (bandReport && result.success) await this.publishBandReport(bandReport, options);
       if (relaySlot && !result.success) this.relayBudget!.release(relaySlot);
-      return this.withRedactions(result, appliedRedactions, sendBody);
+      return this.withRedactions(result, appliedRedactions, sendBody, undefined, promptMarkerSource !== undefined);
     }
 
     if (request.channel === 'web') {
@@ -2526,22 +2526,30 @@ export class OutboundGateway {
       }
       if (bandReport && result.success) await this.publishBandReport(bandReport, options);
       if (relaySlot && !result.success) this.relayBudget!.release(relaySlot);
-      return this.withRedactions(result, appliedRedactions, sendBody);
+      return this.withRedactions(result, appliedRedactions, sendBody, undefined, promptMarkerSource !== undefined);
     }
   }
 
   /**
-   * Attach what redaction changed to a successful send result (#2312). Failures carry nothing:
-   * nothing reached the recipient, so there is no delivered content to report.
+   * Attach what redaction changed to a successful send result (#2312), and the delivered body
+   * of a Signal or SMS send that went out as converted plain text (#2886), so the send skills
+   * store what the recipient saw. Failures carry nothing: nothing reached the recipient, so
+   * there is no delivered content to report.
    */
   private withRedactions(
     result: OutboundSendResult,
     applied: NonNullable<OutboundSendResult['redactions']>,
     sentContent: string,
     sentSubject?: string,
+    converted = false,
   ): OutboundSendResult {
-    if (!result.success || applied.length === 0) return result;
-    return { ...result, redactions: [...applied], sentContent, ...(sentSubject !== undefined ? { sentSubject } : {}) };
+    if (!result.success || (applied.length === 0 && !converted)) return result;
+    return {
+      ...result,
+      ...(applied.length > 0 ? { redactions: [...applied] } : {}),
+      sentContent,
+      ...(sentSubject !== undefined ? { sentSubject } : {}),
+    };
   }
 
   /**

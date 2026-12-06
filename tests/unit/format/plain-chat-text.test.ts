@@ -25,6 +25,8 @@ const EM_DASH_CASES: Array<[string, string, string]> = [
   ['a dash after sentence punctuation is dropped and the next word capitalised', 'Thanks! — talk soon.', 'Thanks! Talk soon.'],
   ['a dash before punctuation is dropped', 'That one —, the other one.', 'That one, the other one.'],
   ['a number range keeps its meaning as an en dash', 'Open 9—5 on weekdays.', 'Open 9–5 on weekdays.'],
+  ['a range before an aside is not paired with it', 'Open 9—5 — weekdays only.', 'Open 9–5, weekdays only.'],
+  ['two ranges in one sentence', 'Open 9—12 and 2—5.', 'Open 9–12 and 2–5.'],
   ['an en dash range is left alone', 'Office hours are 9:30–5:30.', 'Office hours are 9:30–5:30.'],
   ['a spaced time range stays a range', 'Meet 3pm — 4pm Friday.', 'Meet 3pm–4pm Friday.'],
   ['a spaced number range stays a range', 'It takes 2 — 3 hours.', 'It takes 2–3 hours.'],
@@ -58,9 +60,14 @@ const MARKDOWN_CASES: Array<[string, string, string]> = [
   ['a list marker behind a leading dash goes too', '— * foo', 'foo'],
   ['a heading behind a leading dash goes too', '— # Heading', 'Heading'],
   ['a Unicode bullet stays', '• Urgent\n• Handled', '• Urgent\n• Handled'],
+  ['a nested bullet marker is removed in one pass', '- - item', 'item'],
+  ['bold around a bullet marker is removed in one pass', '**- first**', 'first'],
 ];
 
 const UNTOUCHED_CASES: Array<[string, string]> = [
+  ['a tilde fenced block', '~~~\n**raw** — text\n- item\n~~~'],
+  ['a four-backtick block holding a three-backtick line', '````\n**raw** — a\n```\n- item\n````'],
+  ['a URL followed by a code span', 'See https://example.com/`x` now'],
   ['an inline code span', 'Run `**raw** — as is` now'],
   ['a fenced code block', '```\n**raw** — text\n- item\n```'],
   ['a URL', 'See https://example.com/a__b__c/**x**/—y here.'],

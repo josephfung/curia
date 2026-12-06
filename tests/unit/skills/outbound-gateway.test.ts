@@ -533,6 +533,27 @@ describe('OutboundGateway', () => {
         .map((call) => call[1] as BusEvent)
         .find((evt) => evt.type === 'outbound.delivered');
       expect(delivered?.payload).toMatchObject({ content: plain });
+      // The send skills store this as outbound context, so it must be what was delivered.
+      expect(result.sentContent).toBe(plain);
+      expect(result.redactions).toBeUndefined();
+    });
+
+    it('returns no sentContent when the message needed no conversion', async () => {
+      const signalClient = makeSignalClient();
+      const gateway = new OutboundGateway({
+        signalClient: signalClient as unknown as import('../../../src/channels/signal/signal-rpc-client.js').SignalRpcClient,
+        signalPhoneNumber: '+15555550000',
+        contactService: mocks.contactService,
+        contentFilter: mocks.contentFilter,
+        bus: mocks.bus,
+        principalIdentities: [makePrincipalIdentity('+15555551111', 'signal')],
+        logger: mocks.logger,
+      });
+
+      const result = await gateway.send({ channel: 'signal', recipient: '+15555551111', message: plain });
+
+      expect(result.success).toBe(true);
+      expect(result.sentContent).toBeUndefined();
     });
 
     it('sends an SMS as plain text', async () => {
@@ -549,6 +570,7 @@ describe('OutboundGateway', () => {
 
       expect(result.success).toBe(true);
       expect(smsClient.sendSms).toHaveBeenCalledWith({ to: '+15555550100', text: plain });
+      expect(result.sentContent).toBe(plain);
     });
   });
 
