@@ -22,6 +22,7 @@ import type { Logger } from '../../logger.js';
 import { INBOX_RULES_PATH } from '../../principal-mailboxes/rules-doc.js';
 import { RESEARCH_BRIEF_PATH } from '../playbook.js';
 import { WRITING_STYLE_PATH } from '../../writing-style/document.js';
+import { PRIORITIES_PATH } from '../../memory/priorities-doc.js';
 import { DRAFT_MAX_TOKENS } from './limits.js';
 import type { HistorySummary } from './history-summary.js';
 import { buildDraftPrompt, DRAFT_KINDS, type DraftInputs, type DraftKind } from './prompts.js';
@@ -44,12 +45,14 @@ export interface ReadDraftInputsDeps {
 
 export async function readDraftInputs(deps: ReadDraftInputsDeps, summary: HistorySummary): Promise<DraftInputs> {
   const body = async (path: string): Promise<string | null> => (await deps.workingDocsRepo.read(path))?.body ?? null;
-  const [inboxRules, calendarRules, researchBrief, writingStyle, workingHours] = await Promise.all([
+  const [inboxRules, calendarRules, researchBrief, writingStyle, priorities, workingHours] = await Promise.all([
     body(INBOX_RULES_PATH),
     body(CALENDAR_RULES_PATH),
     body(RESEARCH_BRIEF_PATH),
     // The writing style document replaced the profile's WritingVoice as the conflict-check input.
     body(WRITING_STYLE_PATH),
+    // The Priorities draft flags conflicts with the priorities the principal already recorded (#2887).
+    body(PRIORITIES_PATH),
     deps.readWorkingHours(),
   ]);
   const preferences = deps.officeIdentity.get().behavioralPreferences;
@@ -61,6 +64,7 @@ export async function readDraftInputs(deps: ReadDraftInputsDeps, summary: Histor
     inboxRules,
     calendarRules,
     writingStyle,
+    priorities,
   };
 }
 

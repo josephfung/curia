@@ -45,6 +45,9 @@ Feedback from a principal and from operators changed the journey in five ways:
    trying to move, instead of inferring goals; a contacts backfill is added. The Google Docs
    review is create, edit, import: comment handling moved to #2712. The drafts email and the
    pre-run cost estimate are gone.
+8. **Priorities infers workstreams** (2026-12-06, #2887). Reverses the "instead of inferring
+   goals" part of item 7: the draft, renamed Priorities, lists 3–7 workstreams Curia infers, as
+   hypotheses for the principal to confirm (§2.3).
 
 Operators also told us they didn't know what to expect or how to get set up. The curia-docs
 "Getting started" section is restructured around the two phases (*How the docs tell it*).
@@ -523,10 +526,13 @@ These are directed changes: the principal agreed them in the session.
    - **Working rules:** how the principal handles mail (senders they always answer quickly, mail
      they never open, threads they hand off) and how they schedule (times they keep clear,
      meeting lengths, buffers, which meetings they decline or move).
-   - **Priorities: where the time went, then the question.** The draft shows where the last 90
-     days went and asks "what are you actually trying to move?". It doesn't infer goals: mail
-     shows where time goes, not what the principal is trying to achieve, and a bad guess
-     undermines trust. The principal states the priorities in the review.
+   - **Priorities: what Curia thinks the principal is working on** (revised 2026-12-06, #2887).
+     The draft lists 3–7 workstreams Curia infers from the threads the principal writes in and
+     starts, their meetings and where their time went, each framed as a hypothesis with its
+     evidence, and asks which are priorities, in what order, and what's missing. This reverses
+     the earlier "no inferred goals" rule: a first real run's table of where the time went gave
+     the principal nothing to align on. A bad guess is still contained: nothing is imported until
+     the principal confirms or corrects it in the review.
    - **Writing voice:** how the principal writes, drawn from their sent mail: greetings and
      sign-offs, length, formality by audience, phrases they use and avoid. It maps onto the
      existing writing-voice profile (`executive-profile`, provenance `seeded`), so the weekly

@@ -39,7 +39,15 @@ not the deep dive ran.
   by the agents that own them; voice and priorities by the coordinator's existing tools.
 - **Coordinator prompt growth beyond the priorities pin.** The coordinator does not pin the
   rules documents.
-- **Inferred goals.** The priorities draft shows where time went and asks; it states no goals.
+- ~~**Inferred goals.** The priorities draft shows where time went and asks; it states no goals.~~
+  **Reversed 2026-12-06 (#2887).** A first real run showed a table of where time went, which
+  the principal could not act on. The goal is alignment: Curia says what it thinks the principal
+  is working on. The draft is now **Priorities**: 3–7 inferred workstreams, each a hypothesis
+  with its evidence and a confidence word, for the principal to confirm or correct. The trust
+  concern stays met by confirmation: nothing is imported to `/shared/principal/priorities.md`
+  until the principal confirms or corrects it in the conversation. The summary gains a bounded
+  `workstreams` section (thread subjects and snippets, started threads, one-off meetings) so the
+  draft has topics to infer from.
 - Anything from a draft taking effect before the principal confirms that document.
 
 ## Approaches considered
@@ -157,8 +165,9 @@ also bounds the per-create dedup scan (it reads every contact, O(N²) over a lar
   research-brief items are excluded.
 - Three Curia documents under `/meetings/onboarding/deep-dive/`:
   - `working-rules.md` — two `##` groups, inbox and calendar, each rule in its agent's format;
-  - `time-and-priorities.md` — where the 90 days went, then "what are you actually trying to
-    move?"; no inferred goals;
+  - `priorities.md` (was `time-and-priorities.md`, #2887) — 3–7 inferred workstreams as
+    hypotheses, where the time went in five lines, threads possibly waiting on the principal,
+    then "which of these are your priorities right now, in what order, and what's missing?";
   - `writing-voice.md` — the `WritingVoice` fields plus a `guide`, and 2–3 sample replies.
   Each opens with: nothing here is in effect yet.
 - Spend is stored in run state and logged.

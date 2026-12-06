@@ -25,6 +25,7 @@ import {
   type Evidence,
 } from './summary-util.js';
 import { firstOutsideRecipient, isForward, pickPreAiVoiceSample, voiceBody } from './voice-sample.js';
+import { clipText, SUBJECT_MAX_CHARS, workstreamsFromMail, type Workstreams } from './history-workstreams.js';
 
 export type { Evidence } from './summary-util.js';
 
@@ -41,7 +42,8 @@ export type Correspondent = {
 };
 
 export type HistorySummary = {
-  version: 1;
+  /** 2 since #2887 added `workstreams` and hand-off subjects; a stored version 1 summary lacks both. */
+  version: 1 | 2;
   generatedAt: string;
   window: { from: string; to: string };
   coverage: {
@@ -56,7 +58,7 @@ export type HistorySummary = {
   principalAddresses: string[];
   correspondents: Correspondent[]; // sorted by received+sent desc
   unopened: { fromDomain: string; count: number; evidence: Evidence }[];
-  handedOff: { threadId: string; to: string; evidence: Evidence }[];
+  handedOff: { threadId: string; to: string; subject?: string; evidence: Evidence }[];
   recurringMeetings: RecurringMeeting[];
   meetingShape: {
     medianMinutes: number;
@@ -67,6 +69,8 @@ export type HistorySummary = {
   };
   timeSpent: { by: 'person' | 'organization' | 'series'; key: string; calendarHours: number; messages: number }[];
   voiceSample: { messageId: string; to: string; subject: string; body: string }[];
+  /** What the principal is working on, for the Priorities draft (#2887). Absent in a version 1 summary. */
+  workstreams?: Workstreams;
 };
 
 export interface SummariseInput {
@@ -206,21 +210,25 @@ function unopenedOf(messages: readonly NylasMessageSummary[], principal: Readonl
 }
 
 function handedOffOf(messages: readonly NylasMessageSummary[], principal: ReadonlySet<string>): HistorySummary['handedOff'] {
-  const groups = new Map<string, { threadId: string; to: string; items: Dated[] }>();
+  const groups = new Map<string, { threadId: string; to: string; subject: string; latestAt: number; items: Dated[] }>();
   for (const m of messages) {
     if (!principal.has(senderOf(m)) || !isForward(m.subject)) continue;
     const to = firstOutsideRecipient(m, principal);
     if (to === '') continue; // forwarded to themself: not a hand-off
     // No threadId: the forward is its own hand-off, not merged with others to the same person.
     const key = m.threadId === '' ? `\u0001${m.id}` : `${m.threadId}\u0000${to}`;
-    const g = groups.get(key) ?? { threadId: m.threadId, to, items: [] };
+    const g = groups.get(key) ?? { threadId: m.threadId, to, subject: '', latestAt: -Infinity, items: [] };
     g.items.push({ id: m.id, at: m.date });
+    if (m.date >= g.latestAt) {
+      g.latestAt = m.date;
+      g.subject = clipText(m.subject, SUBJECT_MAX_CHARS);
+    }
     groups.set(key, g);
   }
   return [...groups.values()]
     .map((g) => ({ ...g, latest: Math.max(...g.items.map((i) => i.at)) }))
     .sort((a, b) => b.latest - a.latest || compareStrings(a.threadId, b.threadId) || compareStrings(a.to, b.to))
-    .map((g) => ({ threadId: g.threadId, to: g.to, evidence: messageEvidence(g.items) }));
+    .map((g) => ({ threadId: g.threadId, to: g.to, subject: g.subject, evidence: messageEvidence(g.items) }));
 }
 
 function timeSpentOf(
@@ -307,7 +315,7 @@ export function summarise(input: SummariseInput): HistorySummary {
   const calendar = summariseCalendar(input.events, principal, input.window, input.timezone);
 
   return {
-    version: 1,
+    version: 2,
     generatedAt: input.window.to.toISOString(),
     window: { from: input.window.from.toISOString(), to: input.window.to.toISOString() },
     coverage: { ...input.coverage },
@@ -319,5 +327,6 @@ export function summarise(input: SummariseInput): HistorySummary {
     meetingShape: calendar.meetingShape,
     timeSpent: timeSpentOf(correspondents, messages, principal, calendar),
     voiceSample: voiceSampleOf(sentBodies, voicePrincipal),
+    workstreams: { ...workstreamsFromMail(messages, principal), oneOffMeetings: calendar.oneOffMeetings },
   };
 }

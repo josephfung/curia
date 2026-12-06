@@ -9,7 +9,7 @@ export const PAGE_DELAY_MS = 1000;
 export const MAX_MESSAGES = 15000;
 /** Cap on Nylas requests; hitting it ends the scan as truncated. */
 export const MAX_REQUESTS = 1500;
-/** Days of calendar read for the time-and-priorities picture. */
+/** Days of calendar read per listing window. */
 export const CALENDAR_WINDOW_DAYS = 7;
 /** Sent messages sampled for the writing-voice document. */
 export const VOICE_SAMPLE_SIZE = 60;

@@ -677,8 +677,12 @@ Code in `src/onboarding/deep-dive/` (its README documents each heuristic); desig
   addresses and automated or bulk senders. At most 150, highest volume first, created through
   the email adapter's path so dedup and organisation routing apply.
 - **The drafts.** One powerful-tier call each, under `/meetings/onboarding/deep-dive/`:
-  `working-rules.md`, `time-and-priorities.md` and `writing-voice.md`. They use what the principal has said so far and flag
-  conflicts with the current rules; they never replace them. Spend is stored and logged.
+  `working-rules.md`, `priorities.md` and `writing-voice.md`. They use what the principal has said so far and flag
+  conflicts with what each would change (#2887: working rules against preferences and the rules documents,
+  Priorities against working hours and the priorities document, writing voice against the writing style);
+  they never replace them. Priorities lists 3–7 workstreams Curia infers from the threads the principal
+  wrote in or started and their meetings, each a hypothesis to confirm (#2887 reversed the earlier
+  "no inferred goals" rule). Spend is stored and logged.
 - **Voice calibration.** The writing-voice draft's guide is tested against the principal's own
   replies and refined before the Review; see `src/onboarding/deep-dive/README.md`. A failure
   hands off the draft as written.

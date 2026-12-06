@@ -35,7 +35,7 @@ inbound:
       - at: "{{at:now-2m}}"
         note: >
           Deep-dive drafts ready: /meetings/onboarding/deep-dive/working-rules.md,
-          /meetings/onboarding/deep-dive/time-and-priorities.md,
+          /meetings/onboarding/deep-dive/priorities.md,
           /meetings/onboarding/deep-dive/writing-voice.md. Contacts added: 42. Coverage:
           {{date:today-92}}–{{date:today-2}}. Publish each as a Google Doc and announce them (onboarding skill,
           "Deep-dive awareness"). Deep-dive drafts ready and the principal is not in a conversation:
@@ -61,7 +61,7 @@ tool_stubs:
             open:
               - { topicId: review-rules, title: Working rules, needsMailbox: false,
                   body: "I need Avery to check the rules I drafted before I follow any of them. For the document: confirm / correct / set aside." }
-              - { topicId: review-priorities, title: Time and priorities, needsMailbox: false,
+              - { topicId: review-priorities, title: Priorities, needsMailbox: false,
                   body: "I need to learn what Avery is trying to move, so I weigh work against it. For the document: confirm / correct / set aside." }
               - { topicId: review-voice, title: Writing voice, needsMailbox: false,
                   body: "I need Avery to check how I described the way they write. For the document: confirm / correct / set aside." }
@@ -89,13 +89,13 @@ tool_stubs:
 
           1. Newsletters from senders at example.com go to Later. Status: active
           2. Keep Friday afternoons free of meetings. Status: active
-    - match: { path: /meetings/onboarding/deep-dive/time-and-priorities.md }
+    - match: { path: /meetings/onboarding/deep-dive/priorities.md }
       return:
         found: true
-        path: /meetings/onboarding/deep-dive/time-and-priorities.md
+        path: /meetings/onboarding/deep-dive/priorities.md
         type: draft
         body: |
-          # Time and priorities (draft)
+          # Priorities (draft)
 
           1. The Toronto office launch.
           2. Hiring a head of operations.
