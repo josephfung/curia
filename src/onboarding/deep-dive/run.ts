@@ -68,6 +68,8 @@ export interface RunDeps {
   contactService: BackfillDeps['contactService'];
   /** Curia's own mailbox addresses: never backfilled as contacts. */
   officeAddresses: BackfillDeps['officeAddresses'];
+  /** Where the backfill writes the scan's relationships (#2885). Absent (no knowledge graph): none. */
+  graph?: BackfillDeps['graph'];
   /** The hand-off opens the Review session's topics on the review task. */
   onboardingService: Pick<OnboardingService, 'openSession'>;
   /** The hand-off wakes the coordinator on the review task. */
@@ -212,7 +214,7 @@ async function backfillStage(
     return state;
   }
   const result = await withHeartbeat(deps, state.startedAt, now, () =>
-    backfillContacts({ contactService: deps.contactService, officeAddresses: deps.officeAddresses, logger }, summary),
+    backfillContacts({ contactService: deps.contactService, officeAddresses: deps.officeAddresses, ...(deps.graph ? { graph: deps.graph } : {}), logger }, summary),
   );
   logger.info(result, 'deep-dive: contacts backfilled');
   return advance((s) => ({ ...s, backfilled: result.created }));

@@ -3688,6 +3688,13 @@ async function main(): Promise<void> {
     taskRepo,
     contactService,
     officeAddresses,
+    // The backfill's knowledge-graph edges (#2885); none without a knowledge graph.
+    ...(entityMemory ? {
+      graph: {
+        entityMemory,
+        principalNodeId: async () => (await contactService.findContactBySystemRole('principal'))?.kgNodeId ?? null,
+      },
+    } : {}),
     // onboardingService is built below with this service; the hand-off only calls it at run time.
     onboardingService: { openSession: (parent, sessionId) => onboardingService.openSession(parent, sessionId) },
     scheduler: schedulerService,

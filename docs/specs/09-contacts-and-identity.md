@@ -497,7 +497,7 @@ Role, overrides, and channel trust gate *what a contact may ask for*. **Gate C**
 
 ### Auto-Elevation
 
-Contacts created at `tier='unknown'` are promoted to `tier='known'` automatically, without a CEO confirmation step, via three signals (#951):
+Contacts created at `tier='unknown'` are promoted to `tier='known'` automatically, without a CEO confirmation step, via these signals (#951):
 
 1. **Correspondence** — when Curia (or the CEO) sends an outbound message to an unknown contact, the outbound gateway elevates the contact to at least `'known'` before send. Mutual communication is sufficient grounds.
 2. **Domain / judgment** — a weekly LLM-judge scan and the dispatcher's scoring pipeline evaluate domain, relationship, and communication signals, elevating contacts that cross the confidence threshold. The dispatcher elevates an email sender this way only on `senderVerified` mail (SPF, DKIM and DMARC pass), since a forged From address would otherwise earn `known` (#2227).
@@ -508,6 +508,8 @@ Contacts created at `tier='unknown'` are promoted to `tier='known'` automaticall
 
    Evidence from the principal is unaffected and still elevates on the first message. That covers a sender on the principal's own domain, or someone the principal has written to (the #2227 check of the principal's mailbox, reasons `principal-domain` and `principal-correspondence`). It also covers correspondence elevation and domain-validated organizations. Note that correspondence elevation (item 1) fires on any outbound send to an `unknown` contact, including Curia's own autonomous reply to that contact's first message; #2500 does not change it.
 3. **One-shot backfill** — `scripts/rederive-contact-tiers.ts` (`rederive:contact-tiers`) recomputes confidence and elevates eligible `unknown` contacts historically. It applies the same `hasEarlierDayHistory` rule as of the contact's latest inbound message: at least two inbound messages, the latest a day or more after the contact was created (#2500).
+
+4. **Onboarding deep dive** — the deep dive's contacts backfill (`src/onboarding/deep-dive/backfill.ts`) creates a two-way correspondent, someone the principal has written to in the scanned window, at `known` with their message counts seeded: the same principal-correspondence evidence #2227 elevates on. A recurring-meeting attendee the principal never wrote to is created at `unknown` (#2885). As with any `known` contact, mail forging such an address gets `known` handling.
 
 This replaced the old daily provisional→confirmed promotion sweep (retired in #955). Elevation never raises a contact to `trusted`/`principal` automatically — those require an explicit CEO grant. The CEO can also set a tier directly with `contact-set-tier`, and a weekly `scan-grant-recommendations` job surfaces scheduling-access recommendations for CEO approve/decline (#952).
 

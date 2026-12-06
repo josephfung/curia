@@ -49,16 +49,40 @@ function setup(opts: { existing?: string[]; linkError?: (email: string) => Error
   const existing = new Set((opts.existing ?? []).map((e) => e.toLowerCase()));
   let n = 0;
   const contactService = {
-    resolveByChannelIdentity: vi.fn(async (_c: string, id: string) => (existing.has(id.toLowerCase()) ? ({ id: 'x' } as never) : null)),
-    createContactWithKgOutcome: vi.fn(async () => ({ contact: { id: `c${++n}` } as never, kgNodeCreated: true })),
+    resolveByChannelIdentity: vi.fn(async (_c: string, id: string) =>
+      (existing.has(id.toLowerCase()) ? ({ contactId: 'x', kgNodeId: `node:${id.toLowerCase()}` } as never) : null)),
+    createContactWithKgOutcome: vi.fn(async (o: { primaryEmail?: string | null }) => {
+      const id = `c${++n}`;
+      return { contact: { id, kgNodeId: `node:${o.primaryEmail ?? id}` } as never, kgNodeCreated: true };
+    }),
     linkIdentity: vi.fn(async (o: { channelIdentifier: string }) => {
       const err = opts.linkError?.(o.channelIdentifier);
       if (err) throw err;
-      return {} as never;
+      return { verified: true } as never;
     }),
     deleteContact: vi.fn(async () => undefined),
+    updateScoringFields: vi.fn(async () => undefined),
   };
   return contactService;
+}
+
+/** A knowledge graph that records the edges written and mints organization nodes by label. */
+function graph(opts: { principalNodeId?: string | null; orgs?: Record<string, string> } = {}) {
+  const orgsByDomain = new Map(Object.entries(opts.orgs ?? {}));
+  const edges: Array<{ from: string; to: string; type: string; properties: Record<string, unknown>; source: string; confidence: number }> = [];
+  const entityMemory = {
+    findEntities: vi.fn(async (label: string) => {
+      const id = orgsByDomain.get(label);
+      return id ? [{ id, type: 'organization' } as never] : [];
+    }),
+    createEntity: vi.fn(async (o: { type: string; label: string }) => ({ entity: { id: `org:${o.label}`, type: o.type } as never, created: true })),
+    upsertEdge: vi.fn(async (from: string, to: string, type: string, properties: Record<string, unknown>, source: string, confidence: number) => {
+      edges.push({ from, to, type, properties, source, confidence });
+      return { edge: {} as never, created: true };
+    }),
+  };
+  const principalNodeId = opts.principalNodeId === undefined ? 'node:principal' : opts.principalNodeId;
+  return { deps: { principalNodeId: async () => principalNodeId, entityMemory }, edges, entityMemory };
 }
 
 const created = (svc: ReturnType<typeof setup>) =>
@@ -73,8 +97,8 @@ describe('backfillContacts', () => {
     );
     expect(result).toEqual({ created: 2, existing: 0, skipped: 0 });
     expect(created(svc)).toEqual([
-      { displayName: 'Ann Lee', fallbackDisplayName: 'ann@example.com', source: 'email_participant', tier: 'unknown', primaryEmail: 'ann@example.com', organization: 'Example' },
-      { displayName: 'bob@gmail.com', fallbackDisplayName: 'bob@gmail.com', source: 'email_participant', tier: 'unknown', primaryEmail: 'bob@gmail.com' },
+      { displayName: 'Ann Lee', fallbackDisplayName: 'ann@example.com', source: 'email_participant', tier: 'known', primaryEmail: 'ann@example.com', organization: 'Example' },
+      { displayName: 'bob@gmail.com', fallbackDisplayName: 'bob@gmail.com', source: 'email_participant', tier: 'known', primaryEmail: 'bob@gmail.com' },
     ]);
     expect(svc.linkIdentity).toHaveBeenCalledWith({ contactId: 'c1', channel: 'email', channelIdentifier: 'ann@example.com', source: 'email_participant' });
   });
@@ -103,9 +127,10 @@ describe('backfillContacts', () => {
       summary({ correspondents: [person('ann@example.com')], recurringMeetings: [meeting(['Ann@Example.com', 'dee@example.net', PRINCIPAL])] }),
     );
     expect(result.created).toBe(2);
-    expect(created(svc).map((c) => [c.primaryEmail, c.source])).toEqual([
-      ['ann@example.com', 'email_participant'],
-      ['dee@example.net', 'calendar_attendee'],
+    // The principal wrote to Ann (#2227's evidence for known); an accepted invite is weaker (#2885).
+    expect(created(svc).map((c) => [c.primaryEmail, c.source, c.tier])).toEqual([
+      ['ann@example.com', 'email_participant', 'known'],
+      ['dee@example.net', 'calendar_attendee', 'unknown'],
     ]);
     expect(svc.linkIdentity).toHaveBeenLastCalledWith({ contactId: 'c2', channel: 'email', channelIdentifier: 'dee@example.net', source: 'calendar_attendee' });
   });
@@ -187,6 +212,94 @@ describe('backfillContacts', () => {
     );
     expect(result.created).toBe(1);
     expect(created(svc).map((c) => c.primaryEmail)).toEqual(['dee@example.net']);
+  });
+
+  it('seeds the message counts of a two-way correspondent, and none for a calendar-only attendee (#2885)', async () => {
+    const svc = setup();
+    await backfillContacts(
+      { contactService: svc, officeAddresses: noOffice, logger },
+      summary({ correspondents: [person('ann@example.com', { received: 7, sent: 4 })], recurringMeetings: [meeting(['dee@example.net'])] }),
+    );
+    expect(svc.updateScoringFields).toHaveBeenCalledTimes(1);
+    expect(svc.updateScoringFields).toHaveBeenCalledWith('c1', {
+      inboundMessageCountDelta: 7,
+      outboundMessageCountDelta: 4,
+      contactConfidence: expect.any(Number),
+    });
+    const [, fields] = svc.updateScoringFields.mock.calls[0] as unknown as [string, { contactConfidence: number }];
+    expect(fields.contactConfidence).toBeGreaterThan(0.03);
+  });
+
+  it('keeps the contact when seeding its counts fails, and says so in the log', async () => {
+    const lines: string[] = [];
+    const capture = pino({ level: 'warn' }, { write: (l: string) => { lines.push(l); } });
+    const svc = setup();
+    svc.updateScoringFields.mockRejectedValueOnce(new Error('db down'));
+    const result = await backfillContacts({ contactService: svc, officeAddresses: noOffice, logger: capture }, summary({ correspondents: [person('ann@example.com')] }));
+    expect(result).toEqual({ created: 1, existing: 0, skipped: 0 });
+    expect(svc.deleteContact).not.toHaveBeenCalled();
+    expect(lines.some((l) => l.includes('could not seed'))).toBe(true);
+  });
+
+  describe('knowledge-graph edges (#2885)', () => {
+    it('links the principal to each correspondent, recurring-meeting co-attendees, and people to their organizations', async () => {
+      const svc = setup({ existing: ['cy@acme.example'] });
+      const g = graph({ orgs: { 'acme.example': 'org:acme' } });
+      await backfillContacts(
+        { contactService: svc, officeAddresses: noOffice, logger, graph: g.deps },
+        summary({
+          correspondents: [person('ann@example.com', { received: 7, sent: 4 }), person('bob@gmail.com'), person('cy@acme.example')],
+          recurringMeetings: [meeting(['ann@example.com', 'dee@example.net', PRINCIPAL])],
+        }),
+      );
+      const edge = (from: string, to: string, type: string) => g.edges.find((e) => e.from === from && e.to === to && e.type === type);
+      // Principal → each two-way correspondent, existing contacts included.
+      for (const who of ['ann@example.com', 'bob@gmail.com', 'cy@acme.example']) {
+        expect(edge('node:principal', `node:${who}`, 'relates_to'), who).toMatchObject({
+          properties: expect.objectContaining({ relationship: 'correspondent' }),
+          source: 'system:onboarding-deep-dive',
+        });
+      }
+      expect(edge('node:principal', 'node:ann@example.com', 'relates_to')!.properties).toMatchObject({ sent: 4, received: 7 });
+      // Principal → recurring-meeting co-attendees, whether or not they also write.
+      expect(edge('node:principal', 'node:ann@example.com', 'collaborates_with')).toBeDefined();
+      expect(edge('node:principal', 'node:dee@example.net', 'collaborates_with')).toBeDefined();
+      expect(edge('node:principal', 'node:dee@example.net', 'relates_to')).toBeUndefined();
+      // Person → organization for non-webmail domains: an existing org node is reused, one is made otherwise.
+      expect(edge('node:cy@acme.example', 'org:acme', 'member_of')).toBeDefined();
+      expect(edge('node:ann@example.com', 'org:Example', 'member_of')).toBeDefined();
+      expect(g.edges.some((e) => e.from === 'node:bob@gmail.com' && e.type === 'member_of')).toBe(false);
+      // One organization node per domain per run.
+      const madeFor = (domain: string) =>
+        g.entityMemory.createEntity.mock.calls.filter((c) => (c[0] as { properties?: { domain?: string } }).properties?.domain === domain);
+      expect(madeFor('example.com')).toHaveLength(1);
+      expect(madeFor('acme.example')).toHaveLength(0);
+      for (const e of g.edges) expect(e.confidence).toBeGreaterThan(0);
+    });
+
+    it('writes no principal edges when the principal has no node, and still links organizations', async () => {
+      const svc = setup();
+      const g = graph({ principalNodeId: null });
+      await backfillContacts({ contactService: svc, officeAddresses: noOffice, logger, graph: g.deps }, summary({ correspondents: [person('ann@example.com')] }));
+      expect(g.edges.map((e) => e.type)).toEqual(['member_of']);
+    });
+
+    it('a failed edge write is logged and does not stop the others or the contacts', async () => {
+      const lines: string[] = [];
+      const capture = pino({ level: 'warn' }, { write: (l: string) => { lines.push(l); } });
+      const svc = setup();
+      const g = graph();
+      g.entityMemory.upsertEdge.mockRejectedValueOnce(new Error('kg down'));
+      const result = await backfillContacts(
+        { contactService: svc, officeAddresses: noOffice, logger: capture, graph: g.deps },
+        summary({ correspondents: [person('ann@example.com'), person('bob@gmail.com')] }),
+      );
+      expect(result.created).toBe(2);
+      expect(g.edges.length).toBeGreaterThan(0);
+      const failed = lines.map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l.msg === 'deep-dive backfill: could not write a knowledge-graph edge');
+      expect(failed).toHaveLength(1);
+      expect(JSON.stringify(failed)).not.toContain('ann@');
+    });
   });
 
   it('rolls back a contact whose identity link fails', async () => {
