@@ -8,6 +8,7 @@ import type { BusEvent, AgentTaskEvent } from '../../src/bus/events.js';
 import { createAgentResponse } from '../../src/bus/events.js';
 import { encodeResumeToken } from '../../src/agents/resume-token.js';
 import { DelegationGuard, delegationKey } from '../../src/agents/delegation-guard.js';
+import { AgentRegistry } from '../../src/agents/agent-registry.js';
 import type { VerificationRuntime } from '../../src/verification/index.js';
 import type { Verification } from '../../src/verification/types.js';
 import { isLiveTurnGrantActive, issueLiveTurnGrant } from '../../src/autonomy/live-turn-grants.js';
@@ -76,6 +77,40 @@ function makeCtx(bus: EventBus, over: Partial<ToolContext> = {}): ToolContext {
     ...over,
   } as unknown as ToolContext;
 }
+
+describe('DelegateHandler unknown target (#2885)', () => {
+  function registryWith(running: string[], notRunning: string[]): ToolContext['agentRegistry'] {
+    const registry = new AgentRegistry();
+    registry.register('coordinator', { role: 'coordinator', description: 'Coordinator' });
+    for (const name of running) registry.register(name, { role: 'specialist', description: name });
+    registry.markNotRunning(notRunning);
+    return registry;
+  }
+
+  it('says an installed agent that is not running is switched off, and not to retry or call it temporary', async () => {
+    const { bus, published } = makeBus();
+    const result = await new DelegateHandler().execute(makeCtx(bus, {
+      input: { agent: 'calendar', task: 'place a hold on Monday at 7pm' },
+      agentRegistry: registryWith(['contacts'], ['calendar']),
+    }));
+    expect(result.success).toBe(false);
+    const error = (result as { error: string }).error;
+    expect(error).toContain("'calendar'");
+    expect(error).toMatch(/not switched on/);
+    expect(error).toMatch(/retrying will not help/i);
+    expect(error).toMatch(/not a temporary/i);
+    expect(published.some((e) => e.type === 'agent.task')).toBe(false);
+  });
+
+  it('keeps the unknown-name error, with the specialists that exist, for a name no install has', async () => {
+    const { bus } = makeBus();
+    const result = await new DelegateHandler().execute(makeCtx(bus, {
+      input: { agent: 'calender', task: 'place a hold' },
+      agentRegistry: registryWith(['contacts'], ['calendar']),
+    }));
+    expect(result).toEqual({ success: false, error: "Agent 'calender' not found. Available specialists: contacts" });
+  });
+});
 
 describe('DelegateHandler relay-context forwarding (#995)', () => {
   it('forwards delegationOrigin (coordinator routing + brief) and originator on the specialist task', async () => {

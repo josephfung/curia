@@ -44,6 +44,17 @@ describe('AgentRegistry', () => {
       .toThrow(/already registered/);
   });
 
+  it('remembers agents installed but not running, apart from the running ones (#2885)', () => {
+    registry.register('contacts', { role: 'specialist', description: 'Contacts' });
+    registry.markNotRunning(['calendar', 'contacts']);
+    // A running agent is never reported as off, whatever the list said.
+    expect(registry.isNotRunning('calendar')).toBe(true);
+    expect(registry.isNotRunning('contacts')).toBe(false);
+    expect(registry.isNotRunning('no-such-agent')).toBe(false);
+    expect(registry.has('calendar')).toBe(false);
+    expect(registry.listSpecialists().map((a) => a.name)).toEqual(['contacts']);
+  });
+
   it('checks existence without retrieving', () => {
     registry.register('research-analyst', { role: 'specialist', description: 'Research' });
     expect(registry.has('research-analyst')).toBe(true);

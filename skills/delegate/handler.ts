@@ -474,6 +474,16 @@ export class DelegateHandler implements ToolHandler {
     }
 
     // Validate target agent exists and isn't the coordinator
+    if (!ctx.agentRegistry.has(agent) && ctx.agentRegistry.isNotRunning(agent)) {
+      // Installed but not running: the model must say so, not invent a glitch and retry (#2885).
+      ctx.log.error({ agent }, 'delegate: target agent is installed but not running');
+      return {
+        success: false,
+        error: `The '${agent}' specialist is not switched on in this Curia: it is turned off in the console's Agents settings, ` +
+          'or was turned on after Curia last restarted. Retrying will not help. Tell the principal plainly that you cannot do ' +
+          `this until '${agent}' is switched on, and that their operator can turn it on; it is not a temporary problem.`,
+      };
+    }
     if (!ctx.agentRegistry.has(agent)) {
       const available = ctx.agentRegistry.listSpecialists().map(a => a.name).join(', ');
       // The tool result is all the model sees. Log it too — a transcript is not

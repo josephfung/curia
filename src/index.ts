@@ -3529,6 +3529,8 @@ async function main(): Promise<void> {
     logger.fatal({ err }, 'Failed during agent registration');
     process.exit(1);
   }
+  // Installed but not loaded: delegate names these as switched off, not unknown (#2885).
+  agentRegistry.markNotRunning(agentDiscovery.filter((d) => !enabledAgentNames.has(d.name)).map((d) => d.name));
 
   // Inventory, not a misconfiguration: these specialists inherit the floor on
   // purpose. info so a healthy boot does not train operators to ignore the
