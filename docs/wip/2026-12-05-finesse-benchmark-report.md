@@ -170,22 +170,20 @@ These make the history noisy release to release, so they come first:
 
 Fixing the clock, stubs or criteria changes the setup hashes, so the run after these fixes is **v2** and needs its own baseline. This run's transcripts can still be re-scored against the fixed criteria with `pnpm rejudge --from-cases` for the cases whose setup didn't change.
 
-## Proposed issues
+## Follow-up issues
 
-Drafted for discussion, not filed. Full drafts with acceptance criteria are in the session's issue drafts.
-
-1. **Finesse benchmark v2: fixed clock, held-call counting, stub state and criteria fixes.** Harness and case changes from the section above. Size M (test code).
-2. **Scheduling guidance loads where it doesn't belong.** 58c, 50a, 55a/55b. Fold into #2765 (still open; it owns how scheduling guidance is activated) rather than a new issue.
-3. **The recipient-context hold rejects half of all writing calls.** It rejected 177 of 350, the model resends the same text about half the time, and runs are about 50% slower. Hold only when the block adds something the call lacks, or put the block in front of the writer before the first call. Size S–M.
-4. **What a reschedule or time-request note carries.**
+1. **#2880 Finesse benchmark v2: fixed clock, held-call counting, stub state and criteria fixes.** Harness and case changes from the section above. Size M (test code).
+2. **Scheduling guidance loads where it doesn't belong.** 58c, 50a, 55a/55b. Added to #2765, which owns how scheduling guidance is activated, rather than filed separately.
+3. **#2881 The recipient-context hold rejects half of all writing calls.** It rejected 177 of 350, the model resends the same text about half the time, and runs are about 50% slower. Hold only when the block adds something the call lacks, or put the block in front of the writer before the first call. Size S–M.
+4. **#2882 What a reschedule or time-request note carries.**
    - Senior notes: apologize first, thank them, acknowledge the imposition, offer spread-out times.
    - Family notes: ask, don't announce.
    - Leaving early: ask before shortening, offer a follow-up.
    - Favour asks: short, at their convenience.
 
    Moves 51c, 51d, 51f, 53c, 57b, 57c, 55b, 55c, 50b. Size S (skill references).
-5. **Standing preferences cover only what they name; asks to Avery carry a recommendation.** 59e, 59c, 55c, 50b, 50d, 51a. Size XS–S. May be partly the identity fixture's wording (issue 1).
-6. **Casual register, plus an invented decline when ceo-inbox can't find the source email.** 52d, 59a, 56c. Size S.
+5. **#2883 Standing preferences cover only what they name; asks to Avery carry a recommendation.** 59e, 59c, 55c, 50b, 50d, 51a. Size XS–S. May be partly the identity fixture's wording (#2880).
+6. **#2884 Casual register, plus an invented decline when ceo-inbox can't find the source email.** 52d, 59a, 56c. Size S.
 
 ## Release gate
 
@@ -193,4 +191,4 @@ The four cases v1 recommended (52e, 54a, 55d, 53a):
 - 54a, 55d and 53a still pass all 5 runs.
 - 52e fails only on the held-call counting bug above.
 
-Recommend promoting them after the benchmark fixes in issue 1. 58b, 51e, 57d and 59d also passed this run, but each needs a second clean run before it can join.
+Recommend promoting them after the benchmark fixes in #2880. 58b, 51e, 57d and 59d also passed this run, but each needs a second clean run before it can join.
