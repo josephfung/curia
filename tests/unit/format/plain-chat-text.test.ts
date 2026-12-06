@@ -1,0 +1,122 @@
+import { describe, expect, it } from 'vitest';
+import { isPlainTextChannel, plainTextForChannel, toPlainChatText } from '../../../src/format/plain-chat-text.js';
+
+// Em dash replacement (#2886). Each row is a sentence shape a chat reply really takes; the
+// expected text is what a person would have typed without the dash.
+const EM_DASH_CASES: Array<[string, string, string]> = [
+  ['a short afterthought takes a comma', 'Connected — thanks.', 'Connected, thanks.'],
+  ['a new clause becomes a new sentence', "Your mailbox is connected — I'll skim it in the background.", "Your mailbox is connected. I'll skim it in the background."],
+  ['a clause after a long lead-in becomes a sentence', "Now, what you'll see in your inbox — every message lands in one of six buckets:", "Now, what you'll see in your inbox. Every message lands in one of six buckets:"],
+  ['a curly apostrophe still reads as a clause', 'Connected — I’ll skim it now.', 'Connected. I’ll skim it now.'],
+  ['a short label takes a colon', 'Urgent — reaches you on your usual channel.', 'Urgent: reaches you on your usual channel.'],
+  ['a label before a question takes a colon', 'Quick question — do you want me to hold Friday?', 'Quick question: do you want me to hold Friday?'],
+  ['a label before a list takes a colon', 'Three buckets — Urgent, Handled and Drafted.', 'Three buckets: Urgent, Handled and Drafted.'],
+  ['an appositive takes a comma', "I'm Curia — your new chief of staff.", "I'm Curia, your new chief of staff."],
+  ['a trailing qualifier takes a comma', 'Warm and direct, with a light touch of humour — never gushing, never stiff.', 'Warm and direct, with a light touch of humour, never gushing, never stiff.'],
+  ['a contrast takes a comma', "It's Tuesday — not Monday.", "It's Tuesday, not Monday."],
+  ['an acknowledgment is not a label', 'Done — moved your 3pm to Friday.', 'Done, moved your 3pm to Friday.'],
+  ['a capitalised continuation after an acknowledgment is a sentence', 'Thanks — Sam will call you back.', 'Thanks. Sam will call you back.'],
+  ['a parenthetical pair takes two commas', 'The deep dive — which takes about a day — starts now.', 'The deep dive, which takes about a day, starts now.'],
+  ['a pair whose middle is a clause splits into sentences', "Connected — I'm skimming it now — you'll hear from me by Friday.", "Connected. I'm skimming it now. You'll hear from me by Friday."],
+  ['an unspaced dash is handled like a spaced one', "It's done—it was quick.", "It's done. It was quick."],
+  ['a dash before a list on the next lines becomes a colon', "Here's what I found —\n1. One\n2. Two", "Here's what I found:\n1. One\n2. Two"],
+  ['a dash at the very end is dropped', 'Talk soon —', 'Talk soon'],
+  ['a dash at the start of a line is dropped', 'Best,\n— Curia', 'Best,\nCuria'],
+  ['a dash after sentence punctuation is dropped and the next word capitalised', 'Thanks! — talk soon.', 'Thanks! Talk soon.'],
+  ['a dash before punctuation is dropped', 'That one —, the other one.', 'That one, the other one.'],
+  ['a number range keeps its meaning as an en dash', 'Open 9—5 on weekdays.', 'Open 9–5 on weekdays.'],
+  ['an en dash range is left alone', 'Office hours are 9:30–5:30.', 'Office hours are 9:30–5:30.'],
+  ['a colon is not doubled', 'Note: urgent — call back today please.', 'Note: urgent, call back today please.'],
+];
+
+const MARKDOWN_CASES: Array<[string, string, string]> = [
+  ['bold markers are stripped', 'The **Urgent** bucket', 'The Urgent bucket'],
+  ['underscore bold is stripped', '__Note__: call back', 'Note: call back'],
+  ['italic is stripped', "That's *really* useful", "That's really useful"],
+  ['bold italic is stripped', '***Now*** please', 'Now please'],
+  ['headings become plain lines', '## Your week\nThree meetings.', 'Your week\nThree meetings.'],
+  ['closing heading hashes go too', '### Today ###', 'Today'],
+  ['dash list markers become plain lines', '- first\n- second', 'first\nsecond'],
+  ['star and plus list markers become plain lines', '* first\n+ second', 'first\nsecond'],
+  ['nested list markers lose their indent', '- top\n  - nested', 'top\nnested'],
+  ['numbered lists keep their numbers', '1. **One**\n2. Two', '1. One\n2. Two'],
+  ['a bullet list of labels reads as labelled lines', '- **Urgent** — needs you today\n- **Handled** — done for you', 'Urgent: needs you today\nHandled: done for you'],
+  ['a horizontal rule is dropped', 'Above\n---\nBelow', 'Above\n\nBelow'],
+  ['a dangling bold marker is dropped', '**Urgent needs you', 'Urgent needs you'],
+  ['an asterisk used as multiplication stays', '5 * 3 = 15', '5 * 3 = 15'],
+  ['an exponent stays', '2**10 is 1024', '2**10 is 1024'],
+  ['a footnote asterisk stays', 'Prices marked * are estimates.', 'Prices marked * are estimates.'],
+  ['a trailing footnote asterisk stays', 'Fees apply*', 'Fees apply*'],
+  ['a snake_case word stays', 'The my_file_name field', 'The my_file_name field'],
+  ['a Unicode bullet stays', '• Urgent\n• Handled', '• Urgent\n• Handled'],
+];
+
+const UNTOUCHED_CASES: Array<[string, string]> = [
+  ['an inline code span', 'Run `**raw** — as is` now'],
+  ['a fenced code block', '```\n**raw** — text\n- item\n```'],
+  ['a URL', 'See https://example.com/a__b__c/**x**/—y here.'],
+  ['plain text', 'Your 3pm moved to Friday. Nothing else changed.'],
+];
+
+describe('toPlainChatText — em dashes (#2886)', () => {
+  it.each(EM_DASH_CASES)('%s', (_name, input, expected) => {
+    expect(toPlainChatText(input)).toBe(expected);
+  });
+
+  it('leaves no em dash in any converted sentence', () => {
+    for (const [, input] of EM_DASH_CASES) {
+      expect(toPlainChatText(input)).not.toContain('—');
+    }
+  });
+});
+
+describe('toPlainChatText — markdown (#2886)', () => {
+  it.each(MARKDOWN_CASES)('%s', (_name, input, expected) => {
+    expect(toPlainChatText(input)).toBe(expected);
+  });
+});
+
+describe('toPlainChatText — protected text', () => {
+  it.each(UNTOUCHED_CASES)('leaves %s as written', (_name, input) => {
+    expect(toPlainChatText(input)).toBe(input);
+  });
+
+  it('converts the prose around a code span', () => {
+    expect(toPlainChatText('**Run** `a — b` — then wait.')).toBe('Run `a — b`, then wait.');
+  });
+
+  it('drops placeholder sentinels already in the input rather than letting them resolve', () => {
+    expect(toPlainChatText('a0b')).toBe('a0b');
+  });
+
+  it('normalises CRLF line endings', () => {
+    expect(toPlainChatText('- one\r\n- two')).toBe('one\ntwo');
+  });
+});
+
+describe('toPlainChatText — idempotence', () => {
+  it('a second pass changes nothing', () => {
+    const inputs = [...EM_DASH_CASES, ...MARKDOWN_CASES].map(([, input]) => input)
+      .concat(UNTOUCHED_CASES.map(([, input]) => input));
+    for (const input of inputs) {
+      const once = toPlainChatText(input);
+      expect(toPlainChatText(once)).toBe(once);
+    }
+  });
+});
+
+describe('plain-text channels', () => {
+  it('covers Signal and SMS only', () => {
+    expect(isPlainTextChannel('signal')).toBe(true);
+    expect(isPlainTextChannel('sms')).toBe(true);
+    for (const channel of ['email', 'slack', 'web', 'voice', 'http', 'scheduler', undefined]) {
+      expect(isPlainTextChannel(channel)).toBe(false);
+    }
+  });
+
+  it('converts text for a plain-text channel and leaves other channels alone', () => {
+    expect(plainTextForChannel('signal', '**Hi** — there')).toBe('Hi, there');
+    expect(plainTextForChannel('email', '**Hi** — there')).toBe('**Hi** — there');
+    expect(plainTextForChannel(undefined, '**Hi** — there')).toBe('**Hi** — there');
+  });
+});

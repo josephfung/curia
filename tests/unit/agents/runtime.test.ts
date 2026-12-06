@@ -215,6 +215,41 @@ describe('AgentRuntime', () => {
     }
   });
 
+  // #2886: the next turn reads the history, so a Signal or SMS reply is stored as the plain
+  // text the gateway sends, or the model keeps copying its own markdown and em dashes.
+  it.each([
+    ['signal', 'Urgent: reaches you right away'],
+    ['cli', '**Urgent** — reaches you right away'],
+  ])('stores a %s reply as it goes out', async (channelId, stored) => {
+    const written = '**Urgent** — reaches you right away';
+    const memory = WorkingMemory.createInMemory();
+    const addTurn = vi.spyOn(memory, 'addTurn');
+    const runtime = new AgentRuntime({
+      agentId: 'coordinator',
+      systemPrompt: 'You are helpful.',
+      provider: createMockProvider(written),
+      resolvedModel: 'mock-model',
+      bus,
+      logger: createLogger('error'),
+      memory,
+    });
+    runtime.register();
+
+    await bus.publish('dispatch', createAgentTask({
+      agentId: 'coordinator',
+      conversationId: `conv-plain-${channelId}`,
+      channelId,
+      senderId: 'user',
+      content: 'Hello',
+      senderContext: CONFIRMED_SENDER_CONTEXT,
+      parentEventId: 'parent-1',
+    }));
+
+    expect(addTurn.mock.calls.find(c => c[2].role === 'assistant')?.[2].content).toBe(stored);
+    // The response keeps the model's text: the gateway's content filter reads it as written.
+    expect(responses[0]?.payload.content).toBe(written);
+  });
+
   it('includes conversation history in LLM context', async () => {
     const provider = createMockProvider('Response 2');
     const memory = WorkingMemory.createInMemory();

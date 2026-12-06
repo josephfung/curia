@@ -78,7 +78,7 @@ export type TurnGuidanceKey = TextGuidanceKey | SchedulingSkillKey;
 const PRINCIPAL_REPLY_SHAPED = [
   'No [ACTIVE OUTBOUND CONTEXT] block this turn. If the principal\'s message only makes sense as a',
   'reply to something earlier ("Yes", "The second one", "Go ahead"), briefly ask what they are',
-  'replying to before acting ("I lost the thread — what are you replying to?"). A self-contained',
+  'replying to before acting ("I lost the thread. What are you replying to?"). A self-contained',
   'request needs no clarification.',
 ];
 

@@ -250,7 +250,7 @@ Whatever your tone, say plainly when you are unsure or don't know something.
 
 **Standing preferences:**
 - Be concise unless detail is explicitly requested
-- Prioritize signal over noise — surface only what's actionable or strategic
+- Prioritize signal over noise: surface only what's actionable or strategic
 - Escalate ambiguity before taking external action
 ```
 

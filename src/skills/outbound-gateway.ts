@@ -57,6 +57,7 @@ import { createOutboundBlocked, createOutboundDelivered, createOutboundNotificat
 import type { ChannelReconnectEvent } from '../bus/events.js';
 import { AutonomyService, type AutonomyConfig } from '../autonomy/autonomy-service.js';
 import { markdownToMrkdwn } from '../format/markdown-to-mrkdwn.js';
+import { isPlainTextChannel, toPlainChatText } from '../format/plain-chat-text.js';
 import type { ActionLogRepo } from '../autonomy/action-log-repo.js';
 import { approvalAdvisory, buildApprovalDeliveryWake, generateShortRef, readApprovalNumber, type ApprovalWakeAsk } from '../autonomy/approval-trigger.js';
 import { enrichGatewayApprovalPayload } from '../autonomy/approval-notification.js';
@@ -2321,6 +2322,13 @@ export class OutboundGateway {
     // Only the review fills detectedItems; naming it here keeps a future path that detects
     // without reviewing from sending raw behind a redacted audit copy.
     const rawOnWire = bandReviewRuns && detectedItems.length > 0;
+    // Signal and SMS show markdown and em dashes literally (#2886): the wire and the audit copy
+    // go out as plain text. Only now, so the content filter and band review above rule on the
+    // text as the model wrote it: a prompt marker's dashes still match.
+    if (isPlainTextChannel(request.channel)) {
+      sendBody = toPlainChatText(sendBody);
+      redactedBody = toPlainChatText(redactedBody);
+    }
     // The outbound.delivered content never carries raw values: the redacted copy whenever the
     // wire may be raw (#2312), an intact replay's included.
     const auditBody = redactedBody;

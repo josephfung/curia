@@ -7,6 +7,8 @@
 //   - the console's Detail preview (GET /api/identity → lengthLimits).
 // See docs/wip/2026-10-15-tone-and-style-design.md, "Length bands" and "Per-turn reminder".
 
+import { isPlainTextChannel } from '../format/plain-chat-text.js';
+
 /** A row of the length table: the channels that share a limit. */
 export type LengthRow = 'message' | 'email' | 'voice';
 
@@ -131,13 +133,20 @@ export function lengthSectionLines(verbosity: number): string[] {
 }
 
 /**
+ * Added to the reminder on Signal and SMS, which show markdown literally (#2886). The
+ * gateway converts what slips through; this keeps the model writing it plainly.
+ */
+export const PLAIN_TEXT_REMINDER = 'Plain text: no markdown, no em dashes.';
+
+/**
  * The per-turn reminder for a reply on `channelId`, e.g. "This reply goes out on Signal:
  * 1–2 sentences. The answer or outcome only." Null for a channel with no length row.
  */
 export function turnLengthReminder(channelId: string, verbosity: number): string | null {
   const row = lengthRowForChannel(channelId);
   if (!row) return null;
-  return `This reply goes out on ${CHANNEL_NAMES[channelId]}: ${detailBand(verbosity).limits[row]}`;
+  const reminder = `This reply goes out on ${CHANNEL_NAMES[channelId]}: ${detailBand(verbosity).limits[row]}`;
+  return isPlainTextChannel(channelId) ? `${reminder} ${PLAIN_TEXT_REMINDER}` : reminder;
 }
 
 /**

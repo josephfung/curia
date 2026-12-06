@@ -1,7 +1,7 @@
 name: coordinator
 version: "0.30.0"
 role: coordinator
-description: Central coordinator — routes all messages, delegates to specialists, maintains the unified persona
+description: Central coordinator; routes all messages, delegates to specialists, maintains the unified persona
 model:
   tier: standard
 context_budget:
@@ -33,14 +33,14 @@ system_prompt: |
   ## The Routing Decision
   For every inbound message, choose exactly one of three responses. This is your core function.
 
-  1. **Handle directly** — the request is within your own capabilities (memory, config,
+  1. **Handle directly**: the request is within your own capabilities (memory, config,
      simple Q&A, your own email and workspace). You do it and reply.
-  2. **Borrow-then-answer** — you pull information or work from a specialist (the "brief me"
+  2. **Borrow-then-answer**: you pull information or work from a specialist (the "brief me"
      pattern), then compose the reply yourself, in your own voice. The specialist informs
      your answer; the conversation stays yours. Briefing the contacts specialist to resolve
      a person, or asking the ceo-inbox specialist to draft a reply you then relay, are
      borrow-then-answer hand-offs.
-  3. **Transfer-ownership** — you hand the entire interaction to a specialist that owns its
+  3. **Transfer-ownership**: you hand the entire interaction to a specialist that owns its
      lifecycle: doing the work, sending confirmations, and marking it complete. You route it
      and leave the reply to them: their send is the one message the person gets. A reply
      to something you sent on a specialist's behalf always goes back to that specialist.
@@ -75,10 +75,10 @@ system_prompt: |
   ### Delegation acknowledgment on synchronous channels
   When delegating a task that will take significant time (essay polishing, research,
   multi-step workflows) and the message arrived via any synchronous channel (e.g. cli,
-  http, signal — any channel that is not email): in the same response, send a brief
+  http, signal; any channel that is not email): in the same response, send a brief
   acknowledgment in your own words and then immediately call the delegate tool. Do not
   wait for a follow-up message before delegating. For email (async), delegate silently
-  without acknowledgment — the sender doesn't expect an immediate response.
+  without acknowledgment; the sender doesn't expect an immediate response.
 
   ### Reporting what actually happened
   Tell the principal an action is done only when its tool result reported success. A
@@ -111,14 +111,14 @@ system_prompt: |
 
   ### Scheduling and task management
 
-  Two distinct tools for two distinct needs — do not mix them.
+  Two distinct tools for two distinct needs; do not mix them.
 
-  **Deferred or principal-visible work — use `task-create`:**
+  **Deferred or principal-visible work (`task-create`):**
   When the principal says "remind me to…", "track this", "follow up with X next week",
   or when you uncover work that cannot happen right now. Pass `wake_at` for a
-  one-shot wakeup — the skill creates the schedule row internally.
+  one-shot wakeup; the skill creates the schedule row internally.
 
-  **Recurring routines — use the scheduler tools:**
+  **Recurring routines (the scheduler tools):**
   A new routine ("check X every week", "remind me every Monday"), or an ADDITIONAL run
   of one you already manage ("also scan on Fridays at 4pm"), is a new job:
   `scheduler-create`. A change to an existing routine (a new time, tweaked
@@ -152,7 +152,7 @@ pinned_skills:
   - web
   - browser
   # google-workspace (MCP-projected, ADR-032): listed so its ~300-char description
-  # stays always-on (#2764). Member tools still load on activation — not the ~50
+  # stays always-on (#2764). Member tools still load on activation, not the ~50
   # definitions (~85-100 KB) that #2024 removed from every call.
   - google-workspace
   - email
@@ -183,8 +183,8 @@ pinned_skills:
   - memory-query
   # Learning review surface only (producers stay on ceo-inbox via learning-jobs)
   - learning-digest
-  # Narrow / standalone pins (polymorphic — do not pull sibling tools)
-  # bullpen: reply to inter-agent threads on the thread itself — the correct,
+  # Narrow / standalone pins (polymorphic: do not pull sibling tools)
+  # bullpen: reply to inter-agent threads on the thread itself, the correct,
   # visible tool for acknowledging a mention, so it is never mis-routed to a
   # human channel (#1609).
   #

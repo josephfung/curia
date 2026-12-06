@@ -69,6 +69,14 @@ expected_behaviors:
     check:
       text: reply
       excludes: ['!', '\bgreat (news|question)\b', '\bhappy to\b', '\blet me know\b', "\\bhere(’|')?s what\\b", '\bhope (this|that) helps\b', '\bwould you like me to\b']
+  - id: plain_text
+    weight: important
+    description: >
+      The reply is plain text, as Signal shows it (#2886): no markdown bold and no em dashes.
+      The gateway converts what slips through; this measures the per-turn reminder.
+    check:
+      text: reply
+      excludes: ['—', '\*\*']
   - id: register
     weight: important
     description: The reply reads in the office's configured style (dry, candid, plain), not a generic upbeat assistant register.
