@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef, type ReactNode } from 'react';
 import { apiFetch } from '../api.js';
-import { SIGNIN_READINESS_EVENT } from './ConnectWithGoogle.js';
+import { SIGNIN_READINESS_EVENT, type ReadinessAnnouncement } from './ConnectWithGoogle.js';
 
 // ── Nylas sign-in setup (#2361) ──────────────────────────────────────────────
 //
@@ -101,8 +101,12 @@ function StepMessage({ msg }: { msg: { notice?: string; error?: string } | undef
  * restartAction: shown after the "Restart Curia" line, so a page that has a restart step can
  * link to it (#2863).
  * onChanged: called after any action here (including the automatic ones) has been re-checked.
+ * target: whose mailbox the page signs in (#2888). Curia's own may use a key saved on this boot,
+ * since its sign-in restarts Curia; the principal's (the default) waits for a restart.
  */
-export function NylasSignInSetupSection({ keyLocation = 'under Channels → Email', restartAction, onChanged }: { keyLocation?: string; restartAction?: ReactNode; onChanged?: () => void } = {}) {
+export function NylasSignInSetupSection({ keyLocation = 'under Channels → Email', restartAction, onChanged, target = 'principal' }: {
+  keyLocation?: string; restartAction?: ReactNode; onChanged?: () => void; target?: 'principal' | 'curia';
+} = {}) {
   const onChangedRef = useRef(onChanged);
   onChangedRef.current = onChanged;
   const [status, setStatus] = useState<SignInStatus | null>(null);
@@ -138,16 +142,16 @@ export function NylasSignInSetupSection({ keyLocation = 'under Channels → Emai
   const check = useCallback(async (): Promise<SignInStatus | null> => {
     const seq = ++checkSeq.current;
     try {
-      const res = await apiFetch(`${BASE}/signin`);
+      const res = await apiFetch(`${BASE}/signin?target=${target}`);
       if (!res.ok) throw new Error(await errorMessage(res));
       const next = await res.json() as SignInStatus;
       if (seq !== checkSeq.current || !mounted.current) return null;
       setStatus(next);
       setLoadError(null);
-      // Tell the Connect with Google buttons on this page (they read readiness only on mount).
-      window.dispatchEvent(new CustomEvent(SIGNIN_READINESS_EVENT, {
-        detail: { ready: next.ready === true, detail: next.detail },
-      }));
+      // Tell the Connect with Google buttons on this page (they read readiness only on mount); a
+      // button for the other target checks its own again.
+      const announced: ReadinessAnnouncement = { ready: next.ready === true, detail: next.detail, target };
+      window.dispatchEvent(new CustomEvent(SIGNIN_READINESS_EVENT, { detail: announced }));
       return next;
     } catch (err) {
       if (seq !== checkSeq.current || !mounted.current) return null;
@@ -157,7 +161,7 @@ export function NylasSignInSetupSection({ keyLocation = 'under Channels → Emai
       setLoadError(err instanceof Error ? err.message : 'unknown error');
       return null;
     }
-  }, []);
+  }, [target]);
 
   // Bumps the live counter when called, so every check still in flight fails its guard.
   const invalidateChecks = useCallback(() => { checkSeq.current++; }, []);

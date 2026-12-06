@@ -30,7 +30,8 @@ export function createLiveGrantLookup(
     // Typed, and carries no key or grant id: the admin logs it with grantSafeErrorFields.
     if (!apiKey) throw new MissingNylasApiKeyError();
     const region = await deps.readRegion();
-    if (deps.boot !== undefined && nylasRestartRequired(apiKey, region, deps.boot)) {
+    // The principal admin's lookup: a principal mailbox is served at once, so the strict rule.
+    if (deps.boot !== undefined && nylasRestartRequired(apiKey, region, deps.boot, 'principal')) {
       throw new NylasRestartRequiredError();
     }
     return deps.lookup(apiKey, nylasApiUri(region), grantId);

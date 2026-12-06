@@ -24,11 +24,11 @@ let container: HTMLElement;
 const assign = vi.fn();
 
 async function settle(ms = 20) { await act(async () => { await new Promise(r => setTimeout(r, ms)); }); }
-async function mount() {
+async function mount(target: 'principal' | 'curia' = 'principal') {
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
-  await act(async () => { root!.render(<ConnectWithGoogle target="principal" />); });
+  await act(async () => { root!.render(<ConnectWithGoogle target={target} />); });
   await settle();
 }
 const btn = (text: string) => [...container.querySelectorAll('button')].find(b => b.textContent === text) as HTMLButtonElement | undefined;
@@ -59,9 +59,27 @@ describe('ConnectWithGoogle', () => {
     expect(btn('Connect with Google')!.disabled).toBe(false);
   });
 
+  it('asks readiness for its own target, and checks again itself on an announcement for the other one (#2888)', async () => {
+    const asked: string[] = [];
+    // A key saved on this boot: ready for Curia's own mailbox, not yet for the principal's.
+    mocks.respond = (path) => {
+      asked.push(path);
+      return json(path.endsWith('target=curia') ? { ready: true } : { ready: false, detail: 'Restart Curia to finish setting up sign-in.' });
+    };
+    await mount('curia');
+    expect(asked).toEqual(['/api/registry/nylas/signin?target=curia']);
+    expect(btn('Connect with Google')!.disabled).toBe(false);
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent(SIGNIN_READINESS_EVENT, { detail: { ready: false, detail: 'Restart Curia to finish setting up sign-in.', target: 'principal' } }));
+    });
+    await settle();
+    expect(asked).toEqual(['/api/registry/nylas/signin?target=curia', '/api/registry/nylas/signin?target=curia']);
+    expect(btn('Connect with Google')!.disabled).toBe(false);
+  });
+
   it('notes the page it started from before navigating, for the done page’s way back (#2863)', async () => {
     window.sessionStorage.clear();
-    mocks.respond = (path) => (path === '/api/registry/nylas/signin'
+    mocks.respond = (path) => (path.startsWith('/api/registry/nylas/signin?')
       ? json({ ready: true })
       : json({ url: 'https://curia.example.com/api/mailbox-signin/start/abc' }));
     await mount();
@@ -73,7 +91,7 @@ describe('ConnectWithGoogle', () => {
 
   it('does not navigate when the view unmounts while the link request is pending (A5)', async () => {
     let release: (r: Response) => void = () => {};
-    mocks.respond = (path) => (path === '/api/registry/nylas/signin'
+    mocks.respond = (path) => (path.startsWith('/api/registry/nylas/signin?')
       ? json({ ready: true })
       : new Promise<Response>(r => { release = r; }));
     await mount();

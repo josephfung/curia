@@ -102,7 +102,7 @@ import { createContactDuplicateDetected, createContactElevated, createContactMer
 import { NylasClient } from './channels/email/nylas-client.js';
 import { nylasApiUri } from './nylas/region.js';
 import { checkNylasSignIn, createNylasSignInReaders, type NylasSignInReadiness } from './nylas/signin-readiness.js';
-import { MailboxSignInService, MailboxSignInUnavailableError, MAX_SIGNIN_TTL_MINUTES } from './nylas/mailbox-signin-service.js';
+import { MailboxSignInService, MailboxSignInUnavailableError, MAX_SIGNIN_TTL_MINUTES, type SignInTarget } from './nylas/mailbox-signin-service.js';
 import { handleMailboxSignInCallback, type MailboxSignInCallbackQuery } from './nylas/mailbox-signin-callback.js';
 import { MailboxSignInResumeSubscriber } from './nylas/mailbox-signin-resume-subscriber.js';
 import { GOOGLE_WORKSPACE_MCP_SERVER, GoogleWorkspaceSignInService, WORKSPACE_SECRET_KEYS } from './google/workspace-signin.js';
@@ -3330,9 +3330,10 @@ async function main(): Promise<void> {
   };
   // Mailbox sign-in readiness (#2361). Reads the Nylas key and region live on every call; a key or
   // region saved or changed after boot reads restart_required until one restart (R11), since the
-  // mailboxes are served with the boot values. It asks Nylas, so it is a network call.
-  const nylasSignInReadiness = (): Promise<NylasSignInReadiness> =>
-    checkNylasSignIn({ ...nylasSignInReaders, appOrigin: config.appOrigin, boot: nylasBoot, logger });
+  // mailboxes are served with the boot values. Curia's own sign-in may use the first key on a boot
+  // that had none, since it restarts Curia (#2888). It asks Nylas, so it is a network call.
+  const nylasSignInReadiness = (target: SignInTarget): Promise<NylasSignInReadiness> =>
+    checkNylasSignIn({ ...nylasSignInReaders, appOrigin: config.appOrigin, boot: nylasBoot, target, logger });
   // Single-use mailbox sign-in links (#2361). The principal's address comes from their designated
   // primary verified email (read at mint time, so a change applies without a restart), never from a
   // model; the link is only minted while readiness holds.
@@ -3370,11 +3371,20 @@ async function main(): Promise<void> {
     scheduleRestart: (delayMs) => {
       setTimeout(() => process.kill(process.pid, 'SIGTERM'), delayMs);
     },
+    // Curia's first mailbox turns the email channel on before that restart, so the restarted
+    // Curia starts it with no second, manual restart (#2888). enable() re-checks the key and a
+    // mailbox, read live.
+    turnOnEmailChannel: async () => {
+      const row = await channelRegistryRepo.getRow('email');
+      if (row?.enabled) return;
+      if (!row) await channelRegistryService.install('email', 'mailbox-signin');
+      await channelRegistryService.enable('email', 'mailbox-signin');
+    },
     logger,
   });
   // One info line at boot when sign-in is unavailable. Fire-and-forget: boot never waits on Nylas,
   // and an unreachable Nylas is a reason to report, not an error.
-  void nylasSignInReadiness().then((r) => {
+  void nylasSignInReadiness('principal').then((r) => {
     if (!r.ready) logger.info({ reason: r.reason }, `mailbox sign-in unavailable: ${r.reason}`);
   }).catch((err: unknown) => {
     logger.warn({ errName: err instanceof Error ? err.name : typeof err }, 'mailbox sign-in readiness check failed at boot');
@@ -3424,7 +3434,8 @@ async function main(): Promise<void> {
     },
     identityConfigured: () => isIdentityConfigured(pool),
     emailChannelStatus,
-    nylasSignInReadiness,
+    // The checklist's sign-in task is the principal's mailbox (the Email & calendar step).
+    nylasSignInReadiness: () => nylasSignInReadiness('principal'),
     googleWorkspaceSignIn: () => googleWorkspaceSignIn.status(),
     principalMailboxReady: () => healthService.principalMailboxReady(),
     channelStatus: async (channel) => {

@@ -37,7 +37,7 @@ tasks:
     handoff_path: /setup
     completion_check:
       type: email_channel_ready
-    credential_how_to: "Get your Nylas API key at dashboard-v3.nylas.com (an application used only by this Curia: a sandbox suits a single install, with Nylas's built-in Google connector and up to 5 connected accounts; use a production application for more, or for your own Google app). Paste the key in the Email step, then Connect with Google for Curia's own mailbox (or paste a grant ID from the Nylas dashboard). Curia's mailbox starts after the restart."
+    credential_how_to: "Get your Nylas API key at dashboard-v3.nylas.com (an application used only by this Curia: a sandbox suits a single install, with Nylas's built-in Google connector and up to 5 connected accounts; use a production application for more, or for your own Google app). Paste the key in the Email step, then Connect with Google for Curia's own mailbox, which restarts Curia once and starts it (or paste a grant ID from the Nylas dashboard; that mailbox starts after the restart)."
     docs_url: /get-started/curia-email
 
   - id: messaging

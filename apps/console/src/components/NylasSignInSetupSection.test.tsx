@@ -44,7 +44,7 @@ async function settle(ms = 20) {
   await act(async () => { await new Promise(r => setTimeout(r, ms)); });
 }
 
-async function mount(props: { onChanged?: () => void } = {}) {
+async function mount(props: { onChanged?: () => void; target?: 'principal' | 'curia' } = {}) {
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -150,6 +150,22 @@ describe('NylasSignInSetupSection', () => {
     expect(onChanged).toHaveBeenCalledOnce();
   });
 
+  it("checks and announces for its target: Curia's own mailbox on the Email step (#2888)", async () => {
+    const seen: unknown[] = [];
+    const on = (ev: Event) => { seen.push((ev as CustomEvent).detail); };
+    window.addEventListener('curia:nylas-signin-readiness', on);
+    mocks.respond = () => json(readySandbox);
+    await mount({ target: 'curia' });
+    window.removeEventListener('curia:nylas-signin-readiness', on);
+    expect(mocks.calls.map((c) => c.path)).toEqual(['/api/registry/nylas/signin?target=curia']);
+    expect(seen).toEqual([{ ready: true, detail: 'x', target: 'curia' }]);
+  });
+
+  it('checks for the principal by default', async () => {
+    await mount();
+    expect(mocks.calls.map((c) => c.path)).toEqual(['/api/registry/nylas/signin?target=principal']);
+  });
+
   it('falls back to the server detail for a reason it does not know (M)', async () => {
     mocks.respond = () => json({ ...notReady, reason: 'something_new', detail: 'A new thing is missing.' });
     await mount();
@@ -173,7 +189,7 @@ describe('NylasSignInSetupSection', () => {
     };
     await mount();
     expect(posts()).toEqual(['/api/registry/nylas/callback']);
-    expect(mocks.calls.filter(c => c.path.endsWith('/signin'))).toHaveLength(2);
+    expect(mocks.calls.filter(c => c.path.includes('/signin?'))).toHaveLength(2);
     expect(container.textContent).toContain('Callback registered with Nylas.');
     expect(button('Register callback')).toBeUndefined();
   });
@@ -354,7 +370,7 @@ describe('NylasSignInSetupSection', () => {
 
   it('does not act on a step by itself after the panel unmounted', async () => {
     let release: (r: Response) => void = () => {};
-    mocks.respond = (path) => (path.endsWith('/signin')
+    mocks.respond = (path) => (path.includes('/signin?')
       ? new Promise<Response>(r => { release = r; })
       : json({ ok: true }));
     container = document.createElement('div');

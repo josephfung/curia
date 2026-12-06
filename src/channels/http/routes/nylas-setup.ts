@@ -3,7 +3,7 @@
 // Under /api/registry/nylas, covered by the /api/registry auth bypass in http-adapter.ts; every
 // handler authenticates itself via assertSecret (session cookie or bootstrap secret).
 //
-//   GET  /signin            — readiness + the callback URL and Google redirect URI to paste
+//   GET  /signin            — readiness (?target=principal|curia) + the callback URL and Google redirect URI to paste
 //   PUT  /region            — { region: 'us' | 'eu' } -> saved as channel.email.nylas_region
 //   POST /discover-region   — probe both regions with the saved key, save the match
 //   POST /callback          — register the sign-in callback URL with Nylas
@@ -39,6 +39,7 @@ import {
 import {
   MailboxSignInUnavailableError,
   type MailboxSignInService,
+  type SignInTarget,
 } from '../../../nylas/mailbox-signin-service.js';
 import { grantSafeErrorFields } from '../../../principal-mailboxes/error-fields.js';
 
@@ -171,9 +172,16 @@ export async function nylasSetupRoutes(app: FastifyInstance, options: NylasSetup
 
   app.get('/api/registry/nylas/signin', AUTH_RATE, async (request, reply) => {
     if (!requireAuth(request, reply)) return;
+    // Whose mailbox the caller would sign in (#2888): Curia's own may use a first key saved on
+    // this boot. Absent means the principal's, the stricter rule.
+    const rawTarget = (request.query as { target?: unknown } | undefined)?.target;
+    if (rawTarget !== undefined && rawTarget !== 'principal' && rawTarget !== 'curia') {
+      return reply.status(400).send({ error: "target must be 'principal' or 'curia'" });
+    }
+    const target: SignInTarget = rawTarget ?? 'principal';
     try {
       const readiness = await checkNylasSignIn({
-        ...readers, appOrigin: options.appOrigin, logger,
+        ...readers, appOrigin: options.appOrigin, logger, target,
         // Readiness's own default client has the short timeout; only a test seam replaces it.
         ...(options.makeClient ? { makeClient: options.makeClient } : {}),
         ...(options.boot ? { boot: options.boot } : {}),

@@ -31,12 +31,13 @@ describeIf('MailboxSignInService', () => {
     appOrigin?: string;
     hasCuriaMailbox?: (() => Promise<boolean>) | null;
     isFallbackActive?: () => Promise<boolean>;
+    readinessTargets?: string[];
   } = {}): MailboxSignInService {
     return new MailboxSignInService({
       pool,
       logger,
       appOrigin: over.appOrigin ?? ORIGIN,
-      readiness: async () => over.readiness ?? READY,
+      readiness: async (target) => { over.readinessTargets?.push(target); return over.readiness ?? READY; },
       principalEmails: () => over.emails ?? { primary: 'boss@example.com', all: ['boss@example.com', 'Work@Example.com'] },
       ...(over.hasCuriaMailbox === null ? {} : { hasCuriaMailbox: over.hasCuriaMailbox ?? (async () => false) }),
       ...(over.isFallbackActive ? { isFallbackActive: over.isFallbackActive } : {}),
@@ -309,6 +310,15 @@ describeIf('MailboxSignInService', () => {
     expect(long.expiresAt.getTime()).toBeLessThanOrEqual(Date.now() + week + 60_000);
     expect(long.expiresAt.getTime()).toBeGreaterThan(Date.now() + week - 60_000);
     expect(dflt.expiresAt.getTime()).toBeLessThanOrEqual(Date.now() + 61 * 60_000);
+  });
+
+  it("asks readiness for the link's target, so Curia's sign-in may use a first key (#2888)", async () => {
+    const readinessTargets: string[] = [];
+    const svc = makeService({ readinessTargets });
+    await mintToken(svc, { target: 'principal' });
+    const link = await svc.mintForOperator({ target: 'curia' });
+    hashes.push(hashToken(link.url.slice(link.url.lastIndexOf('/') + 1)));
+    expect(readinessTargets).toEqual(['principal', 'curia']);
   });
 
   it('refuses to mint when sign-in is not ready, and writes nothing', async () => {

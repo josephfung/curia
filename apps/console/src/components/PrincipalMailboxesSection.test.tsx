@@ -508,7 +508,7 @@ describe('PrincipalMailboxesSection', () => {
 });
 
 describe('PrincipalMailboxesSection: Connect with Google (#2361)', () => {
-  const signinPath = '/api/registry/nylas/signin';
+  const signinPath = '/api/registry/nylas/signin?target=principal';
   const assign = vi.fn();
   beforeEach(() => {
     mocks.calls.length = 0;

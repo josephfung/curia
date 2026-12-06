@@ -3,10 +3,12 @@
 // Checked live on every call: the API key and region are read through the supplied readers, never
 // cached. The email adapters and principal mailboxes take the key and region at boot, though, so
 // a key or region saved (or changed) after boot reads `restart_required` until Curia restarts
-// once (R11). The detail strings are operator-facing and never carry the key or any Nylas
-// response text.
+// once (R11). One exception (#2888): Curia's own mailbox sign-in may use the first key, saved
+// after a boot that had none, since that sign-in restarts Curia itself. The detail strings are
+// operator-facing and never carry the key or any Nylas response text.
 
 import type { Logger } from '../logger.js';
+import type { SignInTarget } from './mailbox-signin-service.js';
 import { NylasAppClient, NylasAppError } from './app-client.js';
 import { grantSafeErrorFields } from '../principal-mailboxes/error-fields.js';
 import { nylasApiUri, parseNylasRegion, type NylasRegion } from './region.js';
@@ -61,11 +63,21 @@ export interface NylasBootConfig {
   region: NylasRegion;
 }
 
+/** True when the process booted with no Nylas key at all. */
+export function bootHadNoNylasKey(boot: NylasBootConfig): boolean {
+  return (boot.apiKey?.trim() || undefined) === undefined;
+}
+
 /**
  * True when the live key or region is not what the process booted with: the email adapters and
  * principal mailboxes still use the boot values, so sign-in waits for a restart (R11).
+ *
+ * Except for Curia's own mailbox on a boot that had no key (#2888): nothing is served with a boot
+ * key then, and that sign-in restarts Curia, which picks up the key and the new mailbox together.
+ * A principal mailbox is served at once, with the boot key, so it still waits.
  */
-export function nylasRestartRequired(liveApiKey: string, liveRegion: NylasRegion, boot: NylasBootConfig): boolean {
+export function nylasRestartRequired(liveApiKey: string, liveRegion: NylasRegion, boot: NylasBootConfig, target: SignInTarget): boolean {
+  if (target === 'curia' && bootHadNoNylasKey(boot)) return false;
   const bootKey = boot.apiKey?.trim() || undefined;
   return bootKey !== liveApiKey.trim() || boot.region !== liveRegion;
 }
@@ -81,6 +93,8 @@ export interface CheckNylasSignInDeps {
   appOrigin: string | undefined;
   /** The boot-time key and region. Absent: no boot values to compare (tests), so no restart check. */
   boot?: NylasBootConfig;
+  /** Whose mailbox the sign-in is for (see nylasRestartRequired). Absent: the principal's, the stricter rule. */
+  target?: SignInTarget;
   /** Test seam. The default builds a real client with READINESS_TIMEOUT_MS. */
   makeClient?: (apiKey: string, apiUri: string) => NylasAppClient;
   logger: Logger;
@@ -113,7 +127,7 @@ export async function checkNylasSignIn(deps: CheckNylasSignInDeps): Promise<Nyla
     if (err instanceof NylasSettingsReadError) return notReady('settings_unreadable', SETTINGS_UNREADABLE_DETAIL);
     throw err;
   }
-  if (deps.boot !== undefined && nylasRestartRequired(apiKey, region, deps.boot)) {
+  if (deps.boot !== undefined && nylasRestartRequired(apiKey, region, deps.boot, deps.target ?? 'principal')) {
     return notReady('restart_required', RESTART_REQUIRED_DETAIL);
   }
   const origin = deps.appOrigin;

@@ -105,9 +105,10 @@ export function EmailStep({ task, onSaved, onContinue, onHelp }: StepProps): JSX
   // registers the callback (#2863: Connect with Google stayed off until the later step did).
   const [keyVersion, setKeyVersion] = useState(0);
 
-  // Connect with Google adds Curia's mailbox on the server, then restarts Curia, without
-  // turning the channel on. So on arrival turn it on if the key and a mailbox are both
-  // there; the step's check then reads restart_required, not "add the key".
+  // Connect with Google adds Curia's first mailbox and turns the channel on before it restarts
+  // Curia (#2888). A mailbox added another way (a pasted grant ID) leaves the channel off, so on
+  // arrival turn it on if the key and a mailbox are both there; the step's check then reads
+  // restart_required, not "add the key".
   const taskDone = task?.status === 'done';
   useEffect(() => {
     if (taskDone) return;
@@ -147,11 +148,12 @@ export function EmailStep({ task, onSaved, onContinue, onHelp }: StepProps): JSX
         onChanged={async () => { setKeyVersion((v) => v + 1); await onSaved(); }}
       />
       <div className="setup-panel">
-        <NylasSignInSetupSection key={keyVersion} keyLocation="in the field above" restartAction={APPLY_LINK} onChanged={() => { void onSaved(); }} />
+        {/* Curia's own sign-in may use a key saved on this boot: it restarts Curia itself (#2888). */}
+        <NylasSignInSetupSection key={keyVersion} target="curia" keyLocation="in the field above" restartAction={APPLY_LINK} onChanged={() => { void onSaved(); }} />
       </div>
       <div className="setup-section">
         <span className="setup-section-label">Curia’s mailbox</span>
-        <span className="setup-hint">Connect a Google account for Curia to send from. It starts when you apply and restart.</span>
+        <span className="setup-hint">Connect a Google account for Curia to send from. Connecting it restarts Curia, which then starts it.</span>
       </div>
       <EmailAccountsSection showHeading={false} onChanged={() => void mailboxChanged()} />
       {error && <p className="setup-status attention" role="alert">{error}</p>}

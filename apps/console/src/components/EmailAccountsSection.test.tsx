@@ -13,7 +13,7 @@ const json = (body: unknown): Response =>
 vi.mock('../api.js', () => ({
   apiFetch: vi.fn(async (path: string, init?: RequestInit) => {
     mocks.calls.push({ path, init });
-    if (path === '/api/registry/nylas/signin') return json({ ready: false, reason: 'no_api_key', detail: 'Save the Nylas API key first.' });
+    if (path === '/api/registry/nylas/signin?target=curia') return json({ ready: false, reason: 'no_api_key', detail: 'Save the Nylas API key first.' });
     return json({ accounts: [] });
   }),
 }));
