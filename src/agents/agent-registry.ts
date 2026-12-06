@@ -32,12 +32,28 @@ export interface AgentRegistryEntry {
 
 export class AgentRegistry {
   private agents = new Map<string, AgentRegistryEntry>();
+  /** Agents installed on disk that this process did not load (#2885). */
+  private notRunning = new Set<string>();
 
   register(name: string, info: Omit<AgentRegistryEntry, 'name'>): void {
     if (this.agents.has(name)) {
       throw new Error(`Agent '${name}' is already registered`);
     }
     this.agents.set(name, { name, ...info });
+  }
+
+  /**
+   * Record the agents whose files are installed but that this process did not load: turned off
+   * in the registry, or turned on since boot. delegate names them as switched off instead of
+   * "not found", so the caller can tell the principal the real reason (#2885).
+   */
+  markNotRunning(names: Iterable<string>): void {
+    for (const name of names) this.notRunning.add(name);
+  }
+
+  /** True for an installed agent this process is not running. A running agent never is. */
+  isNotRunning(name: string): boolean {
+    return !this.agents.has(name) && this.notRunning.has(name);
   }
 
   get(name: string): AgentRegistryEntry | undefined {

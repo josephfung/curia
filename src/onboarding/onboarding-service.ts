@@ -74,9 +74,16 @@ export const WORKING_PRINCIPAL_SIGNALS = {
 /** The playbook session whose topics become the onboarding task's subtasks. */
 const ONBOARDING_SKILL = 'onboarding';
 const EMAIL_TRIAGE_AGENT = 'ceo-inbox';
-/** What onboarding needs enabled: the Email triage agent and the skills onboarding writes through. */
+/**
+ * What onboarding needs enabled: the Email triage agent, the calendar agent and the skills
+ * onboarding writes through. The calendar agent is enabled here, not when the principal's mailbox
+ * connects: agents load only at boot, Start already restarts for what it enables, and a mailbox
+ * connected later reaches the calendar without one (the calendar router reads mailboxes per
+ * call). Until a mailbox connects, its tools answer that none is connected (#2885).
+ */
 const REQUIRED_ENTRIES: ReadonlyArray<{ kind: RegistryKind; name: string }> = [
   { kind: 'agent', name: EMAIL_TRIAGE_AGENT },
+  { kind: 'agent', name: 'calendar' },
   { kind: 'skill', name: 'ceo-inbox' },
   { kind: 'skill', name: 'learning-jobs' },
   // Review surface for learning digest (list/resolve) — producers stay on learning-jobs (#2764).

@@ -115,7 +115,8 @@ agents:
   - contacts
   - research-analyst
   - meeting-debrief
-  # NOTE: calendar agent excluded — enable after calendar credentials are configured
+  # NOTE: calendar agent excluded — enable after calendar credentials are configured.
+  #        Starting onboarding enables it (onboarding-service REQUIRED_ENTRIES, #2885).
   # NOTE: ceo-inbox excluded — specialized inbox agent; must be enabled manually
   # NOTE: diagnostics excluded — principal-only, read-only forensic agent (#1356). Opt-in:
   #        reads internal audit + operational state, so an operator enables it (and its
