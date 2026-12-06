@@ -910,6 +910,33 @@ describeIf('mailbox sign-in callback', () => {
     expect(turnOnEmailChannel).toHaveBeenCalledOnce();
   });
 
+  it('a disabled account reconnected with the same grant on a boot that had no key turns the channel on before the restart', async () => {
+    await repo.create({ name: 'curia', selfEmail: 'assistant@office.com' });
+    await repo.update('curia', { enabled: false });
+    vault.set(emailAccountGrantSecretName('curia'), 'grant-curia-0041');
+    nylasGrant('code-1', 'grant-curia-0041', 'assistant@office.com');
+    deps = { ...deps, boot: { apiKey: undefined, region: 'us' } };
+    sequence.length = 0;
+    const res = await handleMailboxSignInCallback({ state: await token({ target: 'curia', expectedEmail: null, origin: false }), code: 'code-1' }, deps);
+    expect(res).toMatchObject({ outcome: 'reconnected', restartScheduled: true });
+    expect((await repo.list())[0]?.enabled).toBe(true);
+    expect(turnOnEmailChannel).toHaveBeenCalledOnce();
+    expect(sequence.indexOf('email-channel')).toBeLessThan(sequence.indexOf('restart'));
+  });
+
+  it('a changed grant on an existing account on a boot that had no key turns the channel on before the restart', async () => {
+    await repo.create({ name: 'curia', selfEmail: 'assistant@office.com' });
+    vault.set(emailAccountGrantSecretName('curia'), 'grant-curia-0006');
+    nylasGrant('code-1', 'grant-curia-0042', 'assistant@office.com');
+    deps = { ...deps, boot: { apiKey: undefined, region: 'us' } };
+    sequence.length = 0;
+    const res = await handleMailboxSignInCallback({ state: await token({ target: 'curia', expectedEmail: null, origin: false }), code: 'code-1' }, deps);
+    expect(res).toMatchObject({ outcome: 'reconnected', restartScheduled: true });
+    expect(vault.get(emailAccountGrantSecretName('curia'))).toBe('grant-curia-0042');
+    expect(turnOnEmailChannel).toHaveBeenCalledOnce();
+    expect(sequence.indexOf('email-channel')).toBeLessThan(sequence.indexOf('restart'));
+  });
+
   it('a reconnect on a boot that had a key leaves the email channel as it is', async () => {
     await repo.create({ name: 'curia', selfEmail: 'assistant@office.com' });
     vault.set(emailAccountGrantSecretName('curia'), 'grant-curia-0006');

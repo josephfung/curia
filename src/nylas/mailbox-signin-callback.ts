@@ -495,6 +495,9 @@ async function writeCuria(
     if (!existing.enabled) await deps.emailAccounts.update(existing.name, { enabled: true });
     log.info({ account: existing.name }, "Curia's email account re-connected by hosted sign-in");
     if (stored && stored !== grantId) await revokeIfUnused(stored, client, deps, log, 'previous');
+    // A boot with no key served no mailbox, so the restart is what starts it: turn the channel on
+    // first, as for the unchanged-grant case above. A boot that had a key keeps its channel as is.
+    if (bootHadNoNylasKey(deps.boot)) await turnOnEmailChannel(deps, log);
     outcome = 'reconnected';
   } else {
     // Curia's first mailbox, read before the insert: only then is the email channel turned on.
