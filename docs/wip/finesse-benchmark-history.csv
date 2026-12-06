@@ -1,0 +1,4 @@
+date,label,commit,release,judge,cases,cases_passed,decision_pct,voice_pct,blind_id_correct,blind_id_trials,runs_per_case,cost_usd,cases_changed_since_previous,note
+2026-11-21,v0.1,49e0e438f,after v0.45.0,openai/gpt-4o,46,12,70,44,,,5,13.44,,Superseded: lenient judge. Not comparable with later rows.
+2026-11-21,v1 baseline,49e0e438f,after v0.45.0,anthropic/claude-opus-5.5,46,7,66,41,26,30,5,13.56,,Transcripts of 2026-11-21 re-judged by Opus on 2026-11-25. Blind ID was a single separate run.
+2026-12-05,v0.46 candidate,9b08fb5ba,before v0.46,anthropic/claude-opus-5.5,47,14,86,62,228,246,5,22.94,51a 52a 54a 56b 58a (criteria); 59f (new),Ran Saturday evening ET; 56a and 54d/54e are clock-affected (see report).
