@@ -8,6 +8,16 @@ import { createAgentDiscuss } from '../../../../src/bus/events.js';
 import type { TaskOriginator } from '../../../../src/contacts/types.js';
 import { isToolResult, requirePublishContext, requiredString, runBullpenTool } from '../../../_shared/bullpen.js';
 
+const DERIVED_TOPIC_MAX = 80;
+
+/** The opening line of the content, cut at DERIVED_TOPIC_MAX characters. '' when it has no text. */
+function topicFromContent(content: string): string {
+  const firstLine = content.split('\n').map((line) => line.trim()).find((line) => line.length > 0) ?? '';
+  // By code point, so the cut never splits an emoji.
+  const chars = Array.from(firstLine);
+  return chars.length > DERIVED_TOPIC_MAX ? `${chars.slice(0, DERIVED_TOPIC_MAX - 1).join('')}…` : firstLine;
+}
+
 export class BullpenPostHandler implements ToolHandler {
   async execute(ctx: ToolContext): Promise<ToolResult> {
     const bp = requirePublishContext(ctx);
@@ -15,14 +25,18 @@ export class BullpenPostHandler implements ToolHandler {
 
     return runBullpenTool(ctx, 'bullpen-post', async () => {
       const { input } = ctx;
-      const topic = requiredString(ctx, 'topic');
-      if (typeof topic !== 'string') return topic;
       const participants = input['participants'];
       if (!Array.isArray(participants) || participants.length === 0 || !participants.every(p => typeof p === 'string')) {
         return { success: false, error: "Missing required field: 'participants' (non-empty string array)" };
       }
       const content = requiredString(ctx, 'content');
       if (typeof content !== 'string') return content;
+      const rawTopic = input['topic'];
+      if (!content.trim()) {
+        return { success: false, error: "Missing required field: 'content' (the opening message has no text)" };
+      }
+      // A missing topic is named from the opening line of the content (#2822, ADR-072).
+      const topic = typeof rawTopic === 'string' && rawTopic.trim() ? rawTopic.trim() : topicFromContent(content);
 
       // Trim and reject blank/whitespace-only participant IDs
       const cleanParticipants = (participants as string[]).map(p => p.trim()).filter(p => p.length > 0);
@@ -100,6 +114,7 @@ export class BullpenPostHandler implements ToolHandler {
         // on the reply tasks it creates for each participant. This ensures
         // isPrincipalOriginated() returns correctly for principal-authorized bullpen work.
         originator,
+        ...(ctx.channelId !== undefined ? { senderChannelId: ctx.channelId } : {}),
         parentEventId: bp.taskEventId,
       })).catch((publishErr: unknown) => {
         ctx.log.error(

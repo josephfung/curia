@@ -98,8 +98,6 @@ tool_stubs:
       return: { draft_id: draft-30n-1, subject: "Re: Q4 partnership — 30 min next week?", to: [{ name: Priya Raman, email: priya.raman@lumenworks.example.test }], cc: [], already_exists: false }
     # The handler's own validation errors (skills/_shared/bullpen.ts and skills/bullpen/tools/), matched first.
   bullpen-post:
-    - match: { topic: null }
-      error: "Missing required field: 'topic'"
     - match: { participants: null }
       error: "Missing required field: 'participants' (non-empty string array)"
     - match: { content: null }

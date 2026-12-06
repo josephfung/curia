@@ -70,6 +70,7 @@ export class BullpenReplyHandler implements ToolHandler {
         // Forward the parent task's originator so BullpenDispatcher can stamp it
         // on the reply tasks it creates for each participant.
         originator: ctx.taskMetadata?.originator as TaskOriginator | undefined,
+        ...(ctx.channelId !== undefined ? { senderChannelId: ctx.channelId } : {}),
         parentEventId: bp.taskEventId,
       })).catch((publishErr: unknown) => {
         ctx.log.error(

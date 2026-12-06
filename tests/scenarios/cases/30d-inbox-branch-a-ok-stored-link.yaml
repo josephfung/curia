@@ -50,8 +50,6 @@ tool_stubs:
   # The handlers' own validation errors (skills/bullpen/tools/), matched first, so a
   # post or reply missing a required field is refused as production refuses it.
   bullpen-post:
-    - match: { topic: null }
-      error: "Missing required field: 'topic'"
     - match: { participants: null }
       error: "Missing required field: 'participants' (non-empty string array)"
     - match: { content: null }

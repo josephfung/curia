@@ -238,9 +238,13 @@ Silence is a first-class outcome. Dispatch publishes `outbound.no_reply` instead
 
 A **scheduler-channel turn** has no dispatcher routing at all: it never came through
 `handleInbound`, so its reply text goes nowhere, and the only way to reach the principal
-is a send skill. The runtime tells the agent so on those turns, and to send only when the
-task asks it to tell, notify or remind the principal (the `scheduler-delivery`
-turn guidance). When the turn ends with anything but an empty or exact `NO_REPLY` (prose
+is a send skill. The coordinator has one. A specialist has one only when it pins a send
+skill; one that pins neither `bullpen` nor a send skill, such as `contacts`, cannot send
+to the principal on its own.
+The runtime tells the agent so on those turns, and to send only when the task asks
+it to tell, notify or remind the principal (the `scheduler-delivery` turn guidance).
+A specialist that pins `bullpen` gets a relay note instead and asks the coordinator
+through `bullpen-post` (ADR-072). Both still end with `NO_REPLY`. When the turn ends with anything but an empty or exact `NO_REPLY` (prose
 around a stray token counts as reply text), dispatch
 publishes `outbound.no_reply` with reason `scheduler_undelivered` and the text on
 `abandonedContent`, whether or not the turn also sent something: the response's `sends`

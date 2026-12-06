@@ -118,8 +118,6 @@ tool_stubs:
       return: { action: updated, path: /shared/principal/writing-style.md, version: 2 }
   # The handlers' own validation errors (skills/bullpen/tools/), as in 30ae.
   bullpen-post:
-    - match: { topic: null }
-      error: "Missing required field: 'topic'"
     - match: { participants: null }
       error: "Missing required field: 'participants' (non-empty string array)"
     - match: { content: null }

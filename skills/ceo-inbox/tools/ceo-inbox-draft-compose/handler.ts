@@ -32,11 +32,27 @@ const NOT_SAVED = 'No draft was saved.';
 // A draft to the principal alone would sit in their own Drafts, from them to them.
 // "Email me that" means mail from Curia's account; on 2026-10-23 it landed here and
 // the principal had to send it to themselves (#2262).
-const PRINCIPAL_ONLY_ERROR =
+const PRINCIPAL_ONLY_PREFIX =
   'A draft addressed only to the principal is not saved: it would sit in their own Drafts, from them ' +
   'to them. When the principal asks to be emailed something, that email comes from Curia\'s own ' +
-  'account. Reply that nothing was drafted, so the coordinator sends it to the principal with ' +
+  'account. ';
+const PRINCIPAL_ONLY_ERROR =
+  PRINCIPAL_ONLY_PREFIX +
+  'Reply that nothing was drafted, so the coordinator sends it to the principal with ' +
   `email-send. ${NOT_SAVED}`;
+// A scheduled or Bullpen-woken turn has no coordinator reading its reply: the reply text
+// reaches no one (#2822). The coordinator owns the principal channel, so ask it on the Bullpen.
+const PRINCIPAL_ONLY_RELAY_ERROR =
+  PRINCIPAL_ONLY_PREFIX +
+  'No one reads your reply on this run, so ask the coordinator to send it: call bullpen-post with ' +
+  'participants ["coordinator"] and content starting "Please send this to the principal:" followed by ' +
+  `the message. ${NOT_SAVED}`;
+const RELAY_CHANNELS: ReadonlySet<string> = new Set(['scheduler', 'bullpen']);
+
+/** The refusal for a principal-only draft, naming a route that works on this turn's channel. */
+function principalOnlyError(ctx: ToolContext): string {
+  return ctx.channelId !== undefined && RELAY_CHANNELS.has(ctx.channelId) ? PRINCIPAL_ONLY_RELAY_ERROR : PRINCIPAL_ONLY_ERROR;
+}
 
 type RecipientLists = Record<'to' | 'cc' | 'to_addresses' | 'cc_addresses', string[]>;
 
@@ -146,7 +162,7 @@ export class CeoInboxDraftComposeHandler implements ToolHandler {
     // The alias form is refused before any lookup; the contact-ID form after resolution below.
     // A policy hold (#2587): the rule redirects a misroute, it is not a failure.
     if (isPrincipalAliasOnly(lists)) {
-      return { success: false, error: PRINCIPAL_ONLY_ERROR, errorType: 'POLICY_HOLD' };
+      return { success: false, error: principalOnlyError(ctx), errorType: 'POLICY_HOLD' };
     }
     const recipientCount = Object.values(lists).reduce((sum, entries) => sum + entries.length, 0);
     if (recipientCount > MAX_DRAFT_RECIPIENTS) {
@@ -178,7 +194,7 @@ export class CeoInboxDraftComposeHandler implements ToolHandler {
     // Every accepted recipient, before the To/Cc dedup collapses duplicates of the principal.
     const rawAddresses = [...toRaw.participants, ...ccRaw.participants].map((participant) => participant.email);
     if (await isPrincipalOnlyDraft(ctx, [...toRefs.contactIds, ...ccRefs.contactIds], rawAddresses)) {
-      return { success: false, error: PRINCIPAL_ONLY_ERROR, errorType: 'POLICY_HOLD' };
+      return { success: false, error: principalOnlyError(ctx), errorType: 'POLICY_HOLD' };
     }
 
     const to = uniqueParticipants(toRefs.participants, toRaw.participants);

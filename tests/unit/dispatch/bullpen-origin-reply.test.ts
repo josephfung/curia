@@ -126,6 +126,8 @@ describe('bullpen mention wake vs originating reply (#1917)', () => {
       mentionedAgentIds: ['coordinator'],
       content: 'Held batch is in and the new batch is out.',
       originator,
+      // A later round of the thread: the sender is on a bullpen wake, not its delegated task.
+      senderChannelId: 'bullpen',
       parentEventId: 'task-social',
     });
     await bus._trigger('agent.discuss', event);
@@ -238,6 +240,64 @@ describe('bullpen mention wake vs originating reply (#1917)', () => {
     const result = await executionWith(send).invoke(
       'signal-send',
       { recipient: 'principal', message: 'The filing deadline moved to Friday.' },
+      undefined,
+      {
+        agentId: 'coordinator',
+        channelId: 'bullpen',
+        conversationId: thread.id,
+        taskMetadata: coordinator!.payload.metadata,
+      },
+    );
+    expect(result.success).toBe(true);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  // #2822: the coordinator has a delegation to ceo-inbox running while a scheduled ceo-inbox
+  // run asks it to tell the principal something. That relay is not the delegation's work.
+  it('does not stamp a relay posted from a scheduled run, even with a delegation running', async () => {
+    const bus = makeBus();
+    const bullpenService = BullpenService.createInMemory();
+    const findRunning = vi.fn(async () => [runningClaim]);
+    const dispatcher = new BullpenDispatcher(
+      bus as unknown as EventBus,
+      logger,
+      bullpenService,
+      allowAllAgents,
+      { findRunning },
+    );
+    dispatcher.register();
+
+    const content = 'Please send this to the principal: inbox pass done, two items need you.';
+    const { thread } = await bullpenService.openThread(
+      'Please send this to the principal: inbox pass done',
+      'ceo-inbox',
+      ['ceo-inbox', 'coordinator'],
+      content,
+      ['coordinator'],
+      originator,
+    );
+    await bus._trigger('agent.discuss', createAgentDiscuss({
+      threadId: thread.id,
+      messageId: 'msg-relay',
+      topic: 'Please send this to the principal: inbox pass done',
+      senderAgentId: 'ceo-inbox',
+      participants: ['ceo-inbox', 'coordinator'],
+      mentionedAgentIds: ['coordinator'],
+      content,
+      originator,
+      senderChannelId: 'scheduler',
+      parentEventId: 'scheduled-run-task',
+    }));
+
+    expect(findRunning).not.toHaveBeenCalled();
+    const coordinator = publishedTasks(bus).find((task) => task.payload.agentId === 'coordinator');
+    expect(coordinator!.payload.metadata).not.toHaveProperty('originTurnOwnsReply');
+    expect(coordinator!.payload.content).not.toContain('will answer the principal');
+
+    const send = vi.fn().mockResolvedValue({ success: true });
+    const result = await executionWith(send).invoke(
+      'signal-send',
+      { recipient: 'principal', message: 'Inbox pass done; two items need you.' },
       undefined,
       {
         agentId: 'coordinator',

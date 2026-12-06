@@ -1139,7 +1139,11 @@ export class AgentRuntime {
     // Scheduler tasks skip the dispatcher, so this trigger is detected here (#2091). A
     // tool-allowlisted turn is excluded: it may not hold a send skill. An empty list holds
     // none at all (#2615), and any value counts as a list, as the allowlist below reads it.
-    if (taskEvent.payload.channelId === 'scheduler' && taskEvent.payload.toolAllowlist === undefined) {
+    // A specialist that pins the bullpen holds no send skill: it asks the coordinator (#2822),
+    // so its scope note names that route and `scheduler-delivery` ("send it yourself") is left
+    // out rather than contradicting it.
+    const relaysToPrincipal = this.config.agentId !== 'coordinator' && (this.config.pinnedSkillNames ?? []).includes('bullpen');
+    if (taskEvent.payload.channelId === 'scheduler' && taskEvent.payload.toolAllowlist === undefined && !relaysToPrincipal) {
       turnGuidanceKeys.push('scheduler-delivery');
     }
     // The backlog line (prompt trim PR 7) follows the guidance; re-validated like the keys.
@@ -1657,6 +1661,8 @@ export class AgentRuntime {
       channelId: taskEvent.payload.channelId,
       conversationId,
       hasToolAllowlist: toolAllowlist !== undefined,
+      // The coordinator sends to the principal itself; a specialist asks it (#2822).
+      relaysToPrincipal,
     });
     if (taskTail.trim()) turnContextParts.push(taskTail.trim());
 

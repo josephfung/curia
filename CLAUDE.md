@@ -224,6 +224,12 @@ the right address in context still mistypes it, so no prompt or task payload sho
 ask an agent to copy the principal's address into a send skill. The block's values are
 for tools that need a literal address.
 
+Those send skills belong to the coordinator. A **specialist** reaches the principal by asking
+the coordinator: `bullpen-post` with participants `["coordinator"]` and content starting
+"Please send this to the principal:". On a scheduled run or a Bullpen wake its reply text
+reaches no one. Do not pin a send skill on a specialist for this
+([ADR-072](docs/adr/072-specialists-reach-the-principal-through-the-coordinator.md), #2822).
+
 The `${principal_contact_id}` placeholder is also injected at bootstrap by
 `interpolateRuntimeContext()` for agents that reference it. Use the contact ID
 when calling skills like `entity-context` to discover calendar IDs, timezone, or

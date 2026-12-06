@@ -5,7 +5,7 @@
   "sensitivity": "normal",
   "action_risk": "low",
   "inputs": {
-    "topic": "string",
+    "topic": "string? (defaults to the opening line of content)",
     "participants": "string[] (agent IDs)",
     "content": "string (the opening message)",
     "mentioned_agent_ids": "string[]? (agents expected to answer; default all participants)",

@@ -732,7 +732,8 @@ describe('on-disk bullpen bundle (#2126)', () => {
         .map(def => [def.name, [...(def.input_schema.required ?? [])].sort()]),
     );
     expect(required).toEqual({
-      'bullpen-post': ['content', 'participants', 'topic'],
+      // topic defaults to the opening line of content (#2822).
+      'bullpen-post': ['content', 'participants'],
       'bullpen-reply': ['content', 'thread_id'],
       'bullpen-read': ['thread_id'],
       'bullpen-close': ['thread_id'],
