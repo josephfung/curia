@@ -8,8 +8,9 @@ Status: Accepted
 A specialist turn that is not answering the coordinator has no reader for its reply
 text. That covers a scheduled run (the scheduler channel) and a Bullpen wake. Neither
 delivers it. The dispatcher records a scheduled run's text as `outbound.no_reply` /
-`scheduler_undelivered` (#2091); a Bullpen wake's text is only logged at debug, with no
-audit record. A specialist's reply reaches the principal only when the
+`scheduler_undelivered` (#2091); a Bullpen wake gets no such record (the dispatcher logs
+only routing metadata at debug; the bus's generic `agent.response` audit record still
+applies). A specialist's reply reaches the principal only when the
 coordinator delegated the work and relays the answer.
 
 In prod, a principal-requested scheduled ceo-inbox job lost every per-pass update this
