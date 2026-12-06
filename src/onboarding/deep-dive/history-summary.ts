@@ -99,6 +99,11 @@ interface CorrespondentAcc {
   latencies: number[];
 }
 
+/** A message the principal sent: from one of their addresses and filed in Sent. */
+function sentByPrincipal(m: NylasMessageSummary, principal: ReadonlySet<string>): boolean {
+  return m.folders.includes(SENT_FOLDER) && principal.has(senderOf(m));
+}
+
 function senderOf(m: NylasMessageSummary): string {
   return normaliseAddress(m.from[0]?.email);
 }
@@ -136,7 +141,7 @@ function correspondentsOf(messages: readonly NylasMessageSummary[], principal: R
   // Principal-sent times per thread, ascending, for reply latency. No threadId ('') links nothing.
   const sentByThread = new Map<string, number[]>();
   for (const m of messages) {
-    if (m.threadId === '' || !principal.has(senderOf(m))) continue;
+    if (m.threadId === '' || !sentByPrincipal(m, principal)) continue;
     const list = sentByThread.get(m.threadId) ?? [];
     list.push(m.date);
     sentByThread.set(m.threadId, list);
@@ -146,6 +151,9 @@ function correspondentsOf(messages: readonly NylasMessageSummary[], principal: R
     const from = senderOf(m);
     if (from === '') continue;
     if (principal.has(from)) {
+      // From is writable by anyone: only a Sent-folder message is the principal's own, so a spoofed
+      // From in the inbox counts as neither sent nor received (it would earn a stranger `known`).
+      if (!sentByPrincipal(m, principal)) continue;
       const seen = new Set<string>();
       for (const p of [...m.to, ...m.cc]) {
         const email = normaliseAddress(p.email);

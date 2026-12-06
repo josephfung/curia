@@ -578,6 +578,25 @@ describe('runDeepDive', () => {
     }
   });
 
+  it('keeps a published draft\'s google_doc binding when it redrafts, so a republish updates the same Doc', async () => {
+    const [bound, ...rest] = ALL_DRAFTS;
+    const binding = { id: 'doc-123', url: 'https://docs.google.com/document/d/doc-123/edit' };
+    const draftDocs = Object.fromEntries(ALL_DRAFTS.map((p) => [p, {
+      path: p, body: 'old', version: 3, frontmatter: p === bound ? { title: 'old', editable_by: 'console', google_doc: binding } : { title: 'old', editable_by: 'console' },
+    }]));
+    const t = setup({ openTask: true, docs: { [SUMMARY_PATH]: summaryDoc(), ...draftDocs } });
+    await t.seed(drafting);
+    await runDeepDive(t.deps, drafting);
+    expect(t.workingDocsRepo.update).toHaveBeenCalledWith(bound, expect.objectContaining({
+      frontmatter: { title: expect.any(String), editable_by: 'console', google_doc: binding },
+    }));
+    for (const path of rest) {
+      expect(t.workingDocsRepo.update).toHaveBeenCalledWith(path, expect.objectContaining({
+        frontmatter: { title: expect.any(String), editable_by: 'console' },
+      }));
+    }
+  });
+
   it('drafts nothing is written to rules, priorities or voice', async () => {
     const t = setup({ openTask: true, docs: { [SUMMARY_PATH]: summaryDoc() } });
     await t.seed(drafting);

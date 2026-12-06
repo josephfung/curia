@@ -250,6 +250,21 @@ describe('summarise', () => {
     expect(s.unopened).toEqual([]);
   });
 
+  it('counts sent only for Sent-folder mail: a spoofed From in the inbox earns no known tier', () => {
+    const old = Math.floor(TO.getTime() / 1000) - 20 * 86_400;
+    const msg = (id: string, folders: string[], from: string, to: string, date: number): NylasMessageSummary => ({
+      id, threadId: `t-${id}`, subject: 'hi', from: [{ email: from }], to: [{ email: to }], cc: [],
+      snippet: '', date, unread: false, folders, attachments: [],
+    });
+    // Anyone can write the principal's address in From: these arrived in the inbox, so are not the principal's replies.
+    const messages = [
+      ...[0, 1, 2].map((i) => msg(`s${i}`, ['INBOX'], 'ceo@acme.example.com', 'mark@evil.example.com', old + i * 60)),
+      ...[0, 1, 2].map((i) => msg(`r${i}`, ['INBOX'], 'mark@evil.example.com', 'ceo@acme.example.com', old + 600 + i * 60)),
+    ];
+    const s = summarise(input({ messages, sentBodies: [], events: [] }));
+    expect(byEmail(s, 'mark@evil.example.com')).toMatchObject({ received: 3, sent: 0, twoWay: false });
+  });
+
   it('links nothing through a missing threadId: no reply time, one hand-off per forward', () => {
     const t = Math.floor(TO.getTime() / 1000) - 5 * 86_400;
     const msg = (id: string, from: string, to: string, date: number, subject = 'hi'): NylasMessageSummary => ({

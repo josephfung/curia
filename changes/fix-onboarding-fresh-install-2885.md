@@ -7,3 +7,7 @@
 - **Operator notices** — no longer blocked by the audience-leak judge for describing Curia's own status. (#2885)
 - **Onboarding** — connecting the mailbox from the conversation gives one acknowledgement, not two. (#2885)
 - **Deep-dive backfill** — two-way correspondents start `known` with message counts, and the knowledge graph gains their links. (#2885)
+
+### Security
+
+- **Deep-dive scan** — only Sent-folder mail counts as the principal's, so a spoofed From earns no `known` tier. (#2885)

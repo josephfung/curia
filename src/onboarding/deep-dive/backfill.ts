@@ -113,21 +113,27 @@ export async function backfillContacts(
   let skipped = 0;
   /** Each candidate's KG node, created or existing, for the edges written after the loop. */
   const nodes: Array<{ index: number; candidate: Candidate; kgNodeId: string }> = [];
+  /** Contacts (created or existing) with no KG node, so left out of the edges. */
+  let noNode = 0;
+
+  /** New people left uncreated because the cap was reached. */
+  let overCap = 0;
 
   // The cap limits contacts created, not candidates looked at: on a re-run the busiest people are
-  // already contacts, and must not use up the cap before anyone new is reached.
+  // already contacts, and must not use up the cap before anyone new is reached. Past the cap the
+  // loop keeps going, so an existing contact further down still gets its edges.
   for (const [index, candidate] of all.entries()) {
     const { email, name, source } = candidate;
-    if (created >= BACKFILL_CAP) {
-      skipped += all.length - index;
-      logger.info({ cap: BACKFILL_CAP, unreached: all.length - index }, 'deep-dive backfill: cap reached');
-      break;
-    }
     try {
       const found = await contactService.resolveByChannelIdentity('email', email);
       if (found) {
         existing++;
         if (found.kgNodeId) nodes.push({ index, candidate, kgNodeId: found.kgNodeId });
+        else noNode++;
+        continue;
+      }
+      if (created >= BACKFILL_CAP) {
+        overCap++;
         continue;
       }
       const domain = domainOf(email);
@@ -142,9 +148,13 @@ export async function backfillContacts(
         ...(domain !== '' && !isNonOrgDomain(domain) ? { organization: deriveOrgLabelFromDomain(domain) } : {}),
       });
 
-      let verified: boolean;
+      // Seed before linking: a verified link starts the pairing_confirmed confidence update without
+      // waiting for it, and that update must read these counts. It recomputes the score with the
+      // verified identity, so the one computed here assumes none. Never throws: a failed seed is
+      // logged and the contact kept (a contact deleted below takes its seed with it).
+      if (candidate.received + candidate.sent > 0) await seedCounts(deps, contact.id, candidate, tier, index);
       try {
-        verified = (await contactService.linkIdentity({ contactId: contact.id, channel: 'email', channelIdentifier: email, source })).verified;
+        await contactService.linkIdentity({ contactId: contact.id, channel: 'email', channelIdentifier: email, source });
       } catch (linkErr) {
         const pgCode = (linkErr as { code?: string }).code;
         try {
@@ -161,29 +171,31 @@ export async function backfillContacts(
       }
       created++;
       if (contact.kgNodeId) nodes.push({ index, candidate, kgNodeId: contact.kgNodeId });
-      // Never throws: a failed seed is logged and the linked contact kept.
-      if (candidate.received + candidate.sent > 0) await seedCounts(deps, contact.id, candidate, tier, verified, index);
+      else noNode++;
     } catch (err) {
       // The address stays out of the log: the candidate's place and source identify it well enough.
       logger.warn({ err, index, source }, 'deep-dive backfill: skipped a candidate after an error');
       skipped++;
     }
   }
-  if (deps.graph) await writeEdges(deps.graph, logger, summary, nodes);
+  if (overCap > 0) {
+    skipped += overCap;
+    logger.info({ cap: BACKFILL_CAP, unreached: overCap }, 'deep-dive backfill: cap reached');
+  }
+  if (deps.graph) await writeEdges(deps.graph, logger, summary, nodes, noNode);
   return { created, existing, skipped };
 }
 
 /**
  * Seed a new contact's message counts from the summary, so its confidence reflects the history
- * the scan read. lastSeenAt stays unset: the summary has no per-person dates. Best-effort: the
- * contact is already created and linked, so a failure is logged and the contact kept.
+ * the scan read. lastSeenAt stays unset: the summary has no per-person dates. Best-effort: a
+ * failure is logged and the contact kept.
  */
 async function seedCounts(
   deps: BackfillDeps,
   contactId: string,
   candidate: Candidate,
   tier: 'known' | 'unknown',
-  verified: boolean,
   index: number,
 ): Promise<void> {
   try {
@@ -192,7 +204,7 @@ async function seedCounts(
       outboundMessageCount: candidate.sent,
       lastSeenAt: null,
       tier,
-      verifiedIdentityCount: verified ? 1 : 0,
+      verifiedIdentityCount: 0,
       hasCeoStatedIdentity: false,
       now: new Date(),
     });
@@ -212,19 +224,22 @@ function correspondentConfidence(c: Candidate): number {
 }
 
 /**
- * The organization node for a domain: one labelled with the domain, else the one the org-routing
- * path would make (label from the domain, `properties.domain`; createEntity dedups by label).
+ * The organization node for exactly this domain, or null. Reused only on an exact domain match: a
+ * node labelled with the domain, else one with the derived label whose `properties.domain` is this
+ * domain. Otherwise one is created with the domain set. createEntity dedups by label, so acme.co.uk
+ * (label `Acme`) gets back acme.com's node; a node carrying another domain is not reused (null).
  */
-async function orgNodeFor(graph: BackfillGraph, domain: string): Promise<string> {
-  const byDomain = (await graph.entityMemory.findEntities(domain)).find((n) => n.type === 'organization');
+async function orgNodeFor(graph: BackfillGraph, logger: Logger, domain: string): Promise<string | null> {
+  const { findEntities, createEntity } = graph.entityMemory;
+  const byDomain = (await findEntities(domain)).find((n) => n.type === 'organization');
   if (byDomain) return byDomain.id;
-  const { entity } = await graph.entityMemory.createEntity({
-    type: 'organization',
-    label: deriveOrgLabelFromDomain(domain),
-    properties: { domain },
-    source: EDGE_SOURCE,
-  });
-  return entity.id;
+  const label = deriveOrgLabelFromDomain(domain);
+  const byLabel = (await findEntities(label)).find((n) => n.type === 'organization' && n.properties['domain'] === domain);
+  if (byLabel) return byLabel.id;
+  const { entity } = await createEntity({ type: 'organization', label, properties: { domain }, source: EDGE_SOURCE });
+  if (entity.properties['domain'] === domain) return entity.id;
+  logger.debug({ label }, 'deep-dive backfill: the organization node with this label carries another domain; no member_of edge');
+  return null;
 }
 
 /**
@@ -236,16 +251,18 @@ async function writeEdges(
   logger: Logger,
   summary: HistorySummary,
   nodes: ReadonlyArray<{ index: number; candidate: Candidate; kgNodeId: string }>,
+  noNode: number,
 ): Promise<void> {
   let principal: string | null = null;
   try {
     principal = await graph.principalNodeId();
+    if (principal === null) logger.warn('deep-dive backfill: the principal has no knowledge-graph node; writing no principal edges');
   } catch (err) {
     logger.warn({ err }, "deep-dive backfill: could not read the principal's knowledge-graph node; writing no principal edges");
   }
   const window = { from: summary.window.from, to: summary.window.to };
-  /** Organization node per domain, resolved once per run (the loop is sequential). */
-  const orgs = new Map<string, string>();
+  /** Organization node per domain (null: none for exactly this domain), resolved once per run (the loop is sequential). */
+  const orgs = new Map<string, string | null>();
   let written = 0;
   let failed = 0;
   const edge = async (index: number, kind: string, write: () => Promise<unknown>): Promise<void> => {
@@ -278,12 +295,16 @@ async function writeEdges(
         // A failed lookup is not cached: the next person at the domain tries again.
         let org = orgs.get(domain);
         if (org === undefined) {
-          org = await orgNodeFor(graph, domain);
+          org = await orgNodeFor(graph, logger, domain);
           orgs.set(domain, org);
         }
+        // No node for exactly this domain; or a role address (team@) that routes to the organization node itself: no self-loop.
+        if (org === null || org === kgNodeId) return;
         return graph.entityMemory.upsertEdge(kgNodeId, org, 'member_of', { domain }, EDGE_SOURCE, 0.6);
       });
     }
   }
-  logger.info({ written, failed, principalEdges: principal !== null }, 'deep-dive backfill: knowledge-graph edges written');
+  const outcome = { written, failed, noNode, principalEdges: principal !== null };
+  if (failed > 0) logger.warn(outcome, 'deep-dive backfill: knowledge-graph edges written');
+  else logger.info(outcome, 'deep-dive backfill: knowledge-graph edges written');
 }
