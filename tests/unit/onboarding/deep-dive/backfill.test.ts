@@ -67,15 +67,24 @@ function setup(opts: { existing?: string[]; linkError?: (email: string) => Error
 }
 
 /** A knowledge graph that records the edges written and mints organization nodes by label. */
-function graph(opts: { principalNodeId?: string | null; orgs?: Record<string, string> } = {}) {
+function graph(opts: { principalNodeId?: string | null; orgs?: Record<string, string>; labelled?: Record<string, { id: string; domain?: string }> } = {}) {
   const orgsByDomain = new Map(Object.entries(opts.orgs ?? {}));
+  /** Organization nodes found by their (derived) label, with the domain they carry. */
+  const labelled = new Map(Object.entries(opts.labelled ?? {}));
   const edges: Array<{ from: string; to: string; type: string; properties: Record<string, unknown>; source: string; confidence: number }> = [];
   const entityMemory = {
     findEntities: vi.fn(async (label: string) => {
       const id = orgsByDomain.get(label);
-      return id ? [{ id, type: 'organization' } as never] : [];
+      if (id) return [{ id, type: 'organization', properties: {} } as never];
+      const l = labelled.get(label);
+      return l ? [{ id: l.id, type: 'organization', properties: l.domain ? { domain: l.domain } : {} } as never] : [];
     }),
-    createEntity: vi.fn(async (o: { type: string; label: string }) => ({ entity: { id: `org:${o.label}`, type: o.type } as never, created: true })),
+    // createEntity dedups by label, as the real one does: a labelled node comes back as it is.
+    createEntity: vi.fn(async (o: { type: string; label: string; properties?: Record<string, unknown> }) => {
+      const l = labelled.get(o.label);
+      if (l) return { entity: { id: l.id, type: o.type, properties: l.domain ? { domain: l.domain } : {} } as never, created: false };
+      return { entity: { id: `org:${o.label}`, type: o.type, properties: o.properties ?? {} } as never, created: true };
+    }),
     upsertEdge: vi.fn(async (from: string, to: string, type: string, properties: Record<string, unknown>, source: string, confidence: number) => {
       edges.push({ from, to, type, properties, source, confidence });
       return { edge: {} as never, created: true };
@@ -155,6 +164,24 @@ describe('backfillContacts', () => {
     expect(emails).not.toContain(`p${String(BACKFILL_CAP + 4).padStart(3, '0')}@example.com`);
   });
 
+  it('keeps inspecting past the cap: existing contacts still count and get edges, new ones are skipped', async () => {
+    const lines: string[] = [];
+    const capture = pino({ level: 'info' }, { write: (l: string) => { lines.push(l); } });
+    const fresh = Array.from({ length: BACKFILL_CAP + 2 }, (_, i) => person(`n${String(i).padStart(3, '0')}@example.com`, { received: 500, sent: 1 }));
+    // Reached only after the cap: a recurring-meeting attendee who is already a contact.
+    const svc = setup({ existing: ['late@example.net'] });
+    const g = graph();
+    const result = await backfillContacts(
+      { contactService: svc, officeAddresses: noOffice, logger: capture, graph: g.deps },
+      summary({ correspondents: fresh, recurringMeetings: [meeting(['late@example.net'])] }),
+    );
+    expect(result).toEqual({ created: BACKFILL_CAP, existing: 1, skipped: 2 });
+    expect(g.edges.some((e) => e.to === 'node:late@example.net' && e.type === 'collaborates_with')).toBe(true);
+    const capped = lines.map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l.msg === 'deep-dive backfill: cap reached');
+    expect(capped).toHaveLength(1);
+    expect(capped[0]).toMatchObject({ cap: BACKFILL_CAP, unreached: 2 });
+  });
+
   it('reaches new people past existing contacts on a re-run', async () => {
     const busy = Array.from({ length: BACKFILL_CAP }, (_, i) => person(`old${i}@example.com`, { received: 500, sent: 1 }));
     const svc = setup({ existing: busy.map((c) => c.email) });
@@ -230,6 +257,12 @@ describe('backfillContacts', () => {
     expect(fields.contactConfidence).toBeGreaterThan(0.03);
   });
 
+  it('seeds the counts before the identity link, so the pairing callback it starts reads them', async () => {
+    const svc = setup();
+    await backfillContacts({ contactService: svc, officeAddresses: noOffice, logger }, summary({ correspondents: [person('ann@example.com')] }));
+    expect(svc.updateScoringFields.mock.invocationCallOrder[0]!).toBeLessThan(svc.linkIdentity.mock.invocationCallOrder[0]!);
+  });
+
   it('keeps the contact when seeding its counts fails, and says so in the log', async () => {
     const lines: string[] = [];
     const capture = pino({ level: 'warn' }, { write: (l: string) => { lines.push(l); } });
@@ -282,6 +315,76 @@ describe('backfillContacts', () => {
       const g = graph({ principalNodeId: null });
       await backfillContacts({ contactService: svc, officeAddresses: noOffice, logger, graph: g.deps }, summary({ correspondents: [person('ann@example.com')] }));
       expect(g.edges.map((e) => e.type)).toEqual(['member_of']);
+    });
+
+    it('writes no member_of self-loop for a role address whose contact is the organization node', async () => {
+      const svc = setup();
+      // A role address in a meeting (team@) routes to the organization node itself (contact-service org routing).
+      svc.createContactWithKgOutcome.mockImplementation(async (o: { primaryEmail?: string | null }) =>
+        ({ contact: { id: 'c-team', kgNodeId: o.primaryEmail === 'team@acme.example' ? 'org:acme' : `node:${o.primaryEmail}` } as never, kgNodeCreated: false }));
+      const g = graph({ orgs: { 'acme.example': 'org:acme' } });
+      await backfillContacts(
+        { contactService: svc, officeAddresses: noOffice, logger, graph: g.deps },
+        summary({ recurringMeetings: [meeting(['team@acme.example'])] }),
+      );
+      expect(g.edges.some((e) => e.type === 'member_of')).toBe(false);
+      expect(g.edges.some((e) => e.from === e.to)).toBe(false);
+      // The principal still gets its co-attendee edge.
+      expect(g.edges.map((e) => e.type)).toEqual(['collaborates_with']);
+    });
+
+    it('warns once when the principal has no node, and warns the summary when an edge failed', async () => {
+      const lines: string[] = [];
+      const capture = pino({ level: 'warn' }, { write: (l: string) => { lines.push(l); } });
+      const svc = setup();
+      const g = graph({ principalNodeId: null });
+      g.entityMemory.upsertEdge.mockRejectedValueOnce(new Error('kg down'));
+      await backfillContacts(
+        { contactService: svc, officeAddresses: noOffice, logger: capture, graph: g.deps },
+        summary({ correspondents: [person('ann@example.com'), person('bob@example.net')] }),
+      );
+      const msgs = lines.map((l) => JSON.parse(l) as Record<string, unknown>);
+      expect(msgs.filter((l) => l.msg === "deep-dive backfill: the principal has no knowledge-graph node; writing no principal edges")).toHaveLength(1);
+      expect(msgs.find((l) => l.msg === 'deep-dive backfill: knowledge-graph edges written')).toMatchObject({ failed: 1, principalEdges: false });
+    });
+
+    it('counts contacts left out of the graph for having no node', async () => {
+      const lines: string[] = [];
+      const capture = pino({ level: 'info' }, { write: (l: string) => { lines.push(l); } });
+      const svc = setup({ existing: ['cy@example.com'] });
+      svc.resolveByChannelIdentity.mockImplementation(async (_c: string, id: string) =>
+        (id === 'cy@example.com' ? ({ contactId: 'x', kgNodeId: null } as never) : null));
+      svc.createContactWithKgOutcome.mockImplementation(async () => ({ contact: { id: 'c1', kgNodeId: null } as never, kgNodeCreated: false }));
+      await backfillContacts(
+        { contactService: svc, officeAddresses: noOffice, logger: capture, graph: graph().deps },
+        summary({ correspondents: [person('ann@example.com'), person('cy@example.com')] }),
+      );
+      const done = lines.map((l) => JSON.parse(l) as Record<string, unknown>).find((l) => l.msg === 'deep-dive backfill: knowledge-graph edges written');
+      expect(done).toMatchObject({ written: 0, noNode: 2 });
+    });
+
+    it('reuses an organization node only on an exact domain match', async () => {
+      const lines: string[] = [];
+      const capture = pino({ level: 'debug' }, { write: (l: string) => { lines.push(l); } });
+      const svc = setup();
+      // 'Acme' is acme.com's node. acme.co.uk derives the same label, so createEntity would hand it back.
+      const g = graph({ labelled: { Acme: { id: 'org:acme-com', domain: 'acme.com' } } });
+      await backfillContacts(
+        { contactService: svc, officeAddresses: noOffice, logger: capture, graph: g.deps },
+        summary({ correspondents: [person('ann@acme.com'), person('bob@acme.co.uk')] }),
+      );
+      const members = g.edges.filter((e) => e.type === 'member_of');
+      // The same-domain person reuses the node; the other company's person is not attached to it.
+      expect(members.map((e) => [e.from, e.to])).toEqual([['node:ann@acme.com', 'org:acme-com']]);
+      expect(lines.map((l) => JSON.parse(l) as Record<string, unknown>).some((l) => l.level === 20 && String(l.msg).includes('organization'))).toBe(true);
+    });
+
+    it('sets the domain on the organization nodes it creates', async () => {
+      const svc = setup();
+      const g = graph();
+      await backfillContacts({ contactService: svc, officeAddresses: noOffice, logger, graph: g.deps }, summary({ correspondents: [person('ann@acme.com')] }));
+      expect(g.entityMemory.createEntity).toHaveBeenCalledWith(expect.objectContaining({ type: 'organization', label: 'Acme', properties: { domain: 'acme.com' } }));
+      expect(g.edges.find((e) => e.type === 'member_of')).toMatchObject({ to: 'org:Acme' });
     });
 
     it('a failed edge write is logged and does not stop the others or the contacts', async () => {

@@ -35,6 +35,7 @@ import { isOpenTask } from '../subtasks.js';
 import { backfillContacts, type BackfillDeps } from './backfill.js';
 import { calibrateVoiceDraft, type CalibrationDeps, type CalibrationInput, type CalibrationResult } from './calibration.js';
 import { draftDocuments, DraftError, readDraftInputs, type DraftDeps, type DraftInputs, type DraftKind } from './draft.js';
+import { GOOGLE_DOC_KEY } from '../../google/published-doc.js';
 import { handoffStage } from './handoff.js';
 import { summarise, type HistorySummary } from './history-summary.js';
 import { HEARTBEAT_MINUTES, WINDOW_DAYS } from './limits.js';
@@ -436,8 +437,11 @@ async function storeSummary(deps: RunDeps, summary: HistorySummary): Promise<voi
  * untrusted mail, so no agent's doc-write may rewrite what later stages and the principal trust.
  */
 async function writeConsoleOnlyDoc(deps: RunDeps, path: string, type: string, title: string, body: string): Promise<void> {
-  const frontmatter = { title, [EDITABLE_BY_KEY]: EDITABLE_BY_CONSOLE };
   const existing = await deps.workingDocsRepo.read(path);
+  // A published draft keeps its Google Doc binding when it is regenerated, so a republish updates
+  // the same Doc instead of creating a second one.
+  const binding = existing?.frontmatter?.[GOOGLE_DOC_KEY];
+  const frontmatter = { title, [EDITABLE_BY_KEY]: EDITABLE_BY_CONSOLE, ...(binding !== undefined ? { [GOOGLE_DOC_KEY]: binding } : {}) };
   if (existing === null) {
     await deps.workingDocsRepo.create({ path, type, frontmatter, body, taskId: null });
     return;
