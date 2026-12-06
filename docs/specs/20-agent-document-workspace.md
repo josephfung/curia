@@ -181,8 +181,9 @@ the auto-pin). The document stays the source of truth; the Doc is a formatted co
   silently: the record must be cleared first.
 - New Docs go to Curia's My Drive, shared with no one. There is no folder input: a folder another
   account owns would give that account the Doc outside the sharing tools.
-- Recording the Doc is a write, so publishing passes `doc-write`'s guards: console-only documents,
-  `/shared/` documents the agent does not declare, and the send ledger are refused.
+- Recording the Doc is a write, so publishing passes `doc-write`'s `/shared/` and send-ledger guards.
+  A console-only document is published all the same: the only write is the `google_doc` frontmatter
+  record, and its body and `editable_by` stay untouched.
 
 ## 7. Harness injection & auto-pin
 

@@ -187,12 +187,12 @@ export async function handleMailboxSignInCallback(
   const row = claim.row;
 
   let settled: Settled;
+  const held: Held = {};
   if (claim.status === 'expired') {
     // Review Focus 2: a lapsed link exchanges nothing, even with a valid code in hand.
     log.info({ target: row.target }, 'mailbox sign-in callback: the link had expired');
     settled = done('expired');
   } else {
-    const held: Held = {};
     try {
       settled = await settle(query, row, deps, log, held);
     } catch (err) {
@@ -223,7 +223,11 @@ export async function handleMailboxSignInCallback(
       ...originOf(row),
     }, row.task_event_id ?? undefined));
   } catch (err) {
-    log.error({ ...grantSafeErrorFields(err), outcome: settled.outcome }, 'mailbox sign-in callback: could not publish mailbox_signin.finished');
+    // The onboarding program left the mailbox acknowledgement to the resumed turn this event starts.
+    const msg = held.resumesOnboarding === true
+      ? 'mailbox sign-in callback: could not publish mailbox_signin.finished; the onboarding acknowledgement of the connected mailbox is stalled'
+      : 'mailbox sign-in callback: could not publish mailbox_signin.finished';
+    log.error({ ...grantSafeErrorFields(err), outcome: settled.outcome }, msg);
   }
   // 10. Last, after the mailbox write and its audit rows: the email adapters are wired at boot, so
   // Curia's new grant is picked up by a graceful restart.
@@ -252,6 +256,8 @@ interface Held {
   grantCreatedAt?: Date;
   client?: CallbackClient;
   step?: Step;
+  /** The first principal mailbox was announced as acknowledged by the resumed conversation (#2885). */
+  resumesOnboarding?: boolean;
 }
 
 function isSuccess(o: MailboxSignInOutcome): boolean {
@@ -398,7 +404,7 @@ async function settle(
 
   held.step = row.target === 'principal' ? 'write_principal' : 'write_curia';
   return row.target === 'principal'
-    ? writePrincipal(email, grantId, row, client, deps, log)
+    ? writePrincipal(email, grantId, row, client, deps, log, held)
     : writeCuria(email, grantId, client, deps, log);
 }
 
@@ -410,6 +416,7 @@ async function writePrincipal(
   client: CallbackClient,
   deps: MailboxSignInCallbackDeps,
   log: Logger,
+  held: Held,
 ): Promise<Settled> {
   const admin = deps.principalAdmin!;
   const live = await deps.principalStore.listLive();
@@ -450,6 +457,7 @@ async function writePrincipal(
       // Whether the conversation that sent the link resumes and acknowledges it (#2885).
       const resumes = resumesPrincipalConversation(originOf(row));
       await deps.bus.publish('system', createPrincipalMailboxConnected({ mailboxId: id, ...(resumes ? { resumesConversation: true as const } : {}) }));
+      held.resumesOnboarding = resumes;
     } catch (err) {
       // The mailbox is connected; only the one-time notice is lost. Logged, never undone.
       log.error({ ...grantSafeErrorFields(err), mailboxId: id }, 'mailbox sign-in: could not publish principal_mailbox.connected');

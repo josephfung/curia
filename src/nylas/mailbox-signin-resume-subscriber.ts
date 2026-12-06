@@ -125,6 +125,9 @@ function resumeSkipReason(origin: SignInOrigin): 'restart' | 'no_origin' | 'non_
  * notes the connection without waking a second turn that would say it again.
  */
 export function resumesPrincipalConversation(origin: SignInOrigin): boolean {
+  // VoiceAdapter ignores bus outbound.message, so a resumed voice turn says nothing to the caller:
+  // no resume is predicted there, and the onboarding wake still fires.
+  if (origin.channelId === 'voice') return false;
   return resumeSkipReason(origin) === null && parseOriginator(origin.originator)?.systemRole === 'principal';
 }
 
