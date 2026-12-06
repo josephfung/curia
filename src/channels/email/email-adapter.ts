@@ -461,7 +461,8 @@ export class EmailAdapter implements Channel {
             subject: notification.payload.subject,
             body: notification.payload.body,
           },
-          { skipNotificationOnBlock: true, isSystemNotification: true },
+          // The audience lets an operator notice skip the audience-leak judge (#2885).
+          { skipNotificationOnBlock: true, isSystemNotification: true, systemNoticeAudience: notification.payload.audience },
         );
         if (!result.success) {
           logger.error(

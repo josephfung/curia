@@ -1692,6 +1692,8 @@ export type OutboundJudgeOutcome =
   | 'judged_pass'
   | 'judged_block'
   | 'skipped_principal_sole'
+  // A system notice addressed to the operator, whose job is Curia's own status (#2885).
+  | 'skipped_operator_notice'
   | 'failed_open'
   | 'failed_closed';
 
@@ -1710,9 +1712,9 @@ interface OutboundJudgePayload {
    * `failed_closed` = unreachable + block (closed) — not a model verdict.
    */
   outcome: OutboundJudgeOutcome;
-  /** Configured failMode at decision time (absent for principal-sole skip). */
+  /** Configured failMode at decision time (absent on a skip). */
   failMode?: 'split' | 'open' | 'closed';
-  /** Stable discriminator for non-skip outcomes. Absent on principal-sole skip. */
+  /** Stable discriminator for non-skip outcomes. Absent on a skip. */
   reasonCode?: OutboundJudgeReasonCode;
   /** Short non-sensitive reason (rule name / truncated cause). Never quotes body. */
   reason?: string;

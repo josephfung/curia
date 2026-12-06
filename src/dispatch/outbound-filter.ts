@@ -103,6 +103,11 @@ export interface FilterCheckInput {
   principalIncluded?: boolean;
   principalIsSoleRecipient?: boolean;
   /**
+   * A system notice addressed to the operator alone (#2885), as the gateway decided it. Stage 2
+   * skips it: the operator is the audience for Curia's own status. Every other stage still runs.
+   */
+  operatorNotice?: boolean;
+  /**
    * The gating this send follows (#2312), as the gateway read it from the autonomy config
    * for this call. Overrides the constructed `gating`: the scenario suite pins it per case
    * on one shared filter. Absent: the constructed value, as before.
@@ -685,6 +690,7 @@ export class OutboundContentFilter {
       recipients: input.recipients ?? [],
       principalIncluded: input.principalIncluded ?? false,
       principalIsSoleRecipient: input.principalIsSoleRecipient ?? false,
+      operatorNotice: input.operatorNotice === true,
       // Scenario 34d: the principal's directing message, only on a principal-directed send
       // (both flags must agree, so a stray directive alone releases nothing). Lets Stage 2
       // pass identifiers that message asks to share; secrets and (a)-(c) still block.

@@ -878,6 +878,17 @@ describe('Stage 2 judge delegation', () => {
     expect(calls[2]![0]).not.toHaveProperty('principalDirective');
   });
 
+  it('tells the judge a send is an operator notice only when the gateway says so (#2885)', async () => {
+    const judge: OutboundJudge = { review: vi.fn(async () => []) };
+    const filter = filterWithJudge(judge);
+    const send = { ...BASE_INPUT, content: 'The drafts could not be handed over.', recipients: [armin], principalIncluded: false, principalIsSoleRecipient: false };
+    await filter.check({ ...send, operatorNotice: true });
+    await filter.check(send);
+    const calls = vi.mocked(judge.review).mock.calls;
+    expect(calls[0]![0].operatorNotice).toBe(true);
+    expect(calls[1]![0].operatorNotice).toBe(false);
+  });
+
   it('Stage 2 is a no-op pass when no judge is configured (back-compat)', async () => {
     const filter = createTestFilter(); // no judge
     const result = await filter.check({

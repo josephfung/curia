@@ -3851,6 +3851,48 @@ describe('isSystemNotification option on send()', () => {
     expect(result.blockedRules).toEqual(['test-rule']);
     expect(mocks.nylasClient.sendMessage).not.toHaveBeenCalled();
   });
+
+  // #2885: an operator notice is about Curia's own status, which is what the audience-leak judge
+  // blocks; the filter is told, so Stage 2 skips it. Every other stage still runs.
+  describe('operator notices', () => {
+    function gatewayFor(mocks: ReturnType<typeof createMocks>): OutboundGateway {
+      return new OutboundGateway({
+        nylasClients: new Map([['curia', mocks.nylasClient]]),
+        contactService: mocks.contactService,
+        contentFilter: mocks.contentFilter,
+        bus: mocks.bus,
+        principalIdentities: [makePrincipalIdentity('ceo@example.com')],
+        logger: mocks.logger,
+      });
+    }
+    const notice = { channel: 'email' as const, to: 'operator@example.com', subject: 'Curia onboarding', body: 'The drafts could not be handed over.' };
+    const operatorNoticeFlag = (mocks: ReturnType<typeof createMocks>): unknown =>
+      ((mocks.contentFilter.check as ReturnType<typeof vi.fn>).mock.calls[0]![0] as { operatorNotice?: unknown }).operatorNotice;
+
+    it('marks a system notice addressed to the operator, and still runs the filter', async () => {
+      const mocks = createMocks();
+      const result = await gatewayFor(mocks).send(notice, { isSystemNotification: true, systemNoticeAudience: 'operator' });
+      expect(result.success).toBe(true);
+      expect(mocks.contentFilter.check).toHaveBeenCalledOnce();
+      expect(operatorNoticeFlag(mocks)).toBe(true);
+    });
+
+    it.each([
+      ['a principal-routed system notice', { isSystemNotification: true, systemNoticeAudience: 'principal' as const }],
+      ['an agent send that claims the operator audience', { systemNoticeAudience: 'operator' as const }],
+      ['a system notice with no audience', { isSystemNotification: true }],
+    ])('does not mark %s', async (_name, options) => {
+      const mocks = createMocks();
+      await gatewayFor(mocks).send(notice, options);
+      expect(operatorNoticeFlag(mocks)).toBeUndefined();
+    });
+
+    it('does not mark an operator notice that copies anyone else', async () => {
+      const mocks = createMocks();
+      await gatewayFor(mocks).send({ ...notice, cc: ['someone@example.com'] }, { isSystemNotification: true, systemNoticeAudience: 'operator' });
+      expect(operatorNoticeFlag(mocks)).toBeUndefined();
+    });
+  });
 });
 
 // ---------------------------------------------------------------------------
