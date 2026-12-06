@@ -13,7 +13,8 @@
 //      account that already has one, so a "stray" grant may be a live mailbox's or another
 //      integration's; a grant of unknown age is kept.
 //   7-8. Write through the existing registries: PrincipalMailboxAdmin for the principal (live at
-//      once), email_accounts plus a controlled restart for Curia. An agent-minted Curia link is
+//      once), email_accounts plus a controlled restart for Curia (its first mailbox also turns the
+//      email channel on, so that restart starts it, #2888). An agent-minted Curia link is
 //      refused once Curia has any email account (R8, rechecked here: a link minted during setup
 //      must not add a second mailbox after the first one connected).
 //   9. Publish mailbox_signin.finished with the token's origin, so the agent that sent the link
@@ -34,6 +35,7 @@ import {
 import { NylasAppError, type NylasAppClient, type NylasGrantInfo } from './app-client.js';
 import { nylasApiUri, type NylasRegion } from './region.js';
 import {
+  bootHadNoNylasKey,
   MAILBOX_SIGNIN_SCOPES,
   mailboxSignInCallbackUrl,
   nylasRestartRequired,
@@ -85,7 +87,8 @@ export interface MailboxSignInCallbackDeps {
   /** Live read of the Nylas region. */
   readRegion: () => Promise<NylasRegion>;
   /** The key and region the process booted with: a sign-in waits for a restart after either
-   *  changes (R11), since the mailbox it connects would be served with the boot values. */
+   *  changes (R11), since the mailbox it connects would be served with the boot values. Curia's
+   *  own sign-in may use the first key on a boot that had none: it restarts Curia (#2888). */
   boot: NylasBootConfig;
   appOrigin: string | undefined;
   makeClient: (apiKey: string, apiUri: string) => CallbackClient;
@@ -98,6 +101,12 @@ export interface MailboxSignInCallbackDeps {
   /** Starts the graceful shutdown (SIGTERM, as POST /api/system/restart does) after the delay, so
    *  the email adapters drain and the supervisor brings the process back with the new mailbox. */
   scheduleRestart: (delayMs: number) => void;
+  /**
+   * Install and enable the email channel, if it is not on (#2888). Called after Curia's first
+   * mailbox connects, before the restart, so the restarted Curia starts it without a second,
+   * manual restart. Absent: the channel is left as it is (the Setup page turns it on itself).
+   */
+  turnOnEmailChannel?: () => Promise<void>;
   logger: Logger;
 }
 
@@ -319,7 +328,7 @@ async function settle(
     log.warn({ reason: 'no_api_key_or_origin' }, 'mailbox sign-in callback: sign-in is not ready');
     return done('failed');
   }
-  if (nylasRestartRequired(apiKey, region, deps.boot)) {
+  if (nylasRestartRequired(apiKey, region, deps.boot, row.target)) {
     log.warn({ reason: 'restart_required' }, 'mailbox sign-in callback: the Nylas key or region changed since boot; restart Curia');
     return done('failed');
   }
@@ -468,8 +477,11 @@ async function writeCuria(
     const secretName = emailAccountGrantSecretName(existing.name);
     const stored = (await deps.secrets.get(secretName))?.trim();
     // Nylas returns the same grant id for an account that already has one: nothing to change,
-    // so no write, no audit and no restart.
-    if (stored === grantId && existing.enabled) return done('reconnected');
+    // so no write, no audit and no restart. Unless Curia booted with no key (#2888): then no
+    // mailbox is served yet, and only a restart starts it.
+    if (stored === grantId && existing.enabled) {
+      return done('reconnected', bootHadNoNylasKey(deps.boot) ? { restartScheduled: true } : {});
+    }
     if (stored !== grantId) {
       // Grant first, then enable: a failed vault write leaves the account as it was.
       if (!(await auditSecretRequested(deps, log, secretName))) return done('failed');
@@ -481,6 +493,8 @@ async function writeCuria(
     if (stored && stored !== grantId) await revokeIfUnused(stored, client, deps, log, 'previous');
     outcome = 'reconnected';
   } else {
+    // Curia's first mailbox, read before the insert: only then is the email channel turned on.
+    const first = (await deps.emailAccounts.list()).length === 0;
     // The row first: its name (and so the vault key) is only known once the insert wins one.
     const created = await deps.emailAccounts.createForAddress(email, { createdBy: CREATED_BY, preferName: PRIMARY_CURIA_ACCOUNT });
     const secretName = emailAccountGrantSecretName(created.name);
@@ -497,12 +511,28 @@ async function writeCuria(
     }
     await auditSecretCompleted(deps, log, secretName);
     log.info({ account: created.name }, "Curia's email account connected by hosted sign-in");
+    if (first) await turnOnEmailChannel(deps, log);
     outcome = 'connected';
   }
 
   // The email adapters are wired at boot, so the new grant is picked up by a restart. It is
   // scheduled by the caller, after the finished event (step 10).
   return done(outcome, { restartScheduled: true });
+}
+
+/**
+ * Turn the email channel on for Curia's first mailbox, ahead of the restart (#2888). The mailbox
+ * is connected either way, so a failure does not fail the sign-in: it is logged, and the Setup
+ * page's Email step (or Settings → Channels) turns the channel on instead. Never throws.
+ */
+async function turnOnEmailChannel(deps: MailboxSignInCallbackDeps, log: Logger): Promise<void> {
+  if (deps.turnOnEmailChannel === undefined) return;
+  try {
+    await deps.turnOnEmailChannel();
+    log.info('mailbox sign-in: the email channel is on for Curia\'s first mailbox');
+  } catch (err) {
+    log.error({ ...errorFields(err) }, 'mailbox sign-in: could not turn the email channel on; turn it on under Settings → Channels → Email');
+  }
 }
 
 /** True unless it is known that Curia has no email account yet (fail closed, as mint does). */

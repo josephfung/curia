@@ -185,6 +185,22 @@ describe('checkNylasSignIn', () => {
     expect(makeClient).not.toHaveBeenCalled();
   });
 
+  it('a principal sign-in waits for the restart after a first key: its mailbox is served at once, with the boot key', async () => {
+    expect(await run({}, { target: 'principal', boot: { apiKey: undefined, region: 'us' } })).toMatchObject({ reason: 'restart_required' });
+  });
+
+  it("Curia's own sign-in may use a key saved after a boot that had none, in any region: it restarts Curia (#2888)", async () => {
+    const makeClient = vi.fn(() => fakeClient());
+    const r = await run({}, { target: 'curia', readRegion: async () => 'eu', boot: { apiKey: undefined, region: 'us' }, makeClient });
+    expect(r).toMatchObject({ ready: true, region: 'eu' });
+    expect(makeClient).toHaveBeenCalledWith('key', 'https://api.eu.nylas.com');
+  });
+
+  it("Curia's own sign-in still waits for the restart when the key changed from the one Curia booted with", async () => {
+    expect(await run({}, { target: 'curia', boot: { apiKey: 'old-key', region: 'us' } })).toMatchObject({ reason: 'restart_required' });
+    expect(await run({}, { target: 'curia', readRegion: async () => 'eu', boot: { apiKey: 'key', region: 'us' } })).toMatchObject({ reason: 'restart_required' });
+  });
+
   it('restart_required when the live key differs from the boot key', async () => {
     expect(await run({}, { boot: { apiKey: 'old-key', region: 'us' } })).toMatchObject({ reason: 'restart_required' });
   });

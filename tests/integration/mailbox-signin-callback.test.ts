@@ -63,6 +63,7 @@ describeIf('mailbox sign-in callback', () => {
   let deleteGrant: Mock<NylasAppClient['deleteGrant']>;
   let getApplication: Mock<NylasAppClient['getApplication']>;
   let scheduleRestart: Mock<(delayMs: number) => void>;
+  let turnOnEmailChannel: Mock<() => Promise<void>>;
   let secretsSet: Mock<(name: string, value: string) => Promise<void>>;
   /** Every (key, base URL) the admin's grant lookup used. */
   let lookups: Array<{ apiKey: string; apiUri: string }>;
@@ -127,6 +128,7 @@ describeIf('mailbox sign-in callback', () => {
       return { ...g, createdAt: createdAt.has(grantId) ? createdAt.get(grantId) : new Date(Date.now() + 60_000) };
     });
     scheduleRestart = vi.fn<(delayMs: number) => void>(() => { sequence.push('restart'); });
+    turnOnEmailChannel = vi.fn<() => Promise<void>>(async () => { sequence.push('email-channel'); });
 
     secretsSet = vi.fn<(name: string, value: string) => Promise<void>>(async (name, value) => { vault.set(name, value); });
     const secrets = {
@@ -193,6 +195,7 @@ describeIf('mailbox sign-in callback', () => {
         publishDetached: async (_layer, event) => { published.push(event); detached.push(event.type); sequence.push(event.type); },
       },
       scheduleRestart,
+      turnOnEmailChannel,
       logger,
     };
   });
@@ -852,6 +855,8 @@ describeIf('mailbox sign-in callback', () => {
     const res = await handleMailboxSignInCallback({ state: await token({ target: 'curia', expectedEmail: null, origin: false }), code: 'code-1' }, deps);
     expect(res).toMatchObject({ outcome: 'connected', restartScheduled: true });
     expect((await repo.list())).toHaveLength(2);
+    // Only Curia's first mailbox turns the email channel on; an operator may have turned it off since.
+    expect(turnOnEmailChannel).not.toHaveBeenCalled();
   });
 
   it('an agent-minted Curia link is refused when the account list cannot be read (fail closed, R8)', async () => {
@@ -866,11 +871,40 @@ describeIf('mailbox sign-in callback', () => {
     expect(exchangeCode).not.toHaveBeenCalled();
   });
 
-  it('the Curia restart is scheduled last, after the grant audit and the finished event', async () => {
+  it('Curia\'s first mailbox turns the email channel on, and the restart is scheduled last (#2888)', async () => {
     nylasGrant('code-1', 'grant-curia-0036', 'assistant@office.com');
     const res = await handleMailboxSignInCallback({ state: await token({ target: 'curia', expectedEmail: null }), code: 'code-1' }, deps);
     expect(res).toMatchObject({ outcome: 'connected', restartScheduled: true });
-    expect(sequence).toEqual(['secret.changed', 'secret.changed', 'mailbox_signin.finished', 'restart']);
+    // The channel is on before the restart, so the restarted Curia starts the mailbox.
+    expect(sequence).toEqual(['secret.changed', 'secret.changed', 'email-channel', 'mailbox_signin.finished', 'restart']);
+  });
+
+  it('an email channel that cannot be turned on is logged; the mailbox stays connected and Curia still restarts', async () => {
+    nylasGrant('code-1', 'grant-curia-0038', 'assistant@office.com');
+    turnOnEmailChannel.mockRejectedValueOnce(new Error('db down'));
+    const res = await handleMailboxSignInCallback({ state: await token({ target: 'curia', expectedEmail: null }), code: 'code-1' }, deps);
+    expect(res).toMatchObject({ outcome: 'connected', restartScheduled: true });
+    expect((await repo.list()).map((a) => a.name)).toEqual(['curia']);
+    expect(logLines.some((l) => l['level'] === 50 && String(l['msg']).includes('could not turn the email channel on'))).toBe(true);
+  });
+
+  it("Curia's own sign-in uses a key saved after a boot that had none, and restarts (#2888)", async () => {
+    nylasGrant('code-1', 'grant-curia-0039', 'assistant@office.com');
+    deps = { ...deps, boot: { apiKey: undefined, region: 'us' }, readRegion: async () => 'eu' };
+    const res = await handleMailboxSignInCallback({ state: await token({ target: 'curia', expectedEmail: null }), code: 'code-1' }, deps);
+    expect(res).toMatchObject({ outcome: 'connected', target: 'curia', restartScheduled: true });
+    expect(exchangeCode).toHaveBeenCalledOnce();
+    expect(vault.get(emailAccountGrantSecretName('curia'))).toBe('grant-curia-0039');
+  });
+
+  it('a re-auth with nothing to change still restarts on a boot that had no key: nothing serves the mailbox yet', async () => {
+    await repo.create({ name: 'curia', selfEmail: 'assistant@office.com' });
+    vault.set(emailAccountGrantSecretName('curia'), 'grant-curia-0006');
+    nylasGrant('code-1', 'grant-curia-0006', 'assistant@office.com');
+    deps = { ...deps, boot: { apiKey: undefined, region: 'us' } };
+    const res = await handleMailboxSignInCallback({ state: await token({ target: 'curia', expectedEmail: null, origin: false }), code: 'code-1' }, deps);
+    expect(res).toMatchObject({ outcome: 'reconnected', restartScheduled: true });
+    expect(scheduleRestart).toHaveBeenCalledOnce();
   });
 
   it('a restart that cannot be scheduled is reported as not scheduled', async () => {

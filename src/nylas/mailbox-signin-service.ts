@@ -111,8 +111,8 @@ export interface MailboxSignInMinter {
 export interface MailboxSignInServiceDeps {
   pool: DbPool;
   logger: Logger;
-  /** Live readiness, asked on every mint. */
-  readiness: () => Promise<NylasSignInReadiness>;
+  /** Live readiness for the link's target, asked on every mint. */
+  readiness: (target: SignInTarget) => Promise<NylasSignInReadiness>;
   /** The console's public origin (APP_ORIGIN); the link is built from it. */
   appOrigin: string | undefined;
   /** The principal's verified email addresses and the designated primary (or null), read at mint
@@ -205,7 +205,7 @@ export class MailboxSignInService implements MailboxSignInMinter {
     if (args.target === 'principal' && this.deps.isFallbackActive && (await this.deps.isFallbackActive())) {
       throw new MailboxSignInUnavailableError('migration_pending', MIGRATION_PENDING_DETAIL);
     }
-    const readiness = await this.deps.readiness();
+    const readiness = await this.deps.readiness(args.target);
     if (!readiness.ready) throw new MailboxSignInUnavailableError(readiness.reason, readiness.detail);
     const origin = this.deps.appOrigin;
     // Readiness already requires an https origin; this narrows the type and guards a drift.

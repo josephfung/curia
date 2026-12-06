@@ -405,7 +405,7 @@ describe('Email step — Nylas sign-in (#2863)', () => {
     const calls: string[] = [];
     vi.stubGlobal('fetch', vi.fn(async (path: string, init?: RequestInit) => {
       calls.push(`${init?.method ?? 'GET'} ${path}`);
-      if (path === '/api/registry/nylas/signin') {
+      if (path === '/api/registry/nylas/signin?target=curia') {
         return json(200, registered
           ? { ready: true, region: 'us', callbackUrl: 'https://curia.example/api/mailbox-signin/callback', environment: 'sandbox' }
           : { ready: false, reason: 'callback_unregistered', detail: 'Register the sign-in callback URL with Nylas.', region: 'us',
@@ -422,6 +422,31 @@ describe('Email step — Nylas sign-in (#2863)', () => {
     for (let i = 0; i < 5; i++) await settle();
     expect(calls).toContain('POST /api/registry/nylas/callback');
     expect(page.host.textContent).toContain('Ready.');
+    const connect = Array.from(page.host.querySelectorAll('button')).find((b) => b.textContent === 'Connect with Google');
+    expect(connect?.disabled).toBe(false);
+  });
+
+  it("a key saved on this boot turns Connect with Google on for Curia's mailbox, with no restart first (#2888)", async () => {
+    const calls: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (path: string, init?: RequestInit) => {
+      calls.push(`${init?.method ?? 'GET'} ${path}`);
+      // The server: ready for Curia's own sign-in, a restart away for the principal's.
+      if (path === '/api/registry/nylas/signin?target=curia') {
+        return json(200, { ready: true, region: 'us', callbackUrl: 'https://curia.example/api/mailbox-signin/callback', environment: 'sandbox' });
+      }
+      if (path.startsWith('/api/registry/nylas/signin?')) {
+        return json(200, { ready: false, reason: 'restart_required', detail: 'Restart Curia to finish setting up sign-in.', region: 'us' });
+      }
+      return json(200, {});
+    }));
+    const page = newPage();
+    page.root = createRoot(page.host);
+    await act(async () => {
+      page.root!.render(<EmailStep task={undefined} principal="Dana" onSaved={async () => {}} onContinue={() => {}} />);
+    });
+    for (let i = 0; i < 5; i++) await settle();
+    expect(calls.filter((c) => c.startsWith('GET /api/registry/nylas/signin?')).every((c) => c.endsWith('target=curia'))).toBe(true);
+    expect(page.host.textContent).not.toContain('Restart Curia');
     const connect = Array.from(page.host.querySelectorAll('button')).find((b) => b.textContent === 'Connect with Google');
     expect(connect?.disabled).toBe(false);
   });

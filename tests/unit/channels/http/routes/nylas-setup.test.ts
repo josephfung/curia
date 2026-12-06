@@ -109,6 +109,16 @@ describe('nylas-setup routes', () => {
     });
   });
 
+  it("GET /signin?target=curia: a key saved after a boot that had none is ready for Curia's own mailbox only (#2888)", async () => {
+    const { opts } = setup({ boot: { apiKey: undefined, region: 'us' } });
+    await build(opts);
+    expect((await req('GET', '/api/registry/nylas/signin?target=curia')).json()).toMatchObject({ ready: true });
+    // A principal mailbox (the default) still waits for the restart.
+    expect((await req('GET', '/api/registry/nylas/signin')).json()).toMatchObject({ ready: false, reason: 'restart_required' });
+    expect((await req('GET', '/api/registry/nylas/signin?target=principal')).json()).toMatchObject({ ready: false, reason: 'restart_required' });
+    expect((await req('GET', '/api/registry/nylas/signin?target=someone')).statusCode).toBe(400);
+  });
+
   it('GET /signin, when not ready, reports the saved region', async () => {
     const { opts } = setup({}, { 'channel.email.nylas_region': 'eu' });
     await build(opts);

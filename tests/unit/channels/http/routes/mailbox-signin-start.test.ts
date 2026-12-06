@@ -28,12 +28,13 @@ async function build(opts: {
   apiKey?: string | undefined;
   rateLimit?: boolean;
   peekCalls?: string[];
+  readinessTargets?: string[];
 }): Promise<FastifyInstance> {
   const app = Fastify();
   if (opts.rateLimit) await app.register(rateLimit, { max: 1000, timeWindow: '1 minute' });
   await app.register(mailboxSignInRoutes, {
     signIn: { peek: async (t: string) => { opts.peekCalls?.push(t); return opts.peek; } },
-    readiness: async () => opts.readiness ?? READY,
+    readiness: async (target) => { opts.readinessTargets?.push(target); return opts.readiness ?? READY; },
     readApiKey: async () => ('apiKey' in opts ? opts.apiKey : 'nyk_test'),
     appOrigin: ORIGIN,
     logger: createSilentLogger(),
@@ -64,6 +65,13 @@ describe('GET /api/mailbox-signin/start/:token', () => {
     const res = await app.inject({ method: 'GET', url: '/api/mailbox-signin/start/T' });
     expect(res.statusCode).toBe(302);
     expect(new URL(res.headers.location as string).searchParams.has('login_hint')).toBe(false);
+  });
+
+  it("asks readiness for the link's own target: Curia's sign-in may use a first key (#2888)", async () => {
+    const readinessTargets: string[] = [];
+    app = await build({ peek: row({ target: 'curia', expected_email: null }), readinessTargets });
+    await app.inject({ method: 'GET', url: '/api/mailbox-signin/start/T' });
+    expect(readinessTargets).toEqual(['curia']);
   });
 
   it('uses the EU host for an EU application', async () => {

@@ -22,7 +22,7 @@ import {
   mailboxSignInCallbackUrl,
   type NylasSignInReadiness,
 } from '../../../nylas/signin-readiness.js';
-import type { MailboxSignInService } from '../../../nylas/mailbox-signin-service.js';
+import type { MailboxSignInService, SignInTarget } from '../../../nylas/mailbox-signin-service.js';
 import type {
   MailboxSignInCallbackQuery,
   MailboxSignInCallbackResult,
@@ -31,8 +31,8 @@ import type {
 export interface MailboxSignInRouteOptions {
   /** Only what the start route needs; the callback adds consume. */
   signIn: Pick<MailboxSignInService, 'peek'>;
-  /** Live readiness; supplies the application id (client_id) and region. */
-  readiness: () => Promise<NylasSignInReadiness>;
+  /** Live readiness for a link's target; supplies the application id (client_id) and region. */
+  readiness: (target: SignInTarget) => Promise<NylasSignInReadiness>;
   /** Live read of the Nylas API key, to build the region-correct client. */
   readApiKey: () => Promise<string | undefined>;
   appOrigin: string | undefined;
@@ -94,7 +94,7 @@ export async function mailboxSignInRoutes(
       if (typeof row === 'string') return reply.redirect(donePage(row));
 
       // Re-check at click time: the key or the Nylas application can change after the link was minted.
-      const state = await readiness();
+      const state = await readiness(row.target);
       const apiKey = await readApiKey();
       if (!state.ready || appOrigin === undefined || apiKey === undefined) {
         logger.warn({ reason: state.ready ? 'no_api_key' : state.reason }, 'mailbox sign-in start refused: sign-in not ready');

@@ -3,10 +3,15 @@ import { apiFetch } from '../api.js';
 
 // "Connect with Google" (#2361): mints a single-use sign-in link through the console route and
 // sends the browser to it (same tab; Nylas hosted auth then returns to /mailbox-signin/done).
-// Readiness is read from GET /api/registry/nylas/signin; while it is not ready the button is
-// disabled and the reason is shown under it. No token is stored: the URL is navigated to and dropped.
+// Readiness is read from GET /api/registry/nylas/signin for the button's own target (Curia's
+// mailbox may use a key saved on this boot, a principal's may not, #2888); while it is not ready
+// the button is disabled and the reason is shown under it. No token is stored: the URL is
+// navigated to and dropped.
 
 interface Readiness { ready: boolean; detail?: string; failed?: boolean }
+
+/** What the Nylas setup panel announces: its result, and the target it was checked for. */
+export interface ReadinessAnnouncement { ready: boolean; detail?: string; target?: 'principal' | 'curia' }
 
 /**
  * The console page a same-tab sign-in started from, kept in this tab's sessionStorage so the
@@ -61,7 +66,7 @@ export function ConnectWithGoogle({ target, label, address, disabled = false, bu
   const check = useCallback(async () => {
     const seq = ++checkSeq.current;
     try {
-      const res = await apiFetch('/api/registry/nylas/signin');
+      const res = await apiFetch(`/api/registry/nylas/signin?target=${target}`);
       if (!res.ok) throw new Error(await errorText(res));
       const d = await res.json() as Readiness;
       if (mounted.current && seq === checkSeq.current) setReadiness(d);
@@ -71,15 +76,20 @@ export function ConnectWithGoogle({ target, label, address, disabled = false, bu
         setReadiness({ ready: false, failed: true, detail: 'Could not check whether Google sign-in is set up.' });
       }
     }
-  }, []);
+  }, [target]);
 
   useEffect(() => {
     mounted.current = true;
     void check();
-    // The Nylas setup panel (same page) announces its result so this button follows it.
+    // The Nylas setup panel (same page) announces its result so this button follows it. A result
+    // checked for the other target may not hold for this one, so the button checks its own again.
     const onChange = (ev: Event) => {
-      const d = (ev as CustomEvent<Readiness | undefined>).detail;
+      const d = (ev as CustomEvent<ReadinessAnnouncement | undefined>).detail;
       if (!d || typeof d.ready !== 'boolean') return;
+      if (d.target !== undefined && d.target !== target) {
+        void check();
+        return;
+      }
       checkSeq.current++; // supersede any check still in flight
       setReadiness({ ready: d.ready, detail: d.detail });
     };
@@ -89,7 +99,7 @@ export function ConnectWithGoogle({ target, label, address, disabled = false, bu
       abortRef.current?.abort();
       window.removeEventListener(SIGNIN_READINESS_EVENT, onChange);
     };
-  }, [check]);
+  }, [check, target]);
 
   async function connect() {
     setBusy(true);
