@@ -99,6 +99,35 @@ export function mailboxSignInResumeLine(outcome: MailboxSignInOutcome, target: S
   return `The mailbox sign-in for ${whose(target)} did not connect: ${reason(outcome, opts.clientId, opts.operatorNotified === true)} ${FRESH_LINK}${after}.`;
 }
 
+/** Where a sign-in link was sent from, as its token row and mailbox_signin.finished carry it. */
+export interface SignInOrigin {
+  agentId?: string;
+  conversationId?: string;
+  channelId?: string;
+  resumeToken?: string;
+  originator?: Record<string, unknown>;
+  restartScheduled?: boolean;
+}
+
+/** Why a finished sign-in resumes no agent, or null when it resumes one. */
+function resumeSkipReason(origin: SignInOrigin): 'restart' | 'no_origin' | 'non_deliverable' | 'bad_token' | null {
+  // R6: Curia exits a few seconds after connecting its own mailbox; a resumed turn would be cut off.
+  if (origin.restartScheduled === true) return 'restart';
+  if (!origin.agentId || !origin.conversationId || !origin.channelId) return 'no_origin';
+  if (NON_DELIVERABLE_CHANNELS.has(origin.channelId)) return 'non_deliverable';
+  if (origin.resumeToken && !decodeResumeToken(origin.resumeToken)) return 'bad_token';
+  return null;
+}
+
+/**
+ * True when this subscriber will resume a conversation the principal started for this sign-in
+ * (#2885). That turn tells the principal the mailbox is connected, so the onboarding program
+ * notes the connection without waking a second turn that would say it again.
+ */
+export function resumesPrincipalConversation(origin: SignInOrigin): boolean {
+  return resumeSkipReason(origin) === null && parseOriginator(origin.originator)?.systemRole === 'principal';
+}
+
 export interface MailboxSignInResumeSubscriberDeps {
   bus: EventBus;
   logger: Logger;
@@ -132,7 +161,7 @@ export class MailboxSignInResumeSubscriber {
       this.log.info({ eventId: event.id }, 'mailbox_signin.finished already handled — skipping duplicate');
       return;
     }
-    const { target, outcome, conversationId, agentId, channelId, taskEventId, resumeToken, originator, restartScheduled } = event.payload;
+    const { target, outcome, conversationId, agentId, channelId, taskEventId, resumeToken, originator } = event.payload;
 
     // Marked before any await so a re-delivery during the notice cannot notify twice.
     this.markDispatched(event.id);
@@ -144,20 +173,27 @@ export class MailboxSignInResumeSubscriber {
       operatorNotified = await this.notifyAdminBlocked(target, clientId, event.id);
     }
 
-    // R6: Curia exits a few seconds after connecting its own mailbox; a resumed turn would be cut
-    // off mid-reply. The console's done page tells the operator instead.
-    if (restartScheduled === true) {
-      this.log.info({ eventId: event.id, outcome, agentId }, 'mailbox_signin.finished precedes a restart — not resuming an agent');
-      return;
+    // One rule decides whether a resume happens, shared with resumesPrincipalConversation (#2885).
+    const skip = resumeSkipReason(event.payload);
+    switch (skip) {
+      case 'restart':
+        // R6: the console's done page tells the operator instead.
+        this.log.info({ eventId: event.id, outcome, agentId }, 'mailbox_signin.finished precedes a restart — not resuming an agent');
+        return;
+      case 'no_origin':
+        this.log.info({ eventId: event.id, outcome, hasAgentId: !!agentId }, 'mailbox_signin.finished has no routable origin — not resuming an agent');
+        return;
+      case 'non_deliverable':
+        this.log.warn({ eventId: event.id, agentId, channelId }, 'mailbox_signin.finished came from a non-user-facing channel — cannot deliver a resume there; skipping');
+        return;
+      case 'bad_token':
+        this.log.warn({ eventId: event.id, agentId, tokenLength: resumeToken?.length ?? 0 }, 'mailbox_signin.finished carried a resume_token that could not be decoded — not resuming');
+        return;
+      case null:
+        break;
     }
-    if (!agentId || !conversationId || !channelId) {
-      this.log.info({ eventId: event.id, outcome, hasAgentId: !!agentId }, 'mailbox_signin.finished has no routable origin — not resuming an agent');
-      return;
-    }
-    if (NON_DELIVERABLE_CHANNELS.has(channelId)) {
-      this.log.warn({ eventId: event.id, agentId, channelId }, 'mailbox_signin.finished came from a non-user-facing channel — cannot deliver a resume there; skipping');
-      return;
-    }
+    // Narrowed by resumeSkipReason returning null; checked again for the compiler.
+    if (!agentId || !conversationId || !channelId) return;
 
     // A restart-bound event returned above (R6), so this line never promises a restart (J).
     const line = mailboxSignInResumeLine(outcome, target, {
@@ -167,10 +203,7 @@ export class MailboxSignInResumeSubscriber {
     let content: string;
     if (resumeToken) {
       const decoded = decodeResumeToken(resumeToken);
-      if (!decoded) {
-        this.log.warn({ eventId: event.id, agentId, tokenLength: resumeToken.length }, 'mailbox_signin.finished carried a resume_token that could not be decoded — not resuming');
-        return;
-      }
+      if (!decoded) return; // resumeSkipReason already returned 'bad_token' for this token.
       content =
         `${line}\n\nThe specialist '${decoded.agent}' sent the sign-in link and paused waiting for it. ` +
         `Re-delegate to '${decoded.agent}' to continue, passing this resume_token EXACTLY as given ` +

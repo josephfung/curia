@@ -130,6 +130,19 @@ describe('OnboardingSubscribers', () => {
     expect(t.scheduler.enqueueTaskWake).toHaveBeenCalledTimes(1);
   });
 
+  it('mailbox connected from a link the principal’s conversation sent notes the task but does not wake it (#2885)', async () => {
+    // That conversation resumes on mailbox_signin.finished and says so itself: a second wake here
+    // sent a second "your mailbox is connected" message.
+    const t = await setup({ open: true });
+    await t.fire(createPrincipalMailboxConnected({ mailboxId: 'personal', resumesConversation: true }));
+    expect(t.startOnce).toHaveBeenCalledTimes(1);
+    expect(t.taskRepo.updateTask).toHaveBeenCalledWith('t1', {
+      progressNote: expect.stringMatching(/^Mailbox connected \(personal\): .*the conversation that sent the sign-in link/),
+    });
+    expect(t.scheduler.enqueueTaskWake).not.toHaveBeenCalled();
+    expect(t.scheduler.runTaskWakeEarly).not.toHaveBeenCalled();
+  });
+
   it('mailbox connected with onboarding open starts the deep dive', async () => {
     const t = await setup({ open: true });
     await t.fire(connected());

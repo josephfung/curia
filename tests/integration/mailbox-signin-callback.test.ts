@@ -267,7 +267,8 @@ describeIf('mailbox sign-in callback', () => {
     expect(live[0]).toMatchObject({ id: 'example', label: 'Work', address: 'boss@example.com', isDefault: true });
     expect(vault.get(principalMailboxGrantSecretName('example'))).toBe('grant-boss-0001');
     expect(ofType('principal_mailbox.connected')).toHaveLength(1);
-    expect(ofType('principal_mailbox.connected')[0]!.payload).toEqual({ mailboxId: 'example' });
+    // The link came from the principal's conversation, which resumes and says so itself (#2885).
+    expect(ofType('principal_mailbox.connected')[0]!.payload).toEqual({ mailboxId: 'example', resumesConversation: true });
     // Audited through the console's two-stage event, attributed to the sign-in callback.
     expect(ofType('principal_mailbox.changed').map((e) => (e.payload as { stage: string }).stage)).toEqual(['requested', 'completed']);
     expect(ofType('principal_mailbox.changed')[0]!.payload).toMatchObject({ action: 'add', mailboxId: 'example', initiatedBy: 'signin_callback' });
@@ -501,6 +502,8 @@ describeIf('mailbox sign-in callback', () => {
     });
     // The first-ever rule is unchanged.
     expect(ofType('principal_mailbox.connected')).toHaveLength(1);
+    // A console link resumes no conversation, so onboarding wakes itself (#2885).
+    expect(ofType('principal_mailbox.connected')[0]!.payload).toEqual({ mailboxId: 'acme' });
     const payload = expectOneFinished('connected');
     expect(payload).not.toHaveProperty('agentId');
     expect(deleteGrant).not.toHaveBeenCalled();

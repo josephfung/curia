@@ -1239,6 +1239,12 @@ interface PrincipalMailboxChangedPayload {
 // end in mailbox_signin.finished. Audit-only. Carries the mailbox id — NEVER a grant id or an address.
 interface PrincipalMailboxConnectedPayload {
   mailboxId: string;
+  /**
+   * The sign-in link came from a conversation the principal started, and mailbox_signin.finished
+   * resumes it (resumesPrincipalConversation): that turn acknowledges the connection, so the
+   * onboarding program does not wake a second one (#2885). Absent: nothing resumes.
+   */
+  resumesConversation?: true;
 }
 
 // PairingInvitationRedeemedPayload — a phone redeemed the phone app invitation link (#2360). Carries

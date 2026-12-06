@@ -10,6 +10,7 @@ import { encodeResumeToken } from '../../../src/agents/resume-token.js';
 import {
   MailboxSignInResumeSubscriber,
   mailboxSignInResumeLine,
+  resumesPrincipalConversation,
   type MailboxSignInResumeSubscriberDeps,
 } from '../../../src/nylas/mailbox-signin-resume-subscriber.js';
 import { MAILBOX_SIGNIN_OUTCOMES } from '../../../src/nylas/signin-outcome.js';
@@ -111,6 +112,38 @@ describe('mailboxSignInResumeLine', () => {
     expect(restarting).toContain("Curia's own mailbox");
     expect(restarting).toMatch(/restart/i);
     expect(mailboxSignInResumeLine('reconnected', 'curia')).not.toMatch(/restart/i);
+  });
+});
+
+describe('resumesPrincipalConversation (#2885)', () => {
+  const origin = {
+    conversationId: 'signal:+15555550100',
+    channelId: 'signal',
+    agentId: 'coordinator',
+    originator: ORIGINATOR,
+  };
+
+  it('is true for a link sent from the principal’s own conversation', () => {
+    expect(resumesPrincipalConversation(origin)).toBe(true);
+    expect(resumesPrincipalConversation({ ...origin, resumeToken: encodeResumeToken({ agent: 'setup-wizard', originalTask: 'connect the mailbox', context: 'waiting for the sign-in' }) })).toBe(true);
+  });
+
+  it.each([
+    ['a console-started sign-in (no origin)', {}],
+    ['a link with no agent', { ...origin, agentId: undefined }],
+    ['an internal channel', { ...origin, channelId: 'scheduler' }],
+    ['a restart-bound sign-in', { ...origin, restartScheduled: true }],
+    ['a resume token that does not decode', { ...origin, resumeToken: 'not-a-token' }],
+    ['a link the operator’s conversation sent', { ...origin, originator: { ...ORIGINATOR, systemRole: null, contactId: 'operator' } }],
+    ['a malformed originator', { ...origin, originator: { contactId: 'ceo' } }],
+  ])('is false for %s, which resumes no conversation of the principal’s', (_n, o) => {
+    expect(resumesPrincipalConversation(o)).toBe(false);
+  });
+
+  it('agrees with the subscriber: whenever it is true, the subscriber resumes', async () => {
+    const t = setup();
+    await t.emit(finished({ ...origin }));
+    expect(t.tasks()).toHaveLength(1);
   });
 });
 

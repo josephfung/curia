@@ -49,7 +49,7 @@ export class OnboardingSubscribers {
     });
     bus.subscribe('principal_mailbox.connected', 'system', (event: BusEvent) => {
       if (event.type !== 'principal_mailbox.connected') return;
-      return this.guard(event.type, () => this.onMailboxConnected(event.payload.mailboxId));
+      return this.guard(event.type, () => this.onMailboxConnected(event.payload.mailboxId, event.payload.resumesConversation === true));
     });
     bus.subscribe('mailbox_signin.finished', 'system', (event: BusEvent) => {
       if (event.type !== 'mailbox_signin.finished') return;
@@ -91,7 +91,7 @@ export class OnboardingSubscribers {
     await this.noteAndWake(task, 'Phone app paired: send the greeting in the app');
   }
 
-  private async onMailboxConnected(mailboxId: string): Promise<void> {
+  private async onMailboxConnected(mailboxId: string, resumesConversation: boolean): Promise<void> {
     const task = await findOpenOnboardingTask(this.o.taskRepo);
     if (!task) return;
     // The deep dive (#2362) starts here, once per install; outside onboarding only an explicit
@@ -105,6 +105,17 @@ export class OnboardingSubscribers {
       }
     }
     // The event carries the mailbox id, never an address (#2361), so the note names the id.
+    if (resumesConversation) {
+      // The principal's conversation that sent the link resumes on mailbox_signin.finished and
+      // acknowledges the connection there. A wake here ran a second turn in its own scheduler
+      // conversation that sent its own "your mailbox is connected" message (#2885).
+      await this.o.taskRepo.updateTask(task.id, {
+        progressNote: `Mailbox connected (${mailboxId}): the conversation that sent the sign-in link resumes and says so; ` +
+          'pick up connect-mailbox / inbox-expectations, then Get to work, there.',
+      });
+      this.o.logger.info({ taskId: task.id, mailboxId }, 'onboarding: mailbox connected from the conversation; noted without a wake');
+      return;
+    }
     await this.noteAndWake(
       task,
       `Mailbox connected (${mailboxId}): say in one line you'll skim it in the background; ` +
