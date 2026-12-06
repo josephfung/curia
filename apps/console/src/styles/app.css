@@ -3264,6 +3264,9 @@ table.records-table tbody tr.active td { background: transparent; }
   border-radius: 0 0 12px 12px;
 }
 
+/* A footer's buttons, right-aligned and spaced: JSX drops the whitespace between siblings (#2888). */
+.modal-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+
 .modal .drawer-close:disabled { opacity: 0.4; cursor: not-allowed; }
 
 @keyframes modal-fade { from { opacity: 0; } }
