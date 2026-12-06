@@ -22,13 +22,17 @@ export function plainTextForChannel(channel: string | undefined, text: string): 
 
 // Private-use sentinels around a parked span's index. Stripped from the input first, so
 // text cannot forge a placeholder.
-const PARK_OPEN = '';
-const PARK_CLOSE = '';
-const SENTINELS = /[]/g;
-const PLACEHOLDER = /(\d+)/g;
+const PARK_OPEN = '\uE000';
+const PARK_CLOSE = '\uE001';
+const SENTINELS = /[\uE000\uE001]/g;
+const PLACEHOLDER = /\uE000(\d+)\uE001/g;
 
-/** Fenced blocks, then inline code spans, then URLs (a URL may hold `*`, `__` or a dash). */
-const PROTECTED = /```[\s\S]*?```|`[^`\n]+`|(?:https?:\/\/|www\.)[^\s<>]+/g;
+/**
+ * Fenced blocks, then inline code spans, then URLs (a URL may hold `*`, `__` or a dash).
+ * A URL does not end in a marker or sentence punctuation, so `**https://x.com/a**` keeps
+ * its link intact and loses its bold.
+ */
+const PROTECTED = /```[\s\S]*?```|`[^`\n]+`|(?:https?:\/\/|www\.)[^\s<>]*[^\s<>*_.,;:!?)]/g;
 
 /**
  * Convert LLM-authored chat text to plain text for a channel that renders none of it:
@@ -47,9 +51,26 @@ export function toPlainChatText(input: string): string {
     });
 
   const lines = text.split('\n').map(stripMarkdownLine);
-  const plain = lines.map((line, i) => replaceEmDashes(line, lines.slice(i + 1).some((l) => l.trim() !== ''))).join('\n');
+  // The last non-blank line: a line before it has more text below.
+  let lastFilled = -1;
+  lines.forEach((l, i) => { if (l.trim() !== '') lastFilled = i; });
+  const plain = lines.map((line, i) => plainLine(line, i < lastFilled)).join('\n');
 
   return plain.replace(PLACEHOLDER, (_m, idx: string) => parked[Number(idx)] ?? '');
+}
+
+/**
+ * Replace a line's em dashes, then strip markdown again until nothing changes: dropping a
+ * leading dash can uncover a list marker or heading (`— * foo`). Each round removes a dash
+ * or a marker and adds neither, so it ends, and a second call finds nothing to do.
+ */
+function plainLine(stripped: string, moreBelow: boolean): string {
+  let line = replaceEmDashes(stripped, moreBelow);
+  for (let previous = stripped; line !== previous;) {
+    previous = line;
+    line = replaceEmDashes(stripMarkdownLine(line), moreBelow);
+  }
+  return line;
 }
 
 // ---------------------------------------------------------------------------
@@ -72,17 +93,26 @@ function stripMarkdownLine(line: string): string {
 }
 
 function stripInlineMarkdown(text: string): string {
+  // Every marker must sit outside a word, so `2**10`, snake_case and `ab**cd**ef` stay.
   return text
     // **bold** (also the outer pair of ***bold italic***)
-    .replace(/\*\*(?=\S)(.+?)(?<=\S)\*\*/g, '$1')
-    // __bold__, not inside a word (snake_case and dunder names stay)
-    .replace(/(?<!\w)__(?=\S)(.+?)(?<=\S)__(?!\w)/g, '$1')
+    .replace(/(?<![\w*])\*\*(?=\S)(.+?)(?<=\S)\*\*(?![\w*])/g, '$1')
+    // __bold__, not inside a word (snake_case stays) and not a run of underscores (a
+    // signature blank). A dunder name standing alone (`__init__`) reads as bold.
+    .replace(/(?<!\w)__(?=[^\s_])(.+?)(?<=[^\s_])__(?!\w)/g, '$1')
     // *italic*: the markers hug the words and sit outside a word, so `5 * 3`, `a*b*c`
     // and a footnote asterisk stay.
     .replace(/(?<![\w*])\*(?=[^\s*])(.+?)(?<=[^\s*])\*(?![\w*])/g, '$1')
-    // A bold marker left without its pair, unless it sits inside a word or number (2**10).
-    .replace(/\*\*|__/g, (marker, offset: number, whole: string) =>
-      /\w/.test(whole.charAt(offset - 1)) && /\w/.test(whole.charAt(offset + marker.length)) ? marker : '');
+    // A bold marker left without its pair goes only at a word's outer edge (`**Urgent`,
+    // `done**`): one side space or line edge, the other not. Inside a token (`555-**867`)
+    // or in a longer run (`***`, `____`) it stays.
+    .replace(/(?<![*_])(?:\*\*|__)(?![*_])/g, (marker, offset: number, whole: string) => {
+      const before = whole.charAt(offset - 1);
+      const after = whole.charAt(offset + marker.length);
+      const openEdge = /^\s?$/.test(before) && /\S/.test(after);
+      const closeEdge = /^\s?$/.test(after) && /\S/.test(before);
+      return openEdge || closeEdge ? '' : marker;
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -149,10 +179,10 @@ function isLabel(before: string): boolean {
 }
 
 /**
- * Join `before` and `after` across one em dash. `sep` is the dash with its spacing;
+ * Join `before` and `after` across one em dash, whatever its spacing;
  * `moreBelow` says whether non-blank lines follow this one.
  */
-function joinAcrossDash(before: string, sep: string, after: string, moreBelow: boolean): string {
+function joinAcrossDash(before: string, after: string, moreBelow: boolean): string {
   const left = before.trimEnd();
   const right = after.trimStart();
 
@@ -160,8 +190,8 @@ function joinAcrossDash(before: string, sep: string, after: string, moreBelow: b
   if (left === '') return right;
   // At the end of a line: a colon when more follows below (a list), otherwise nothing.
   if (right === '') return moreBelow && !/[.!?,;:]$/.test(left) ? `${left}:` : left;
-  // A range written with an em dash ("9—5") keeps its meaning as an en dash.
-  if (!/\s/.test(sep) && /\d$/.test(left) && /^\d/.test(right)) return `${left}–${right}`;
+  // A range written with an em dash ("9—5", "3pm — 4pm") keeps its meaning as an en dash.
+  if (/\d(?:\s?[ap]m)?$/i.test(left) && /^\d/.test(right)) return `${left}–${right}`;
   // Punctuation already ends the words before it: the dash adds nothing.
   if (/[.!?]$/.test(left)) return `${left} ${capitalize(right)}`;
   if (/[,;:]$/.test(left)) return `${left} ${right}`;
@@ -184,7 +214,6 @@ function replaceEmDashes(line: string, moreBelow: boolean): string {
   const parts = line.split(/([ \t]*—[ \t]*)/);
   let out = parts[0]!;
   for (let i = 1; i < parts.length; i += 2) {
-    const sep = parts[i]!;
     const segment = parts[i + 1] ?? '';
     const nextSep = parts[i + 2];
     // "X — aside — Y": a parenthetical pair takes two commas, unless the aside is a
@@ -204,7 +233,7 @@ function replaceEmDashes(line: string, moreBelow: boolean): string {
       i += 2;
       continue;
     }
-    out = joinAcrossDash(out, sep, segment, moreBelow);
+    out = joinAcrossDash(out, segment, moreBelow);
   }
   return out;
 }

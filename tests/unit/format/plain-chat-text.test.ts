@@ -26,6 +26,8 @@ const EM_DASH_CASES: Array<[string, string, string]> = [
   ['a dash before punctuation is dropped', 'That one —, the other one.', 'That one, the other one.'],
   ['a number range keeps its meaning as an en dash', 'Open 9—5 on weekdays.', 'Open 9–5 on weekdays.'],
   ['an en dash range is left alone', 'Office hours are 9:30–5:30.', 'Office hours are 9:30–5:30.'],
+  ['a spaced time range stays a range', 'Meet 3pm — 4pm Friday.', 'Meet 3pm–4pm Friday.'],
+  ['a spaced number range stays a range', 'It takes 2 — 3 hours.', 'It takes 2–3 hours.'],
   ['a colon is not doubled', 'Note: urgent — call back today please.', 'Note: urgent, call back today please.'],
 ];
 
@@ -45,9 +47,16 @@ const MARKDOWN_CASES: Array<[string, string, string]> = [
   ['a dangling bold marker is dropped', '**Urgent needs you', 'Urgent needs you'],
   ['an asterisk used as multiplication stays', '5 * 3 = 15', '5 * 3 = 15'],
   ['an exponent stays', '2**10 is 1024', '2**10 is 1024'],
+  ['bold markers inside a word stay, so no two words are fused', 'key ab**cd**ef here', 'key ab**cd**ef here'],
   ['a footnote asterisk stays', 'Prices marked * are estimates.', 'Prices marked * are estimates.'],
   ['a trailing footnote asterisk stays', 'Fees apply*', 'Fees apply*'],
   ['a snake_case word stays', 'The my_file_name field', 'The my_file_name field'],
+  ['bold around a URL is stripped without touching the URL', '**See https://example.com/x**', 'See https://example.com/x'],
+  ['a signature blank of underscores stays', 'Sign here: ________', 'Sign here: ________'],
+  ['a run of asterisks stays', 'Use *** for emphasis', 'Use *** for emphasis'],
+  ['an unpaired marker inside a token stays', 'Call 555-**867-5309', 'Call 555-**867-5309'],
+  ['a list marker behind a leading dash goes too', '— * foo', 'foo'],
+  ['a heading behind a leading dash goes too', '— # Heading', 'Heading'],
   ['a Unicode bullet stays', '• Urgent\n• Handled', '• Urgent\n• Handled'],
 ];
 
@@ -86,7 +95,7 @@ describe('toPlainChatText — protected text', () => {
   });
 
   it('drops placeholder sentinels already in the input rather than letting them resolve', () => {
-    expect(toPlainChatText('a0b')).toBe('a0b');
+    expect(toPlainChatText('a\uE0000\uE001b')).toBe('a0b');
   });
 
   it('normalises CRLF line endings', () => {

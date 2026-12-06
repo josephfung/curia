@@ -144,6 +144,27 @@ describe('OutboundContentFilter', () => {
       expect(finding!.detail).toMatch(/fingerprint [0-9a-f]{8}/);
     });
 
+    // #2886: Signal and SMS text is converted to plain text before the filter reads it, and the
+    // conversion replaces em dashes. A marker with a dash still matches the model's own text.
+    it('also scans the pre-conversion text, and only for prompt markers', async () => {
+      const dashedLine = 'Two distinct tools for two distinct needs — do not mix them.';
+      const filter = new OutboundContentFilter({ systemPromptMarkers: [dashedLine], ceoEmail: 'ceo@example.com' });
+      const plain = await filter.check({ ...BASE_INPUT, content: 'Two distinct tools for two distinct needs, do not mix them.' });
+      expect(plain.passed).toBe(true);
+
+      const result = await filter.check({
+        ...BASE_INPUT,
+        content: 'Two distinct tools for two distinct needs, do not mix them.',
+        promptMarkerSource: dashedLine,
+      });
+      expect(result.passed).toBe(false);
+      expect(result.findings.map((f) => f.rule)).toEqual(['system-prompt-fragment']);
+
+      // A secret only in the pre-conversion text is not this field's business: the wire text is.
+      const secret = await filter.check({ ...BASE_INPUT, content: 'hello', promptMarkerSource: 'sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123' });
+      expect(secret.passed).toBe(true);
+    });
+
     it('blocks marker matches case-insensitively', async () => {
       const filter = createTestFilter();
       const result = await filter.check({
