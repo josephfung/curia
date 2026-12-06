@@ -43,6 +43,7 @@ import {
   type NylasBootConfig,
 } from './signin-readiness.js';
 import type { MailboxSignInOutcome } from './signin-outcome.js';
+import { resumesPrincipalConversation } from './mailbox-signin-resume-subscriber.js';
 import type { MailboxSignInService, SignInTarget, SignInTokenRow } from './mailbox-signin-service.js';
 import type { PrincipalMailboxAdmin } from '../principal-mailboxes/admin.js';
 import type { PrincipalMailboxStore } from '../principal-mailboxes/store.js';
@@ -446,7 +447,9 @@ async function writePrincipal(
 
   if (firstEver) {
     try {
-      await deps.bus.publish('system', createPrincipalMailboxConnected({ mailboxId: id }));
+      // Whether the conversation that sent the link resumes and acknowledges it (#2885).
+      const resumes = resumesPrincipalConversation(originOf(row));
+      await deps.bus.publish('system', createPrincipalMailboxConnected({ mailboxId: id, ...(resumes ? { resumesConversation: true as const } : {}) }));
     } catch (err) {
       // The mailbox is connected; only the one-time notice is lost. Logged, never undone.
       log.error({ ...grantSafeErrorFields(err), mailboxId: id }, 'mailbox sign-in: could not publish principal_mailbox.connected');
