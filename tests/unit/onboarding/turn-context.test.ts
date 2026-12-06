@@ -1,6 +1,9 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import pino from 'pino';
 import { createOnboardingTurnContext, formatOnboardingTurnBlock } from '../../../src/onboarding/turn-context.js';
+import { DEEP_DIVE_FIRST_DOCS_MINUTES, DEEP_DIVE_VOICE_MINUTES } from '../../../src/onboarding/constants.js';
 import { readOnboardingState, writeOnboardingState, type OnboardingState, type OnboardingStateLock } from '../../../src/onboarding/state.js';
 import { ONBOARDING_CREATED_BY } from '../../../src/onboarding/constants.js';
 import { DEEP_DIVE_KEY, type DeepDiveState } from '../../../src/onboarding/deep-dive/state.js';
@@ -156,8 +159,10 @@ describe('createOnboardingTurnContext', () => {
 });
 
 const BASE_BLOCK = formatOnboardingTurnBlock('parent-1', ['address', 'inbox-expectations']);
-const IN_PROGRESS_LINE = ' Deep dive: in progress (usually ready about 11 minutes after it starts).';
-const OFFER_LINE = ' Deep dive: drafts ready and not yet offered; offer them at the close (onboarding skill, "Deep-dive awareness").';
+const IN_PROGRESS_LINE = ` Deep dive: in progress (working rules and priorities usually ready about ${DEEP_DIVE_FIRST_DOCS_MINUTES} minutes after it starts, writing voice about ${DEEP_DIVE_VOICE_MINUTES} minutes after those).`;
+const CALIBRATING_LINE = ` Deep dive: working rules and priorities handed off; writing voice still being tested (usually about ${DEEP_DIVE_VOICE_MINUTES} minutes after those).`;
+const untold = (kinds: string) => ` Ready and not yet told: ${kinds}; tell the principal in this conversation (onboarding skill, "Deep-dive awareness").`;
+const READY_AT = '2026-11-21T14:58:00.000Z';
 
 function deepDiveState(status: DeepDiveState['status']): DeepDiveState {
   return {
@@ -168,17 +173,26 @@ function deepDiveState(status: DeepDiveState['status']): DeepDiveState {
 }
 
 describe('the deep-dive line in the turn block', () => {
+  const FIRST = ['working-rules', 'priorities'];
+  const ALL = [...FIRST, 'writing-voice'];
   it.each([
-    ['scanning', 'scanning', null, null, IN_PROGRESS_LINE],
-    ['drafting', 'drafting', null, null, IN_PROGRESS_LINE],
-    ['delivered, not announced', 'delivered', null, null, OFFER_LINE],
-    ['delivered, announced', 'delivered', '2026-11-21T14:59:00.000Z', null, ''],
-    // The email wake counts: the conversation must not announce the drafts a second time.
-    ['delivered, emailed', 'delivered', null, '2026-11-21T14:59:00.000Z', ''],
-    ['failed', 'failed', null, null, ''],
-  ] as const)('forPrincipalTurn with a %s run', async (_name, status, announcedAt, emailWokenAt, line) => {
+    ['scanning', 'scanning', [], [], null, IN_PROGRESS_LINE],
+    ['drafting', 'drafting', [], [], null, IN_PROGRESS_LINE],
+    // #2887: the first documents are out, the writing voice is still being tested.
+    ['calibrating, told', 'calibrating', FIRST, FIRST, null, CALIBRATING_LINE],
+    ['calibrating, held and not told', 'calibrating', FIRST, [], null, `${CALIBRATING_LINE}${untold('working-rules, priorities')}`],
+    ['delivered, voice not told', 'delivered', ALL, FIRST, null, ` Deep dive: done.${untold('writing-voice')}`],
+    ['delivered, all told', 'delivered', ALL, ALL, null, ''],
+    // A wake on its way counts: the conversation must not announce the drafts a second time.
+    ['delivered, a wake on its way', 'delivered', ALL, FIRST, '2026-11-21T14:59:00.000Z', ''],
+    ['failed', 'failed', FIRST, [], null, ''],
+  ] as const)('forPrincipalTurn with a %s run', async (_name, status, ready, told, wokenAt, line) => {
     const store = fakeStore();
-    await writeOnboardingState(store, { ...state, draftsAnnouncedAt: announcedAt, draftsEmailWokenAt: emailWokenAt });
+    await writeOnboardingState(store, {
+      ...state,
+      ...(ready.length > 0 ? { draftsReadyAt: READY_AT, draftsReady: [...ready], draftsAnnounced: [...told] } : {}),
+      draftsWokenAt: wokenAt,
+    });
     await store.set('onboarding', DEEP_DIVE_KEY, JSON.stringify(deepDiveState(status)));
     const source = createOnboardingTurnContext({ taskRepo: repoWith(true), configStore: store, stateLock: passthroughLock, logger });
     const block = await source.forPrincipalTurn(NOW, 'web');
@@ -212,14 +226,26 @@ describe('the deep-dive line in the turn block', () => {
   it('formatOnboardingTurnBlock appends the line inside the bracket, and nothing for the quiet states', () => {
     expect(formatOnboardingTurnBlock('t1', ['a'], { status: 'drafting', announced: false }))
       .toBe(`${formatOnboardingTurnBlock('t1', ['a']).slice(0, -1)}${IN_PROGRESS_LINE}]`);
-    expect(formatOnboardingTurnBlock('t1', ['a'], { status: 'delivered', announced: false })).toContain(OFFER_LINE);
+    expect(formatOnboardingTurnBlock('t1', ['a'], { status: 'delivered', announced: false, pending: ['writing-voice'] }))
+      .toContain(untold('writing-voice'));
     for (const quiet of [
       { status: 'delivered', announced: true },
+      { status: 'delivered', announced: false },
       { status: 'failed', announced: false },
       { status: 'not_started', announced: false },
     ] as const) {
       expect(formatOnboardingTurnBlock('t1', ['a'], quiet)).toBe(formatOnboardingTurnBlock('t1', ['a']));
     }
+  });
+});
+
+describe('deep-dive timing estimates (#2887)', () => {
+  it('the onboarding skill gives the same estimates as the turn block', () => {
+    const skill = readFileSync(join(import.meta.dirname, '../../../skills/onboarding/SKILL.md'), 'utf8');
+    const awareness = skill.slice(skill.indexOf('## Deep-dive awareness'));
+    expect(awareness).toContain(`working rules and priorities usually about ${DEEP_DIVE_FIRST_DOCS_MINUTES} minutes after it starts`);
+    expect(awareness).toContain(`the writing voice about ${DEEP_DIVE_VOICE_MINUTES} minutes after those`);
+    expect(skill).not.toMatch(/about 11 minutes/);
   });
 });
 

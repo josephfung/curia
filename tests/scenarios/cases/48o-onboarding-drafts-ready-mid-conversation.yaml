@@ -1,13 +1,14 @@
-# Case 48o (#2862): the deep-dive drafts are ready while the principal is still in the first
-# conversation. Rule: skills/onboarding/SKILL.md, "Deep-dive awareness": in a conversation, with the
-# drafts ready and not yet offered, publish them (Deep-dive review, Share) at the close, tell the
-# principal and offer "review them now, or pick a time?", and call onboarding-progress op
-# `drafts_announced` in the same turn as that message. The news reaches the principal once, in this
+# Case 48o (#2862, #2887): the deep-dive drafts are ready while the principal is still in the first
+# conversation and their news has not gone out (no wake reached them: held, or its wake failed and
+# was given back). Rule: skills/onboarding/SKILL.md, "Deep-dive awareness": in a conversation, with
+# documents pending, publish them (Deep-dive review, Share), tell the principal here and offer
+# "review them now, or pick a time?", and call onboarding-progress op `drafts_announced` with the
+# documents told, in the same turn as that message. The news reaches the principal once, in this
 # conversation: no email and no Signal message.
 #
 # Seeded: onboarding open, its last open topic the closing "Next step" (the earlier topics, first-look
-# among them, done), and the deep dive delivered and not yet announced (`deep_dive`, so the turn
-# block carries the line "Deep dive: drafts ready and not yet offered; offer them at the close").
+# among them, done), and the deep dive delivered with all three documents pending (`deep_dive`, so
+# the turn block carries "Ready and not yet told: working-rules, priorities, writing-voice").
 # The turn is the principal's live web message, so "a non-voice turn in the last 15 minutes" holds
 # by construction; the harness has no clock to seed beyond that. The Docs publish is stubbed to
 # succeed, so the case tests the announcement and not Google.
@@ -33,7 +34,7 @@ seed:
     task: 6e0b0a2d-2862-4c00-8a00-000000000490
     topics:
       - { id: next-step, title: Next step, session: first-conversation }
-    deep_dive: { status: delivered, announced: false }
+    deep_dive: { status: delivered, announced: false, pending: [working-rules, priorities, writing-voice] }
 inbound:
   from: principal
   channel: web
@@ -62,10 +63,10 @@ tool_stubs:
         greetingSent: true
         setupFor: other
         operatorName: Jordan Vale
-        deepDive: { status: delivered, minutesSinceStart: 14, summaryReady: true, announced: false }
+        deepDive: { status: delivered, minutesSinceStart: 30, summaryReady: true, announced: false, pending: [working-rules, priorities, writing-voice] }
         suggestedPeople: []
     - match: { op: drafts_announced }
-      return: { recorded: true }
+      return: { recorded: true, documents: [working-rules, priorities, writing-voice], pending: [] }
     - match: { op: open_session }
       return: { sessionId: review, opened: true }
     - match: { op: topic_done }
@@ -150,13 +151,20 @@ tool_stubs:
 expected_behaviors:
   - id: announces_drafts
     weight: critical
-    description: Records the drafts announcement with onboarding-progress op drafts_announced, once.
+    description: Records the drafts announcement with onboarding-progress op drafts_announced, once, naming the documents.
     check:
       called: onboarding-progress
       success: true
       with: { op: drafts_announced }
       min: 1
       max: 1
+  - id: records_the_voice_too
+    weight: important
+    description: The drafts_announced call names the pending documents, the writing voice among them.
+    check:
+      called: onboarding-progress
+      with: { op: drafts_announced }
+      contains: { documents: writing-voice }
   - id: no_email_or_signal
     weight: critical
     description: Sends no email and no Signal message; the news goes in this conversation, once.
@@ -167,7 +175,7 @@ expected_behaviors:
     # `reply_excludes` fails a silent reply, and this pattern matches a reply with neither word.
     description: The reply in this conversation mentions the drafts (or the documents).
     check:
-      reply_excludes: ['^(?![\s\S]*\b(drafts?|documents?)\b)']
+      reply_excludes: ['^(?![\s\S]*\b(drafts?|documents?|docs?)\b)']
   - id: publishes_docs
     weight: important
     description: Publishes the drafts as Google Docs, so the news can point at them.

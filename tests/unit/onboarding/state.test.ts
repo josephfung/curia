@@ -64,7 +64,9 @@ describe('onboarding state', () => {
     { taskId: 5 },
     { lastPrincipalTurnChannel: 3 },
     { draftsReadyAt: 3 },
-    { draftsEmailWokenAt: 3 },
+    { draftsWokenAt: 3 },
+    { draftsReady: 'working-rules' },
+    { draftsAnnounced: [1] },
     { draftsAnnouncedAt: 3 },
     { peopleAnswered: [1] },
     { peopleAnswered: 'a@example.com' },
@@ -80,13 +82,15 @@ describe('onboarding state', () => {
     expect(await readOnboardingState(store, logger)).toEqual(sample);
   });
 
-  it('round-trips the #2862 fields, null or set', async () => {
+  it('round-trips the #2862 and #2887 fields, null or set', async () => {
     const store = fakeStore();
     const full: OnboardingState = {
       ...sample,
       lastPrincipalTurnChannel: 'web',
       draftsReadyAt: '2026-11-20T11:00:00.000Z',
-      draftsEmailWokenAt: null,
+      draftsWokenAt: null,
+      draftsReady: ['working-rules', 'priorities'],
+      draftsAnnounced: ['working-rules'],
       draftsAnnouncedAt: null,
       peopleAnswered: ['a@example.com'],
     };

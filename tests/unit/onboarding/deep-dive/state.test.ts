@@ -67,10 +67,12 @@ describe('deep-dive state', () => {
     await expect(writeDeepDiveState(store as never, sample)).rejects.toThrow();
   });
 
-  it('isRunning is true only for scanning and drafting', () => {
+  it('isRunning is true only for scanning, drafting and calibrating', () => {
     expect(isRunning(null)).toBe(false);
     expect(isRunning({ ...sample, status: 'scanning' })).toBe(true);
     expect(isRunning({ ...sample, status: 'drafting' })).toBe(true);
+    // #2887: the first documents are handed off, the writing voice is still to come.
+    expect(isRunning({ ...sample, status: 'calibrating' })).toBe(true);
     expect(isRunning({ ...sample, status: 'delivered' })).toBe(false);
     expect(isRunning({ ...sample, status: 'failed' })).toBe(false);
   });

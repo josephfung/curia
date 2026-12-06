@@ -509,13 +509,14 @@ settings:
   pending agenda it owns): a deferral or a session that ended is agreed quiet.
 - **Expired invitation:** an unredeemed invitation past its 48 hours is the operator notice
   `invitation_expired`.
-- **Drafts email fallback (#2862):** deep-dive drafts news the hand-off held (a voice call, or a
-  conversation not started yet), or whose conversation has since gone quiet, goes by email once
-  the hold runs out (see [the hand-off](#the-deep-dive-2362)). The watcher stamps
-  `draftsEmailWokenAt` under the state lock and wakes the coordinator with the email note, so it
-  is sent at most once. A note or wake that fails gives the stamp back (only if it is still this
-  attempt's): the turn block can offer the drafts and a later tick retries the email. The
-  operator hears `deep_dive_delivery_failed` once per run.
+- **Held drafts news (#2862, #2887):** deep-dive drafts news the hand-off held (a voice call, or a
+  conversation not started yet), or whose wake failed and was given back, goes out once the hold
+  runs out (see [the hand-off](#the-deep-dive-2362)): a message on the principal's channel after a
+  call, an email when the conversation never started. The watcher stamps `draftsWokenAt` under the
+  state lock and wakes the coordinator with the matching note, so it is sent at most once. A note
+  or wake that fails gives the stamp back (only if it is still this attempt's): the turn block can
+  offer the drafts and a later tick retries. The operator hears `deep_dive_delivery_failed` once
+  per run.
 - **Resuming a stalled deep dive:** every tick, with or without an onboarding task open.
 
 The principal's last turn (time and channel) is recorded on every live principal turn while
@@ -683,31 +684,36 @@ Code in `src/onboarding/deep-dive/` (its README documents each heuristic); desig
   they never replace them. Priorities lists 3–7 workstreams Curia infers from the threads the principal
   wrote in or started and their meetings, each a hypothesis to confirm (#2887 reversed the earlier
   "no inferred goals" rule). Spend is stored and logged.
-- **Voice calibration.** The writing-voice draft's guide is tested against the principal's own
-  replies and refined before the Review; see `src/onboarding/deep-dive/README.md`. A failure
-  hands off the draft as written.
+- **Two hand-offs (#2887).** Working rules and Priorities are handed off as soon as they are
+  written, and the run becomes `calibrating` (still running). The writing voice is then drafted,
+  kept in memory while its guide is tested against the principal's own replies and refined
+  (`src/onboarding/deep-dive/README.md`), stored, and handed off on its own; the run becomes
+  `delivered`. A calibration failure stores the draft as written. Calibration is skipped for a
+  sample of mostly short or formulaic replies, and a round is kept only with a clear margin.
 - **Hand-off.** The Review session's topics are opened on the open onboarding task, or on a
   standalone coordinator task tagged `deep-dive` when onboarding is closed, then a note names the
-  drafts and the contacts count. The coordinator publishes each draft as a formatted Google Doc
-  (`doc-publish-google`), shares it with the principal as writer, and announces it.
-- **Announced once (#2862).** On the onboarding task the drafts are recorded as ready
-  (`draftsReadyAt`, clearing an earlier delivery's stamps) and the news goes to one place
-  (`decideDraftsRoute`, `src/onboarding/drafts-announcement.ts`): into the live conversation (a
-  non-voice principal turn in the last 15 minutes: the note only, no wake; the turn block says the
-  drafts are ready and the close offers them), held during a voice call (last turn on `voice` in
-  the last 15 minutes) or before the first principal turn since Start (for 24 hours after the
-  drafts are ready), and otherwise by email: the note plus the email note, a coordinator wake, and
-  `draftsEmailWokenAt` stamped in the same update. The watcher emails a held announcement once its
-  hold runs out. The email (`email-send` to `principal`) carries the three Doc links, what each is
-  and what's needed, that nothing in them is in effect yet, and "together on a call, or alone?"
-  and "now, or pick a time?". The
-  coordinator records the news with `drafts_announced`; either stamp means the conversation does
-  not announce it again. A standalone review task has no conversation to hold for: it is woken to
-  email the news now, and onboarding state is not touched. If recording the drafts as ready fails,
-  the onboarding task is woken to email them too. A failed email wake gives its stamp back, as in
-  the watcher.
-- **The onboarding hold.** While the run is `scanning` or `drafting`, or delivered with its
-  review topics still open, the onboarding task does not complete. A `failed` run releases it.
+  batch's drafts and the contacts count. The coordinator publishes each draft as a formatted Google
+  Doc (`doc-publish-google`), shares it with the principal as writer, and announces it.
+- **Told once, where the principal talks (#2862, #2887).** On the onboarding task each batch is
+  recorded as ready (`draftsReadyAt`, and its kinds added to `draftsReady`; a run's first batch
+  starts the record afresh) and the news goes to one place (`decideDraftsRoute`,
+  `src/onboarding/drafts-announcement.ts`): once the principal has had a turn since Start, a
+  message on their conversation channel now (the last non-voice channel, or the messaging route
+  after a call): the note plus the message note, a coordinator wake, and `draftsWokenAt` stamped
+  in the same update, whether or not they are still in the conversation. It is held during a
+  voice call (last turn on `voice` in the last 15 minutes) and before the first principal turn
+  since Start (for 24 hours after the drafts are ready, then by email). The coordinator tells only
+  the documents `deepDive.pending` lists (handed off, not yet recorded as told) and records them
+  with `drafts_announced` `documents`, so a batch that lands while the last one's news is on its
+  way is told once. Email (`email-send` to `principal`) is the fallback when the message cannot be
+  sent; it carries the Doc links, what each is and what's needed, that nothing in them is in
+  effect yet, and "together on a call, or alone?" and "now, or pick a time?". A standalone review
+  task has no conversation: it is woken to email the documents its note names, and onboarding
+  state is not touched. If recording a batch as ready fails, the onboarding task is woken to email
+  it by name too. A failed wake gives its stamp back, as in the watcher.
+- **The onboarding hold.** While the run is `scanning`, `drafting` or `calibrating`, or delivered
+  with its review topics still open, the onboarding task does not complete. A `failed` run
+  releases it.
 - **Re-runs.** The `deep-dive-run` tool (the principal asks; coordinator-only, discovered rather
   than pinned), `POST /api/onboarding/deep-dive`, or the console button. Each clears the run
   state and starts again, on an install that finished onboarding or never ran the dive.

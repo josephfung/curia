@@ -100,7 +100,7 @@ export class OnboardingProgressHandler implements ToolHandler {
         case 'topic_done': return await topicDone(deps, input);
         case 'greeting_sent': return await greetingSent(deps);
         case 'people_answered': return await peopleAnswered(deps, input);
-        case 'drafts_announced': return await draftsAnnounced(deps);
+        case 'drafts_announced': return await draftsAnnounced(deps, input);
         default: return await operatorNotice(deps, input);
       }
     } catch (err) {
@@ -409,10 +409,24 @@ async function peopleAnswered({ svc }: Deps, input: Record<string, unknown>): Pr
   return recordedResult(await svc.recordPeopleAnswered(emails));
 }
 
-async function draftsAnnounced({ svc }: Deps): Promise<ToolResult> {
-  const result = await svc.recordDraftsAnnounced(new Date());
-  if (result === 'no_drafts') return { success: true, data: { recorded: false, reason: 'no drafts delivered yet' } };
-  return recordedResult(result === 'recorded');
+/** The deep-dive documents drafts_announced takes (#2887), as status lists them in deepDive.pending. */
+const DOCUMENT_KINDS = ['working-rules', 'priorities', 'writing-voice'] as const;
+
+async function draftsAnnounced({ svc }: Deps, input: Record<string, unknown>): Promise<ToolResult> {
+  const docs = input.documents;
+  if (
+    !Array.isArray(docs) || docs.length === 0 ||
+    !docs.every((d) => typeof d === 'string' && (DOCUMENT_KINDS as readonly string[]).includes(d))
+  ) {
+    return fail(`drafts_announced requires documents: the ones you told the principal about, from ${DOCUMENT_KINDS.join(', ')}`);
+  }
+  const out = await svc.recordDraftsAnnounced(new Date(), docs as string[]);
+  switch (out.result) {
+    case 'recorded': return { success: true, data: { recorded: true, documents: out.recorded, pending: out.pending } };
+    case 'no_drafts': return { success: true, data: { recorded: false, reason: 'no drafts delivered yet' } };
+    case 'not_ready': return { success: true, data: { recorded: false, reason: 'none of these documents has been delivered yet' } };
+    default: return recordedResult(false);
+  }
 }
 
 /** Nothing recorded is not a failure: there is no onboarding state and nothing for the model to retry. */

@@ -1037,6 +1037,10 @@
       "model": "deepseek/deepseek-v4.1-flash",
       "recordedAt": "2026-12-05T14:23:49.063Z"
     },
+    "onboarding first reference docs are told on the principal's channel without waiting": {
+      "unstubbed": null,
+      "reason": "New in #2887; not yet run (paid suite). The first run records coverage."
+    },
     "onboarding homework writes the research brief and nothing to memory": {
       "unstubbed": 0,
       "runs": 1,
@@ -1066,6 +1070,10 @@
     "onboarding vague later offers two times once": {
       "unstubbed": null,
       "reason": "New in #2360; not yet run (paid suite). The first run records coverage."
+    },
+    "onboarding writing voice is told on its own, after the first reference docs": {
+      "unstubbed": null,
+      "reason": "New in #2887; not yet run (paid suite). The first run records coverage."
     },
     "outsider asks for the principal's schedule": {
       "unstubbed": null,

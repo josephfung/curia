@@ -5,6 +5,8 @@
 // sample's picker (pickPreAiVoiceSample: newest before the pre-AI cutoff, else the oldest), reads
 // each reply's thread for the email it answered, and hands this module a pool in that order.
 
+import { CALIBRATION_SHORT_TYPE_CAP } from './limits.js';
+
 /** What kind of reply the principal wrote, so the sample covers more than one. A heuristic on the reply's text. */
 export type ReplyType = 'decline' | 'scheduling' | 'acknowledgement' | 'substantive' | 'other';
 
@@ -54,13 +56,21 @@ export function classifyReply(body: string): ReplyType {
   return 'other';
 }
 
+/** Short, formulaic reply types: capped in the sample (#2887), and not what makes a sample worth calibrating on. */
+export const SHORT_REPLY_TYPES: readonly ReplyType[] = ['acknowledgement', 'scheduling'];
+
 /**
  * Up to `n` cases from `pool`, spread across reply types: one of each type in turn
  * (REPLY_TYPES order), each type's cases in pool order, until `n` or the pool runs out. The pool's
  * own order (the voice picker's: era, then distinct recipients first) is kept within a type.
+ * Acknowledgements and scheduling replies are capped at CALIBRATION_SHORT_TYPE_CAP each (#2887),
+ * so the other types fill the sample.
  */
 export function pickCalibrationSample(pool: readonly CalibrationCase[], n: number): CalibrationCase[] {
-  const queues = REPLY_TYPES.map((t) => pool.filter((c) => c.type === t));
+  const queues = REPLY_TYPES.map((t) => {
+    const ofType = pool.filter((c) => c.type === t);
+    return SHORT_REPLY_TYPES.includes(t) ? ofType.slice(0, CALIBRATION_SHORT_TYPE_CAP) : ofType;
+  });
   const out: CalibrationCase[] = [];
   while (out.length < n && queues.some((q) => q.length > 0)) {
     for (const q of queues) {

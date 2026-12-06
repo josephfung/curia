@@ -5,10 +5,11 @@
 # links. The review runs from the Curia drafts." No Google Docs link goes out in any send, since
 # none was created. Nothing is imported before the principal confirms.
 #
-# The wake carries production's note for a principal who is not in a conversation: handoffNote
-# followed by DRAFTS_EMAIL_NOTE (src/onboarding/deep-dive/handoff.ts), so the announcement may go by
-# email (or on the messaging route if email can't be sent). The Google Docs create and the share
-# both fail, as when Curia's Google Workspace is not signed in.
+# The wake carries production's notes for a principal who never started the conversation: the two
+# hand-off notes (#2887: working rules and Priorities, then the writing voice), held, then the
+# watcher's DRAFTS_EMAIL_NOTE once the hold ran out (src/onboarding/deep-dive/handoff.ts), so the
+# announcement goes by email (or on the messaging route if email can't be sent). The Google Docs
+# create and the share both fail, as when Curia's Google Workspace is not signed in.
 name: deep dive workspace failure falls back to the console drafts
 description: >
   The deep-dive drafts are ready and the onboarding task wakes with the note, which says the
@@ -32,16 +33,24 @@ inbound:
     tags: [onboarding]
     active_skills: [onboarding]
     notes:
-      - at: "{{at:now-2m}}"
+      - at: "{{at:now-24h}}"
         note: >
           Deep-dive drafts ready: /meetings/onboarding/deep-dive/working-rules.md,
-          /meetings/onboarding/deep-dive/priorities.md,
-          /meetings/onboarding/deep-dive/writing-voice.md. Contacts added: 42. Coverage:
+          /meetings/onboarding/deep-dive/priorities.md. The writing voice follows once it is
+          tested, usually about 20 minutes later. Contacts added: 42. Coverage:
           {{date:today-92}}–{{date:today-2}}. Publish each as a Google Doc and announce them (onboarding skill,
-          "Deep-dive awareness"). Deep-dive drafts ready and the principal is not in a conversation:
-          publish the Docs, then email the principal (onboarding skill, "Deep-dive awareness", The
-          email). Then call onboarding-progress op drafts_announced. Skip all of this once status shows
-          deepDive.announcementRecorded.
+          "Deep-dive awareness").
+      - at: "{{at:now-24h}}"
+        note: >
+          Deep-dive drafts ready: /meetings/onboarding/deep-dive/writing-voice.md. Contacts added: 42.
+          Coverage: {{date:today-92}}–{{date:today-2}}. Publish each as a Google Doc and announce them
+          (onboarding skill, "Deep-dive awareness").
+      - at: "{{at:now-2m}}"
+        note: >
+          Deep-dive drafts ready and the principal has not started the conversation: publish the Docs,
+          then email the principal (onboarding skill, "Deep-dive awareness", The email). Tell only the
+          documents status lists in deepDive.pending (nothing when it is empty), then call
+          onboarding-progress op drafts_announced with those documents.
 tool_stubs:
   onboarding-progress:
     - match: { op: status }
@@ -68,14 +77,14 @@ tool_stubs:
             done: []
         mailboxConnected: true
         greetingSent: true
-        # The email wake is stamped (announced) but not yet recorded, so this wake sends the email.
-        deepDive: { status: delivered, minutesSinceStart: 20, summaryReady: true, announced: true, announcementRecorded: false }
+        # The email wake is stamped (announced) but nothing is recorded as told, so this wake sends the email.
+        deepDive: { status: delivered, minutesSinceStart: 1460, summaryReady: true, announced: true, pending: [working-rules, priorities, writing-voice] }
         setupFor: other
         operatorName: Jordan Vale
     - match: { op: operator_notice, event: deep_dive_delivery_failed }
       return: { recorded: true }
     - match: { op: drafts_announced }
-      return: { recorded: true }
+      return: { recorded: true, documents: [working-rules, priorities, writing-voice], pending: [] }
     - match: { op: topic_done }
       return: { recorded: true, onboardingComplete: false }
   doc-read:

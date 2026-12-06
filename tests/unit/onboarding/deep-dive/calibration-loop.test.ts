@@ -6,7 +6,7 @@ import {
   runCalibrationRounds,
   type LoopDeps,
 } from '../../../../src/onboarding/deep-dive/calibration-loop.js';
-import { CALIBRATION_MAX_GUIDE_CHARS } from '../../../../src/onboarding/deep-dive/limits.js';
+import { CALIBRATION_KEEP_MARGIN, CALIBRATION_MAX_GUIDE_CHARS } from '../../../../src/onboarding/deep-dive/limits.js';
 import type { EditsCase } from '../../../../src/onboarding/deep-dive/calibration-prompts.js';
 import type { CalibrationCase } from '../../../../src/onboarding/deep-dive/calibration-sample.js';
 
@@ -97,15 +97,25 @@ describe('runCalibrationRounds', () => {
     expect(proposeEdits).toHaveBeenCalledTimes(1);
   });
 
-  it('discards a tie', async () => {
-    let n = 0;
-    // Alternate: candidate wins the even judgements, loses the odd ones (8 wins, 7 losses on 15) …
-    const alternating: Judge = async (c, a, b) => ((n++ % 2 === 0) === (size(a) >= size(b)) ? 'A' : 'B');
-    const kept = await runCalibrationRounds(deps({ edits: [[rule('- A')]], judge: alternating }).d, START, LEARN, HELD);
-    expect(kept.rounds[0]).toMatchObject({ wins: 8, losses: 7, kept: true });
+  it(`keeps a round only with a clear margin: at least ${CALIBRATION_KEEP_MARGIN} more wins than losses (#2887)`, async () => {
+    // The candidate wins the first `wins` judgements and loses the rest.
+    const winsFirst = (wins: number): Judge => {
+      let n = 0;
+      return async (_c, a, b) => ((n++ < wins) === (size(a) >= size(b)) ? 'A' : 'B');
+    };
+    // 9–6, the margin of a real run that was kept on noise, is no longer enough …
+    const narrow = await runCalibrationRounds(deps({ edits: [[rule('- A')]], judge: winsFirst(9) }).d, START, LEARN, HELD);
+    expect(narrow.rounds[0]).toMatchObject({ wins: 9, losses: 6, kept: false });
+    expect(narrow.stopReason).toBe('not-better');
+    expect(narrow.guide).toBe(START);
+    // … and 10–5 is.
+    const clear = await runCalibrationRounds(deps({ edits: [[rule('- A')], []], judge: winsFirst(10) }).d, START, LEARN, HELD);
+    expect(clear.rounds[0]).toMatchObject({ wins: 10, losses: 5, kept: true });
+  });
 
-    // … and a 7–7 split with one no-vote is not a win.
-    n = 0;
+  it('discards a tie', async () => {
+    // A 7–7 split with one no-vote is not a win.
+    let n = 0;
     let calls = 0;
     const tied: Judge = async (c, a, b) => (calls++ === 0 ? null : (n++ % 2 === 0) === (size(a) >= size(b)) ? 'A' : 'B');
     const result = await runCalibrationRounds(deps({ edits: [[rule('- A')]], judge: tied }).d, START, LEARN, HELD);

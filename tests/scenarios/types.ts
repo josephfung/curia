@@ -226,8 +226,9 @@ export interface SeedOnboarding {
   /**
    * Where the deep dive stands (#2862): the block's deep-dive line comes from it, as production
    * reads it from the deep-dive and onboarding state. Absent: the block carries no line.
+   * `pending` (#2887): the documents handed off and not yet told.
    */
-  deepDive?: { status: DeepDiveSnapshot['status']; announced: boolean };
+  deepDive?: { status: DeepDiveSnapshot['status']; announced: boolean; pending?: string[] };
 }
 
 /** A contact to create for the run. Referenced elsewhere as `{{contact:<key>}}`. */

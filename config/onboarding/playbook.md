@@ -171,7 +171,9 @@ calendar. For the document: confirm / correct / set aside.
 
 ## Writing voice <!-- topic: review-voice -->
 I need {principal} to check how I described the way they write before I
-write like them. For the document: confirm / correct / set aside.
+write like them. For the document: confirm / correct / set aside. It comes
+after the other two, once I have tested it on their past replies: if it isn't
+ready yet, I leave this topic open and take it when it lands.
 - Is this how you would have said it?
 - Anything I should never write, or always write?
 

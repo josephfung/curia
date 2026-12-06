@@ -4,7 +4,7 @@ import { GREETING_NOT_RECORDED_NOTE, isNextSessionBooked, OnboardingWatcher } fr
 import { readOnboardingState, writeOnboardingState, type OnboardingState } from '../../../src/onboarding/state.js';
 import { GREETING_FOLLOWUP_GAP_HOURS, ONBOARDING_CREATED_BY } from '../../../src/onboarding/constants.js';
 import { TaskTerminalStateError } from '../../../src/db/task-repo.js';
-import { DRAFTS_EMAIL_NOTE } from '../../../src/onboarding/deep-dive/handoff.js';
+import { DRAFTS_EMAIL_NOTE, draftsMessageNote } from '../../../src/onboarding/deep-dive/handoff.js';
 
 const logger = pino({ level: 'silent' });
 const START = new Date('2026-11-20T10:00:00Z');
@@ -175,41 +175,44 @@ describe('OnboardingWatcher.tick', () => {
     expect(idle.enqueueTaskWake).toHaveBeenCalledTimes(1);
   });
 
-  describe('the drafts email fallback (#2862)', () => {
+  describe('the held drafts news (#2862, #2887)', () => {
     const READY = new Date('2026-11-21T10:00:00Z');
     const minutesAfterReady = (m: number) => new Date(READY.getTime() + m * 60_000);
     // Replied 2 h before the drafts: the follow-up policy has nothing to do, only the drafts step acts.
     const replied = { lastPrincipalTurnAt: new Date(READY.getTime() - 2 * 3_600_000).toISOString(), lastPrincipalTurnChannel: 'app' };
 
-    it('wakes the coordinator once with the drafts email note, and records it', async () => {
+    const APP_NOTE = draftsMessageNote('app');
+
+    it('wakes the coordinator once to message the principal where they talk, and records it', async () => {
       const t = setup({ open: true, state: { ...replied, draftsReadyAt: READY.toISOString() } });
       await t.seed();
       await t.watcher.tick(READY);
       expect(t.enqueueTaskWake).toHaveBeenCalledTimes(1);
-      expect(t.taskRepo.updateTask).toHaveBeenCalledWith('t1', { progressNote: DRAFTS_EMAIL_NOTE });
-      expect((await readOnboardingState(t.configStore))?.draftsEmailWokenAt).toBe(READY.toISOString());
+      expect(t.taskRepo.updateTask).toHaveBeenCalledWith('t1', { progressNote: APP_NOTE });
+      expect((await readOnboardingState(t.configStore))?.draftsWokenAt).toBe(READY.toISOString());
 
       await t.watcher.tick(minutesAfterReady(15));
       expect(t.enqueueTaskWake).toHaveBeenCalledTimes(1);
     });
 
     it.each([
-      ['a voice call, until 15 minutes after its last turn', { lastPrincipalTurnAt: READY.toISOString(), lastPrincipalTurnChannel: 'voice' }, 15],
+      // After the call, the news goes to the messaging route (app here), not by email (#2887).
+      ['a voice call, until 15 minutes after its last turn', { lastPrincipalTurnAt: READY.toISOString(), lastPrincipalTurnChannel: 'voice' }, 15, APP_NOTE],
       // No greeting recorded and no invitation redeemed: the follow-up policy waits, so every wake is the drafts'.
-      ['a conversation not started, until 24 hours after the drafts', { greetingSentAt: null }, 24 * 60],
-    ])('holds the news during %s, then wakes once', async (_label, over, holdMinutes) => {
+      ['a conversation not started, until 24 hours after the drafts', { greetingSentAt: null }, 24 * 60, DRAFTS_EMAIL_NOTE],
+    ])('holds the news during %s, then wakes once', async (_label, over, holdMinutes, note) => {
       const t = setup({ open: true, state: { ...over, draftsReadyAt: READY.toISOString() } });
       await t.seed();
       await t.watcher.tick(READY);
       await t.watcher.tick(minutesAfterReady(holdMinutes - 1));
       expect(t.enqueueTaskWake).not.toHaveBeenCalled();
-      expect((await readOnboardingState(t.configStore))?.draftsEmailWokenAt).toBeUndefined();
+      expect((await readOnboardingState(t.configStore))?.draftsWokenAt).toBeUndefined();
 
       await t.watcher.tick(minutesAfterReady(holdMinutes));
       await t.watcher.tick(minutesAfterReady(holdMinutes + 15));
       expect(t.enqueueTaskWake).toHaveBeenCalledTimes(1);
-      expect(t.taskRepo.updateTask).toHaveBeenCalledWith('t1', { progressNote: DRAFTS_EMAIL_NOTE });
-      expect((await readOnboardingState(t.configStore))?.draftsEmailWokenAt).toBe(minutesAfterReady(holdMinutes).toISOString());
+      expect(t.taskRepo.updateTask).toHaveBeenCalledWith('t1', { progressNote: note });
+      expect((await readOnboardingState(t.configStore))?.draftsWokenAt).toBe(minutesAfterReady(holdMinutes).toISOString());
     });
 
     it('does nothing once the news was announced in the conversation', async () => {
@@ -234,9 +237,9 @@ describe('OnboardingWatcher.tick', () => {
       const error = vi.spyOn(logger, 'error');
       try {
         await t.watcher.tick(READY);
-        // Released: the turn block may offer the drafts, and a later tick retries the email.
+        // Released: the turn block may offer the drafts, and a later tick retries the message.
         let s = await readOnboardingState(t.configStore);
-        expect(s?.draftsEmailWokenAt).toBeNull();
+        expect(s?.draftsWokenAt).toBeNull();
         expect(s?.operatorNotified).toEqual(['deep_dive_delivery_failed']);
 
         await t.watcher.tick(minutesAfterReady(15));
@@ -248,13 +251,13 @@ describe('OnboardingWatcher.tick', () => {
         await t.watcher.tick(minutesAfterReady(30));
         await t.watcher.tick(minutesAfterReady(45));
         s = await readOnboardingState(t.configStore);
-        expect(s?.draftsEmailWokenAt).toBe(minutesAfterReady(30).toISOString());
+        expect(s?.draftsWokenAt).toBe(minutesAfterReady(30).toISOString());
         expect(s?.operatorNotified).toEqual(['deep_dive_delivery_failed']);
         expect(t.taskRepo.updateTask.mock.calls.map((c) => (c as unknown[])[1])).toEqual([
-          { progressNote: DRAFTS_EMAIL_NOTE },
+          { progressNote: APP_NOTE },
           { progressNote: 'Operator notice: deep_dive_delivery_failed' },
-          { progressNote: DRAFTS_EMAIL_NOTE },
-          { progressNote: DRAFTS_EMAIL_NOTE },
+          { progressNote: APP_NOTE },
+          { progressNote: APP_NOTE },
         ]);
         expect(t.enqueueTaskWake).toHaveBeenCalledTimes(1);
       } finally {

@@ -32,11 +32,18 @@ export type OnboardingState = {
   greetingNudgedAt?: string | null;
   /** Channel of the last principal turn (optional: absent → none yet); the drafts announcement routes by it (#2862). */
   lastPrincipalTurnChannel?: string | null;
-  /** When the background drafts were ready (optional: absent → not yet). */
+  /** When the latest batch of deep-dive documents was ready (optional: absent → not yet). */
   draftsReadyAt?: string | null;
-  /** When the watcher woke the coordinator to email the drafts news (optional: absent → never). */
-  draftsEmailWokenAt?: string | null;
-  /** When the drafts news was announced, in the conversation or by email (optional: absent → never). */
+  /** The document kinds delivered so far this run (#2887: two batches). Absent on a pre-#2887 state: all three. */
+  draftsReady?: string[];
+  /**
+   * When the coordinator was last woken to tell the principal (a message or an email, #2887);
+   * one stamped at or after draftsReadyAt means the latest batch's news is on its way. Absent → never.
+   */
+  draftsWokenAt?: string | null;
+  /** The document kinds the coordinator recorded as told (drafts_announced, #2887). */
+  draftsAnnounced?: string[];
+  /** When drafts_announced was last recorded (optional: absent → never). */
   draftsAnnouncedAt?: string | null;
   /** Normalised addresses of the people the principal already answered about (optional: absent → none). */
   peopleAnswered?: string[];
@@ -66,6 +73,7 @@ export async function readOnboardingState(
 }
 
 const isNullableString = (v: unknown): boolean => v === null || typeof v === 'string';
+const isStringArray = (v: unknown): boolean => Array.isArray(v) && v.every((x) => typeof x === 'string');
 
 function isOnboardingState(v: object): v is OnboardingState {
   const o = v as Record<string, unknown>;
@@ -81,7 +89,9 @@ function isOnboardingState(v: object): v is OnboardingState {
     (o.greetingNudgedAt === undefined || isNullableString(o.greetingNudgedAt)) &&
     (o.lastPrincipalTurnChannel === undefined || isNullableString(o.lastPrincipalTurnChannel)) &&
     (o.draftsReadyAt === undefined || isNullableString(o.draftsReadyAt)) &&
-    (o.draftsEmailWokenAt === undefined || isNullableString(o.draftsEmailWokenAt)) &&
+    (o.draftsReady === undefined || isStringArray(o.draftsReady)) &&
+    (o.draftsWokenAt === undefined || isNullableString(o.draftsWokenAt)) &&
+    (o.draftsAnnounced === undefined || isStringArray(o.draftsAnnounced)) &&
     (o.draftsAnnouncedAt === undefined || isNullableString(o.draftsAnnouncedAt)) &&
     (o.peopleAnswered === undefined || (Array.isArray(o.peopleAnswered) && o.peopleAnswered.every((a) => typeof a === 'string'))) &&
     (o.invitationId === undefined || isNullableString(o.invitationId)) &&

@@ -63,7 +63,7 @@ import { parseStoredSummary, SUMMARY_PATH } from './deep-dive/run.js';
 import { normaliseAddress } from './deep-dive/summary-util.js';
 import type { HistorySummary } from './deep-dive/history-summary.js';
 import { suggestPeople, type SuggestedPerson } from './suggested-people.js';
-import { isDraftsNewsOut } from './drafts-announcement.js';
+import { isDraftsNewsOut, pendingDrafts, readyDrafts } from './drafts-announcement.js';
 
 /** Signals that the install is already in use, so starting onboarding needs confirming. */
 export const WORKING_PRINCIPAL_SIGNALS = {
@@ -120,13 +120,14 @@ export type DeepDiveSnapshot = {
   minutesSinceStart: number | null;
   /** The history summary is written (the suggested people come from it). */
   summaryReady: boolean;
-  /** The drafts news has gone out: announced in the conversation, or its email is under way. */
+  /** The news of everything handed off so far has gone out: told, or a wake to tell it is on its way. */
   announced: boolean;
   /**
-   * drafts_announced was recorded for this delivery: the news reached the principal. A later wake
-   * that still sees the email note must not send it again (#2862).
+   * The documents handed off and not yet recorded as told (#2887): working-rules, priorities,
+   * writing-voice. A wake tells exactly these; when it is empty the news has reached the principal
+   * and nothing is sent again (#2862).
    */
-  announcementRecorded: boolean;
+  pending: string[];
 };
 
 /** The snapshot a caller reports when the deep dive's state cannot be read. */
@@ -135,14 +136,19 @@ export const UNKNOWN_DEEP_DIVE_SNAPSHOT: Readonly<DeepDiveSnapshot> = {
   minutesSinceStart: null,
   summaryReady: false,
   announced: false,
-  announcementRecorded: false,
+  pending: [],
 };
 
 /** Most people-answered addresses kept; the oldest are dropped past it. */
 const PEOPLE_ANSWERED_CAP = 500;
 
-/** What recordDraftsAnnounced did: recorded, or nothing because there is no state or no drafts yet. */
-export type DraftsAnnouncedResult = 'recorded' | 'no_state' | 'no_drafts';
+/**
+ * What recordDraftsAnnounced did: recorded (with what is still pending), or nothing because there
+ * is no state, no drafts yet, or none of the documents named was handed off.
+ */
+export type DraftsAnnouncedResult =
+  | { result: 'recorded'; recorded: string[]; pending: string[] }
+  | { result: 'no_state' | 'no_drafts' | 'not_ready' };
 
 export type OnboardingStatus = {
   started: boolean;
@@ -388,9 +394,10 @@ export class OnboardingService {
   }
 
   /**
-   * Whether the deep dive (#2362) is scanning or drafting. Onboarding does not complete while it
-   * is, so its drafts reach the Review session; a delivered or failed run holds nothing. Read from
-   * the same config store the deep-dive service writes its run state to.
+   * Whether the deep dive (#2362) is scanning, drafting or calibrating (#2887: the writing voice is
+   * still to come). Onboarding does not complete while it is, so its drafts reach the Review
+   * session; a delivered or failed run holds nothing. Read from the same config store the
+   * deep-dive service writes its run state to.
    */
   async deepDiveRunning(): Promise<boolean> {
     return isDeepDiveRunning(await readDeepDiveState(this.deps.configStore, this.deps.logger));
@@ -405,19 +412,21 @@ export class OnboardingService {
     const [run, state] = await Promise.all([readDeepDiveState(configStore, logger), this.readState()]);
     const announced = isDraftsNewsOut(state);
     if (run === null) {
-      return { status: 'not_started', minutesSinceStart: null, summaryReady: false, announced, announcementRecorded: false };
+      return { status: 'not_started', minutesSinceStart: null, summaryReady: false, announced, pending: [] };
     }
     const startedMs = Date.parse(run.startedAt);
-    // Only an announcement recorded since this run started counts: a re-run delivered to a
-    // standalone review task leaves onboarding state, and an earlier run's stamp, untouched.
-    const announcedMs = Date.parse(state?.draftsAnnouncedAt ?? '');
-    const announcementRecorded = !Number.isNaN(announcedMs) && !Number.isNaN(startedMs) && announcedMs >= startedMs;
+    // Only a delivery since this run started counts: a re-run delivered to a standalone review
+    // task leaves onboarding state, and an earlier run's record, untouched, and that task's wake
+    // must still email the news.
+    const readyMs = Date.parse(state?.draftsReadyAt ?? '');
+    const thisRun = !Number.isNaN(readyMs) && !Number.isNaN(startedMs) && readyMs >= startedMs;
     return {
       status: run.status,
       minutesSinceStart: Number.isNaN(startedMs) ? null : Math.max(0, Math.floor((now.getTime() - startedMs) / 60_000)),
       summaryReady: run.summaryPath !== null,
-      announced,
-      announcementRecorded,
+      announced: thisRun && announced,
+      // A standalone review task's wake names its documents in its own note (DRAFTS_NAMED_EMAIL_NOTE).
+      pending: thisRun ? pendingDrafts(state) : [],
     };
   }
 
@@ -463,24 +472,33 @@ export class OnboardingService {
   }
 
   /**
-   * Record that the drafts news reached the principal, at the latest time: a re-run delivered to a
-   * standalone review task leaves an earlier run's time in place, and only a time since the current
-   * run started counts as recorded (deepDiveSnapshot). Records nothing when onboarding has no state,
-   * or before any drafts were delivered (draftsReadyAt unset): an early call must not swallow the
+   * Record that the principal was told about `documents` (#2887: the coordinator names what it
+   * told, so a batch that landed while it was writing is not swallowed). Only documents already
+   * handed off count; the rest are ignored. Records nothing when onboarding has no state, before
+   * any drafts were handed off, or when none of `documents` was: an early call must not swallow the
    * real announcement.
    */
-  async recordDraftsAnnounced(now: Date): Promise<DraftsAnnouncedResult> {
+  async recordDraftsAnnounced(now: Date, documents: readonly string[]): Promise<DraftsAnnouncedResult> {
     const at = now.toISOString();
-    let noDrafts = false;
-    const { state } = await updateOnboardingState(this.deps, (s) => {
+    let outcome: DraftsAnnouncedResult = { result: 'no_state' };
+    await updateOnboardingState(this.deps, (s) => {
       if (s.draftsReadyAt == null) {
-        noDrafts = true;
+        outcome = { result: 'no_drafts' };
         return null;
       }
-      return { ...s, draftsAnnouncedAt: at };
+      const ready = readyDrafts(s);
+      const recorded = documents.filter((d) => ready.includes(d));
+      if (recorded.length === 0) {
+        outcome = { result: 'not_ready' };
+        return null;
+      }
+      // A pre-#2887 state lists nothing as told: its one announcement covered everything.
+      const told = [...new Set([...(s.draftsAnnounced ?? []), ...recorded])];
+      const next = { ...s, draftsReady: ready, draftsAnnounced: told, draftsAnnouncedAt: at };
+      outcome = { result: 'recorded', recorded, pending: pendingDrafts(next) };
+      return next;
     });
-    if (state === null) return 'no_state';
-    return noDrafts ? 'no_drafts' : 'recorded';
+    return outcome;
   }
 
   /**
