@@ -226,20 +226,22 @@ function correspondentConfidence(c: Candidate): number {
 /**
  * The organization node for exactly this domain, or null. Reused only on an exact domain match: a
  * node labelled with the domain, else one with the derived label whose `properties.domain` is this
- * domain. Otherwise one is created with the domain set. createEntity dedups by label, so acme.co.uk
- * (label `Acme`) gets back acme.com's node; a node carrying another domain is not reused (null).
+ * domain. Otherwise one is created with the domain set. createEntity dedups by label, so when
+ * acme.co.uk's derived label `Acme` already belongs to acme.com, the node is created under the
+ * domain itself as its label; the lookup by domain above finds it on the next run.
  */
 async function orgNodeFor(graph: BackfillGraph, logger: Logger, domain: string): Promise<string | null> {
-  const { findEntities, createEntity } = graph.entityMemory;
-  const byDomain = (await findEntities(domain)).find((n) => n.type === 'organization');
+  const memory = graph.entityMemory;
+  const byDomain = (await memory.findEntities(domain)).find((n) => n.type === 'organization');
   if (byDomain) return byDomain.id;
   const label = deriveOrgLabelFromDomain(domain);
-  const byLabel = (await findEntities(label)).find((n) => n.type === 'organization' && n.properties['domain'] === domain);
+  const byLabel = (await memory.findEntities(label)).find((n) => n.type === 'organization' && n.properties['domain'] === domain);
   if (byLabel) return byLabel.id;
-  const { entity } = await createEntity({ type: 'organization', label, properties: { domain }, source: EDGE_SOURCE });
+  const { entity } = await memory.createEntity({ type: 'organization', label, properties: { domain }, source: EDGE_SOURCE });
   if (entity.properties['domain'] === domain) return entity.id;
-  logger.debug({ label }, 'deep-dive backfill: the organization node with this label carries another domain; no member_of edge');
-  return null;
+  logger.debug({ label }, 'deep-dive backfill: the derived organization label belongs to another domain; labelling by domain');
+  const { entity: own } = await memory.createEntity({ type: 'organization', label: domain, properties: { domain }, source: EDGE_SOURCE });
+  return own.properties['domain'] === domain ? own.id : null;
 }
 
 /**
