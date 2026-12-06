@@ -66,32 +66,51 @@ function setup(opts: { existing?: string[]; linkError?: (email: string) => Error
   return contactService;
 }
 
-/** A knowledge graph that records the edges written and mints organization nodes by label. */
+type Edge = { from: string; to: string; type: string; properties: Record<string, unknown>; source: string; confidence: number };
+
+/**
+ * Mints organization nodes by label. Its methods read their state through `this`, as the real
+ * EntityMemory's do, so a caller that detaches a method from the object fails here too.
+ */
+class FakeEntityMemory {
+  constructor(
+    private readonly orgsByDomain: Map<string, string>,
+    /** Organization nodes found by their (derived) label, with the domain they carry. */
+    private readonly labelled: Map<string, { id: string; domain?: string }>,
+    private readonly edges: Edge[],
+  ) {}
+
+  async findEntities(label: string) {
+    const id = this.orgsByDomain.get(label);
+    if (id) return [{ id, type: 'organization', properties: {} } as never];
+    const l = this.labelled.get(label);
+    return l ? [{ id: l.id, type: 'organization', properties: l.domain ? { domain: l.domain } : {} } as never] : [];
+  }
+
+  // createEntity dedups by label, as the real one does: a labelled node comes back as it is.
+  async createEntity(o: { type: string; label: string; properties?: Record<string, unknown> }) {
+    const l = this.labelled.get(o.label);
+    if (l) return { entity: { id: l.id, type: o.type, properties: l.domain ? { domain: l.domain } : {} } as never, created: false };
+    return { entity: { id: `org:${o.label}`, type: o.type, properties: o.properties ?? {} } as never, created: true };
+  }
+
+  async upsertEdge(from: string, to: string, type: string, properties: Record<string, unknown>, source: string, confidence: number) {
+    this.edges.push({ from, to, type, properties, source, confidence });
+    return { edge: {} as never, created: true };
+  }
+}
+
+/** A knowledge graph that records the edges written. `entityMemory` holds the spies on its methods. */
 function graph(opts: { principalNodeId?: string | null; orgs?: Record<string, string>; labelled?: Record<string, { id: string; domain?: string }> } = {}) {
-  const orgsByDomain = new Map(Object.entries(opts.orgs ?? {}));
-  /** Organization nodes found by their (derived) label, with the domain they carry. */
-  const labelled = new Map(Object.entries(opts.labelled ?? {}));
-  const edges: Array<{ from: string; to: string; type: string; properties: Record<string, unknown>; source: string; confidence: number }> = [];
+  const edges: Edge[] = [];
+  const memory = new FakeEntityMemory(new Map(Object.entries(opts.orgs ?? {})), new Map(Object.entries(opts.labelled ?? {})), edges);
   const entityMemory = {
-    findEntities: vi.fn(async (label: string) => {
-      const id = orgsByDomain.get(label);
-      if (id) return [{ id, type: 'organization', properties: {} } as never];
-      const l = labelled.get(label);
-      return l ? [{ id: l.id, type: 'organization', properties: l.domain ? { domain: l.domain } : {} } as never] : [];
-    }),
-    // createEntity dedups by label, as the real one does: a labelled node comes back as it is.
-    createEntity: vi.fn(async (o: { type: string; label: string; properties?: Record<string, unknown> }) => {
-      const l = labelled.get(o.label);
-      if (l) return { entity: { id: l.id, type: o.type, properties: l.domain ? { domain: l.domain } : {} } as never, created: false };
-      return { entity: { id: `org:${o.label}`, type: o.type, properties: o.properties ?? {} } as never, created: true };
-    }),
-    upsertEdge: vi.fn(async (from: string, to: string, type: string, properties: Record<string, unknown>, source: string, confidence: number) => {
-      edges.push({ from, to, type, properties, source, confidence });
-      return { edge: {} as never, created: true };
-    }),
+    findEntities: vi.spyOn(memory, 'findEntities'),
+    createEntity: vi.spyOn(memory, 'createEntity'),
+    upsertEdge: vi.spyOn(memory, 'upsertEdge'),
   };
   const principalNodeId = opts.principalNodeId === undefined ? 'node:principal' : opts.principalNodeId;
-  return { deps: { principalNodeId: async () => principalNodeId, entityMemory }, edges, entityMemory };
+  return { deps: { principalNodeId: async () => principalNodeId, entityMemory: memory }, edges, entityMemory };
 }
 
 const created = (svc: ReturnType<typeof setup>) =>
@@ -363,20 +382,21 @@ describe('backfillContacts', () => {
       expect(done).toMatchObject({ written: 0, noNode: 2 });
     });
 
-    it('reuses an organization node only on an exact domain match', async () => {
-      const lines: string[] = [];
-      const capture = pino({ level: 'debug' }, { write: (l: string) => { lines.push(l); } });
+    it('gives each domain its own organization node when two domains derive one label', async () => {
       const svc = setup();
       // 'Acme' is acme.com's node. acme.co.uk derives the same label, so createEntity would hand it back.
       const g = graph({ labelled: { Acme: { id: 'org:acme-com', domain: 'acme.com' } } });
       await backfillContacts(
-        { contactService: svc, officeAddresses: noOffice, logger: capture, graph: g.deps },
+        { contactService: svc, officeAddresses: noOffice, logger, graph: g.deps },
         summary({ correspondents: [person('ann@acme.com'), person('bob@acme.co.uk')] }),
       );
       const members = g.edges.filter((e) => e.type === 'member_of');
-      // The same-domain person reuses the node; the other company's person is not attached to it.
-      expect(members.map((e) => [e.from, e.to])).toEqual([['node:ann@acme.com', 'org:acme-com']]);
-      expect(lines.map((l) => JSON.parse(l) as Record<string, unknown>).some((l) => l.level === 20 && String(l.msg).includes('organization'))).toBe(true);
+      // The same-domain person reuses the node; the other company gets a node labelled by its domain.
+      expect(members.map((e) => [e.from, e.to])).toEqual([
+        ['node:ann@acme.com', 'org:acme-com'],
+        ['node:bob@acme.co.uk', 'org:acme.co.uk'],
+      ]);
+      expect(g.entityMemory.createEntity).toHaveBeenCalledWith(expect.objectContaining({ label: 'acme.co.uk', properties: { domain: 'acme.co.uk' } }));
     });
 
     it('sets the domain on the organization nodes it creates', async () => {
