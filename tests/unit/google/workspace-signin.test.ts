@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createSilentLogger } from '../../../src/logger.js';
 import {
+  GOOGLE_DRIVE_ABOUT_URL,
   GOOGLE_TOKEN_URL,
   GoogleWorkspaceSignInService,
   WORKSPACE_REQUIRED_SCOPES,
@@ -81,6 +82,8 @@ describe('GoogleWorkspaceSignInService.status', () => {
   let now: number;
   let refreshes: number;
   let answer: () => Response;
+  let driveAnswer: () => Response;
+  let driveCalls: Array<string | null>;
 
   const pool = { query: async () => { throw new Error('status never touches the database'); } };
 
@@ -93,6 +96,10 @@ describe('GoogleWorkspaceSignInService.status', () => {
       home,
       now: () => now,
       fetchImpl: (async (url: string | URL | Request, init?: RequestInit) => {
+        if (String(url) === GOOGLE_DRIVE_ABOUT_URL) {
+          driveCalls.push(new Headers(init?.headers).get('authorization'));
+          return driveAnswer();
+        }
         expect(String(url)).toBe(GOOGLE_TOKEN_URL);
         expect(new URLSearchParams(String(init?.body)).get('grant_type')).toBe('refresh_token');
         refreshes++;
@@ -100,6 +107,13 @@ describe('GoogleWorkspaceSignInService.status', () => {
       }) as typeof fetch,
     });
   }
+
+  /** Counts only the token refreshes; the Drive check answers 200. */
+  const tokenOnly = (url: string | URL | Request): Response => {
+    if (String(url) === GOOGLE_DRIVE_ABOUT_URL) return new Response('{}', { status: 200 });
+    refreshes++;
+    return answer();
+  };
 
   const saved: WorkspaceTokenFile = {
     token: 'old', refresh_token: 'fake-refresh', token_uri: GOOGLE_TOKEN_URL, client_id: 'client-1', client_secret: 'secret-1', scopes: SCOPES, expiry: null,
@@ -110,6 +124,8 @@ describe('GoogleWorkspaceSignInService.status', () => {
     now = 1_000_000;
     refreshes = 0;
     answer = () => new Response(JSON.stringify({ access_token: 'new', scope: SCOPES.join(' ') }), { status: 200 });
+    driveAnswer = () => new Response(JSON.stringify({ user: { emailAddress: 'curia@example.com' } }), { status: 200 });
+    driveCalls = [];
   });
 
   afterEach(async () => {
@@ -170,7 +186,11 @@ describe('GoogleWorkspaceSignInService.status', () => {
     const s = new GoogleWorkspaceSignInService({
       pool: pool as never, logger: createSilentLogger(), appOrigin: 'https://curia.example.com',
       readSettings: async () => SETTINGS, home, now: () => now,
-      fetchImpl: (async (_u: unknown, init?: RequestInit) => { sent = new URLSearchParams(String(init?.body)); return answer(); }) as typeof fetch,
+      fetchImpl: (async (u: string | URL | Request, init?: RequestInit) => {
+        if (String(u) === GOOGLE_DRIVE_ABOUT_URL) return new Response('{}', { status: 200 });
+        sent = new URLSearchParams(String(init?.body));
+        return answer();
+      }) as typeof fetch,
     });
     expect((await s.status()).state).toBe('signed_in');
     expect(sent!.get('client_id')).toBe('client-1');
@@ -198,7 +218,7 @@ describe('GoogleWorkspaceSignInService.status', () => {
     const s = new GoogleWorkspaceSignInService({
       pool: pool as never, logger: createSilentLogger(), appOrigin: 'https://curia.example.com',
       readSettings: async () => settings, home, now: () => now,
-      fetchImpl: (async () => { refreshes++; return answer(); }) as typeof fetch,
+      fetchImpl: (async (url: string | URL | Request) => tokenOnly(url)) as typeof fetch,
     });
     expect((await s.status()).state).toBe('signed_in');
     settings = { ...SETTINGS, clientSecret: 'secret-2' };
@@ -217,7 +237,7 @@ describe('GoogleWorkspaceSignInService.status', () => {
     const s = new GoogleWorkspaceSignInService({
       pool: pool as never, logger: createSilentLogger(), appOrigin: 'https://curia.example.com',
       readSettings: async () => SETTINGS, home, now: () => now,
-      fetchImpl: (async () => { refreshes++; return answer(); }) as typeof fetch,
+      fetchImpl: (async (url: string | URL | Request) => tokenOnly(url)) as typeof fetch,
       mcpServer: { isEnabled: async () => enabled, enable: async () => { enabled = true; } },
     });
     expect(await s.status()).toEqual({ state: 'signed_in', serverEnabled: false });
@@ -229,6 +249,64 @@ describe('GoogleWorkspaceSignInService.status', () => {
   it('throws, rather than guessing, when Google does not answer', async () => {
     await writeWorkspaceToken('curia@example.com', saved, home);
     answer = () => new Response('oops', { status: 503 });
+    await expect(service().status()).rejects.toThrow(WorkspaceCheckUnavailableError);
+  });
+
+  it('signed_in only after Drive itself answers, asked with the refreshed token (#2885)', async () => {
+    await writeWorkspaceToken('curia@example.com', saved, home);
+    expect(await service().status()).toEqual({ state: 'signed_in' });
+    expect(driveCalls).toEqual(['Bearer new']);
+  });
+
+  it('drive_unavailable naming a disabled Drive API and its project, and asks again next time', async () => {
+    await writeWorkspaceToken('curia@example.com', saved, home);
+    driveAnswer = () => new Response(JSON.stringify({
+      error: {
+        code: 403,
+        message: 'Google Drive API has not been used in project 908000000001 before or it is disabled.',
+        errors: [{ reason: 'accessNotConfigured' }],
+        status: 'PERMISSION_DENIED',
+      },
+    }), { status: 403 });
+    const s = service();
+    expect(await s.status()).toEqual({
+      state: 'drive_unavailable',
+      detail: expect.stringMatching(/Google Drive API is not enabled[\s\S]*https:\/\/console\.cloud\.google\.com\/apis\/library\/drive\.googleapis\.com\?project=908000000001/),
+    });
+    // Not cached: once the API is enabled, the next check sees it.
+    driveAnswer = () => new Response('{}', { status: 200 });
+    expect(await s.status()).toEqual({ state: 'signed_in' });
+    expect(driveCalls).toHaveLength(2);
+  });
+
+  it('drive_unavailable for a disabled API reported as SERVICE_DISABLED, with no project link it cannot read', async () => {
+    await writeWorkspaceToken('curia@example.com', saved, home);
+    driveAnswer = () => new Response(JSON.stringify({
+      error: { code: 403, message: 'disabled', status: 'PERMISSION_DENIED', details: [{ reason: 'SERVICE_DISABLED' }] },
+    }), { status: 403 });
+    const status = await service().status();
+    expect(status).toMatchObject({ state: 'drive_unavailable', detail: expect.stringMatching(/Google Drive API is not enabled/) });
+    expect(JSON.stringify(status)).not.toMatch(/https:/);
+  });
+
+  it('drive_unavailable for any other Drive refusal, naming its status and reason', async () => {
+    await writeWorkspaceToken('curia@example.com', saved, home);
+    driveAnswer = () => new Response(JSON.stringify({ error: { code: 403, errors: [{ reason: 'insufficientPermissions' }] } }), { status: 403 });
+    expect(await service().status()).toMatchObject({ state: 'drive_unavailable', detail: expect.stringMatching(/HTTP 403 insufficientPermissions/) });
+  });
+
+  it.each([
+    ['a server error', () => new Response('oops', { status: 503 })],
+    ['a rate limit', () => new Response('{}', { status: 429 })],
+  ])('throws, rather than guessing, when Drive gives %s', async (_n, drive) => {
+    await writeWorkspaceToken('curia@example.com', saved, home);
+    driveAnswer = drive;
+    await expect(service().status()).rejects.toThrow(WorkspaceCheckUnavailableError);
+  });
+
+  it('throws when Drive cannot be reached', async () => {
+    await writeWorkspaceToken('curia@example.com', saved, home);
+    driveAnswer = () => { throw new TypeError('fetch failed'); };
     await expect(service().status()).rejects.toThrow(WorkspaceCheckUnavailableError);
   });
 

@@ -348,6 +348,13 @@ describe('evaluateChecklist', () => {
       expect(task(result, 'google_workspace')).toMatchObject({ status: 'pending', detail: 'Sign in again.' });
     });
 
+    it('passes on that Drive refused, such as a disabled Drive API (#2885)', async () => {
+      const result = await evaluateChecklist(catalog, deps({
+        googleWorkspaceSignIn: async () => ({ state: 'drive_unavailable', detail: 'The Google Drive API is not enabled.' }),
+      }));
+      expect(task(result, 'google_workspace')).toMatchObject({ status: 'pending', detail: 'The Google Drive API is not enabled.' });
+    });
+
     it('reads pending, not done, when Google cannot be asked', async () => {
       const result = await evaluateChecklist(catalog, deps({
         googleWorkspaceSignIn: async () => { throw new Error('unreachable'); },

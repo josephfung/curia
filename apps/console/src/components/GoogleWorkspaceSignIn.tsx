@@ -3,13 +3,13 @@
 // Used under the three vault fields on the Setup page's Google Workspace step, and in the
 // google-workspace drawer on the MCP tools page (Settings). Shows the callback URL to add to the OAuth
 // client, the live sign-in state from GET /api/google-workspace/status (signed in, not signed in,
-// token rejected), and the button. The button asks the server for Google's consent URL and
+// token rejected, Drive refused), and the button. The button asks the server for Google's consent URL and
 // opens it in this tab; Google sends the browser to the server's callback, which redirects to
 // /google-workspace/done.
 import { useCallback, useEffect, useRef, useState, type JSX } from 'react';
 import { apiFetch } from '../api.js';
 
-type SignInState = 'not_configured' | 'not_signed_in' | 'token_rejected' | 'signed_in' | 'unknown';
+type SignInState = 'not_configured' | 'not_signed_in' | 'token_rejected' | 'drive_unavailable' | 'signed_in' | 'unknown';
 
 interface Status {
   state: SignInState;
@@ -42,6 +42,7 @@ export function statusLine(s: Status): { text: string; ok: boolean } {
         : { ok: true, text: 'Signed in as Curia. Google accepts the saved sign-in.' };
     case 'not_signed_in': return { ok: false, text: 'Not signed in yet.' };
     case 'token_rejected': return { ok: false, text: s.detail ?? 'Google rejected the saved sign-in. Sign in as Curia again.' };
+    case 'drive_unavailable': return { ok: false, text: s.detail ?? 'Google Drive refused Curia’s check. Check the Drive API in Google Cloud.' };
     case 'not_configured': return { ok: false, text: `Save ${(s.missing ?? []).join(', ') || 'the fields above'} first.` };
     case 'unknown': return { ok: false, text: s.detail ?? 'Could not check the sign-in right now.' };
   }

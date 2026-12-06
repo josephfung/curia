@@ -34,11 +34,7 @@ import {
 import { normalizeDocPath } from '../../src/memory/okf.js';
 import { remainingMs, type CallBudget } from '../../src/util/call-budget.js';
 import { requireWorkingDocs } from '../_shared/doc-workspace.js';
-import {
-  consoleOnlyWriteError,
-  sendLedgerPathWriteError,
-  sharedPathWriteError,
-} from '../_shared/doc-write-guards.js';
+import { sendLedgerPathWriteError, sharedPathWriteError } from '../_shared/doc-write-guards.js';
 
 const TOOL = 'doc-publish-google';
 const GOOGLE_DOC_MIME = 'application/vnd.google-apps.document';
@@ -219,10 +215,12 @@ export class DocPublishGoogleHandler implements ToolHandler {
     if (!doc.body.trim()) return { success: false, error: `${path} has no body to publish.` };
 
     // Publishing records the Doc in the document's frontmatter, so it is a write to the
-    // document and passes doc-write's guards (fail closed).
+    // document and passes doc-write's path guards (fail closed). A console-only document is not
+    // refused (#2885): the guard keeps agents from rewriting text the principal will trust, and
+    // publishing never touches the body or `editable_by` — record() writes only `google_doc`,
+    // over the stored frontmatter. The deep-dive drafts are console-only and published this way.
     const writeError = sendLedgerPathWriteError(ctx, path, TOOL)
-      ?? sharedPathWriteError(ctx, path, TOOL)
-      ?? consoleOnlyWriteError(ctx, path, doc, undefined, TOOL);
+      ?? sharedPathWriteError(ctx, path, TOOL);
     if (writeError) return { success: false, error: writeError };
 
     const existing = readPublishedDocRecord(doc.frontmatter);
