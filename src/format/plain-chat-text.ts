@@ -6,7 +6,8 @@
 // reply it stores for them, so the conversation history the model reads next is plain
 // too. Deterministic and line-based, like markdown-to-mrkdwn.ts: not a markdown parser.
 //
-// Code spans, fenced blocks and URLs are parked first and come back unchanged.
+// Code spans, fenced blocks and URLs are parked first and come back unchanged. A markdown
+// link `[text](url)` becomes `text (url)`, or just the URL when the text is the URL.
 
 /** Channels whose clients show text exactly as sent: no markdown rendering. */
 const PLAIN_TEXT_CHANNELS: ReadonlySet<string> = new Set(['signal', 'sms']);
@@ -27,12 +28,21 @@ const PARK_CLOSE = '\uE001';
 const SENTINELS = /[\uE000\uE001]/g;
 const PLACEHOLDER = /\uE000(\d+)\uE001/g;
 
+/** Fenced blocks, then inline code spans: parked before anything else looks at the text. */
+const CODE = /```[\s\S]*?```|`[^`\n]+`/g;
+
 /**
- * Fenced blocks, then inline code spans, then URLs (a URL may hold `*`, `__` or a dash).
- * A URL does not end in a marker or sentence punctuation, so `**https://x.com/a**` keeps
- * its link intact and loses its bold.
+ * A URL may hold `*`, `__` or a dash. It does not end in a marker or sentence punctuation,
+ * so `**https://x.com/a**` keeps its link intact and loses its bold.
  */
-const PROTECTED = /```[\s\S]*?```|`[^`\n]+`|(?:https?:\/\/|www\.)[^\s<>]*[^\s<>*_.,;:!?)]/g;
+const URL_SPAN = /(?:https?:\/\/|www\.)[^\s<>]*[^\s<>*_.,;:!?)]/g;
+
+/**
+ * `[text](url)` with an http(s), www, mailto or tel target (so `arr[0](x)` is not a link).
+ * The URL may hold one level of balanced parentheses; an optional `"title"` is dropped.
+ */
+const MARKDOWN_LINK =
+  /\[([^[\]\n]+)\]\(((?:https?:\/\/|www\.|mailto:|tel:)(?:[^\s()<>]|\([^\s()<>]*\))+)(?:\s+"[^"\n]*")?\)/g;
 
 /**
  * Convert LLM-authored chat text to plain text for a channel that renders none of it:
@@ -42,13 +52,16 @@ const PROTECTED = /```[\s\S]*?```|`[^`\n]+`|(?:https?:\/\/|www\.)[^\s<>]*[^\s<>*
  */
 export function toPlainChatText(input: string): string {
   const parked: string[] = [];
+  const park = (match: string): string => {
+    parked.push(match);
+    return `${PARK_OPEN}${parked.length - 1}${PARK_CLOSE}`;
+  };
   const text = input
     .replace(SENTINELS, '')
     .replace(/\r\n?/g, '\n')
-    .replace(PROTECTED, (match) => {
-      parked.push(match);
-      return `${PARK_OPEN}${parked.length - 1}${PARK_CLOSE}`;
-    });
+    .replace(CODE, park)
+    .replace(MARKDOWN_LINK, (_m, label: string, url: string) => (label.trim() === url ? url : `${label} (${url})`))
+    .replace(URL_SPAN, park);
 
   const lines = text.split('\n').map(stripMarkdownLine);
   // The last non-blank line: a line before it has more text below.

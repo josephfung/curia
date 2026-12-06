@@ -600,7 +600,7 @@ describe('rendered coordinator system string', () => {
 
     const user = call.messages[call.messages.length - 1]!;
     expect(user.role).toBe('user');
-    expect(user.content as string).toContain('[Current turn context — from the system, not part of what the sender wrote]');
+    expect(user.content as string).toContain('[Current turn context: from the system, not part of what the sender wrote]');
     expect(user.content as string).toContain('[End of turn context]');
     expect(user.content as string).toContain('Spot'); // autonomy band
     expect(user.content as string).toContain('## Current Date & Time');
@@ -644,7 +644,7 @@ describe('stable system prefix across trigger guidance (#1959)', () => {
     {
       name: 'outbound context with every sub-rule',
       channelId: 'signal',
-      content: '[ACTIVE OUTBOUND CONTEXT — messages you\'ve sent that may receive replies]\n---\n---\n\nYes',
+      content: '[ACTIVE OUTBOUND CONTEXT: messages you\'ve sent that may receive replies]\n---\n---\n\nYes',
       turnGuidance: inboundTurnGuidance({
         liveTurn: true,
         injectedEntryMetadata: [TASK_WAKE, { resume_token: 'tok' }, { subject: 'Acme Q3 sync' }],

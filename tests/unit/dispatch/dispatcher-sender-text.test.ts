@@ -66,7 +66,7 @@ function outboundContext(): OutboundContextService {
     formatInjectionBlock: vi.fn((entries: OutboundContextRow[], original: string) =>
       entries.length === 0
         ? null
-        : `[ACTIVE OUTBOUND CONTEXT — messages you've sent that may receive replies]\npreview: "${entries[0]!.contentPreview}"\n\n${original}`),
+        : `[ACTIVE OUTBOUND CONTEXT: messages you've sent that may receive replies]\npreview: "${entries[0]!.contentPreview}"\n\n${original}`),
   } as unknown as OutboundContextService;
 }
 

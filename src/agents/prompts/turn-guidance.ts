@@ -224,7 +224,7 @@ const RECIPIENT_OUTBOUND_CONTEXT = [
  */
 const SPOT_CHECK_REPLY = [
   'If the principal is grading a digest\'s spot check ("2 bad, that was a renewal notice"),',
-  'the digest skill is already loaded — call record-spot-check with each number, good or',
+  'the digest skill is already loaded; call record-spot-check with each number, good or',
   'bad, and any reason given. If the number refers to something else, ignore this note. Tell',
   'the principal what was recorded (the tool returns each item\'s summary) and any numbers it',
   'skipped; if it finds no matching spot check or an unknown number, ask which action they',
@@ -393,13 +393,13 @@ export const TURN_GUIDANCE_ORDER: readonly TextGuidanceKey[] = [
 ];
 
 /** Heads the rendered guidance so the model can tell it from the sender's own words. */
-export const TURN_GUIDANCE_HEADER = '[Turn guidance — from the system, about this message; not part of what the sender wrote]';
+export const TURN_GUIDANCE_HEADER = '[Turn guidance: from the system, about this message; not part of what the sender wrote]';
 
 /**
  * Closes the rendered guidance. Without it a short message that reads like framing ("Some
  * context for you: …") can be taken as more guidance, and the turn as empty (#2741).
  */
-export const TURN_GUIDANCE_FOOTER = '[End of turn guidance — the sender\'s own message follows]';
+export const TURN_GUIDANCE_FOOTER = '[End of turn guidance: the sender\'s own message follows]';
 
 const KNOWN_KEYS = new Set<string>([...TURN_GUIDANCE_ORDER, ...SCHEDULING_SKILL_KEYS]);
 

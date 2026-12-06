@@ -37,7 +37,7 @@ export function formatOnboardingTurnBlock(
   deepDive?: { status: DeepDiveSnapshot['status']; announced: boolean },
 ): string {
   const topics = openTopicIds.join(', ') || 'none';
-  return `[Onboarding in progress — task ${taskId}. Open topics this session: ${topics}. `
+  return `[Onboarding in progress: task ${taskId}. Open topics this session: ${topics}. `
     + 'Use onboarding-progress with op "status" to read them and record progress. '
     + `Handle anything else the principal asks as usual.${deepDiveLine(deepDive)}]`;
 }

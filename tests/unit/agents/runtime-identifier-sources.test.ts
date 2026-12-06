@@ -284,7 +284,7 @@ describe('runtime identifier sources (#2061)', () => {
       'Account: personal',
       '',
       '[Thread participants — From: pat@principal.example; To: you]',
-      "[ACTIVE OUTBOUND CONTEXT — messages you've sent that may receive replies]",
+      "[ACTIVE OUTBOUND CONTEXT: messages you've sent that may receive replies]",
       'Each entry_id below is an outbound_context UUID.',
       '---',
       'entry_id: 1',

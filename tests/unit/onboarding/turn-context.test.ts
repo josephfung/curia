@@ -247,7 +247,7 @@ describe('topic ids from task tags', () => {
 describe('formatOnboardingTurnBlock', () => {
   it('lists topic ids only, on one line', () => {
     expect(formatOnboardingTurnBlock('t1', ['style', 'independence'])).toBe(
-      '[Onboarding in progress — task t1. Open topics this session: style, independence. '
+      '[Onboarding in progress: task t1. Open topics this session: style, independence. '
       + 'Use onboarding-progress with op "status" to read them and record progress. '
       + 'Handle anything else the principal asks as usual.]',
     );

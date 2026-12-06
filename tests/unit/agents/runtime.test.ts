@@ -44,7 +44,7 @@ function expectUserPrompt(content: unknown, expectedTail: string): void {
   expect(text === expectedTail || text.endsWith(expectedTail)).toBe(true);
   if (text !== expectedTail) {
     expect(text.startsWith(
-      '[Current turn context — from the system, not part of what the sender wrote]',
+      '[Current turn context: from the system, not part of what the sender wrote]',
     )).toBe(true);
     expect(text).toContain('[End of turn context]');
   }
@@ -684,7 +684,7 @@ describe('AgentRuntime', () => {
     expect(systemMsg?.role).toBe('system');
     expect(systemMsg?.content).toContain('Base prompt.');
     expect(systemMsg?.content).not.toContain('Autonomy Level');
-    expect(user).toContain('[Current turn context — from the system, not part of what the sender wrote]');
+    expect(user).toContain('[Current turn context: from the system, not part of what the sender wrote]');
     expect(user).toContain('[End of turn context]');
     expect(user).toContain('Autonomy Level');
   });
@@ -814,7 +814,7 @@ describe('AgentRuntime', () => {
     const chatCall = (provider.chat as ReturnType<typeof vi.fn>).mock.calls[0]![0] as { messages: Array<{ role: string; content: string }> };
     const user = lastUserContent(chatCall.messages);
     const system = systemContent(chatCall.messages);
-    expect(user).toContain('## Scheduled Task — Scope Restriction');
+    expect(user).toContain('## Scheduled Task: Scope Restriction');
     expect(user).toContain('The task description is the ONLY work you may do this run.');
     expect(user).toContain('Outbound-context entries are informational');
     // Positive success-path cue — without this, bare "report" in a task drifts to bullpen (#1828).
@@ -823,7 +823,7 @@ describe('AgentRuntime', () => {
     // Bare job UUID must NOT appear — agents mistook it for a bullpen thread_id (#1828).
     expect(user).not.toContain('Job ID (pass to scheduler-report)');
     expect(user).not.toContain('123e4567-e89b-12d3-a456-426614174000');
-    expect(system).not.toContain('## Scheduled Task — Scope Restriction');
+    expect(system).not.toContain('## Scheduled Task: Scope Restriction');
     // The coordinator sends to the principal itself: no relay sentence (#2822).
     expect(user).not.toContain('Please send this to the principal:');
   });
@@ -892,11 +892,11 @@ describe('AgentRuntime', () => {
     const chatCall = (provider.chat as ReturnType<typeof vi.fn>).mock.calls[0]![0] as { messages: Array<{ role: string; content: string }> };
     const user = lastUserContent(chatCall.messages);
     // Fence block still present — agent still gets its scope restriction
-    expect(user).toContain('## Scheduled Task — Scope Restriction');
+    expect(user).toContain('## Scheduled Task: Scope Restriction');
     expect(user).not.toContain('Job ID (pass to scheduler-report)');
     // Non-derivable conversationId: do not require scheduler-report (#1828 CodeRabbit)
     expect(user).not.toContain('Record the outcome of this run by calling `scheduler-report`');
-    expect(systemContent(chatCall.messages)).not.toContain('## Scheduled Task — Scope Restriction');
+    expect(systemContent(chatCall.messages)).not.toContain('## Scheduled Task: Scope Restriction');
   });
 
   it('puts the scheduler fence in turn context for 2-part scheduler notification IDs without a Job ID line', async () => {
@@ -926,11 +926,11 @@ describe('AgentRuntime', () => {
     const chatCall = (provider.chat as ReturnType<typeof vi.fn>).mock.calls[0]![0] as { messages: Array<{ role: string; content: string }> };
     const user = lastUserContent(chatCall.messages);
     // Fence block still present
-    expect(user).toContain('## Scheduled Task — Scope Restriction');
+    expect(user).toContain('## Scheduled Task: Scope Restriction');
     expect(user).not.toContain('Job ID (pass to scheduler-report)');
     // Notification IDs cannot derive job_id — no scheduler-report requirement (#1828 CodeRabbit)
     expect(user).not.toContain('Record the outcome of this run by calling `scheduler-report`');
-    expect(systemContent(chatCall.messages)).not.toContain('## Scheduled Task — Scope Restriction');
+    expect(systemContent(chatCall.messages)).not.toContain('## Scheduled Task: Scope Restriction');
   });
 
   it('does not append scheduler fence when channelId is not scheduler', async () => {
@@ -956,8 +956,8 @@ describe('AgentRuntime', () => {
     await bus.publish('dispatch', task);
 
     const chatCall = (provider.chat as ReturnType<typeof vi.fn>).mock.calls[0]![0] as { messages: Array<{ role: string; content: string }> };
-    expect(systemContent(chatCall.messages)).not.toContain('## Scheduled Task — Scope Restriction');
-    expect(lastUserContent(chatCall.messages)).not.toContain('## Scheduled Task — Scope Restriction');
+    expect(systemContent(chatCall.messages)).not.toContain('## Scheduled Task: Scope Restriction');
+    expect(lastUserContent(chatCall.messages)).not.toContain('## Scheduled Task: Scope Restriction');
   });
 
   it('prepends securityContextBlock above the body when set', async () => {
@@ -1470,8 +1470,8 @@ describe('AgentRuntime', () => {
     expect(systemMsg).toContain('- email: ceo@example.com');
     // Scheduler fence is turn-context (user message) after #2774; contacts stay in system.
     const user = lastUserContent(msgs);
-    expect(user).toContain('## Scheduled Task — Scope Restriction');
-    expect(systemMsg).not.toContain('## Scheduled Task — Scope Restriction');
+    expect(user).toContain('## Scheduled Task: Scope Restriction');
+    expect(systemMsg).not.toContain('## Scheduled Task: Scope Restriction');
   });
 
   it('strips newlines from channelIdentifier and channel before injecting into system prompt', async () => {
@@ -4126,7 +4126,7 @@ describe('AgentRuntime skill-activate (#1495)', () => {
       description: 'Onboarding progress',
       input_schema: { type: 'object' as const, properties: {}, required: [] as string[] },
     };
-    const BLOCK = '[Onboarding in progress — task t-1. Open topics this session: tone.]';
+    const BLOCK = '[Onboarding in progress: task t-1. Open topics this session: tone.]';
     const principal = {
       originator: {
         contactId: 'ceo', systemRole: 'principal', channel: 'web', initiatedAt: '2026-11-21T00:00:00.000Z', authenticated: true,
@@ -4231,7 +4231,7 @@ describe('AgentRuntime skill-activate (#1495)', () => {
       // Turn context may precede guidance (#2774); guidance still heads the promptContent segment.
       expect(header).toBeGreaterThanOrEqual(0);
       expect(
-        r.user.startsWith('[Current turn context — from the system, not part of what the sender wrote]')
+        r.user.startsWith('[Current turn context: from the system, not part of what the sender wrote]')
         || header === 0,
       ).toBe(true);
       expect(block).toBeGreaterThan(header);

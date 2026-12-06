@@ -85,6 +85,34 @@ describe('toPlainChatText — markdown (#2886)', () => {
   });
 });
 
+const LINK_CASES: Array<[string, string, string]> = [
+  ['a link shows its text and its URL', 'See [the agenda](https://example.com/agenda) first.', 'See the agenda (https://example.com/agenda) first.'],
+  ['a link whose text is its URL shows the URL once', '[https://example.com/a](https://example.com/a)', 'https://example.com/a'],
+  ['a www link', '[site](www.example.com/x)', 'site (www.example.com/x)'],
+  ['a mailto link', 'Write [Sam](mailto:sam@example.com).', 'Write Sam (mailto:sam@example.com).'],
+  ['parentheses inside the URL', 'Read [Foo](https://en.wikipedia.org/wiki/Foo_(bar)) today.', 'Read Foo (https://en.wikipedia.org/wiki/Foo_(bar)) today.'],
+  ['two links on one line', '[a](https://a.example) and [b](https://b.example)', 'a (https://a.example) and b (https://b.example)'],
+  ['markdown inside the link text', '[**Docs**](https://example.com/docs)', 'Docs (https://example.com/docs)'],
+  ['an em dash inside the link text', '[Plan — v2](https://example.com/p)', 'Plan, v2 (https://example.com/p)'],
+  ['a link title is dropped', '[a](https://example.com "Example")', 'a (https://example.com)'],
+  ['a bare URL is untouched', 'Go to https://example.com/a_(b) now', 'Go to https://example.com/a_(b) now'],
+  ['brackets that are not a link stay', 'Item [1] and arr[0](x) stay', 'Item [1] and arr[0](x) stay'],
+  ['a link inside a code span stays', 'Type `[a](https://example.com)` as written', 'Type `[a](https://example.com)` as written'],
+];
+
+describe('toPlainChatText — markdown links', () => {
+  it.each(LINK_CASES)('%s', (_name, input, expected) => {
+    expect(toPlainChatText(input)).toBe(expected);
+  });
+
+  it('a second pass changes nothing', () => {
+    for (const [, input] of LINK_CASES) {
+      const once = toPlainChatText(input);
+      expect(toPlainChatText(once)).toBe(once);
+    }
+  });
+});
+
 describe('toPlainChatText — protected text', () => {
   it.each(UNTOUCHED_CASES)('leaves %s as written', (_name, input) => {
     expect(toPlainChatText(input)).toBe(input);
