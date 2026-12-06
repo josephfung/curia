@@ -380,9 +380,10 @@ the underlying service contract.
 ## Layer 4 — Onboarding (#2360)
 
 Onboarding is Curia adapting to the principal: it does its homework, greets them, learns how
-they like to work in a first conversation (about half an hour, by chat or voice), applies each
-choice while they are present, and books later sessions one at a time. Design:
-`docs/wip/2026-11-20-onboarding-program-design.md`.
+they like to work in a first conversation (about 20 minutes, by chat or voice), applies each
+choice while they are present, takes some work off their plate before the close, and books later
+sessions one at a time. Design: `docs/wip/2026-11-20-onboarding-program-design.md`; the first
+conversation (#2862): `docs/wip/2026-12-04-onboarding-first-conversation-design.md`.
 
 It is built from what Curia already has: one ordinary task with a subtask per topic, an
 editable playbook, the `onboarding` skill bundle (how Curia runs it), and a few guarantees in
@@ -397,7 +398,7 @@ install never gets a greeting, research or a triage change unless someone starts
 | Playbook | The install's copy, editable in Documents. Seeded when Setup starts (`POST /api/setup/start`) and again at Start if missing; never overwritten | OKF `/meetings/onboarding/playbook.md` |
 | Research brief | What the homework found, each item with its source and marked unconfirmed until the principal confirms, corrects or drops it | OKF `/meetings/onboarding/research-brief.md` |
 | Onboarding task | The coordinator's, owned by Curia, tagged `onboarding`, `created_by` `onboarding`. One subtask per topic, tagged `onboarding:topic:<id>` and `onboarding:session:<id>`, plus a homework subtask. The parent and the topics are `waiting` on the principal's contact; the homework is open with its own wake. Progress notes are what has happened | `tasks` |
-| Run state | The task id, the route, greeting and follow-up times, the greeting re-wake, the principal's last turn, the idle nudge, the operator notices sent | config store `onboarding/state` |
+| Run state | The task id, the route, greeting and follow-up times, the greeting re-wake, the principal's last turn and its channel, the idle nudge, the operator notices sent, when the deep-dive drafts were ready, emailed (the wake) and announced, and the people the principal answered about (the newest 500) | config store `onboarding/state` |
 | Triage hold | `{"held": true}` while triage waits for the inbox topic | config store `onboarding/triage_hold` |
 
 Only subtasks the onboarding program created count as topics (`created_by`), since the model
@@ -489,8 +490,8 @@ completes is cancelled.
 
 ### The greeting and follow-ups
 
-The greeting says who Curia is and who set it up, offers a first conversation of about half
-an hour, and says how to have it by chat or voice. Nothing else, and never the research.
+The greeting says who Curia is and who set it up, offers a first conversation of about 20
+minutes, and says how to have it by chat or voice. Nothing else, and never the web homework.
 
 The onboarding watcher (`src/onboarding/watcher.ts`, every 15 minutes) acts only while an
 onboarding task is open. Its timings are constants in `src/onboarding/constants.ts`, not
@@ -508,6 +509,19 @@ settings:
   pending agenda it owns): a deferral or a session that ended is agreed quiet.
 - **Expired invitation:** an unredeemed invitation past its 48 hours is the operator notice
   `invitation_expired`.
+- **Drafts email fallback (#2862):** deep-dive drafts news the hand-off held (a voice call, or a
+  conversation not started yet), or whose conversation has since gone quiet, goes by email once
+  the hold runs out (see [the hand-off](#the-deep-dive-2362)). The watcher stamps
+  `draftsEmailWokenAt` under the state lock and wakes the coordinator with the email note, so it
+  is sent at most once. A note or wake that fails gives the stamp back (only if it is still this
+  attempt's): the turn block can offer the drafts and a later tick retries the email. The
+  operator hears `deep_dive_delivery_failed` once per run.
+- **Resuming a stalled deep dive:** every tick, with or without an onboarding task open.
+
+The principal's last turn (time and channel) is recorded on every live principal turn while
+onboarding is open. A voice call's turns never reach the coordinator runtime, so `VoiceRuntime`
+records them itself (`onPrincipalTurn` → `recordTurn(now, 'voice')`): the idle nudge and the
+drafts routing see a call as a live conversation on `voice`.
 
 The backlog heartbeat leaves the parent and the topics alone because they wait on a person:
 they are created `waiting` with `waiting_on_contact_id` set to the principal, which
@@ -542,7 +556,7 @@ confirmed in one line; a vague "later" gets two concrete times, once.
 
 | Tool | Does | Risk |
 |---|---|---|
-| `onboarding-progress` | `status` (open and done topics with their playbook text, mailbox connected, greeting sent, who Setup was for, the operator's name); `open_session` (create a later session's topics; idempotent); `topic_done` (done or declined, with a note); `greeting_sent`; `operator_notice`. Onboarding completes when the Ongoing rhythm topics exist and every topic subtask is closed, checked after each `topic_done` and on every `status` | low |
+| `onboarding-progress` | `status` (open and done topics with their playbook text, mailbox connected, greeting sent, who Setup was for, the operator's name, the deep dive as `deepDive` (stage, minutes since it started, summary ready, announced: true once the drafts news was given or its email wake recorded; announcementRecorded: `drafts_announced` recorded since the current run started, so a later wake does not email them again; read as not started if its state is unreadable), and up to five `suggestedPeople` from the history summary (two-way correspondents by volume, then recurring-meeting attendees; never Curia's or the principal's addresses or anyone already answered; empty if any of those cannot be read)); `open_session` (create a later session's topics; idempotent); `topic_done` (done or declined, with a note); `greeting_sent`; `people_answered` (the addresses the principal answered about, so they are not suggested again); `drafts_announced` (the drafts news was given, in the conversation or by email; records nothing before any drafts were delivered); `operator_notice`. Onboarding completes when the Ongoing rhythm topics exist and every topic subtask is closed, checked after each `topic_done` and on every `status`; completing with drafts ready but never announced logs a warning | low |
 | `office-tone-update` | Writes `tone.style` and/or `tone.verbosity` (0 to 100). No other agent writes tone | low |
 | `onboarding-triage-release` | Lifts the triage hold, live, then counts each mailbox's unread backlog before its start line ([backlog offer](#the-backlog-offer)). Refused until the inbox topic is done; a declined topic leaves triage held | low |
 | `onboarding-start` | A start the principal asked for | low |
@@ -556,15 +570,17 @@ limit.
 is already live, so principal-authorized writes apply without an approval prompt.
 
 **Voice.** Before a voice session the coordinator parks an agenda (`meeting-agenda-park`)
-from the open topics, their playbook text and, for "Tell me about yourself", the research
-brief, with the onboarding task as its owner. The call loads it (#2359). Choices made on the
+from the open topics (at most 10; any more are taken in chat after the call), a short summary of
+each topic rather than its full playbook text and, for "Tell me about yourself", the research
+brief, within the tool's 6,000-character context, with the onboarding task as its owner. The call loads it (#2359). Choices made on the
 call are applied through `async-offramp` with a live-turn grant (#2495); the minutes
 follow-up marks covered topics done.
 
 **Wakes from events** (`src/onboarding/subscribers.ts`), each a progress note plus a
 coordinator wake on the open onboarding task: the invitation redeemed (send the greeting in
-the app, unless already greeted); `principal_mailbox.connected` (run the first look, pick up
-the connect and inbox topics); a principal mailbox sign-in blocked (`admin_blocked`,
+the app, unless already greeted); `principal_mailbox.connected` (say in one line that Curia will
+skim it in the background, then pick up the connect and inbox topics and Get to work in the
+conversation); a principal mailbox sign-in blocked (`admin_blocked`,
 `org_internal`) is the operator notice `mailbox_signin_blocked`, with the Google client id to
 trust.
 
@@ -602,8 +618,11 @@ out is listed with a `count_error` (the offer still stands); a partial count is 
 ### Sessions on the calendar
 
 At the end of each session Curia and the principal agree the next one, and only that one is
-booked: a busy event on the principal's calendar with the principal the only attendee, or,
-with no calendar yet, a scheduler job. Either way the onboarding task's own wake time is also
+booked. The first conversation is the exception: its close books the Review only when the
+drafts are ready and the principal picks a time; when they aren't ready yet, nothing is booked
+and the drafts news (in the conversation or by email) leads to the Review. A booking is a
+busy event on the principal's calendar with the principal the only attendee, or, with no
+calendar yet, a scheduler job. Either way the onboarding task's own wake time is also
 set to the agreed session time (`task-update` `wake_at`), which is what the idle-nudge check
 reads as "next session booked": a pending (or, mid-wake, deferred) wake of the parent task, or a
 pending agenda it owns.
@@ -665,9 +684,24 @@ Code in `src/onboarding/deep-dive/` (its README documents each heuristic); desig
   hands off the draft as written.
 - **Hand-off.** The Review session's topics are opened on the open onboarding task, or on a
   standalone coordinator task tagged `deep-dive` when onboarding is closed, then a note names the
-  drafts and the contacts count and the coordinator is woken. The coordinator publishes each draft
-  as a formatted Google Doc (`doc-publish-google`), shares it with the principal as writer, and
-  books the review.
+  drafts and the contacts count. The coordinator publishes each draft as a formatted Google Doc
+  (`doc-publish-google`), shares it with the principal as writer, and announces it.
+- **Announced once (#2862).** On the onboarding task the drafts are recorded as ready
+  (`draftsReadyAt`, clearing an earlier delivery's stamps) and the news goes to one place
+  (`decideDraftsRoute`, `src/onboarding/drafts-announcement.ts`): into the live conversation (a
+  non-voice principal turn in the last 15 minutes: the note only, no wake; the turn block says the
+  drafts are ready and the close offers them), held during a voice call (last turn on `voice` in
+  the last 15 minutes) or before the first principal turn since Start (for 24 hours after the
+  drafts are ready), and otherwise by email: the note plus the email note, a coordinator wake, and
+  `draftsEmailWokenAt` stamped in the same update. The watcher emails a held announcement once its
+  hold runs out. The email (`email-send` to `principal`) carries the three Doc links, what each is
+  and what's needed, that nothing in them is in effect yet, and "together on a call, or alone?"
+  and "now, or pick a time?". The
+  coordinator records the news with `drafts_announced`; either stamp means the conversation does
+  not announce it again. A standalone review task has no conversation to hold for: it is woken to
+  email the news now, and onboarding state is not touched. If recording the drafts as ready fails,
+  the onboarding task is woken to email them too. A failed email wake gives its stamp back, as in
+  the watcher.
 - **The onboarding hold.** While the run is `scanning` or `drafting`, or delivered with its
   review topics still open, the onboarding task does not complete. A `failed` run releases it.
 - **Re-runs.** The `deep-dive-run` tool (the principal asks; coordinator-only, discovered rather
@@ -678,8 +712,10 @@ Code in `src/onboarding/deep-dive/` (its README documents each heuristic); desig
   but the note, wake or Google share failed, the run stays `delivered` and the operator gets
   `deep_dive_delivery_failed`; the review runs from the Curia drafts.
 
-**The Review session** has four topics: `review-rules`, `review-priorities`, `review-voice` and
-`next-step`. Each draft is offered as confirm, correct or set aside. Nothing is imported until
+**The Review session**'s topics start with `drives-imports` (on the onboarding task only; a
+standalone review task does not get it), then `review-rules`, `review-priorities`, `review-voice`
+and `next-step`. A `people-from-email` topic the first conversation left open (the summary was not
+ready yet) is taken right after `drives-imports`. Each draft is offered as confirm, correct or set aside. Nothing is imported until
 the principal confirms or corrects that document in the conversation; that confirmation is the
 go-ahead, with no separate read-back of the rules (#2840).
 Confirmed rules go to ceo-inbox and calendar to write in their own formats, priorities to

@@ -122,6 +122,7 @@ function makeWorld(opts: { withParent?: boolean; playbook?: string } = {}) {
     configStore,
     stateLock: (fn) => fn(),
     workingDocsRepo: { read: vi.fn(async () => ({ body: opts.playbook ?? PLAYBOOK, frontmatter: { editable_by: 'console' } })), create: vi.fn() } as unknown as WorkingDocsRepo,
+    officeAddresses: async () => [],
     principalName: async () => 'Avery Example',
     principalContactId: async () => PRINCIPAL_CONTACT_ID,
     principalHasIdentity: async () => true,
@@ -141,7 +142,7 @@ function makeWorld(opts: { withParent?: boolean; playbook?: string } = {}) {
       ...extra,
     } as unknown as ToolContext);
   const sub = (topicId: string) => tasks.find((t) => t.tags.includes(`onboarding:topic:${topicId}`))!;
-  return { run, tasks, taskRepo, notes, sub, store };
+  return { run, tasks, taskRepo, notes, sub, store, service };
 }
 
 describe('onboarding-progress', () => {
@@ -440,6 +441,23 @@ describe('onboarding-progress', () => {
       expect(w.sub('next-step').status).toBe('cancelled');
     });
 
+    it("a standalone deep-dive review task's Review has no drives-imports topic", async () => {
+      // Drives and imports opens onboarding's Review (#2862); a later re-run's review skips it.
+      const playbook = PLAYBOOK.replace(
+        '# Review <!-- session: review -->',
+        '# Review <!-- session: review -->\n## Drives and imports <!-- topic: drives-imports -->\nWhere do your files live?',
+      );
+      const w = reviewWorld({ withParent: true, playbook });
+      const opened = await w.run({ op: 'open_session', session_id: 'review' }, w.bound('dd'));
+      if (!opened.success) throw new Error(opened.error);
+      expect((opened.data as { topics: { topicId: string }[] }).topics.map((t) => t.topicId)).toEqual(['review-rules', 'review-voice', 'next-step']);
+
+      // Onboarding's own Review still opens with it.
+      await w.run({ op: 'open_session', session_id: 'review' }, w.bound('parent'));
+      const imports = w.tasks.filter((t) => t.tags.includes('onboarding:topic:drives-imports'));
+      expect(imports.map((t) => t.parentTaskId)).toEqual(['parent']);
+    });
+
     it('offers only the review session: status lists it alone and open_session refuses the others', async () => {
       const w = reviewWorld();
       const status = await w.run({ op: 'status' }, w.bound('dd'));
@@ -570,5 +588,106 @@ describe('onboarding-progress', () => {
     expect(result.success).toBe(false);
     if (result.success) return;
     expect(result.error).toMatch(/could not be recorded/);
+  });
+
+  describe('the deep dive and suggested people (#2862)', () => {
+    it('status reports the deep dive and no suggested people before the summary exists', async () => {
+      const w = makeWorld();
+      const result = await w.run({ op: 'status' });
+      expect(result).toMatchObject({
+        success: true,
+        data: {
+          deepDive: { status: 'not_started', minutesSinceStart: null, summaryReady: false, announced: false, announcementRecorded: false },
+          suggestedPeople: [],
+        },
+      });
+    });
+
+    it('status carries what the service suggests', async () => {
+      const w = makeWorld();
+      vi.spyOn(w.service, 'suggestedPeople').mockResolvedValue([{ email: 'john@x.com', name: 'John', source: 'email' }]);
+      const result = await w.run({ op: 'status' });
+      expect(result).toMatchObject({ success: true, data: { suggestedPeople: [{ email: 'john@x.com', name: 'John', source: 'email' }] } });
+    });
+
+    it('people_answered refuses an empty list, a non-list, more than 20, and an entry that is not an address', async () => {
+      const w = makeWorld();
+      const spy = vi.spyOn(w.service, 'recordPeopleAnswered');
+      for (const emails of [[], 'john@x.com', undefined, Array.from({ length: 21 }, (_, i) => `p${i}@x.com`), ['john@x.com', 'nobody'], [42]]) {
+        const result = await w.run({ op: 'people_answered', emails });
+        expect(result.success).toBe(false);
+      }
+      expect(spy).not.toHaveBeenCalled();
+    });
+
+    it('people_answered records the addresses', async () => {
+      const w = makeWorld();
+      const spy = vi.spyOn(w.service, 'recordPeopleAnswered').mockResolvedValue(true);
+      const result = await w.run({ op: 'people_answered', emails: ['john@x.com', 'Jane@Y.com'] });
+      expect(result).toEqual({ success: true, data: { recorded: true } });
+      expect(spy).toHaveBeenCalledWith(['john@x.com', 'Jane@Y.com']);
+    });
+
+    it('reports recorded false, with a reason and no failure, when onboarding has no state', async () => {
+      const w = makeWorld();
+      w.store.delete('onboarding/state');
+      const answered = await w.run({ op: 'people_answered', emails: ['john@x.com'] });
+      const announced = await w.run({ op: 'drafts_announced' });
+      for (const result of [answered, announced]) {
+        expect(result).toEqual({ success: true, data: { recorded: false, reason: 'no onboarding state' } });
+      }
+    });
+
+    it('drafts_announced records the announcement', async () => {
+      const w = makeWorld();
+      const spy = vi.spyOn(w.service, 'recordDraftsAnnounced').mockResolvedValue('recorded');
+      const result = await w.run({ op: 'drafts_announced' });
+      expect(result).toEqual({ success: true, data: { recorded: true } });
+      expect(spy).toHaveBeenCalledTimes(1);
+    });
+
+    it('drafts_announced records nothing before any drafts were delivered', async () => {
+      const w = makeWorld();
+      const result = await w.run({ op: 'drafts_announced' });
+      expect(result).toEqual({ success: true, data: { recorded: false, reason: 'no drafts delivered yet' } });
+      expect(JSON.parse(w.store.get('onboarding/state')!)).not.toHaveProperty('draftsAnnouncedAt');
+    });
+
+    it('status still answers, with a not-started deep dive and a warning, when the deep-dive snapshot throws', async () => {
+      const w = makeWorld();
+      vi.spyOn(w.service, 'deepDiveSnapshot').mockRejectedValue(new Error('store down'));
+      const warn = vi.spyOn(logger, 'warn');
+      try {
+        const result = await w.run({ op: 'status' });
+        expect(result).toMatchObject({
+          success: true,
+          data: { deepDive: { status: 'not_started', minutesSinceStart: null, summaryReady: false, announced: false, announcementRecorded: false } },
+        });
+        expect(warn).toHaveBeenCalledWith(expect.objectContaining({ err: expect.any(Error) }), expect.stringContaining('deep-dive'));
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    it('completing with drafts ready but never announced logs a warning naming them', async () => {
+      const w = makeWorld();
+      const state = JSON.parse(w.store.get('onboarding/state')!) as Record<string, unknown>;
+      w.store.set('onboarding/state', JSON.stringify({ ...state, draftsReadyAt: '2026-01-02T00:00:00.000Z' }));
+      const warn = vi.spyOn(logger, 'warn');
+      try {
+        await w.run({ op: 'open_session', session_id: 'first-conversation' });
+        await w.run({ op: 'open_session', session_id: 'ongoing-rhythm' });
+        for (const topic of ['hello', 'inbox-expectations', 'propose-rhythm']) {
+          await w.run({ op: 'topic_done', topic_id: topic, outcome: 'done', note: 'ok' });
+        }
+        expect(w.tasks.find((t) => t.id === 'parent')!.status).toBe('done');
+        expect(warn).toHaveBeenCalledWith(
+          { taskId: 'parent', draftsReadyAt: '2026-01-02T00:00:00.000Z' },
+          expect.stringContaining('never announced'),
+        );
+      } finally {
+        warn.mockRestore();
+      }
+    });
   });
 });

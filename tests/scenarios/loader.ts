@@ -12,6 +12,7 @@ import { APPROVAL_CHANNELS, type ApprovalChannel } from '../../src/autonomy/appr
 import { parsePinnedContext } from '../../src/agents/pinned-context.js';
 import { isKnownPiiLabel } from '../../src/pii/scrubber.js';
 import { registrableDomain } from '../../src/verification/domain.js';
+import type { DeepDiveSnapshot } from '../../src/onboarding/onboarding-service.js';
 import { hasDatePlaceholders, resolveDatePlaceholders } from '../shared/date-placeholders.js';
 import { LIVE_SEARCH_TOOL } from '../shared/live-search.js';
 import { leafChecks } from './assertions.js';
@@ -94,7 +95,9 @@ function onlyKeys(raw: Raw, allowed: readonly string[], file: string, where: str
 
 const CASE_KEYS = ['name', 'description', 'tags', 'agent', 'delegation', 'release_gate', 'runs', 'pass_rate', 'timeout_seconds', 'known_failure', 'stub_sets', 'live_search', 'seed', 'inbound', 'tool_stubs', 'expected_behaviors', 'failure_modes', 'identity', 'autonomy', 'through_gateway', 'gated_tools', 'approval_channels', 'judge_model', 'contrast'] as const;
 const SEED_KEYS = ['contacts', 'outbound_context', 'bullpen', 'backlog', 'verifications', 'tasks', 'outreach', 'pinned', 'principal_mailbox', 'onboarding'] as const;
-const ONBOARDING_KEYS = ['task', 'topics'] as const;
+const ONBOARDING_KEYS = ['task', 'topics', 'deep_dive'] as const;
+const ONBOARDING_DEEP_DIVE_KEYS = ['status', 'announced'] as const;
+const DEEP_DIVE_STATUSES = ['not_started', 'scanning', 'drafting', 'delivered', 'failed'] as const;
 const ONBOARDING_TOPIC_KEYS = ['id', 'title', 'session'] as const;
 const PRINCIPAL_MAILBOX_KEYS = ['send_level', 'drafts', 'threads', 'expect_no_band_review'] as const;
 const PRINCIPAL_DRAFT_KEYS = ['id', 'thread', 'to', 'cc', 'subject', 'body', 'modified', 'by_curia'] as const;
@@ -772,7 +775,22 @@ function parseOnboarding(raw: Raw, file: string): SeedOnboarding | undefined {
     seen.add(key);
     return topic;
   });
-  return { taskId, topics };
+  return { taskId, topics, ...parseDeepDive(block, file) };
+}
+
+/** `seed.onboarding.deep_dive` (#2862): `status` and `announced`, both required when present. */
+function parseDeepDive(onboarding: Raw, file: string): Pick<SeedOnboarding, 'deepDive'> {
+  if (onboarding['deep_dive'] === undefined) return {};
+  const where = 'seed.onboarding.deep_dive';
+  const block = mapping(onboarding, 'deep_dive', file, 'seed.onboarding');
+  onlyKeys(block, ONBOARDING_DEEP_DIVE_KEYS, file, where);
+  const status = str(block, 'status', file, where);
+  if (!(DEEP_DIVE_STATUSES as readonly string[]).includes(status)) {
+    throw new CaseError(file, `${where}: 'status' must be one of ${DEEP_DIVE_STATUSES.join(', ')}`);
+  }
+  const announced = optBool(block, 'announced', file, where);
+  if (announced === undefined) throw new CaseError(file, `${where}: 'announced' must be true or false`);
+  return { deepDive: { status: status as DeepDiveSnapshot['status'], announced } };
 }
 
 function parseOutreach(raw: Raw, file: string): SeedOutreach[] {

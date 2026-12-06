@@ -682,7 +682,7 @@ export class AgentRuntime {
     if (grantLapsed || !isLivePrincipalTurn(payload.liveTurn, payload.metadata as Record<string, unknown> | undefined)) {
       return null;
     }
-    return source.forPrincipalTurn(new Date());
+    return source.forPrincipalTurn(new Date(), payload.channelId);
   }
 
   /**

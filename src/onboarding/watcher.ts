@@ -1,6 +1,7 @@
 // watcher.ts — the onboarding watcher: a re-wake when no greeting was recorded, capped greeting
 // follow-ups, one idle nudge, and the expired-invitation notice (#2360); it also resumes a stalled
-// deep dive (#2362). A tick with no open onboarding task is two cheap reads.
+// deep dive (#2362), and emails held deep-dive drafts news once its hold runs out (#2862). A tick
+// with no open onboarding task is two cheap reads.
 
 import { TaskTerminalStateError, type TaskRepo } from '../db/task-repo.js';
 import type { TaskRow } from '../db/queries/tasks.js';
@@ -13,6 +14,8 @@ import {
   GREETING_FOLLOWUPS,
   WATCHER_INTERVAL_MINUTES,
 } from './constants.js';
+import { DRAFTS_EMAIL_NOTE, releaseDraftsEmailWake } from './deep-dive/handoff.js';
+import { decideDraftsRoute } from './drafts-announcement.js';
 import { decideNext, type WatcherFacts, type WatcherInvitation } from './followup-policy.js';
 import { notifyOperatorOnce } from './notify-operator-once.js';
 import type { OperatorNotifier } from './notify-operator.js';
@@ -94,6 +97,7 @@ export class OnboardingWatcher {
       await this.keepWaitingOnPrincipal([task, ...children.filter((c) => c.createdBy === ONBOARDING_CREATED_BY)]);
       const state = await readOnboardingState(this.o.configStore, this.o.logger);
       if (state === null || state.taskId !== task.id) return;
+      await this.emailHeldDrafts(task, state, now);
 
       let invitation: WatcherInvitation | null = null;
       if (state.route === 'app') {
@@ -109,14 +113,7 @@ export class OnboardingWatcher {
       const action = decideNext(state, now, invitation, facts);
       if (action === 'wait') return;
 
-      const deps = {
-        taskRepo: this.o.taskRepo,
-        logger: this.o.logger,
-        configStore: this.o.configStore,
-        stateLock: this.o.stateLock,
-        // Present when an outbound gateway exists: the notice is recorded either way.
-        notifier: this.o.notifyOperator,
-      };
+      const deps = this.noticeDeps();
       // Re-decided on the latest state inside each update, so it must still be this run's state.
       const stillApplies = (s: OnboardingState) => s.taskId === task.id && decideNext(s, now, invitation, facts) === action;
       switch (action) {
@@ -153,6 +150,52 @@ export class OnboardingWatcher {
       }
     } catch (err) {
       this.o.logger.error({ err }, 'onboarding: watcher tick failed');
+    }
+  }
+
+  private noticeDeps() {
+    return {
+      taskRepo: this.o.taskRepo,
+      logger: this.o.logger,
+      configStore: this.o.configStore,
+      stateLock: this.o.stateLock,
+      // Present when an outbound gateway exists: the notice is recorded either way.
+      notifier: this.o.notifyOperator,
+    };
+  }
+
+  /**
+   * The drafts news the hand-off held (#2862: a voice call, or a conversation not started yet), or
+   * whose live conversation has since gone quiet, goes by email once decideDraftsRoute says so.
+   * Independent of the follow-up policy, and its own failure does not stop the tick. The email wake
+   * is recorded first, re-decided under the state lock, so it is sent at most once. A note or wake
+   * that fails after that gives the stamp back (the turn block can offer the drafts, and a later
+   * tick retries the email); the operator hears deep_dive_delivery_failed once per run.
+   */
+  private async emailHeldDrafts(task: TaskRow, state: OnboardingState, now: Date): Promise<void> {
+    try {
+      if (decideDraftsRoute(state, now) !== 'email') return;
+      const stampedAt = now.toISOString();
+      const stamped = await this.updateState(
+        (s) => s.taskId === task.id && decideDraftsRoute(s, now) === 'email',
+        (s) => ({ ...s, draftsEmailWokenAt: stampedAt }),
+      );
+      if (!stamped) return;
+      try {
+        await noteAndWakeCoordinator(this.o, task, DRAFTS_EMAIL_NOTE);
+      } catch (err) {
+        this.o.logger.error({ err, taskId: task.id }, 'onboarding: drafts email wake recorded, but the note or the coordinator wake failed');
+        await releaseDraftsEmailWake(this.o, task.id, stampedAt);
+        const noticed = await notifyOperatorOnce(this.noticeDeps(), task.id, 'deep_dive_delivery_failed');
+        if (!noticed) {
+          this.o.logger.error(
+            { taskId: task.id, event: 'deep_dive_delivery_failed' },
+            'onboarding: no operator notice for the failed drafts email wake (already raised this run, or it could not be recorded)',
+          );
+        }
+      }
+    } catch (err) {
+      this.o.logger.error({ err, taskId: task.id }, 'onboarding: drafts email check failed');
     }
   }
 

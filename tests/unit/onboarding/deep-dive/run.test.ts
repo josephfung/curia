@@ -18,6 +18,15 @@ import {
 } from '../../../../src/onboarding/deep-dive/state.js';
 import type { CalibrationDeps, CalibrationInput, CalibrationResult } from '../../../../src/onboarding/deep-dive/calibration.js';
 import { ONBOARDING_CREATED_BY } from '../../../../src/onboarding/constants.js';
+import { DRAFTS_EMAIL_NOTE } from '../../../../src/onboarding/deep-dive/handoff.js';
+import { decideDraftsRoute } from '../../../../src/onboarding/drafts-announcement.js';
+import {
+  ONBOARDING_NAMESPACE,
+  ONBOARDING_STATE_KEY,
+  readOnboardingState,
+  writeOnboardingState,
+  type OnboardingState,
+} from '../../../../src/onboarding/state.js';
 import type { WorkingDocRow } from '../../../../src/db/working-docs-repo.js';
 import type { TaskRow } from '../../../../src/db/queries/tasks.js';
 
@@ -85,7 +94,7 @@ const summaryDoc = (s: unknown = summary()): Partial<WorkingDocRow> => ({
   version: 1,
 });
 
-const NOTE_TAIL = 'Publish each as a Google Doc and book the review (onboarding skill, "Deep-dive review").';
+const NOTE_TAIL = 'Publish each as a Google Doc and announce them (onboarding skill, "Deep-dive awareness").';
 
 function setup(opts: {
   scan?: RunDeps['scan'];
@@ -293,11 +302,12 @@ describe('runDeepDive', () => {
 
     expect(t.taskRepo.createTask).not.toHaveBeenCalled();
     expect(t.onboardingService.openSession).toHaveBeenCalledWith(expect.objectContaining({ id: 'onb-1' }), 'review');
+    // No onboarding run state names the task, so nothing can hold the news: it goes by email now.
     expect(t.taskRepo.updateTask).toHaveBeenCalledWith('onb-1', {
       progressNote:
         `Deep-dive drafts ready: ${ALL_DRAFTS.join(', ')}. Contacts added: 2. ` +
         // The window bounds are midnight UTC: in the principal's zone (Toronto) that is the day before.
-        `Coverage: 2026-08-24–2026-11-22. ${NOTE_TAIL}`,
+        `Coverage: 2026-08-24–2026-11-22. ${NOTE_TAIL} ${DRAFTS_EMAIL_NOTE}`,
     });
     expect(t.scheduler.enqueueTaskWake).toHaveBeenCalledWith(expect.objectContaining({ taskId: 'onb-1', agentId: 'coordinator' }));
     expect(await t.read()).toMatchObject({
@@ -748,6 +758,146 @@ describe('runDeepDive', () => {
     });
     await runDeepDive(t.deps, drafting);
     expect((await t.read())?.status).toBe('delivered');
+  });
+});
+
+describe('runDeepDive hand-off: where the drafts news goes (#2862)', () => {
+  const NOTE =
+    `Deep-dive drafts ready: ${ALL_DRAFTS.join(', ')}. Contacts added: 2. Coverage: 2026-08-24–2026-11-22. ${NOTE_TAIL}`;
+  const minutesAgo = (m: number) => new Date(NOW.getTime() - m * 60_000).toISOString();
+  const onboarding = (over: Partial<OnboardingState> = {}): OnboardingState => ({
+    taskId: 'onb-1',
+    startedAt: '2026-11-23T10:00:00.000Z',
+    route: 'app',
+    greetingSentAt: '2026-11-23T10:00:00.000Z',
+    followUpsSent: 0,
+    lastFollowUpAt: null,
+    lastPrincipalTurnAt: null,
+    idleNudgeSentAt: null,
+    operatorNotified: [],
+    ...over,
+  });
+
+  async function handOff(state: OnboardingState, opts: Parameters<typeof setup>[0] = { openTask: true }) {
+    const t = setup({ docs: { [SUMMARY_PATH]: summaryDoc() }, ...opts });
+    await t.seed(drafting);
+    await writeOnboardingState(t.configStore, state);
+    await runDeepDive(t.deps, drafting);
+    return t;
+  }
+
+  it('on the onboarding task, records the drafts as ready under the state lock, after delivered', async () => {
+    const t = setup({ openTask: true, docs: { [SUMMARY_PATH]: summaryDoc() } });
+    await t.seed(drafting);
+    await writeOnboardingState(t.configStore, onboarding({ lastPrincipalTurnAt: minutesAgo(5), lastPrincipalTurnChannel: 'app' }));
+    let locked = false;
+    t.deps.stateLock = async (fn) => {
+      locked = true;
+      try {
+        return await fn();
+      } finally {
+        locked = false;
+      }
+    };
+    const set = t.configStore.set;
+    const atStamp: Array<{ locked: boolean; deepDive: string | undefined }> = [];
+    t.configStore.set = async (ns: string, k: string, v: string) => {
+      if (ns === ONBOARDING_NAMESPACE && k === ONBOARDING_STATE_KEY) atStamp.push({ locked, deepDive: (await t.read())?.status });
+      return set(ns, k, v);
+    };
+    await runDeepDive(t.deps, drafting);
+
+    expect(atStamp).toEqual([{ locked: true, deepDive: 'delivered' }]);
+    expect(await readOnboardingState(t.configStore)).toMatchObject({ draftsReadyAt: NOW.toISOString() });
+  });
+
+  it.each([
+    ['a live non-voice conversation', { lastPrincipalTurnAt: minutesAgo(5), lastPrincipalTurnChannel: 'app' }],
+    ['a live voice call', { lastPrincipalTurnAt: minutesAgo(5), lastPrincipalTurnChannel: 'voice' }],
+    ['a conversation not started yet', {}],
+  ])('during %s, notes the drafts on the onboarding task without waking it', async (_label, over) => {
+    const t = await handOff(onboarding(over));
+    expect(t.taskRepo.updateTask).toHaveBeenCalledWith('onb-1', { progressNote: NOTE });
+    expect(t.scheduler.enqueueTaskWake).not.toHaveBeenCalled();
+    expect(t.scheduler.runTaskWakeEarly).not.toHaveBeenCalled();
+    const s = await readOnboardingState(t.configStore);
+    expect(s?.draftsReadyAt).toBe(NOW.toISOString());
+    expect(s?.draftsEmailWokenAt).toBeNull();
+    expect(await t.read()).toMatchObject({ status: 'delivered', reviewTaskId: 'onb-1' });
+  });
+
+  it.each([
+    ['the principal away', { lastPrincipalTurnAt: minutesAgo(60), lastPrincipalTurnChannel: 'app' }, NOW.toISOString(), true],
+    ['a voice call live', { lastPrincipalTurnAt: minutesAgo(5), lastPrincipalTurnChannel: 'voice' }, null, false],
+  ])('a re-run\'s new delivery resets the earlier announcement, with %s', async (_label, over, emailWokenAt, woken) => {
+    const earlier = '2026-11-22T12:00:00.000Z';
+    const t = await handOff(onboarding({ ...over, draftsReadyAt: earlier, draftsAnnouncedAt: earlier, draftsEmailWokenAt: earlier }));
+    expect(await readOnboardingState(t.configStore)).toMatchObject({
+      draftsReadyAt: NOW.toISOString(),
+      draftsAnnouncedAt: null,
+      draftsEmailWokenAt: emailWokenAt,
+    });
+    expect(t.taskRepo.updateTask).toHaveBeenCalledWith('onb-1', { progressNote: woken ? `${NOTE} ${DRAFTS_EMAIL_NOTE}` : NOTE });
+    expect(t.scheduler.enqueueTaskWake).toHaveBeenCalledTimes(woken ? 1 : 0);
+  });
+
+  it('once the principal has left, records the email wake and wakes the coordinator to email the drafts', async () => {
+    const t = await handOff(onboarding({ lastPrincipalTurnAt: minutesAgo(15), lastPrincipalTurnChannel: 'app' }));
+    expect(await readOnboardingState(t.configStore)).toMatchObject({
+      draftsReadyAt: NOW.toISOString(),
+      draftsEmailWokenAt: NOW.toISOString(),
+    });
+    expect(t.taskRepo.updateTask).toHaveBeenCalledWith('onb-1', { progressNote: `${NOTE} ${DRAFTS_EMAIL_NOTE}` });
+    expect(t.scheduler.enqueueTaskWake).toHaveBeenCalledTimes(1);
+    expect(t.scheduler.enqueueTaskWake).toHaveBeenCalledWith(expect.objectContaining({ taskId: 'onb-1', agentId: 'coordinator' }));
+  });
+
+  it('a standalone review task is woken now with the email note, and onboarding state is left alone', async () => {
+    const reviewTopic = (topic: string): Partial<TaskRow> => ({
+      id: `topic-${topic}`, parentTaskId: 'onb-1', createdBy: ONBOARDING_CREATED_BY, status: 'done',
+      tags: [`onboarding:topic:${topic}`, 'onboarding:session:review'],
+    });
+    // Onboarding is still open, mid-conversation, but its Review is over: the drafts go on a new task.
+    const before = onboarding({ lastPrincipalTurnAt: minutesAgo(5), lastPrincipalTurnChannel: 'app' });
+    const t = await handOff(before, {
+      openTask: true,
+      tasks: [reviewTopic('review-rules'), reviewTopic('review-priorities'), reviewTopic('review-voice')],
+    });
+    expect(await t.read()).toMatchObject({ status: 'delivered', reviewTaskId: 'review-1' });
+    expect(t.taskRepo.updateTask).toHaveBeenCalledWith('review-1', { progressNote: `${NOTE} ${DRAFTS_EMAIL_NOTE}` });
+    expect(t.scheduler.enqueueTaskWake).toHaveBeenCalledWith(expect.objectContaining({ taskId: 'review-1' }));
+    expect(await readOnboardingState(t.configStore)).toEqual(before);
+  });
+
+  it('a wake that fails after the email stamp releases it and tells the operator deep_dive_delivery_failed', async () => {
+    const t = setup({ openTask: true, docs: { [SUMMARY_PATH]: summaryDoc() } });
+    await t.seed(drafting);
+    await writeOnboardingState(t.configStore, onboarding({ lastPrincipalTurnAt: minutesAgo(60), lastPrincipalTurnChannel: 'app' }));
+    t.scheduler.enqueueTaskWake.mockRejectedValueOnce(new Error('scheduler down'));
+    await runDeepDive(t.deps, drafting);
+    expect(await t.read()).toMatchObject({ status: 'delivered', reviewTaskId: 'onb-1' });
+    const s = await readOnboardingState(t.configStore);
+    // Released, so the watcher's next tick emails them (and the turn block can offer them).
+    expect(s).toMatchObject({ draftsReadyAt: NOW.toISOString(), draftsEmailWokenAt: null, operatorNotified: ['deep_dive_delivery_failed'] });
+    expect(decideDraftsRoute(s!, NOW)).toBe('email');
+    expect(t.notifyOperator).toHaveBeenCalledWith('onb-1', 'deep_dive_delivery_failed', {});
+  });
+
+  it('recording the drafts as ready that fails still notes them and wakes the coordinator to email them', async () => {
+    const t = setup({ openTask: true, docs: { [SUMMARY_PATH]: summaryDoc() } });
+    await t.seed(drafting);
+    await writeOnboardingState(t.configStore, onboarding({ lastPrincipalTurnAt: minutesAgo(5), lastPrincipalTurnChannel: 'app' }));
+    const set = t.configStore.set;
+    t.configStore.set = async (ns: string, k: string, v: string) => {
+      if (ns === ONBOARDING_NAMESPACE && k === ONBOARDING_STATE_KEY) throw new Error('store down');
+      return set(ns, k, v);
+    };
+    await runDeepDive(t.deps, drafting);
+    expect(await t.read()).toMatchObject({ status: 'delivered', reviewTaskId: 'onb-1' });
+    expect(t.taskRepo.updateTask).toHaveBeenCalledWith('onb-1', { progressNote: `${NOTE} ${DRAFTS_EMAIL_NOTE}` });
+    expect(t.scheduler.enqueueTaskWake).toHaveBeenCalledWith(expect.objectContaining({ taskId: 'onb-1' }));
+    // The news went out: no delivery notice.
+    expect(t.notifyOperator).not.toHaveBeenCalled();
   });
 });
 

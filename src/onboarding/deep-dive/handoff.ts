@@ -6,17 +6,28 @@
 // task tagged `deep-dive`, with the onboarding skill active, so the review works the same way.
 // That task's id is recorded the moment it is created, so a resumed run reuses it rather than
 // making a second; an earlier run's open review task is cancelled first. Then the Review session's
-// topics are opened, the run is `delivered`, and the task gets a note naming the drafts and is
-// woken. A note or wake that fails then leaves the run delivered and tells the operator
-// (`deep_dive_delivery_failed`): the drafts exist, only the hand-off was lost.
+// topics are opened, the run is `delivered`, and the task gets a note naming the drafts.
+//
+// The news is announced once (#2862). On the onboarding run's own task it is recorded as ready
+// (draftsReadyAt) and goes where decideDraftsRoute says: into the live conversation or held (the
+// note only, no wake: the turn block raises it, and the watcher emails it if the hold runs out),
+// or by email now (the note plus DRAFTS_EMAIL_NOTE, and a wake). A standalone review task has no
+// conversation to hold the news for: it is woken now to email it, and onboarding state is not
+// touched. If recording the drafts as ready fails, the task is woken now to email them, as a
+// standalone one is: the news is never dropped. A note or wake that fails then leaves the run
+// delivered and tells the operator (`deep_dive_delivery_failed`, once per run): the drafts exist,
+// only the hand-off was lost. A failed email wake gives back its stamp, so the turn block can offer
+// the drafts in the conversation and the watcher retries the email on a later tick.
 
 import { DateTime } from 'luxon';
 import { makeSystemOriginator } from '../../contacts/principal.js';
 import { replaceActiveSkillsBlock } from '../../db/active-skills-progress.js';
 import type { TaskRow } from '../../db/queries/tasks.js';
 import { DEEP_DIVE_TASK_TAG, ONBOARDING_CREATED_BY, REVIEW_SESSION } from '../constants.js';
+import { decideDraftsRoute, type DraftsRoute } from '../drafts-announcement.js';
 import { raiseOperatorNoticeOnce } from '../notify-operator-once.js';
-import { findOpenOnboardingTask, OPEN_STATUSES } from '../state.js';
+import type { Logger } from '../../logger.js';
+import { findOpenOnboardingTask, OPEN_STATUSES, updateOnboardingState, type OnboardingStateDeps } from '../state.js';
 import { isOpenTask, reviewStillAhead } from '../subtasks.js';
 import { noteAndWakeCoordinator } from '../subscribers.js';
 import type { HistorySummary } from './history-summary.js';
@@ -35,6 +46,9 @@ function localDate(iso: string, timezone: string): string {
   return DateTime.fromISO(iso, { zone: timezone }).toISODate() ?? iso.slice(0, 10);
 }
 
+/** Added to the hand-off note, or sent alone by the watcher, when the drafts news goes by email. */
+export const DRAFTS_EMAIL_NOTE = 'Deep-dive drafts ready and the principal is not in a conversation: publish the Docs, then email the principal (onboarding skill, "Deep-dive awareness", The email). Then call onboarding-progress op drafts_announced. Skip all of this once status shows deepDive.announcementRecorded.';
+
 /** The progress note that tells the coordinator the drafts are ready. */
 export function handoffNote(summary: HistorySummary, backfilled: number, timezone: string): string {
   const paths = DRAFT_KINDS.map((k) => DRAFT_PATHS[k]).join(', ');
@@ -43,7 +57,7 @@ export function handoffNote(summary: HistorySummary, backfilled: number, timezon
     (summary.coverage.truncated ? ', truncated' : '');
   return (
     `Deep-dive drafts ready: ${paths}. Contacts added: ${backfilled}. Coverage: ${coverage}. ` +
-    'Publish each as a Google Doc and book the review (onboarding skill, "Deep-dive review").'
+    'Publish each as a Google Doc and announce them (onboarding skill, "Deep-dive awareness").'
   );
 }
 
@@ -51,6 +65,7 @@ export async function handoffStage(
   deps: RunDeps,
   state: DeepDiveState,
   summary: HistorySummary,
+  now: () => Date,
   advance: Advance,
 ): Promise<DeepDiveState> {
   const { logger } = deps;
@@ -67,23 +82,50 @@ export async function handoffStage(
   }
 
   // Delivered before anyone is told. The write is guarded, so a superseded run stops here and never
-  // announces its drafts; and a note or wake that fails after it cannot fail a run whose drafts are
-  // written. That failure is a delivery problem: the operator hears deep_dive_delivery_failed.
+  // announces its drafts (nor records them as ready in onboarding state); and a stamp, note or wake
+  // that fails after it cannot fail a run whose drafts are written. That failure is a delivery
+  // problem: the operator hears deep_dive_delivery_failed.
   // Accepted gap: a process exit between this write and the note/wake loses the announcement (a
   // delivered run is not resumed, and no notice is sent). The order is kept because it is what
-  // stops a superseded run from announcing its drafts.
+  // stops a superseded run from announcing its drafts. Once draftsReadyAt is written, the watcher
+  // covers a held announcement; an exit before it is the gap above.
   const delivered = await advance((s) => ({ ...s, status: 'delivered', reviewTaskId: parent.id }));
+  const note = handoffNote(summary, state.backfilled ?? 0, deps.timezone());
+  const readyAt = now();
+  // Its own try: a failed stamp must not cost the principal the news. Null then, as for a
+  // standalone task: the note and an email wake go out now.
+  let route: DraftsRoute | null;
   try {
-    await noteAndWakeCoordinator(
-      { taskRepo: deps.taskRepo, scheduler: deps.scheduler, logger },
-      parent,
-      handoffNote(summary, state.backfilled ?? 0, deps.timezone()),
-    );
+    route = await recordDraftsReady(deps, parent.id, readyAt);
+  } catch (err) {
+    logger.error({ err, taskId: parent.id }, 'deep-dive: could not record the drafts as ready in onboarding state; waking the coordinator to email them now');
+    route = null;
+  }
+  try {
+    if (route === null || route === 'email') {
+      await noteAndWakeCoordinator(
+        { taskRepo: deps.taskRepo, scheduler: deps.scheduler, logger },
+        parent,
+        `${note} ${DRAFTS_EMAIL_NOTE}`,
+      );
+    } else {
+      // in_conversation: the turn block shows the drafts ready and the conversation announces them.
+      // hold: the watcher emails them once the hold runs out. Either way nobody is woken now; the
+      // note waits for the task's next wake.
+      if (route === 'none') {
+        // Unreachable: the drafts were just recorded as ready with no announcement. Kept loud.
+        logger.warn({ taskId: parent.id }, 'deep-dive: drafts recorded as ready, but the route says nothing to announce; noting them without a wake');
+      } else {
+        logger.info({ taskId: parent.id, route }, 'deep-dive: drafts ready on the onboarding task; not waking the coordinator');
+      }
+      await deps.taskRepo.updateTask(parent.id, { progressNote: note });
+    }
   } catch (err) {
     logger.error({ err, taskId: parent.id }, 'deep-dive: drafts written, but the ready note or the coordinator wake failed');
-    // Once per task, the same record the tool checks, so the model cannot email it a second time.
-    // Never throws: a notice it could not record or send is logged there.
-    await raiseOperatorNoticeOnce(
+    if (route === 'email') await releaseDraftsEmailWake(deps, parent.id, readyAt.toISOString());
+    // Once per run on the onboarding task (once per task on a standalone one), the same record the
+    // tool checks, so the model cannot email it a second time. Never throws.
+    const notice = await raiseOperatorNoticeOnce(
       {
         taskRepo: deps.taskRepo,
         logger,
@@ -94,8 +136,58 @@ export async function handoffStage(
       parent.id,
       'deep_dive_delivery_failed',
     );
+    if (!notice.recorded) {
+      logger.error({ taskId: parent.id, event: 'deep_dive_delivery_failed' }, 'deep-dive: no operator notice for the lost hand-off (already raised this run, or it could not be recorded)');
+    }
   }
   return delivered;
+}
+
+/**
+ * Give back an email wake whose note or coordinator wake failed (#2862): clear draftsEmailWokenAt,
+ * under the state lock, only while it is still the stamp this attempt wrote (`stampedAt`) on this
+ * task's run. The turn block can then offer the drafts in the conversation, and the watcher emails
+ * them on a later tick. Returns whether it was released. Never throws: a release that fails is
+ * logged, and the drafts news then stays unsent for this run.
+ */
+export async function releaseDraftsEmailWake(
+  deps: OnboardingStateDeps & { logger: Logger },
+  taskId: string,
+  stampedAt: string,
+): Promise<boolean> {
+  try {
+    const { written } = await updateOnboardingState(deps, (s) =>
+      s.taskId === taskId && s.draftsEmailWokenAt === stampedAt ? { ...s, draftsEmailWokenAt: null } : null);
+    if (written) deps.logger.info({ taskId }, 'onboarding: released the failed drafts email wake; it is retried on a later tick');
+    return written;
+  } catch (err) {
+    deps.logger.error({ err, taskId }, 'onboarding: could not release the failed drafts email wake; the drafts news will not be retried this run');
+    return false;
+  }
+}
+
+/**
+ * On the onboarding run's own task, record the drafts as ready and return where the news goes;
+ * an earlier delivery's announcement stamps are cleared, so this delivery is announced in its
+ * turn. When the route is email, the email wake is recorded in the same update, so the watcher
+ * never sends a second. Null when the task is no run's (onboarding state is missing, or names another task):
+ * a standalone review task, which the caller wakes now, with onboarding state left as it is.
+ *
+ * The task is matched against the state's taskId under the lock rather than against the open
+ * onboarding task: the route is computed from that state, and the watcher acts only on a state
+ * naming its task, so a stamp on a state for another task would never be announced.
+ */
+async function recordDraftsReady(deps: RunDeps, taskId: string, now: Date): Promise<DraftsRoute | null> {
+  // Set inside the update: once the email wake is stamped, the written state's own route is none.
+  let route = null as DraftsRoute | null;
+  await updateOnboardingState(deps, (s) => {
+    if (s.taskId !== taskId) return null;
+    // One announcement per run: a new delivery (a forced re-run) clears the last one's stamps.
+    const ready = { ...s, draftsReadyAt: now.toISOString(), draftsAnnouncedAt: null, draftsEmailWokenAt: null };
+    route = decideDraftsRoute(ready, now);
+    return route === 'email' ? { ...ready, draftsEmailWokenAt: now.toISOString() } : ready;
+  });
+  return route;
 }
 
 /**
