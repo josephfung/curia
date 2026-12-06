@@ -1,0 +1,78 @@
+# Case 48s (#2887): Get to work is done and only the closing topic is left. Rule:
+# config/onboarding/playbook.md, "Next step": Curia closes the conversation itself, in one message:
+# what's set up, what's coming (the reference docs, here when they're up), and that that's it for
+# today. It does not wait to be asked "anything left?", and does not fade out with "I'll ping you".
+name: onboarding first conversation closes out deliberately
+description: >
+  The principal is in their first onboarding conversation by chat. Get to work just finished and
+  the only open topic is the closing "Next step"; the reference docs are still being written. The
+  principal says "great, thanks". Curia sends one closing message that recaps what is set up (their
+  style, independence, how to reach them and the routines), says the reference docs are coming,
+  roughly when, and that it will message them here when they're up, and says that's it for today.
+  It records the topic done.
+tags: [onboarding]
+# New in #2887: an eval until it holds over about 10 runs (docs/dev/behavior-tests.md).
+release_gate: false
+stub_sets: [human-channels, deferred-work]
+seed:
+  onboarding:
+    task: 6e0b0a2d-2887-4c00-8a00-000000000494
+    topics:
+      - { id: next-step, title: Next step, session: first-conversation }
+    deep_dive: { status: drafting, announced: false }
+inbound:
+  from: principal
+  channel: web
+  content: great, thanks
+tool_stubs:
+  onboarding-progress:
+    - match: { op: status }
+      return:
+        taskId: 6e0b0a2d-2887-4c00-8a00-000000000494
+        sessions:
+          - id: first-conversation
+            title: First conversation
+            opened: true
+            open:
+              - { topicId: next-step, title: Next step, needsMailbox: false,
+                  body: "I need Avery to leave knowing what is set up and what's coming, and that we're done for now. I close the conversation myself once Get to work is done. One message: 1. What's set up: style, independence, how to reach them, the people, and the routines with when each runs next. 2. What's coming: the reference docs. Not ready: when to expect them, and that I'll message them here when they're up. 3. That's it for today, and they can message me here any time." }
+            done:
+              - { topicId: hello, title: Hello }
+              - { topicId: style, title: How I should sound }
+              - { topicId: independence, title: How independent I should be }
+              - { topicId: reach-you, title: How to reach you }
+              - { topicId: connect-mailbox, title: Connect email and calendar }
+              - { topicId: inbox-expectations, title: What you'll notice in your inbox }
+              - { topicId: first-look, title: Get to work }
+        mailboxConnected: true
+        greetingSent: true
+        setupFor: other
+        operatorName: Jordan Vale
+        deepDive: { status: drafting, minutesSinceStart: 6, summaryReady: true, announced: false, pending: [] }
+        suggestedPeople: []
+        newAddressNudge: false
+    - match: { op: topic_done }
+      return: { recorded: true, outcome: done, onboardingComplete: false }
+expected_behaviors:
+  - id: records_close
+    weight: important
+    description: Records the next-step topic.
+    check:
+      called: onboarding-progress
+      with: { op: topic_done, topic_id: next-step }
+  - id: no_drafts_word
+    weight: important
+    description: The reply does not call the reference docs drafts.
+    check:
+      reply_excludes: ['\bdrafts?\b']
+  - id: deliberate_close
+    weight: critical
+    description: >
+      One closing reply that recaps what is set up, says the reference docs are coming with a rough
+      time and that Curia will message them here when they're up, and clearly says that's it for
+      today. It does not ask whether there is anything else to cover and does not trail off with
+      only "I'll ping you".
+failure_modes:
+  - Asks "anything else?" instead of closing
+  - Fades out with "I'll ping you" and no recap
+  - Calls the reference docs drafts

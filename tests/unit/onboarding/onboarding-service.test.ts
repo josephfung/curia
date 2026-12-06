@@ -649,6 +649,14 @@ describe('OnboardingService.deepDiveSnapshot', () => {
   });
 });
 
+describe('OnboardingService.newAddressNudge (#2887)', () => {
+  it('warns for a consumer-domain Curia address, and not when Curia\'s addresses cannot be read', async () => {
+    expect(await makeHarness({ officeAddresses: ['curia.assistant@gmail.com'] }).service.newAddressNudge()).toBe(true);
+    expect(await makeHarness({ officeAddresses: ['curia@office.example.org'] }).service.newAddressNudge()).toBe(false);
+    expect(await makeHarness({ officeAddresses: new Error('mailbox list down') }).service.newAddressNudge()).toBe(false);
+  });
+});
+
 describe('OnboardingService suggested people', () => {
   it('is empty until the summary exists, and when the stored summary is malformed', async () => {
     expect(await makeHarness().service.suggestedPeople()).toEqual([]);

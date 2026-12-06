@@ -1027,6 +1027,10 @@
       "model": "deepseek/deepseek-v4.1-flash",
       "recordedAt": "2026-11-21T21:57:13.434Z"
     },
+    "onboarding connect explains the contact database, then the three reference docs": {
+      "unstubbed": null,
+      "reason": "New in #2887; not yet run (paid suite). The first run records coverage."
+    },
     "onboarding deferral to a named day books it": {
       "unstubbed": null,
       "reason": "New in #2360; not yet run (paid suite). The first run records coverage."
@@ -1036,6 +1040,10 @@
       "runs": 1,
       "model": "deepseek/deepseek-v4.1-flash",
       "recordedAt": "2026-12-05T14:23:49.063Z"
+    },
+    "onboarding first conversation closes out deliberately": {
+      "unstubbed": null,
+      "reason": "New in #2887; not yet run (paid suite). The first run records coverage."
     },
     "onboarding first reference docs are told on the principal's channel without waiting": {
       "unstubbed": null,

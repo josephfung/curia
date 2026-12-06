@@ -3722,6 +3722,7 @@ async function main(): Promise<void> {
     stateLock: onboardingStateLock,
     workingDocsRepo,
     officeAddresses,
+    principalMailboxAddresses: async () => (await principalMailboxes.list()).map((m) => m.address).filter((a): a is string => typeof a === 'string' && a !== ''),
     principalName: async () => (await contactService.findContactBySystemRole('principal'))?.displayName ?? null,
     principalContactId: async () => (await contactService.findContactBySystemRole('principal'))?.id ?? null,
     principalHasIdentity: setupCheckDeps.principalHasIdentity,
