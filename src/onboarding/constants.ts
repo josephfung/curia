@@ -53,3 +53,11 @@ export const FIRST_CONVERSATION_SESSION = 'first-conversation';
 export const LIVE_CONVERSATION_MINUTES = 15;
 /** How long the drafts news is held for a principal who has not started the conversation, in hours (#2862). */
 export const UNSTARTED_DRAFTS_HOLD_HOURS = 24;
+
+/**
+ * Honest estimates the turn block gives (#2887), from measured runs: the scan and the first two
+ * drafts take about this long after the deep dive starts…
+ */
+export const DEEP_DIVE_FIRST_DOCS_MINUTES = 10;
+/** …and the writing voice (drafting, reading replies, one calibration round) about this long after those. */
+export const DEEP_DIVE_VOICE_MINUTES = 20;

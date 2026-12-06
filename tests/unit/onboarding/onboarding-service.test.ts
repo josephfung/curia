@@ -612,7 +612,7 @@ describe('OnboardingService.deepDiveSnapshot', () => {
   it('reports not_started when there is no deep-dive state', async () => {
     const h = makeHarness();
     expect(await h.service.deepDiveSnapshot(NOW)).toEqual({
-      status: 'not_started', minutesSinceStart: null, summaryReady: false, announced: false, announcementRecorded: false,
+      status: 'not_started', minutesSinceStart: null, summaryReady: false, announced: false, pending: [],
     });
   });
 
@@ -620,29 +620,32 @@ describe('OnboardingService.deepDiveSnapshot', () => {
     const h = makeHarness();
     await h.configStore.set('onboarding', 'deep_dive', deepDiveState({ summaryPath: SUMMARY_PATH }));
     expect(await h.service.deepDiveSnapshot(NOW)).toEqual({
-      status: 'drafting', minutesSinceStart: 30, summaryReady: true, announced: false, announcementRecorded: false,
+      status: 'drafting', minutesSinceStart: 30, summaryReady: true, announced: false, pending: [],
     });
   });
 
+  const READY = '2026-11-23T10:10:00.000Z';
+  const FIRST = ['working-rules', 'priorities'];
   it.each([
-    ['announced in the conversation', { draftsAnnouncedAt: '2026-11-23T10:20:00.000Z' }, true],
-    // The email wake counts too: the conversation must not announce them a second time. It is not
-    // recorded yet, so the woken run still sends the email.
-    ['woken to email them', { draftsEmailWokenAt: '2026-11-23T10:20:00.000Z' }, false],
-  ])('reports announced once the drafts news has gone out (%s)', async (_label, over, recorded) => {
+    ['told in the conversation', { draftsReady: FIRST, draftsAnnounced: FIRST }, true, []],
+    // A wake on its way counts too: the conversation must not announce them a second time. Nothing
+    // is recorded as told yet, so the woken turn still tells what is pending.
+    ['woken to tell them', { draftsReady: FIRST, draftsWokenAt: '2026-11-23T10:20:00.000Z' }, true, FIRST],
+    // #2887: the voice landed after the first batch was told.
+    ['the voice handed off after the first batch was told', { draftsReady: [...FIRST, 'writing-voice'], draftsAnnounced: FIRST }, false, ['writing-voice']],
+  ])('reports whether the news is out and what is still pending (%s)', async (_label, over, announced, pending) => {
     const h = makeHarness();
     await h.configStore.set('onboarding', 'deep_dive', deepDiveState({ status: 'delivered' }));
-    await h.configStore.set('onboarding', 'state', onboardingState(over));
-    expect(await h.service.deepDiveSnapshot(NOW)).toMatchObject({
-      status: 'delivered', announced: true, announcementRecorded: recorded,
-    });
+    await h.configStore.set('onboarding', 'state', onboardingState({ draftsReadyAt: READY, ...over }));
+    expect(await h.service.deepDiveSnapshot(NOW)).toMatchObject({ status: 'delivered', announced, pending });
   });
-  it('does not count an announcement recorded before this run started (a re-run on a standalone review task)', async () => {
+
+  it('reports nothing pending for drafts handed off before this run started (a re-run on a standalone review task)', async () => {
     const h = makeHarness();
     await h.configStore.set('onboarding', 'deep_dive', deepDiveState({ status: 'delivered' }));
-    // The run started at 10:00; this announcement was for the run before it.
-    await h.configStore.set('onboarding', 'state', onboardingState({ draftsAnnouncedAt: '2026-11-23T09:30:00.000Z' }));
-    expect(await h.service.deepDiveSnapshot(NOW)).toMatchObject({ status: 'delivered', announcementRecorded: false });
+    // The run started at 10:00; these drafts were the run before it's. Its own wake names its documents.
+    await h.configStore.set('onboarding', 'state', onboardingState({ draftsReadyAt: '2026-11-23T09:30:00.000Z' }));
+    expect(await h.service.deepDiveSnapshot(NOW)).toMatchObject({ status: 'delivered', announced: false, pending: [] });
   });
 });
 
@@ -707,38 +710,54 @@ describe('OnboardingService suggested people', () => {
   it('both record methods record nothing, and create no state, when onboarding has none', async () => {
     const h = makeHarness();
     expect(await h.service.recordPeopleAnswered(['a@y.com'])).toBe(false);
-    expect(await h.service.recordDraftsAnnounced(new Date('2026-11-23T10:00:00.000Z'))).toBe('no_state');
+    expect(await h.service.recordDraftsAnnounced(new Date('2026-11-23T10:00:00.000Z'), ['working-rules'])).toEqual({ result: 'no_state' });
     expect(await readOnboardingState(h.configStore)).toBeNull();
   });
 
   it('both record methods record when the state exists, including a repeat that changes nothing', async () => {
     const h = makeHarness();
-    await h.configStore.set('onboarding', 'state', onboardingState({ draftsReadyAt: '2026-11-23T09:30:00.000Z' }));
+    await h.configStore.set('onboarding', 'state', onboardingState({ draftsReadyAt: '2026-11-23T09:30:00.000Z', draftsReady: ['working-rules', 'priorities'] }));
     expect(await h.service.recordPeopleAnswered(['a@y.com'])).toBe(true);
     expect(await h.service.recordPeopleAnswered(['A@y.com'])).toBe(true);
-    expect(await h.service.recordDraftsAnnounced(new Date('2026-11-23T10:00:00.000Z'))).toBe('recorded');
-    expect(await h.service.recordDraftsAnnounced(new Date('2026-11-23T11:00:00.000Z'))).toBe('recorded');
+    const told = { result: 'recorded', recorded: ['working-rules', 'priorities'], pending: [] };
+    expect(await h.service.recordDraftsAnnounced(new Date('2026-11-23T10:00:00.000Z'), ['working-rules', 'priorities'])).toEqual(told);
+    expect(await h.service.recordDraftsAnnounced(new Date('2026-11-23T11:00:00.000Z'), ['working-rules', 'priorities'])).toEqual(told);
+  });
+
+  it('recordDraftsAnnounced records only documents handed off, and nothing when none of them was (#2887)', async () => {
+    const h = makeHarness();
+    await h.configStore.set('onboarding', 'state', onboardingState({ draftsReadyAt: '2026-11-23T09:30:00.000Z', draftsReady: ['working-rules', 'priorities'] }));
+    // The voice is still being tested: naming it records nothing for it.
+    expect(await h.service.recordDraftsAnnounced(new Date('2026-11-23T10:00:00.000Z'), ['writing-voice'])).toEqual({ result: 'not_ready' });
+    expect(await h.service.recordDraftsAnnounced(new Date('2026-11-23T10:00:00.000Z'), ['working-rules', 'writing-voice']))
+      .toEqual({ result: 'recorded', recorded: ['working-rules'], pending: ['priorities'] });
+    expect((await readOnboardingState(h.configStore))?.draftsAnnounced).toEqual(['working-rules']);
+  });
+
+  it('recordDraftsAnnounced on a state from before #2887 treats its one delivery as all three documents', async () => {
+    const h = makeHarness();
+    await h.configStore.set('onboarding', 'state', onboardingState({ draftsReadyAt: '2026-11-23T09:30:00.000Z' }));
+    expect(await h.service.recordDraftsAnnounced(new Date('2026-11-23T10:00:00.000Z'), ['working-rules', 'priorities', 'writing-voice']))
+      .toEqual({ result: 'recorded', recorded: ['working-rules', 'priorities', 'writing-voice'], pending: [] });
   });
 
   it('recordDraftsAnnounced records nothing before any drafts were delivered', async () => {
     const h = makeHarness();
     await h.configStore.set('onboarding', 'state', onboardingState());
-    expect(await h.service.recordDraftsAnnounced(new Date('2026-11-23T10:00:00.000Z'))).toBe('no_drafts');
+    expect(await h.service.recordDraftsAnnounced(new Date('2026-11-23T10:00:00.000Z'), ['working-rules'])).toEqual({ result: 'no_drafts' });
     expect((await readOnboardingState(h.configStore))?.draftsAnnouncedAt).toBeUndefined();
   });
 
-  it('recordDraftsAnnounced records a re-run\'s announcement over an earlier run\'s, so a later wake sees it', async () => {
+  it('a forced re-run that reaches the onboarding task starts the told list afresh', async () => {
     const h = makeHarness();
     const now = new Date('2026-11-23T10:30:00.000Z');
-    // A re-run (started 10:00) delivered to a standalone review task: onboarding state still holds
-    // the earlier run's drafts and announcement.
-    await h.configStore.set('onboarding', 'deep_dive', deepDiveState({ status: 'delivered' }));
+    // The re-run (started 10:00) handed its first batch to the onboarding task at 10:10.
+    await h.configStore.set('onboarding', 'deep_dive', deepDiveState({ status: 'calibrating' }));
     await h.configStore.set('onboarding', 'state', onboardingState({
-      draftsReadyAt: '2026-11-23T09:00:00.000Z', draftsAnnouncedAt: '2026-11-23T09:30:00.000Z',
+      draftsReadyAt: '2026-11-23T10:10:00.000Z', draftsReady: ['working-rules', 'priorities'], draftsAnnounced: [],
     }));
-    expect(await h.service.deepDiveSnapshot(now)).toMatchObject({ announcementRecorded: false });
-
-    expect(await h.service.recordDraftsAnnounced(new Date('2026-11-23T10:20:00.000Z'))).toBe('recorded');
-    expect(await h.service.deepDiveSnapshot(now)).toMatchObject({ announcementRecorded: true });
+    expect(await h.service.deepDiveSnapshot(now)).toMatchObject({ status: 'calibrating', pending: ['working-rules', 'priorities'] });
+    await h.service.recordDraftsAnnounced(new Date('2026-11-23T10:20:00.000Z'), ['working-rules', 'priorities']);
+    expect(await h.service.deepDiveSnapshot(now)).toMatchObject({ announced: true, pending: [] });
   });
 });

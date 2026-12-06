@@ -6,9 +6,14 @@ import { ONBOARDING_NAMESPACE, type OnboardingStateLock } from '../state.js';
 
 export const DEEP_DIVE_KEY = 'deep_dive';
 
-export type DeepDiveStatus = 'scanning' | 'drafting' | 'delivered' | 'failed';
+/**
+ * `calibrating` (#2887): working rules and Priorities are handed off, and the writing voice is
+ * being drafted and calibrated. Still running: resumed when stalled, refused a re-run, and it
+ * holds onboarding open until the voice is handed off too (`delivered`).
+ */
+export type DeepDiveStatus = 'scanning' | 'drafting' | 'calibrating' | 'delivered' | 'failed';
 
-const STATUSES: readonly DeepDiveStatus[] = ['scanning', 'drafting', 'delivered', 'failed'];
+const STATUSES: readonly DeepDiveStatus[] = ['scanning', 'drafting', 'calibrating', 'delivered', 'failed'];
 
 /** What the writing-voice calibration did in this run (#2802). */
 export type VoiceCalibrationStatus = 'running' | 'calibrated' | 'unchanged' | 'skipped' | 'failed';
@@ -104,9 +109,9 @@ export async function writeDeepDiveState(store: Pick<ConfigStore, 'set'>, s: Dee
   if (!stored) throw new Error('deep-dive: the config store rejected the deep-dive state write');
 }
 
-/** A run is in flight when it is scanning or drafting. */
+/** A run is in flight while it is scanning, drafting or calibrating. */
 export function isRunning(s: DeepDiveState | null): boolean {
-  return s !== null && (s.status === 'scanning' || s.status === 'drafting');
+  return s !== null && (s.status === 'scanning' || s.status === 'drafting' || s.status === 'calibrating');
 }
 
 /**

@@ -41,6 +41,20 @@ export const CALIBRATION_HOLDOUT_SIZE = 15;
 export const CALIBRATION_MIN_LEARN = 15;
 /** Most refinement rounds; the loop stops earlier when a round does not win. */
 export const CALIBRATION_MAX_ROUNDS = 3;
+/**
+ * Fewer substantive and "other" replies than this in the pool skips calibration (#2887): a guide
+ * learned from "Thanks!" and "Tuesday at 2 works" teaches little, and the run costs most of the
+ * deep dive's time and spend.
+ */
+export const CALIBRATION_MIN_SUBSTANTIVE = 15;
+/** Most acknowledgement, and most scheduling, replies in the sample (#2887). */
+export const CALIBRATION_SHORT_TYPE_CAP = 5;
+/**
+ * A round is kept only when the candidate wins at least this many more held-back judgements than it
+ * loses (#2887). 9–6 of 15 is within noise (one-sided p ≈ 0.30): with no ties, 10–5 is the first
+ * split that clears it.
+ */
+export const CALIBRATION_KEEP_MARGIN = 4;
 /** Most Sent-folder messages listed (all mailboxes) while looking for replies. */
 export const CALIBRATION_MAX_LISTED = 3000;
 /** Most Nylas requests one calibration makes: listings, thread lookups and body fetches. */

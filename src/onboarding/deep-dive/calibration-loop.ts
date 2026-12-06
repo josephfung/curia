@@ -12,15 +12,16 @@
 //   3. Shadow replies to the held-back set with the candidate guide. The current guide's held-back
 //      drafts are reused from the round that kept it (round 1 writes them).
 //   4. A blind judge per held-back case: A and B alternate between the guides by case and round.
-//   5. Kept only when the candidate wins more judgements than it loses, with at least
-//      MIN_JUDGED_FRACTION of the held-back set judged. Otherwise the loop stops.
+//   5. Kept only when the candidate wins at least CALIBRATION_KEEP_MARGIN more judgements than it
+//      loses (#2887: a narrower win is noise), with at least MIN_JUDGED_FRACTION of the held-back
+//      set judged. Otherwise the loop stops.
 // No edits, unusable edits, or too few learning drafts also stop it. Held-back cases never reach
 // the edits call.
 import type { Logger } from '../../logger.js';
 import { applyVoiceGuideEdits, type VoiceGuideEdit } from '../../writing-style/voice-guide-edits.js';
 import type { CalibrationCase } from './calibration-sample.js';
 import type { EditsCase } from './calibration-prompts.js';
-import { CALIBRATION_EXAMPLES, CALIBRATION_MAX_GUIDE_CHARS, CALIBRATION_MAX_ROUNDS } from './limits.js';
+import { CALIBRATION_EXAMPLES, CALIBRATION_KEEP_MARGIN, CALIBRATION_MAX_GUIDE_CHARS, CALIBRATION_MAX_ROUNDS } from './limits.js';
 
 /** A held-back round needs at least this share of its cases judged (both drafts written, a readable verdict). */
 export const MIN_JUDGED_FRACTION = 2 / 3;
@@ -198,7 +199,7 @@ export async function runCalibrationRounds(
 
       // 5. Keep or stop.
       const judgedEnough = wins + losses + ties >= Math.ceil(heldBack.length * MIN_JUDGED_FRACTION);
-      const keep = judgedEnough && wins > losses;
+      const keep = judgedEnough && wins - losses >= CALIBRATION_KEEP_MARGIN;
       rounds.push({ round, edits: applied, wins, losses, ties, noVotes, kept: keep });
       logger.info({ round, edits: applied.length, wins, losses, noVotes, kept: keep }, 'voice calibration: round scored');
       if (!keep) {

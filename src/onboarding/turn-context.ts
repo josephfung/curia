@@ -11,7 +11,8 @@ import type { Logger } from '../logger.js';
 import { findOpenOnboardingTask, type OnboardingStateLock, readOnboardingState, updateOnboardingState } from './state.js';
 import { readDeepDiveState } from './deep-dive/state.js';
 import type { DeepDiveSnapshot } from './onboarding-service.js';
-import { isDraftsNewsOut } from './drafts-announcement.js';
+import { isDraftsNewsOut, pendingDrafts } from './drafts-announcement.js';
+import { DEEP_DIVE_FIRST_DOCS_MINUTES, DEEP_DIVE_VOICE_MINUTES } from './constants.js';
 import { isOpenTask, listChildren, topicSubtasks } from './subtasks.js';
 
 export interface OnboardingTurnContextSource {
@@ -31,10 +32,12 @@ export interface OnboardingTurnContextSource {
  * the principal's turn; titles and playbook text come from onboarding-progress status. Exported
  * so the scenario harness serves the same text from a case's `seed.onboarding`.
  */
+export type TurnDeepDive = { status: DeepDiveSnapshot['status']; announced: boolean; pending?: readonly string[] };
+
 export function formatOnboardingTurnBlock(
   taskId: string,
   openTopicIds: readonly string[],
-  deepDive?: { status: DeepDiveSnapshot['status']; announced: boolean },
+  deepDive?: TurnDeepDive,
 ): string {
   const topics = openTopicIds.join(', ') || 'none';
   return `[Onboarding in progress: task ${taskId}. Open topics this session: ${topics}. `
@@ -43,17 +46,22 @@ export function formatOnboardingTurnBlock(
 }
 
 /**
- * The deep dive's state for the turn (#2862). Only the two states the coordinator acts on say
- * anything: a run in flight, and drafts ready that the principal has not been told about.
+ * The deep dive's state for the turn (#2862, #2887). Only what the coordinator acts on says
+ * anything: a run in flight, with honest estimates, and documents handed off that the principal
+ * has not been told about. `pending` holds document kinds ([a-z-] ids), never outsider text.
  */
-function deepDiveLine(deepDive: { status: DeepDiveSnapshot['status']; announced: boolean } | undefined): string {
+function deepDiveLine(deepDive: TurnDeepDive | undefined): string {
   if (!deepDive) return '';
+  const untold = !deepDive.announced && (deepDive.pending?.length ?? 0) > 0
+    ? ` Ready and not yet told: ${deepDive.pending!.join(', ')}; tell the principal in this conversation (onboarding skill, "Deep-dive awareness").`
+    : '';
   if (deepDive.status === 'scanning' || deepDive.status === 'drafting') {
-    return ' Deep dive: in progress (usually ready about 11 minutes after it starts).';
+    return ` Deep dive: in progress (working rules and priorities usually ready about ${DEEP_DIVE_FIRST_DOCS_MINUTES} minutes after it starts, writing voice about ${DEEP_DIVE_VOICE_MINUTES} minutes after those).`;
   }
-  if (deepDive.status === 'delivered' && !deepDive.announced) {
-    return ' Deep dive: drafts ready and not yet offered; offer them at the close (onboarding skill, "Deep-dive awareness").';
+  if (deepDive.status === 'calibrating') {
+    return ` Deep dive: working rules and priorities handed off; writing voice still being tested (usually about ${DEEP_DIVE_VOICE_MINUTES} minutes after those).${untold}`;
   }
+  if (deepDive.status === 'delivered' && untold !== '') return ` Deep dive: done.${untold}`;
   return '';
 }
 
@@ -98,13 +106,13 @@ export function createOnboardingTurnContext(deps: {
  */
 async function readDeepDive(
   deps: { configStore: Pick<ConfigStore, 'get'>; logger: Logger },
-): Promise<{ status: DeepDiveSnapshot['status']; announced: boolean } | undefined> {
+): Promise<TurnDeepDive | undefined> {
   try {
     const [run, state] = await Promise.all([
       readDeepDiveState(deps.configStore, deps.logger),
       readOnboardingState(deps.configStore, deps.logger),
     ]);
-    return { status: run?.status ?? 'not_started', announced: isDraftsNewsOut(state) };
+    return { status: run?.status ?? 'not_started', announced: isDraftsNewsOut(state), pending: pendingDrafts(state) };
   } catch (err) {
     deps.logger.error({ err }, 'onboarding: deep-dive state read failed — this turn block has no deep-dive line');
     return undefined;

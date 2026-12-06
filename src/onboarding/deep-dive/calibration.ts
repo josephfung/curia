@@ -36,7 +36,7 @@ import {
   buildShadowReplyPrompt,
   parseJudgeVerdict,
 } from './calibration-prompts.js';
-import { pickCalibrationSample, splitHoldout } from './calibration-sample.js';
+import { pickCalibrationSample, SHORT_REPLY_TYPES, splitHoldout } from './calibration-sample.js';
 import { publishLlmCall, type DraftDeps } from './draft.js';
 import type { HistorySummary } from './history-summary.js';
 import {
@@ -44,6 +44,7 @@ import {
   CALIBRATION_HOLDOUT_SIZE,
   CALIBRATION_MAX_FAILED_CALLS,
   CALIBRATION_MIN_LEARN,
+  CALIBRATION_MIN_SUBSTANTIVE,
   CALIBRATION_REVIEW_MAX_TOKENS,
   CALIBRATION_SAMPLE_SIZE,
 } from './limits.js';
@@ -209,6 +210,19 @@ export async function calibrateVoiceDraft(deps: CalibrationDeps, input: Calibrat
       voiceSampleIds: input.summary.voiceSample.map((v) => v.messageId),
     });
     requests = gathered.requests;
+    // #2887: a sample of mostly acknowledgements and scheduling replies cannot show how the
+    // principal writes, and testing a guide on it costs most of the deep dive's time and spend.
+    // Checked on the whole pool, before the sample caps the short types. Declines are short too.
+    const substantive = gathered.pool.filter((c) => c.type !== 'decline' && !SHORT_REPLY_TYPES.includes(c.type)).length;
+    if (substantive < CALIBRATION_MIN_SUBSTANTIVE) {
+      const why = `${substantive} substantive or other replies, need ${CALIBRATION_MIN_SUBSTANTIVE}`;
+      // A read cut short by Nylas errors or caps does not show the mailbox lacks them: failed, not skipped.
+      if (gathered.truncated) {
+        logger.warn({ types: countTypes(gathered.pool), era: gathered.era }, 'voice calibration: the mail read was cut short; too few substantive replies');
+        return { status: 'failed', reason: `the mail read was cut short (Nylas errors or caps): ${why}`, body: null };
+      }
+      return skipped(`mostly short or formulaic replies: ${why}`, { types: countTypes(gathered.pool) });
+    }
     const sample = pickCalibrationSample(gathered.pool, CALIBRATION_SAMPLE_SIZE);
     const needed = CALIBRATION_HOLDOUT_SIZE + CALIBRATION_MIN_LEARN;
     if (sample.length < needed) {

@@ -145,11 +145,11 @@ describe('scoped views with overlapping runs', () => {
     seeded.scope.onboarding = {
       taskId: '6e0b0a2d-2360-4c00-8a00-00000000048a',
       topics: [{ topicId: 'style', title: 'How I should sound', sessionId: 'first-conversation' }],
-      deepDive: { status: 'delivered', announced: false },
+      deepDive: { status: 'delivered', announced: false, pending: ['writing-voice'] },
     };
     const block = await context.run(seeded, () => view.forPrincipalTurn(new Date(), 'web'));
-    expect(block).toBe(formatOnboardingTurnBlock('6e0b0a2d-2360-4c00-8a00-00000000048a', ['style'], { status: 'delivered', announced: false }));
-    expect(block).toContain('Deep dive: drafts ready and not yet offered');
+    expect(block).toBe(formatOnboardingTurnBlock('6e0b0a2d-2360-4c00-8a00-00000000048a', ['style'], { status: 'delivered', announced: false, pending: ['writing-voice'] }));
+    expect(block).toContain('Ready and not yet told: writing-voice');
   });
 
   it('serve each run only its own pinned documents and settings, never the database\'s (#2339)', async () => {

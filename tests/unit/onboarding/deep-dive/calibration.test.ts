@@ -15,7 +15,7 @@ import type { GatherResult } from '../../../../src/onboarding/deep-dive/calibrat
 import { CALL_CONCURRENCY } from '../../../../src/onboarding/deep-dive/calibration-loop.js';
 import type { CalibrationCase } from '../../../../src/onboarding/deep-dive/calibration-sample.js';
 import type { HistorySummary } from '../../../../src/onboarding/deep-dive/history-summary.js';
-import { CALIBRATION_MAX_FAILED_CALLS } from '../../../../src/onboarding/deep-dive/limits.js';
+import { CALIBRATION_MIN_SUBSTANTIVE, CALIBRATION_MAX_FAILED_CALLS } from '../../../../src/onboarding/deep-dive/limits.js';
 import { CHECK_WITH_YOU_HEADING, GUIDE_HEADING } from '../../../../src/onboarding/deep-dive/prompts.js';
 
 const STANDARD = 'claude-sonnet-4-6';
@@ -37,7 +37,8 @@ function makeCase(i: number): CalibrationCase {
     recipients: [`p${i}@ext.example.com`],
     received: { messageId: `in${i}`, from: `p${i}@ext.example.com`, subject: `Topic ${i}`, body: `Question ${i}?` },
     sentBody: `Done ${i}.`,
-    type: i % 2 === 0 ? 'acknowledgement' : 'scheduling',
+    // Mostly substantive and other replies: a sample worth calibrating on (#2887).
+    type: i % 2 === 0 ? 'substantive' : 'other',
   };
 }
 
@@ -159,6 +160,17 @@ describe('calibrateVoiceDraft', () => {
     const { record, body } = await t.run();
     expect(record).toMatchObject({ status: 'skipped', spendUsd: 0, calls: 0 });
     expect(record.reason).toContain('too few replied-to emails');
+    expect(body).toBeNull();
+    expect(t.chat).not.toHaveBeenCalled();
+  });
+
+  it('skips, before any model call, a sample of mostly short or formulaic replies (#2887)', async () => {
+    // 60 replies, but only 14 substantive or other: acknowledgements and scheduling teach little.
+    const pool = Array.from({ length: 60 }, (_, i) => ({ ...makeCase(i), type: i < 14 ? 'substantive' as const : i % 2 === 0 ? 'acknowledgement' as const : 'scheduling' as const }));
+    const t = setup({ pool });
+    const { record, body } = await t.run();
+    expect(record).toMatchObject({ status: 'skipped', spendUsd: 0, calls: 0, requests: 160 });
+    expect(record.reason).toContain(`14 substantive or other replies, need ${CALIBRATION_MIN_SUBSTANTIVE}`);
     expect(body).toBeNull();
     expect(t.chat).not.toHaveBeenCalled();
   });

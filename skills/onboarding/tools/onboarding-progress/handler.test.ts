@@ -597,7 +597,7 @@ describe('onboarding-progress', () => {
       expect(result).toMatchObject({
         success: true,
         data: {
-          deepDive: { status: 'not_started', minutesSinceStart: null, summaryReady: false, announced: false, announcementRecorded: false },
+          deepDive: { status: 'not_started', minutesSinceStart: null, summaryReady: false, announced: false, pending: [] },
           suggestedPeople: [],
         },
       });
@@ -632,23 +632,33 @@ describe('onboarding-progress', () => {
       const w = makeWorld();
       w.store.delete('onboarding/state');
       const answered = await w.run({ op: 'people_answered', emails: ['john@x.com'] });
-      const announced = await w.run({ op: 'drafts_announced' });
+      const announced = await w.run({ op: 'drafts_announced', documents: ['working-rules'] });
       for (const result of [answered, announced]) {
         expect(result).toEqual({ success: true, data: { recorded: false, reason: 'no onboarding state' } });
       }
     });
 
-    it('drafts_announced records the announcement', async () => {
+    it('drafts_announced records the documents told and reports what is still pending (#2887)', async () => {
       const w = makeWorld();
-      const spy = vi.spyOn(w.service, 'recordDraftsAnnounced').mockResolvedValue('recorded');
-      const result = await w.run({ op: 'drafts_announced' });
-      expect(result).toEqual({ success: true, data: { recorded: true } });
-      expect(spy).toHaveBeenCalledTimes(1);
+      const spy = vi.spyOn(w.service, 'recordDraftsAnnounced')
+        .mockResolvedValue({ result: 'recorded', recorded: ['working-rules', 'priorities'], pending: ['writing-voice'] });
+      const result = await w.run({ op: 'drafts_announced', documents: ['working-rules', 'priorities'] });
+      expect(result).toEqual({ success: true, data: { recorded: true, documents: ['working-rules', 'priorities'], pending: ['writing-voice'] } });
+      expect(spy).toHaveBeenCalledWith(expect.any(Date), ['working-rules', 'priorities']);
+    });
+
+    it('drafts_announced refuses a call that names no known document', async () => {
+      const w = makeWorld();
+      const spy = vi.spyOn(w.service, 'recordDraftsAnnounced');
+      for (const documents of [undefined, [], ['time-and-priorities'], 'priorities', [7]]) {
+        expect((await w.run({ op: 'drafts_announced', documents })).success).toBe(false);
+      }
+      expect(spy).not.toHaveBeenCalled();
     });
 
     it('drafts_announced records nothing before any drafts were delivered', async () => {
       const w = makeWorld();
-      const result = await w.run({ op: 'drafts_announced' });
+      const result = await w.run({ op: 'drafts_announced', documents: ['working-rules'] });
       expect(result).toEqual({ success: true, data: { recorded: false, reason: 'no drafts delivered yet' } });
       expect(JSON.parse(w.store.get('onboarding/state')!)).not.toHaveProperty('draftsAnnouncedAt');
     });
@@ -661,7 +671,7 @@ describe('onboarding-progress', () => {
         const result = await w.run({ op: 'status' });
         expect(result).toMatchObject({
           success: true,
-          data: { deepDive: { status: 'not_started', minutesSinceStart: null, summaryReady: false, announced: false, announcementRecorded: false } },
+          data: { deepDive: { status: 'not_started', minutesSinceStart: null, summaryReady: false, announced: false, pending: [] } },
         });
         expect(warn).toHaveBeenCalledWith(expect.objectContaining({ err: expect.any(Error) }), expect.stringContaining('deep-dive'));
       } finally {

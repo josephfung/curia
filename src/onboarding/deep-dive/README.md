@@ -229,24 +229,30 @@ a cap marks `coverage.truncated`.
 
 ## Writing-voice calibration (#2802)
 
-A deep-dive stage between drafting and the hand-off (`run.ts` `calibrateStage`, logic in
-`calibration.ts`). It tests the writing-voice draft's guide (the lines under `## Guide`) on emails
-the principal actually answered and refines it, so the principal reviews a tested guide once, in
-the Review. Nothing writes the profile: the Review imports the guide as before.
+A deep-dive stage after the first hand-off (#2887: working rules and Priorities do not wait for
+it; `run.ts` `voiceStage` and `calibrateStage`, logic in `calibration.ts`). The writing voice is
+drafted, kept in memory while its guide (the lines under `## Guide`) is tested on emails the
+principal actually answered and refined, then stored and handed off on its own, so the principal
+never sees or edits a guide still under test, and reviews a tested guide once. Nothing writes the
+profile: the Review imports the guide as before.
 
 **Once per run.** The run state's `calibration` record is set `running` before anything is spent. A
-resumed run that finds it still `running` marks it `failed` and hands off the draft as written, so
-an interrupted calibration is never paid for twice. **A calibration failure never fails the deep
-dive.**
+resumed run drafts the voice again (it was never stored); if it finds the record still `running`
+it marks it `failed` and stores the new draft as written, and if it finds it finished it stores
+the new draft as written too, so a calibration is never paid for twice. **A calibration failure
+never fails the deep dive.**
 
 **Sample** (`calibration-gather.ts`, `calibration-sample.ts`). A paced Nylas read of the
 principal's `Re:` replies from before `VOICE_PRE_AI_CUTOFF`, ordered by `pickPreAiVoiceSample`.
 When nothing predates the cutoff, it reads forward from the voice sample's oldest mail instead. For
 each reply, its thread gives the email it answered, which must come from a person. Replies are
-classed by a text heuristic (decline, scheduling, acknowledgement, substantive, other) and 50 are
-taken one type at a time. Fewer than 30 skips the run before any model call; a read cut short by
-Nylas errors or caps is recorded `failed` instead. 15 cases, evenly spaced, are held back for the
-whole run and never reach the edits call.
+classed by a text heuristic (decline, scheduling, acknowledgement, substantive, other). Fewer than
+`CALIBRATION_MIN_SUBSTANTIVE` (15) substantive and other replies in the pool skips the run before
+any model call (#2887: a guide learned from "Thanks!" and "Tuesday at 2 works" teaches little).
+Then 50 are taken one type at a time, with acknowledgements and scheduling replies capped at
+`CALIBRATION_SHORT_TYPE_CAP` (5) each. Fewer than 30 skips the run before any model call. In
+either case a read cut short by Nylas errors or caps is recorded `failed` instead. 15 cases,
+evenly spaced, are held back for the whole run and never reach the edits call.
 
 **Rounds** (`calibration-loop.ts`), at most 3:
 
@@ -259,19 +265,20 @@ whole run and never reach the edits call.
 3. Shadow replies to the held-back cases with the candidate guide (the current guide's come from the
    round that kept it).
 4. One blind **powerful**-tier judgement per held-back case; the candidate alternates between A and B.
-5. The round is kept only when the candidate wins more than it loses, with at least two thirds
-   judged. Otherwise the loop stops.
+5. The round is kept only when the candidate wins at least `CALIBRATION_KEEP_MARGIN` (4) more
+   judgements than it loses (#2887: 9–6 of 15 is noise), with at least two thirds judged.
+   Otherwise the loop stops, so a second round runs only after a clear win.
 
 It also stops on no usable edits, edits that only undo kept ones, too few learning drafts, or more
 than `CALIBRATION_MAX_FAILED_CALLS` failed calls (kept rounds stay kept). Worst case: 213 calls.
 
 **Result.** After a kept round the draft's guide is replaced and a `## How Curia tested this guide`
 section (the held-back score and up to 3 escaped side-by-sides) goes before `## Check with you`.
-The write is version-checked and skipped if the run was superseded. Otherwise the record is
-`unchanged`, or `failed` when failures stopped the loop. Every call publishes `llm.call` (agent
+The draft (calibrated or as written) is stored only if the run was not superseded. Otherwise the
+record is `unchanged`, or `failed` when failures stopped the loop. Every call publishes `llm.call` (agent
 `system:onboarding-voice-calibration`); the outcome, calls, requests and spend go in the
 `calibration` record and one `voice calibration: finished` log line, and the spend joins the run's
 `spendUsd`.
 
-**Accepted gap.** A process exit between storing the calibrated draft and recording it leaves the
-record `failed: interrupted` while the draft holds the calibrated guide.
+**Accepted gap.** A process exit after the calibration is recorded and before its draft is stored
+loses the calibrated guide: the resume stores a new draft as written.

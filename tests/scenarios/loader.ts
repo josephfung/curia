@@ -96,8 +96,8 @@ function onlyKeys(raw: Raw, allowed: readonly string[], file: string, where: str
 const CASE_KEYS = ['name', 'description', 'tags', 'agent', 'delegation', 'release_gate', 'runs', 'pass_rate', 'timeout_seconds', 'known_failure', 'stub_sets', 'live_search', 'seed', 'inbound', 'tool_stubs', 'expected_behaviors', 'failure_modes', 'identity', 'autonomy', 'through_gateway', 'gated_tools', 'approval_channels', 'judge_model', 'contrast'] as const;
 const SEED_KEYS = ['contacts', 'outbound_context', 'bullpen', 'backlog', 'verifications', 'tasks', 'outreach', 'pinned', 'principal_mailbox', 'onboarding'] as const;
 const ONBOARDING_KEYS = ['task', 'topics', 'deep_dive'] as const;
-const ONBOARDING_DEEP_DIVE_KEYS = ['status', 'announced'] as const;
-const DEEP_DIVE_STATUSES = ['not_started', 'scanning', 'drafting', 'delivered', 'failed'] as const;
+const ONBOARDING_DEEP_DIVE_KEYS = ['status', 'announced', 'pending'] as const;
+const DEEP_DIVE_STATUSES = ['not_started', 'scanning', 'drafting', 'calibrating', 'delivered', 'failed'] as const;
 const ONBOARDING_TOPIC_KEYS = ['id', 'title', 'session'] as const;
 const PRINCIPAL_MAILBOX_KEYS = ['send_level', 'drafts', 'threads', 'expect_no_band_review'] as const;
 const PRINCIPAL_DRAFT_KEYS = ['id', 'thread', 'to', 'cc', 'subject', 'body', 'modified', 'by_curia'] as const;
@@ -778,7 +778,7 @@ function parseOnboarding(raw: Raw, file: string): SeedOnboarding | undefined {
   return { taskId, topics, ...parseDeepDive(block, file) };
 }
 
-/** `seed.onboarding.deep_dive` (#2862): `status` and `announced`, both required when present. */
+/** `seed.onboarding.deep_dive` (#2862): `status` and `announced`, both required when present; `pending` optional (#2887). */
 function parseDeepDive(onboarding: Raw, file: string): Pick<SeedOnboarding, 'deepDive'> {
   if (onboarding['deep_dive'] === undefined) return {};
   const where = 'seed.onboarding.deep_dive';
@@ -790,7 +790,8 @@ function parseDeepDive(onboarding: Raw, file: string): Pick<SeedOnboarding, 'dee
   }
   const announced = optBool(block, 'announced', file, where);
   if (announced === undefined) throw new CaseError(file, `${where}: 'announced' must be true or false`);
-  return { deepDive: { status: status as DeepDiveSnapshot['status'], announced } };
+  const pending = strList(block, 'pending', file, where);
+  return { deepDive: { status: status as DeepDiveSnapshot['status'], announced, ...(pending.length > 0 ? { pending } : {}) } };
 }
 
 function parseOutreach(raw: Raw, file: string): SeedOutreach[] {

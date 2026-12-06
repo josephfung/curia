@@ -7,6 +7,7 @@ import {
   type CalibrationCase,
   type ReplyType,
 } from '../../../../src/onboarding/deep-dive/calibration-sample.js';
+import { CALIBRATION_SHORT_TYPE_CAP } from '../../../../src/onboarding/deep-dive/limits.js';
 
 function makeCase(id: string, type: ReplyType): CalibrationCase {
   return {
@@ -69,6 +70,20 @@ describe('pickCalibrationSample', () => {
     expect(new Set(sample.map((c) => c.type))).toEqual(new Set(['substantive', 'other']));
   });
 
+  it(`caps acknowledgements and scheduling replies at ${CALIBRATION_SHORT_TYPE_CAP} each, filling from the other types (#2887)`, () => {
+    const pool = [
+      ...Array.from({ length: 20 }, (_, i) => makeCase(`a${i}`, 'acknowledgement')),
+      ...Array.from({ length: 20 }, (_, i) => makeCase(`s${i}`, 'scheduling')),
+      ...Array.from({ length: 30 }, (_, i) => makeCase(`o${i}`, 'other')),
+    ];
+    const sample = pickCalibrationSample(pool, 30);
+    expect(sample).toHaveLength(30);
+    const count = (t: ReplyType) => sample.filter((c) => c.type === t).length;
+    expect(count('acknowledgement')).toBe(CALIBRATION_SHORT_TYPE_CAP);
+    expect(count('scheduling')).toBe(CALIBRATION_SHORT_TYPE_CAP);
+    expect(count('other')).toBe(30 - 2 * CALIBRATION_SHORT_TYPE_CAP);
+  });
+
   it('returns what there is when the pool is small', () => {
     expect(pickCalibrationSample([makeCase('x', 'other')], 50)).toHaveLength(1);
   });
@@ -85,8 +100,8 @@ describe('splitHoldout', () => {
 
   it('holds back every reply type of a balanced 50-case sample', () => {
     const types: ReplyType[] = ['acknowledgement', 'scheduling', 'decline', 'substantive', 'other'];
-    const pool = Array.from({ length: 100 }, (_, i) => makeCase(`c${i}`, types[i % 5]!));
-    const sample = pickCalibrationSample(pool, 50);
+    // A sample cycling through all five types (pickCalibrationSample now caps two of them, #2887).
+    const sample = Array.from({ length: 50 }, (_, i) => makeCase(`c${i}`, types[i % 5]!));
     const { heldBack } = splitHoldout(sample, 15);
     for (const t of types) {
       expect(heldBack.filter((c) => c.type === t).length).toBeGreaterThanOrEqual(2);

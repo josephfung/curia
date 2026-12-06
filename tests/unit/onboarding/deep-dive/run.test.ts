@@ -18,7 +18,12 @@ import {
 } from '../../../../src/onboarding/deep-dive/state.js';
 import type { CalibrationDeps, CalibrationInput, CalibrationResult } from '../../../../src/onboarding/deep-dive/calibration.js';
 import { ONBOARDING_CREATED_BY } from '../../../../src/onboarding/constants.js';
-import { DRAFTS_EMAIL_NOTE } from '../../../../src/onboarding/deep-dive/handoff.js';
+import {
+  DRAFTS_EMAIL_NOTE,
+  DRAFTS_NAMED_EMAIL_NOTE,
+  draftsMessageNote,
+} from '../../../../src/onboarding/deep-dive/handoff.js';
+import { DEEP_DIVE_VOICE_MINUTES } from '../../../../src/onboarding/constants.js';
 import { decideDraftsRoute } from '../../../../src/onboarding/drafts-announcement.js';
 import {
   ONBOARDING_NAMESPACE,
@@ -95,6 +100,13 @@ const summaryDoc = (s: unknown = summary()): Partial<WorkingDocRow> => ({
 });
 
 const NOTE_TAIL = 'Publish each as a Google Doc and announce them (onboarding skill, "Deep-dive awareness").';
+const FIRST_DRAFTS = ALL_DRAFTS.slice(0, 2);
+const FOLLOWS = ` The writing voice follows once it is tested, usually about ${DEEP_DIVE_VOICE_MINUTES} minutes later.`;
+// The window bounds are midnight UTC: in the principal's zone (Toronto) that is the day before.
+const COVERAGE = 'Coverage: 2026-08-24–2026-11-22.';
+/** The first hand-off's note (#2887: working rules and Priorities), and the writing voice's. */
+const FIRST_NOTE = `Deep-dive drafts ready: ${FIRST_DRAFTS.join(', ')}.${FOLLOWS} Contacts added: 2. ${COVERAGE} ${NOTE_TAIL}`;
+const VOICE_NOTE = `Deep-dive drafts ready: ${ALL_DRAFTS[2]}. Contacts added: 2. ${COVERAGE} ${NOTE_TAIL}`;
 
 function setup(opts: {
   scan?: RunDeps['scan'];
@@ -332,13 +344,13 @@ describe('runDeepDive', () => {
 
     expect(t.taskRepo.createTask).not.toHaveBeenCalled();
     expect(t.onboardingService.openSession).toHaveBeenCalledWith(expect.objectContaining({ id: 'onb-1' }), 'review');
-    // No onboarding run state names the task, so nothing can hold the news: it goes by email now.
-    expect(t.taskRepo.updateTask).toHaveBeenCalledWith('onb-1', {
-      progressNote:
-        `Deep-dive drafts ready: ${ALL_DRAFTS.join(', ')}. Contacts added: 2. ` +
-        // The window bounds are midnight UTC: in the principal's zone (Toronto) that is the day before.
-        `Coverage: 2026-08-24–2026-11-22. ${NOTE_TAIL} ${DRAFTS_EMAIL_NOTE}`,
-    });
+    // No onboarding run state names the task, so nothing can hold the news: each hand-off (#2887:
+    // working rules and Priorities first, the writing voice after it) is emailed now, by name.
+    expect(t.taskRepo.updateTask.mock.calls).toEqual([
+      ['onb-1', { progressNote: `${FIRST_NOTE} ${DRAFTS_NAMED_EMAIL_NOTE}` }],
+      ['onb-1', { progressNote: `${VOICE_NOTE} ${DRAFTS_NAMED_EMAIL_NOTE}` }],
+    ]);
+    expect(t.scheduler.enqueueTaskWake).toHaveBeenCalledTimes(2);
     expect(t.scheduler.enqueueTaskWake).toHaveBeenCalledWith(expect.objectContaining({ taskId: 'onb-1', agentId: 'coordinator' }));
     expect(await t.read()).toMatchObject({
       status: 'delivered', reviewTaskId: 'onb-1', backfilled: 2, draftPaths: ALL_DRAFTS, spendUsd: 1.5, error: null,
@@ -360,23 +372,64 @@ describe('runDeepDive', () => {
     });
   });
 
-  it('records delivered before it notes the drafts or wakes the coordinator', async () => {
+  it('records each hand-off (calibrating, then delivered) before it notes the drafts or wakes the coordinator', async () => {
     const t = setup({ openTask: true, docs: { [SUMMARY_PATH]: summaryDoc() } });
     await t.seed(drafting);
-    let statusAtNote: string | undefined;
+    const atNote: Array<string | undefined> = [];
     t.taskRepo.updateTask.mockImplementation(async () => {
-      statusAtNote = (await t.read())?.status;
+      atNote.push((await t.read())?.status);
       return {};
     });
-    let statusAtWake: string | undefined;
+    const atWake: Array<string | undefined> = [];
     t.scheduler.enqueueTaskWake.mockImplementation(async () => {
-      statusAtWake = (await t.read())?.status;
+      atWake.push((await t.read())?.status);
       return {};
     });
     await runDeepDive(t.deps, drafting);
-    expect(statusAtNote).toBe('delivered');
-    expect(statusAtWake).toBe('delivered');
+    expect(atNote).toEqual(['calibrating', 'delivered']);
+    expect(atWake).toEqual(['calibrating', 'delivered']);
     expect(await t.read()).toMatchObject({ status: 'delivered', reviewTaskId: 'onb-1' });
+  });
+
+  it('hands off working rules and Priorities before the writing voice is drafted or calibrated (#2887)', async () => {
+    const VOICE = ALL_DRAFTS[2]!;
+    const order: string[] = [];
+    const t = setup({
+      openTask: true,
+      docs: { [SUMMARY_PATH]: summaryDoc() },
+      calibrate: vi.fn(async (): Promise<CalibrationResult> => {
+        order.push('calibrate');
+        // The writing voice is not stored while it is tested: nobody can see or edit it.
+        expect(t.docs.has(VOICE)).toBe(false);
+        return { record: { status: 'unchanged', reason: 'not-better', spendUsd: 0, calls: 0, failedCalls: 0, requests: 0, rounds: [] }, body: null };
+      }),
+    });
+    t.draft.mockImplementation(async (_d, _i, kinds) => {
+      order.push(`draft ${(kinds ?? []).join()}`);
+      return { drafts: Object.fromEntries((kinds ?? []).map((k) => [k, `# ${k}`])), spendUsd: 0.5 };
+    });
+    t.scheduler.enqueueTaskWake.mockImplementation(async () => {
+      order.push(`wake ${(await t.read())?.status}`);
+      return {};
+    });
+    await t.seed(drafting);
+    await runDeepDive(t.deps, drafting);
+    expect(order).toEqual([
+      'draft working-rules', 'draft priorities', 'wake calibrating',
+      'draft writing-voice', 'calibrate', 'wake delivered',
+    ]);
+    expect(t.docs.get(VOICE)?.body).toBe('# writing-voice');
+  });
+
+  it('a run resumed while calibrating does not hand off its first documents again', async () => {
+    const draftDocs = Object.fromEntries(FIRST_DRAFTS.map((p) => [p, { path: p, body: '# d', version: 1 }]));
+    const t = setup({ openTask: true, docs: { [SUMMARY_PATH]: summaryDoc(), ...draftDocs } });
+    const calibrating = { ...drafting, status: 'calibrating' as const, backfilled: 2, draftPaths: FIRST_DRAFTS, reviewTaskId: 'onb-1', spendUsd: 1 };
+    await t.seed(calibrating);
+    await runDeepDive(t.deps, calibrating);
+    expect(t.draft.mock.calls.map((c) => c[2])).toEqual([['writing-voice']]);
+    expect(t.taskRepo.updateTask.mock.calls).toEqual([['onb-1', { progressNote: `${VOICE_NOTE} ${DRAFTS_NAMED_EMAIL_NOTE}` }]]);
+    expect(await t.read()).toMatchObject({ status: 'delivered', draftPaths: ALL_DRAFTS, spendUsd: 1.5 });
   });
 
   it('a hand-off note that fails leaves the run delivered and tells the operator deep_dive_delivery_failed', async () => {
@@ -384,7 +437,7 @@ describe('runDeepDive', () => {
     await t.seed(drafting);
     t.taskRepo.updateTask.mockRejectedValueOnce(new Error('db blip'));
     await runDeepDive(t.deps, drafting);
-    // The drafts are written: a lost note is a delivery problem, not a failed run.
+    // The drafts are written: a lost note is a delivery problem, not a failed run, and the run goes on.
     expect(await t.read()).toMatchObject({ status: 'delivered', reviewTaskId: 'onb-1', draftPaths: ALL_DRAFTS, error: null });
     expect(t.notifyOperator).toHaveBeenCalledTimes(1);
     expect(t.notifyOperator).toHaveBeenCalledWith('onb-1', 'deep_dive_delivery_failed', {});
@@ -405,7 +458,7 @@ describe('runDeepDive', () => {
     const t = setup({
       docs: { [SUMMARY_PATH]: summaryDoc(), ...draftDocs },
       tasks: [{
-        id: 'review-7', parentTaskId: null, status: 'open', tags: ['deep-dive'],
+        id: 'review-7', parentTaskId: null, status: 'open', tags: ['deep-dive'], createdBy: ONBOARDING_CREATED_BY,
         // The model already raised it for this task (its Google Doc copies failed).
         progress: { notes: [{ at: '2026-11-23T11:00:00.000Z', note: 'Operator notice: deep_dive_delivery_failed' }] },
       }],
@@ -448,7 +501,7 @@ describe('runDeepDive', () => {
     const draftDocs = Object.fromEntries(ALL_DRAFTS.map((p) => [p, { path: p, body: '# d', version: 1 }]));
     const t = setup({
       docs: { [SUMMARY_PATH]: summaryDoc(), ...draftDocs },
-      tasks: [{ id: 'review-7', parentTaskId: null, status: 'open', tags: ['deep-dive'] }],
+      tasks: [{ id: 'review-7', parentTaskId: null, status: 'open', tags: ['deep-dive'], createdBy: ONBOARDING_CREATED_BY }],
     });
     const midHandoff = { ...drafting, backfilled: 2, draftPaths: ALL_DRAFTS, reviewTaskId: 'review-7', spendUsd: 1.5 };
     await t.seed(midHandoff);
@@ -561,7 +614,7 @@ describe('runDeepDive', () => {
     // The failure is recorded on a state that already names the task it created.
     expect(await t.read()).toMatchObject({ status: 'failed', reviewTaskId: 'review-1' });
     // With no onboarding open, the failure is noted on that review task, and the coordinator woken there.
-    expect(t.taskRepo.updateTask).toHaveBeenCalledWith('review-1', { progressNote: expect.stringContaining(ALL_DRAFTS[2]!) });
+    expect(t.taskRepo.updateTask).toHaveBeenCalledWith('review-1', { progressNote: expect.stringContaining(ALL_DRAFTS[1]!) });
     expect(t.scheduler.enqueueTaskWake).toHaveBeenCalledWith(expect.objectContaining({ taskId: 'review-1' }));
     expect(t.notifyOperator).toHaveBeenCalledWith('review-1', 'deep_dive_failed');
   });
@@ -810,9 +863,7 @@ describe('runDeepDive', () => {
   });
 });
 
-describe('runDeepDive hand-off: where the drafts news goes (#2862)', () => {
-  const NOTE =
-    `Deep-dive drafts ready: ${ALL_DRAFTS.join(', ')}. Contacts added: 2. Coverage: 2026-08-24–2026-11-22. ${NOTE_TAIL}`;
+describe('runDeepDive hand-off: where the drafts news goes (#2862, #2887)', () => {
   const minutesAgo = (m: number) => new Date(NOW.getTime() - m * 60_000).toISOString();
   const onboarding = (over: Partial<OnboardingState> = {}): OnboardingState => ({
     taskId: 'onb-1',
@@ -826,6 +877,8 @@ describe('runDeepDive hand-off: where the drafts news goes (#2862)', () => {
     operatorNotified: [],
     ...over,
   });
+  const notes = (t: ReturnType<typeof setup>) =>
+    (t.taskRepo.updateTask.mock.calls as unknown as Array<[string, { progressNote?: string }]>).map(([id, p]) => [id, p.progressNote]);
 
   async function handOff(state: OnboardingState, opts: Parameters<typeof setup>[0] = { openTask: true }) {
     const t = setup({ docs: { [SUMMARY_PATH]: summaryDoc() }, ...opts });
@@ -835,7 +888,7 @@ describe('runDeepDive hand-off: where the drafts news goes (#2862)', () => {
     return t;
   }
 
-  it('on the onboarding task, records the drafts as ready under the state lock, after delivered', async () => {
+  it('on the onboarding task, records each batch as ready under the state lock, after its hand-off', async () => {
     const t = setup({ openTask: true, docs: { [SUMMARY_PATH]: summaryDoc() } });
     await t.seed(drafting);
     await writeOnboardingState(t.configStore, onboarding({ lastPrincipalTurnAt: minutesAgo(5), lastPrincipalTurnChannel: 'app' }));
@@ -856,52 +909,72 @@ describe('runDeepDive hand-off: where the drafts news goes (#2862)', () => {
     };
     await runDeepDive(t.deps, drafting);
 
-    expect(atStamp).toEqual([{ locked: true, deepDive: 'delivered' }]);
-    expect(await readOnboardingState(t.configStore)).toMatchObject({ draftsReadyAt: NOW.toISOString() });
+    expect(atStamp).toEqual([{ locked: true, deepDive: 'calibrating' }, { locked: true, deepDive: 'delivered' }]);
+    expect(await readOnboardingState(t.configStore)).toMatchObject({
+      draftsReadyAt: NOW.toISOString(),
+      draftsReady: ['working-rules', 'priorities', 'writing-voice'],
+      draftsAnnounced: [],
+    });
   });
 
   it.each([
-    ['a live non-voice conversation', { lastPrincipalTurnAt: minutesAgo(5), lastPrincipalTurnChannel: 'app' }],
-    ['a live voice call', { lastPrincipalTurnAt: minutesAgo(5), lastPrincipalTurnChannel: 'voice' }],
-    ['a conversation not started yet', {}],
-  ])('during %s, notes the drafts on the onboarding task without waking it', async (_label, over) => {
+    ['a live conversation', { lastPrincipalTurnAt: minutesAgo(5), lastPrincipalTurnChannel: 'signal' }, 'signal'],
+    // #2887: a principal who went quiet is still told where they talk, without waiting for their next turn.
+    ['a conversation gone quiet', { lastPrincipalTurnAt: minutesAgo(60), lastPrincipalTurnChannel: 'signal' }, 'signal'],
+    // After a call, on the messaging route.
+    ['a call that ended', { lastPrincipalTurnAt: minutesAgo(30), lastPrincipalTurnChannel: 'voice' }, 'app'],
+  ])('after %s, wakes the coordinator for each batch to tell the principal on their channel', async (_label, over, channel) => {
     const t = await handOff(onboarding(over));
-    expect(t.taskRepo.updateTask).toHaveBeenCalledWith('onb-1', { progressNote: NOTE });
-    expect(t.scheduler.enqueueTaskWake).not.toHaveBeenCalled();
-    expect(t.scheduler.runTaskWakeEarly).not.toHaveBeenCalled();
-    const s = await readOnboardingState(t.configStore);
-    expect(s?.draftsReadyAt).toBe(NOW.toISOString());
-    expect(s?.draftsEmailWokenAt).toBeNull();
+    const tail = draftsMessageNote(channel);
+    expect(notes(t)).toEqual([['onb-1', `${FIRST_NOTE} ${tail}`], ['onb-1', `${VOICE_NOTE} ${tail}`]]);
+    expect(t.scheduler.enqueueTaskWake).toHaveBeenCalledTimes(2);
+    expect(await readOnboardingState(t.configStore)).toMatchObject({ draftsReadyAt: NOW.toISOString(), draftsWokenAt: NOW.toISOString() });
     expect(await t.read()).toMatchObject({ status: 'delivered', reviewTaskId: 'onb-1' });
   });
 
   it.each([
-    ['the principal away', { lastPrincipalTurnAt: minutesAgo(60), lastPrincipalTurnChannel: 'app' }, NOW.toISOString(), true],
-    ['a voice call live', { lastPrincipalTurnAt: minutesAgo(5), lastPrincipalTurnChannel: 'voice' }, null, false],
-  ])('a re-run\'s new delivery resets the earlier announcement, with %s', async (_label, over, emailWokenAt, woken) => {
+    ['a live voice call', { lastPrincipalTurnAt: minutesAgo(5), lastPrincipalTurnChannel: 'voice' }],
+    ['a conversation not started yet', {}],
+  ])('during %s, notes the drafts on the onboarding task without waking it', async (_label, over) => {
+    const t = await handOff(onboarding(over));
+    expect(notes(t)).toEqual([['onb-1', FIRST_NOTE], ['onb-1', VOICE_NOTE]]);
+    expect(t.scheduler.enqueueTaskWake).not.toHaveBeenCalled();
+    expect(t.scheduler.runTaskWakeEarly).not.toHaveBeenCalled();
+    const s = await readOnboardingState(t.configStore);
+    expect(s?.draftsReadyAt).toBe(NOW.toISOString());
+    expect(s?.draftsWokenAt).toBeNull();
+    expect(await t.read()).toMatchObject({ status: 'delivered', reviewTaskId: 'onb-1' });
+  });
+
+  it('the first batch starts the told list afresh; the voice batch adds to what is ready', async () => {
     const earlier = '2026-11-22T12:00:00.000Z';
-    const t = await handOff(onboarding({ ...over, draftsReadyAt: earlier, draftsAnnouncedAt: earlier, draftsEmailWokenAt: earlier }));
-    expect(await readOnboardingState(t.configStore)).toMatchObject({
-      draftsReadyAt: NOW.toISOString(),
-      draftsAnnouncedAt: null,
-      draftsEmailWokenAt: emailWokenAt,
+    const t = setup({ openTask: true, docs: { [SUMMARY_PATH]: summaryDoc() } });
+    await t.seed(drafting);
+    await writeOnboardingState(t.configStore, onboarding({
+      lastPrincipalTurnAt: minutesAgo(5), lastPrincipalTurnChannel: 'voice',
+      draftsReadyAt: earlier, draftsReady: ['working-rules', 'priorities', 'writing-voice'], draftsAnnounced: ['working-rules', 'priorities', 'writing-voice'],
+      draftsAnnouncedAt: earlier, draftsWokenAt: earlier,
+    }));
+    const seen: Array<Partial<OnboardingState> | null> = [];
+    t.scheduler.enqueueTaskWake.mockImplementation(async () => ({}));
+    t.taskRepo.updateTask.mockImplementation(async () => {
+      seen.push(await readOnboardingState(t.configStore));
+      return {};
     });
-    expect(t.taskRepo.updateTask).toHaveBeenCalledWith('onb-1', { progressNote: woken ? `${NOTE} ${DRAFTS_EMAIL_NOTE}` : NOTE });
-    expect(t.scheduler.enqueueTaskWake).toHaveBeenCalledTimes(woken ? 1 : 0);
+    await runDeepDive(t.deps, drafting);
+    expect(seen[0]).toMatchObject({ draftsReady: ['working-rules', 'priorities'], draftsAnnounced: [], draftsAnnouncedAt: null, draftsWokenAt: null });
+    expect(seen[1]).toMatchObject({ draftsReady: ['working-rules', 'priorities', 'writing-voice'], draftsAnnounced: [] });
   });
 
-  it('once the principal has left, records the email wake and wakes the coordinator to email the drafts', async () => {
-    const t = await handOff(onboarding({ lastPrincipalTurnAt: minutesAgo(15), lastPrincipalTurnChannel: 'app' }));
-    expect(await readOnboardingState(t.configStore)).toMatchObject({
-      draftsReadyAt: NOW.toISOString(),
-      draftsEmailWokenAt: NOW.toISOString(),
-    });
-    expect(t.taskRepo.updateTask).toHaveBeenCalledWith('onb-1', { progressNote: `${NOTE} ${DRAFTS_EMAIL_NOTE}` });
-    expect(t.scheduler.enqueueTaskWake).toHaveBeenCalledTimes(1);
-    expect(t.scheduler.enqueueTaskWake).toHaveBeenCalledWith(expect.objectContaining({ taskId: 'onb-1', agentId: 'coordinator' }));
+  it('a conversation never started gets the email once the hold runs out (the watcher), not from the hand-off', async () => {
+    const t = await handOff(onboarding());
+    const s = (await readOnboardingState(t.configStore))!;
+    expect(decideDraftsRoute(s, NOW)).toBe('hold');
+    expect(decideDraftsRoute(s, new Date(NOW.getTime() + 24 * 3_600_000))).toBe('email');
+    expect(DRAFTS_EMAIL_NOTE).toContain('deepDive.pending');
   });
 
-  it('a standalone review task is woken now with the email note, and onboarding state is left alone', async () => {
+  it('a standalone review task is woken now with the named email note, and onboarding state is left alone', async () => {
     const reviewTopic = (topic: string): Partial<TaskRow> => ({
       id: `topic-${topic}`, parentTaskId: 'onb-1', createdBy: ONBOARDING_CREATED_BY, status: 'done',
       tags: [`onboarding:topic:${topic}`, 'onboarding:session:review'],
@@ -913,26 +986,32 @@ describe('runDeepDive hand-off: where the drafts news goes (#2862)', () => {
       tasks: [reviewTopic('review-rules'), reviewTopic('review-priorities'), reviewTopic('review-voice')],
     });
     expect(await t.read()).toMatchObject({ status: 'delivered', reviewTaskId: 'review-1' });
-    expect(t.taskRepo.updateTask).toHaveBeenCalledWith('review-1', { progressNote: `${NOTE} ${DRAFTS_EMAIL_NOTE}` });
+    // One standalone task for both hand-offs.
+    expect(t.taskRepo.createTask).toHaveBeenCalledTimes(1);
+    expect(notes(t)).toEqual([
+      ['review-1', `${FIRST_NOTE} ${DRAFTS_NAMED_EMAIL_NOTE}`],
+      ['review-1', `${VOICE_NOTE} ${DRAFTS_NAMED_EMAIL_NOTE}`],
+    ]);
     expect(t.scheduler.enqueueTaskWake).toHaveBeenCalledWith(expect.objectContaining({ taskId: 'review-1' }));
     expect(await readOnboardingState(t.configStore)).toEqual(before);
   });
 
-  it('a wake that fails after the email stamp releases it and tells the operator deep_dive_delivery_failed', async () => {
+  it('a wake that fails after its stamp releases it and tells the operator deep_dive_delivery_failed once', async () => {
     const t = setup({ openTask: true, docs: { [SUMMARY_PATH]: summaryDoc() } });
     await t.seed(drafting);
     await writeOnboardingState(t.configStore, onboarding({ lastPrincipalTurnAt: minutesAgo(60), lastPrincipalTurnChannel: 'app' }));
-    t.scheduler.enqueueTaskWake.mockRejectedValueOnce(new Error('scheduler down'));
+    t.scheduler.enqueueTaskWake.mockRejectedValue(new Error('scheduler down'));
     await runDeepDive(t.deps, drafting);
     expect(await t.read()).toMatchObject({ status: 'delivered', reviewTaskId: 'onb-1' });
     const s = await readOnboardingState(t.configStore);
-    // Released, so the watcher's next tick emails them (and the turn block can offer them).
-    expect(s).toMatchObject({ draftsReadyAt: NOW.toISOString(), draftsEmailWokenAt: null, operatorNotified: ['deep_dive_delivery_failed'] });
-    expect(decideDraftsRoute(s!, NOW)).toBe('email');
+    // Released, so the watcher's next tick sends the news (and the turn block can offer it).
+    expect(s).toMatchObject({ draftsReadyAt: NOW.toISOString(), draftsWokenAt: null, operatorNotified: ['deep_dive_delivery_failed'] });
+    expect(decideDraftsRoute(s!, NOW)).toBe('message');
+    expect(t.notifyOperator).toHaveBeenCalledTimes(1);
     expect(t.notifyOperator).toHaveBeenCalledWith('onb-1', 'deep_dive_delivery_failed', {});
   });
 
-  it('recording the drafts as ready that fails still notes them and wakes the coordinator to email them', async () => {
+  it('recording the drafts as ready that fails still notes them and wakes the coordinator to email them by name', async () => {
     const t = setup({ openTask: true, docs: { [SUMMARY_PATH]: summaryDoc() } });
     await t.seed(drafting);
     await writeOnboardingState(t.configStore, onboarding({ lastPrincipalTurnAt: minutesAgo(5), lastPrincipalTurnChannel: 'app' }));
@@ -943,7 +1022,7 @@ describe('runDeepDive hand-off: where the drafts news goes (#2862)', () => {
     };
     await runDeepDive(t.deps, drafting);
     expect(await t.read()).toMatchObject({ status: 'delivered', reviewTaskId: 'onb-1' });
-    expect(t.taskRepo.updateTask).toHaveBeenCalledWith('onb-1', { progressNote: `${NOTE} ${DRAFTS_EMAIL_NOTE}` });
+    expect(t.taskRepo.updateTask).toHaveBeenCalledWith('onb-1', { progressNote: `${FIRST_NOTE} ${DRAFTS_NAMED_EMAIL_NOTE}` });
     expect(t.scheduler.enqueueTaskWake).toHaveBeenCalledWith(expect.objectContaining({ taskId: 'onb-1' }));
     // The news went out: no delivery notice.
     expect(t.notifyOperator).not.toHaveBeenCalled();
@@ -968,34 +1047,34 @@ describe('DeepDiveService with the real pipeline', () => {
 
 describe('runDeepDive voice calibration stage (#2802)', () => {
   const VOICE = `${DIR}writing-voice.md`;
+  const FIRST_DOCS = Object.fromEntries(FIRST_DRAFTS.map((p) => [p, { path: p, body: '# d', version: 1 }]));
+  const calibratingRun = (over: Partial<DeepDiveState> = {}): DeepDiveState =>
+    ({ ...drafting, status: 'calibrating', backfilled: 2, draftPaths: FIRST_DRAFTS, reviewTaskId: 'onb-1', spendUsd: 1, ...over });
   const record = (over: Partial<VoiceCalibrationRecord> = {}): VoiceCalibrationRecord => ({
     status: 'calibrated', reason: 'stopped: no-edits', spendUsd: 2.25, calls: 100, failedCalls: 0, requests: 160, rounds: [], ...over,
   });
   const calibrated = (body: string | null, over: Partial<VoiceCalibrationRecord> = {}) =>
     vi.fn(async (_d: CalibrationDeps, _i: CalibrationInput): Promise<CalibrationResult> => ({ record: record(over), body }));
 
-  it('calibrates the written voice draft before the hand-off, and records the outcome and spend', async () => {
+  it('calibrates the voice draft before storing it, and records the outcome and spend', async () => {
     const calibrate = calibrated('# calibrated voice');
     const t = setup({ openTask: true, docs: { [SUMMARY_PATH]: summaryDoc() }, calibrate });
-    t.onboardingService.openSession.mockImplementation(async () => {
-      // The review is opened only after the calibrated draft is stored.
-      expect(t.docs.get(VOICE)?.body).toBe('# calibrated voice');
-      return { ok: true as const, session: { id: 'review' }, createdSubtasks: 3 };
-    });
     await t.seed(drafting);
     await runDeepDive(t.deps, drafting);
 
     expect(calibrate).toHaveBeenCalledTimes(1);
     expect(calibrate.mock.calls[0]![1]).toMatchObject({ draftBody: '# writing-voice', mailboxIds: running.mailboxIds });
-    expect(t.docs.get(VOICE)?.body).toBe('# calibrated voice');
+    // Stored once, calibrated: the uncalibrated draft was never written.
+    expect(t.workingDocsRepo.create.mock.calls.filter((c) => c[0].path === VOICE).map((c) => c[0].body)).toEqual(['# calibrated voice']);
+    expect(t.workingDocsRepo.update).not.toHaveBeenCalledWith(VOICE, expect.anything());
     // 1.5 for the three drafts, 2.25 for the calibration.
-    expect(await t.read()).toMatchObject({ status: 'delivered', spendUsd: 3.75, calibration: record() });
+    expect(await t.read()).toMatchObject({ status: 'delivered', spendUsd: 3.75, calibration: record(), draftPaths: ALL_DRAFTS });
     // The record is `running` before the calibration spends anything.
     const firstWithCalibration = t.written.find((w) => w.calibration);
     expect(firstWithCalibration?.calibration?.status).toBe('running');
   });
 
-  it('hands off the draft as written when calibration fails or changes nothing', async () => {
+  it('stores the draft as written when calibration fails or changes nothing', async () => {
     for (const calibrate of [calibrated(null, { status: 'failed', reason: 'too-many-failures', spendUsd: 0.4 }), calibrated(null, { status: 'unchanged' })]) {
       const t = setup({ openTask: true, docs: { [SUMMARY_PATH]: summaryDoc() }, calibrate });
       await t.seed(drafting);
@@ -1005,98 +1084,72 @@ describe('runDeepDive voice calibration stage (#2802)', () => {
     }
   });
 
-  it('a failed first read of the draft fails the calibration, not the run: the hand-off still happens', async () => {
+  it('a resumed run never re-runs an interrupted calibration: it redrafts the voice and stores it as written', async () => {
     const calibrate = calibrated('# calibrated voice');
-    const t = setup({ openTask: true, docs: { [SUMMARY_PATH]: summaryDoc() }, calibrate });
-    const read = t.workingDocsRepo.read.getMockImplementation()!;
-    let thrown = false;
-    t.workingDocsRepo.read.mockImplementation(async (path: string) => {
-      // The first read of the writing-voice draft once it is stored is the calibration's.
-      if (!thrown && path === VOICE && t.docs.has(VOICE)) {
-        thrown = true;
-        throw new Error('db down');
-      }
-      return read(path);
-    });
-    await t.seed(drafting);
-    await runDeepDive(t.deps, drafting);
-
-    expect(thrown).toBe(true);
-    expect(calibrate).not.toHaveBeenCalled();
-    expect(t.docs.get(VOICE)?.body).toBe('# writing-voice');
-    expect(await t.read()).toMatchObject({ status: 'delivered', calibration: { status: 'failed', reason: 'could not read the draft: db down' } });
-  });
-
-  it('does not overwrite a draft that changed during calibration', async () => {
-    const t = setup({ openTask: true, docs: { [SUMMARY_PATH]: summaryDoc() } });
-    t.deps.calibrate = vi.fn(async () => {
-      t.docs.set(VOICE, { ...t.docs.get(VOICE)!, body: '# edited by hand' });
-      return { record: record(), body: '# calibrated voice' };
-    });
-    await t.seed(drafting);
-    await runDeepDive(t.deps, drafting);
-    expect(t.docs.get(VOICE)?.body).toBe('# edited by hand');
-    expect((await t.read())?.calibration).toMatchObject({ status: 'unchanged', reason: 'the draft changed during calibration', spendUsd: 2.25 });
-  });
-
-  it('does not overwrite a draft edited between the check and the write', async () => {
-    const t = setup({ openTask: true, docs: { [SUMMARY_PATH]: summaryDoc() }, calibrate: calibrated('# calibrated voice') });
-    const update = t.workingDocsRepo.update.getMockImplementation()!;
-    t.workingDocsRepo.update.mockImplementation(async (path, p) =>
-      (path === VOICE && p.body === '# calibrated voice' ? { ok: false } : update(path, p)) as never);
-    await t.seed(drafting);
-    await runDeepDive(t.deps, drafting);
-    expect(t.docs.get(VOICE)?.body).toBe('# writing-voice');
-    expect((await t.read())?.calibration).toMatchObject({ status: 'unchanged', reason: 'the draft changed during calibration' });
-  });
-
-  it('a resumed run never re-runs an interrupted calibration', async () => {
-    const calibrate = calibrated('# calibrated voice');
-    const t = setup({ openTask: true, docs: { [SUMMARY_PATH]: summaryDoc(), [VOICE]: { path: VOICE, body: '# writing-voice', version: 1 } }, calibrate });
-    const resumed = { ...drafting, backfilled: 2, draftPaths: ALL_DRAFTS, spendUsd: 3, calibration: record({ status: 'running', spendUsd: 0, calls: 0 }) };
-    for (const kind of ['working-rules', 'priorities']) t.docs.set(`${DIR}${kind}.md`, { path: `${DIR}${kind}.md`, body: `# ${kind}`, version: 1 });
+    const t = setup({ openTask: true, docs: { [SUMMARY_PATH]: summaryDoc(), ...FIRST_DOCS }, calibrate });
+    const resumed = calibratingRun({ calibration: record({ status: 'running', spendUsd: 0, calls: 0 }) });
     await t.seed(resumed);
     await runDeepDive(t.deps, resumed);
 
     expect(calibrate).not.toHaveBeenCalled();
+    expect(t.draft.mock.calls.map((c) => c[2])).toEqual([['writing-voice']]);
+    expect(t.docs.get(VOICE)?.body).toBe('# writing-voice');
     expect(await t.read()).toMatchObject({
       status: 'delivered',
       calibration: { status: 'failed', reason: 'interrupted by a restart; not re-run' },
     });
   });
 
-  it('an overlapping attempt that finds the calibration already claimed does not calibrate again', async () => {
+  it('a resumed run whose calibration finished but whose draft was never stored stores a new draft without calibrating', async () => {
     const calibrate = calibrated('# again');
-    const t = setup({ openTask: true, docs: { [SUMMARY_PATH]: summaryDoc() }, calibrate });
-    const read = t.workingDocsRepo.read.getMockImplementation()!;
-    let claimed = false;
-    t.workingDocsRepo.read.mockImplementation(async (path: string) => {
-      // The other attempt claims the calibration after this one read the stored run, before its own claim.
-      if (!claimed && path === VOICE && t.docs.has(VOICE)) {
-        claimed = true;
-        await writeDeepDiveState(t.configStore, { ...(await t.read())!, calibration: record({ status: 'running', spendUsd: 0, calls: 0 }) });
-      }
-      return read(path);
-    });
-    await t.seed(drafting);
-    await runDeepDive(t.deps, drafting);
-
-    expect(claimed).toBe(true);
-    expect(calibrate).not.toHaveBeenCalled();
-    // The losing attempt stops: the claiming attempt owns the hand-off.
-    expect(t.onboardingService.openSession).not.toHaveBeenCalled();
-    expect(await t.read()).toMatchObject({ status: 'drafting', calibration: { status: 'running', spendUsd: 0 } });
-  });
-
-  it('a resumed run skips a finished calibration', async () => {
-    const calibrate = calibrated('# again');
-    const t = setup({ openTask: true, docs: { [SUMMARY_PATH]: summaryDoc(), [VOICE]: { path: VOICE, body: '# calibrated voice', version: 2 } }, calibrate });
-    const resumed = { ...drafting, backfilled: 2, draftPaths: ALL_DRAFTS, calibration: record() };
-    for (const kind of ['working-rules', 'priorities']) t.docs.set(`${DIR}${kind}.md`, { path: `${DIR}${kind}.md`, body: `# ${kind}`, version: 1 });
+    const t = setup({ openTask: true, docs: { [SUMMARY_PATH]: summaryDoc(), ...FIRST_DOCS }, calibrate });
+    const resumed = calibratingRun({ calibration: record() });
     await t.seed(resumed);
     await runDeepDive(t.deps, resumed);
     expect(calibrate).not.toHaveBeenCalled();
+    expect(t.docs.get(VOICE)?.body).toBe('# writing-voice');
+    expect(await t.read()).toMatchObject({ status: 'delivered', calibration: record() });
+  });
+
+  it('a resumed run skips a voice draft it already stored', async () => {
+    const calibrate = calibrated('# again');
+    const t = setup({ openTask: true, docs: { [SUMMARY_PATH]: summaryDoc(), ...FIRST_DOCS, [VOICE]: { path: VOICE, body: '# calibrated voice', version: 2 } }, calibrate });
+    const resumed = calibratingRun({ draftPaths: ALL_DRAFTS, calibration: record() });
+    await t.seed(resumed);
+    await runDeepDive(t.deps, resumed);
+    expect(calibrate).not.toHaveBeenCalled();
+    expect(t.draft).not.toHaveBeenCalled();
     expect(t.docs.get(VOICE)?.body).toBe('# calibrated voice');
+    expect((await t.read())?.status).toBe('delivered');
+  });
+
+  it('an overlapping attempt that finds the calibration already claimed does not calibrate again', async () => {
+    const calibrate = calibrated('# again');
+    const t = setup({ openTask: true, docs: { [SUMMARY_PATH]: summaryDoc(), ...FIRST_DOCS }, calibrate });
+    const resumed = calibratingRun();
+    await t.seed(resumed);
+    // The other attempt claims the calibration just after this one recorded its voice draft's spend, before its own claim.
+    let drafted = false;
+    t.draft.mockImplementationOnce(async () => {
+      drafted = true;
+      return { drafts: { 'writing-voice': '# writing-voice' }, spendUsd: 0.5 };
+    });
+    const set = t.configStore.set;
+    t.configStore.set = async (ns: string, k: string, v: string) => {
+      const out = await set(ns, k, v);
+      if (drafted && k === 'deep_dive') {
+        drafted = false;
+        await set(ns, k, JSON.stringify({ ...JSON.parse(v), calibration: record({ status: 'running', spendUsd: 0, calls: 0 }) }));
+      }
+      return out;
+    };
+    await runDeepDive(t.deps, resumed);
+
+    expect(calibrate).not.toHaveBeenCalled();
+    // The losing attempt stops: the claiming attempt owns the voice and its hand-off.
+    expect(t.docs.has(VOICE)).toBe(false);
+    expect(t.onboardingService.openSession).not.toHaveBeenCalled();
+    expect(await t.read()).toMatchObject({ status: 'calibrating', calibration: { status: 'running', spendUsd: 0 } });
   });
 
   it('a superseded run does not write its calibrated draft', async () => {
@@ -1108,7 +1161,9 @@ describe('runDeepDive voice calibration stage (#2802)', () => {
     });
     await t.seed(drafting);
     await runDeepDive(t.deps, drafting);
-    expect(t.docs.get(VOICE)?.body).toBe('# writing-voice');
-    expect(t.onboardingService.openSession).not.toHaveBeenCalled();
+    // Nothing of the voice is stored, and only the first hand-off (before the calibration) happened.
+    expect(t.docs.has(VOICE)).toBe(false);
+    expect(t.onboardingService.openSession).toHaveBeenCalledTimes(1);
+    expect(t.taskRepo.updateTask).toHaveBeenCalledTimes(1);
   });
 });
