@@ -93,7 +93,12 @@ export interface SetupRouteOptions {
    * failing database read cannot route a notice to whoever held the setting before.
    */
   onOperatorChanged?: (operator: { name: string; email: string } | null) => void;
+  /** Where CURIA_ASSISTANT_NAME is read (#2888). Test seam; production reads process.env. */
+  env?: NodeJS.ProcessEnv;
 }
+
+/** The assistant's first name, preset for an install (the roster writes it to the box's .env). */
+export const ASSISTANT_NAME_ENV = 'CURIA_ASSISTANT_NAME';
 
 // Match identity.ts: tighter rate limit on auth-sensitive routes (10/min vs the
 // global 200/min) so a stolen session or guessed bootstrap secret can't be
@@ -131,6 +136,7 @@ export async function setupRoutes(
     setupChecklist,
     onOperatorChanged,
   } = options;
+  const env = options.env ?? process.env;
 
   // Delay before process.exit so Fastify can finish flushing the 200 response.
   // 500ms is comfortably more than the bytes-on-the-wire time for a tiny JSON
@@ -625,8 +631,22 @@ export async function setupRoutes(
   // static placeholder." No error is ever surfaced to the user from here —
   // channel/key validation has its own surface later in the wizard. POST (not
   // GET) because the call costs tokens and must not be cached by the browser.
+  //
+  // An install provisioned with its name (CURIA_ASSISTANT_NAME, #2888) gets that name
+  // instead, with no LLM call. One that fails the same first-name rules is logged
+  // and ignored, so the wizard still offers a name the operator can change.
   app.post('/api/setup/suggest-name', AUTH_RATE, async (request, reply) => {
     if (!requireAuth(request, reply)) return;
+
+    const preset = env[ASSISTANT_NAME_ENV]?.trim();
+    if (preset) {
+      const presetName = parseSuggestedFirstName(preset);
+      if (presetName) return reply.send({ name: presetName });
+      logger.warn(
+        { variable: ASSISTANT_NAME_ENV, length: preset.length },
+        `POST /api/setup/suggest-name: ${ASSISTANT_NAME_ENV} is not a single first name (letters only, 2-20 characters); ignoring it`,
+      );
+    }
 
     if (!infraLlmService) {
       // No LLM provider wired — nothing to suggest. 503 → frontend falls back.

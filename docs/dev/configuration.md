@@ -830,6 +830,7 @@ from `.env`.
 | `DATABASE_URL` | Yes | `.env` | Postgres connection string (also reads the vault that hosts the secrets) |
 | `DB_USER` / `DB_PASSWORD` | Yes | `.env` | Postgres credentials |
 | `TIMEZONE` | Yes | `.env` | IANA timezone (e.g. `America/Toronto`) |
+| `CURIA_ASSISTANT_NAME` | Optional | `.env` | The assistant's first name for a provisioned install. Setup's "Curia's name" step proposes it instead of an LLM-suggested name. One word, letters only; otherwise it is logged and ignored. |
 | `ANTHROPIC_API_KEY` | Yes¹ | vault | Powers the agents on the default tiers. ¹ No provider is mandatory: boot requires a credential only for each provider a tier is actually mapped to, and fails naming the tier, model and provider if one is missing. |
 | `API_TOKEN` | Yes | vault | Authenticates HTTP API requests |
 | `WEB_APP_BOOTSTRAP_SECRET` | Yes | vault | Web app login secret |
