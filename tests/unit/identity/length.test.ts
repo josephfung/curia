@@ -57,7 +57,10 @@ describe('length table (#2143)', () => {
   });
 
   it('names the reply channel and its limit in the per-turn reminder', () => {
-    expect(turnLengthReminder('signal', 15)).toBe('This reply goes out on Signal: 1–2 sentences. The answer or outcome only.');
+    // Signal and SMS show markdown literally, so their reminder also asks for plain text (#2886).
+    expect(turnLengthReminder('signal', 15)).toBe('This reply goes out on Signal: 1–2 sentences. The answer or outcome only. Plain text: no markdown, no em dashes.');
+    expect(turnLengthReminder('sms', 60)).toBe('This reply goes out on SMS: Short paragraphs, as the situation needs. Plain text: no markdown, no em dashes.');
+    expect(turnLengthReminder('slack', 60)).toBe('This reply goes out on Slack: Short paragraphs, as the situation needs.');
     expect(turnLengthReminder('email', 60)).toBe('This reply goes out on email: Under ~250 words.');
     expect(turnLengthReminder('http', 15)).toBeNull();
     expect(turnLengthReminder('scheduler', 15)).toBeNull();

@@ -26,4 +26,11 @@ describe('DEFAULT_OFFICE_IDENTITY', () => {
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     expect(pref).toMatch(/digest/);
   });
+
+  // #2886: the identity block is every agent's style example; an em dash in it is copied
+  // into replies. Tone and preferences seed it on fresh installs.
+  it('seeds no em dash in the tone or standing preferences', () => {
+    const seeded = [DEFAULT_OFFICE_IDENTITY.tone.style, ...DEFAULT_OFFICE_IDENTITY.behavioralPreferences];
+    for (const text of seeded) expect(text).not.toContain('—');
+  });
 });

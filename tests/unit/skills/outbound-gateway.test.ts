@@ -504,6 +504,51 @@ describe('OutboundGateway', () => {
     expect(arg.principalIsSoleRecipient).toBe(true);
   });
 
+  describe('plain text on Signal and SMS (#2886)', () => {
+    const written = '**Urgent** — reaches you right away';
+    const plain = 'Urgent: reaches you right away';
+
+    it('sends and audits a Signal message as plain text, after the filter has read it as written', async () => {
+      const signalClient = makeSignalClient();
+      const gateway = new OutboundGateway({
+        signalClient: signalClient as unknown as import('../../../src/channels/signal/signal-rpc-client.js').SignalRpcClient,
+        signalPhoneNumber: '+15555550000',
+        contactService: mocks.contactService,
+        contentFilter: mocks.contentFilter,
+        bus: mocks.bus,
+        principalIdentities: [makePrincipalIdentity('+15555551111', 'signal')],
+        logger: mocks.logger,
+      });
+
+      const result = await gateway.send({ channel: 'signal', recipient: '+15555551111', message: written });
+
+      expect(result.success).toBe(true);
+      expect(signalClient.send).toHaveBeenCalledWith(expect.objectContaining({ message: plain }));
+      // The filter's prompt-marker match runs on the model's own text, dashes included.
+      expect((mocks.contentFilter.check as ReturnType<typeof vi.fn>).mock.calls[0]![0].content).toBe(written);
+      const delivered = (mocks.bus.publish as ReturnType<typeof vi.fn>).mock.calls
+        .map((call) => call[1] as BusEvent)
+        .find((evt) => evt.type === 'outbound.delivered');
+      expect(delivered?.payload).toMatchObject({ content: plain });
+    });
+
+    it('sends an SMS as plain text', async () => {
+      const smsClient = { sendSms: vi.fn().mockResolvedValue({ messageId: 'sms-1' }) };
+      const gateway = new OutboundGateway({
+        smsClient: smsClient as never,
+        contactService: mocks.contactService,
+        contentFilter: mocks.contentFilter,
+        bus: mocks.bus,
+        logger: mocks.logger,
+      });
+
+      const result = await gateway.send({ channel: 'sms', recipient: '+15555550100', message: written });
+
+      expect(result.success).toBe(true);
+      expect(smsClient.sendSms).toHaveBeenCalledWith({ to: '+15555550100', text: plain });
+    });
+  });
+
   it('allows sends when contact does not exist (null) and proceeds normally', async () => {
     // resolveByChannelIdentity returns null — unknown contact, not blocked
     (mocks.contactService.resolveByChannelIdentity as ReturnType<typeof vi.fn>).mockResolvedValue(null);

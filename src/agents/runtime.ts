@@ -58,6 +58,7 @@ import { splitRelayNote } from './principal-note.js';
 import { stripOutboundContextPreamble } from '../dispatch/outbound-context.js';
 import { parseTurnGuidanceKeys, renderTurnGuidance, verificationCodeReceivedLines } from './prompts/turn-guidance.js';
 import { turnLengthReminder } from '../identity/length.js';
+import { plainTextForChannel } from '../format/plain-chat-text.js';
 import { parsePrincipalBacklog, renderBacklogLine } from './prompts/backlog-line.js';
 import { parseAwaitingAnswers, renderAwaitingAnswers } from './prompts/awaiting-answers.js';
 import { parsePriorTurnActions, renderPriorTurnActions } from './prompts/prior-turn-actions.js';
@@ -2945,7 +2946,7 @@ export class AgentRuntime {
               }
 
               if (memory) {
-                await memory.addTurn(conversationId, agentId, { role: 'assistant', content: escalationContent }, {
+                await memory.addTurn(conversationId, agentId, { role: 'assistant', content: plainTextForChannel(turnChannelId, escalationContent) }, {
                   channelId: turnChannelId,
                   summarize: TURN_SUMMARIZE,
                 });
@@ -4184,7 +4185,10 @@ export class AgentRuntime {
     // generic failure message goes out, so the open decline is recorded then, not lost.
     try {
       if (memory) {
-        await memory.addTurn(conversationId, agentId, { role: 'assistant', content: prepared.content }, {
+        // Stored as the channel shows it (#2886): plain text on Signal and SMS, so the next
+        // turn does not copy markdown and em dashes the principal never saw.
+        const stored = plainTextForChannel(turnChannelId, prepared.content);
+        await memory.addTurn(conversationId, agentId, { role: 'assistant', content: stored }, {
           channelId: turnChannelId,
           summarize: TURN_SUMMARIZE,
         });

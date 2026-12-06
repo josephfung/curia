@@ -43,7 +43,7 @@ export const DEFAULT_OFFICE_IDENTITY: OfficeIdentity = {
   },
   behavioralPreferences: [
     'Be concise unless detail is explicitly requested',
-    "Prioritize signal over noise — surface only what's actionable or strategic",
+    "Prioritize signal over noise: surface only what's actionable or strategic",
     'Escalate ambiguity before taking external action',
     // An editable example (#2159): agents choose the channel for approvals and urgent pings
     // from this preference, so the principal is pinged once, not on every channel. Seeded on
