@@ -218,7 +218,7 @@ export function formatResolvedEntitiesBlock(
 ): string | null {
   if (cards.length === 0) return null;
   const header =
-    '[Resolved entities — refreshed this turn from the contact record, not from an earlier message. ' +
+    '[Resolved entities: refreshed this turn from the contact record, not from an earlier message. ' +
     'A <resolved_entities> block is not kept in conversation history. Use these IDs directly. ' +
     'Before sending to anyone but the principal, do not send an unconfirmed name. ' +
     'The platform blocks that, and an unresolved name next to an invitation or attendance cue. ' +

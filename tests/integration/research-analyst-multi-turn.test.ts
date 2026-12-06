@@ -411,7 +411,7 @@ describe('Research-analyst multi-turn clarification (issue #611)', () => {
     // ── 8. Phase 2: CEO's Signal reply ─────────────────────────────────────
 
     const activeOutboundContextBlock = [
-      "[ACTIVE OUTBOUND CONTEXT — messages you've sent that may receive replies]",
+      "[ACTIVE OUTBOUND CONTEXT: messages you've sent that may receive replies]",
       '---',
       'entry_id (for delegate\'s outbound_entry_id or context-bridge-release — NOT a Nylas/email message id): test-bridge-entry-001',
       '[sent 3 minutes ago via signal, on behalf of coordinator, expires in 23h]',

@@ -74,7 +74,7 @@ function harness(opts: {
         getActiveForRecipient: vi.fn(async () => opts.recipientEntries),
         recordReply: vi.fn(async () => undefined),
         formatInjectionBlock: vi.fn((entries: OutboundContextRow[], content: string) =>
-          entries.length === 0 ? null : `[ACTIVE OUTBOUND CONTEXT — test]\n---\n\n${content}`),
+          entries.length === 0 ? null : `[ACTIVE OUTBOUND CONTEXT: test]\n---\n\n${content}`),
       } as unknown as OutboundContextService)
     : undefined;
   const dispatcher = new Dispatcher({

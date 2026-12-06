@@ -18,7 +18,7 @@ export const DATE_RESOLVE_GUARDRAIL = [
   'user can confirm you understood correctly.',
   'The current date, time, and timezone are injected each turn when a timezone is configured.',
   '',
-  'IMPORTANT: You are unreliable at day-of-week arithmetic — all LLMs are. When',
+  'IMPORTANT: You are unreliable at day-of-week arithmetic: all LLMs are. When',
   'you need to state a day-of-week for a specific date (or vice versa), call',
   'date-resolve to verify. Never write "Monday May 19" without confirming that',
   'May 19 is actually a Monday. Getting a date wrong is embarrassing and creates',

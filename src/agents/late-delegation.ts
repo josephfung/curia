@@ -409,7 +409,7 @@ export function renderLateNote(params: RenderLateNoteParams): string {
       ].join('\n');
     case 'clarification':
       return [
-        `${targetAgent} did not finish — it came back${when} needing a decision before it can continue:`,
+        `${targetAgent} did not finish; it came back${when} needing a decision before it can continue:`,
         '',
         capResult(content ?? '', maxResultChars),
       ].join('\n');
@@ -421,7 +421,7 @@ export function renderLateNote(params: RenderLateNoteParams): string {
       const waitedFor = params.ttlMinutes !== undefined
         ? ` within ${params.ttlMinutes} minutes of the delegate timeout`
         : ' before the handle expired';
-      return `${targetAgent} never delivered a result — nothing arrived${waitedFor}, so the delegated work did not happen. Treat it as not started.`;
+      return `${targetAgent} never delivered a result; nothing arrived${waitedFor}, so the delegated work did not happen. Treat it as not started.`;
     }
   }
 }
@@ -480,7 +480,7 @@ export function buildLateResultBrief(params: LateResultBriefParams): string {
     capResult(answer.response, maxResultChars),
     ...sentLines,
     '',
-    `This is the real result. Do NOT delegate this work again — a repeat delegation to '${targetAgent}' is blocked for this turn.`,
+    `This is the real result. Do NOT delegate this work again. A repeat delegation to '${targetAgent}' is blocked for this turn.`,
     '',
     'Before acting, check this conversation for steps you already completed, and do not repeat a side effect that already happened (messages sent, tasks created, cursors advanced).',
     'Then complete only the follow-up steps that are still outstanding.',

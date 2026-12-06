@@ -724,7 +724,7 @@ export class OutboundContextService {
         '---',
         // Keep the key name `entry_id` (agents and context-bridge-release still
         // look for it) but make the id space unambiguous in the label (#1817).
-        `entry_id (for delegate's outbound_entry_id or context-bridge-release — NOT a Nylas/email message id): ${e.id}`,
+        `entry_id (for delegate's outbound_entry_id or context-bridge-release: NOT a Nylas/email message id): ${e.id}`,
         `[sent ${timeAgo(e.createdAt)} via ${e.channelId}, on behalf of ${e.agentId}, expires in ${timeUntil(e.expiresAt)}]`,
         `preview: "${e.contentPreview.replace(/\n/g, ' ')}"`,
       ];
@@ -752,9 +752,9 @@ export class OutboundContextService {
 
     return [
       audience === 'recipient'
-        ? '[ACTIVE OUTBOUND CONTEXT — messages you sent to this sender that may receive replies]'
-        : '[ACTIVE OUTBOUND CONTEXT — messages you\'ve sent that may receive replies]',
-      'Each entry_id below is an outbound_context UUID for delegate\'s outbound_entry_id or context-bridge-release only. Do not pass it as email-reply reply_to_message_id — that field needs a Nylas Message ID from the inbound email preamble (Message ID: …).',
+        ? '[ACTIVE OUTBOUND CONTEXT: messages you sent to this sender that may receive replies]'
+        : '[ACTIVE OUTBOUND CONTEXT: messages you\'ve sent that may receive replies]',
+      'Each entry_id below is an outbound_context UUID for delegate\'s outbound_entry_id or context-bridge-release only. Do not pass it as email-reply reply_to_message_id: that field needs a Nylas Message ID from the inbound email preamble (Message ID: …).',
       ...blocks,
       '',
       originalContent,

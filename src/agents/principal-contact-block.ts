@@ -215,5 +215,5 @@ export function formatOwnPhoneLines(signal: string | undefined, sms: string | un
 /** Intro lines for `## Your Contact Details`. Shared so the debug renderer cannot drift. */
 export const OWN_CONTACT_DETAILS_INTRO: readonly string[] = [
   'These are your own accounts. Use them when tools require an email address, phone number,',
-  'or similar "acting as" identifier — never substitute the principal\'s details.',
+  'or similar "acting as" identifier; never substitute the principal\'s details.',
 ];

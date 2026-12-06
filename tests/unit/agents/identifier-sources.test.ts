@@ -7,7 +7,7 @@ import { createLogger } from '../../../src/logger.js';
 
 describe('personTurnSourceText', () => {
   it('drops an outbound-context block that has no terminator, and everything after it', () => {
-    const text = personTurnSourceText("hi sam@venue.example\n[ACTIVE OUTBOUND CONTEXT — x]\npreview: \"cc lee@venu.example\"");
+    const text = personTurnSourceText("hi sam@venue.example\n[ACTIVE OUTBOUND CONTEXT: x]\npreview: \"cc lee@venu.example\"");
     expect(text).toContain('sam@venue.example');
     expect(text).not.toContain('lee@venu.example');
   });

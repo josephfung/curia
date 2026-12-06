@@ -23,7 +23,7 @@ describe('frameInjectedInput', () => {
     expect(blocks[0]!.type).toBe('text');
     const text = blocks[0]!.text ?? '';
     const local = toLocalIso(Math.floor(Date.parse(RECEIVED) / 1000), 'America/Toronto');
-    expect(text).toContain(`[New message from Ada Lovelace via email, received ${local} — it arrived while you were working on this conversation and may change what you are doing.]`);
+    expect(text).toContain(`[New message from Ada Lovelace via email, received ${local}; it arrived while you were working on this conversation and may change what you are doing.]`);
     expect(text).toContain('use email for the code');
     expect(text).not.toContain('was **not** sent');
   });
