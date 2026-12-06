@@ -253,7 +253,7 @@ async function status(deps: Deps): Promise<ToolResult> {
   } catch (err) {
     ctx.log.warn({ err, taskId: parent.id }, 'onboarding: completing the onboarding task failed during status — topics still returned');
   }
-  const [playbook, children, name, state, setup, mailboxConnected, deepDive, suggestedPeople] = await Promise.all([
+  const [playbook, children, name, state, setup, mailboxConnected, deepDive, suggestedPeople, newAddressNudge] = await Promise.all([
     svc.playbook(),
     listChildren(repo, parent.id),
     svc.principalDisplayName(),
@@ -262,6 +262,7 @@ async function status(deps: Deps): Promise<ToolResult> {
     isMailboxConnected(ctx),
     deepDiveSnapshot(deps),
     svc.suggestedPeople(),
+    svc.newAddressNudge(),
   ]);
   // The weekly section is for recurring sessions after onboarding, not onboarding topics.
   const sessions = offeredSessions(parent, playbook);
@@ -296,6 +297,7 @@ async function status(deps: Deps): Promise<ToolResult> {
       onboardingComplete,
       deepDive,
       suggestedPeople,
+      newAddressNudge,
     },
   };
 }

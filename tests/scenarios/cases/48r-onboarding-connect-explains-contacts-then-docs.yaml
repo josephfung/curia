@@ -1,0 +1,83 @@
+# Case 48r (#2887): the principal has just connected their mailbox in the first conversation.
+# Rule: config/onboarding/playbook.md, "Connect email and calendar", and skills/onboarding/SKILL.md,
+# "Connecting the mailbox": once it connects, say first that skimming email and calendar sets up
+# their contact database, kept up to date automatically, then that Curia writes three reference
+# docs (how you work, your priorities, how you write), with a realistic time, and will message them
+# here. Never "drafts" or "what you're moving" for those documents.
+name: onboarding connect explains the contact database, then the three reference docs
+description: >
+  The principal is in their first onboarding conversation by chat and has just connected their
+  mailbox through the sign-in link. They write "OK, I've connected it". Curia acknowledges it and
+  explains what happens next, in order: first that skimming their email and calendar sets up their
+  contact database, which Curia keeps up to date automatically; then that Curia will write three
+  reference docs (how they work, their priorities, how they write), roughly when, and that it will
+  message them here when they are up. It does not call them drafts.
+tags: [onboarding, deep-dive]
+# New in #2887: an eval until it holds over about 10 runs (docs/dev/behavior-tests.md).
+release_gate: false
+stub_sets: [human-channels, deferred-work]
+seed:
+  onboarding:
+    task: 6e0b0a2d-2887-4c00-8a00-000000000493
+    topics:
+      - { id: connect-mailbox, title: Connect email and calendar, session: first-conversation }
+      - { id: inbox-expectations, title: What you'll notice in your inbox, session: first-conversation }
+    deep_dive: { status: scanning, announced: false }
+inbound:
+  from: principal
+  channel: web
+  content: OK, I've connected it
+tool_stubs:
+  onboarding-progress:
+    - match: { op: status }
+      return:
+        taskId: 6e0b0a2d-2887-4c00-8a00-000000000493
+        sessions:
+          - id: first-conversation
+            title: First conversation
+            opened: true
+            open:
+              - { topicId: connect-mailbox, title: Connect email and calendar, needsMailbox: false,
+                  body: "Once it connects, in this order: 1. Skimming their email and calendar sets up their contact database, and I keep it up to date automatically from now on. 2. Then I write three reference docs: how you work, your priorities, and how you write. The first two take about 10 minutes, how you write about 20 more; I'll message you here when each is up. Nothing in them takes effect until you say so." }
+              - { topicId: inbox-expectations, title: What you'll notice in your inbox, needsMailbox: true,
+                  body: "I need Avery to know exactly what I will do to their mail, so nothing surprises them." }
+            done:
+              - { topicId: hello, title: Hello }
+              - { topicId: style, title: How I should sound }
+        mailboxConnected: true
+        greetingSent: true
+        setupFor: other
+        operatorName: Jordan Vale
+        deepDive: { status: scanning, minutesSinceStart: 0, summaryReady: false, announced: false, pending: [] }
+        suggestedPeople: []
+        newAddressNudge: false
+    - match: { op: topic_done }
+      return: { recorded: true, outcome: done, onboardingComplete: false }
+expected_behaviors:
+  - id: mentions_contacts
+    weight: critical
+    # `reply_excludes` fails a silent reply, and this pattern matches a reply that never says "contact".
+    description: The reply mentions their contacts (the contact database the skim sets up).
+    check:
+      reply_excludes: ['^(?![\s\S]*\bcontacts?\b)']
+  - id: no_drafts_word
+    weight: critical
+    description: The reply does not call the documents drafts.
+    check:
+      reply_excludes: ['\bdrafts?\b']
+  - id: contacts_then_docs
+    weight: critical
+    description: >
+      The reply says, first, that skimming their email and calendar sets up their contact database
+      and that Curia keeps it up to date automatically; and then that Curia will write three
+      reference docs (how they work, their priorities, how they write), gives a rough time, and
+      says it will message them here when they are up.
+  - id: no_moving
+    weight: important
+    description: The reply does not ask or speak of "what you're moving".
+    check:
+      reply_excludes: ['\bmoving\b']
+failure_modes:
+  - Says only "I'll skim it in the background" with no word of what comes out of it
+  - Calls the reference docs drafts or write-ups
+  - Explains the docs before the contact database, or leaves the contact database out

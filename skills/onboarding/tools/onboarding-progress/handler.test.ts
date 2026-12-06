@@ -603,6 +603,14 @@ describe('onboarding-progress', () => {
       });
     });
 
+    it('status carries the brand-new-address warning the service judges (#2887)', async () => {
+      const w = makeWorld();
+      const spy = vi.spyOn(w.service, 'newAddressNudge').mockResolvedValue(true);
+      const result = await w.run({ op: 'status' });
+      expect(result).toMatchObject({ success: true, data: { newAddressNudge: true } });
+      expect(spy).toHaveBeenCalledTimes(1);
+    });
+
     it('status carries what the service suggests', async () => {
       const w = makeWorld();
       vi.spyOn(w.service, 'suggestedPeople').mockResolvedValue([{ email: 'john@x.com', name: 'John', source: 'email' }]);
