@@ -4,6 +4,12 @@ import { DateTime } from 'luxon';
 import { describe, expect, it } from 'vitest';
 import { summarise, type HistorySummary, type SummariseInput } from '../../../../src/onboarding/deep-dive/history-summary.js';
 import { voiceBody } from '../../../../src/onboarding/deep-dive/voice-sample.js';
+import {
+  ENGAGED_THREADS_TOP,
+  SNIPPET_MAX_CHARS,
+  STARTED_THREADS_TOP,
+  SUBJECT_MAX_CHARS,
+} from '../../../../src/onboarding/deep-dive/history-workstreams.js';
 import type { NylasMessageFull, NylasMessageSummary } from '../../../../src/channels/email/ceo-nylas-client.js';
 import type { NylasCalendarEvent } from '../../../../src/channels/calendar/nylas-calendar-client.js';
 
@@ -66,7 +72,7 @@ describe('summarise', () => {
       // m16 is unread but only 3 days old: not unopened yet.
       { fromDomain: 'vendor.example.net', count: 1, evidence: { messageIds: ['m05'] } },
     ]);
-    expect(s.handedOff).toEqual([{ threadId: 't-contract', to: 'dave.lee@lawfirm.example.org', evidence: { messageIds: ['m09'] } }]);
+    expect(s.handedOff).toEqual([{ threadId: 't-contract', to: 'dave.lee@lawfirm.example.org', subject: 'Fwd: Contract draft', evidence: { messageIds: ['m09'] } }]);
   });
 
   it("excludes the principal's own addresses", () => {
@@ -295,6 +301,75 @@ describe('summarise', () => {
     const events = [occ('a-even', 0, 45), occ('a-even', 1, 45), occ('a-even', 2, 45), occ('b-spiky', 3, 15), occ('b-spiky', 4, 15), occ('b-spiky', 5, 180)];
     const s = summarise(input({ messages: [], sentBodies: [], events }));
     expect(s.recurringMeetings.map((r) => [r.seriesId, r.minutesPerOccurrence])).toEqual([['b-spiky', 15], ['a-even', 45]]);
+  });
+
+  describe('workstreams (#2887)', () => {
+    const ME = 'ceo@acme.example.com';
+    const t0 = Math.floor(TO.getTime() / 1000) - 30 * 86_400;
+    const msg = (
+      id: string, threadId: string, from: string, to: string[], at: number,
+      subject: string, snippet = '', name = '',
+    ): NylasMessageSummary => ({
+      id, threadId, subject, from: [{ email: from, name }], to: to.map((email) => ({ email })), cc: [],
+      snippet, date: at, unread: false, folders: from === ME ? ['SENT'] : ['INBOX'], attachments: [],
+    });
+
+    it('is version 2 and keeps the threads the principal wrote in, with their topics and snippets', () => {
+      const messages = [
+        msg('a1', 't-deal', 'kim@client.example.com', [ME], t0, 'Series B term sheet', 'Attached is the revised term sheet for review', 'Kim Park'),
+        msg('a2', 't-deal', ME, ['kim@client.example.com'], t0 + 600, 'Re: Series B term sheet', 'Looks right, two notes on the pro rata'),
+        msg('a3', 't-deal', 'kim@client.example.com', [ME], t0 + 1200, 'RE: Re: Series B term sheet', 'Updated, see section 4'),
+        // Received only: the principal never wrote in it, so it is no workstream.
+        msg('b1', 't-news', 'news@media.example.org', [ME], t0, 'Weekly digest', 'Top stories'),
+        // An automated sender only: dropped even though the principal replied.
+        msg('c1', 't-bot', 'noreply@saas.example.net', [ME], t0, 'Your invoice', 'Invoice 42'),
+        msg('c2', 't-bot', ME, ['noreply@saas.example.net'], t0 + 60, 'Re: Your invoice', 'Paid'),
+        // A note to self is no workstream either.
+        msg('d1', 't-self', ME, [ME], t0, 'note to self', 'remember'),
+        // Started by the principal: listed as a started thread too.
+        msg('e1', 't-hire', ME, ['lee@recruit.example.com'], t0 + 3000, 'VP Sales search kickoff', 'Can we start the search next week?'),
+      ];
+      const s = summarise(input({ messages, sentBodies: [], events: [] }));
+      expect(s.version).toBe(2);
+      const w = s.workstreams!;
+      expect(w.engagedThreadsTotal).toBe(2);
+      expect(w.engagedThreads).toEqual([
+        {
+          subject: 'Series B term sheet',
+          people: [{ name: 'Kim Park', domain: 'client.example.com' }],
+          sent: 1, received: 2,
+          first: new Date(t0 * 1000).toISOString(), last: new Date((t0 + 1200) * 1000).toISOString(),
+          lastFrom: 'other',
+          latestReceivedSnippet: 'Updated, see section 4',
+          latestSentSnippet: 'Looks right, two notes on the pro rata',
+        },
+        expect.objectContaining({ subject: 'VP Sales search kickoff', sent: 1, received: 0, lastFrom: 'principal', latestReceivedSnippet: null }),
+      ]);
+      expect(w.startedThreads).toEqual([
+        { subject: 'VP Sales search kickoff', toDomains: ['recruit.example.com'], at: new Date((t0 + 3000) * 1000).toISOString() },
+      ]);
+    });
+
+    it('caps the threads and clips subjects and snippets', () => {
+      const long = 'x'.repeat(500);
+      const messages = Array.from({ length: ENGAGED_THREADS_TOP + 5 }, (_, i) =>
+        msg(`s${i}`, `t${i}`, ME, [`p${i}@ext.example.com`], t0 + i, `${long} ${i}`, long));
+      const w = summarise(input({ messages, sentBodies: [], events: [] })).workstreams!;
+      expect(w.engagedThreadsTotal).toBe(ENGAGED_THREADS_TOP + 5);
+      expect(w.engagedThreads).toHaveLength(ENGAGED_THREADS_TOP);
+      expect(w.startedThreads).toHaveLength(STARTED_THREADS_TOP);
+      expect(w.engagedThreads[0]!.subject).toHaveLength(SUBJECT_MAX_CHARS);
+      expect(w.engagedThreads[0]!.latestSentSnippet).toHaveLength(SNIPPET_MAX_CHARS);
+    });
+
+    it("lists one-off meetings the principal joined, not recurring, declined or solo ones", () => {
+      const w = summarise(input()).workstreams!;
+      // ev-bob and ev-carol; not the declined pitch, the all-day offsite or the weekly series.
+      expect(w.oneOffMeetings).toEqual([
+        { title: 'Vendor pricing', attendeeDomains: ['vendor.example.net'], hours: 2, at: expect.any(String) },
+        { title: 'Partner review', attendeeDomains: ['partner.example.com'], hours: 1, at: expect.any(String) },
+      ]);
+    });
   });
 
   it('refuses an unusable timezone rather than silently finding no kept-clear blocks', () => {

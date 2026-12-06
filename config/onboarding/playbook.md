@@ -161,11 +161,12 @@ For the document: confirm / correct / set aside.
 - Which of these rules are right as written?
 - Which should change, and which should go?
 
-## Time and priorities <!-- topic: review-priorities -->
-I need to learn what {principal} is trying to move, so I weigh work against
-it. For the document: confirm / correct / set aside.
-- Here's where your time went. What are you actually trying to move?
-- Are these the right priorities, in the right order?
+## Priorities <!-- topic: review-priorities -->
+I need to check what I think {principal} is working on, so I weigh work
+against it. Each workstream in the document is my guess from their mail and
+calendar. For the document: confirm / correct / set aside.
+- Which of these are your priorities right now, and in what order?
+- What's missing, and what's wrong?
 - Is anything taking time it should not?
 
 ## Writing voice <!-- topic: review-voice -->

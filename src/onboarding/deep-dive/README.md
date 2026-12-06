@@ -10,7 +10,8 @@ Defaults live in `limits.ts`; design background is `docs/wip/2026-11-23-deep-div
 |---|---|
 | `scan.ts` | `scanHistory`: the Nylas I/O. Returns raw messages, sent bodies, events, principal addresses, coverage. |
 | `history-summary.ts` | Types and the pure `summarise`; the mail heuristics and `timeSpent`. |
-| `history-calendar.ts` | The calendar heuristics (recurring meetings, meeting shape, calendar hours). |
+| `history-calendar.ts` | The calendar heuristics (recurring meetings, meeting shape, calendar hours, one-off meetings). |
+| `history-workstreams.ts` | What the principal is working on: the threads they wrote in or started (#2887). |
 | `voice-sample.ts` | Which sent messages form the voice sample, and how their bodies are cleaned. |
 | `summary-util.ts` | Evidence, median, ordering helpers. |
 | `calibration*.ts` | The writing-voice calibration with shadow replies (#2802), below. |
@@ -77,7 +78,9 @@ Defaults live in `limits.ts`; design background is `docs/wip/2026-11-23-deep-div
 
 ## The summary (`summarise`)
 
-Pure: no I/O, no clock. `generatedAt` is the window's end, which also stands in for "now". The
+Pure: no I/O, no clock. The summary is `version` 2 since #2887 added `workstreams` and hand-off
+subjects; a stored version 1 summary is still read (the Priorities draft then gets no
+workstreams). `generatedAt` is the window's end, which also stands in for "now". The
 input `timezone` is the principal's IANA zone (the caller resolves it with `usableTimezone`, as
 inbox triage does); an unusable zone throws. Messages and events are deduplicated by id and
 every list is sorted with explicit tie-breakers (code-point string order, never locale), so the
@@ -112,6 +115,7 @@ end, grouped by sender domain (unread archived mail was dealt with, so it is not
 Principal-sent messages whose subject starts `Fwd:`, `Fw:` or `FW:` (any case, optional space
 before the colon), to the first non-principal recipient (To, then Cc). Forwards to no one but
 the principal are skipped. One item per (thread, recipient), or per message when it has no `threadId`; newest first.
+`subject` is the latest forward's subject, clipped to `SUBJECT_MAX_CHARS` (120).
 
 ### Calendar
 
@@ -160,6 +164,31 @@ capped at 25 rows:
 Person and organization hours count only events the principal organised or accepted, as for
 recurring series: an unanswered invite's attendees are an outsider's to choose. Hours are
 rounded to two decimals.
+
+### Workstreams (#2887)
+
+The Priorities draft's material: what the principal writes about, starts and meets on. The scan
+already lists every message's subject and snippet, so this costs no extra Nylas request. Every
+list is capped and every text clipped (whitespace collapsed, a cut marked `…`), so the prompt's
+size does not grow with the mailbox. Subjects lose their leading `Re:`/`Fwd:` prefixes.
+
+- **`engagedThreads`:** threads (by `threadId`; a message without one is its own thread) where the
+  principal sent at least one message in the window. Per thread: the latest message's subject
+  (120 characters), the other people on it (senders of received mail, recipients of the
+  principal's), by display name and domain, at most 5, automated addresses left out, the
+  principal-sent and received counts, the first and last message times, who wrote the last
+  message, and the latest received and latest principal-sent snippets (200 characters each).
+  A thread whose other people are all automated, or that has no one but the principal, is
+  dropped. Sorted by principal-sent count, then total messages, then the latest message, then
+  thread id; the top `ENGAGED_THREADS_TOP` (80) are kept, and `engagedThreadsTotal` is the count
+  before the cap.
+- **`startedThreads`:** threads whose first message in the window is the principal's, neither a
+  reply (`Re:`) nor a forward, with someone else on it: subject, recipient domains, time.
+  Newest first, `STARTED_THREADS_TOP` (30).
+- **`oneOffMeetings`:** attended timed events the principal organised or accepted, with at least
+  one other non-declining attendee, that are not an occurrence of a series in
+  `recurringMeetings`: title (120 characters), attendee domains (at most 10), hours, start time.
+  Newest first, `ONE_OFF_MEETINGS_TOP` (40). Solo blocks (no one else) are not meetings.
 
 ### Voice sample
 

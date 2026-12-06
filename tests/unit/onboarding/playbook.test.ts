@@ -84,7 +84,9 @@ describe('parsePlaybook', () => {
     expect(review.topics.map((t) => t.id)).toEqual(['drives-imports', 'review-rules', 'review-priorities', 'review-voice', 'next-step']);
     const [, rules, priorities, voice] = review.topics;
     expect(rules!.title).toBe('Working rules');
-    expect(priorities!.body).toContain("Here's where your time went. What are you actually trying to move?");
+    // #2887: Priorities lists workstreams Curia inferred, to confirm or correct.
+    expect(priorities!.title).toBe('Priorities');
+    expect(priorities!.body).toContain('Which of these are your priorities right now');
     expect(voice!.title).toBe('Writing voice');
     for (const topic of [rules!, priorities!, voice!]) {
       expect(topic.body, topic.id).toContain('confirm / correct / set aside');

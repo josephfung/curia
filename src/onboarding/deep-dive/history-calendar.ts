@@ -11,9 +11,11 @@ import {
   eventEvidence,
   median,
   normaliseAddress,
+  roundHours,
   type Dated,
   type Evidence,
 } from './summary-util.js';
+import { clipText, SUBJECT_MAX_CHARS, type OneOffMeeting } from './history-workstreams.js';
 
 export type RecurringMeeting = {
   title: string;
@@ -43,6 +45,8 @@ export interface CalendarFacts {
   domainHours: Map<string, number>;
   /** Attended hours per recurring series (only series in `recurringMeetings`). */
   seriesHours: Map<string, number>;
+  /** Meetings outside any recurring series the principal organised or accepted, newest first (#2887). */
+  oneOffMeetings: OneOffMeeting[];
 }
 
 /** A series needs this many occurrences in the window to count as recurring. */
@@ -56,6 +60,10 @@ const SLOT_MINUTES = 30;
 /** A slot is kept clear when it is free on at least this share of that weekday's dates. */
 export const KEPT_CLEAR_SHARE = 0.75;
 export const KEPT_CLEAR_MIN_MINUTES = 60;
+/** One-off meetings kept for the Priorities draft, newest first. */
+export const ONE_OFF_MEETINGS_TOP = 40;
+/** Attendee domains listed per one-off meeting. */
+export const ONE_OFF_DOMAINS_MAX = 10;
 
 type Timed = NylasCalendarEvent & { startTime: number; endTime: number };
 
@@ -254,7 +262,7 @@ export function summariseCalendar(
   for (const e of attended) {
     const hours = minutesOf(e) / 60;
     // An invite the principal never organised or accepted is anyone's to send: its attendees
-    // would reach the time-and-priorities draft as time spent with them.
+    // would reach the Priorities draft as time spent with them.
     const attendees = principalJoined(e, principal) ? outsideAttendees(e, principal) : [];
     for (const a of attendees) attendeeHours.set(a, (attendeeHours.get(a) ?? 0) + hours);
     for (const d of new Set(attendees.map(domainOf))) {
@@ -263,6 +271,21 @@ export function summariseCalendar(
     const series = seriesIdOf(e);
     if (series !== undefined && recurringIds.has(series)) seriesHours.set(series, (seriesHours.get(series) ?? 0) + hours);
   }
+
+  // One-off meetings (#2887): attended, joined by the principal, with someone else on them, and
+  // not an occurrence of a recurring series (those are already listed). A solo block is no meeting.
+  const oneOffMeetings = attended
+    .filter((e) => !recurringIds.has(seriesIdOf(e) ?? '') && principalJoined(e, principal))
+    .map((e) => ({ e, domains: [...new Set(outsideAttendees(e, principal).map(domainOf).filter((d) => d !== ''))].sort(compareStrings) }))
+    .filter(({ domains }) => domains.length > 0)
+    .sort((a, b) => b.e.startTime - a.e.startTime || compareStrings(a.e.id, b.e.id))
+    .slice(0, ONE_OFF_MEETINGS_TOP)
+    .map(({ e, domains }): OneOffMeeting => ({
+      title: clipText(e.title, SUBJECT_MAX_CHARS),
+      attendeeDomains: domains.slice(0, ONE_OFF_DOMAINS_MAX),
+      hours: roundHours(minutesOf(e) / 60),
+      at: new Date(e.startTime * 1000).toISOString(),
+    }));
 
   // Declined or moved first (the notable ones), then attended meetings, newest first within each.
   const evidenceIds = [
@@ -283,5 +306,6 @@ export function summariseCalendar(
     attendeeHours,
     domainHours,
     seriesHours,
+    oneOffMeetings,
   };
 }

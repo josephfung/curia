@@ -7,6 +7,7 @@ import type { EventBus } from '../../../../src/bus/bus.js';
 import type { LLMProvider, LLMResponse } from '../../../../src/agents/llm/provider.js';
 import type { WorkingDocsRepo } from '../../../../src/db/working-docs-repo.js';
 import { WRITING_STYLE_PATH } from '../../../../src/writing-style/document.js';
+import { PRIORITIES_PATH } from '../../../../src/memory/priorities-doc.js';
 import {
   CALENDAR_RULES_PATH,
   DraftError,
@@ -17,6 +18,7 @@ import {
 import {
   CHECK_WITH_YOU_HEADING,
   PRIORITIES_QUESTION,
+  PROMPT_PRIORITIES_TIME_TOP,
   PROMPT_TOP_CORRESPONDENTS,
 } from '../../../../src/onboarding/deep-dive/prompts.js';
 import { DRAFT_MAX_TOKENS } from '../../../../src/onboarding/deep-dive/limits.js';
@@ -70,6 +72,7 @@ function inputs(over: Partial<DraftInputs> = {}): DraftInputs {
     inboxRules: null,
     calendarRules: null,
     writingStyle: null,
+    priorities: null,
     ...over,
   };
 }
@@ -120,7 +123,7 @@ describe('draftDocuments', () => {
       expect(req).toMatchObject({ model: POWERFUL, options: { max_tokens: DRAFT_MAX_TOKENS } });
       expect((req as { messages: unknown[] }).messages).toHaveLength(1);
     }
-    expect(Object.keys(drafts).sort()).toEqual(['time-and-priorities', 'working-rules', 'writing-voice']);
+    expect(Object.keys(drafts).sort()).toEqual(['priorities', 'working-rules', 'writing-voice']);
   });
 
   it('drafts only the kinds asked for (a resumed run)', async () => {
@@ -160,6 +163,7 @@ describe('draftDocuments', () => {
     const { deps, promptOf } = setup();
     // Ruling 2: drafting reads only the stored summary. Its deps carry no mailbox client.
     for (const key of Object.keys(deps)) expect(key.toLowerCase()).not.toMatch(/mailbox|nylas/);
+    // Dana is two-way, so the Priorities draft's people list keeps her too.
     const s = summary();
     await draftDocuments(deps, inputs({ summary: s }));
     for (const i of [0, 1, 2]) {
@@ -169,11 +173,10 @@ describe('draftDocuments', () => {
     }
   });
 
-  it('prompts carry existingWritingStyle and no preamble rule in any kind', async () => {
+  it('no prompt carries a preamble rule', async () => {
     const { deps, promptOf } = setup();
     await draftDocuments(deps, inputs({ writingStyle: STYLE }));
     for (const i of [0, 1, 2]) {
-      expect(promptOf(i)).toContain('existingWritingStyle');
       expect(promptOf(i)).not.toContain('in effect yet');
       expect(promptOf(i)).not.toContain('The first line is exactly');
     }
@@ -199,15 +202,60 @@ describe('draftDocuments', () => {
     expect(prompt).toContain(`"correspondentsTotal":${PROMPT_TOP_CORRESPONDENTS + 5}`);
   });
 
-  it('time-and-priorities prompt forbids inferred goals and asks the question', async () => {
+  it('Priorities prompt infers 3–7 workstreams as hypotheses and asks the question (#2887)', async () => {
     const { deps, promptOf } = setup();
     await draftDocuments(deps, inputs());
-    const prompts = [0, 1, 2].map(promptOf);
-    const priorities = prompts.find((p) => p.includes('time-and-priorities'))!;
-    expect(priorities).toContain(PRIORITIES_QUESTION);
-    expect(priorities).toMatch(/do not (state|infer).*goals/i);
+    const priorities = [0, 1, 2].map(promptOf).find((p) => p.includes('"Priorities" document'))!;
+    expect(priorities).toContain('the 3–7 workstreams');
+    expect(priorities).toMatch(/hypothesis for the principal to confirm or correct/);
+    expect(priorities).toContain('Confidence: a guess');
     expect(priorities).toContain(`Put the \`${CHECK_WITH_YOU_HEADING}\` section before the closing question.`);
     expect(priorities).toContain(`The document's last line is this question on its own line, exactly: ${PRIORITIES_QUESTION}`);
+    expect(priorities).not.toMatch(/do not (state|infer).*goals/i);
+  });
+
+  it('Priorities prompt gets the workstreams, two-way people and top time rows, not meeting shape (#2887)', async () => {
+    const { deps, promptOf } = setup();
+    const many = Array.from({ length: PROMPT_PRIORITIES_TIME_TOP + 3 }, (_, i) =>
+      ({ by: 'organization' as const, key: `org${String(i).padStart(2, '0')}.example.com`, calendarHours: 20 - i, messages: 1 }));
+    await draftDocuments(deps, inputs({
+      summary: summary({
+        correspondents: [person('dana@example.org', { name: 'Dana' }), person('notes-bot@example.com', { twoWay: false, sent: 0 })],
+        timeSpent: [
+          { by: 'person', key: 'dana@example.org', calendarHours: 4, messages: 5 },
+          { by: 'person', key: 'notes-bot@example.com', calendarHours: 0, messages: 9 },
+          ...many,
+        ],
+        meetingShape: { medianMinutes: 30, bufferMinutesMedian: 10, keptClearBlocks: [{ weekday: 1, start: '08:00', end: '18:00' }], declinedOrMoved: 0, evidence: {} },
+        workstreams: {
+          engagedThreadsTotal: 1,
+          engagedThreads: [{
+            subject: 'Series B term sheet', people: [{ name: 'Dana', domain: 'example.org' }], sent: 2, received: 3,
+            first: '2026-11-01T00:00:00.000Z', last: '2026-11-20T00:00:00.000Z', lastFrom: 'other',
+            latestReceivedSnippet: 'Revised terms attached', latestSentSnippet: 'Two notes on pro rata',
+          }],
+          startedThreads: [{ subject: 'VP Sales search', toDomains: ['recruit.example.com'], at: '2026-11-02T00:00:00.000Z' }],
+          oneOffMeetings: [{ title: 'Board prep', attendeeDomains: ['example.org'], hours: 1.5, at: '2026-11-10T15:00:00.000Z' }],
+        },
+      }),
+    }));
+    const prompts = [0, 1, 2].map(promptOf);
+    const priorities = prompts.find((p) => p.includes('"Priorities" document'))!;
+    for (const text of ['Series B term sheet', 'Revised terms attached', 'VP Sales search', 'Board prep']) {
+      expect(priorities).toContain(text);
+      // Only the Priorities draft pays for the workstreams.
+      expect(prompts.filter((p) => p.includes(text))).toHaveLength(1);
+    }
+    expect(priorities).not.toContain('notes-bot@example.com');
+    expect(priorities).not.toContain('keptClearBlocks');
+    expect(priorities).toContain(`org${String(PROMPT_PRIORITIES_TIME_TOP - 1).padStart(2, '0')}.example.com`);
+    expect(priorities).not.toContain(`org${String(PROMPT_PRIORITIES_TIME_TOP).padStart(2, '0')}.example.com`);
+  });
+
+  it('Priorities prompt reads a version 1 summary, which has no workstreams', async () => {
+    const { deps, promptOf } = setup();
+    await draftDocuments(deps, inputs({ summary: summary({ workstreams: undefined }) }), ['priorities']);
+    expect(promptOf(0)).toContain('"engagedThreads":[]');
   });
 
   it('uses research-brief items marked confirmed or corrected, in their corrected form', async () => {
@@ -217,24 +265,35 @@ describe('draftDocuments', () => {
     expect(promptOf(0)).toContain('Ignore unmarked and dropped items.');
   });
 
-  it('passes existing rules so conflicts can be flagged', async () => {
+  it('compares each draft only with what bears on it (#2887)', async () => {
     const { deps, promptOf } = setup();
     await draftDocuments(deps, inputs({
       inboxRules: '## Newsletters\n- When: a newsletter arrives\n- Do: archive it\n- Status: active',
       calendarRules: '## No Fridays\n- Applies to: all meetings\n- Do: keep Fridays clear\n- Status: active',
       writingStyle: STYLE,
       behavioralPreferences: '- Never book before 9am',
+      workingHours: 'Weekdays 9-5',
+      priorities: '# Priorities\n- Close the Series B',
     }));
     const prompts = [0, 1, 2].map(promptOf);
-    const rules = prompts.find((p) => p.includes('working-rules'))!;
+    const rules = prompts.find((p) => p.includes('"Working rules" document'))!;
     expect(rules).toContain('archive it');
     expect(rules).toContain('keep Fridays clear');
     expect(rules).toContain('Never book before 9am');
+    expect(rules).toContain('Weekdays 9-5');
+    expect(rules).not.toContain('synergy');
+    expect(rules).not.toContain('Close the Series B');
     expect(rules).toContain('## Check with you');
-    const voice = prompts.find((p) => p.includes('writing-voice'))!;
+    const priorities = prompts.find((p) => p.includes('"Priorities" document'))!;
+    expect(priorities).toContain('Close the Series B');
+    expect(priorities).toContain('Weekdays 9-5');
+    expect(priorities).not.toContain('Never book before 9am');
+    expect(priorities).not.toContain('archive it');
+    const voice = prompts.find((p) => p.includes('"Writing voice" document'))!;
     expect(voice).toContain('synergy');
     expect(voice).toContain('existingWritingStyle');
     expect(voice).not.toContain('existingVoiceProfile');
+    expect(voice).not.toContain('Never book before 9am');
     expect(voice).toContain('## Check with you');
   });
 
@@ -243,7 +302,7 @@ describe('draftDocuments', () => {
     await draftDocuments(deps, inputs());
     const prompts = [0, 1, 2].map(promptOf);
     expect(prompts.filter((p) => p.includes('Ship it.'))).toHaveLength(1);
-    expect(prompts.find((p) => p.includes('Ship it.'))).toContain('writing-voice');
+    expect(prompts.find((p) => p.includes('Ship it.'))).toContain('"Writing voice" document');
   });
 
   it('says what period was covered when the scan was truncated', async () => {
@@ -304,6 +363,7 @@ describe('readDraftInputs', () => {
       [CALENDAR_RULES_PATH]: 'calendar body',
       [RESEARCH_BRIEF_PATH]: 'brief body',
       [WRITING_STYLE_PATH]: STYLE,
+      [PRIORITIES_PATH]: 'priorities body',
     };
     const workingDocsRepo = {
       read: vi.fn(async (path: string) => (path in bodies ? { body: bodies[path] } : null)),
@@ -322,6 +382,7 @@ describe('readDraftInputs', () => {
       inboxRules: 'inbox body',
       calendarRules: 'calendar body',
       writingStyle: STYLE,
+      priorities: 'priorities body',
     });
   });
 
@@ -332,6 +393,6 @@ describe('readDraftInputs', () => {
       officeIdentity: { get: () => ({ behavioralPreferences: [] }) as never },
       readWorkingHours: async () => null,
     }, summary());
-    expect(result).toMatchObject({ behavioralPreferences: null, workingHours: null, researchBrief: null, inboxRules: null, calendarRules: null, writingStyle: null });
+    expect(result).toMatchObject({ behavioralPreferences: null, workingHours: null, researchBrief: null, inboxRules: null, calendarRules: null, writingStyle: null, priorities: null });
   });
 });

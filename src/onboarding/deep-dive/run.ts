@@ -52,7 +52,7 @@ export { DRAFT_PATHS } from './paths.js';
 export const DRAFT_DOC_TYPE = 'deep-dive-draft';
 const DRAFT_TITLES: Readonly<Record<DraftKind, string>> = {
   'working-rules': 'Working rules (draft)',
-  'time-and-priorities': 'Time and priorities (draft)',
+  priorities: 'Priorities (draft)',
   'writing-voice': 'Writing voice (draft)',
 };
 
@@ -460,6 +460,8 @@ const SUMMARY_ARRAYS = [
   'voiceSample',
 ] as const;
 
+const WORKSTREAM_ARRAYS = ['engagedThreads', 'startedThreads', 'oneOffMeetings'] as const;
+
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /**
@@ -477,7 +479,8 @@ export function parseStoredSummary(body: string): HistorySummary {
     throw malformed(`invalid JSON: ${err instanceof Error ? err.message : String(err)}`);
   }
   if (!isObject(parsed)) throw malformed('not a JSON object');
-  if (parsed.version !== 1) throw malformed(`unsupported version ${JSON.stringify(parsed.version)}`);
+  // Version 1 (before #2887) has no workstreams: still read, and the Priorities draft gets none.
+  if (parsed.version !== 1 && parsed.version !== 2) throw malformed(`unsupported version ${JSON.stringify(parsed.version)}`);
   const { window, coverage } = parsed;
   if (!isObject(window) || typeof window.from !== 'string' || typeof window.to !== 'string') throw malformed('window');
   if (!isObject(coverage) || typeof coverage.truncated !== 'boolean') throw malformed('coverage');
@@ -486,6 +489,14 @@ export function parseStoredSummary(body: string): HistorySummary {
     const list = parsed[key];
     if (!Array.isArray(list)) throw malformed(`${key} is not a list`);
     if (key !== 'principalAddresses' && !list.every(isObject)) throw malformed(`${key} has a non-object entry`);
+  }
+  if (parsed.version === 2) {
+    const { workstreams } = parsed;
+    if (!isObject(workstreams)) throw malformed('workstreams');
+    for (const key of WORKSTREAM_ARRAYS) {
+      const list = workstreams[key];
+      if (!Array.isArray(list) || !list.every(isObject)) throw malformed(`workstreams.${key} is not a list of objects`);
+    }
   }
   // Shape checked above: the fields every later stage reads are present.
   return parsed as unknown as HistorySummary;

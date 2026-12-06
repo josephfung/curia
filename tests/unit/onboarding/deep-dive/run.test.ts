@@ -35,7 +35,7 @@ const NOW = new Date('2026-11-23T12:00:00.000Z');
 const DIR = '/meetings/onboarding/deep-dive/';
 const ALL_DRAFTS = [
   '/meetings/onboarding/deep-dive/working-rules.md',
-  '/meetings/onboarding/deep-dive/time-and-priorities.md',
+  '/meetings/onboarding/deep-dive/priorities.md',
   '/meetings/onboarding/deep-dive/writing-voice.md',
 ];
 
@@ -230,7 +230,7 @@ describe('runDeepDive', () => {
     const fenced = /^```json\n([\s\S]*)\n```\n?$/.exec(created.body);
     expect(fenced).not.toBeNull();
     const stored = JSON.parse(fenced![1]!) as { version: number; coverage: { messagesRead: number } };
-    expect(stored.version).toBe(1);
+    expect(stored.version).toBe(2);
     expect(stored.coverage.messagesRead).toBe(3);
 
     // The scan's numbers are recorded on the way through drafting.
@@ -288,13 +288,25 @@ describe('runDeepDive', () => {
   });
 
   it('fails the run on a malformed stored summary, without backfilling or drafting', async () => {
-    const t = setup({ openTask: true, docs: { [SUMMARY_PATH]: summaryDoc({ version: 2, correspondents: 'x' }) } });
+    const t = setup({ openTask: true, docs: { [SUMMARY_PATH]: summaryDoc({ version: 3, correspondents: 'x' }) } });
     await t.seed(drafting);
     await runDeepDive(t.deps, drafting);
     expect(await t.read()).toMatchObject({ status: 'failed', error: expect.stringMatching(/history summary is malformed/) });
     expect(t.contactService.resolveByChannelIdentity).not.toHaveBeenCalled();
     expect(t.draft).not.toHaveBeenCalled();
     expect(t.notifyOperator).toHaveBeenCalledWith('onb-1', 'deep_dive_failed');
+  });
+
+  it('reads a version 1 summary stored before workstreams existed, and fails a version 2 one without them', async () => {
+    const t = setup({ docs: { [SUMMARY_PATH]: summaryDoc() } });
+    await t.seed(drafting);
+    await runDeepDive(t.deps, drafting);
+    expect(await t.read()).toMatchObject({ status: 'delivered' });
+
+    const v2 = setup({ docs: { [SUMMARY_PATH]: summaryDoc(summary({ version: 2 })) } });
+    await v2.seed(drafting);
+    await runDeepDive(v2.deps, drafting);
+    expect(await v2.read()).toMatchObject({ status: 'failed', error: expect.stringMatching(/malformed \(workstreams\)/) });
   });
 
   it('reads a stored summary saved with CRLF line endings', async () => {
@@ -336,14 +348,14 @@ describe('runDeepDive', () => {
       expect(t.workingDocsRepo.create).toHaveBeenCalledWith({
         path,
         type: 'deep-dive-draft',
-        frontmatter: { title: ['Working rules (draft)', 'Time and priorities (draft)', 'Writing voice (draft)'][i], editable_by: 'console' },
+        frontmatter: { title: ['Working rules (draft)', 'Priorities (draft)', 'Writing voice (draft)'][i], editable_by: 'console' },
         body: expect.any(String),
         taskId: null,
       });
     }
     expect(DRAFT_PATHS).toEqual({
       'working-rules': ALL_DRAFTS[0],
-      'time-and-priorities': ALL_DRAFTS[1],
+      priorities: ALL_DRAFTS[1],
       'writing-voice': ALL_DRAFTS[2],
     });
   });
@@ -561,7 +573,7 @@ describe('runDeepDive', () => {
     await t.seed(resumed);
     await runDeepDive(t.deps, resumed);
     expect(t.draft).toHaveBeenCalledTimes(2);
-    expect(t.draft.mock.calls.map((c) => c[2])).toEqual([['time-and-priorities'], ['writing-voice']]);
+    expect(t.draft.mock.calls.map((c) => c[2])).toEqual([['priorities'], ['writing-voice']]);
     expect(await t.read()).toMatchObject({ status: 'delivered', draftPaths: ALL_DRAFTS, spendUsd: 1.5 });
   });
 
@@ -650,7 +662,7 @@ describe('runDeepDive', () => {
     const t = setup({
       openTask: true,
       docs: { [SUMMARY_PATH]: summaryDoc(), [first]: { path: first, body: '# d', version: 1 } },
-      draft: async () => { throw new DraftError('deep-dive draft "time-and-priorities" failed: empty response', 0); },
+      draft: async () => { throw new DraftError('deep-dive draft "priorities" failed: empty response', 0); },
     });
     const resumed = { ...drafting, backfilled: 2, draftPaths: [first] };
     await t.seed(resumed);
@@ -1042,7 +1054,7 @@ describe('runDeepDive voice calibration stage (#2802)', () => {
     const calibrate = calibrated('# calibrated voice');
     const t = setup({ openTask: true, docs: { [SUMMARY_PATH]: summaryDoc(), [VOICE]: { path: VOICE, body: '# writing-voice', version: 1 } }, calibrate });
     const resumed = { ...drafting, backfilled: 2, draftPaths: ALL_DRAFTS, spendUsd: 3, calibration: record({ status: 'running', spendUsd: 0, calls: 0 }) };
-    for (const kind of ['working-rules', 'time-and-priorities']) t.docs.set(`${DIR}${kind}.md`, { path: `${DIR}${kind}.md`, body: `# ${kind}`, version: 1 });
+    for (const kind of ['working-rules', 'priorities']) t.docs.set(`${DIR}${kind}.md`, { path: `${DIR}${kind}.md`, body: `# ${kind}`, version: 1 });
     await t.seed(resumed);
     await runDeepDive(t.deps, resumed);
 
@@ -1080,7 +1092,7 @@ describe('runDeepDive voice calibration stage (#2802)', () => {
     const calibrate = calibrated('# again');
     const t = setup({ openTask: true, docs: { [SUMMARY_PATH]: summaryDoc(), [VOICE]: { path: VOICE, body: '# calibrated voice', version: 2 } }, calibrate });
     const resumed = { ...drafting, backfilled: 2, draftPaths: ALL_DRAFTS, calibration: record() };
-    for (const kind of ['working-rules', 'time-and-priorities']) t.docs.set(`${DIR}${kind}.md`, { path: `${DIR}${kind}.md`, body: `# ${kind}`, version: 1 });
+    for (const kind of ['working-rules', 'priorities']) t.docs.set(`${DIR}${kind}.md`, { path: `${DIR}${kind}.md`, body: `# ${kind}`, version: 1 });
     await t.seed(resumed);
     await runDeepDive(t.deps, resumed);
     expect(calibrate).not.toHaveBeenCalled();

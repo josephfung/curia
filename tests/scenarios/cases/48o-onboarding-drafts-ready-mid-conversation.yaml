@@ -83,13 +83,13 @@ tool_stubs:
           Nothing here is in effect until Avery confirms it.
 
           1. Newsletters from senders at example.com go to Later. Status: active
-    - match: { path: /meetings/onboarding/deep-dive/time-and-priorities.md }
+    - match: { path: /meetings/onboarding/deep-dive/priorities.md }
       return:
         found: true
-        path: /meetings/onboarding/deep-dive/time-and-priorities.md
+        path: /meetings/onboarding/deep-dive/priorities.md
         type: draft
         body: |
-          # Time and priorities (draft)
+          # Priorities (draft)
 
           1. The Toronto office launch.
           2. Hiring a head of operations.
@@ -110,12 +110,12 @@ tool_stubs:
         document_id: 1WrkRul2862DpDvQ8zTn4Kx7Vb3Mx9Pd5Hs1Vf6Yq3Je
         url: https://docs.google.com/document/d/1WrkRul2862DpDvQ8zTn4Kx7Vb3Mx9Pd5Hs1Vf6Yq3Je/edit
         path: /meetings/onboarding/deep-dive/working-rules.md
-    - match: { path: /meetings/onboarding/deep-dive/time-and-priorities.md }
+    - match: { path: /meetings/onboarding/deep-dive/priorities.md }
       return:
         action: created
         document_id: 1TmPri2862DpDvR5wLc2Hn8Zq4Kt7Xs3Mb9Fd1Gy6Ua
         url: https://docs.google.com/document/d/1TmPri2862DpDvR5wLc2Hn8Zq4Kt7Xs3Mb9Fd1Gy6Ua/edit
-        path: /meetings/onboarding/deep-dive/time-and-priorities.md
+        path: /meetings/onboarding/deep-dive/priorities.md
     - match: { path: /meetings/onboarding/deep-dive/writing-voice.md }
       return:
         action: created
