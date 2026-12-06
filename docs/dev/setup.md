@@ -167,7 +167,8 @@ step can be opened directly, so you can come back to what's left:
 
 1. **Who it's for:** yourself, or someone else (then your name and email, as Curia's
    operator), and the principal's name, title, email, timezone and pronouns.
-2. **Curia's name:** the assistant's name, title and email signature.
+2. **Curia's name:** the assistant's name, title and email signature. A new install
+   proposes `CURIA_ASSISTANT_NAME` from `.env` when it is set, else a suggested name.
 3. **Email, Messaging, Voice, Email & calendar:** each shows whether it works yet and
    what it needs. Messaging and Voice ask how Curia reaches the principal (the Curia
    app, Signal, text message or Slack; a call in the app or on Signal); the keys go in
