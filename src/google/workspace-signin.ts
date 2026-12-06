@@ -11,7 +11,8 @@
 // that was skipped at boot and drops any token the running one had cached for a stale sign-in.
 //
 // status() is the live check behind the Setup checklist's google_workspace step and the panel:
-// it refreshes the saved token against Google, so an install signed in by hand reads done too.
+// it refreshes the saved token against Google, so an install signed in by hand reads done too,
+// then makes one Drive call with it, so a Drive API left disabled reads as such (#2885).
 //
 // Never logged: the state, the code, the verifier, any token, the client secret.
 
@@ -31,6 +32,8 @@ import {
 export const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 export const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 export const GOOGLE_REVOKE_URL = 'https://oauth2.googleapis.com/revoke';
+/** The status check's Drive call (#2885): the cheapest one that needs the Drive API enabled. */
+export const GOOGLE_DRIVE_ABOUT_URL = 'https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)';
 
 const DRIVE = 'https://www.googleapis.com/auth/drive';
 const DOCS = 'https://www.googleapis.com/auth/documents';
@@ -82,6 +85,9 @@ export type WorkspaceSignInStatus =
   | { state: 'not_configured'; missing: string[] }
   | { state: 'not_signed_in' }
   | { state: 'token_rejected'; detail: string }
+  // Google accepts the sign-in, but Drive refused the check's call: most often the Drive API is
+  // not enabled in the OAuth client's Google Cloud project (#2885).
+  | { state: 'drive_unavailable'; detail: string }
   // `serverEnabled: false`: the token works, but the google-workspace MCP server is off in the
   // registry, so Curia has no Workspace tools. Absent when the registry was not asked.
   | { state: 'signed_in'; serverEnabled?: boolean };
@@ -194,6 +200,33 @@ const REJECTED_ERRORS: Record<string, string> = {
   invalid_client: 'Google does not recognise the OAuth client this sign-in was made with. Check the client ID and secret, then sign in as Curia again.',
   unauthorized_client: 'The OAuth client is not allowed to refresh this sign-in. Check the client in Google Cloud, then sign in as Curia again.',
 };
+
+/** A Google error reason is a short identifier; anything else is not repeated to the operator. */
+const REASON_RE = /^[A-Za-z_]{1,64}$/;
+
+/**
+ * The reasons and the Cloud project number in a Google API error body: `error.errors[].reason`
+ * (Drive v3), `error.details[].reason` and its `metadata.consumer` (`projects/<number>`), and the
+ * number in `error.message`. Only identifiers and digits come out, never free text.
+ */
+export function driveErrorFacts(body: unknown): { reasons: string[]; project: string | null } {
+  const error = (body as { error?: unknown } | null)?.error;
+  if (typeof error !== 'object' || error === null) return { reasons: [], project: null };
+  const e = error as { errors?: unknown; details?: unknown; message?: unknown };
+  const reasons: string[] = [];
+  let project: string | null = null;
+  for (const item of [...(Array.isArray(e.errors) ? e.errors : []), ...(Array.isArray(e.details) ? e.details : [])]) {
+    const entry = item as { reason?: unknown; metadata?: { consumer?: unknown } } | null;
+    if (typeof entry?.reason === 'string' && REASON_RE.test(entry.reason)) reasons.push(entry.reason);
+    const consumer = entry?.metadata?.consumer;
+    const m = typeof consumer === 'string' ? /^projects\/(\d{1,20})$/.exec(consumer) : null;
+    if (m) project = m[1]!;
+  }
+  if (project === null && typeof e.message === 'string') {
+    project = /\bproject (\d{1,20})\b/.exec(e.message)?.[1] ?? null;
+  }
+  return { reasons, project };
+}
 
 export class GoogleWorkspaceSignInService {
   private readonly fetchImpl: typeof fetch;
@@ -426,9 +459,17 @@ export class GoogleWorkspaceSignInService {
     if (result.kind === 'ok') {
       // Google omits `scope` on some refreshes; then the stored list is what was granted.
       const lacking = missingWorkspaceScopes(result.body.scope ?? (Array.isArray(saved.scopes) ? saved.scopes.join(' ') : ''));
-      status = lacking.length === 0
-        ? { state: 'signed_in' }
-        : { state: 'token_rejected', detail: 'The saved sign-in does not cover Drive, Docs and Sheets. Sign in as Curia again and leave every box ticked.' };
+      if (lacking.length > 0) {
+        status = { state: 'token_rejected', detail: 'The saved sign-in does not cover Drive, Docs and Sheets. Sign in as Curia again and leave every box ticked.' };
+      } else {
+        // A good token does not prove Drive answers: the API can be off in the client's project.
+        const drive = await this.driveCheck(result.body.access_token!);
+        if (drive !== null) {
+          // Not cached: once the operator enables the API, the next check must see it.
+          return drive;
+        }
+        status = { state: 'signed_in' };
+      }
     } else if (result.kind === 'rejected' && result.error !== undefined && (REJECTED_ERRORS[result.error] || result.status === 400 || result.status === 401)) {
       // Any 400/401 with an error code is Google refusing this sign-in (deleted_client, …), not an outage.
       status = {
@@ -447,6 +488,52 @@ export class GoogleWorkspaceSignInService {
   private async withServerState(status: WorkspaceSignInStatus): Promise<WorkspaceSignInStatus> {
     if (status.state !== 'signed_in' || !this.deps.mcpServer) return status;
     return { state: 'signed_in', serverEnabled: await this.deps.mcpServer.isEnabled() };
+  }
+
+  /**
+   * Ask Drive itself, as Curia, with the token the refresh just returned (#2885). Null when Drive
+   * answers; `drive_unavailable` when it refuses (a disabled API named as such, with the project's
+   * API page when Google names the project). Throws WorkspaceCheckUnavailableError when Drive
+   * cannot be asked or answers with a server error or a rate limit, as the refresh does.
+   */
+  private async driveCheck(accessToken: string): Promise<Extract<WorkspaceSignInStatus, { state: 'drive_unavailable' }> | null> {
+    let res: Response;
+    try {
+      res = await this.fetchImpl(GOOGLE_DRIVE_ABOUT_URL, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        signal: AbortSignal.timeout(15_000),
+      });
+    } catch (err) {
+      this.deps.logger.warn({ errName: err instanceof Error ? err.name : typeof err }, 'google workspace: Drive unreachable for the status check');
+      throw new WorkspaceCheckUnavailableError('Google Drive could not be reached for the sign-in check.');
+    }
+    if (res.ok) return null;
+    if (res.status === 429 || res.status >= 500) {
+      throw new WorkspaceCheckUnavailableError(`Google Drive could not complete the sign-in check (HTTP ${res.status}).`);
+    }
+    let body: unknown = null;
+    try {
+      body = await res.json();
+    } catch (err) {
+      // No reason to report, only the status.
+      this.deps.logger.warn({ status: res.status, errName: err instanceof Error ? err.name : typeof err }, 'google workspace: Drive answered non-JSON');
+    }
+    const { reasons, project } = driveErrorFacts(body);
+    this.deps.logger.warn({ status: res.status, reasons }, 'google workspace: Drive refused the status check');
+    if (reasons.includes('accessNotConfigured') || reasons.includes('SERVICE_DISABLED')) {
+      const where = project !== null
+        ? ` Enable it at https://console.cloud.google.com/apis/library/drive.googleapis.com?project=${project}`
+        : ' Enable it in the Google Cloud project that holds Curia’s OAuth client';
+      return {
+        state: 'drive_unavailable',
+        detail: `The Google Drive API is not enabled for Curia’s OAuth client.${where} (and the Docs and Sheets APIs too), then check again.`,
+      };
+    }
+    const reason = reasons[0] !== undefined ? ` ${reasons[0]}` : '';
+    return {
+      state: 'drive_unavailable',
+      detail: `Google Drive refused Curia’s sign-in check (HTTP ${res.status}${reason}). Check the Drive API and the OAuth client in Google Cloud, then sign in as Curia again.`,
+    };
   }
 
   /** Delete states lapsed or spent over an hour ago. Returns the number removed. */

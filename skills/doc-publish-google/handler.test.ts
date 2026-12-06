@@ -3,6 +3,8 @@ import type { ToolContext } from '../../src/skills/types.js';
 import type { UpdateWorkingDocParams, WorkingDocRow, WorkingDocWriteResult } from '../../src/db/working-docs-repo.js';
 import { createHash } from 'node:crypto';
 import { createSilentLogger } from '../../src/logger.js';
+import { DRAFT_PATHS } from '../../src/onboarding/deep-dive/paths.js';
+import { EDITABLE_BY_CONSOLE, EDITABLE_BY_KEY } from '../../src/memory/console-only-docs.js';
 
 const drive = vi.hoisted(() => ({
   create: vi.fn(),
@@ -146,11 +148,42 @@ describe('doc-publish-google — input and document checks', () => {
     expect(result).toEqual({ success: false, error: expect.stringContaining('no body') });
   });
 
-  it('refuses a console-only document (it cannot record the Doc there)', async () => {
-    const repo = makeRepo(makeDoc({ frontmatter: { editable_by: 'console' } }));
+  it('publishes a console-only deep-dive draft, recording only the Doc and keeping the body and editable_by (#2885)', async () => {
+    // The draft as the deep dive writes it (run.ts writeConsoleOnlyDoc).
+    const path = DRAFT_PATHS['working-rules'];
+    const draftBody = '# Working rules (draft)\n\nNothing here is in effect yet.\n';
+    const repo = makeRepo(makeDoc({
+      path,
+      type: 'draft',
+      body: draftBody,
+      frontmatter: { title: 'Working rules', [EDITABLE_BY_KEY]: EDITABLE_BY_CONSOLE },
+    }));
+    drive.create.mockResolvedValueOnce({ data: { id: 'gdoc-rules', webViewLink: 'https://docs.google.com/document/d/gdoc-rules/edit', mimeType: GDOC } });
+
+    const result = await new DocPublishGoogleHandler().execute(makeCtx(repo, { path }));
+
+    expect(result).toMatchObject({ success: true, data: { action: 'created', document_id: 'gdoc-rules', path } });
+    expect(drive.create.mock.calls[0]![0].media).toEqual({ mimeType: 'text/markdown', body: draftBody });
+    // The only write is the frontmatter record: no body, and editable_by kept as it was.
+    expect(repo.updates).toHaveLength(1);
+    expect(repo.updates[0]!.body).toBeUndefined();
+    expect(repo.current!.body).toBe(draftBody);
+    expect(repo.current!.frontmatter).toEqual({
+      title: 'Working rules',
+      [EDITABLE_BY_KEY]: EDITABLE_BY_CONSOLE,
+      google_doc: expect.objectContaining({ id: 'gdoc-rules' }),
+    });
+  });
+
+  it('republishes a console-only document to its recorded Doc', async () => {
+    const repo = makeRepo(makeDoc({ frontmatter: { [EDITABLE_BY_KEY]: EDITABLE_BY_CONSOLE, google_doc: RECORD } }));
+    drive.get.mockResolvedValueOnce({ data: { id: 'gdoc-1', mimeType: GDOC, trashed: false, appProperties: { curiaDocumentId: DOC_ID }, webViewLink: RECORD.url } });
+    drive.update.mockResolvedValueOnce({ data: { id: 'gdoc-1', webViewLink: RECORD.url, mimeType: GDOC } });
+
     const result = await new DocPublishGoogleHandler().execute(makeCtx(repo, { path: PATH }));
-    expect(result).toEqual({ success: false, error: expect.stringContaining('console') });
-    expect(drive.create).not.toHaveBeenCalled();
+
+    expect(result).toMatchObject({ success: true, data: { action: 'updated' } });
+    expect(repo.current!.frontmatter[EDITABLE_BY_KEY]).toBe(EDITABLE_BY_CONSOLE);
   });
 
   it('refuses a /shared/ document the calling agent does not declare', async () => {

@@ -27,7 +27,8 @@ export type CompletionCheck =
   | { type: 'voice_route_ready' }
   // Mailbox sign-in through Nylas is usable: key, https origin, callback and Google connector (#2361).
   | { type: 'nylas_signin_ready' }
-  // Curia is signed in to Google Workspace and Google still accepts the saved token (#2683).
+  // Curia is signed in to Google Workspace, Google still accepts the saved token (#2683), and
+  // Drive answers a call made with it (#2885).
   | { type: 'google_workspace_signed_in' }
   // At least one live principal mailbox whose last health canary passed (#2475).
   | { type: 'principal_mailbox_ready' }
@@ -327,6 +328,7 @@ export async function evaluateChecklist(catalog: CatalogTask[], deps: SetupCheck
           case 'not_configured': return { done: false, detail: `Add ${r.missing.join(', ')}.` };
           case 'not_signed_in': return { done: false, detail: 'Sign in as Curia with Google.' };
           case 'token_rejected': return { done: false, detail: r.detail };
+          case 'drive_unavailable': return { done: false, detail: r.detail };
         }
         break;
       }

@@ -60,6 +60,7 @@ describe('GoogleWorkspaceSignIn', () => {
     ['signed_in', {}, /Signed in as Curia/, 'Sign in as Curia again'],
     ['not_signed_in', {}, /Not signed in yet/, 'Sign in as Curia'],
     ['token_rejected', { detail: 'Google no longer accepts it.' }, /Google no longer accepts it\./, 'Sign in as Curia'],
+    ['drive_unavailable', { detail: 'The Google Drive API is not enabled.' }, /Google Drive API is not enabled\./, 'Sign in as Curia'],
   ])('reports %s', async (state, extra, line, label) => {
     const seen: string[] = [];
     statusThen({ state, ...extra });
