@@ -69,7 +69,7 @@ import {
   BAND_RULES, describePiiLabels, plainReviewReasons, type BandReviewAsk, type BandReviewReport, type BandReviewSignals, type BandSendReview,
   type DraftAuthor,
 } from '../dispatch/band-send-review.js';
-import type { OutboundNotificationRequest, OutboundNotificationUndeliveredPayload } from '../bus/events.js';
+import type { NotificationAudience, OutboundNotificationRequest, OutboundNotificationUndeliveredPayload } from '../bus/events.js';
 import type { NotificationRecipientDeps } from '../notifications/recipients.js';
 import { resolveNotificationRecipient } from '../notifications/recipients.js';
 import { notificationAudience } from '../notifications/audience.js';
@@ -1458,6 +1458,13 @@ export class OutboundGateway {
       humanApproved?: boolean;
       isSystemNotification?: boolean;
       /**
+       * Who a system notice is for (NOTIFICATION_AUDIENCES), as the outbound.notification event
+       * carries it (#2885). With `isSystemNotification` and `operator`, an email to that one
+       * address skips the Stage 2 audience-leak judge: the operator is the audience for Curia's
+       * own status. Ignored on any other send; every other check still runs.
+       */
+      systemNoticeAudience?: NotificationAudience;
+      /**
        * The pending approval this send is (#2744). A queued send stores it, and the flush
        * binds the provider message id to that row, so a reaction resolves it without the
        * body carrying an approval number. Ignored on a direct send: the caller binds that.
@@ -2100,6 +2107,11 @@ export class OutboundGateway {
         recipients,
         principalIncluded,
         principalIsSoleRecipient,
+        // An operator notice to the operator alone (#2885): Stage 2 skips it, nothing else does.
+        ...(options?.isSystemNotification === true && options.systemNoticeAudience === 'operator'
+          && request.channel === 'email' && recipients.length === 1 && !principalIncluded
+          ? { operatorNotice: true }
+          : {}),
         // The send's gating (#2312): the filter's tier-keyed rules follow it, not its constructed value.
         gating,
       });

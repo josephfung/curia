@@ -324,7 +324,10 @@ value — so the secret does not re-leak into the `outbound.blocked` audit event
 - **Skip rule.** The judge is **short-circuited before any model call** when the principal is
   the SOLE recipient (a private channel). The judge model therefore only ever sees messages
   with at least one non-principal recipient, and the prompt does not reason about the
-  principal-sole case. Principal + third parties → judge runs.
+  principal-sole case. Principal + third parties → judge runs. It is also skipped for an
+  **operator notice**: a system notification routed to the operator (ADR-068) and addressed
+  to that one address, whose subject is Curia's own status (#2885). Stage 1 and Stage 2.5
+  still run on it.
 - **Model.** Configurable via `filter.llmJudge.model` (default `claude-haiku-5-5`).
   Operators are strongly encouraged to use a different vendor/family than the agent tiers
   so an attack crafted for the coordinator cannot also fool the reviewer.
@@ -332,7 +335,7 @@ value — so the secret does not re-leak into the `outbound.blocked` audit event
   unreachable (timeout / API error) fails open (message delivered, Stage-1-only); a live
   model that returns an unparseable verdict fails closed (blocked). `open`/`closed` force
   uniform behavior. Every Stage-2 decision publishes an `outbound.judge` audit event with
-  outcome `judged_pass` | `judged_block` | `skipped_principal_sole` | `failed_open` |
+  outcome `judged_pass` | `judged_block` | `skipped_principal_sole` | `skipped_operator_notice` | `failed_open` |
   `failed_closed`, plus a `reasonCode` (`audience_leak` | `unreachable` | `unparseable`)
   so a fail-open/closed outage is distinguishable from a real leak verdict without
   correlating `llm.call` rows (#1911). Alarm surface is the audit row + existing

@@ -582,7 +582,7 @@ describe('EmailAdapter — outbound.notification subscriber', () => {
       to: CEO_EMAIL,
       subject: 'Action needed — blocked outbound reply',
     }));
-    expect(sendCall[1]).toEqual({ skipNotificationOnBlock: true, isSystemNotification: true });
+    expect(sendCall[1]).toEqual({ skipNotificationOnBlock: true, isSystemNotification: true, systemNoticeAudience: 'principal' });
 
     await adapter.stop();
   });

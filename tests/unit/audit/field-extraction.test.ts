@@ -416,6 +416,12 @@ describe('extractStructuredFields', () => {
     ).outcome).toBe('success');
     expect(extractStructuredFields(
       'outbound.judge',
+      { conversationId: 'system', channelId: 'email', outcome: 'skipped_operator_notice' },
+      'evt-8b',
+      logger,
+    ).outcome).toBe('success');
+    expect(extractStructuredFields(
+      'outbound.judge',
       { conversationId: 'c1', channelId: 'email', outcome: 'judged_block', failMode: 'split', reasonCode: 'audience_leak' },
       'evt-9',
       logger,

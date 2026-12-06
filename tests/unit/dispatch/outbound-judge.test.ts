@@ -301,6 +301,25 @@ describe('OutboundLlmJudge', () => {
       expect(ev?.payload?.reasonCode).toBeUndefined();
     });
 
+    it('emits skipped_operator_notice, without calling the model, for a notice to the operator (#2885)', async () => {
+      const provider = providerReturning(textResponse('{"leak": true, "reason": "discloses internal system status"}'));
+      const { judge, bus } = makeJudge(provider);
+      const findings = await judge.review({
+        content: 'Curia wrote its drafts but could not hand them over for review.',
+        recipients: [{ email: 'operator@example.com', isPrincipal: false }],
+        principalIncluded: false,
+        principalIsSoleRecipient: false,
+        operatorNotice: true,
+        conversationId: '',
+        channelId: 'email',
+      });
+      expect(findings).toEqual([]);
+      expect(provider.chat).not.toHaveBeenCalled();
+      const ev = judgeEvents(bus)[0];
+      expect(ev?.payload?.outcome).toBe('skipped_operator_notice');
+      expect(ev?.payload?.failMode).toBeUndefined();
+    });
+
     it('emits failed_open (not silence) when unreachable under failMode: split, and still delivers', async () => {
       const errorResponse: LLMResponse = { type: 'error', error: { message: 'boom', type: 'PROVIDER_ERROR' } as never };
       const { judge, bus } = makeJudge(providerReturning(errorResponse), { failMode: 'split' });
