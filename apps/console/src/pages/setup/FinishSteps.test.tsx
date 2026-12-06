@@ -88,6 +88,33 @@ describe('StartStep — Not right now', () => {
       'Onboarding is Dana’s first conversation with Curia. It’s required before Curia acts for them. Start it from the dashboard when they’re ready. Curia won’t contact them until you do.',
     );
   });
+
+  it('asks “Skip onboarding for now?” with Go back and Skip onboarding, spaced apart (#2888)', async () => {
+    const calls: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+      calls.push(path);
+      return new Response(JSON.stringify({ status: 409 }), { status: 409, headers: { 'content-type': 'application/json' } });
+    }));
+    await render('other');
+    await clickButton('Not right now');
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(dialog.textContent).toContain('Skip onboarding for now?');
+    // Both buttons sit in one actions row, which the stylesheet spaces (.modal-actions gap).
+    const actions = dialog.querySelector('.modal-footer .modal-actions')!;
+    expect(Array.from(actions.querySelectorAll('button')).map((b) => b.textContent)).toEqual(['Go back', 'Skip onboarding']);
+    await clickButton('Skip onboarding');
+    expect(calls).toEqual(['/api/setup/complete']);
+  });
+
+  it('Go back closes the dialog without finishing Setup', async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    await render('self');
+    await clickButton('Not right now');
+    await clickButton('Go back');
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
+  });
 });
 
 describe('StartStep — Start onboarding', () => {
@@ -110,6 +137,8 @@ describe('StartStep — Start onboarding', () => {
     await clickButton('Start onboarding');
     const dialog = document.querySelector('[role="dialog"]')!;
     expect(dialog.textContent).toContain('Email triage is already on.');
+    // The same spaced actions row as the skip dialog (#2888).
+    expect(Array.from(dialog.querySelectorAll('.modal-footer .modal-actions button')).map((b) => b.textContent)).toEqual(['Cancel', 'Start onboarding']);
     const confirm = Array.from(dialog.querySelectorAll('button')).find((b) => b.textContent === 'Start onboarding')!;
     await act(async () => { confirm.click(); });
     await act(async () => { await new Promise((r) => setTimeout(r, 0)); });

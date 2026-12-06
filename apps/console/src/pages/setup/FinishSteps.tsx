@@ -250,10 +250,10 @@ export function WorkingPrincipalDialog(props: {
       title="Start onboarding anyway?"
       onClose={props.onCancel}
       footer={(
-        <>
+        <div className="modal-actions">
           <button type="button" className="btn" data-autofocus onClick={props.onCancel}>Cancel</button>
           <button type="button" className="btn btn-primary" onClick={props.onConfirm}>Start onboarding</button>
-        </>
+        </div>
       )}
     >
       <p>Curia already looks in use:</p>
@@ -458,13 +458,13 @@ export function StartStep(props: {
       )}
       {notNow && (
         <Modal
-          title="Not right now?"
+          title="Skip onboarding for now?"
           onClose={() => setNotNow(false)}
           footer={(
-            <>
-              <button type="button" className="btn" data-autofocus onClick={() => setNotNow(false)}>Back</button>
-              <button type="button" className="btn btn-primary" onClick={() => void notRightNow()}>Finish Setup</button>
-            </>
+            <div className="modal-actions">
+              <button type="button" className="btn" data-autofocus onClick={() => setNotNow(false)}>Go back</button>
+              <button type="button" className="btn btn-primary" onClick={() => void notRightNow()}>Skip onboarding</button>
+            </div>
           )}
         >
           <p>{notRightNowText(props.setupFor, props.principal)}</p>
