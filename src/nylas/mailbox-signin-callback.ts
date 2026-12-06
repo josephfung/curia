@@ -480,7 +480,11 @@ async function writeCuria(
     // so no write, no audit and no restart. Unless Curia booted with no key (#2888): then no
     // mailbox is served yet, and only a restart starts it.
     if (stored === grantId && existing.enabled) {
-      return done('reconnected', bootHadNoNylasKey(deps.boot) ? { restartScheduled: true } : {});
+      if (!bootHadNoNylasKey(deps.boot)) return done('reconnected');
+      // A mailbox added another way (a pasted grant ID) leaves the channel off; nothing has been
+      // served on this boot, so turning it on overrides no choice an operator saw take effect.
+      await turnOnEmailChannel(deps, log);
+      return done('reconnected', { restartScheduled: true });
     }
     if (stored !== grantId) {
       // Grant first, then enable: a failed vault write leaves the account as it was.

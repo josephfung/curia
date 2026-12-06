@@ -905,6 +905,18 @@ describeIf('mailbox sign-in callback', () => {
     const res = await handleMailboxSignInCallback({ state: await token({ target: 'curia', expectedEmail: null, origin: false }), code: 'code-1' }, deps);
     expect(res).toMatchObject({ outcome: 'reconnected', restartScheduled: true });
     expect(scheduleRestart).toHaveBeenCalledOnce();
+    // A mailbox added another way (a pasted grant ID) may have left the channel off; nothing has
+    // been served on this boot, so the channel goes on before the restart too.
+    expect(turnOnEmailChannel).toHaveBeenCalledOnce();
+  });
+
+  it('a reconnect on a boot that had a key leaves the email channel as it is', async () => {
+    await repo.create({ name: 'curia', selfEmail: 'assistant@office.com' });
+    vault.set(emailAccountGrantSecretName('curia'), 'grant-curia-0006');
+    nylasGrant('code-1', 'grant-curia-0040', 'assistant@office.com');
+    const res = await handleMailboxSignInCallback({ state: await token({ target: 'curia', expectedEmail: null, origin: false }), code: 'code-1' }, deps);
+    expect(res).toMatchObject({ outcome: 'reconnected', restartScheduled: true });
+    expect(turnOnEmailChannel).not.toHaveBeenCalled();
   });
 
   it('a restart that cannot be scheduled is reported as not scheduled', async () => {
