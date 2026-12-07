@@ -150,4 +150,46 @@ describe('SavedValueField', () => {
     expect(field('API key').querySelector('input')).toBeNull();
     expect(document.activeElement).toBe(field('API key').querySelector('button'));
   });
+
+  it('clicking the row\'s Save button also returns focus to Replace', async () => {
+    function Harness(): ReactNode {
+      const [value, setValue] = useState('');
+      return <SavedValueField label="API key" saved secret value={value} onChange={setValue} onSave={() => setValue('')} />;
+    }
+    await render(<Harness />);
+    act(() => { field('API key').querySelector('button')!.click(); });
+    type('API key', 'KEY_2');
+    const save = [...field('API key').querySelectorAll('button')].find((b) => b.textContent === 'Save')!;
+    act(() => { save.focus(); });
+    await act(async () => { save.click(); });
+    expect(field('API key').querySelector('input')).toBeNull();
+    expect(document.activeElement).toBe(field('API key').querySelector('button'));
+  });
+
+  it('a first save does not pull focus back once the user has tabbed to another control', async () => {
+    let clearValue = (): void => {};
+    let markSaved = (): void => {};
+    function Harness(): ReactNode {
+      const [value, setValue] = useState('');
+      const [saved, setSaved] = useState(false);
+      clearValue = () => setValue('');
+      markSaved = () => setSaved(true);
+      return (
+        <>
+          <SavedValueField label="API key" saved={saved} secret value={value} onChange={setValue} />
+          <button type="button" id="elsewhere">Elsewhere</button>
+        </>
+      );
+    }
+    await render(<Harness />);
+    type('API key', 'KEY_1');
+    act(() => { field('API key').querySelector('input')!.focus(); });
+    // The parent clears the value (save landed) before the status reload marks the field saved.
+    act(() => { clearValue(); });
+    const elsewhere = document.getElementById('elsewhere')!;
+    act(() => { elsewhere.focus(); });
+    await act(async () => { markSaved(); });
+    expect(field('API key').querySelector('input')).toBeNull();
+    expect(document.activeElement).toBe(elsewhere);
+  });
 });

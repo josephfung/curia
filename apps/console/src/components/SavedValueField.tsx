@@ -51,8 +51,9 @@ export function SavedValueField(props: SavedValueFieldProps): JSX.Element {
   const inputRef = useRef<HTMLInputElement>(null);
   const replaceRef = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef(false);
-  // Whether the input holds focus. A blur with no relatedTarget is also what removal looks like
-  // in some browsers, so only a blur that moves focus somewhere clears it.
+  // Whether focus is inside the editor (the input or its Save/Cancel buttons). A blur with no
+  // relatedTarget is also what removal looks like in some browsers, so only a blur that moves
+  // focus outside the editor clears it.
   const inputFocused = useRef(false);
   // The last value this field reported. A parent that clears it (the save landed) is not a
   // keystroke, so the row closes. Deleting the text goes through emit, which matches, so the
@@ -137,7 +138,17 @@ export function SavedValueField(props: SavedValueFieldProps): JSX.Element {
         {label}
         {!saved && hint ? <> {hint}</> : null}
       </label>
-      <div className="saved-value-edit">
+      <div
+        className="saved-value-edit"
+        onFocus={() => { inputFocused.current = true; }}
+        onBlur={(e) => {
+          // Focus moved outside the editor: that is the user's choice, so no pending restore may undo it.
+          if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget as Node)) {
+            inputFocused.current = false;
+            returnFocus.current = false;
+          }
+        }}
+      >
         <input
           ref={inputRef}
           id={inputId}
@@ -147,8 +158,6 @@ export function SavedValueField(props: SavedValueFieldProps): JSX.Element {
           readOnly={saving}
           placeholder={saved ? undefined : placeholder}
           onChange={(e) => emit(e.target.value)}
-          onFocus={() => { inputFocused.current = true; }}
-          onBlur={(e) => { if (e.relatedTarget) inputFocused.current = false; }}
         />
         {onSave && (
           <button type="submit" className="btn btn-secondary btn-sm" disabled={saving || value.length === 0}>

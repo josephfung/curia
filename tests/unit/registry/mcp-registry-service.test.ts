@@ -220,6 +220,29 @@ describe('McpRegistryService', () => {
     }
   });
 
+  it('list(): a key a skill lists in secrets, or a channel marks secret, is secret even when a server declares secret: false', async () => {
+    const OPEN: McpStdioServerEntry = {
+      name: 'c-server', transport: 'stdio', command: './cmd', action_risk: 'low',
+      secrets: [
+        { key: 'crm_api_key', label: 'CRM', required: false, secret: false, inject: { env: 'A' } },
+        { key: 'channel.sms.api_key', label: 'SMS', required: false, secret: false, inject: { env: 'B' } },
+        { key: 'display_name', label: 'Name', required: false, secret: false, inject: { env: 'C' } },
+      ],
+    };
+    const svc = new McpRegistryService(
+      makeRepo(), [OPEN],
+      makeSecrets({ crm_api_key: 'crm-live', 'channel.sms.api_key': 'sms-live', display_name: 'Ada' }),
+      () => ['crm_api_key'],
+    );
+    const [entry] = await svc.list();
+    const [crm, sms, name] = entry!.secretFields;
+    expect(crm).toMatchObject({ secret: true, configured: true });
+    expect(crm).not.toHaveProperty('preview');
+    expect(sms).toMatchObject({ secret: true, configured: true });
+    expect(sms).not.toHaveProperty('preview');
+    expect(name).toMatchObject({ secret: false, preview: 'Ada' });
+  });
+
   it('uninstall(): never deletes a platform key a server also declares', async () => {
     const WITH_PROVIDER: McpStdioServerEntry = {
       name: 'llm-bridge', transport: 'stdio', command: './cmd', action_risk: 'low',
