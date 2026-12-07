@@ -51,6 +51,9 @@ export function SavedValueField(props: SavedValueFieldProps): JSX.Element {
   const inputRef = useRef<HTMLInputElement>(null);
   const replaceRef = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef(false);
+  // Whether the input holds focus. A blur with no relatedTarget is also what removal looks like
+  // in some browsers, so only a blur that moves focus somewhere clears it.
+  const inputFocused = useRef(false);
   // The last value this field reported. A parent that clears it (the save landed) is not a
   // keystroke, so the row closes. Deleting the text goes through emit, which matches, so the
   // input stays open until Cancel or a save.
@@ -62,7 +65,8 @@ export function SavedValueField(props: SavedValueFieldProps): JSX.Element {
     emitted.current = value;
     if (value === '') {
       // The save landed and the row closes: keep keyboard focus on the row if it was in the input.
-      if (document.activeElement === inputRef.current) returnFocus.current = true;
+      // The input is already gone by now, so focus is read from the flag its focus/blur handlers keep.
+      if (inputFocused.current) returnFocus.current = true;
       setReplacing(false);
     }
   }, [value]);
@@ -71,12 +75,18 @@ export function SavedValueField(props: SavedValueFieldProps): JSX.Element {
     if (replacing) inputRef.current?.focus();
   }, [replacing]);
 
+  // Runs when the row closes by any path: Cancel, or a save that cleared a field that was never
+  // in replace mode (a first save), where `replacing` does not change.
+  const clearedByParent = saved && value === '' && emitted.current !== '';
+  const open = !clearedByParent && (!saved || replacing || value !== '');
   useEffect(() => {
-    if (!replacing && returnFocus.current) {
+    if (open) return;
+    inputFocused.current = false;
+    if (returnFocus.current) {
       returnFocus.current = false;
       replaceRef.current?.focus();
     }
-  }, [replacing]);
+  }, [open]);
 
   function emit(next: string): void {
     emitted.current = next;
@@ -95,8 +105,6 @@ export function SavedValueField(props: SavedValueFieldProps): JSX.Element {
     onSave();
   }
 
-  const clearedByParent = saved && value === '' && emitted.current !== '';
-  const open = !clearedByParent && (!saved || replacing || value !== '');
   // secret wins even if a caller passed a preview: the value must not reach the DOM.
   const shown = secret || !preview?.trim() ? undefined : savedPreviewText(preview);
   const rootClass = ['saved-value-field', className].filter(Boolean).join(' ');
@@ -138,6 +146,8 @@ export function SavedValueField(props: SavedValueFieldProps): JSX.Element {
           value={value}
           placeholder={saved ? undefined : placeholder}
           onChange={(e) => emit(e.target.value)}
+          onFocus={() => { inputFocused.current = true; }}
+          onBlur={(e) => { if (e.relatedTarget) inputFocused.current = false; }}
         />
         {onSave && (
           <button type="submit" className="btn btn-secondary btn-sm" disabled={saving || value.length === 0}>

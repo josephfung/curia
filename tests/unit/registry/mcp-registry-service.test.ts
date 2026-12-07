@@ -192,6 +192,23 @@ describe('McpRegistryService', () => {
     expect(secrets.delete).not.toHaveBeenCalledWith('google_oauth_client_id');
   });
 
+  it('list(): a key any server declares secret is secret, with no preview, on every entry', async () => {
+    const SECRET_DECL: McpStdioServerEntry = {
+      name: 'a-server', transport: 'stdio', command: './cmd', action_risk: 'low',
+      secrets: [{ key: 'shared_key', label: 'Key', required: true, secret: true, inject: { env: 'K' } }],
+    };
+    const OPEN_DECL: McpStdioServerEntry = {
+      name: 'b-server', transport: 'stdio', command: './cmd', action_risk: 'low',
+      secrets: [{ key: 'shared_key', label: 'Key', required: true, secret: false, inject: { env: 'K' } }],
+    };
+    const svc = new McpRegistryService(makeRepo(), [SECRET_DECL, OPEN_DECL], makeSecrets({ shared_key: 'hunter2' }));
+    const entries = await svc.list();
+    for (const entry of entries) {
+      expect(entry.secretFields[0]).toMatchObject({ secret: true, configured: true });
+      expect(entry.secretFields[0]).not.toHaveProperty('preview');
+    }
+  });
+
   it('uninstall(): never deletes a platform key a server also declares', async () => {
     const WITH_PROVIDER: McpStdioServerEntry = {
       name: 'llm-bridge', transport: 'stdio', command: './cmd', action_risk: 'low',

@@ -40,7 +40,16 @@ export class McpRegistryService {
     let requiredResolvable = true;
     let vaultReadFailed = false;
 
+    // Servers can share a vault key. A key any server's declaration treats as secret is secret
+    // for every entry that lists it, so a second declaration with `secret: false` cannot expose it.
+    const secretKeys = new Set(
+      this.servers.flatMap(s => (s.transport === 'stdio' ? (s.secrets ?? []) : []))
+        .filter(d => d.secret !== false)
+        .map(d => d.key),
+    );
+
     for (const decl of decls) {
+      const isSecret = decl.secret !== false || secretKeys.has(decl.key);
       let configured = false;
       let preview: string | undefined;
       try {
@@ -48,7 +57,7 @@ export class McpRegistryService {
         configured = !!value;
         // Only an explicit `secret: false` is shown. A secret, or a declaration that doesn't say,
         // never has its value copied onto the status the console receives.
-        if (decl.secret === false && value) preview = value;
+        if (!isSecret && value) preview = value;
       } catch (err) {
         // Vault read failure: treat as unconfigured so list() stays functional (don't crash
         // the whole MCP page on a transient vault error), but track the failure so enable()
@@ -61,7 +70,7 @@ export class McpRegistryService {
       fields.push({
         key: decl.key,
         label: decl.label,
-        secret: decl.secret !== false,
+        secret: isSecret,
         configured,
         ...(preview ? { preview } : {}),
       });

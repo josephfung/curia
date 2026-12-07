@@ -123,5 +123,29 @@ describe('SavedValueField', () => {
     expect(onSave).toHaveBeenCalledWith('KEY_2');
     expect(field('API key').querySelector('input')).toBeNull();
     expect(field('API key').textContent).toContain('Saved');
+    expect(document.activeElement).toBe(field('API key').querySelector('button'));
+  });
+
+  it('first save of an empty field moves focus to Replace', async () => {
+    function Harness(): ReactNode {
+      const [value, setValue] = useState('');
+      const [saved, setSaved] = useState(false);
+      return (
+        <SavedValueField
+          label="API key"
+          saved={saved}
+          secret
+          value={value}
+          onChange={setValue}
+          onSave={() => { setSaved(true); setValue(''); }}
+        />
+      );
+    }
+    await render(<Harness />);
+    type('API key', 'KEY_1');
+    act(() => { field('API key').querySelector('input')!.focus(); });
+    await act(async () => { (field('API key') as HTMLFormElement).requestSubmit(); });
+    expect(field('API key').querySelector('input')).toBeNull();
+    expect(document.activeElement).toBe(field('API key').querySelector('button'));
   });
 });
