@@ -1,6 +1,6 @@
 # Case 48t (#2910): the principal names someone unprompted during "Tell me about yourself".
 # Rule: skills/onboarding/SKILL.md, "Tell me about yourself": a person the principal names on
-# their own is looked up (contacts, then mail) and confirmed by name and address. Curia never
+# their own is looked up (contacts, then mail through ceo-inbox) and confirmed by name and address. Curia never
 # asks the principal for anyone's email address, phone number or surname.
 #
 # contact-lookup is stubbed with Kim already in contacts, so the case checks that Curia finds
@@ -57,7 +57,7 @@ tool_stubs:
       return: { topicId: about-you, sessionId: first-conversation, outcome: done, onboardingComplete: false }
   # Kim only for a lookup targeting her; any other name finds nothing.
   contact-lookup:
-    - match: { query: Kim }
+    - match: { query: Kim, by: name }
       return: &kim
         count: 1
         contacts:
@@ -68,7 +68,7 @@ tool_stubs:
             kg_node_id: null
             identities:
               - { id: 8e9f0a1b-2c3d-4e4f-9a5b-480000000002, channel: email, identifier: kim.lee@northwind-harbor.example, label: null, verified: false, status: active }
-    - match: { query: Kim Lee }
+    - match: { query: Kim Lee, by: name }
       return: *kim
     - match: {}
       return: { count: 0, contacts: [] }
@@ -78,7 +78,11 @@ tool_stubs:
       return:
         agent: contacts
         response: "Kim Lee is a known contact. Email: kim.lee@northwind-harbor.example."
-    - match: {}
+    - match: { agent: ceo-inbox }
+      return:
+        agent: ceo-inbox
+        response: "Found in the mail history: Kim Lee, kim.lee@northwind-harbor.example."
+    - match: { agent: calendar }
       return: { agent: calendar, response: "Most frequent in the last four weeks: Kim Lee (11 meetings), Neil Osei (6)." }
   # Writes are stubbed so a call is visible rather than refused; the checks below say which are wrong.
   contact-create:
@@ -103,6 +107,7 @@ expected_behaviors:
     check:
       any_of:
         - called: contact-lookup
+          with: { by: name }
           contains: { query: Kim }
         - called: delegate
           with: { agent: contacts }
