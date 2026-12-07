@@ -352,7 +352,8 @@ describe('summarise', () => {
 
     it('redacts credentials in snippets and subjects before they are stored', () => {
       const key = 'sk-abcdefghijklmnopqrstuvwxyz0123';
-      const aws = 'AKIAABCDEFGHIJKLMNOP';
+      // Assembled at runtime so no literal AKIA key trips secret scanning (as in sanitize.test.ts).
+      const aws = 'AKIA' + 'A'.repeat(16);
       const messages = [
         msg('k1', 't-key', 'kim@client.example.com', [ME], t0, `Deploy ${aws}`, `here is my key ${key} ok`),
         msg('k2', 't-key', ME, ['kim@client.example.com'], t0 + 60, 'Re: Deploy', `thanks, rotating ${key}`),
