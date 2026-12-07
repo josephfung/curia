@@ -509,10 +509,10 @@ settings:
   pending agenda it owns): a deferral or a session that ended is agreed quiet.
 - **Expired invitation:** an unredeemed invitation past its 48 hours is the operator notice
   `invitation_expired`.
-- **Held drafts news (#2862, #2887):** deep-dive drafts news the hand-off held (a voice call, or a
-  conversation not started yet), or whose wake failed and was given back, goes out once the hold
-  runs out (see [the hand-off](#the-deep-dive-2362)): a message on the principal's channel after a
-  call, an email when the conversation never started. The watcher stamps `draftsWokenAt` under the
+- **Held drafts news (#2862, #2887):** deep-dive drafts news the hand-off held (a live
+  conversation, or a conversation not started yet), or whose wake failed and was given back, goes out once the hold
+  runs out (see [the hand-off](#the-deep-dive-2362)): a message on the principal's channel once the
+  conversation goes quiet, an email when the conversation never started. The watcher stamps `draftsWokenAt` under the
   state lock and wakes the coordinator with the matching note, so it is sent at most once. A note
   or wake that fails gives the stamp back (only if it is still this attempt's): the turn block can
   offer the drafts and a later tick retries. The operator hears `deep_dive_delivery_failed` once
@@ -697,12 +697,13 @@ Code in `src/onboarding/deep-dive/` (its README documents each heuristic); desig
 - **Told once, where the principal talks (#2862, #2887).** On the onboarding task each batch is
   recorded as ready (`draftsReadyAt`, and its kinds added to `draftsReady`; a run's first batch
   starts the record afresh) and the news goes to one place (`decideDraftsRoute`,
-  `src/onboarding/drafts-announcement.ts`): once the principal has had a turn since Start, a
-  message on their conversation channel now (the last non-voice channel, or the messaging route
-  after a call): the note plus the message note, a coordinator wake, and `draftsWokenAt` stamped
-  in the same update, whether or not they are still in the conversation. It is held during a
-  voice call (last turn on `voice` in the last 15 minutes) and before the first principal turn
-  since Start (for 24 hours after the drafts are ready, then by email). The coordinator tells only
+  `src/onboarding/drafts-announcement.ts`): once the principal has had a turn since Start and the
+  conversation has been quiet for 15 minutes, a message on their conversation channel (the last
+  non-voice channel, or the messaging route after a call): the note plus the message note, a
+  coordinator wake, and `draftsWokenAt` stamped in the same update. While a conversation on any
+  channel is live (last turn in the last 15 minutes) it is held: the live turn tells the news
+  itself (the turn block's "Ready and not yet told"), and the watcher sends only what is still
+  untold once it goes quiet. It is also held before the first principal turn since Start (for 24 hours after the drafts are ready, then by email). The coordinator tells only
   the documents `deepDive.pending` lists (handed off, not yet recorded as told) and records them
   with `drafts_announced` `documents`, so a batch that lands while the last one's news is on its
   way is told once. Email (`email-send` to `principal`) is the fallback when the message cannot be

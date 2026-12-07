@@ -126,7 +126,7 @@ Each doc's news reaches the principal once. `pending` lists the docs handed off 
 - **A wake whose note says to tell the principal now:** publish the pending docs (Deep-dive review, Share), then one short message on the channel the note names: the links, each with a line on what it is (as in the email below), that nothing in them is in effect yet, and "review them now (about ten minutes) or pick a time? Together on a call, or alone and then reply?". While the voice is still being tested, say it follows. If that send fails, send the email instead.
 - **A wake whose note says to email the principal:** the same, by email (below).
 - **A note that names the documents itself** ("about the drafts this note names"): onboarding state tracks nothing for that task, so `pending` is empty. Tell, by email, every document such notes name that you have not told yet (a later note may be waiting beside an earlier one: use both, and skip any a note says was already told); then call `drafts_announced` with them.
-- **In a conversation**, with docs pending and `announced` false (the turn block says "Ready and not yet told"): tell them here the same way, in this reply once you have answered the message, whatever `announced` says (this turn's own claim makes it read true). Now: `open_session` `review` and carry on here. A time: book it (Booking the next session).
+- **In a conversation**, with docs pending and `announced` false (the turn block says "Ready and not yet told"): tell them here the same way, in this reply once you have answered the message. Now: `open_session` `review` and carry on here. A time: book it (Booking the next session).
 - **Not ready at the close:** say when to expect them, and that you'll message them here when they're up.
 
 ### The email

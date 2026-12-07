@@ -353,15 +353,20 @@ async function voiceStage(
     await advance((s) => s);
     // The principal can edit this draft while it is tested: write only a calibrated body, against
     // the version read before, keeping its frontmatter. A conflict keeps their document.
+    // Best effort: a failed write keeps the stored draft, which is still worth handing off.
     if (resumed.body !== stored.body) {
-      const written = await deps.workingDocsRepo.update(path, {
-        type: DRAFT_DOC_TYPE,
-        frontmatter: stored.frontmatter,
-        body: resumed.body,
-        taskId: null,
-        expectedVersion: stored.version,
-      });
-      if (!written.ok) logger.warn({ path }, 'deep-dive: the stored writing voice was edited during calibration; keeping the edited document');
+      try {
+        const written = await deps.workingDocsRepo.update(path, {
+          type: DRAFT_DOC_TYPE,
+          frontmatter: stored.frontmatter,
+          body: resumed.body,
+          taskId: null,
+          expectedVersion: stored.version,
+        });
+        if (!written.ok) logger.warn({ path }, 'deep-dive: the stored writing voice was edited during calibration; keeping the edited document');
+      } catch (err) {
+        logger.error({ err, path }, 'deep-dive: failed to write the calibrated writing voice; handing off the stored draft');
+      }
     }
     return resumed.state;
   }
