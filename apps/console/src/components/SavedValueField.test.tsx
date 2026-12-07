@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
-// The saved-row field (#2908): a secret never shows its preview, and a long non-secret keeps
-// only its last few characters in the row.
-import { describe, it, expect, afterEach } from 'vitest';
+// The saved-row field (#2908). The state matrix lives here once. Setup and Settings each
+// get a single wiring case, not another copy of Replace, Cancel, and blur.
+import { useState } from 'react';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { SavedValueField, savedPreviewText } from './SavedValueField.js';
@@ -16,6 +17,19 @@ async function render(node: ReactNode): Promise<void> {
   document.body.appendChild(host);
   root = createRoot(host);
   await act(async () => { root!.render(node); });
+}
+
+function field(label: string): HTMLElement {
+  return [...document.querySelectorAll<HTMLElement>('.saved-value-field')].find((el) =>
+    (el.textContent ?? '').trim().startsWith(label))!;
+}
+
+function type(label: string, value: string): void {
+  const input = field(label).querySelector('input')!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
 }
 
 afterEach(() => {
@@ -36,16 +50,67 @@ describe('savedPreviewText', () => {
   });
 });
 
-describe('SavedValueField preview', () => {
-  it('drops a preview on a secret and shows one on a non-secret', async () => {
+describe('SavedValueField', () => {
+  it('shows a saved secret as a row, a non-secret with its value, and an empty field as an input', async () => {
     await render(
       <>
         <SavedValueField label="API key" saved secret preview="KEY_LEAK" value="" onChange={() => {}} />
         <SavedValueField label="Number" saved secret={false} preview="+14165550100" value="" onChange={() => {}} />
+        <SavedValueField label="Socket path" saved={false} secret={false} value="" onChange={() => {}} placeholder="Enter Socket path" />
       </>,
     );
+    expect(field('API key').querySelector('input')).toBeNull();
+    expect(field('API key').textContent).toContain('Replace');
     expect(document.body.textContent).not.toContain('KEY_LEAK');
-    expect(document.body.textContent).toContain('+14165550100');
-    expect(document.querySelectorAll('input')).toHaveLength(0);
+    expect(field('Number').textContent).toContain('+14165550100');
+    expect(field('Number').querySelector('input')).toBeNull();
+    expect(field('Socket path').querySelector('input')).not.toBeNull();
+    expect(field('Socket path').textContent).not.toContain('Replace');
+  });
+
+  it('Replace opens the input, and Cancel or blur sends nothing', async () => {
+    const onSave = vi.fn();
+    function Harness(): ReactNode {
+      const [value, setValue] = useState('');
+      return <SavedValueField label="API key" saved secret value={value} onChange={setValue} onSave={onSave} />;
+    }
+    await render(<Harness />);
+    act(() => { field('API key').querySelector('button')!.click(); });
+    const input = field('API key').querySelector('input')!;
+    expect(input.value).toBe('');
+    type('API key', 'KEY_2');
+    await act(async () => { input.focus(); input.blur(); });
+    expect(onSave).not.toHaveBeenCalled();
+    act(() => {
+      [...field('API key').querySelectorAll('button')].find((b) => b.textContent === 'Cancel')!.click();
+    });
+    expect(onSave).not.toHaveBeenCalled();
+    expect(field('API key').querySelector('input')).toBeNull();
+    expect(document.body.textContent).not.toContain('KEY_2');
+  });
+
+  it('Enter saves, and clearing the value returns the saved row', async () => {
+    const onSave = vi.fn();
+    function Harness(): ReactNode {
+      const [value, setValue] = useState('');
+      return (
+        <SavedValueField
+          label="API key"
+          saved
+          secret
+          value={value}
+          onChange={setValue}
+          onSave={() => { onSave(value); setValue(''); }}
+        />
+      );
+    }
+    await render(<Harness />);
+    act(() => { field('API key').querySelector('button')!.click(); });
+    type('API key', 'KEY_2');
+    // The open settings row is itself the form, so Enter submits that element.
+    await act(async () => { (field('API key') as HTMLFormElement).requestSubmit(); });
+    expect(onSave).toHaveBeenCalledWith('KEY_2');
+    expect(field('API key').querySelector('input')).toBeNull();
+    expect(field('API key').textContent).toContain('Saved');
   });
 });

@@ -312,72 +312,27 @@ describe('ChannelCredentialsForm review fixes (#2690 round 1)', () => {
 });
 
 describe('ChannelCredentialsForm saved rows (#2908)', () => {
-  async function mountSaved() {
-    const server: FakeServer = {
-      calls: [], resolvable: false, state: 'uninstalled',
-      configured: new Set(['api_key', 'from_number']),
-      // A secret preview must not render. The number is not a secret, so it may.
-      previews: { api_key: 'KEY_LEAK', from_number: '+14165550188' },
-    };
-    stubFetch(server);
-    await mount();
-    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
-    return server;
-  }
-
-  it('shows a saved field as a row and leaves an empty field as an input', async () => {
+  it('renders a saved credential as a row, and saving a replacement still writes it', async () => {
     const server: FakeServer = {
       calls: [], resolvable: false, state: 'uninstalled',
       configured: new Set(['api_key']),
-      previews: { api_key: 'KEY_LEAK', from_number: '+14165550188' },
+      previews: { api_key: 'KEY_LEAK' },
     };
     stubFetch(server);
     await mount();
     await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
 
     const secret = fieldOf('Telnyx API key');
-    expect(secret.textContent).toContain('Saved');
-    expect(secret.textContent).toContain('Replace');
     expect(secret.querySelector('input')).toBeNull();
+    expect(secret.textContent).toContain('Saved');
     expect(document.body.textContent).not.toContain('KEY_LEAK');
+    expect(fieldOf('Curia’s number').querySelector('input')).not.toBeNull();
 
-    const phone = fieldOf('Curia’s number');
-    expect(phone.querySelector('input')).not.toBeNull();
-    expect(phone.textContent).not.toContain('Replace');
-    expect(phone.textContent).not.toContain('+14165550188');
-  });
-
-  it('shows a non-secret value on the saved row and never a secret', async () => {
-    await mountSaved();
-    expect(fieldOf('Curia’s number').textContent).toContain('+14165550188');
-    expect(fieldOf('Curia’s number').querySelector('input')).toBeNull();
-    expect(document.body.textContent).not.toContain('KEY_LEAK');
-  });
-
-  it('Replace opens the input and Cancel returns to the row without saving', async () => {
-    const server = await mountSaved();
-    clickNamed('Telnyx API key', 'Replace');
-    const input = fieldOf('Telnyx API key').querySelector('input')!;
-    expect(input.value).toBe('');
-    type('Telnyx API key', 'KEY_2');
-    await act(async () => { input.focus(); input.blur(); });
-    clickNamed('Telnyx API key', 'Cancel');
-    expect(server.calls.some((c) => c.startsWith('PUT'))).toBe(false);
-    expect(fieldOf('Telnyx API key').querySelector('input')).toBeNull();
-    expect(fieldOf('Telnyx API key').textContent).toContain('Saved');
-    expect(document.body.textContent).not.toContain('KEY_2');
-    expect(document.body.textContent).not.toContain('KEY_LEAK');
-  });
-
-  it('saving a replacement returns the field to the saved row', async () => {
-    const server = await mountSaved();
     clickNamed('Telnyx API key', 'Replace');
     type('Telnyx API key', 'KEY_2');
     await save();
     expect(server.puts).toEqual(['KEY_2']);
     expect(fieldOf('Telnyx API key').querySelector('input')).toBeNull();
-    expect(fieldOf('Telnyx API key').textContent).toContain('Saved');
-    expect(document.body.textContent).not.toContain('KEY_2');
   });
 });
 

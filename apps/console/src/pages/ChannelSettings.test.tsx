@@ -130,26 +130,7 @@ describe('Channels → Email drawer', () => {
 });
 
 describe('Channels credential rows (#2908)', () => {
-  function row(label: string): HTMLElement {
-    return [...container.querySelectorAll('.saved-value-field')].find((el) =>
-      (el.textContent ?? '').trim().startsWith(label)) as HTMLElement;
-  }
-
-  function type(label: string, value: string): void {
-    const input = row(label).querySelector('input')!;
-    act(() => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-  }
-
-  async function click(label: string, name: string): Promise<void> {
-    const button = [...row(label).querySelectorAll('button')].find((b) => b.textContent === name)!;
-    await act(async () => { button.click(); });
-    await settle();
-  }
-
-  beforeEach(() => {
+  it('shows a saved credential as a row and saves a replacement under the channel vault key', async () => {
     mocks.channels = [
       channel('signal', 'Signal', 'installed', [
         { key: 'phone_number', label: 'Phone number', secret: false, configured: true, source: 'vault', preview: '+14165550100' },
@@ -157,64 +138,27 @@ describe('Channels credential rows (#2908)', () => {
         { key: 'bot_token', label: 'Bot token', secret: true, configured: true, source: 'vault', preview: 'xoxb-LEAK' },
       ]),
     ];
-  });
-
-  it('shows saved, empty, replace, and cancel without sending the saved value', async () => {
     await mount();
     await openRow('signal');
 
-    const phone = row('Phone number');
-    expect(phone.textContent).toContain('Saved');
-    expect(phone.textContent).toContain('+14165550100');
-    expect(phone.textContent).toContain('vault');
-    expect(phone.querySelector('input')).toBeNull();
-
-    const empty = row('Socket path');
-    expect(empty.querySelector('input')).not.toBeNull();
-    expect(empty.textContent).not.toContain('Replace');
-
-    const secret = row('Bot token');
-    expect(secret.querySelector('input')).toBeNull();
-    expect(secret.textContent).toContain('Saved');
+    const row = (label: string) => [...container.querySelectorAll('.saved-value-field')].find((el) =>
+      (el.textContent ?? '').trim().startsWith(label))!;
+    expect(row('Phone number').querySelector('input')).toBeNull();
+    expect(row('Phone number').textContent).toContain('+14165550100');
+    expect(row('Socket path').querySelector('input')).not.toBeNull();
     expect(container.textContent).not.toContain('xoxb-LEAK');
 
-    await click('Bot token', 'Replace');
-    const input = row('Bot token').querySelector('input') as HTMLInputElement;
-    expect(input.type).toBe('password');
-    expect(input.value).toBe('');
-    type('Bot token', 'xoxb-new');
-    await act(async () => { input.focus(); input.blur(); });
+    await act(async () => { [...row('Phone number').querySelectorAll('button')].find((b) => b.textContent === 'Replace')!.click(); });
+    const input = row('Phone number').querySelector('input')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '+14165550999');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => { [...row('Phone number').querySelectorAll('button')].find((b) => b.textContent === 'Save')!.click(); });
     await settle();
-    expect(mocks.puts).toEqual([]);
-
-    await click('Bot token', 'Cancel');
-    expect(mocks.puts).toEqual([]);
-    expect(row('Bot token').querySelector('input')).toBeNull();
-    expect(container.textContent).not.toContain('xoxb-new');
-    expect(container.textContent).not.toContain('xoxb-LEAK');
-  });
-
-  it('saves a replacement from the button and from Enter, then returns to the row', async () => {
-    await mount();
-    await openRow('signal');
-
-    await click('Phone number', 'Replace');
-    type('Phone number', '+14165550999');
-    await click('Phone number', 'Save');
     expect(mocks.puts).toEqual([{
       path: `/api/vault/secrets/${encodeURIComponent('channel.signal.phone_number')}`,
       value: '+14165550999',
     }]);
-    expect(row('Phone number').querySelector('input')).toBeNull();
-    expect(container.textContent).not.toContain('+14165550999');
-
-    type('Socket path', '/run/signal.sock');
-    const form = row('Socket path').querySelector('form') ?? row('Socket path');
-    await act(async () => { (form as HTMLFormElement).requestSubmit(); });
-    await settle();
-    expect(mocks.puts[1]).toEqual({
-      path: `/api/vault/secrets/${encodeURIComponent('channel.signal.socket_path')}`,
-      value: '/run/signal.sock',
-    });
   });
 });

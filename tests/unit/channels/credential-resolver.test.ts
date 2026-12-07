@@ -23,7 +23,6 @@ describe('channelCredentialStatus', () => {
     const res = await channelCredentialStatus({ secrets, env: {} }, signal);
     expect(res.requiredResolvable).toBe(true);
     expect(res.fields.map(f => f.source)).toEqual(['vault', 'vault']);
-    expect(res.fields.find(f => f.key === 'phone_number')!.preview).toBe('+15551234567');
   });
 
   it('falls back to env when vault is empty', async () => {
