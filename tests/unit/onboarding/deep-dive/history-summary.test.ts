@@ -368,6 +368,17 @@ describe('summarise', () => {
       expect(text).toContain('[REDACTED]');
     });
 
+    it('redacts participant display names too', () => {
+      const aws = 'AKIA' + 'B'.repeat(16);
+      const messages = [
+        msg('n1', 't-name', 'kim@client.example.com', [ME], t0, 'Deploy', 'hello', `Kim ${aws}`),
+        msg('n2', 't-name', ME, ['kim@client.example.com'], t0 + 60, 'Re: Deploy', 'ok'),
+      ];
+      const w = summarise(input({ messages, sentBodies: [], events: [] })).workstreams!;
+      expect(JSON.stringify(w)).not.toContain(aws);
+      expect(JSON.stringify(w.engagedThreads[0]!.people)).toContain('[REDACTED]');
+    });
+
     it('ignores a message claiming a principal address that is not in Sent', () => {
       const messages = [
         // Spoofed: received in the inbox with the principal's From, so the thread is not theirs.

@@ -255,7 +255,11 @@ describe('draftDocuments', () => {
   it('Priorities prompt reads a version 1 summary, which has no workstreams', async () => {
     const { deps, promptOf } = setup();
     await draftDocuments(deps, inputs({ summary: summary({ workstreams: undefined }) }), ['priorities']);
-    expect(promptOf(0)).toContain('"workstreams":"unavailable: the stored history summary predates workstreams');
+    expect(promptOf(0)).toContain('"workstreams":"unavailable"');
+    // The disclosure direction is an instruction, outside the untrusted-data block.
+    const prompt = promptOf(0);
+    expect(prompt.indexOf('say near the top that thread and meeting detail is missing')).toBeGreaterThan(-1);
+    expect(prompt.indexOf('say near the top that thread and meeting detail is missing')).toBeLessThan(prompt.indexOf('<history_summary_json>'));
     expect(promptOf(0)).not.toContain('"engagedThreads":[]');
   });
 
