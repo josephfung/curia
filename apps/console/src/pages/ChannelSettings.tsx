@@ -6,6 +6,7 @@ import { Topbar } from '../components/Topbar.js';
 import { apiFetch } from '../api.js';
 import { useTheme } from '../hooks/useTheme.js';
 import { EmailAccountsSection } from '../components/EmailAccountsSection.js';
+import { SavedValueField } from '../components/SavedValueField.js';
 
 // ── Types (mirror src/channels/credential-resolver.ts CredentialFieldStatus and
 //    src/registry/channel-registry-types.ts ChannelRegistryEntry) ──────────────
@@ -18,6 +19,8 @@ interface CredentialFieldStatus {
   secret: boolean;
   configured: boolean;
   source: CredentialSource;
+  /** Set for a non-secret. The server omits it for a secret. */
+  preview?: string;
 }
 
 interface ChannelEntry {
@@ -66,12 +69,12 @@ async function errorMessage(res: Response): Promise<string> {
   return `HTTP ${res.status}`;
 }
 
-// ── Credential row (status + inline entry) ───────────────────────────────────
+// ── Credential row ───────────────────────────────────────────────────────────
 //
-// One credential field. Shows a configured/missing pill plus the resolution source,
-// and a masked-or-plain input + Save that PUTs the value to the vault under
-// channel.<channel>.<key>. On success it calls onSaved so the page re-reads channel
-// status and re-evaluates the Enable gate.
+// One credential field. A saved value is a finished row (Replace opens the input);
+// an empty one is an input plus Save. Save PUTs the value to the vault under
+// channel.<channel>.<key> and calls onSaved so the page re-reads channel status.
+// Nothing saves on blur, and Enter submits the row's form.
 
 function CredentialRow({ channel, field, onSaved }: {
   channel: string;
@@ -105,31 +108,18 @@ function CredentialRow({ channel, field, onSaved }: {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <span className={`status-pill ${field.configured ? 'confirmed' : 'blocked'}`}>
-          {field.configured ? `configured (${field.source})` : 'missing'}
-        </span>
-        <code style={{ fontSize: 13 }}>{field.label}</code>
-      </div>
-      <div style={{ display: 'flex', gap: 6 }}>
-        <input
-          type={field.secret ? 'password' : 'text'}
-          autoComplete="off"
-          value={value}
-          placeholder={field.configured ? 'Enter a new value to replace' : `Enter ${field.label}`}
-          aria-label={`Value for ${field.label}`}
-          onChange={e => setValue(e.target.value)}
-          style={{ flex: 1 }}
-        />
-        <button
-          type="button"
-          className="btn btn-secondary btn-sm"
-          disabled={busy || value.length === 0}
-          onClick={() => void save()}
-        >
-          Save
-        </button>
-      </div>
+      <SavedValueField
+        label={field.label}
+        saved={field.configured}
+        secret={field.secret}
+        preview={field.preview}
+        detail={field.configured ? field.source : undefined}
+        value={value}
+        placeholder={`Enter ${field.label}`}
+        onChange={(next) => { setValue(next); setErr(null); }}
+        onSave={() => void save()}
+        saving={busy}
+      />
       {err && <p className="autonomy-error" style={{ margin: 0 }}>{err}</p>}
     </div>
   );

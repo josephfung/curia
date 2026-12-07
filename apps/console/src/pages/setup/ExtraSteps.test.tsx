@@ -40,7 +40,8 @@ async function settle(): Promise<void> {
 }
 
 function type(label: string, value: string): void {
-  const input = Array.from(document.querySelectorAll('label')).find((l) => l.textContent?.startsWith(label))!.querySelector('input')!;
+  const blocks = Array.from(document.querySelectorAll('.saved-value-field, label'));
+  const input = blocks.find((el) => (el.textContent ?? '').trim().startsWith(label))!.querySelector('input')!;
   act(() => {
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
     setter.call(input, value);
@@ -88,7 +89,10 @@ describe('VaultKeysForm', () => {
     const ref = createRef<FieldGroupHandle>();
     const onChanged = vi.fn(async () => {});
     await render(<VaultKeysForm ref={ref} fields={GOOGLE} onChanged={onChanged} />);
-    expect(document.body.textContent).toContain('OAuth client secret Saved');
+    const savedSecret = Array.from(document.querySelectorAll('.saved-value-field')).find((el) =>
+      (el.textContent ?? '').includes('OAuth client secret'))!;
+    expect(savedSecret.textContent).toContain('Saved');
+    expect(savedSecret.querySelector('input')).toBeNull();
 
     type('Curia’s Google address', '  curia@example.com ');
     let ok = false;
@@ -97,7 +101,9 @@ describe('VaultKeysForm', () => {
     // Only the typed key, trimmed; the saved secret is left alone.
     expect(puts).toEqual([{ key: 'curia_google_email', value: 'curia@example.com' }]);
     expect(onChanged).toHaveBeenCalledOnce();
-    expect(document.querySelector('input')!.value).toBe('');
+    // Both keys are saved, so neither is an empty input, and the address is not kept on the page.
+    expect(document.querySelector('input')).toBeNull();
+    expect(document.body.textContent).not.toContain('curia@example.com');
   });
 
   it('refuses an address that isn’t one before saving anything', async () => {

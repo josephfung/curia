@@ -42,9 +42,12 @@ export class McpRegistryService {
 
     for (const decl of decls) {
       let configured = false;
+      let preview: string | undefined;
       try {
-        const raw = await this.secrets.get(decl.key);
-        configured = !!normalizeSecretValue(raw);
+        const value = normalizeSecretValue(await this.secrets.get(decl.key));
+        configured = !!value;
+        // Non-secrets only. A secret's value is never copied onto the status the console receives.
+        if (!decl.secret && value) preview = value;
       } catch (err) {
         // Vault read failure: treat as unconfigured so list() stays functional (don't crash
         // the whole MCP page on a transient vault error), but track the failure so enable()
@@ -54,7 +57,13 @@ export class McpRegistryService {
         vaultReadFailed = true;
       }
       if (decl.required && !configured) requiredResolvable = false;
-      fields.push({ key: decl.key, label: decl.label, secret: decl.secret, configured });
+      fields.push({
+        key: decl.key,
+        label: decl.label,
+        secret: decl.secret,
+        configured,
+        ...(preview ? { preview } : {}),
+      });
     }
 
     return { fields, requiredResolvable, vaultReadFailed };

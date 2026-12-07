@@ -30,6 +30,12 @@ export interface CredentialFieldStatus {
   secret: boolean;
   configured: boolean;
   source: CredentialSource;
+  /**
+   * The stored value when this field is not a secret, so the console can show it on the
+   * saved row (#2908). Absent for secrets — this object is what GET /api/registry/channels
+   * returns — and absent when the value is only known as "configured" (a config key).
+   */
+  preview?: string;
 }
 
 export interface CredentialResolverDeps {
@@ -84,8 +90,18 @@ export async function channelCredentialStatus(
     else if (configKeys.has(field.key)) source = 'config';
     else source = 'missing';
 
-    fields.push({ key: field.key, label: field.label, secret: field.secret, configured: source !== 'missing', source });
-    valueByKey.set(field.key, vaultClean ?? envClean);
+    const value = vaultClean ?? envClean;
+    const status: CredentialFieldStatus = {
+      key: field.key,
+      label: field.label,
+      secret: field.secret,
+      configured: source !== 'missing',
+      source,
+    };
+    // Non-secrets only. A secret's value is never copied onto the status the console receives.
+    if (!field.secret && value) status.preview = value;
+    fields.push(status);
+    valueByKey.set(field.key, value);
   }
 
   const byKey = new Map(fields.map(f => [f.key, f]));

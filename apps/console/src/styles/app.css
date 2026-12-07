@@ -4049,6 +4049,28 @@ table.records-table tbody tr.active td { background: transparent; }
   background: var(--app-bg-sunken); border-radius: 6px; padding: 6px 8px;
 }
 .setup-saved { color: var(--app-teal); }
+
+/* A saved credential is a finished row, not an empty input (#2908). */
+.saved-value-field {
+  display: flex; flex-direction: column; gap: 5px; min-width: 0;
+  font-size: 12.5px; font-weight: 600;
+}
+.saved-value-row {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; min-height: 32px;
+}
+.saved-value-mark {
+  display: inline-flex; align-items: center; gap: 4px;
+  color: var(--app-teal); font-weight: 600;
+}
+.saved-value-preview {
+  font-weight: 400; color: var(--app-fg-muted);
+  max-width: 18em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.saved-value-detail { font-weight: 400; color: var(--app-fg-subtle); text-transform: capitalize; }
+.saved-value-row .link-button { margin-left: auto; font-size: 12.5px; font-weight: 600; }
+.saved-value-edit { display: flex; gap: 8px; align-items: center; }
+.saved-value-field .saved-value-edit input { flex: 1; min-width: 0; width: auto; font-weight: 400; }
+.saved-value-edit .link-button { font-size: 12.5px; font-weight: 600; flex: none; }
 .setup-inline { display: flex; gap: 8px; align-items: center; }
 .setup-inline input { flex: 1; min-width: 0; }
 .setup-identity { margin-top: 14px; }

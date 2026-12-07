@@ -81,10 +81,18 @@ describe('McpRegistryService', () => {
   });
 
   it('list(): secretFields shows configured=true when vault has value', async () => {
-    const svc = new McpRegistryService(makeRepo(), [ATPROTO], makeSecrets({ atproto_identifier: 'me.bsky.social', atproto_password: 'secret' }));
+    const svc = new McpRegistryService(makeRepo(), [ATPROTO], makeSecrets({
+      atproto_identifier: 'me.bsky.social',
+      atproto_password: 'pw-do-not-leak',
+    }));
     const entries = await svc.list();
     const field = entries[0]!.secretFields.find(f => f.key === 'atproto_identifier')!;
     expect(field.configured).toBe(true);
+    expect(field.preview).toBe('me.bsky.social');
+    const password = entries[0]!.secretFields.find(f => f.key === 'atproto_password')!;
+    expect(password.configured).toBe(true);
+    expect(password.preview).toBeUndefined();
+    expect(JSON.stringify(entries)).not.toContain('pw-do-not-leak');
   });
 
   it('list(): requiredResolvable=false when a required secret is missing', async () => {

@@ -20,6 +20,8 @@ interface FakeServer {
   gate?: Promise<void>;
   /** Keys the server reports as configured after a save. */
   configured?: Set<string>;
+  /** Non-secret previews, keyed by credential. A secret preview here must never render. */
+  previews?: Record<string, string>;
 }
 
 function stubFetch(server: FakeServer): void {
@@ -29,8 +31,8 @@ function stubFetch(server: FakeServer): void {
     const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
     if (path === '/api/registry/channels') {
       return json(200, { channels: [{ name: 'sms', state: server.state, requiredResolvable: server.resolvable, credentialFields: [
-        { key: 'api_key', label: 'API key', secret: true, configured: server.configured?.has('api_key') ?? false },
-        { key: 'from_number', label: 'Number', secret: false, configured: server.configured?.has('from_number') ?? false },
+        { key: 'api_key', label: 'API key', secret: true, configured: server.configured?.has('api_key') ?? false, preview: server.previews?.api_key },
+        { key: 'from_number', label: 'Number', secret: false, configured: server.configured?.has('from_number') ?? false, preview: server.previews?.from_number },
       ] }] });
     }
     if (path.startsWith('/api/vault/secrets/')) {
@@ -69,13 +71,24 @@ async function mount(onChanged = vi.fn(async () => {}), incompleteNote?: string)
   return onChanged;
 }
 
+/** The field block (a saved-value row, or a plain label such as the principal's number). */
+function fieldOf(label: string): HTMLElement {
+  const blocks = Array.from(document.querySelectorAll<HTMLElement>('.saved-value-field, label'));
+  return blocks.find((el) => (el.textContent ?? '').trim().startsWith(label))!;
+}
+
 function type(label: string, value: string): void {
-  const input = Array.from(document.querySelectorAll('label')).find((l) => l.textContent?.startsWith(label))!.querySelector('input')!;
+  const input = fieldOf(label).querySelector('input')!;
   act(() => {
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
     setter.call(input, value);
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
+}
+
+function clickNamed(label: string, name: string): void {
+  const button = Array.from(fieldOf(label).querySelectorAll('button')).find((b) => b.textContent === name)!;
+  act(() => { button.click(); });
 }
 
 const saveButton = (): HTMLButtonElement =>
@@ -291,11 +304,80 @@ describe('ChannelCredentialsForm review fixes (#2690 round 1)', () => {
     act(() => { first = ref.current!.flush(); });
     type('Telnyx API key', 'KEY_NEW');
     await act(async () => { release(); await first; });
-    const input = Array.from(document.querySelectorAll('label')).find((l) => l.textContent?.startsWith('Telnyx API key'))!.querySelector('input')!;
-    expect(input.value).toBe('KEY_NEW');
+    expect(fieldOf('Telnyx API key').querySelector('input')!.value).toBe('KEY_NEW');
     server.gate = undefined;
     expect(await flush(ref)).toBe(true);
     expect(server.puts).toEqual(['KEY_OLD', 'KEY_NEW']);
+  });
+});
+
+describe('ChannelCredentialsForm saved rows (#2908)', () => {
+  async function mountSaved() {
+    const server: FakeServer = {
+      calls: [], resolvable: false, state: 'uninstalled',
+      configured: new Set(['api_key', 'from_number']),
+      // A secret preview must not render. The number is not a secret, so it may.
+      previews: { api_key: 'KEY_LEAK', from_number: '+14165550188' },
+    };
+    stubFetch(server);
+    await mount();
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    return server;
+  }
+
+  it('shows a saved field as a row and leaves an empty field as an input', async () => {
+    const server: FakeServer = {
+      calls: [], resolvable: false, state: 'uninstalled',
+      configured: new Set(['api_key']),
+      previews: { api_key: 'KEY_LEAK', from_number: '+14165550188' },
+    };
+    stubFetch(server);
+    await mount();
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+
+    const secret = fieldOf('Telnyx API key');
+    expect(secret.textContent).toContain('Saved');
+    expect(secret.textContent).toContain('Replace');
+    expect(secret.querySelector('input')).toBeNull();
+    expect(document.body.textContent).not.toContain('KEY_LEAK');
+
+    const phone = fieldOf('Curia’s number');
+    expect(phone.querySelector('input')).not.toBeNull();
+    expect(phone.textContent).not.toContain('Replace');
+    expect(phone.textContent).not.toContain('+14165550188');
+  });
+
+  it('shows a non-secret value on the saved row and never a secret', async () => {
+    await mountSaved();
+    expect(fieldOf('Curia’s number').textContent).toContain('+14165550188');
+    expect(fieldOf('Curia’s number').querySelector('input')).toBeNull();
+    expect(document.body.textContent).not.toContain('KEY_LEAK');
+  });
+
+  it('Replace opens the input and Cancel returns to the row without saving', async () => {
+    const server = await mountSaved();
+    clickNamed('Telnyx API key', 'Replace');
+    const input = fieldOf('Telnyx API key').querySelector('input')!;
+    expect(input.value).toBe('');
+    type('Telnyx API key', 'KEY_2');
+    await act(async () => { input.focus(); input.blur(); });
+    clickNamed('Telnyx API key', 'Cancel');
+    expect(server.calls.some((c) => c.startsWith('PUT'))).toBe(false);
+    expect(fieldOf('Telnyx API key').querySelector('input')).toBeNull();
+    expect(fieldOf('Telnyx API key').textContent).toContain('Saved');
+    expect(document.body.textContent).not.toContain('KEY_2');
+    expect(document.body.textContent).not.toContain('KEY_LEAK');
+  });
+
+  it('saving a replacement returns the field to the saved row', async () => {
+    const server = await mountSaved();
+    clickNamed('Telnyx API key', 'Replace');
+    type('Telnyx API key', 'KEY_2');
+    await save();
+    expect(server.puts).toEqual(['KEY_2']);
+    expect(fieldOf('Telnyx API key').querySelector('input')).toBeNull();
+    expect(fieldOf('Telnyx API key').textContent).toContain('Saved');
+    expect(document.body.textContent).not.toContain('KEY_2');
   });
 });
 

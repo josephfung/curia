@@ -41,6 +41,8 @@ describe('McpDrawer (google-workspace)', () => {
     const statusCalls = () => calls.filter((c) => c === '/api/google-workspace/status').length;
     expect(statusCalls()).toBe(1);
 
+    const replace = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Replace')!;
+    await act(async () => { replace.click(); });
     const input = host.querySelector('input[type="password"]') as HTMLInputElement;
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'GOCSPX-new');

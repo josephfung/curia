@@ -3,13 +3,14 @@
 // contact. Built on the routes Settings → Channels and Contacts use.
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type FormEvent, type JSX, type Ref } from 'react';
 import { apiFetch } from '../../api.js';
+import { SavedValueField } from '../../components/SavedValueField.js';
 import { errorMessage } from '../../components/settings/ConfigHistory.js';
 
 /** GET /api/registry/channels → one entry (src/registry/channel-registry-types.ts). */
 interface ChannelEntry {
   name: string;
   state: 'uninstalled' | 'installed' | 'enabled';
-  credentialFields: Array<{ key: string; label: string; secret: boolean; configured: boolean }>;
+  credentialFields: Array<{ key: string; label: string; secret: boolean; configured: boolean; preview?: string }>;
   requiredResolvable: boolean;
 }
 
@@ -96,8 +97,9 @@ export interface FieldGroupHandle {
  * A channel's credentials as Setup asks for them: the listed fields only, in this order.
  * The group's Save button (or Enter) saves what is typed, and so does the step's Save and
  * continue (flush). Nothing saves when a field loses focus (#2683). A field already
- * saved shows as saved and is left alone unless a new value is typed. Once every required
- * credential resolves, the channel is installed and turned on; it starts at Apply & restart.
+ * saved is a finished row; Replace opens it, and it is left alone unless a new value is
+ * typed. Once every required credential resolves, the channel is installed and turned on;
+ * it starts at Apply & restart.
  */
 export function ChannelCredentialsForm(props: {
   channel: string;
@@ -134,8 +136,10 @@ export function ChannelCredentialsForm(props: {
 
   useEffect(() => { void reload(); }, [reload]);
 
-  const saved = (key: string) => entry?.credentialFields.find((f) => f.key === key)?.configured === true;
-  const secret = (key: string) => entry?.credentialFields.find((f) => f.key === key)?.secret ?? true;
+  const statusOf = (key: string) => entry?.credentialFields.find((f) => f.key === key);
+  const saved = (key: string) => statusOf(key)?.configured === true;
+  // Until the channel answers, treat the field as a secret so nothing is shown as a preview.
+  const isSecret = (key: string) => statusOf(key)?.secret ?? true;
 
   async function saveTyped(): Promise<boolean> {
     // Check every typed number first, so a bad one saves nothing.
@@ -246,23 +250,21 @@ export function ChannelCredentialsForm(props: {
   return (
     <form className="setup-fields" onSubmit={submitWith(flush)} noValidate>
       {fields.map((f) => (
-        <label key={f.key} className="setup-field">
-          <span className="setup-field-label">
-            {f.label}{' '}
-            {saved(f.key) ? <span className="setup-hint setup-saved">Saved</span> : f.hint && <span className="setup-hint">{f.hint}</span>}
-          </span>
-          <input
-            type={secret(f.key) ? 'password' : 'text'}
-            autoComplete="off"
-            value={values[f.key] ?? ''}
-            placeholder={saved(f.key) ? 'Saved. Type a new value to replace it.' : f.placeholder}
-            onChange={(e) => {
-              const value = e.target.value;
-              valuesRef.current = { ...valuesRef.current, [f.key]: value };
-              setValues((v) => ({ ...v, [f.key]: value }));
-            }}
-          />
-        </label>
+        <SavedValueField
+          key={f.key}
+          className="setup-field"
+          label={f.label}
+          saved={saved(f.key)}
+          secret={isSecret(f.key)}
+          preview={statusOf(f.key)?.preview}
+          hint={!saved(f.key) && f.hint ? <span className="setup-hint">{f.hint}</span> : undefined}
+          value={values[f.key] ?? ''}
+          placeholder={f.placeholder}
+          onChange={(value) => {
+            valuesRef.current = { ...valuesRef.current, [f.key]: value };
+            setValues((v) => ({ ...v, [f.key]: value }));
+          }}
+        />
       ))}
       <SaveButton dirty={dirty && blocked === null} saving={saving} />
       {blocked && <p className="setup-status attention" role="status">{blocked}</p>}
@@ -420,7 +422,7 @@ async function loadConfiguredKeys(): Promise<Set<string>> {
 /**
  * Vault keys a step asks for (Google Workspace, the Tavily key), with no channel to turn on.
  * Like ChannelCredentialsForm: the Save button (or Enter) and the step's Save and continue save
- * what is typed (flush). A saved key shows as saved and is left alone unless a new value is typed.
+ * what is typed (flush). A saved key is a finished row and is left alone unless Replace is used.
  */
 export function VaultKeysForm(props: {
   fields: readonly VaultFieldSpec[];
@@ -541,23 +543,21 @@ export function VaultKeysForm(props: {
   return (
     <form className="setup-fields" onSubmit={submitWith(flush)} noValidate>
       {fields.map((f) => (
-        <label key={f.key} className="setup-field">
-          <span className="setup-field-label">
-            {f.label}{' '}
-            {configured.has(f.key) ? <span className="setup-hint setup-saved">Saved</span> : f.hint && <span className="setup-hint">{f.hint}</span>}
-          </span>
-          <input
-            type={f.plain ? (f.email ? 'email' : 'text') : 'password'}
-            autoComplete="off"
-            value={values[f.key] ?? ''}
-            placeholder={configured.has(f.key) ? 'Saved. Type a new value to replace it.' : f.placeholder}
-            onChange={(e) => {
-              const value = e.target.value;
-              valuesRef.current = { ...valuesRef.current, [f.key]: value };
-              setValues((v) => ({ ...v, [f.key]: value }));
-            }}
-          />
-        </label>
+        <SavedValueField
+          key={f.key}
+          className="setup-field"
+          label={f.label}
+          saved={configured.has(f.key)}
+          secret={!f.plain}
+          hint={!configured.has(f.key) && f.hint ? <span className="setup-hint">{f.hint}</span> : undefined}
+          type={f.plain ? (f.email ? 'email' : 'text') : 'password'}
+          value={values[f.key] ?? ''}
+          placeholder={f.placeholder}
+          onChange={(value) => {
+            valuesRef.current = { ...valuesRef.current, [f.key]: value };
+            setValues((v) => ({ ...v, [f.key]: value }));
+          }}
+        />
       ))}
       <SaveButton dirty={dirty} saving={saving} />
       {message && (
