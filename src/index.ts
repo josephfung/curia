@@ -3636,8 +3636,14 @@ async function main(): Promise<void> {
   );
 
   // Wire skill-declared key names into McpRegistryService so uninstall
-  // doesn't delete vault keys still needed by local skills.
-  skillDeclaredKeys = registryService.declaredSecretNames();
+  // doesn't delete vault keys still needed by local skills, and so its status never previews them.
+  // A tool's runtime `secrets` (read through ctx.secret()) count too, not only its install block.
+  skillDeclaredKeys = [
+    ...new Set([
+      ...registryService.declaredSecretNames(),
+      ...toolDiscovery.flatMap(d => d.manifest?.secrets ?? []),
+    ]),
+  ];
 
   // Secret-capture service (#971) — mints one-time tokens for agent-initiated secret
   // capture and redeems submitted values into the vault. Shared by the public HTTP routes

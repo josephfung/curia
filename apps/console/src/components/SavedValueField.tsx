@@ -50,10 +50,11 @@ export function SavedValueField(props: SavedValueFieldProps): JSX.Element {
   const [replacing, setReplacing] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const replaceRef = useRef<HTMLButtonElement>(null);
+  const editorRef = useRef<HTMLDivElement>(null);
   const returnFocus = useRef(false);
   // Whether focus is inside the editor (the input or its Save/Cancel buttons). A blur with no
-  // relatedTarget is also what removal looks like in some browsers, so only a blur that moves
-  // focus outside the editor clears it.
+  // relatedTarget is also what removal or a disabled Save looks like, so it is not enough:
+  // only focus landing on an element outside the editor clears it (the focusin listener below).
   const inputFocused = useRef(false);
   // The last value this field reported. A parent that clears it (the save landed) is not a
   // keystroke, so the row closes. Deleting the text goes through emit, which matches, so the
@@ -80,6 +81,21 @@ export function SavedValueField(props: SavedValueFieldProps): JSX.Element {
   // in replace mode (a first save), where `replacing` does not change.
   const clearedByParent = saved && value === '' && emitted.current !== '';
   const open = !clearedByParent && (!saved || replacing || value !== '');
+
+  // Focus that lands outside the editor is the user's choice, so no pending restore may undo it.
+  // Listening on the document also catches a move that starts from the body (a Save button that
+  // was disabled mid-save drops focus there without a blur naming where it went).
+  useEffect(() => {
+    if (!open) return;
+    function onFocusIn(e: FocusEvent): void {
+      if (editorRef.current?.contains(e.target as Node)) return;
+      inputFocused.current = false;
+      returnFocus.current = false;
+    }
+    document.addEventListener('focusin', onFocusIn);
+    return () => document.removeEventListener('focusin', onFocusIn);
+  }, [open]);
+
   useEffect(() => {
     if (open) return;
     inputFocused.current = false;
@@ -139,15 +155,9 @@ export function SavedValueField(props: SavedValueFieldProps): JSX.Element {
         {!saved && hint ? <> {hint}</> : null}
       </label>
       <div
+        ref={editorRef}
         className="saved-value-edit"
         onFocus={() => { inputFocused.current = true; }}
-        onBlur={(e) => {
-          // Focus moved outside the editor: that is the user's choice, so no pending restore may undo it.
-          if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget as Node)) {
-            inputFocused.current = false;
-            returnFocus.current = false;
-          }
-        }}
       >
         <input
           ref={inputRef}

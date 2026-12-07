@@ -192,4 +192,37 @@ describe('SavedValueField', () => {
     expect(field('API key').querySelector('input')).toBeNull();
     expect(document.activeElement).toBe(elsewhere);
   });
+
+  // A Save disabled mid-save drops focus to the body with no relatedTarget; the user then focuses
+  // another control before the save lands. Replace path (focus on Save) and first-save path (focus
+  // on the input) alike.
+  it.each([
+    ['replacing a saved value', true],
+    ['a first save', false],
+  ])('%s does not pull focus back after focus left through the body', async (_name, startSaved) => {
+    let land = (): void => {};
+    function Harness(): ReactNode {
+      const [value, setValue] = useState('');
+      const [saved, setSaved] = useState(startSaved);
+      land = () => { setValue(''); setSaved(true); };
+      return (
+        <>
+          <SavedValueField label="API key" saved={saved} secret value={value} onChange={setValue} onSave={() => {}} />
+          <button type="button" id="elsewhere">Elsewhere</button>
+        </>
+      );
+    }
+    await render(<Harness />);
+    if (startSaved) act(() => { field('API key').querySelector('button')!.click(); });
+    type('API key', 'KEY_2');
+    const from = startSaved
+      ? [...field('API key').querySelectorAll('button')].find((b) => b.textContent === 'Save')!
+      : field('API key').querySelector('input')!;
+    act(() => { from.focus(); from.blur(); });
+    const elsewhere = document.getElementById('elsewhere')!;
+    act(() => { elsewhere.focus(); });
+    await act(async () => { land(); });
+    expect(field('API key').querySelector('input')).toBeNull();
+    expect(document.activeElement).toBe(elsewhere);
+  });
 });
