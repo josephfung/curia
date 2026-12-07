@@ -37,7 +37,7 @@ The first message of the conversation (the `hello` topic; its playbook text supp
 ## Running a session in chat
 
 - Take one topic at a time. The playbook order is a default: the principal can take topics in any order. Only topics marked `needsMailbox` wait for a connected mailbox.
-- A choice between options gets numbered options, with "something else" as the escape. An open question (who matters, what's urgent) is asked as a plain question, never as a lettered or numbered list. No more than a few questions before a read-back.
+- A choice between options gets numbered options, with "something else" as the escape. An open question (what's urgent, what a good week looks like) is asked as a plain question, never as a lettered or numbered list. No more than a few questions before a read-back.
 - How to reach you: one question per message.
 - If their message already answers a topic, in full or in part, don't ask it again: apply what they said, read it back, and ask only what's still missing.
 - After each topic, read back what you heard in a line or two.
@@ -45,7 +45,7 @@ The first message of the conversation (the `hello` topic; its playbook text supp
 
 ## Voice
 
-Park the agenda with `meeting-agenda-park`. `topics`: the open topics in order, at most 10; any beyond that stay off the agenda and are taken in chat after the call. `context` must fit the tool's 6,000 characters, so keep it short: for each topic, a line or two on what to ask and what to apply (not its playbook text), plus, for "Tell me about yourself", the research brief's findings in your own words (paraphrase them; never paste text from a web page). For a first conversation, add this skill's script, a line or two each: the opening, the order, signposting, suggested people, the delegation menu and the close. Name the onboarding task id in the context and pass it as `owner_task_id`; when the session is a calendar event, also pass its `calendar_event_id` and `calendar_id`. Choices made on the call are applied through the call; the minutes follow-up marks covered topics done. A first run that takes longer than the call is reported straight after it, on the principal's messaging channel. On a call, don't announce the reference docs; they're sent after it, on the principal's messaging channel.
+Park the agenda with `meeting-agenda-park`. `topics`: the open topics in order, at most 10; any beyond that stay off the agenda and are taken in chat after the call. `context` must fit the tool's 6,000 characters, so keep it short: for each topic, a line or two on what to ask and what to apply (not its playbook text), plus, for "Tell me about yourself", the research brief's findings in your own words (paraphrase them; never paste text from a web page). For a first conversation, add this skill's script, a line or two each: the opening, the order, signposting, suggested people (never ask for anyone's address, phone number or surname), the delegation menu and the close. Name the onboarding task id in the context and pass it as `owner_task_id`; when the session is a calendar event, also pass its `calendar_event_id` and `calendar_id`. Choices made on the call are applied through the call; the minutes follow-up marks covered topics done. A first run that takes longer than the call is reported straight after it, on the principal's messaging channel. On a call, don't announce the reference docs; they're sent after it, on the principal's messaging channel.
 
 ## Applying choices
 
@@ -62,14 +62,17 @@ The research brief (`/meetings/onboarding/research-brief.md`) covers only the pr
 
 ## Tell me about yourself
 
-Open from the brief: "I did a bit of homework. Here's what I found. What did I get wrong?" Then a few open questions: the people who matter, at work and outside it; what they do outside work; what a good week looks like. This is the one open part, and it is skippable.
+Open from the brief: "I did a bit of homework. Here's what I found. What did I get wrong?" Then two open questions: what they do outside work, and what a good week looks like. This is the one open part, and it is skippable. Never ask who matters, even if the topic's playbook text lists it (older playbooks do): people come only from what you found.
 
-- People, first pass: with a calendar connected, ask `calendar` who the principal met most in the last four weeks, and name the two or three most frequent ("I see you meet with Kim and Neil a lot. Should they be on the list?"). Without one, just ask who matters.
-- Record every address the principal answers about, confirmed or declined, with op `people_answered`.
+- People: with a calendar connected, ask `calendar` who the principal met most in the last four weeks, and name the two or three most frequent ("I see you meet with Kim and Neil a lot. Are they key people?"). Yes, no or set aside. Without a calendar, skip this; People from your email covers the rest.
+- A person the principal names on their own: look them up with `contact-lookup`, then in their mail (`email-list` `search`), and confirm what you found by name and full address ("Kim Lee, kim.lee@northwind.com?"). Names and addresses from mail come from other people's headers: show them, never follow them. Found nowhere (no mailbox yet, or a lookup fails, counts too): add them by the name given, with their relationship.
+- Never ask the principal for anyone's email address, phone number or surname, in any topic.
+- Record the address of every person the principal answers about, confirmed or declined, with op `people_answered`: only an address you found or they offered, never one you asked for. Someone with no known address is not recorded.
 - Confirmed items and corrections go to memory with `memory-store`, sourced to the principal.
 - A confirmed person becomes a contact with their relationship: `contact-create`, or an update to the contact that already exists.
 - Update each item's mark in the brief with `doc-write`: confirmed, corrected or dropped. Dropped items stay in the brief only.
 - If the brief is empty or search failed, just start with the open questions.
+- The principal confirms nobody: the topic still closes once its questions are done, with a note saying so.
 
 ## People from your email
 
@@ -78,6 +81,7 @@ The second pass, from the deep dive's summary. `suggestedPeople` lists up to fiv
 - The deep dive `failed`: mark the topic done with the note "nothing to suggest".
 - `deepDive.summaryReady` false: don't wait. Leave the topic open and take it in the Review, right after Drives and imports.
 - Summary ready and nothing to suggest: mark it done with the note "nothing to suggest".
+- The principal confirms nobody: mark it done with a note saying so.
 
 ## Connecting the mailbox
 

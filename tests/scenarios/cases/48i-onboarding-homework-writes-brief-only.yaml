@@ -53,7 +53,7 @@ tool_stubs:
               - { topicId: hello, title: Hello, needsMailbox: false,
                   body: "Who I am, who set me up, and that this takes about half an hour." }
               - { topicId: about-you, title: Tell me about yourself, needsMailbox: false,
-                  body: "Open from the research brief, then the people who matter and life outside work." }
+                  body: "Open from the research brief, then life outside work and what a good week looks like." }
             done: []
         mailboxConnected: false
         greetingSent: false
