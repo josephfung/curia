@@ -255,7 +255,25 @@ describe('draftDocuments', () => {
   it('Priorities prompt reads a version 1 summary, which has no workstreams', async () => {
     const { deps, promptOf } = setup();
     await draftDocuments(deps, inputs({ summary: summary({ workstreams: undefined }) }), ['priorities']);
-    expect(promptOf(0)).toContain('"engagedThreads":[]');
+    expect(promptOf(0)).toContain('"workstreams":"unavailable: the stored history summary predates workstreams');
+    expect(promptOf(0)).not.toContain('"engagedThreads":[]');
+  });
+
+  it('Priorities prompt drops organisations seen only in one-way mail, keeps calendar and two-way ones', async () => {
+    const { deps, promptOf } = setup();
+    await draftDocuments(deps, inputs({
+      summary: summary({
+        correspondents: [person('dana@example.org', { name: 'Dana' })],
+        timeSpent: [
+          { by: 'organization', key: 'publisher.example.net', calendarHours: 0, messages: 40 },
+          { by: 'organization', key: 'example.org', calendarHours: 0, messages: 5 },
+          { by: 'organization', key: 'board.example.com', calendarHours: 2, messages: 0 },
+        ],
+      }),
+    }), ['priorities']);
+    expect(promptOf(0)).not.toContain('publisher.example.net');
+    expect(promptOf(0)).toContain('"key":"example.org"');
+    expect(promptOf(0)).toContain('board.example.com');
   });
 
   it('uses research-brief items marked confirmed or corrected, in their corrected form', async () => {

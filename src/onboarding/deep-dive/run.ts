@@ -40,7 +40,7 @@ import { handoffStage } from './handoff.js';
 import { summarise, type HistorySummary } from './history-summary.js';
 import { HEARTBEAT_MINUTES, WINDOW_DAYS } from './limits.js';
 import { DRAFT_PATHS } from './paths.js';
-import { DRAFT_KINDS } from './prompts.js';
+import { DRAFT_KINDS, DRAFT_NAMES } from './prompts.js';
 import { scanHistory, type ScanDeps, type ScanResult } from './scan.js';
 import { updateRunningDeepDive, type DeepDiveState, type VoiceCalibrationRecord } from './state.js';
 
@@ -50,11 +50,7 @@ export const SUMMARY_DOC_TYPE = 'deep-dive-summary';
 
 export { DRAFT_PATHS } from './paths.js';
 export const DRAFT_DOC_TYPE = 'deep-dive-draft';
-const DRAFT_TITLES: Readonly<Record<DraftKind, string>> = {
-  'working-rules': 'Working rules (draft)',
-  priorities: 'Priorities (draft)',
-  'writing-voice': 'Writing voice (draft)',
-};
+const draftTitle = (kind: DraftKind): string => `${DRAFT_NAMES[kind]} (draft)`;
 
 const DAY_MS = 86_400_000;
 
@@ -168,6 +164,9 @@ async function scanStage(
   if (stored !== null) {
     logger.info({ summaryPath: state.summaryPath }, 'deep-dive: summary already stored; not rescanning');
     const summary = parseStoredSummary(stored.body);
+    if (summary.workstreams === undefined) {
+      logger.warn({ summaryPath: state.summaryPath }, 'deep-dive: stored summary predates workstreams (version 1); the Priorities draft is told they are unavailable');
+    }
     return { state: state.status === 'drafting' ? state : await advance((s) => ({ ...s, status: 'drafting' })), summary };
   }
   // A fresh summary means fresh contacts and drafts: what an earlier attempt recorded is dropped.
@@ -285,7 +284,7 @@ async function draftStage(
     const text = result.drafts[kind];
     if (text === undefined) throw new Error(`deep-dive: drafting returned no "${kind}" draft`);
     const path = DRAFT_PATHS[kind];
-    await writeConsoleOnlyDoc(deps, path, DRAFT_DOC_TYPE, DRAFT_TITLES[kind], text);
+    await writeConsoleOnlyDoc(deps, path, DRAFT_DOC_TYPE, draftTitle(kind), text);
     state = await advance((s) => ({ ...s, draftPaths: [...s.draftPaths.filter((p) => p !== path), path] }));
   }
   logger.info({ spendUsd: state.spendUsd, drafted: pending }, 'deep-dive: drafts written');

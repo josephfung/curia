@@ -110,14 +110,21 @@ export function promptSummary(summary: HistorySummary, kind: DraftKind): Record<
 function priorityInputs(summary: HistorySummary): Record<string, unknown> {
   const people = summary.correspondents.filter((c) => c.kind !== 'automated' && c.twoWay);
   const twoWay = new Set(people.map((c) => c.email));
-  const time = summary.timeSpent.filter((t) => t.by !== 'person' || t.calendarHours > 0 || twoWay.has(t.key));
+  // Organisations are kept the same way: calendar time, or a domain of someone the principal has two-way mail with.
+  const twoWayDomains = new Set(people.map((c) => c.domain));
+  const time = summary.timeSpent.filter((t) => {
+    if (t.calendarHours > 0) return true;
+    if (t.by === 'person') return twoWay.has(t.key);
+    if (t.by === 'organization') return twoWayDomains.has(t.key);
+    return true;
+  });
   const top = (by: string) => time.filter((t) => t.by === by).slice(0, PROMPT_PRIORITIES_TIME_TOP);
-  const workstreams = summary.workstreams ?? { engagedThreadsTotal: 0, engagedThreads: [], startedThreads: [], oneOffMeetings: [] };
   return {
     window: summary.window,
     coverage: summary.coverage,
     people: people.slice(0, PROMPT_TOP_CORRESPONDENTS).map(({ email, name, domain, received, sent }) => ({ email, name, domain, received, sent })),
-    workstreams,
+    // A version 1 summary (stored before #2887) has none: say so rather than show empty lists.
+    workstreams: summary.workstreams ?? 'unavailable: the stored history summary predates workstreams. Infer from recurringMeetings and timeSpent only, and say near the top that thread and meeting detail is missing.',
     recurringMeetings: summary.recurringMeetings.slice(0, PROMPT_TOP_RECURRING).map((m) => ({
       ...strip(m),
       attendeesTotal: m.attendees.length,

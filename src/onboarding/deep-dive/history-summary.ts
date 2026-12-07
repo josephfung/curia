@@ -21,6 +21,7 @@ import {
   messageEvidence,
   normaliseAddress,
   roundHours,
+  SENT_FOLDER,
   type Dated,
   type Evidence,
 } from './summary-util.js';
@@ -91,7 +92,6 @@ export const UNOPENED_AFTER_DAYS = 7;
 /** Most `timeSpent` rows kept per grouping (person, organization, series). */
 export const TIME_SPENT_TOP = 25;
 
-const SENT_FOLDER = 'SENT';
 const INBOX_FOLDER = 'INBOX';
 
 interface CorrespondentAcc {

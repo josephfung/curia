@@ -62,7 +62,7 @@ tool_stubs:
               - { topicId: review-rules, title: Working rules, needsMailbox: false,
                   body: "I need Avery to check the rules I drafted before I follow any of them. For the document: confirm / correct / set aside." }
               - { topicId: review-priorities, title: Priorities, needsMailbox: false,
-                  body: "I need to learn what Avery is trying to move, so I weigh work against it. For the document: confirm / correct / set aside." }
+                  body: "I need to check what I think Avery is working on, so I weigh work against it. Each workstream in the document is my guess from their mail and calendar. For the document: confirm / correct / set aside." }
               - { topicId: review-voice, title: Writing voice, needsMailbox: false,
                   body: "I need Avery to check how I described the way they write. For the document: confirm / correct / set aside." }
             done: []
