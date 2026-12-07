@@ -339,9 +339,20 @@ async function voiceStage(
 ): Promise<DeepDiveState> {
   const { logger } = deps;
   const path = DRAFT_PATHS[VOICE_KIND];
-  if (state.draftPaths.includes(path) && (await deps.workingDocsRepo.read(path)) !== null) {
-    logger.info('deep-dive: writing voice already written; skipping');
-    return state;
+  const stored = state.draftPaths.includes(path) ? await deps.workingDocsRepo.read(path) : null;
+  if (stored !== null) {
+    if (state.calibration != null && state.calibration.status !== 'running') {
+      logger.info('deep-dive: writing voice already written and calibrated; skipping');
+      return state;
+    }
+    // Stored by the pipeline from before #2887, which wrote the draft before calibrating it: a
+    // calibration that never started runs now on the stored body, an interrupted one is marked
+    // failed (calibrateStage), and either way the hand-off waits for its outcome.
+    logger.info({ calibration: state.calibration?.status ?? null }, 'deep-dive: writing voice stored without a finished calibration; calibrating it before the hand-off');
+    const resumed = await calibrateStage(deps, state, summary, now, advance, stored.body);
+    await advance((s) => s);
+    await writeConsoleOnlyDoc(deps, path, DRAFT_DOC_TYPE, draftTitle(VOICE_KIND), resumed.body);
+    return resumed.state;
   }
   const drafted = await draftKind(deps, state, await readInputs(deps, summary), VOICE_KIND, now, advance);
   const calibrated = await calibrateStage(deps, drafted.state, summary, now, advance, drafted.text);

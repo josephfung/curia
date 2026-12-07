@@ -199,6 +199,16 @@ describe('the deep-dive line in the turn block', () => {
     expect(block).toBe(line ? `${BASE_BLOCK.slice(0, -1)}${line}]` : BASE_BLOCK);
   });
 
+  it.each(['signal', 'slack'])('does not offer the docs in a shared room (%s)', async (channel) => {
+    const store = fakeStore();
+    await writeOnboardingState(store, { ...state, draftsReadyAt: READY_AT, draftsReady: ['working-rules', 'priorities'], draftsAnnounced: [], draftsWokenAt: null });
+    await store.set('onboarding', DEEP_DIVE_KEY, JSON.stringify(deepDiveState('calibrating')));
+    const source = createOnboardingTurnContext({ taskRepo: repoWith(true), configStore: store, stateLock: passthroughLock, logger });
+    const block = await source.forPrincipalTurn(NOW, channel, true);
+    expect(block).toContain('this conversation is shared: do not mention them');
+    expect(block).not.toContain('tell the principal in this conversation');
+  });
+
   it('adds nothing when no deep dive has started', async () => {
     const store = fakeStore();
     await writeOnboardingState(store, state);

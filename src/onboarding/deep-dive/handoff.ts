@@ -10,7 +10,8 @@
 // task tagged `deep-dive`, with the onboarding skill active, so the review works the same way.
 // That task's id is recorded the moment it is created, so a resumed run reuses it rather than
 // making a second; an earlier run's open review task is cancelled first. Then the Review session's
-// topics are opened, the run is `delivered`, and the task gets a note naming the drafts.
+// topics are opened, the run is `calibrating` (first batch) or `delivered` (voice), and the task
+// gets a note naming the drafts.
 //
 // Each document's news is told once (#2862, #2887). On the onboarding run's own task the batch is
 // recorded as ready (draftsReadyAt, draftsReady) and goes where decideDraftsRoute says: a message
@@ -29,9 +30,8 @@ import { DateTime } from 'luxon';
 import { makeSystemOriginator } from '../../contacts/principal.js';
 import { replaceActiveSkillsBlock } from '../../db/active-skills-progress.js';
 import type { TaskRow } from '../../db/queries/tasks.js';
-import { DEEP_DIVE_TASK_TAG, ONBOARDING_CREATED_BY, REVIEW_SESSION } from '../constants.js';
+import { DEEP_DIVE_TASK_TAG, DEEP_DIVE_VOICE_MINUTES, ONBOARDING_CREATED_BY, REVIEW_SESSION } from '../constants.js';
 import { announceChannel, decideDraftsRoute, type DraftsRoute } from '../drafts-announcement.js';
-import { DEEP_DIVE_VOICE_MINUTES } from '../constants.js';
 import { raiseOperatorNoticeOnce } from '../notify-operator-once.js';
 import type { Logger } from '../../logger.js';
 import { findOpenOnboardingTask, OPEN_STATUSES, updateOnboardingState, type OnboardingStateDeps } from '../state.js';

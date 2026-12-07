@@ -683,7 +683,14 @@ export class AgentRuntime {
     if (grantLapsed || !isLivePrincipalTurn(payload.liveTurn, payload.metadata as Record<string, unknown> | undefined)) {
       return null;
     }
-    return source.forPrincipalTurn(new Date(), payload.channelId);
+    // A shared room (a Signal group, a Slack channel) must not hear the reference docs' links.
+    const sharedAudience = !contactRecentHistoryAudienceIsPrivate({
+      channelId: payload.channelId,
+      conversationId: payload.conversationId,
+      metadata: payload.metadata as Record<string, unknown> | undefined,
+      selfEmails: this.config.selfEmails,
+    });
+    return source.forPrincipalTurn(new Date(), payload.channelId, sharedAudience);
   }
 
   /**

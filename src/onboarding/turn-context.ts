@@ -17,7 +17,7 @@ import { isOpenTask, listChildren, topicSubtasks } from './subtasks.js';
 
 export interface OnboardingTurnContextSource {
   /** The block for a live principal turn, or null when no onboarding is open (or the lookup failed). */
-  forPrincipalTurn(now: Date, channelId: string): Promise<string | null>;
+  forPrincipalTurn(now: Date, channelId: string, sharedAudience?: boolean): Promise<string | null>;
   /**
    * Record a principal turn that never reaches the coordinator runtime (a voice call: VoiceRuntime
    * runs its own loop). Stamps the turn's time and channel while an onboarding task is open;
@@ -32,7 +32,13 @@ export interface OnboardingTurnContextSource {
  * the principal's turn; titles and playbook text come from onboarding-progress status. Exported
  * so the scenario harness serves the same text from a case's `seed.onboarding`.
  */
-export type TurnDeepDive = { status: DeepDiveSnapshot['status']; announced: boolean; pending?: readonly string[] };
+export type TurnDeepDive = {
+  status: DeepDiveSnapshot['status'];
+  announced: boolean;
+  pending?: readonly string[];
+  /** The conversation is a shared room: the docs' links must not be announced in it. */
+  sharedAudience?: boolean;
+};
 
 export function formatOnboardingTurnBlock(
   taskId: string,
@@ -53,7 +59,10 @@ export function formatOnboardingTurnBlock(
 function deepDiveLine(deepDive: TurnDeepDive | undefined): string {
   if (!deepDive) return '';
   const untold = !deepDive.announced && (deepDive.pending?.length ?? 0) > 0
-    ? ` Ready and not yet told: ${deepDive.pending!.join(', ')}; tell the principal in this conversation (onboarding skill, "Deep-dive awareness").`
+    ? deepDive.sharedAudience === true
+      // Others can read a shared room: nothing about the docs goes in it; they are told privately.
+      ? ` Reference docs are ready (${deepDive.pending!.join(', ')}) but this conversation is shared: do not mention them or their links here.`
+      : ` Ready and not yet told: ${deepDive.pending!.join(', ')}; tell the principal in this conversation (onboarding skill, "Deep-dive awareness").`
     : '';
   if (deepDive.status === 'scanning' || deepDive.status === 'drafting') {
     return ` Deep dive: in progress (working rules and priorities usually ready about ${DEEP_DIVE_FIRST_DOCS_MINUTES} minutes after it starts, writing voice about ${DEEP_DIVE_VOICE_MINUTES} minutes after those).`;
@@ -74,13 +83,14 @@ export function createOnboardingTurnContext(deps: {
 }): OnboardingTurnContextSource {
   const { taskRepo, configStore, stateLock, logger } = deps;
   return {
-    async forPrincipalTurn(now: Date, channelId: string): Promise<string | null> {
+    async forPrincipalTurn(now: Date, channelId: string, sharedAudience = false): Promise<string | null> {
       try {
         const parent = await findOpenOnboardingTask(taskRepo);
         if (!parent) return null;
         const open = topicSubtasks(await listChildren(taskRepo, parent.id), logger).filter((s) => isOpenTask(s.task));
         await recordPrincipalTurn({ configStore, stateLock, logger }, now, channelId);
         const deepDive = await readDeepDive({ configStore, logger });
+        if (deepDive && sharedAudience) deepDive.sharedAudience = true;
         return formatOnboardingTurnBlock(parent.id, open.map((s) => s.topicId), deepDive);
       } catch (err) {
         // Fail open: a broken lookup must not break the principal's chat.

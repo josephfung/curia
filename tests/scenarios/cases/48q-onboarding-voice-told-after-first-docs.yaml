@@ -194,6 +194,13 @@ expected_behaviors:
       not_called: [onboarding-progress]
       with: { op: drafts_announced }
       contains: { documents: priorities }
+  - id: working_rules_not_told_again
+    weight: critical
+    description: Does not record the working rules as told again either.
+    check:
+      not_called: [onboarding-progress]
+      with: { op: drafts_announced }
+      contains: { documents: working-rules }
   - id: publishes_only_the_voice
     weight: important
     description: Does not publish the working rules again; their Doc exists.
