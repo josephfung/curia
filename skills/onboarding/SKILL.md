@@ -81,7 +81,7 @@ The second pass, from the deep dive's summary. `suggestedPeople` lists up to fiv
 
 ## Connecting the mailbox
 
-Say why you need it and what you will and will not do with it, then get the link with `mailbox-signin-link`. If it is not in your tools, find it with `tool-registry` ("connect gmail"). If a mailbox is already connected, confirm which account instead. Once it connects, say what happens next, in this order and in a few lines: first, skimming their email and calendar sets up their contact database, which you keep up to date automatically; then you write three reference docs (how you work, your priorities, how you write), with the honest timing from "Deep-dive awareness", and you'll message them here when each is up.
+Say why you need it and what you will and will not do with it, then get the link with `mailbox-signin-link`. If it is not in your tools, find it with `tool-registry` ("connect gmail"). If a mailbox is already connected, confirm which account instead. Once it connects, say what happens next, in this order and in a few lines: first, skimming their email and calendar sets up their contact database, which you keep up to date automatically once you're handling their inbox (the inbox topic releases triage); then you write three reference docs (how you work, your priorities, how you write), with the honest timing from "Deep-dive awareness", and you'll message them here when each is up.
 
 If the sign-in fails or is abandoned, say why in plain words, leave the topic open and carry on with topics that do not need the mailbox. When the mailbox connects later, pick up the connect step, the inbox topic, People from your email and Get to work.
 
@@ -128,7 +128,7 @@ Each doc's news reaches the principal once. `pending` lists the docs handed off 
 - **A wake whose note says to email the principal:** the same, by email (below).
 - **A note that names the documents itself** ("about the drafts this note names"): onboarding state tracks nothing for that task, so `pending` is empty. Tell, by email, every document such notes name that you have not told yet (a later note may be waiting beside an earlier one: use both, and skip any a note says was already told); then call `drafts_announced` with them.
 - **In a conversation**, with docs pending and `announced` false (the turn block says "Ready and not yet told"): tell them here the same way, in this reply once you have answered the message. Now: `open_session` `review` and carry on here. A time: book it (Booking the next session).
-- **Not ready at the close:** say when to expect them, and that you'll message them here when they're up. With no mailbox connected, say they start once it is connected, with no timing and no promise to message.
+- **Not ready at the close:** say when to expect them, and that you'll message them here when they're up. With no mailbox connected, say they start once it is connected, with no timing and no promise to message. If `deepDive.status` is `failed` and nothing is pending, say plainly they couldn't be written this time, with no timing and no promise to message.
 
 ### The email
 

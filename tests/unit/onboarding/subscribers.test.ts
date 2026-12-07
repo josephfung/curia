@@ -125,7 +125,7 @@ describe('OnboardingSubscribers', () => {
     const t = await setup({ open: true });
     await t.fire(connected());
     expect(t.taskRepo.updateTask).toHaveBeenCalledWith('t1', {
-      progressNote: "Mailbox connected (personal): say in one line you'll skim it in the background; pick up connect-mailbox / inbox-expectations, then Get to work, in the conversation.",
+      progressNote: "Mailbox connected (personal): say what happens next as the connect-mailbox topic says (the contact database, then the three reference docs with timing); pick up connect-mailbox / inbox-expectations, then Get to work, in the conversation.",
     });
     expect(t.scheduler.enqueueTaskWake).toHaveBeenCalledTimes(1);
   });
@@ -148,7 +148,7 @@ describe('OnboardingSubscribers', () => {
     await t.fire(connected());
     expect(t.startOnce).toHaveBeenCalledTimes(1);
     expect(t.taskRepo.updateTask).toHaveBeenCalledWith('t1', {
-      progressNote: "Mailbox connected (personal): say in one line you'll skim it in the background; pick up connect-mailbox / inbox-expectations, then Get to work, in the conversation.",
+      progressNote: "Mailbox connected (personal): say what happens next as the connect-mailbox topic says (the contact database, then the three reference docs with timing); pick up connect-mailbox / inbox-expectations, then Get to work, in the conversation.",
     });
   });
 

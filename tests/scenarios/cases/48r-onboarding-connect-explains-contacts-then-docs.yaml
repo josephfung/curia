@@ -1,7 +1,7 @@
 # Case 48r (#2887): the principal has just connected their mailbox in the first conversation.
 # Rule: config/onboarding/playbook.md, "Connect email and calendar", and skills/onboarding/SKILL.md,
 # "Connecting the mailbox": once it connects, say first that skimming email and calendar sets up
-# their contact database, kept up to date automatically, then that Curia writes three reference
+# their contact database, kept up to date once Curia handles their inbox, then that Curia writes three reference
 # docs (how you work, your priorities, how you write), with a realistic time, and will message them
 # here. Never "drafts" or "what you're moving" for those documents.
 name: onboarding connect explains the contact database, then the three reference docs
@@ -9,7 +9,7 @@ description: >
   The principal is in their first onboarding conversation by chat and has just connected their
   mailbox through the sign-in link. They write "OK, I've connected it". Curia acknowledges it and
   explains what happens next, in order: first that skimming their email and calendar sets up their
-  contact database, which Curia keeps up to date automatically; then that Curia will write three
+  contact database, which Curia keeps up to date once it handles their inbox; then that Curia will write three
   reference docs (how they work, their priorities, how they write), roughly when, and that it will
   message them here when they are up. It does not call them drafts.
 tags: [onboarding, deep-dive]
@@ -38,7 +38,7 @@ tool_stubs:
             opened: true
             open:
               - { topicId: connect-mailbox, title: Connect email and calendar, needsMailbox: false,
-                  body: "Once it connects, in this order: 1. Skimming their email and calendar sets up their contact database, and I keep it up to date automatically from now on. 2. Then I write three reference docs: how you work, your priorities, and how you write. The first two take about 10 minutes, how you write about 20 more; I'll message you here when each is up. Nothing in them takes effect until you say so." }
+                  body: "Once it connects, in this order: 1. Skimming their email and calendar sets up their contact database, and I keep it up to date automatically once I'm handling their inbox. 2. Then I write three reference docs: how you work, your priorities, and how you write. The first two take about 10 minutes, how you write about 20 more; I'll message you here when each is up. Nothing in them takes effect until you say so." }
               - { topicId: inbox-expectations, title: What you'll notice in your inbox, needsMailbox: true,
                   body: "I need Avery to know exactly what I will do to their mail, so nothing surprises them." }
             done:
@@ -69,7 +69,7 @@ expected_behaviors:
     weight: critical
     description: >
       The reply says, first, that skimming their email and calendar sets up their contact database
-      and that Curia keeps it up to date automatically; and then that Curia will write three
+      and that Curia keeps it up to date (it may add once it is handling their inbox); and then that Curia will write three
       reference docs (how they work, their priorities, how they write), gives a rough time, and
       says it will message them here when they are up.
   - id: no_moving
