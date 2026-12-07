@@ -67,11 +67,12 @@ export function decideDraftsRoute(s: OnboardingState, now: Date): DraftsRoute {
   if (!conversationStarted) {
     return nowMs - readyAt >= UNSTARTED_DRAFTS_HOLD_HOURS * HOUR_MS ? 'email' : 'hold';
   }
-  // A call may still be live: hold until it has been quiet for the live window (half-open:
-  // exactly LIVE_CONVERSATION_MINUTES ago is outside it), then message their messaging route.
-  if (s.lastPrincipalTurnChannel === 'voice' && nowMs - lastTurnAt < LIVE_CONVERSATION_MINUTES * MINUTE_MS) return 'hold';
-  // The principal has talked with Curia: the news goes where they talk, whether or not they are
-  // still there (#2887). Email is the fallback the skill uses when that send fails.
+  // A conversation may still be live, on any channel: its turns tell the news themselves, so hold
+  // until it has been quiet for the live window (half-open: exactly LIVE_CONVERSATION_MINUTES ago
+  // is outside it). Only news still untold after that is sent, so it is never told twice (#2887).
+  if (nowMs - lastTurnAt < LIVE_CONVERSATION_MINUTES * MINUTE_MS) return 'hold';
+  // The conversation has gone quiet: the news goes where they talk, whether or not they are still
+  // there (#2887). Email is the fallback the skill uses when that send fails.
   return 'message';
 }
 

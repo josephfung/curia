@@ -35,19 +35,21 @@ describe('decideDraftsRoute', () => {
     ['drafts not ready', { draftsReadyAt: null }, now, 'none'],
     ['everything ready already told', { draftsReady: ['working-rules', 'priorities'], draftsAnnounced: ['working-rules', 'priorities'] }, now, 'none'],
     ['a wake for this batch is out', { draftsWokenAt: at(2).toISOString() }, now, 'none'],
-    ['a wake for an earlier batch only', { draftsWokenAt: at(0.5).toISOString(), lastPrincipalTurnAt: minutesBefore(5, now) }, now, 'message'],
+    ['a wake for an earlier batch only', { draftsWokenAt: at(0.5).toISOString(), lastPrincipalTurnAt: minutesBefore(20, now) }, now, 'message'],
     ['no turn yet, within the hold', { lastPrincipalTurnAt: null }, at(2), 'hold'],
     ['only a turn before Start, within the hold', { lastPrincipalTurnAt: minutesBefore(5, T0) }, at(2), 'hold'],
     ['no turn yet, 24 hours after ready', { lastPrincipalTurnAt: null }, at(25), 'email'],
     ['no turn yet, just under 24 hours after ready', { lastPrincipalTurnAt: null }, new Date(at(25).getTime() - 1), 'hold'],
-    ['web turn 5 minutes ago', { lastPrincipalTurnAt: minutesBefore(5, now), lastPrincipalTurnChannel: 'web' }, now, 'message'],
-    ['signal turn 5 minutes ago', { lastPrincipalTurnAt: minutesBefore(5, now), lastPrincipalTurnChannel: 'signal' }, now, 'message'],
+    // A live conversation on any channel tells the news itself; the watcher waits it out (#2887).
+    ['web turn 5 minutes ago', { lastPrincipalTurnAt: minutesBefore(5, now), lastPrincipalTurnChannel: 'web' }, now, 'hold'],
+    ['signal turn 5 minutes ago', { lastPrincipalTurnAt: minutesBefore(5, now), lastPrincipalTurnChannel: 'signal' }, now, 'hold'],
+    ['web turn exactly 15 minutes ago', { lastPrincipalTurnAt: minutesBefore(15, now), lastPrincipalTurnChannel: 'web' }, now, 'message'],
     // #2887: a principal who went quiet is still told where they talk, not by email.
     ['signal turn 40 minutes ago', { lastPrincipalTurnAt: minutesBefore(40, now), lastPrincipalTurnChannel: 'signal' }, now, 'message'],
     ['voice turn 5 minutes ago', { lastPrincipalTurnAt: minutesBefore(5, now), lastPrincipalTurnChannel: 'voice' }, now, 'hold'],
     ['voice turn just under 15 minutes ago', { lastPrincipalTurnAt: new Date(now.getTime() - 15 * 60_000 + 1).toISOString(), lastPrincipalTurnChannel: 'voice' }, now, 'hold'],
     ['voice turn exactly 15 minutes ago', { lastPrincipalTurnAt: minutesBefore(15, now), lastPrincipalTurnChannel: 'voice' }, now, 'message'],
-    ['recent turn with no channel recorded', { lastPrincipalTurnAt: minutesBefore(5, now) }, now, 'message'],
+    ['recent turn with no channel recorded', { lastPrincipalTurnAt: minutesBefore(5, now) }, now, 'hold'],
   ];
 
   it.each(cases)('%s', (_name, over, when, expected) => {

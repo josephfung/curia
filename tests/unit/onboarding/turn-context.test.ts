@@ -161,7 +161,7 @@ describe('createOnboardingTurnContext', () => {
 const BASE_BLOCK = formatOnboardingTurnBlock('parent-1', ['address', 'inbox-expectations']);
 const IN_PROGRESS_LINE = ` Deep dive: in progress (working rules and priorities usually ready about ${DEEP_DIVE_FIRST_DOCS_MINUTES} minutes after it starts, writing voice about ${DEEP_DIVE_VOICE_MINUTES} minutes after those).`;
 const CALIBRATING_LINE = ` Deep dive: working rules and priorities handed off; writing voice still being tested (usually about ${DEEP_DIVE_VOICE_MINUTES} minutes after those).`;
-const untold = (kinds: string) => ` Ready and not yet told: ${kinds}; tell the principal in this reply, once you have answered their message, whatever status's announced says (onboarding skill, "Deep-dive awareness").`;
+const untold = (kinds: string) => ` Ready and not yet told: ${kinds}; tell the principal in this conversation (onboarding skill, "Deep-dive awareness").`;
 const READY_AT = '2026-11-21T14:58:00.000Z';
 
 function deepDiveState(status: DeepDiveState['status']): DeepDiveState {
@@ -206,24 +206,7 @@ describe('the deep-dive line in the turn block', () => {
     const source = createOnboardingTurnContext({ taskRepo: repoWith(true), configStore: store, stateLock: passthroughLock, logger });
     const block = await source.forPrincipalTurn(NOW, channel, true);
     expect(block).toContain('this conversation is shared: do not mention them');
-    expect(block).not.toContain('tell the principal in this reply');
-  });
-
-  // One owner per announcement: the turn that offers the held docs claims them, so the watcher does not also wake.
-  it.each([
-    ['a private turn claims the batch', false, 'web', true, 'calibrating'],
-    ['a shared room leaves it to the watcher', true, 'signal', false, 'calibrating'],
-    ['a live voice call holds it', false, 'voice', false, 'calibrating'],
-    // A block that shows no offer (a failed run) must not claim news nobody was told.
-    ['a failed run offers nothing and claims nothing', false, 'web', false, 'failed'],
-  ] as const)('%s', async (_name, shared, channel, claimed, runStatus) => {
-    const store = fakeStore();
-    await writeOnboardingState(store, { ...state, draftsReadyAt: READY_AT, draftsReady: ['working-rules', 'priorities'], draftsAnnounced: [], draftsWokenAt: null });
-    await store.set('onboarding', DEEP_DIVE_KEY, JSON.stringify(deepDiveState(runStatus)));
-    const source = createOnboardingTurnContext({ taskRepo: repoWith(true), configStore: store, stateLock: passthroughLock, logger });
-    await source.forPrincipalTurn(NOW, channel, shared);
-    const after = await readOnboardingState(store, logger);
-    expect(after?.draftsWokenAt ?? null).toBe(claimed ? NOW.toISOString() : null);
+    expect(block).not.toContain('tell the principal in this conversation');
   });
 
   it('adds nothing when no deep dive has started', async () => {

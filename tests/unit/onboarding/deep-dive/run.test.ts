@@ -919,7 +919,6 @@ describe('runDeepDive hand-off: where the drafts news goes (#2862, #2887)', () =
   });
 
   it.each([
-    ['a live conversation', { lastPrincipalTurnAt: minutesAgo(5), lastPrincipalTurnChannel: 'signal' }, 'signal'],
     // #2887: a principal who went quiet is still told where they talk, without waiting for their next turn.
     ['a conversation gone quiet', { lastPrincipalTurnAt: minutesAgo(60), lastPrincipalTurnChannel: 'signal' }, 'signal'],
     // After a call, on the messaging route.
