@@ -209,6 +209,21 @@ describe('the deep-dive line in the turn block', () => {
     expect(block).not.toContain('tell the principal in this conversation');
   });
 
+  // One owner per announcement: the turn that offers the held docs claims them, so the watcher does not also wake.
+  it.each([
+    ['a private turn claims the batch', false, 'web', true],
+    ['a shared room leaves it to the watcher', true, 'signal', false],
+    ['a live voice call holds it', false, 'voice', false],
+  ] as const)('%s', async (_name, shared, channel, claimed) => {
+    const store = fakeStore();
+    await writeOnboardingState(store, { ...state, draftsReadyAt: READY_AT, draftsReady: ['working-rules', 'priorities'], draftsAnnounced: [], draftsWokenAt: null });
+    await store.set('onboarding', DEEP_DIVE_KEY, JSON.stringify(deepDiveState('calibrating')));
+    const source = createOnboardingTurnContext({ taskRepo: repoWith(true), configStore: store, stateLock: passthroughLock, logger });
+    await source.forPrincipalTurn(NOW, channel, shared);
+    const after = await readOnboardingState(store, logger);
+    expect(after?.draftsWokenAt ?? null).toBe(claimed ? NOW.toISOString() : null);
+  });
+
   it('adds nothing when no deep dive has started', async () => {
     const store = fakeStore();
     await writeOnboardingState(store, state);
