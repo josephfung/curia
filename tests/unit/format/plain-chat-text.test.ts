@@ -74,6 +74,8 @@ const UNTOUCHED_CASES: Array<[string, string]> = [
   ['a four-backtick block holding a three-backtick line', '````\n**raw** — a\n```\n- item\n````'],
   ['a URL followed by a code span', 'See https://example.com/`x` now'],
   ['an inline code span', 'Run `**raw** — as is` now'],
+  ['a double-backtick code span holding a backtick', 'Run `` `**raw** — as is` `` now'],
+  ['a triple-backtick span mid-line', 'Use ```**raw** — x``` here'],
   ['a fenced code block', '```\n**raw** — text\n- item\n```'],
   ['a URL', 'See https://example.com/a__b__c/**x**/—y here.'],
   ['plain text', 'Your 3pm moved to Friday. Nothing else changed.'],
