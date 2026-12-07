@@ -26,6 +26,7 @@ const EM_DASH_CASES: Array<[string, string, string]> = [
   ['a dash before punctuation is dropped', 'That one —, the other one.', 'That one, the other one.'],
   ['a number range keeps its meaning as an en dash', 'Open 9—5 on weekdays.', 'Open 9–5 on weekdays.'],
   ['a range before an aside is not paired with it', 'Open 9—5 — weekdays only.', 'Open 9–5, weekdays only.'],
+  ['a range after an aside is not paired with it', 'The office is open — Monday 9—5.', 'The office is open, Monday 9–5.'],
   ['two ranges in one sentence', 'Open 9—12 and 2—5.', 'Open 9–12 and 2–5.'],
   ['an en dash range is left alone', 'Office hours are 9:30–5:30.', 'Office hours are 9:30–5:30.'],
   ['a spaced time range stays a range', 'Meet 3pm — 4pm Friday.', 'Meet 3pm–4pm Friday.'],
@@ -66,6 +67,8 @@ const MARKDOWN_CASES: Array<[string, string, string]> = [
 
 const UNTOUCHED_CASES: Array<[string, string]> = [
   ['a tilde fenced block', '~~~\n**raw** — text\n- item\n~~~'],
+  ['a fence line with trailing text does not close the block', '~~~\n**raw**\n~~~ not a closing fence\n- item\n~~~'],
+  ['a longer closing fence closes the block', '```\n**raw**\n````'],
   ['a four-backtick block holding a three-backtick line', '````\n**raw** — a\n```\n- item\n````'],
   ['a URL followed by a code span', 'See https://example.com/`x` now'],
   ['an inline code span', 'Run `**raw** — as is` now'],
