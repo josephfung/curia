@@ -236,6 +236,8 @@ describeIf('embedding schema gate, re-embed command and instance lock', () => {
       });
       try {
         expect(stack.warnings).toContainEqual(expect.stringMatching(/^Entity memory is off: .*pnpm reembed:kg/));
+        // The field the scenario CLI's gate refusal reads.
+        expect(stack.entityMemoryOff).toMatch(/pnpm reembed:kg/);
       } finally {
         await stack.shutdown();
       }

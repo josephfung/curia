@@ -538,6 +538,15 @@ async function main(): Promise<void> {
       }
       out(`   [WARN] ${principalMismatch}: cases that name Avery will see a stranger (not a gate run, so continuing)`);
     }
+    // Without entity memory every case runs on a degraded stack, and a warning alone let the
+    // weekly gate run that way unnoticed. A gate run refuses before any paid call; a narrowed
+    // run keeps the warning printed below.
+    const entityMemoryOff = harness.stack.entityMemoryOff;
+    if (entityMemoryOff && (!(args.caseFilter || args.tags) || process.env.CURIA_RELEASE_GATE === '1')) {
+      err(`\nEntity memory is off, so this would not be a gate result: ${entityMemoryOff}`);
+      exitCode = 1;
+      return;
+    }
     // A case or tag may name its own judge (#2556). Each is created here, before any paid
     // call, so an unpriced model fails the run at boot rather than after its agents ran.
     const judges = new Map<string, Judge>([[judge.model, judge]]);
