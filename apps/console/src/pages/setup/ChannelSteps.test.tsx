@@ -5,7 +5,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { EmailStep, MessagingStep, VoiceStep, speechChoice, speechSaveError } from './ChannelSteps.js';
+import { EmailStep, MessagingStep, SignInStep, VoiceStep, mailboxSignInLine, speechChoice, speechSaveError } from './ChannelSteps.js';
 import type { ChecklistTask } from './setup-steps.js';
 import type { MessagingRoute, SetupFields } from './setup-api.js';
 
@@ -396,6 +396,173 @@ describe('VoiceStep local speech', () => {
     await settle();
     expect(onContinue).toHaveBeenCalledTimes(1);
     expect(calls.some((p) => p.startsWith('/api/registry/channels'))).toBe(false);
+  });
+});
+
+const signInTask = (status: 'done' | 'pending'): ChecklistTask => ({
+  id: 'mailbox_signin', label: 'Email & calendar', optional: false, status,
+  credential_how_to: null, docs_url: null,
+});
+
+const READY_SIGNIN = {
+  ready: true, region: 'us', callbackUrl: 'https://curia.example/api/mailbox-signin/callback',
+  environment: 'sandbox', checks: { callbackRegistered: true, googleConnector: true },
+};
+
+function emailChannel(configured: boolean) {
+  return {
+    name: 'email', state: 'enabled', requiredResolvable: configured,
+    credentialFields: [{ key: 'nylas_api_key', label: 'Nylas API key', secret: true, configured }],
+  };
+}
+
+describe('mailbox sign-in status line (#2909)', () => {
+  const none = { kind: 'ready' as const, addresses: [] as string[], count: 0 };
+
+  it('names a connected mailbox and never says the step is done', () => {
+    const line = mailboxSignInLine('Dana', true, { kind: 'ready', addresses: ['dana@example.com'], count: 1 });
+    expect(line.text).toBe('Connected: dana@example.com');
+    expect(line.text).not.toMatch(/\bDone\b/);
+    expect(mailboxSignInLine('Dana', true, { kind: 'ready', addresses: ['a@x.com', 'b@y.com'], count: 2 }).text)
+      .toBe('Connected: a@x.com, b@y.com');
+  });
+
+  it('says a mailbox with no address yet is connected, without inventing an address', () => {
+    const line = mailboxSignInLine('Dana', true, { kind: 'ready', addresses: [], count: 1 });
+    expect(line.text).toContain('A mailbox is connected');
+    expect(line.text).not.toContain('isn’t connected yet');
+    expect(line.text).not.toMatch(/\bDone\b/);
+  });
+
+  it('with no mailbox, says it is not connected and that Setup does not require one', () => {
+    const ready = mailboxSignInLine('Dana', true, none);
+    expect(ready.text).toContain('Ready to connect.');
+    expect(ready.text).toContain('Dana’s mailbox isn’t connected yet');
+    expect(ready.text).toContain('isn’t needed to finish Setup');
+    expect(ready.text).not.toMatch(/\bDone\b/);
+    expect(ready.kind).toBe('neutral');
+    // Sign-in itself is not ready: don't tell the operator they can connect right now.
+    const waiting = mailboxSignInLine('your principal', false, none);
+    expect(waiting.text.startsWith('Ready to connect.')).toBe(false);
+    expect(waiting.text).toContain('Your principal’s mailbox isn’t connected yet');
+    expect(waiting.text).not.toMatch(/\bDone\b/);
+  });
+
+  it('a failed read is unknown, not "no mailbox"', () => {
+    const line = mailboxSignInLine('Dana', true, { kind: 'error' });
+    expect(line.kind).toBe('attention');
+    expect(line.text).not.toContain('isn’t connected yet');
+    expect(line.text).not.toMatch(/\bDone\b/);
+  });
+});
+
+describe('SignInStep — email and calendar (#2909)', () => {
+  function stub(opts: { ready?: boolean; mailboxes?: Array<{ address: string }>; keyConfigured?: boolean; failMailboxes?: boolean }) {
+    const ready = opts.ready !== false;
+    const mailboxes = opts.mailboxes ?? [];
+    const keyConfigured = opts.keyConfigured !== false;
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+      const url = String(path);
+      if (url.startsWith('/api/registry/nylas/signin')) {
+        return json(200, ready ? READY_SIGNIN : {
+          ready: false, reason: 'no_google_connector', detail: 'Create the Google connector.', region: 'us',
+          callbackUrl: 'https://curia.example/api/mailbox-signin/callback', environment: 'production',
+          googleRedirectUri: 'https://api.us.nylas.com/v3/connect/callback',
+          checks: { callbackRegistered: true, googleConnector: false },
+        });
+      }
+      if (url === '/api/registry/principal-mailboxes') {
+        if (opts.failMailboxes) return json(500, { error: 'nope' });
+        return json(200, {
+          mailboxes: mailboxes.map((m, i) => ({ id: `mb${i}`, label: 'Work', address: m.address, isDefault: i === 0 })),
+          can_add_mailboxes: true,
+        });
+      }
+      if (url === '/api/registry/channels') return json(200, { channels: [emailChannel(keyConfigured)] });
+      return json(404, { error: 'not in this test' });
+    }));
+  }
+
+  async function render(opts: { status?: 'done' | 'pending'; onContinue?: () => void } = {}): Promise<Page> {
+    const page = newPage();
+    page.root = createRoot(page.host);
+    await act(async () => {
+      page.root!.render(
+        <SignInStep task={signInTask(opts.status ?? 'done')} principal="Dana" onSaved={async () => {}} onContinue={opts.onContinue ?? (() => {})} />,
+      );
+    });
+    for (let i = 0; i < 5; i++) await settle();
+    return page;
+  }
+
+  it('collapses the Nylas panel when every check passes, and the link opens it', async () => {
+    stub({ mailboxes: [] });
+    const page = await render();
+    expect(page.host.textContent).toContain('Nylas is set up');
+    expect(page.host.textContent).not.toContain('api.us.nylas.com');
+    const open = Array.from(page.host.querySelectorAll('button')).find((b) => b.textContent === 'Change Nylas settings');
+    expect(open).toBeDefined();
+    await act(async () => { open!.click(); });
+    await settle();
+    expect(page.host.textContent).toContain('api.us.nylas.com');
+    expect(page.host.textContent).toContain('Built in (Nylas sandbox)');
+  });
+
+  it('shows the full panel when a Nylas check fails, without a click', async () => {
+    stub({ ready: false });
+    const page = await render({ status: 'pending' });
+    expect(Array.from(page.host.querySelectorAll('button')).find((b) => b.textContent === 'Change Nylas settings')).toBeUndefined();
+    expect(page.host.textContent).toContain('Create the Google connector (step 3).');
+    expect(page.host.querySelector('#nylas-google-client-id')).not.toBeNull();
+    expect(page.host.textContent).not.toMatch(/\bDone\b/);
+    expect(page.host.textContent).not.toContain('Ready to connect.');
+  });
+
+  it('with no mailbox, says it is not connected and Setup can still finish', async () => {
+    stub({ mailboxes: [], keyConfigured: true });
+    const onContinue = vi.fn();
+    const page = await render({ onContinue });
+    const status = page.host.querySelector('.setup-status');
+    expect(status?.textContent).toContain('Ready to connect.');
+    expect(status?.textContent).toContain('Dana’s mailbox isn’t connected yet');
+    expect(status?.textContent).toContain('isn’t needed to finish Setup');
+    expect(status?.textContent).not.toMatch(/\bDone\b/);
+    expect(status?.textContent).not.toContain('✓');
+    const next = Array.from(page.host.querySelectorAll('button')).find((b) => b.textContent === 'Save and continue')!;
+    await act(async () => { next.click(); });
+    for (let i = 0; i < 5; i++) await settle();
+    expect(onContinue).toHaveBeenCalledTimes(1);
+  });
+
+  it('names the mailbox that is connected', async () => {
+    stub({ mailboxes: [{ address: 'dana@example.com' }] });
+    const page = await render();
+    const status = page.host.querySelector('.setup-status');
+    expect(status?.textContent).toContain('Connected: dana@example.com');
+    expect(status?.textContent).not.toContain('isn’t connected yet');
+    expect(page.host.textContent).not.toMatch(/\bDone\b/);
+  });
+
+  it('does not call a mailbox missing when its address is still unknown or the list fails', async () => {
+    stub({ mailboxes: [{ address: '  ' }] });
+    const unknown = await render();
+    expect(unknown.host.textContent).toContain('A mailbox is connected. Its address isn’t available yet.');
+    expect(unknown.host.textContent).not.toContain('isn’t connected yet');
+
+    stub({ failMailboxes: true });
+    const failed = await render();
+    expect(failed.host.textContent).toContain('Could not check whether a mailbox is connected.');
+    expect(failed.host.textContent).not.toContain('isn’t connected yet');
+    expect(failed.host.textContent).not.toMatch(/\bDone\b/);
+  });
+
+  it('still offers the Nylas key when it has not been saved', async () => {
+    stub({ ready: false, keyConfigured: false });
+    const page = await render({ status: 'pending' });
+    const input = page.host.querySelector('input[type="password"]') as HTMLInputElement | null;
+    expect(input).not.toBeNull();
+    expect(input!.disabled).toBe(false);
+    expect(input!.placeholder).not.toMatch(/Saved/);
   });
 });
 

@@ -44,7 +44,7 @@ async function settle(ms = 20) {
   await act(async () => { await new Promise(r => setTimeout(r, ms)); });
 }
 
-async function mount(props: { onChanged?: () => void; target?: 'principal' | 'curia' } = {}) {
+async function mount(props: { onChanged?: () => void; target?: 'principal' | 'curia'; collapseWhenReady?: boolean } = {}) {
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -366,6 +366,37 @@ describe('NylasSignInSetupSection', () => {
     await settle();
     window.removeEventListener('curia:nylas-signin-readiness', on);
     expect(seen).toEqual([]);
+  });
+
+  it('collapses to one line once every check passes, and Change Nylas settings opens the panel (#2909)', async () => {
+    mocks.respond = () => json(readySandbox);
+    await mount({ collapseWhenReady: true });
+    expect(container.textContent).toContain('Nylas is set up');
+    expect(button('Change Nylas settings')).toBeDefined();
+    expect(container.querySelector('[aria-label="Change Nylas region"]')).toBeNull();
+    expect(container.textContent).not.toContain('api.us.nylas.com');
+    expect(container.textContent).not.toContain('Ready.');
+    await click('Change Nylas settings');
+    expect(button('Change Nylas settings')).toBeUndefined();
+    expect(container.textContent).toContain('api.us.nylas.com');
+    expect(container.textContent).toContain('Built in (Nylas sandbox)');
+  });
+
+  it('keeps the full panel open when a check fails (#2909)', async () => {
+    await mount({ collapseWhenReady: true });
+    expect(button('Change Nylas settings')).toBeUndefined();
+    expect(container.textContent).toContain('Create the Google connector (step 3).');
+    expect(field(CLIENT_ID)).not.toBeNull();
+  });
+
+  it('keeps the full panel open when a restart is needed (#2909)', async () => {
+    mocks.respond = () => json({
+      ...notReady, reason: 'restart_required', detail: 'Restart Curia to finish setting up sign-in.', checks: undefined,
+    });
+    await mount({ collapseWhenReady: true });
+    expect(button('Change Nylas settings')).toBeUndefined();
+    expect(container.textContent).toContain('Not ready. Restart Curia to finish setting up sign-in.');
+    expect(container.querySelector('.settings-kv-list')).not.toBeNull();
   });
 
   it('does not act on a step by itself after the panel unmounted', async () => {

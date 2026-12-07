@@ -1,5 +1,7 @@
 // The channel steps (#2358): Email, Messaging, Voice, and the Business Apps steps, Email &
 // calendar and Google Workspace (#2683). Both email steps carry the Nylas sign-in panel (#2863).
+// On Email & calendar the panel collapses once every check passes, and the line under Connect
+// with Google names a connected mailbox or says none is connected yet (#2909).
 // Each takes its credentials inline (ChannelForms.tsx) and shows its live check from the Setup
 // checklist.
 // Messaging and Voice also save the route the operator picks, which their checks read.
@@ -163,10 +165,62 @@ export function EmailStep({ task, onSaved, onContinue, onHelp }: StepProps): JSX
   );
 }
 
+/** What GET /api/registry/principal-mailboxes told this step. A failed read is unknown, not "none". */
+type MailboxRead =
+  | { kind: 'loading' }
+  | { kind: 'error' }
+  | { kind: 'ready'; addresses: string[]; count: number };
+
+function usePrincipalMailboxAddresses(): MailboxRead {
+  const [read, setRead] = useState<MailboxRead>({ kind: 'loading' });
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await apiFetch('/api/registry/principal-mailboxes');
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const body = await res.json() as { mailboxes?: unknown };
+        if (!Array.isArray(body.mailboxes)) throw new Error('mailbox list was not a list');
+        const addresses: string[] = [];
+        for (const row of body.mailboxes) {
+          if (typeof row !== 'object' || row === null || !('address' in row) || typeof row.address !== 'string') continue;
+          const trimmed = row.address.trim();
+          if (trimmed !== '') addresses.push(trimmed);
+        }
+        if (!cancelled) setRead({ kind: 'ready', addresses, count: body.mailboxes.length });
+      } catch (err) {
+        // The list failed: don't claim a mailbox is missing. Ids and addresses stay out of the log.
+        console.error('[SignInStep] could not read principal mailboxes:', err instanceof Error ? err.message : 'unknown error');
+        if (!cancelled) setRead({ kind: 'error' });
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+  return read;
+}
+
+/**
+ * The line under Connect with Google. Checklist "done" means Nylas sign-in is ready, not that
+ * a mailbox is connected, so this line never says "Done". It names a connected mailbox, or
+ * says none is connected yet and that Setup does not require one.
+ */
+export function mailboxSignInLine(principal: string, signInReady: boolean, read: MailboxRead): { kind: 'ok' | 'attention' | 'neutral'; text: string } {
+  if (read.kind === 'loading') return { kind: 'neutral', text: 'Checking mailboxes…' };
+  if (read.kind === 'error') return { kind: 'attention', text: 'Could not check whether a mailbox is connected.' };
+  if (read.addresses.length > 0) return { kind: 'ok', text: `Connected: ${read.addresses.join(', ')}` };
+  // A row whose address Nylas hasn't returned (the deferred single-mailbox fallback) is connected.
+  if (read.count > 0) return { kind: 'ok', text: 'A mailbox is connected. Its address isn’t available yet.' };
+  const missing = `${atSentenceStart(principal)}’s mailbox isn’t connected yet; they can also do it in the first conversation. This isn’t needed to finish Setup.`;
+  return { kind: 'neutral', text: signInReady ? `Ready to connect. ${missing}` : missing };
+}
+
 export function SignInStep({ task, principal, onSaved, onContinue, onHelp }: StepProps): JSX.Element {
   const save = useSaveAndContinue(onContinue);
   // The Nylas panel reads the key itself; remount it after a save so it checks again.
   const [keyVersion, setKeyVersion] = useState(0);
+  const mailboxes = usePrincipalMailboxAddresses();
+  // Done on this step means sign-in is ready, not that a mailbox is connected.
+  const mailboxLine = mailboxSignInLine(principal, task?.status === 'done', mailboxes);
   return (
     <div>
       <h2>{atSentenceStart(principal)}’s email and calendar</h2>
@@ -182,12 +236,23 @@ export function SignInStep({ task, principal, onSaved, onContinue, onHelp }: Ste
         onChanged={async () => { setKeyVersion((v) => v + 1); await onSaved(); }}
       />
       <div className="setup-panel">
-        <NylasSignInSetupSection key={keyVersion} keyLocation="in the field above" restartAction={APPLY_LINK} onChanged={() => { void onSaved(); }} />
+        <NylasSignInSetupSection
+          key={keyVersion}
+          collapseWhenReady
+          keyLocation="in the field above"
+          restartAction={APPLY_LINK}
+          onChanged={() => { void onSaved(); }}
+        />
       </div>
       <div className="setup-actions">
         <ConnectWithGoogle target="principal" hideUnlessReady />
       </div>
-      <TaskStatus task={task} />
+      <StatusLine kind={mailboxLine.kind}>{mailboxLine.text}</StatusLine>
+      {task?.docs_url && (
+        <div className="setup-actions">
+          <a className="setup-link" href={`${DOCS_ORIGIN}${task.docs_url}`} target="_blank" rel="noopener noreferrer">Setup guide</a>
+        </div>
+      )}
       <SaveAndContinue save={save} onHelp={onHelp} />
     </div>
   );
