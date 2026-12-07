@@ -11,7 +11,7 @@ import type { Logger } from '../logger.js';
 import { findOpenOnboardingTask, type OnboardingStateLock, readOnboardingState, updateOnboardingState } from './state.js';
 import { readDeepDiveState } from './deep-dive/state.js';
 import type { DeepDiveSnapshot } from './onboarding-service.js';
-import { isDraftsNewsOut, pendingDrafts } from './drafts-announcement.js';
+import { decideDraftsRoute, isDraftsNewsOut, pendingDrafts } from './drafts-announcement.js';
 import { DEEP_DIVE_FIRST_DOCS_MINUTES, DEEP_DIVE_VOICE_MINUTES } from './constants.js';
 import { isOpenTask, listChildren, topicSubtasks } from './subtasks.js';
 
@@ -88,9 +88,11 @@ export function createOnboardingTurnContext(deps: {
         const parent = await findOpenOnboardingTask(taskRepo);
         if (!parent) return null;
         const open = topicSubtasks(await listChildren(taskRepo, parent.id), logger).filter((s) => isOpenTask(s.task));
-        await recordPrincipalTurn({ configStore, stateLock, logger }, now, channelId);
+        // Read before the claim below: the block must still offer what this turn is about to claim.
         const deepDive = await readDeepDive({ configStore, logger });
         if (deepDive && sharedAudience) deepDive.sharedAudience = true;
+        // A shared room is not told the news, so it must not claim it either.
+        await recordPrincipalTurn({ configStore, stateLock, logger }, now, channelId, !sharedAudience);
         return formatOnboardingTurnBlock(parent.id, open.map((s) => s.topicId), deepDive);
       } catch (err) {
         // Fail open: a broken lookup must not break the principal's chat.
@@ -138,13 +140,18 @@ async function recordPrincipalTurn(
   deps: { configStore: Pick<ConfigStore, 'get' | 'set'>; stateLock: OnboardingStateLock; logger: Logger },
   now: Date,
   channelId: string,
+  claimDrafts = false,
 ): Promise<void> {
   try {
-    await updateOnboardingState(deps, (state) => ({
-      ...state,
-      lastPrincipalTurnAt: now.toISOString(),
-      lastPrincipalTurnChannel: channelId,
-    }));
+    await updateOnboardingState(deps, (state) => {
+      const turned = { ...state, lastPrincipalTurnAt: now.toISOString(), lastPrincipalTurnChannel: channelId };
+      // This turn offers the held drafts news to tell here (formatOnboardingTurnBlock). Claim it in
+      // the same write that makes the watcher's route 'message', so the watcher does not also wake
+      // the coordinator to send it: one owner per announcement.
+      return claimDrafts && decideDraftsRoute(turned, now) === 'message'
+        ? { ...turned, draftsWokenAt: now.toISOString() }
+        : turned;
+    });
   } catch (err) {
     // The idle nudge and the drafts routing read this; a missed stamp is not worth dropping the turn's context.
     deps.logger.error(
