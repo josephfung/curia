@@ -118,7 +118,7 @@ export class OnboardingSubscribers {
     }
     await this.noteAndWake(
       task,
-      `Mailbox connected (${mailboxId}): say in one line you'll skim it in the background; ` +
+      `Mailbox connected (${mailboxId}): say what happens next as the connect-mailbox topic says (the contact database, then the three reference docs with timing); ` +
         'pick up connect-mailbox / inbox-expectations, then Get to work, in the conversation.',
     );
   }

@@ -579,8 +579,8 @@ follow-up marks covered topics done.
 
 **Wakes from events** (`src/onboarding/subscribers.ts`), each a progress note plus a
 coordinator wake on the open onboarding task: the invitation redeemed (send the greeting in
-the app, unless already greeted); `principal_mailbox.connected` (say in one line that Curia will
-skim it in the background, then pick up the connect and inbox topics and Get to work in the
+the app, unless already greeted); `principal_mailbox.connected` (say what happens next as the
+connect-mailbox topic says: the contact database, then the three reference docs with timing; then pick up the connect and inbox topics and Get to work in the
 conversation); a principal mailbox sign-in blocked (`admin_blocked`,
 `org_internal`) is the operator notice `mailbox_signin_blocked`, with the Google client id to
 trust.
