@@ -144,6 +144,7 @@ export function SavedValueField(props: SavedValueFieldProps): JSX.Element {
           type={type}
           autoComplete="off"
           value={value}
+          readOnly={saving}
           placeholder={saved ? undefined : placeholder}
           onChange={(e) => emit(e.target.value)}
           onFocus={() => { inputFocused.current = true; }}

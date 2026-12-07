@@ -49,7 +49,7 @@ export class McpRegistryService {
     );
 
     for (const decl of decls) {
-      const isSecret = decl.secret !== false || secretKeys.has(decl.key);
+      const isSecret = decl.secret !== false || secretKeys.has(decl.key) || isPlatformVaultKey(decl.key);
       let configured = false;
       let preview: string | undefined;
       try {

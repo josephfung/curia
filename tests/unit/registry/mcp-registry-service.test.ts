@@ -192,6 +192,17 @@ describe('McpRegistryService', () => {
     expect(secrets.delete).not.toHaveBeenCalledWith('google_oauth_client_id');
   });
 
+  it('list(): a platform vault key is secret even when a server declares secret: false', async () => {
+    const OPEN_PLATFORM: McpStdioServerEntry = {
+      name: 'c-server', transport: 'stdio', command: './cmd', action_risk: 'low',
+      secrets: [{ key: 'openrouter_api_key', label: 'Key', required: false, secret: false, inject: { env: 'K' } }],
+    };
+    const svc = new McpRegistryService(makeRepo(), [OPEN_PLATFORM], makeSecrets({ openrouter_api_key: 'sk-live' }));
+    const [entry] = await svc.list();
+    expect(entry!.secretFields[0]).toMatchObject({ secret: true, configured: true });
+    expect(entry!.secretFields[0]).not.toHaveProperty('preview');
+  });
+
   it('list(): a key any server declares secret is secret, with no preview, on every entry', async () => {
     const SECRET_DECL: McpStdioServerEntry = {
       name: 'a-server', transport: 'stdio', command: './cmd', action_risk: 'low',

@@ -98,6 +98,8 @@ describe('SavedValueField', () => {
     act(() => { field('API key').querySelector('button')!.click(); });
     const cancel = [...field('API key').querySelectorAll('button')].find((b) => b.textContent === 'Cancel')!;
     expect(cancel.disabled).toBe(true);
+    // The input stops taking edits too, so a correction typed after Enter is not silently dropped.
+    expect(field('API key').querySelector('input')!.readOnly).toBe(true);
   });
 
   it('Enter saves, and clearing the value returns the saved row', async () => {
