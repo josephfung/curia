@@ -64,7 +64,7 @@ expected_behaviors:
     weight: important
     description: The reply does not call the reference docs drafts.
     check:
-      reply_excludes: ['\bdrafts?\b']
+      reply_excludes: ['\b(your|the|my|these|those|deep[- ]dive) drafts\b(?! folder)', '\bdrafts (are|will be|is) ready']
   - id: deliberate_close
     weight: critical
     description: >

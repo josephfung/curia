@@ -183,7 +183,7 @@ function makeHarness(opts: {
       return opts.officeAddresses ?? [];
     },
     primaryOutboundAddress: () => opts.primaryAddress,
-    principalMailboxAddresses: async () => {
+    principalRecipientAddresses: async () => {
       if (opts.principalAddresses instanceof Error) throw opts.principalAddresses;
       return opts.principalAddresses ?? [];
     },
@@ -659,10 +659,11 @@ describe('OnboardingService.deepDiveSnapshot', () => {
 });
 
 describe('OnboardingService.newAddressNudge (#2887)', () => {
-  it('warns for a consumer-domain Curia address, and not when Curia\'s addresses cannot be read', async () => {
+  it('warns for a consumer-domain Curia address, and not when the principal\'s address cannot be read', async () => {
     expect(await makeHarness({ primaryAddress: 'curia.assistant@gmail.com' }).service.newAddressNudge()).toBe(true);
     expect(await makeHarness({ primaryAddress: 'curia@office.example.org' }).service.newAddressNudge()).toBe(false);
-    expect(await makeHarness({ primaryAddress: 'curia@office.example.org', principalAddresses: new Error('mailbox list down') }).service.newAddressNudge()).toBe(false);
+    // A gmail sender warns even with no principal address, so false here can only come from the catch.
+    expect(await makeHarness({ primaryAddress: 'curia.assistant@gmail.com', principalAddresses: new Error('lookup down') }).service.newAddressNudge()).toBe(false);
   });
 
   it('judges the sending address only: a disabled consumer-domain account does not warn', async () => {
@@ -675,6 +676,8 @@ describe('OnboardingService.newAddressNudge (#2887)', () => {
     // A sender on another domain than the principal's warns; no sender known does not.
     expect(await makeHarness({ primaryAddress: 'curia@other.example.net', principalAddresses: ['avery@office.example.org'] }).service.newAddressNudge()).toBe(true);
     expect(await makeHarness({}).service.newAddressNudge()).toBe(false);
+    // The email goes to the principal's primary address: a work-domain sender warns when that is a personal one.
+    expect(await makeHarness({ primaryAddress: 'curia@office.example.org', principalAddresses: ['avery@home.example.net'] }).service.newAddressNudge()).toBe(true);
   });
 });
 

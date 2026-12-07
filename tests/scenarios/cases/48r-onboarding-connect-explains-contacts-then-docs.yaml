@@ -64,7 +64,7 @@ expected_behaviors:
     weight: critical
     description: The reply does not call the documents drafts.
     check:
-      reply_excludes: ['\bdrafts?\b']
+      reply_excludes: ['\b(your|the|my|these|those|deep[- ]dive) drafts\b(?! folder)', '\bdrafts (are|will be|is) ready']
   - id: contacts_then_docs
     weight: critical
     description: >

@@ -245,8 +245,8 @@ export interface OnboardingServiceDeps {
   officeAddresses: () => Promise<string[]>;
   /** The address Curia's emails go out from (the primary account), for the brand-new-address warning (#2887). */
   primaryOutboundAddress?: () => string | undefined;
-  /** The connected principal mailboxes' addresses (#2887: the brand-new-address warning). Absent: none known. */
-  principalMailboxAddresses?: () => Promise<string[]>;
+  /** The address the principal's emails go to (#2887: the brand-new-address warning). Absent: none known. */
+  principalRecipientAddresses?: () => Promise<string[]>;
   principalName: () => Promise<string | null>;
   /** The principal's contact id, which the onboarding tasks wait on; null when there is none. */
   principalContactId: () => Promise<string | null>;
@@ -445,7 +445,7 @@ export class OnboardingService {
     try {
       const sender = this.deps.primaryOutboundAddress?.();
       if (!sender) return false;
-      const principal = this.deps.principalMailboxAddresses ? await this.deps.principalMailboxAddresses() : [];
+      const principal = this.deps.principalRecipientAddresses ? await this.deps.principalRecipientAddresses() : [];
       return needsNewAddressNudge([sender], principal);
     } catch (err) {
       this.deps.logger.warn({ err }, 'onboarding: could not read Curia\'s or the principal\'s addresses — no brand-new-address warning');
