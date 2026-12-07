@@ -63,7 +63,7 @@ const BATCH_KINDS: Readonly<Record<HandoffBatch, readonly DraftKind[]>> = {
 };
 
 const TELL_PENDING =
-  'Tell only the documents status lists in deepDive.pending (nothing when it is empty), then call onboarding-progress op drafts_announced with those documents.';
+  'Tell only the documents status lists in deepDive.pending, then call onboarding-progress op drafts_announced with those documents.';
 
 /** Added to the hand-off note, or sent alone by the watcher, when the drafts news goes by email. */
 export const DRAFTS_EMAIL_NOTE = `Deep-dive drafts ready and the principal has not started the conversation: publish the Docs, then email the principal (onboarding skill, "Deep-dive awareness", The email). ${TELL_PENDING}`;

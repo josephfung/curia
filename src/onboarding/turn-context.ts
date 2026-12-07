@@ -56,13 +56,22 @@ export function formatOnboardingTurnBlock(
  * anything: a run in flight, with honest estimates, and documents handed off that the principal
  * has not been told about. `pending` holds document kinds ([a-z-] ids), never outsider text.
  */
+/** Whether the block tells the principal's own conversation about held docs (not a shared room, not a failed run). */
+function offersDraftsNews(deepDive: TurnDeepDive | undefined): boolean {
+  return deepDive !== undefined
+    && deepDive.sharedAudience !== true
+    && (deepDive.status === 'calibrating' || deepDive.status === 'delivered')
+    && !deepDive.announced
+    && (deepDive.pending?.length ?? 0) > 0;
+}
+
 function deepDiveLine(deepDive: TurnDeepDive | undefined): string {
   if (!deepDive) return '';
   const untold = !deepDive.announced && (deepDive.pending?.length ?? 0) > 0
     ? deepDive.sharedAudience === true
       // Others can read a shared room: nothing about the docs goes in it; they are told privately.
       ? ` Reference docs are ready (${deepDive.pending!.join(', ')}) but this conversation is shared: do not mention them or their links here.`
-      : ` Ready and not yet told: ${deepDive.pending!.join(', ')}; tell the principal in this conversation (onboarding skill, "Deep-dive awareness").`
+      : ` Ready and not yet told: ${deepDive.pending!.join(', ')}; tell the principal in this reply, once you have answered their message, whatever status's announced says (onboarding skill, "Deep-dive awareness").`
     : '';
   if (deepDive.status === 'scanning' || deepDive.status === 'drafting') {
     return ` Deep dive: in progress (working rules and priorities usually ready about ${DEEP_DIVE_FIRST_DOCS_MINUTES} minutes after it starts, writing voice about ${DEEP_DIVE_VOICE_MINUTES} minutes after those).`;
@@ -89,10 +98,9 @@ export function createOnboardingTurnContext(deps: {
         if (!parent) return null;
         const open = topicSubtasks(await listChildren(taskRepo, parent.id), logger).filter((s) => isOpenTask(s.task));
         // Read before the claim below: the block must still offer what this turn is about to claim.
-        const deepDive = await readDeepDive({ configStore, logger });
-        if (deepDive && sharedAudience) deepDive.sharedAudience = true;
-        // A shared room is not told the news, so it must not claim it either.
-        await recordPrincipalTurn({ configStore, stateLock, logger }, now, channelId, !sharedAudience);
+        const deepDive = await readDeepDive({ configStore, logger }, sharedAudience);
+        // Only a block that actually offers the news claims it (not a shared room, a failed run or an unreadable state).
+        await recordPrincipalTurn({ configStore, stateLock, logger }, now, channelId, offersDraftsNews(deepDive));
         return formatOnboardingTurnBlock(parent.id, open.map((s) => s.topicId), deepDive);
       } catch (err) {
         // Fail open: a broken lookup must not break the principal's chat.
@@ -118,13 +126,14 @@ export function createOnboardingTurnContext(deps: {
  */
 async function readDeepDive(
   deps: { configStore: Pick<ConfigStore, 'get'>; logger: Logger },
+  sharedAudience: boolean,
 ): Promise<TurnDeepDive | undefined> {
   try {
     const [run, state] = await Promise.all([
       readDeepDiveState(deps.configStore, deps.logger),
       readOnboardingState(deps.configStore, deps.logger),
     ]);
-    return { status: run?.status ?? 'not_started', announced: isDraftsNewsOut(state), pending: pendingDrafts(state) };
+    return { status: run?.status ?? 'not_started', announced: isDraftsNewsOut(state), pending: pendingDrafts(state), ...(sharedAudience ? { sharedAudience } : {}) };
   } catch (err) {
     deps.logger.error({ err }, 'onboarding: deep-dive state read failed — this turn block has no deep-dive line');
     return undefined;

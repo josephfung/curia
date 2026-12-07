@@ -138,6 +138,7 @@ function setup(opts: {
     }),
     update: vi.fn(async (path: string, p: { body?: string; expectedVersion: number }) => {
       const cur = docs.get(path)!;
+      if (cur.version !== undefined && cur.version !== p.expectedVersion) return { ok: false as const, conflict: true as const, document: cur as WorkingDocRow };
       const row = { ...cur, body: p.body ?? cur.body, version: (cur.version ?? 1) + 1 };
       docs.set(path, row);
       return { ok: true as const, document: row as WorkingDocRow };
@@ -1134,6 +1135,21 @@ describe('runDeepDive voice calibration stage (#2802)', () => {
     expect(calibrate.mock.calls[0]![1]).toMatchObject({ draftBody: '# old draft' });
     expect(t.docs.get(VOICE)?.body).toBe('# calibrated voice');
     expect(await t.read()).toMatchObject({ status: 'delivered', calibration: record() });
+  });
+
+  it('a stored voice draft the principal edits during calibration keeps their edit, and is still handed off', async () => {
+    const t = setup({ openTask: true, docs: { [SUMMARY_PATH]: summaryDoc(), ...FIRST_DOCS, [VOICE]: { path: VOICE, body: '# old draft', version: 1 } } });
+    const calibrate = vi.fn(async (): Promise<CalibrationResult> => {
+      t.docs.set(VOICE, { path: VOICE, body: '# their edit', version: 2 });
+      return { record: record(), body: '# calibrated voice' };
+    });
+    t.deps.calibrate = calibrate;
+    const resumed = calibratingRun({ draftPaths: ALL_DRAFTS });
+    await t.seed(resumed);
+    await runDeepDive(t.deps, resumed);
+    expect(calibrate).toHaveBeenCalledTimes(1);
+    expect(t.docs.get(VOICE)?.body).toBe('# their edit');
+    expect((await t.read())?.status).toBe('delivered');
   });
 
   it('a stored voice draft whose calibration was interrupted is marked failed, kept as written, and handed off', async () => {

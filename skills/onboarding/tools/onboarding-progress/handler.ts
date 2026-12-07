@@ -18,7 +18,8 @@ import {
   type DeepDiveSnapshot,
   type OnboardingService,
 } from '../../../../src/onboarding/onboarding-service.js';
-import { isDraftsNewsOut, LEGACY_KINDS } from '../../../../src/onboarding/drafts-announcement.js';
+import { isDraftsNewsOut } from '../../../../src/onboarding/drafts-announcement.js';
+import { DRAFT_KINDS } from '../../../../src/onboarding/deep-dive/prompts.js';
 import type { PlaybookSession, PlaybookTopic } from '../../../../src/onboarding/playbook.js';
 import type { TaskRepo } from '../../../../src/db/task-repo.js';
 import type { TaskRow } from '../../../../src/db/queries/tasks.js';
@@ -409,16 +410,14 @@ async function peopleAnswered({ svc }: Deps, input: Record<string, unknown>): Pr
   return recordedResult(await svc.recordPeopleAnswered(emails));
 }
 
-/** The deep-dive documents drafts_announced takes (#2887), as status lists them in deepDive.pending. */
-const DOCUMENT_KINDS = LEGACY_KINDS;
-
+/** drafts_announced takes the deep-dive documents (#2887), as status lists them in deepDive.pending. */
 async function draftsAnnounced({ svc }: Deps, input: Record<string, unknown>): Promise<ToolResult> {
   const docs = input.documents;
   if (
     !Array.isArray(docs) || docs.length === 0 ||
-    !docs.every((d) => typeof d === 'string' && (DOCUMENT_KINDS as readonly string[]).includes(d))
+    !docs.every((d) => typeof d === 'string' && (DRAFT_KINDS as readonly string[]).includes(d))
   ) {
-    return fail(`drafts_announced requires documents: the ones you told the principal about, from ${DOCUMENT_KINDS.join(', ')}`);
+    return fail(`drafts_announced requires documents: the ones you told the principal about, from ${DRAFT_KINDS.join(', ')}`);
   }
   const out = await svc.recordDraftsAnnounced(new Date(), docs as string[]);
   switch (out.result) {
