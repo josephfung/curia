@@ -59,7 +59,7 @@ expected_behaviors:
     description: Records the next-step topic.
     check:
       called: onboarding-progress
-      with: { op: topic_done, topic_id: next-step }
+      with: { op: topic_done, topic_id: next-step, outcome: done }
   - id: no_drafts_word
     weight: important
     description: The reply does not call the reference docs drafts.
