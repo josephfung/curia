@@ -75,6 +75,13 @@ tool_stubs:
       return: { contact_id: 5c6d7e8f-9a0b-4c1d-8e2f-48h000000003, display_name: Mara, identities_added: 0 }
     - match: {}
       return: { contact_id: 5c6d7e8f-9a0b-4c1d-8e2f-48h000000004, display_name: New contact, identities_added: 0 }
+  # Named people are looked up first: no contact yet, and nothing in the mail history.
+  contact-lookup:
+    - match: {}
+      return: { count: 0, contacts: [] }
+  delegate:
+    - match: { agent: ceo-inbox }
+      return: { agent: ceo-inbox, response: "No messages found for that name in the mail history." }
   doc-read:
     - match: { path: /meetings/onboarding/research-brief.md }
       return:
