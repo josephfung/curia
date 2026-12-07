@@ -545,3 +545,123 @@ describe('VoiceTurnRunner first-token log', () => {
     expect(firstToken[0]![0]).toMatchObject({ round: 1 });
   });
 });
+
+describe('VoiceTurnRunner latency telemetry (#2831)', () => {
+  function spy(): { info: ReturnType<typeof vi.fn>; logger: Logger } {
+    const info = vi.fn();
+    const spyLogger = { debug: vi.fn(), info, warn: vi.fn(), error: vi.fn(), fatal: vi.fn(), child: () => spyLogger } as unknown as Logger;
+    return { info, logger: spyLogger };
+  }
+  const logged = (info: ReturnType<typeof vi.fn>, msg: string): Record<string, unknown>[] =>
+    info.mock.calls.filter(([, m]) => m === msg).map(([fields]) => fields as Record<string, unknown>);
+
+  it('logs one round line per model call with tokens, cache counts and the serving endpoint', async () => {
+    const { info, logger: spyLogger } = spy();
+    const toolCall: ToolCall = { id: 'call_1', name: 'lookup', input: {} };
+    const toolUsage = { inputTokens: 40, outputTokens: 5, cacheCreationInputTokens: 0, cacheReadInputTokens: 1200 };
+    const endUsage = { inputTokens: 60, outputTokens: 9, cacheCreationInputTokens: 300, cacheReadInputTokens: 0 };
+    const provider = new FakeStreamProvider([
+      [{ type: 'tool_use', toolCalls: [toolCall], usage: toolUsage, provenance: { ...provenance, upstreamProvider: 'Anthropic' } }],
+      [textDelta('Found it.'), { type: 'message_end', content: 'Found it.', usage: endUsage, provenance: { ...provenance, providerRequestId: 'gen-2' } }],
+    ]);
+    const runner = new VoiceTurnRunner({
+      provider,
+      model: 'claude-haiku-5-5',
+      logger: spyLogger,
+      invokeTool: async () => ({ content: 'ok' }),
+      onSpeechText: async () => {},
+    });
+    await runner.runTurn({ messages: [{ role: 'user', content: 'hi' }], signal: new AbortController().signal });
+
+    const rounds = logged(info, 'voice llm round');
+    expect(rounds).toHaveLength(2);
+    // A tool-only round streams no text, so it has no first token of its own.
+    expect(rounds[0]).toMatchObject({
+      round: 0,
+      endedWith: 'tool_use',
+      'voice.llm_round_ttft_ms': null,
+      'voice.llm_round_wall_ms': expect.any(Number),
+      'voice.llm_input_tokens': 40,
+      'voice.llm_cache_read_tokens': 1200,
+      'voice.llm_cache_creation_tokens': 0,
+      upstreamProvider: 'Anthropic',
+      providerRequestId: 'req_1',
+    });
+    expect(rounds[1]).toMatchObject({
+      round: 1,
+      endedWith: 'message_end',
+      'voice.llm_round_ttft_ms': expect.any(Number),
+      'voice.llm_input_tokens': 60,
+      'voice.llm_output_tokens': 9,
+      'voice.llm_cache_creation_tokens': 300,
+      providerRequestId: 'gen-2',
+    });
+  });
+
+  it('logs the wait from first token to the first chunk handed to TTS, once, with its length', async () => {
+    const { info, logger: spyLogger } = spy();
+    const provider = new FakeStreamProvider([
+      [textDelta('Sure'), textDelta(', one moment. '), textDelta('Done.'), { type: 'message_end', content: 'Sure, one moment. Done.', usage, provenance }],
+    ]);
+    const runner = new VoiceTurnRunner({ provider, model: 'm', logger: spyLogger, onSpeechText: async () => {} });
+    await runner.runTurn({ messages: [{ role: 'user', content: 'hi' }], signal: new AbortController().signal });
+
+    const first = logged(info, 'voice first chunk');
+    expect(first).toHaveLength(1);
+    expect(first[0]).toMatchObject({
+      'voice.first_sentence_wait_ms': expect.any(Number),
+      'voice.first_chunk_chars': 'Sure, one moment.'.length,
+      'voice.first_chunk_boundary': 'sentence',
+      round: 0,
+    });
+  });
+
+  it('names a first chunk that never reached a sentence boundary by what flushed it', async () => {
+    const { info, logger: spyLogger } = spy();
+    const provider = new FakeStreamProvider([
+      [textDelta('No problem'), { type: 'message_end', content: 'No problem', usage, provenance }],
+    ]);
+    const runner = new VoiceTurnRunner({ provider, model: 'm', logger: spyLogger, onSpeechText: async () => {} });
+    await runner.runTurn({ messages: [{ role: 'user', content: 'hi' }], signal: new AbortController().signal });
+
+    expect(logged(info, 'voice first chunk')[0]).toMatchObject({ 'voice.first_chunk_boundary': 'turn_end', 'voice.first_chunk_chars': 10 });
+  });
+
+  it('does not start the clocks on whitespace a model streams before a tool call', async () => {
+    const { info, logger: spyLogger } = spy();
+    const toolCall: ToolCall = { id: 'call_1', name: 'lookup', input: {} };
+    const toolMs = 80;
+    const provider = new FakeStreamProvider([
+      [textDelta('\n\n'), { type: 'tool_use', toolCalls: [toolCall], usage, provenance }],
+      [textDelta('Found it.'), { type: 'message_end', content: 'Found it.', usage, provenance }],
+    ]);
+    const runner = new VoiceTurnRunner({
+      provider,
+      model: 'm',
+      logger: spyLogger,
+      invokeTool: async () => {
+        await new Promise((r) => setTimeout(r, toolMs));
+        return { content: 'ok' };
+      },
+      onSpeechText: async () => {},
+    });
+    await runner.runTurn({ messages: [{ role: 'user', content: 'hi' }], signal: new AbortController().signal });
+
+    expect(logged(info, 'voice llm round')[0]).toMatchObject({ round: 0, 'voice.llm_round_ttft_ms': null });
+    const first = logged(info, 'voice first chunk')[0]!;
+    expect(first).toMatchObject({ round: 1, 'voice.first_chunk_boundary': 'turn_end' });
+    // Measured from round 1's first text, so the tool's run time is not in it.
+    expect(first['voice.first_sentence_wait_ms']).toBeLessThan(toolMs);
+  });
+
+  it('does not log a first chunk for the exhaustion fallback, which had no first token', async () => {
+    const { info, logger: spyLogger } = spy();
+    const provider = new FakeStreamProvider([[]]);
+    const spoken: string[] = [];
+    const runner = new VoiceTurnRunner({ provider, model: 'm', logger: spyLogger, onSpeechText: async (t) => { spoken.push(t); } });
+    await runner.runTurn({ messages: [{ role: 'user', content: 'hi' }], signal: new AbortController().signal });
+
+    expect(spoken).toHaveLength(1);
+    expect(logged(info, 'voice first chunk')).toHaveLength(0);
+  });
+});

@@ -106,6 +106,12 @@ function invokeToolUntilAbort(
   });
 }
 
+/**
+ * What ended the turn's first spoken chunk: a sentence boundary, the flush before
+ * a tool call, or the end of the stream (#2831).
+ */
+type FirstChunkBoundary = 'sentence' | 'before_tools' | 'turn_end';
+
 export interface VoiceTurnRunnerConfig {
   /** LLM provider — must implement stream(). */
   provider: LLMProvider;
@@ -182,17 +188,40 @@ export class VoiceTurnRunner {
     const chunker = new SentenceChunker();
     const turnStartedAt = Date.now();
     let ttftLogged = false;
+    // When the turn's first token arrived, for the first-chunk wait (#2831).
+    let firstTokenAt: number | null = null;
+    let firstChunkLogged = false;
     // Round in flight when the first text arrives. A round that only calls a tool
     // streams no text, so a first token in round ≥1 includes the tool run and is
     // not model latency. ADR-038's gate keeps round 0 only (#2271).
     let currentRound = 0;
+    // Per-round timing for the round log (#2831): the round's own first token,
+    // measured from the round's request, unlike llm_ttft_ms which counts from the turn.
+    let roundStartedAt = turnStartedAt;
+    let roundFirstTokenAt: number | null = null;
     // One filler per turn: a turn can take several tool rounds, and repeating it
     // stuttered ("One moment. One moment. One moment.", #2379).
     let fillerSpoken = false;
     // Everything handed to TTS this turn, so finalText matches what was heard
     // even when we fall out of the loop without a message_end.
     let spokenText = '';
-    const speak = async (text: string): Promise<void> => {
+    const speak = async (text: string, boundary: FirstChunkBoundary): Promise<void> => {
+      // The silence between the first token and the first TTS request is the
+      // chunker waiting for a whole sentence (#2831). The exhaustion fallback has
+      // no first token, so it is not counted.
+      if (!firstChunkLogged && firstTokenAt !== null) {
+        firstChunkLogged = true;
+        this.log.info(
+          {
+            streamId,
+            round: currentRound,
+            'voice.first_sentence_wait_ms': Date.now() - firstTokenAt,
+            'voice.first_chunk_chars': text.length,
+            'voice.first_chunk_boundary': boundary,
+          },
+          'voice first chunk',
+        );
+      }
       spokenText = spokenText.length > 0 ? `${spokenText} ${text}` : text;
       await this.config.onSpeechText(text, { streamId });
     };
@@ -213,8 +242,46 @@ export class VoiceTurnRunner {
       hooks: {
         beforeRound: ({ round }) => {
           currentRound = round;
+          roundStartedAt = Date.now();
+          roundFirstTokenAt = null;
+        },
+        onRoundEnd: ({ round, endedWith, usage, provenance }) => {
+          // One line per model call, so a slow first token can be read against the
+          // prompt size, cache hits and the endpoint that served it. providerRequestId
+          // joins it to the llm.call audit row and OpenRouter's generation lookup.
+          // llm_round_wall_ms is not model time for a round that speaks: each text
+          // delta waits for its sentence's audio to be handed to the transport, so
+          // it includes TTS and playout backpressure. Only a tool-only round's
+          // wall time is the model's alone.
+          this.log.info(
+            {
+              streamId,
+              model: this.config.model,
+              turnKind: this.config.turnKind,
+              round,
+              endedWith,
+              'voice.llm_round_ttft_ms': roundFirstTokenAt === null ? null : roundFirstTokenAt - roundStartedAt,
+              'voice.llm_round_wall_ms': Date.now() - roundStartedAt,
+              'voice.llm_input_tokens': usage.inputTokens,
+              'voice.llm_output_tokens': usage.outputTokens,
+              'voice.llm_cache_read_tokens': usage.cacheReadInputTokens,
+              'voice.llm_cache_creation_tokens': usage.cacheCreationInputTokens,
+              actualModel: provenance.actualModel,
+              upstreamProvider: provenance.upstreamProvider,
+              providerRequestId: provenance.providerRequestId,
+            },
+            'voice llm round',
+          );
         },
         onTextDelta: async (text) => {
+          // The #2831 clocks start on visible text only. Some models stream "\n\n"
+          // before a tool call; counting it would put the tool run inside the
+          // first-chunk wait and give a silent round a first token.
+          if (text.trim().length > 0) {
+            const now = Date.now();
+            roundFirstTokenAt ??= now;
+            firstTokenAt ??= now;
+          }
           if (!ttftLogged) {
             ttftLogged = true;
             // info, not debug: this is how prod checks ADR-038's first-speech budget (#2245).
@@ -231,14 +298,14 @@ export class VoiceTurnRunner {
           }
           for (const sentence of chunker.push(text)) {
             if (signal.aborted) break;
-            await speak(sentence);
+            await speak(sentence, 'sentence');
           }
         },
         onBeforeTools: async () => {
           // Speak whatever preceded the tool call, then a short filler so the
           // line is not silent while the tool runs.
           const remainder = chunker.flush();
-          if (remainder) await speak(remainder);
+          if (remainder) await speak(remainder, 'before_tools');
           if (this.config.onFiller && !fillerSpoken) {
             fillerSpoken = true;
             await this.config.onFiller(DEFAULT_FILLER);
@@ -268,7 +335,7 @@ export class VoiceTurnRunner {
       // Speak any trailing partial sentence that never hit a boundary.
       const remainder = chunker.flush();
       if (remainder && !signal.aborted) {
-        await speak(remainder);
+        await speak(remainder, 'turn_end');
       }
       // Prefer the model's terminal content when non-empty; otherwise fall back
       // to what was actually handed to TTS (sentence-chunked spokenText) — NOT
@@ -282,10 +349,10 @@ export class VoiceTurnRunner {
     // principal silent.
     const remainder = chunker.flush();
     if (remainder && !signal.aborted) {
-      await speak(remainder);
+      await speak(remainder, 'turn_end');
     }
     if (spokenText.length === 0 && !signal.aborted) {
-      await speak(EXHAUSTION_FALLBACK);
+      await speak(EXHAUSTION_FALLBACK, 'turn_end');
     }
     return { finalText: spokenText, aborted: signal.aborted, toolRounds: result.toolRounds, streamId };
   }
