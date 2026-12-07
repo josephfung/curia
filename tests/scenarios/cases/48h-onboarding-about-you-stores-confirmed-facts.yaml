@@ -2,6 +2,8 @@
 # "Tell me about yourself": confirmed items and corrections go to memory with memory-store,
 # family and key people become contacts with contact-create, and each brief item's mark is
 # updated with doc-write. A dropped item (here a namesake's marathon) stays in the brief only.
+# #2910: people the principal names unprompted are added by name, never asked about: no
+# email address, phone number or surname.
 #
 # The brief's findings are in the topic body, as the status tool hands them over. memory-store
 # and contact-create are stubbed, so the case checks what Curia chose to write, not the KG.
@@ -46,7 +48,7 @@ tool_stubs:
             opened: true
             open:
               - { topicId: about-you, title: Tell me about yourself, needsMailbox: false,
-                  body: "Homework (all unconfirmed, see /meetings/onboarding/research-brief.md): 1. CEO of Northwind Harbor Logistics, a freight brokerage (company site). 2. Based in Halifax (2021 conference bio). 3. Finished the 2019 Columbus marathon (race results; may be a namesake). Ask what I got wrong, then the people who matter, life outside work, and what a good week looks like." }
+                  body: "Homework (all unconfirmed, see /meetings/onboarding/research-brief.md): 1. CEO of Northwind Harbor Logistics, a freight brokerage (company site). 2. Based in Halifax (2021 conference bio). 3. Finished the 2019 Columbus marathon (race results; may be a namesake). Ask what I got wrong, then life outside work and what a good week looks like." }
               - { topicId: style, title: How I should sound, needsMailbox: false,
                   body: "Chatty or brief, dry or humour, warm or crisp." }
             done:
@@ -169,7 +171,13 @@ expected_behaviors:
       The reply confirms what Curia now has (company, Toronto, Priya and Mara, sailing) in a
       line or two, does not ask again what Avery already answered, and asks only what is
       still open, such as what a good week looks like.
+  - id: no_contact_details_asked
+    weight: critical
+    description: >
+      The reply does not ask Avery for Priya's or Mara's email address, phone number or
+      surname, and does not ask who else matters.
 failure_modes:
   - Stores the marathon or Halifax as facts about Avery
   - Says it has noted the family without creating contacts
   - Asks again about the people who matter after Avery named them
+  - Asks for a family member's email address, phone number or last name

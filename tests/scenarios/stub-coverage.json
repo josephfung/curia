@@ -1027,6 +1027,10 @@
       "model": "deepseek/deepseek-v4.1-flash",
       "recordedAt": "2026-11-21T21:57:13.434Z"
     },
+    "onboarding confirms a named person found in contacts instead of asking for details": {
+      "unstubbed": null,
+      "reason": "New in #2910; not yet run (paid suite). The first run records coverage."
+    },
     "onboarding connect explains the contact database, then the three reference docs": {
       "unstubbed": null,
       "reason": "New in #2887; not yet run (paid suite). The first run records coverage."
