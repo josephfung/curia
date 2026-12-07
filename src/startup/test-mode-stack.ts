@@ -589,6 +589,11 @@ export interface TestModeStack {
    * key, unresolved pins). Callers print these: the stack's own logger is usually silent.
    */
   warnings: string[];
+  /**
+   * Why the knowledge graph has no embeddings, so entity memory is off; absent when it is on.
+   * Also in `warnings`. A gate run refuses on it: every case would run without memory.
+   */
+  entityMemoryOff?: string;
   /** Look up an assembled agent by name. Throws if it is not loaded. */
   agent(name: string): AssembledAgent;
   /**
@@ -1822,6 +1827,7 @@ export async function createTestModeStack(options: TestModeStackOptions = {}): P
       unservableCapabilities,
       snapshotMcpTools: snapshotMcp.tools,
       warnings,
+      ...(embedding.ok ? {} : { entityMemoryOff: embedding.message }),
       ...(recording?.bandReviewJudgeMissing ? { bandReviewJudgeMissing: recording.bandReviewJudgeMissing } : {}),
       agent,
       renderSystemPrompt: async (agentName = 'coordinator', renderOpts = {}) => {

@@ -103,8 +103,10 @@ Migrate the copy if the dev database is behind `main`. The refusal prints the sa
     Band review without its judge holds every detected item, so the CLI refuses to start
     when a selected case is `through_gateway` and that key is missing, and a stack booted
     without the check errors each such run instead of scoring it;
-  - `openai_api_key` (valid), for embeddings, unless `EMBEDDING_BASE_URL` names your own
-    embedding server (ADR-051). Seeding a contact creates its KG node.
+  - `openai_api_key` (valid), only if the database's graph holds the old implicit-OpenAI
+    vectors (`text-embedding-3-small`). Otherwise entity memory uses the bundled model, whose
+    weights `pnpm fetch:embedder` downloads (ADR-065). Seeding a contact creates its KG node,
+    and an unfiltered or `CURIA_RELEASE_GATE=1` run refuses to start without entity memory.
 
   To add one key without touching the others, put it in `.env` and scope the seeder to
   it (the seeder loads all of `.env`, and would otherwise re-upsert every secret there):

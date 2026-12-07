@@ -6,11 +6,11 @@ name: Behavior gate (weekly)
 # commit that the latest Sunday run did not cover (docs/dev/behavior-tests.md).
 #
 # Every run bills real model calls (about $1 for the gate at the time of writing), so there
-# is no pull_request or push trigger. The keys live in the `behavior-tests` environment,
-# which only main may use, and are their own keys with a monthly credit limit, separate
-# from production's.
+# is no pull_request or push trigger. The key lives in the `behavior-tests` environment,
+# which only main may use, and is its own OpenRouter key with a monthly credit limit,
+# separate from production's.
 #
-# The database is a fresh pgvector service: migrations, the two LLM keys in the vault, then
+# The database is a fresh pgvector service: migrations, the OpenRouter key in the vault, then
 # tests/scenarios/ci-setup.ts for the scenario principal and the opt-in agents. The agents
 # never reach a real mailbox, calendar or phone: the scenario harness stubs every external
 # tool, and no channel credentials exist here.
@@ -104,21 +104,33 @@ jobs:
       - name: Run database migrations
         run: pnpm exec tsx node_modules/node-pg-migrate/bin/node-pg-migrate.js up --migrations-dir src/db/migrations --migration-file-language sql
 
-      # LLM keys are read from the vault only (#911). The keys are in this step's env alone.
+      # Bundled embedder weights (#2023), as in ci.yml: entity memory embeds with them. The
+      # suite refuses a gate run without entity memory, so a failed fetch fails the run here.
+      # Only the weights directory is cached; the manifest they are verified against always
+      # comes from the checkout.
+      - name: Cache embedder weights
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: models/embedding/all-MiniLM-L6-v2
+          key: embedder-${{ hashFiles('models/embedding/manifest.json') }}
+
+      - name: Fetch embedder weights
+        run: pnpm fetch:embedder
+
+      # LLM keys are read from the vault only (#911). The key is in this step's env alone.
       # tsx directly: `pnpm run seed-vault` reads a .env that CI does not have.
-      # The seeder skips an empty value and exits 0, and a missing OpenAI key only turns
-      # entity memory off without a word, so refuse here instead of running a degraded gate.
+      # The seeder skips an empty value and exits 0, so refuse here instead.
+      # No OpenAI key: a fresh graph embeds with the bundled model, and no case needs one.
       - name: Seed the vault
         run: |
-          if [ -z "$OPENROUTER_API_KEY" ] || [ -z "$OPENAI_API_KEY" ]; then
-            echo "::error::BEHAVIOR_TESTS_OPENROUTER_API_KEY or BEHAVIOR_TESTS_OPENAI_API_KEY is empty in the behavior-tests environment"
+          if [ -z "$OPENROUTER_API_KEY" ]; then
+            echo "::error::BEHAVIOR_TESTS_OPENROUTER_API_KEY is empty in the behavior-tests environment"
             exit 1
           fi
           pnpm exec tsx scripts/seed-vault.ts
         env:
-          SEED_VAULT_ONLY: openrouter_api_key,openai_api_key
+          SEED_VAULT_ONLY: openrouter_api_key
           OPENROUTER_API_KEY: ${{ secrets.BEHAVIOR_TESTS_OPENROUTER_API_KEY }}
-          OPENAI_API_KEY: ${{ secrets.BEHAVIOR_TESTS_OPENAI_API_KEY }}
 
       - name: Create the scenario principal and enable the opt-in agents
         run: pnpm exec tsx tests/scenarios/ci-setup.ts
