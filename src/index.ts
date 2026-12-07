@@ -3723,7 +3723,11 @@ async function main(): Promise<void> {
     workingDocsRepo,
     officeAddresses,
     primaryOutboundAddress: () => resolvedEmailAccounts[0]?.selfEmail,
-    principalMailboxAddresses: () => principalMailboxes.addresses(),
+    // Where the reference-doc email goes: what the `principal` alias resolves to, not any connected mailbox.
+    principalRecipientAddresses: async () => {
+      const to = principalNotificationEmail();
+      return to ? [to] : principalMailboxes.addresses();
+    },
     principalName: async () => (await contactService.findContactBySystemRole('principal'))?.displayName ?? null,
     principalContactId: async () => (await contactService.findContactBySystemRole('principal'))?.id ?? null,
     principalHasIdentity: setupCheckDeps.principalHasIdentity,

@@ -91,7 +91,7 @@ Every message lands in one of six categories:
 - Seen: worth knowing; marked read and labelled, and it stays in your inbox.
 - Cleared: noise; marked read and filed out of your inbox, unless you'd rather keep it there.
 - Stuck: I could not decide; it is labelled so you can find it.
-Mail I send you myself, like the note that your drafts are ready, stays in your inbox.
+Mail I send you myself, like the email that says your reference docs are ready, stays in your inbox.
 
 Choices:
 - Category labels in your mailbox: on, or off? (`ceo_inbox/decision_tagging`)
