@@ -117,7 +117,8 @@ export function workstreamsFromMail(
       for (const p of parties) {
         const email = normaliseAddress(p.email);
         if (email === '' || principal.has(email)) continue;
-        const name = (p.name ?? '').trim();
+        // Display names are the sender's own text: scrub and clip them like subjects and snippets.
+        const name = clipText((p.name ?? '').trim(), SUBJECT_MAX_CHARS);
         if (!others.has(email) || (others.get(email) === null && name !== '')) others.set(email, name === '' ? null : name);
       }
     }

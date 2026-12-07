@@ -124,7 +124,8 @@ function priorityInputs(summary: HistorySummary): Record<string, unknown> {
     coverage: summary.coverage,
     people: people.slice(0, PROMPT_TOP_CORRESPONDENTS).map(({ email, name, domain, received, sent }) => ({ email, name, domain, received, sent })),
     // A version 1 summary (stored before #2887) has none: say so rather than show empty lists.
-    workstreams: summary.workstreams ?? 'unavailable: the stored history summary predates workstreams. Infer from recurringMeetings and timeSpent only, and say near the top that thread and meeting detail is missing.',
+    // The drafting instructions (not this data) say what to do when it is missing: see buildDraftPrompt.
+    workstreams: summary.workstreams ?? 'unavailable',
     recurringMeetings: summary.recurringMeetings.slice(0, PROMPT_TOP_RECURRING).map((m) => ({
       ...strip(m),
       attendeesTotal: m.attendees.length,
@@ -158,6 +159,9 @@ const KIND_INSTRUCTIONS: Record<DraftKind, string[]> = {
     'Quote nothing from the sample at length: describe the voice, and write the samples fresh.',
   ],
 };
+
+/** A summary stored before #2887 has no workstreams: the Priorities draft says so instead of guessing at threads. */
+const NO_WORKSTREAMS_INSTRUCTION = 'The `workstreams` value is "unavailable" (the stored history summary predates it): infer only from recurringMeetings and timeSpent, and say near the top that thread and meeting detail is missing.';
 
 /** What each draft is compared with: only what it could contradict (#2887). */
 const COMPARED_WITH: Readonly<Record<DraftKind, string>> = {
@@ -200,6 +204,7 @@ export function buildDraftPrompt(kind: DraftKind, inputs: DraftInputs): string {
     `You are drafting the "${DRAFT_NAMES[kind]}" document for a busy executive (the principal) during onboarding, from a summary of their recent email and calendar history.`,
     '',
     ...KIND_INSTRUCTIONS[kind],
+    ...(kind === 'priorities' && inputs.summary.workstreams === undefined ? [NO_WORKSTREAMS_INSTRUCTION] : []),
     '',
     ...SHARED_RULES,
     compare,
