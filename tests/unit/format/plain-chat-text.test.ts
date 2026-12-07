@@ -69,6 +69,8 @@ const UNTOUCHED_CASES: Array<[string, string]> = [
   ['a tilde fenced block', '~~~\n**raw** — text\n- item\n~~~'],
   ['a fence line with trailing text does not close the block', '~~~\n**raw**\n~~~ not a closing fence\n- item\n~~~'],
   ['a longer closing fence closes the block', '```\n**raw**\n````'],
+  ['a shorter fence line does not close a longer fence', '~~~~\n**raw**\n~~~\n- item'],
+  ['an unclosed fence runs to the end of the text', '```\n**raw** — text\n- item'],
   ['a four-backtick block holding a three-backtick line', '````\n**raw** — a\n```\n- item\n````'],
   ['a URL followed by a code span', 'See https://example.com/`x` now'],
   ['an inline code span', 'Run `**raw** — as is` now'],
