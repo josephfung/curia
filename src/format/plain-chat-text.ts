@@ -30,10 +30,11 @@ const PLACEHOLDER = /\uE000(\d+)\uE001/g;
 
 /**
  * Fenced blocks (backtick or tilde), then inline code spans: parked before anything else
- * looks at the text. A fence closes on its own marker run, so a shorter run inside the
- * body (three backticks in a four-backtick block) does not end it.
+ * looks at the text. A fence closes on a line of its own holding at least its opening
+ * run, so a shorter run inside the body (three backticks in a four-backtick block) or a
+ * fence line with text after it does not end it.
  */
-const CODE = /(`{3,}|~{3,})[\s\S]*?\1|`[^`\n]+`/g;
+const CODE = /((`|~)\2{2,})[\s\S]*?\n[ \t]*\1\2*[ \t]*(?=\n|$)|`[^`\n]+`/g;
 
 /**
  * A URL may hold `*`, `__` or a dash. It does not end in a marker or sentence punctuation,
@@ -248,6 +249,8 @@ function replaceEmDashes(line: string, moreBelow: boolean): string {
       && segment.trim() !== ''
       // "9—5 — weekdays": the first dash is a range, not the start of a pair.
       && !(NUMBER_END.test(out.trimEnd()) && /^\s*\d/.test(segment))
+      // "open — Monday 9—5.": the second dash is a range, not the end of a pair.
+      && !(NUMBER_END.test(segment.trimEnd()) && /^\s*\d/.test(parts[i + 3] ?? ''))
       && !/[.!?](?=\s|$)/.test(segment)
       && !CLAUSE_OPENERS.has(firstWord(segment))
     ) {
