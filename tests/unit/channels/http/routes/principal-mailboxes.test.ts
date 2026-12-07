@@ -73,6 +73,15 @@ describe('principal-mailboxes routes', () => {
     }
   });
 
+  it('lists mailboxes when no principal existed at boot, and does not register writes', async () => {
+    await build({ ...makeOptions(), admin: undefined });
+    const list = await req('GET', '/api/registry/principal-mailboxes');
+    expect(list.statusCode).toBe(200);
+    expect(list.json().mailboxes).toEqual([expect.objectContaining({ id: 'work', address: 'boss@example.com' })]);
+    const add = await req('POST', '/api/registry/principal-mailboxes', { id: 'work', label: 'Work', grant_id: 'grant-0001' });
+    expect(add.statusCode).toBe(404);
+  });
+
   it('GET lists mailboxes and never includes a grant id', async () => {
     await build(makeOptions());
     const res = await req('GET', '/api/registry/principal-mailboxes');

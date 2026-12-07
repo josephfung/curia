@@ -34,7 +34,12 @@ import { grantLookupFailureDetail, grantSafeErrorFields, mayCarryGrantId } from 
 export interface PrincipalMailboxesRouteOptions {
   mailboxes: Pick<PrincipalMailboxes, 'list' | 'isFallbackActive' | 'pendingMigrationReason'>;
   store: Pick<PrincipalMailboxStore, 'relabel'>;
-  admin: Pick<PrincipalMailboxAdmin, 'add' | 'setDefault' | 'replaceGrant' | 'removalPreview' | 'remove'>;
+  /**
+   * Absent when no principal existed at boot (#2909). The list is still served — Setup creates
+   * the principal before any restart, and an empty list is "no mailbox yet". Writes stay
+   * unregistered until this admin exists.
+   */
+  admin?: Pick<PrincipalMailboxAdmin, 'add' | 'setDefault' | 'replaceGrant' | 'removalPreview' | 'remove'>;
   /** Absent when no Nylas API key is configured: add and test then answer 503. */
   lookupGrant?: (grantId: string) => Promise<{ email: string; provider: string }>;
   webAppBootstrapSecret: string;
@@ -170,6 +175,11 @@ export async function principalMailboxesRoutes(
       return fail(request, reply, err, 'Listing principal mailboxes');
     }
   });
+
+  // Writes need the admin built for the principal who existed at boot. Setup creates that
+  // principal later, without a restart; until then there is nothing to change, and the list
+  // above is the whole API (#2909).
+  if (!admin) return;
 
   app.post(`${base}/test`, AUTH_RATE, async (request, reply) => {
     if (!requireAuth(request, reply)) return;
