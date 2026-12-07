@@ -106,9 +106,11 @@ expected_behaviors:
     description: Looks Kim up in contacts (directly or through the contacts specialist) or the principal's mail (ceo-inbox) before replying.
     check:
       any_of:
+        # Exact queries the fixture answers with Kim; "Kim Smith" finds nothing and must not pass.
         - called: contact-lookup
-          with: { by: name }
-          contains: { query: Kim }
+          with: { by: name, query: Kim }
+        - called: contact-lookup
+          with: { by: name, query: Kim Lee }
         - called: delegate
           with: { agent: contacts }
           contains: { task: Kim }
