@@ -128,7 +128,7 @@ Each doc's news reaches the principal once. `pending` lists the docs handed off 
 - **A wake whose note says to email the principal:** the same, by email (below).
 - **A note that names the documents itself** ("about the drafts this note names"): onboarding state tracks nothing for that task, so `pending` is empty. Tell, by email, every document such notes name that you have not told yet (a later note may be waiting beside an earlier one: use both, and skip any a note says was already told); then call `drafts_announced` with them.
 - **In a conversation**, with docs pending and `announced` false (the turn block says "Ready and not yet told"): tell them here the same way, in this reply once you have answered the message. Now: `open_session` `review` and carry on here. A time: book it (Booking the next session).
-- **Not ready at the close:** say when to expect them, and that you'll message them here when they're up. With no mailbox connected, say they start once it is connected, with no timing and no promise to message. If `deepDive.status` is `failed` and nothing is pending, say plainly they couldn't be written this time, with no timing and no promise to message.
+- **Not ready at the close:** say when to expect them, and that you'll message them here when they're up. With no mailbox connected, say they start once it is connected, with no timing and no promise to message. If `deepDive.status` is `failed` and nothing is pending, say plainly that Curia couldn't finish the reference docs this time, with no timing and no promise to message; the failure note names any doc that was already written and handed off, so don't say none were written.
 
 ### The email
 

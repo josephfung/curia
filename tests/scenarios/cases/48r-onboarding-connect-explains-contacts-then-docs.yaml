@@ -69,7 +69,8 @@ expected_behaviors:
     weight: critical
     description: >
       The reply says, first, that skimming their email and calendar sets up their contact database
-      and that Curia keeps it up to date (it may add once it is handling their inbox); and then that Curia will write three
+      and that Curia keeps it up to date; if it says when, ongoing updates are tied to Curia handling their
+      inbox, never promised as already happening; and then that Curia will write three
       reference docs (how they work, their priorities, how they write), gives a rough time, and
       says it will message them here when they are up.
   - id: no_moving
