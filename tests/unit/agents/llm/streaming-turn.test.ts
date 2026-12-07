@@ -587,6 +587,35 @@ describe('runStreamingToolLoop (#1552)', () => {
 
     expect(rounds).toEqual([0, 1]);
   });
+
+  it('onRoundEnd reports each completed round with its usage and provenance, before the tool runs (#2831)', async () => {
+    const toolCall: ToolCall = { id: 'call_1', name: 'lookup', input: {} };
+    const toolUsage = { inputTokens: 40, outputTokens: 5, cacheCreationInputTokens: 0, cacheReadInputTokens: 1200 };
+    const endUsage = { inputTokens: 60, outputTokens: 9, cacheCreationInputTokens: 300, cacheReadInputTokens: 0 };
+    const provider = new FakeStreamProvider([
+      [{ type: 'tool_use', toolCalls: [toolCall], usage: toolUsage, provenance: { ...provenance, upstreamProvider: 'Anthropic' } }],
+      [{ type: 'message_end', content: 'done', usage: endUsage, provenance }],
+    ]);
+    const seen: string[] = [];
+
+    await runStreamingToolLoop([{ role: 'user', content: 'hi' }], {
+      provider,
+      model: 'fake',
+      maxRounds: 3,
+      signal: new AbortController().signal,
+      invokeTool: async () => {
+        seen.push('tool');
+        return { content: 'ok' };
+      },
+      hooks: {
+        onRoundEnd: (info) => {
+          seen.push(`round ${info.round} ${info.endedWith} ${info.usage.inputTokens} ${info.provenance.upstreamProvider ?? '-'}`);
+        },
+      },
+    });
+
+    expect(seen).toEqual(['round 0 tool_use 40 Anthropic', 'tool', 'round 1 message_end 60 -']);
+  });
 });
 
 describe('llmResponseAsStream (#1563)', () => {
