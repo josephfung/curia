@@ -8,6 +8,7 @@
 // clock. Subjects and snippets are outsiders' text: the prompt passes them as untrusted JSON.
 import type { NylasMessageSummary } from '../../channels/email/ceo-nylas-client.js';
 import { classifyEmailSender } from '../../contacts/contact-service.js';
+import { scrubPii } from '../../pii/scrubber.js';
 import { createSecretPatterns } from '../../security/secret-patterns.js';
 import { compareStrings, domainOf, normaliseAddress, SENT_FOLDER } from './summary-util.js';
 import { isForward } from './voice-sample.js';
@@ -54,17 +55,18 @@ export type Workstreams = {
 
 /**
  * Clip to `max` characters (whitespace collapsed), marking a cut with an ellipsis. Known credential
- * formats are redacted first, so one cut by the clip cannot slip past the patterns: the text is an
- * outsider's and is stored in the summary and sent to the drafting model.
+ * formats and PII (government and card numbers, as the voice calibration scrubs) are redacted first,
+ * so one cut by the clip cannot slip past the patterns: the text is an outsider's and is stored in
+ * the summary and sent to the drafting model.
  */
 export function clipText(text: string, max: number): string {
-  const redacted = createSecretPatterns().reduce((t, pattern) => t.replace(pattern, '[REDACTED]'), text);
+  const redacted = scrubPii(createSecretPatterns().reduce((t, pattern) => t.replace(pattern, '[REDACTED]'), text));
   const flat = redacted.replace(/\s+/g, ' ').trim();
   return flat.length <= max ? flat : `${flat.slice(0, max - 1)}…`;
 }
 
 /** The subject without its leading Re:/Fwd: prefixes, clipped. */
-export function topicOf(subject: string): string {
+function topicOf(subject: string): string {
   let s = subject;
   for (let prev = ''; prev !== s;) {
     prev = s;
