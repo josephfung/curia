@@ -11,7 +11,7 @@ import type { Logger } from '../logger.js';
 import { findOpenOnboardingTask, type OnboardingStateLock, readOnboardingState, updateOnboardingState } from './state.js';
 import { readDeepDiveState } from './deep-dive/state.js';
 import type { DeepDiveSnapshot } from './onboarding-service.js';
-import { decideDraftsRoute, isDraftsNewsOut, pendingDrafts } from './drafts-announcement.js';
+import { isDraftsNewsOut, pendingDrafts } from './drafts-announcement.js';
 import { DEEP_DIVE_FIRST_DOCS_MINUTES, DEEP_DIVE_VOICE_MINUTES } from './constants.js';
 import { isOpenTask, listChildren, topicSubtasks } from './subtasks.js';
 
@@ -56,22 +56,13 @@ export function formatOnboardingTurnBlock(
  * anything: a run in flight, with honest estimates, and documents handed off that the principal
  * has not been told about. `pending` holds document kinds ([a-z-] ids), never outsider text.
  */
-/** Whether the block tells the principal's own conversation about held docs (not a shared room, not a failed run). */
-function offersDraftsNews(deepDive: TurnDeepDive | undefined): boolean {
-  return deepDive !== undefined
-    && deepDive.sharedAudience !== true
-    && (deepDive.status === 'calibrating' || deepDive.status === 'delivered')
-    && !deepDive.announced
-    && (deepDive.pending?.length ?? 0) > 0;
-}
-
 function deepDiveLine(deepDive: TurnDeepDive | undefined): string {
   if (!deepDive) return '';
   const untold = !deepDive.announced && (deepDive.pending?.length ?? 0) > 0
     ? deepDive.sharedAudience === true
       // Others can read a shared room: nothing about the docs goes in it; they are told privately.
       ? ` Reference docs are ready (${deepDive.pending!.join(', ')}) but this conversation is shared: do not mention them or their links here.`
-      : ` Ready and not yet told: ${deepDive.pending!.join(', ')}; tell the principal in this reply, once you have answered their message, whatever status's announced says (onboarding skill, "Deep-dive awareness").`
+      : ` Ready and not yet told: ${deepDive.pending!.join(', ')}; tell the principal in this conversation (onboarding skill, "Deep-dive awareness").`
     : '';
   if (deepDive.status === 'scanning' || deepDive.status === 'drafting') {
     return ` Deep dive: in progress (working rules and priorities usually ready about ${DEEP_DIVE_FIRST_DOCS_MINUTES} minutes after it starts, writing voice about ${DEEP_DIVE_VOICE_MINUTES} minutes after those).`;
@@ -97,10 +88,8 @@ export function createOnboardingTurnContext(deps: {
         const parent = await findOpenOnboardingTask(taskRepo);
         if (!parent) return null;
         const open = topicSubtasks(await listChildren(taskRepo, parent.id), logger).filter((s) => isOpenTask(s.task));
-        // Read before the claim below: the block must still offer what this turn is about to claim.
+        await recordPrincipalTurn({ configStore, stateLock, logger }, now, channelId);
         const deepDive = await readDeepDive({ configStore, logger }, sharedAudience);
-        // Only a block that actually offers the news claims it (not a shared room, a failed run or an unreadable state).
-        await recordPrincipalTurn({ configStore, stateLock, logger }, now, channelId, offersDraftsNews(deepDive));
         return formatOnboardingTurnBlock(parent.id, open.map((s) => s.topicId), deepDive);
       } catch (err) {
         // Fail open: a broken lookup must not break the principal's chat.
@@ -149,18 +138,13 @@ async function recordPrincipalTurn(
   deps: { configStore: Pick<ConfigStore, 'get' | 'set'>; stateLock: OnboardingStateLock; logger: Logger },
   now: Date,
   channelId: string,
-  claimDrafts = false,
 ): Promise<void> {
   try {
-    await updateOnboardingState(deps, (state) => {
-      const turned = { ...state, lastPrincipalTurnAt: now.toISOString(), lastPrincipalTurnChannel: channelId };
-      // This turn offers the held drafts news to tell here (formatOnboardingTurnBlock). Claim it in
-      // the same write that makes the watcher's route 'message', so the watcher does not also wake
-      // the coordinator to send it: one owner per announcement.
-      return claimDrafts && decideDraftsRoute(turned, now) === 'message'
-        ? { ...turned, draftsWokenAt: now.toISOString() }
-        : turned;
-    });
+    await updateOnboardingState(deps, (state) => ({
+      ...state,
+      lastPrincipalTurnAt: now.toISOString(),
+      lastPrincipalTurnChannel: channelId,
+    }));
   } catch (err) {
     // The idle nudge and the drafts routing read this; a missed stamp is not worth dropping the turn's context.
     deps.logger.error(
