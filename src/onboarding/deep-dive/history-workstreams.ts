@@ -8,7 +8,8 @@
 // clock. Subjects and snippets are outsiders' text: the prompt passes them as untrusted JSON.
 import type { NylasMessageSummary } from '../../channels/email/ceo-nylas-client.js';
 import { classifyEmailSender } from '../../contacts/contact-service.js';
-import { compareStrings, domainOf, normaliseAddress } from './summary-util.js';
+import { createSecretPatterns } from '../../security/secret-patterns.js';
+import { compareStrings, domainOf, normaliseAddress, SENT_FOLDER } from './summary-util.js';
 import { isForward } from './voice-sample.js';
 
 /** Threads the principal wrote in that are kept, by principal-sent count, then total, then recency. */
@@ -51,9 +52,14 @@ export type Workstreams = {
   oneOffMeetings: OneOffMeeting[];
 };
 
-/** Clip to `max` characters (whitespace collapsed), marking a cut with an ellipsis. */
+/**
+ * Clip to `max` characters (whitespace collapsed), marking a cut with an ellipsis. Known credential
+ * formats are redacted first, so one cut by the clip cannot slip past the patterns: the text is an
+ * outsider's and is stored in the summary and sent to the drafting model.
+ */
 export function clipText(text: string, max: number): string {
-  const flat = text.replace(/\s+/g, ' ').trim();
+  const redacted = createSecretPatterns().reduce((t, pattern) => t.replace(pattern, '[REDACTED]'), text);
+  const flat = redacted.replace(/\s+/g, ' ').trim();
   return flat.length <= max ? flat : `${flat.slice(0, max - 1)}…`;
 }
 
@@ -80,10 +86,13 @@ interface ThreadAcc {
  * and sorted oldest first (history-summary.ts dedupeMessages); `principal` holds their addresses.
  */
 export function workstreamsFromMail(
-  messages: readonly NylasMessageSummary[],
+  allMessages: readonly NylasMessageSummary[],
   principal: ReadonlySet<string>,
 ): Omit<Workstreams, 'oneOffMeetings'> {
   const sender = (m: NylasMessageSummary): string => normaliseAddress(m.from[0]?.email);
+  // From is writable by anyone: a message claiming a principal address that is not in Sent is
+  // neither theirs nor received (history-summary.ts correspondentsOf does the same), so it is dropped.
+  const messages = allMessages.filter((m) => !principal.has(sender(m)) || m.folders.includes(SENT_FOLDER));
   const threads = new Map<string, ThreadAcc>();
   for (const m of messages) {
     // A message with no threadId is a thread of its own.

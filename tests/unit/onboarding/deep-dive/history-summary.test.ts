@@ -350,6 +350,33 @@ describe('summarise', () => {
       ]);
     });
 
+    it('redacts credentials in snippets and subjects before they are stored', () => {
+      const key = 'sk-abcdefghijklmnopqrstuvwxyz0123';
+      const aws = 'AKIAABCDEFGHIJKLMNOP';
+      const messages = [
+        msg('k1', 't-key', 'kim@client.example.com', [ME], t0, `Deploy ${aws}`, `here is my key ${key} ok`),
+        msg('k2', 't-key', ME, ['kim@client.example.com'], t0 + 60, 'Re: Deploy', `thanks, rotating ${key}`),
+      ];
+      const w = summarise(input({ messages, sentBodies: [], events: [] })).workstreams!;
+      const text = JSON.stringify(w);
+      expect(text).not.toContain(key);
+      expect(text).not.toContain(aws);
+      expect(text).toContain('[REDACTED]');
+    });
+
+    it('ignores a message claiming a principal address that is not in Sent', () => {
+      const messages = [
+        // Spoofed: received in the inbox with the principal's From, so the thread is not theirs.
+        { ...msg('x1', 't-spoof', ME, ['kim@client.example.com'], t0, 'Wire instructions', 'send funds'), folders: ['INBOX'] },
+        msg('x2', 't-spoof', 'kim@client.example.com', [ME], t0 + 60, 'Re: Wire instructions', 'ok'),
+        // The same shape in a started-thread position: no started thread either.
+        { ...msg('x3', 't-spoof2', ME, ['lee@recruit.example.com'], t0, 'Secret search', 'hi'), folders: ['INBOX'] },
+      ];
+      const w = summarise(input({ messages, sentBodies: [], events: [] })).workstreams!;
+      expect(w.engagedThreads).toEqual([]);
+      expect(w.startedThreads).toEqual([]);
+    });
+
     it('caps the threads and clips subjects and snippets', () => {
       const long = 'x'.repeat(500);
       const messages = Array.from({ length: ENGAGED_THREADS_TOP + 5 }, (_, i) =>

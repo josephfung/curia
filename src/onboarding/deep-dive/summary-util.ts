@@ -5,6 +5,9 @@ export type Evidence = { messageIds?: string[]; eventIds?: string[] };
 
 export const EVIDENCE_CAP = 10;
 
+/** The folder a message the principal sent is filed in; From alone is writable by anyone. */
+export const SENT_FOLDER = 'SENT';
+
 /** An id with the time it sorts by (unix seconds). */
 export interface Dated {
   id: string;
