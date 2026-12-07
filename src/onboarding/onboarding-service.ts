@@ -243,6 +243,8 @@ export interface OnboardingServiceDeps {
    * person. The same function the deep dive's backfill gets.
    */
   officeAddresses: () => Promise<string[]>;
+  /** The address Curia's emails go out from (the primary account), for the brand-new-address warning (#2887). */
+  primaryOutboundAddress?: () => string | undefined;
   /** The connected principal mailboxes' addresses (#2887: the brand-new-address warning). Absent: none known. */
   principalMailboxAddresses?: () => Promise<string[]>;
   principalName: () => Promise<string | null>;
@@ -435,13 +437,16 @@ export class OnboardingService {
 
   /**
    * Whether Curia's first email to the principal needs the brand-new-address warning (#2887):
-   * Curia's address is on a consumer domain or a domain other than the principal's. Curia's
-   * addresses that cannot be read give false, with a warning: status must not fail on it.
+   * the address the email goes out from (the primary account) is on a consumer domain or a domain
+   * other than the principal's. Addresses that cannot be read give false, with a warning: status
+   * must not fail on it.
    */
   async newAddressNudge(): Promise<boolean> {
     try {
+      const sender = this.deps.primaryOutboundAddress?.();
+      if (!sender) return false;
       const principal = this.deps.principalMailboxAddresses ? await this.deps.principalMailboxAddresses() : [];
-      return needsNewAddressNudge(await this.deps.officeAddresses(), principal);
+      return needsNewAddressNudge([sender], principal);
     } catch (err) {
       this.deps.logger.warn({ err }, 'onboarding: could not read Curia\'s or the principal\'s addresses — no brand-new-address warning');
       return false;

@@ -146,6 +146,7 @@ I don't wait to be asked if anything is left. One message:
 2. What's coming: the reference docs. Ready: review them now (about ten
    minutes) or pick a time? Together on a call, or alone and then reply? Not
    ready: when to expect them, and that I'll message them here when they're up.
+   No mailbox connected: they start once the mailbox is connected; no timing.
 3. That's it for today, and they can message me here any time.
 I record the review choice in this topic's note. No regular check-in yet: the
 Review asks about that.

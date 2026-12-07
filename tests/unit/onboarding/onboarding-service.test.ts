@@ -61,6 +61,10 @@ function makeHarness(opts: {
   summaryBody?: string;
   /** Curia's own addresses (the suggested people leave them out); an Error makes the lookup throw. */
   officeAddresses?: string[] | Error;
+  /** The address Curia's emails go out from (the new-address warning). */
+  primaryAddress?: string;
+  /** The principal's connected mailbox addresses; an Error makes the lookup throw. */
+  principalAddresses?: string[] | Error;
 } = {}) {
   const setup: SetupRow = {
     completed_at: '2026-11-20T12:00:00.000Z',
@@ -177,6 +181,11 @@ function makeHarness(opts: {
     officeAddresses: async () => {
       if (opts.officeAddresses instanceof Error) throw opts.officeAddresses;
       return opts.officeAddresses ?? [];
+    },
+    primaryOutboundAddress: () => opts.primaryAddress,
+    principalMailboxAddresses: async () => {
+      if (opts.principalAddresses instanceof Error) throw opts.principalAddresses;
+      return opts.principalAddresses ?? [];
     },
     principalName: async () => 'Avery Example',
     principalContactId: async () => PRINCIPAL_CONTACT_ID,
@@ -651,9 +660,21 @@ describe('OnboardingService.deepDiveSnapshot', () => {
 
 describe('OnboardingService.newAddressNudge (#2887)', () => {
   it('warns for a consumer-domain Curia address, and not when Curia\'s addresses cannot be read', async () => {
-    expect(await makeHarness({ officeAddresses: ['curia.assistant@gmail.com'] }).service.newAddressNudge()).toBe(true);
-    expect(await makeHarness({ officeAddresses: ['curia@office.example.org'] }).service.newAddressNudge()).toBe(false);
-    expect(await makeHarness({ officeAddresses: new Error('mailbox list down') }).service.newAddressNudge()).toBe(false);
+    expect(await makeHarness({ primaryAddress: 'curia.assistant@gmail.com' }).service.newAddressNudge()).toBe(true);
+    expect(await makeHarness({ primaryAddress: 'curia@office.example.org' }).service.newAddressNudge()).toBe(false);
+    expect(await makeHarness({ primaryAddress: 'curia@office.example.org', principalAddresses: new Error('mailbox list down') }).service.newAddressNudge()).toBe(false);
+  });
+
+  it('judges the sending address only: a disabled consumer-domain account does not warn', async () => {
+    const h = makeHarness({
+      primaryAddress: 'curia@office.example.org',
+      officeAddresses: ['curia@office.example.org', 'old.curia@gmail.com'],
+      principalAddresses: ['avery@office.example.org'],
+    });
+    expect(await h.service.newAddressNudge()).toBe(false);
+    // A sender on another domain than the principal's warns; no sender known does not.
+    expect(await makeHarness({ primaryAddress: 'curia@other.example.net', principalAddresses: ['avery@office.example.org'] }).service.newAddressNudge()).toBe(true);
+    expect(await makeHarness({}).service.newAddressNudge()).toBe(false);
   });
 });
 
