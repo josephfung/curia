@@ -204,7 +204,7 @@ function usePrincipalMailboxAddresses(): MailboxRead {
  * a mailbox is connected, so this line never says "Done". It names a connected mailbox, or
  * says none is connected yet and that Setup does not require one.
  */
-export function mailboxSignInLine(principal: string, signInReady: boolean, read: MailboxRead): { kind: 'ok' | 'attention' | 'neutral'; text: string } {
+function mailboxSignInLine(principal: string, signInReady: boolean, read: MailboxRead): { kind: 'ok' | 'attention' | 'neutral'; text: string } {
   if (read.kind === 'loading') return { kind: 'neutral', text: 'Checking mailboxes…' };
   if (read.kind === 'error') return { kind: 'attention', text: 'Could not check whether a mailbox is connected.' };
   if (read.addresses.length > 0) return { kind: 'ok', text: `Connected: ${read.addresses.join(', ')}` };

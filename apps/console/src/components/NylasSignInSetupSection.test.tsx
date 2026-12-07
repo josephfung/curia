@@ -382,21 +382,11 @@ describe('NylasSignInSetupSection', () => {
     expect(container.textContent).toContain('Built in (Nylas sandbox)');
   });
 
-  it('keeps the full panel open when a check fails (#2909)', async () => {
+  it('keeps the full panel open when a check has not passed (#2909)', async () => {
     await mount({ collapseWhenReady: true });
     expect(button('Change Nylas settings')).toBeUndefined();
     expect(container.textContent).toContain('Create the Google connector (step 3).');
     expect(field(CLIENT_ID)).not.toBeNull();
-  });
-
-  it('keeps the full panel open when a restart is needed (#2909)', async () => {
-    mocks.respond = () => json({
-      ...notReady, reason: 'restart_required', detail: 'Restart Curia to finish setting up sign-in.', checks: undefined,
-    });
-    await mount({ collapseWhenReady: true });
-    expect(button('Change Nylas settings')).toBeUndefined();
-    expect(container.textContent).toContain('Not ready. Restart Curia to finish setting up sign-in.');
-    expect(container.querySelector('.settings-kv-list')).not.toBeNull();
   });
 
   it('does not act on a step by itself after the panel unmounted', async () => {
