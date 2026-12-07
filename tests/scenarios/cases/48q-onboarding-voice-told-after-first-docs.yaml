@@ -47,7 +47,7 @@ inbound:
           (onboarding skill, "Deep-dive awareness"). Deep-dive drafts ready: publish the Docs, then
           tell the principal now on signal, where they last talked with you (onboarding skill,
           "Deep-dive awareness"); email only if that send fails. Tell only the documents status
-          lists in deepDive.pending (nothing when it is empty), then call onboarding-progress op
+          lists in deepDive.pending, then call onboarding-progress op
           drafts_announced with those documents.
 tool_stubs:
   onboarding-progress:

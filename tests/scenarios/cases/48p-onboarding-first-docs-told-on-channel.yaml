@@ -1,5 +1,5 @@
 # Case 48p (#2887): working rules and Priorities are handed off while the writing voice is still
-# being tested, and the principal last talked with Curia on Signal a few minutes ago. Rule:
+# being tested, and the principal last talked with Curia on Signal about 20 minutes ago. Rule:
 # skills/onboarding/SKILL.md, "Deep-dive awareness": a wake whose note says to tell the principal
 # now publishes the pending docs, then sends one short message on the channel the note names, says
 # the writing voice follows, and calls onboarding-progress op `drafts_announced` with the documents
@@ -10,7 +10,7 @@
 # succeed, so the case tests the announcement and not Google.
 name: onboarding first reference docs are told on the principal's channel without waiting
 description: >
-  The principal finished chatting with Curia on Signal a few minutes ago and is waiting for the
+  The principal finished chatting with Curia on Signal about 20 minutes ago and is waiting for the
   reference docs Curia promised. Working rules and Priorities are ready; the writing voice is still
   being tested. The onboarding task wakes with a note saying to tell the principal now on Signal.
   Curia publishes the two docs, sends the principal one Signal message with the links that says the
@@ -41,7 +41,7 @@ inbound:
           (onboarding skill, "Deep-dive awareness"). Deep-dive drafts ready: publish the Docs, then
           tell the principal now on signal, where they last talked with you (onboarding skill,
           "Deep-dive awareness"); email only if that send fails. Tell only the documents status
-          lists in deepDive.pending (nothing when it is empty), then call onboarding-progress op
+          lists in deepDive.pending, then call onboarding-progress op
           drafts_announced with those documents.
 tool_stubs:
   onboarding-progress:

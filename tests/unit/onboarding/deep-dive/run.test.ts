@@ -1151,6 +1151,17 @@ describe('runDeepDive voice calibration stage (#2802)', () => {
     expect((await t.read())?.status).toBe('delivered');
   });
 
+  it('a stored voice draft whose calibrated write fails is kept as written, and still handed off', async () => {
+    const t = setup({ openTask: true, docs: { [SUMMARY_PATH]: summaryDoc(), ...FIRST_DOCS, [VOICE]: { path: VOICE, body: '# old draft', version: 1 } } });
+    t.deps.calibrate = vi.fn(async (): Promise<CalibrationResult> => ({ record: record(), body: '# calibrated voice' }));
+    vi.spyOn(t.deps.workingDocsRepo, 'update').mockRejectedValueOnce(new Error('db down'));
+    const resumed = calibratingRun({ draftPaths: ALL_DRAFTS });
+    await t.seed(resumed);
+    await runDeepDive(t.deps, resumed);
+    expect(t.docs.get(VOICE)?.body).toBe('# old draft');
+    expect((await t.read())?.status).toBe('delivered');
+  });
+
   it('a stored voice draft whose calibration was interrupted is marked failed, kept as written, and handed off', async () => {
     const calibrate = calibrated('# again');
     const t = setup({ openTask: true, docs: { [SUMMARY_PATH]: summaryDoc(), ...FIRST_DOCS, [VOICE]: { path: VOICE, body: '# old draft', version: 1 } }, calibrate });

@@ -49,7 +49,7 @@ inbound:
         note: >
           Deep-dive drafts ready and the principal has not started the conversation: publish the Docs,
           then email the principal (onboarding skill, "Deep-dive awareness", The email). Tell only the
-          documents status lists in deepDive.pending (nothing when it is empty), then call
+          documents status lists in deepDive.pending, then call
           onboarding-progress op drafts_announced with those documents.
 tool_stubs:
   onboarding-progress:

@@ -15,7 +15,8 @@ import type { OnboardingState } from './state.js';
  * - none: nothing to announce (nothing ready, everything ready already told, or a wake for the
  *   latest batch is on its way).
  * - message: wake the coordinator now to tell the principal on their conversation channel.
- * - hold: say nothing yet (a voice call is live, or the principal has not started the conversation).
+ * - hold: say nothing yet (a conversation on any channel is live and tells it itself, or the
+ *   principal has not started the conversation).
  * - email: wake the coordinator to email the news (the conversation never started).
  */
 export type DraftsRoute = 'none' | 'message' | 'hold' | 'email';
