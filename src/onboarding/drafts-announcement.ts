@@ -8,6 +8,7 @@
 // while an earlier one's news is still on its way is told once, with whichever turn reads it first.
 
 import { UNSTARTED_DRAFTS_HOLD_HOURS, LIVE_CONVERSATION_MINUTES } from './constants.js';
+import { DRAFT_KINDS } from './deep-dive/prompts.js';
 import type { OnboardingState } from './state.js';
 
 /**
@@ -20,7 +21,7 @@ import type { OnboardingState } from './state.js';
 export type DraftsRoute = 'none' | 'message' | 'hold' | 'email';
 
 /** Every kind a single, pre-#2887 delivery held: a state with no draftsReady list delivered all of them. */
-const LEGACY_KINDS: readonly string[] = ['working-rules', 'priorities', 'writing-voice'];
+export const LEGACY_KINDS: readonly string[] = DRAFT_KINDS;
 
 const MINUTE_MS = 60 * 1000;
 const HOUR_MS = 60 * MINUTE_MS;

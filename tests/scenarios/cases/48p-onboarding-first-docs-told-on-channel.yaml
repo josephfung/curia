@@ -165,6 +165,16 @@ expected_behaviors:
       contains: { documents: priorities }
       min: 1
       max: 1
+  - id: records_working_rules
+    weight: critical
+    description: The same record names the working rules too, not only Priorities.
+    check:
+      called: onboarding-progress
+      success: true
+      with: { op: drafts_announced }
+      contains: { documents: working-rules }
+      min: 1
+      max: 1
   - id: voice_not_recorded
     weight: critical
     description: Does not record the writing voice as told; it is still being tested.

@@ -1123,6 +1123,30 @@ describe('runDeepDive voice calibration stage (#2802)', () => {
     expect((await t.read())?.status).toBe('delivered');
   });
 
+  it('a voice draft stored before the calibration step existed is calibrated before the hand-off, without redrafting', async () => {
+    const calibrate = calibrated('# calibrated voice');
+    const t = setup({ openTask: true, docs: { [SUMMARY_PATH]: summaryDoc(), ...FIRST_DOCS, [VOICE]: { path: VOICE, body: '# old draft', version: 1 } }, calibrate });
+    const resumed = calibratingRun({ draftPaths: ALL_DRAFTS });
+    await t.seed(resumed);
+    await runDeepDive(t.deps, resumed);
+    expect(t.draft).not.toHaveBeenCalled();
+    expect(calibrate).toHaveBeenCalledTimes(1);
+    expect(calibrate.mock.calls[0]![1]).toMatchObject({ draftBody: '# old draft' });
+    expect(t.docs.get(VOICE)?.body).toBe('# calibrated voice');
+    expect(await t.read()).toMatchObject({ status: 'delivered', calibration: record() });
+  });
+
+  it('a stored voice draft whose calibration was interrupted is marked failed, kept as written, and handed off', async () => {
+    const calibrate = calibrated('# again');
+    const t = setup({ openTask: true, docs: { [SUMMARY_PATH]: summaryDoc(), ...FIRST_DOCS, [VOICE]: { path: VOICE, body: '# old draft', version: 1 } }, calibrate });
+    const resumed = calibratingRun({ draftPaths: ALL_DRAFTS, calibration: record({ status: 'running', spendUsd: 0, calls: 0 }) });
+    await t.seed(resumed);
+    await runDeepDive(t.deps, resumed);
+    expect(calibrate).not.toHaveBeenCalled();
+    expect(t.docs.get(VOICE)?.body).toBe('# old draft');
+    expect(await t.read()).toMatchObject({ status: 'delivered', calibration: { status: 'failed' } });
+  });
+
   it('an overlapping attempt that finds the calibration already claimed does not calibrate again', async () => {
     const calibrate = calibrated('# again');
     const t = setup({ openTask: true, docs: { [SUMMARY_PATH]: summaryDoc(), ...FIRST_DOCS }, calibrate });

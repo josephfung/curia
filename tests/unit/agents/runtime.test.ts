@@ -4204,7 +4204,7 @@ describe('AgentRuntime skill-activate (#1495)', () => {
       const r = await runTurn({ liveTurn: true, metadata: principal });
       expect(r.forPrincipalTurn).toHaveBeenCalledTimes(1);
       // The turn's own channel is recorded with it (#2862): the drafts news routes by it.
-      expect(r.forPrincipalTurn).toHaveBeenCalledWith(expect.any(Date), 'web');
+      expect(r.forPrincipalTurn).toHaveBeenCalledWith(expect.any(Date), 'web', false);
       expect(r.mockExecution.resolveSkillActivationForAgent).toHaveBeenCalledWith('onboarding', 'coordinator');
       expect(r.tools).toContain('onboarding-progress');
       // Skill body is an after-history system row; onboarding status block stays in the user prompt.
@@ -4244,7 +4244,7 @@ describe('AgentRuntime skill-activate (#1495)', () => {
     // are recorded from the voice path (VoiceRuntime's onPrincipalTurn → recordTurn), not here (#2862).
     it('passes the turn\'s channelId through to forPrincipalTurn unchanged (#2862)', async () => {
       const r = await runTurn({ liveTurn: true, channelId: 'voice', metadata: principal });
-      expect(r.forPrincipalTurn).toHaveBeenCalledWith(expect.any(Date), 'voice');
+      expect(r.forPrincipalTurn).toHaveBeenCalledWith(expect.any(Date), 'voice', false);
     });
 
     it('leaves the block out when the onboarding skill cannot be activated', async () => {

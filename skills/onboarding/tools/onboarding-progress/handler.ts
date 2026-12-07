@@ -18,7 +18,7 @@ import {
   type DeepDiveSnapshot,
   type OnboardingService,
 } from '../../../../src/onboarding/onboarding-service.js';
-import { isDraftsNewsOut } from '../../../../src/onboarding/drafts-announcement.js';
+import { isDraftsNewsOut, LEGACY_KINDS } from '../../../../src/onboarding/drafts-announcement.js';
 import type { PlaybookSession, PlaybookTopic } from '../../../../src/onboarding/playbook.js';
 import type { TaskRepo } from '../../../../src/db/task-repo.js';
 import type { TaskRow } from '../../../../src/db/queries/tasks.js';
@@ -410,7 +410,7 @@ async function peopleAnswered({ svc }: Deps, input: Record<string, unknown>): Pr
 }
 
 /** The deep-dive documents drafts_announced takes (#2887), as status lists them in deepDive.pending. */
-const DOCUMENT_KINDS = ['working-rules', 'priorities', 'writing-voice'] as const;
+const DOCUMENT_KINDS = LEGACY_KINDS;
 
 async function draftsAnnounced({ svc }: Deps, input: Record<string, unknown>): Promise<ToolResult> {
   const docs = input.documents;
