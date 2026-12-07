@@ -280,8 +280,10 @@ describe('summarise', () => {
     const messages = [
       msg('x1', 'pat@ext.example.com', 'ceo@acme.example.com', t),
       msg('x2', 'ceo@acme.example.com', 'sam@ext.example.com', t + 600),
-      msg('f1', 'ceo@acme.example.com', 'dana@ext.example.com', t + 700, 'Fwd: one'),
-      msg('f2', 'ceo@acme.example.com', 'dana@ext.example.com', t + 800, 'Fwd: two'),
+      { ...msg('f1', 'ceo@acme.example.com', 'dana@ext.example.com', t + 700, 'Fwd: one'), folders: ['SENT'] },
+      { ...msg('f2', 'ceo@acme.example.com', 'dana@ext.example.com', t + 800, 'Fwd: two'), folders: ['SENT'] },
+      // Spoofed: the principal's From, but filed in the inbox, so no hand-off.
+      msg('f3', 'ceo@acme.example.com', 'dana@ext.example.com', t + 900, 'Fwd: spoofed'),
     ];
     const s = summarise(input({ messages, sentBodies: [], events: [] }));
     expect(byEmail(s, 'pat@ext.example.com')).toMatchObject({ received: 1, medianReplyMinutes: null });
@@ -355,11 +357,12 @@ describe('summarise', () => {
       // Assembled at runtime so no literal AKIA key trips secret scanning (as in sanitize.test.ts).
       const aws = 'AKIA' + 'A'.repeat(16);
       const messages = [
-        msg('k1', 't-key', 'kim@client.example.com', [ME], t0, `Deploy ${aws}`, `here is my key ${key} ok`),
-        msg('k2', 't-key', ME, ['kim@client.example.com'], t0 + 60, 'Re: Deploy', `thanks, rotating ${key}`),
+        msg('k1', 't-key', 'kim@client.example.com', [ME], t0, 'Deploy', `here is my key ${key} ok`),
+        msg('k2', 't-key', ME, ['kim@client.example.com'], t0 + 60, `Re: Deploy ${aws}`, `thanks, rotating ${key}, SSN 078-05-1120`),
       ];
       const w = summarise(input({ messages, sentBodies: [], events: [] })).workstreams!;
       const text = JSON.stringify(w);
+      expect(text).not.toContain('078-05-1120');
       expect(text).not.toContain(key);
       expect(text).not.toContain(aws);
       expect(text).toContain('[REDACTED]');

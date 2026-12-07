@@ -170,7 +170,9 @@ rounded to two decimals.
 The Priorities draft's material: what the principal writes about, starts and meets on. The scan
 already lists every message's subject and snippet, so this costs no extra Nylas request. Every
 list is capped and every text clipped (whitespace collapsed, a cut marked `…`), so the prompt's
-size does not grow with the mailbox. Subjects lose their leading `Re:`/`Fwd:` prefixes.
+size does not grow with the mailbox. Subjects lose their leading `Re:`/`Fwd:` prefixes. The
+Priorities prompt narrows the summary further: the top 10 `timeSpent` rows per grouping, with one-way
+senders and organisations dropped, and without meeting shape.
 
 - **`engagedThreads`:** threads (by `threadId`; a message without one is its own thread) where the
   principal sent at least one message in the window. Per thread: the latest message's subject

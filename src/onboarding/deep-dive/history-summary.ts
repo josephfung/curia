@@ -212,7 +212,8 @@ function unopenedOf(messages: readonly NylasMessageSummary[], principal: Readonl
 function handedOffOf(messages: readonly NylasMessageSummary[], principal: ReadonlySet<string>): HistorySummary['handedOff'] {
   const groups = new Map<string, { threadId: string; to: string; subject: string; latestAt: number; items: Dated[] }>();
   for (const m of messages) {
-    if (!principal.has(senderOf(m)) || !isForward(m.subject)) continue;
+    // From is writable by anyone: only a Sent-folder forward is the principal's own hand-off.
+    if (!sentByPrincipal(m, principal) || !isForward(m.subject)) continue;
     const to = firstOutsideRecipient(m, principal);
     if (to === '') continue; // forwarded to themself: not a hand-off
     // No threadId: the forward is its own hand-off, not merged with others to the same person.
