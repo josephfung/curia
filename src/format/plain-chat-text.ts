@@ -33,9 +33,11 @@ const PLACEHOLDER = /\uE000(\d+)\uE001/g;
  * looks at the text. As in CommonMark, a fence opens at the start of a line with its whole
  * marker run, and closes on a line of its own holding at least that run, so a shorter run
  * inside the body (three backticks in a four-backtick block) or a fence line with text
- * after it does not end it. An unclosed fence runs to the end of the text.
+ * after it does not end it. An unclosed fence runs to the end of the text. A code span
+ * closes on a backtick run as long as the one that opened it, so `` `x` `` holds its
+ * inner backticks.
  */
-const CODE = /(?<=^|\n)[ \t]{0,3}((`|~)\2{2,})(?!\2)[\s\S]*?(?:\n[ \t]*\1\2*[ \t]*(?=\n|$)|$)|`[^`\n]+`/g;
+const CODE = /(?<=^|\n)[ \t]{0,3}((`|~)\2{2,})(?!\2)[\s\S]*?(?:\n[ \t]*\1\2*[ \t]*(?=\n|$)|$)|(?<!`)(`+)(?!`)[^\n]+?(?<!`)\3(?!`)/g;
 
 /**
  * A URL may hold `*`, `__` or a dash. It does not end in a marker or sentence punctuation,
