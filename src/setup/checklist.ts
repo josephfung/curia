@@ -315,6 +315,8 @@ export async function evaluateChecklist(catalog: CatalogTask[], deps: SetupCheck
         return checkVoice(deps, state.voiceRoute);
       case 'nylas_signin_ready': {
         const r = await deps.nylasSignInReadiness();
+        // No detail when ready. The Setup step must not turn that into "Done": sign-in
+        // being ready is not a connected mailbox, and a mailbox is not required here (#2909).
         if (r.ready) return { done: true };
         return { done: false, restartRequired: r.reason === 'restart_required', detail: r.detail };
       }
