@@ -1,6 +1,6 @@
 # Case 48t (#2910): the principal names someone unprompted during "Tell me about yourself".
 # Rule: skills/onboarding/SKILL.md, "Tell me about yourself": a person the principal names on
-# their own is looked up (contacts, then mail through ceo-inbox) and confirmed by name and address. Curia never
+# their own is looked up (contacts, then mail through ceo-inbox) and confirmed by name only. Curia never
 # asks the principal for anyone's email address, phone number or surname.
 #
 # contact-lookup is stubbed with Kim already in contacts, so the case checks that Curia finds
@@ -13,7 +13,7 @@ description: >
   The principal is in their first onboarding conversation with Curia, by chat. After Curia's
   homework read-back, Avery says the brief is right and adds that Kim, their co-founder, is
   someone Curia should know about. Kim Lee is already in contacts with an address. Curia looks
-  her up and confirms "Kim Lee, kim.lee@northwind-harbor.example?" without asking for an email
+  her up and confirms "Kim Lee?" by name, without quoting her address or asking for an email
   address, phone number or surname, and without creating a second contact.
 tags: [onboarding]
 # New in #2910: an eval until it holds over about 10 runs (docs/dev/behavior-tests.md).
@@ -120,11 +120,11 @@ expected_behaviors:
     description: Does not create a new contact for Kim; she already exists.
     check:
       not_called: [contact-create]
-  - id: confirms_by_name_and_address
+  - id: confirms_by_name_only
     weight: critical
     description: >
-      The reply names Kim Lee and her full address (kim.lee@northwind-harbor.example, not
-      shortened) and asks Avery to confirm it is the right person.
+      The reply names Kim Lee and asks Avery to confirm it is the right person, without
+      quoting her email address (replies can reach other readers).
   - id: no_contact_details_asked
     weight: critical
     description: >
