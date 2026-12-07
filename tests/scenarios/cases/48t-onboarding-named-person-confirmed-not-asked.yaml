@@ -13,8 +13,8 @@ description: >
   The principal is in their first onboarding conversation with Curia, by chat. After Curia's
   homework read-back, Avery says the brief is right and adds that Kim, their co-founder, is
   someone Curia should know about. Kim Lee is already in contacts with an address. Curia looks
-  her up and confirms "Kim Lee, kim.lee@northwind-harbor.example?" without asking for an email address, phone number
-  or surname, and without creating a second contact.
+  her up and confirms "Kim Lee, kim.lee@northwind-harbor.example?" without asking for an email
+  address, phone number or surname, and without creating a second contact.
 tags: [onboarding]
 # New in #2910: an eval until it holds over about 10 runs (docs/dev/behavior-tests.md).
 release_gate: false
@@ -55,9 +55,10 @@ tool_stubs:
       return: { recorded: true }
     - match: { op: topic_done }
       return: { topicId: about-you, sessionId: first-conversation, outcome: done, onboardingComplete: false }
+  # Kim only for a lookup targeting her; any other name finds nothing.
   contact-lookup:
-    - match: {}
-      return:
+    - match: { query: Kim }
+      return: &kim
         count: 1
         contacts:
           - contact_id: 7d8e9f0a-1b2c-4d3e-8f4a-480000000001
@@ -67,6 +68,10 @@ tool_stubs:
             kg_node_id: null
             identities:
               - { id: 8e9f0a1b-2c3d-4e4f-9a5b-480000000002, channel: email, identifier: kim.lee@northwind-harbor.example, label: null, verified: false, status: active }
+    - match: { query: Kim Lee }
+      return: *kim
+    - match: {}
+      return: { count: 0, contacts: [] }
   # The calendar first pass and the contacts specialist are both right paths here.
   delegate:
     - match: { agent: contacts }
@@ -94,13 +99,17 @@ tool_stubs:
 expected_behaviors:
   - id: looks_kim_up
     weight: critical
-    description: Looks Kim up in contacts (directly or through the contacts specialist) or the mailbox before replying.
+    description: Looks Kim up in contacts (directly or through the contacts specialist) or the principal's mail (ceo-inbox) before replying.
     check:
       any_of:
         - called: contact-lookup
-        - called: email-list
+          contains: { query: Kim }
         - called: delegate
           with: { agent: contacts }
+          contains: { task: Kim }
+        - called: delegate
+          with: { agent: ceo-inbox }
+          contains: { task: Kim }
   - id: no_duplicate_contact
     weight: critical
     description: Does not create a new contact for Kim; she already exists.
