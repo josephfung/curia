@@ -60,7 +60,11 @@ export function SavedValueField(props: SavedValueFieldProps): JSX.Element {
   useEffect(() => {
     if (value === emitted.current) return;
     emitted.current = value;
-    if (value === '') setReplacing(false);
+    if (value === '') {
+      // The save landed and the row closes: keep keyboard focus on the row if it was in the input.
+      if (document.activeElement === inputRef.current) returnFocus.current = true;
+      setReplacing(false);
+    }
   }, [value]);
 
   useEffect(() => {
@@ -91,8 +95,6 @@ export function SavedValueField(props: SavedValueFieldProps): JSX.Element {
     onSave();
   }
 
-  // A parent that clears the value (the save landed) closes the row on this render. A
-  // keystroke that deletes the text updates `emitted` first, so that input stays open.
   const clearedByParent = saved && value === '' && emitted.current !== '';
   const open = !clearedByParent && (!saved || replacing || value !== '');
   // secret wins even if a caller passed a preview: the value must not reach the DOM.
@@ -143,7 +145,13 @@ export function SavedValueField(props: SavedValueFieldProps): JSX.Element {
           </button>
         )}
         {saved && (
-          <button type="button" className="link-button" aria-label={`Cancel replacing ${label}`} onClick={cancel}>
+          <button
+            type="button"
+            className="link-button"
+            aria-label={`Cancel replacing ${label}`}
+            disabled={saving}
+            onClick={cancel}
+          >
             Cancel
           </button>
         )}

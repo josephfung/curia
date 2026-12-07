@@ -110,7 +110,7 @@ describe('Channels → Email drawer', () => {
     await openRow('email');
     const drawer = container.querySelector('aside.drawer')!;
     expect(drawer).not.toBeNull();
-    expect(mocks.calls).not.toContain('/api/registry/principal-mailboxes');
+    expect(mocks.calls).not.toContain('GET /api/registry/principal-mailboxes');
     expect(drawer.textContent).not.toContain('Replace grant');
     const link = [...drawer.querySelectorAll('a')].find(a => a.getAttribute('href') === '/settings/email-calendar')!;
     expect(link.textContent).toBe('Settings → Behaviour → Email & Calendar');

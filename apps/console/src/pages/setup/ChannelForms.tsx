@@ -257,7 +257,8 @@ export function ChannelCredentialsForm(props: {
           saved={saved(f.key)}
           secret={isSecret(f.key)}
           preview={statusOf(f.key)?.preview}
-          hint={!saved(f.key) && f.hint ? <span className="setup-hint">{f.hint}</span> : undefined}
+          hint={f.hint ? <span className="setup-hint">{f.hint}</span> : undefined}
+          saving={saving}
           value={values[f.key] ?? ''}
           placeholder={f.placeholder}
           onChange={(value) => {
@@ -549,7 +550,8 @@ export function VaultKeysForm(props: {
           label={f.label}
           saved={configured.has(f.key)}
           secret={!f.plain}
-          hint={!configured.has(f.key) && f.hint ? <span className="setup-hint">{f.hint}</span> : undefined}
+          hint={f.hint ? <span className="setup-hint">{f.hint}</span> : undefined}
+          saving={saving}
           type={f.plain ? (f.email ? 'email' : 'text') : 'password'}
           value={values[f.key] ?? ''}
           placeholder={f.placeholder}

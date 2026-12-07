@@ -95,6 +95,18 @@ describe('McpRegistryService', () => {
     expect(JSON.stringify(entries)).not.toContain('pw-do-not-leak');
   });
 
+  it('list(): a declaration without an explicit secret flag never previews its value', async () => {
+    // Unvalidated config (e.g. the stale `masked: true` spelling) leaves `secret` undefined: fail closed.
+    const UNFLAGGED = {
+      name: 'unflagged', transport: 'stdio', command: './cmd', action_risk: 'low',
+      secrets: [{ key: 'api_key', label: 'API key', required: true, masked: true, inject: { env: 'API_KEY' } }],
+    } as unknown as McpStdioServerEntry; // deliberately malformed: no `secret`
+    const svc = new McpRegistryService(makeRepo(), [UNFLAGGED], makeSecrets({ api_key: 'key-do-not-leak' }));
+    const entries = await svc.list();
+    expect(entries[0]!.secretFields[0]!.preview).toBeUndefined();
+    expect(JSON.stringify(entries)).not.toContain('key-do-not-leak');
+  });
+
   it('list(): requiredResolvable=false when a required secret is missing', async () => {
     const svc = new McpRegistryService(makeRepo(), [ATPROTO], makeSecrets({}));
     const entries = await svc.list();

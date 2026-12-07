@@ -89,6 +89,17 @@ describe('SavedValueField', () => {
     expect(document.body.textContent).not.toContain('KEY_2');
   });
 
+  it('Cancel is disabled while a save is in flight, so a submitted draft cannot be discarded', async () => {
+    function Harness({ saving }: { saving: boolean }): ReactNode {
+      const [value, setValue] = useState('');
+      return <SavedValueField label="API key" saved secret value={value} onChange={setValue} saving={saving} />;
+    }
+    await render(<Harness saving />);
+    act(() => { field('API key').querySelector('button')!.click(); });
+    const cancel = [...field('API key').querySelectorAll('button')].find((b) => b.textContent === 'Cancel')!;
+    expect(cancel.disabled).toBe(true);
+  });
+
   it('Enter saves, and clearing the value returns the saved row', async () => {
     const onSave = vi.fn();
     function Harness(): ReactNode {
