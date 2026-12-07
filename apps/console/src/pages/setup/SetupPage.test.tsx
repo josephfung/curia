@@ -47,13 +47,17 @@ function deferNext(): Deferred {
   return { resolve: () => settle.resolve!(), reject: () => settle.reject!() };
 }
 
-async function mount(): Promise<void> {
+/** Mount SetupPage and wait until ApplyStep has handed us onSaved (not a fixed tick). */
+async function mount(): Promise<() => Promise<boolean>> {
   fetchChecklist.mockResolvedValue(READY);
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
   await act(async () => { root!.render(<SetupPage />); });
-  await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  // ApplyStep only mounts after the page's async load settles; one macrotask is not enough on a slow runner (#2899).
+  await vi.waitFor(() => { expect(applySaved).not.toBeNull(); });
+  if (!applySaved) throw new Error('ApplyStep did not assign onSaved');
+  return applySaved;
 }
 
 afterEach(() => {
@@ -69,11 +73,11 @@ afterEach(() => {
 describe('SetupPage — a superseded load reports the newest load’s outcome', () => {
   it('both reads fail: the first load resolves false, not true', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    await mount();
+    const onSaved = await mount();
     const a = deferNext();
-    const first = applySaved!();
+    const first = onSaved();
     const b = deferNext();
-    const second = applySaved!();
+    const second = onSaved();
     await act(async () => { b.reject(); a.reject(); await Promise.all([first, second]); });
     expect(await first).toBe(false);
     expect(await second).toBe(false);
@@ -81,11 +85,11 @@ describe('SetupPage — a superseded load reports the newest load’s outcome', 
 
   it('the newer read succeeds: the first load resolves true', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    await mount();
+    const onSaved = await mount();
     const a = deferNext();
-    const first = applySaved!();
+    const first = onSaved();
     const b = deferNext();
-    const second = applySaved!();
+    const second = onSaved();
     await act(async () => { a.reject(); b.resolve(); await Promise.all([first, second]); });
     expect(await first).toBe(true);
     expect(await second).toBe(true);
