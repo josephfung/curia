@@ -47,7 +47,12 @@ function timelinePage(initial: Stage[]) {
   let t0 = Date.now();
   let lastUrl = initial[0]!.url;
   const current = (): Stage => [...stages].reverse().find((s) => Date.now() - t0 >= s.at) ?? stages[0]!;
-  const readFailures = { remaining: 0 };
+  const readFailures = {
+    remaining: 0,
+    message: 'Execution context was destroyed, most likely because of a navigation',
+  };
+  /** Child frames. A probe succeeds; content extraction throws `extractError` when set. */
+  const childFrames: Array<{ url: string; extractError?: string }> = [];
 
   const mainFrame = {
     url: () => current().url,
@@ -56,7 +61,7 @@ function timelinePage(initial: Stage[]) {
       if (fn === probeFrameContent) return current().probe;
       if (readFailures.remaining > 0) {
         readFailures.remaining--;
-        throw new Error('Execution context was destroyed, most likely because of a navigation');
+        throw new Error(readFailures.message);
       }
       return current().content;
     }),
@@ -78,7 +83,18 @@ function timelinePage(initial: Stage[]) {
       return url;
     },
     mainFrame: () => mainFrame,
-    frames: () => [mainFrame],
+    frames: () => [
+      mainFrame,
+      ...childFrames.map((child) => ({
+        url: () => child.url,
+        name: () => '',
+        evaluate: vi.fn(async (fn: unknown) => {
+          if (fn === probeFrameContent) return CONTENT;
+          if (child.extractError) throw new Error(child.extractError);
+          return '';
+        }),
+      })),
+    ],
     on: emitter.on.bind(emitter),
     off: emitter.off.bind(emitter),
     goto: vi.fn(async (url: string) => {
@@ -102,18 +118,34 @@ function timelinePage(initial: Stage[]) {
     stages = next;
     t0 = Date.now();
   };
-  return { page, emitter, mainFrame, startTimeline, readFailures };
+  return { page, emitter, mainFrame, startTimeline, readFailures, childFrames };
 }
 
-function contextFor(page: unknown, input: Record<string, unknown>, extra: Partial<BrowserService> = {}) {
+function contextFor(
+  page: unknown,
+  input: Record<string, unknown>,
+  extra: Partial<BrowserService> = {},
+  log: ToolContext['log'] = logger,
+) {
   const session = new BrowserSession({} as unknown as BrowserContext, page as Page);
   const browserService = {
     getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: 'sess-settle', session }),
     closeSession: vi.fn().mockResolvedValue(undefined),
     ...extra,
   } as unknown as BrowserService;
-  const ctx = { input, log: logger, browserService } as unknown as ToolContext;
+  const ctx = { input, log, browserService } as unknown as ToolContext;
   return { ctx, session };
+}
+
+/** A logger whose warn and debug are spies, for the frame-error level (#2727). */
+function spyLog(): { log: ToolContext['log']; warn: ReturnType<typeof vi.fn>; debug: ReturnType<typeof vi.fn> } {
+  const warn = vi.fn();
+  const debug = vi.fn();
+  const log = {
+    debug, info: vi.fn(), warn, error: vi.fn(), fatal: vi.fn(), trace: vi.fn(),
+    child() { return log; },
+  } as unknown as ToolContext['log'];
+  return { log, warn, debug };
 }
 
 /** Run the handler while advancing fake time until it finishes. */
@@ -267,7 +299,59 @@ describe('web-browser adaptive settle (#2244)', () => {
 
     const result = await runToCompletion(ctx);
 
-    expect(result).toEqual({ success: false, error: expect.stringContaining('all frames errored during extraction') });
+    expect(result).toEqual({
+      success: false,
+      error: 'Failed to read page content: all 1 frames errored during extraction (first: a.example.com: Execution context was destroyed, most likely because of a navigation)',
+    });
+  });
+
+  it('a total failure names every frame, redacts secrets, and warns (#2727)', async () => {
+    const { page, readFailures, childFrames } = timelinePage([
+      { at: 0, url: 'https://a.example.com/search?q=1', probe: CONTENT, content: 'never read' },
+    ]);
+    readFailures.remaining = 2;
+    readFailures.message = 'Execution context was destroyed, secret-token-xyz';
+    childFrames.push({ url: 'https://widget.example.com/embed?token=secret-token-xyz', extractError: 'child frame detached' });
+    const { log, warn } = spyLog();
+    const { ctx, session } = contextFor(page, { action: 'get_content' }, {}, log);
+    session.registerInjectedSecret('secret-token-xyz');
+
+    const result = await runToCompletion(ctx);
+
+    expect(result).toEqual({
+      success: false,
+      error: 'Failed to read page content: all 2 frames errored during extraction (first: a.example.com: Execution context was destroyed, [REDACTED])',
+    });
+    if (result.success) return;
+    expect(result.error.match(/Failed to read page content/g)).toEqual(['Failed to read page content']);
+    expect(result.error).not.toContain('secret-token-xyz');
+    // The first read fails and is retried, so each frame is warned about twice.
+    expect(warn).toHaveBeenCalledTimes(4);
+    expect(warn.mock.calls.map((call) => call[0])).toEqual([
+      { frameHost: 'a.example.com', errMessage: 'Execution context was destroyed, [REDACTED]' },
+      { frameHost: 'widget.example.com', errMessage: 'child frame detached' },
+      { frameHost: 'a.example.com', errMessage: 'Execution context was destroyed, [REDACTED]' },
+      { frameHost: 'widget.example.com', errMessage: 'child frame detached' },
+    ]);
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('secret-token-xyz');
+  });
+
+  it('a frame error stays at debug when another frame was read (#2727)', async () => {
+    const { page, childFrames } = timelinePage([
+      { at: 0, url: 'https://a.example.com/', probe: CONTENT, content: 'main page text' },
+    ]);
+    childFrames.push({ url: 'https://widget.example.com/embed', extractError: 'child frame detached' });
+    const { log, warn, debug } = spyLog();
+    const { ctx } = contextFor(page, { action: 'get_content' }, {}, log);
+
+    const result = await runToCompletion(ctx);
+
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect((result.data as Record<string, unknown>).content).toContain('main page text');
+    expect(warn).not.toHaveBeenCalled();
+    const frameLog = debug.mock.calls.find((call) => call[1] === 'Skipping frame during content extraction (read error)');
+    expect(frameLog?.[0]).toEqual({ frameHost: 'widget.example.com', errMessage: 'child frame detached' });
   });
 
   it('a page still blank at the cap is returned unsettled, with console errors and a wait_for hint', async () => {
