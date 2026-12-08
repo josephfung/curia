@@ -9,7 +9,7 @@ import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skill
 import { createAgentDiscuss } from '../../../../src/bus/events.js';
 import type { TaskOriginator } from '../../../../src/contacts/types.js';
 import {
-  isToolResult, requirePublishContext, requiredString, runBullpenTool, threadMissResult,
+  isToolResult, requirePublishContext, requiredString, requiredThreadId, runBullpenTool, threadMissResult,
 } from '../../../_shared/bullpen.js';
 
 export class BullpenReplyHandler implements ToolHandler {
@@ -18,7 +18,7 @@ export class BullpenReplyHandler implements ToolHandler {
     if (isToolResult(bp)) return bp;
 
     return runBullpenTool(ctx, 'bullpen-reply', async () => {
-      const threadId = requiredString(ctx, 'thread_id');
+      const threadId = requiredThreadId(ctx);
       if (typeof threadId !== 'string') return threadId;
       const content = requiredString(ctx, 'content');
       if (typeof content !== 'string') return content;

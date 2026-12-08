@@ -100,8 +100,8 @@ describe('bullpen-reply', () => {
   // The #2126 loop: a reply with no content, carrying fields of other tools. The
   // refusal names the missing field and nothing is posted.
   it.each([
-    [{ thread_id: 'x', source_message_id: 'x', close_after: true }, "Missing required field: 'content'"],
-    [{ thread_id: 'x', content: '' }, "Missing required field: 'content'"],
+    [{ thread_id: '00000000-0000-4000-8000-000000000099', source_message_id: 'x', close_after: true }, "Missing required field: 'content'"],
+    [{ thread_id: '00000000-0000-4000-8000-000000000099', content: '' }, "Missing required field: 'content'"],
     [{ thread_id: '', content: 'Got it' }, "Missing required field: 'thread_id'"],
     [{ content: 'Got it' }, "Missing required field: 'thread_id'"],
     [{}, "Missing required field: 'thread_id'"],
