@@ -113,8 +113,8 @@ export class InboundScanner {
    */
   scan(rawContent: string): InboundScanResult {
     // Step 1: Strip Unicode tag characters (ASCII smuggling). These are
-    // invisible to a human reader but legible to the model. Well-formed
-    // subdivision flag sequences are preserved by stripTagCharacters.
+    // invisible to a human reader but legible to the model. The three RGI
+    // subdivision flags are preserved by stripTagCharacters.
     // Any stripped tag character is suspicious on its own (nothing benign
     // uses them outside a flag), so it is recorded as a finding below, with
     // the decoded text as the match when there is any (the raw characters

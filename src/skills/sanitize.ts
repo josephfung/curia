@@ -130,8 +130,8 @@ export function sanitizeOutput(
 
   // 2. Strip Unicode tag characters before anything else reads the text.
   // They encode ASCII invisibly (ASCII smuggling — #2093): a tool result is
-  // exactly where a hidden instruction would ride in. Well-formed
-  // subdivision flag sequences survive (see tag-chars.ts).
+  // exactly where a hidden instruction would ride in. The three RGI
+  // subdivision flags survive (see tag-chars.ts).
   text = stripTagCharacters(text).text;
 
   // 3. Strip dangerous tags using a hardened HTML parser.

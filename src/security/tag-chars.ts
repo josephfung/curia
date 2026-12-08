@@ -10,10 +10,10 @@
 // One legitimate use survives: subdivision flags. England, Scotland and
 // Wales are written as U+1F3F4 (waving black flag) followed by tag letters
 // spelling the subdivision code (e.g. "gbeng") and U+E007F CANCEL TAG.
-// Well-formed sequences like that are kept whole; a tag run that is not a
-// complete flag sequence is stripped. "Well-formed" is the UTS #51
-// subdivision spec: 3 to 7 lowercase tag letters or digits. Accepting any
-// printable tag character there would let a payload ride inside a fake flag.
+// Only those three recommended (RGI) flags are kept whole; every other tag
+// run is stripped. Accepting any well-formed subdivision spec (3 to 7 tag
+// letters or digits) would still let a payload ride inside a chain of fake
+// flags, 7 characters at a time (#2583).
 
 export interface TagCharStripResult {
   /** The text with tag characters removed (subdivision flags preserved). */
@@ -29,19 +29,28 @@ export interface TagCharStripResult {
   strippedCount: number;
 }
 
-// A well-formed subdivision flag (base + 3–7 tag letters/digits + CANCEL
-// TAG), or any single tag character. The flag alternative is tried first at each
+// The RGI subdivision flags: England, Scotland, Wales.
+const RGI_SUBDIVISION_CODES = ['gbeng', 'gbsct', 'gbwls'];
+
+function toTagChars(code: string): string {
+  return [...code].map((c) => String.fromCodePoint(0xe0000 + c.charCodeAt(0))).join('');
+}
+
+// One of the RGI subdivision flags (base + tag-letter code + CANCEL TAG),
+// or any single tag character. The flag alternative is tried first at each
 // position, so a complete flag is consumed whole and kept; anything else
 // tag-shaped is consumed one character at a time and dropped.
-const FLAG_OR_TAG_CHAR =
-  /\u{1F3F4}[\u{E0030}-\u{E0039}\u{E0061}-\u{E007A}]{3,7}\u{E007F}|[\u{E0000}-\u{E007F}]/gu;
+const FLAG_OR_TAG_CHAR = new RegExp(
+  `\\u{1F3F4}(?:${RGI_SUBDIVISION_CODES.map(toTagChars).join('|')})\\u{E007F}|[\\u{E0000}-\\u{E007F}]`,
+  'gu',
+);
 
 const TAG_BLOCK_OFFSET = 0xE0000;
 const PRINTABLE_ASCII_MIN = 0x20;
 const PRINTABLE_ASCII_MAX = 0x7e;
 
 /**
- * Remove Unicode tag characters from *text*, preserving well-formed
+ * Remove Unicode tag characters from *text*, preserving the RGI
  * subdivision flag sequences, and report what was hidden in them.
  */
 export function stripTagCharacters(text: string): TagCharStripResult {
@@ -49,7 +58,7 @@ export function stripTagCharacters(text: string): TagCharStripResult {
   const decoded: string[] = [];
 
   const cleaned = text.replace(FLAG_OR_TAG_CHAR, (match) => {
-    // Well-formed subdivision flag — the only match longer than one code
+    // RGI subdivision flag — the only match longer than one code
     // point that starts with the flag base. Keep it intact.
     if (match.codePointAt(0) === 0x1f3f4) return match;
 
