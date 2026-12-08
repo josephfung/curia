@@ -9,7 +9,8 @@
 import type { EventBus } from '../bus/bus.js';
 import type { TaskCompletedEvent, TaskUpdatedEvent } from '../bus/events.js';
 import type { Logger } from '../logger.js';
-import { ENDED_TASK_STATUSES, type AgendaStore } from './agenda-store.js';
+import { ENDED_TASK_STATUSES } from '../dispatch/task-wake-reply.js';
+import type { AgendaStore } from './agenda-store.js';
 
 export interface AgendaOwnerCloserOptions {
   bus: EventBus;
