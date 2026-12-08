@@ -602,12 +602,15 @@ describe('VoiceTurnRunner latency telemetry (#2831)', () => {
     const { info, logger: spyLogger } = spy();
     const provider = new FakeStreamProvider([
       [textDelta('Sure'), textDelta(', one moment. '), textDelta('Done.'), { type: 'message_end', content: 'Sure, one moment. Done.', usage, provenance }],
-    ]);
+    ], 30);
     const runner = new VoiceTurnRunner({ provider, model: 'm', logger: spyLogger, onSpeechText: async () => {} });
     await runner.runTurn({ messages: [{ role: 'user', content: 'hi' }], signal: new AbortController().signal });
 
     const first = logged(info, 'voice first chunk');
     expect(first).toHaveLength(1);
+    // The sentence completes one 30ms event after the first visible delta, so a clock
+    // started on the completing delta would read ~0 and fail this.
+    expect(first[0]!['voice.first_sentence_wait_ms']).toBeGreaterThanOrEqual(20);
     expect(first[0]).toMatchObject({
       'voice.first_sentence_wait_ms': expect.any(Number),
       'voice.first_chunk_chars': 'Sure, one moment.'.length,

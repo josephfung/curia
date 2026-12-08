@@ -358,8 +358,10 @@ Voice emits structured pino fields for latency debugging:
   `voice.llm_*_tokens` counts (input, output, cache read, cache creation), `actualModel`,
   `upstreamProvider` and `providerRequestId`. The wall time runs until the tool loop receives
   the round's terminal event, so it includes TTS and playout backpressure for a round that
-  speaks and the `llm.call` audit publish. For provider time alone, read the `llm.call` row's
-  `latencyMs`, joined by `providerRequestId`. A round aborted mid-stream logs no line.
+  speaks and the `llm.call` audit publish. The `llm.call` row's `latencyMs` (joined by
+  `providerRequestId`) leaves out the audit publish, but on a round that speaks it still includes
+  the same TTS backpressure, so only a tool-only round's `latencyMs` is close to provider time.
+  A round aborted mid-stream logs no line.
 - `voice first chunk` (`info`, once per turn) — `voice.first_sentence_wait_ms`, from the first
   visible text to the first text handed to TTS, with `voice.first_chunk_chars` and
   `voice.first_chunk_boundary`. A chunk flushed at a terminal event also waits for the audit
