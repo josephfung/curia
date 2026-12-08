@@ -29,7 +29,7 @@ to the principal or to third parties carried no tone, length or standing prefere
 
 1. **One source of truth** — identity lives in a single config, not scattered across agent files
 2. **Instance-level config** — office identity is about the deployment, not the coordinator agent specifically; it belongs alongside other instance config, not inside an agent definition
-3. **Mutable at runtime** — identity can be changed via the onboarding wizard without a restart; changes take effect on the next coordinator turn
+3. **Mutable at runtime** — identity can be changed from the Setup page or console Settings without a restart; changes take effect on the next coordinator turn
 4. **Auditable** — every identity change is versioned and logged; drift is visible
 5. **Constraints are hard** — the `constraints` block overrides everything else; no overlay or update may bypass it
 
@@ -53,7 +53,7 @@ to the principal or to third parties carried no tone, length or standing prefere
 The seed values live in `src/identity/defaults.ts` as a TypeScript constant
 (`DEFAULT_OFFICE_IDENTITY: OfficeIdentity`). On first boot they are written to
 the `office_identity_versions` table with `changed_by='system_default'`. All
-subsequent edits go through the wizard or `PUT /api/identity` and supersede
+subsequent edits go through `PUT /api/identity` (the Setup page or console Settings) and supersede
 the seed. To change the defaults, edit `defaults.ts` and ship a new release;
 running deployments are unaffected (they already have a DB row).
 
@@ -67,7 +67,7 @@ below.
 |-------|------|---------|
 | `assistant.name` | string | External-facing name used in all outbound communication |
 | `assistant.title` | string | Role title used in email signatures and introductions |
-| `assistant.email_signature` | multiline string | Full email sign-off block. The outbound gateway adds it below every email it sends or drafts, except system notifications and mail from the principal's own mailbox; empty means name and title (prompt trim PR 6), which the console shows in the empty field. It is the only signature block: the email tools tell the model it may end with a closing and first name (the closing is its own choice) but never a full name, title or signature block, and the gateway never edits the body, skipping the signature only when the body already ends with it exactly (#2554) |
+| `assistant.email_signature` | multiline string | Full email sign-off block. The outbound gateway adds it below every email it sends or drafts, except system notifications and mail from the principal's own mailbox; empty means name and title (prompt trim PR 6), which the console shows in the empty field. It is the only signature block: the email tools tell the model it may end with a closing and first name (the closing is its own choice) but never a full name, title or signature block, and the gateway never edits the body, skipping the signature only when the body already ends with the same words, ignoring the `--` line, emphasis and emoji (#2554). The seed signature, and the one Setup's name step proposes from the chosen first name, end the name line with 🤖 so recipients see they are writing to an assistant (#2863) |
 | `tone.style` | string (1–800 chars) | How the assistant sounds, in the operator's words, usually started from a console template that ends in an example line (`Sounds like: "…"`). Rendered verbatim (#2143) |
 | `tone.verbosity` | integer 0–100 | The Detail slider. 0 = tersest, 100 = most thorough; `compileSystemPromptBlock()` translates it to length guidance |
 | `behavioral_preferences` | string[] | Ordered list of standing preferences compiled into the system prompt |
@@ -91,7 +91,7 @@ CREATE TABLE office_identity_versions (
   id          SERIAL PRIMARY KEY,
   version     INTEGER NOT NULL,           -- monotonically increasing
   config      JSONB NOT NULL,             -- full office_identity config at time of change
-  changed_by  TEXT NOT NULL,              -- 'system_default' | 'wizard' | 'api' | 'file_load' (legacy)
+  changed_by  TEXT NOT NULL,              -- 'system_default' | 'wizard' | 'api' | 'working_style' | 'tool' | 'file_load' (legacy)
   note        TEXT,                       -- optional human-readable reason for change
   created_at  TIMESTAMPTZ DEFAULT NOW()
 );
@@ -122,8 +122,11 @@ shape.
 `'file_load'` is a legacy `changed_by` value preserved for compatibility with
 pre-existing rows from the YAML-file era; it is not produced by new boots.
 The `isIdentityConfigured` query at `src/channels/http/routes/identity.ts`
-treats `'system_default'` and `'file_load'` identically — only `'wizard'` or
-`'api'` count as "configured by the operator."
+treats `'system_default'` and `'file_load'` identically — only `'wizard'` (the
+Setup page's Curia's name step) or `'api'` count as "configured by the operator."
+`'working_style'` is the Setup page's Working style step, which changes only
+`tone.style` and does not tick the name step (#2358); `'tool'` is the
+`behavioral-preferences-update` skill.
 
 ---
 
@@ -160,7 +163,7 @@ interface OfficeIdentityService {
   get(): OfficeIdentity;
 
   // Saves a new version to the DB, updates the in-memory cache, emits audit event.
-  // changedBy: 'system_default' | 'wizard' | 'api' (or legacy 'file_load' on old rows)
+  // changedBy: 'system_default' | 'wizard' | 'api' | 'working_style' | 'tool' (or legacy 'file_load' on old rows)
   update(config: OfficeIdentity, changedBy: string, note?: string): Promise<void>;
 
   // Forces a reload from DB (used by hot reload mechanism)
@@ -200,7 +203,9 @@ hard constraints included.
 
 `tone.verbosity` (the Detail slider) maps to a limit per channel. One table in
 `src/identity/length.ts` serves the block, the per-turn reminder below, and the console's
-Detail preview (`GET /api/identity` returns it as `lengthLimits`):
+Detail preview (`GET /api/identity` returns it as `lengthLimits`; each band also carries a
+console-only `example` sentence saying what a reply at that band looks like, which never
+reaches the prompt, #2562):
 
 | Band (verbosity) | Signal, SMS and Slack | Email | Voice calls |
 |---|---|---|---|
@@ -216,7 +221,9 @@ needs the space (six meetings are six lines).", so brevity never drops required 
 limit ("This reply goes out on Signal: 1–2 sentences. The answer or outcome only."), the
 most salient position available, in the user message so the cached system prefix is not
 split. The channel-to-row map is explicit: a channel with no row (console chat, `cli`,
-internal and scheduler turns) gets no reminder, never a guessed limit. A scheduled run's
+internal and scheduler turns) gets no reminder, never a guessed limit. On Signal and SMS,
+which show markdown literally, the reminder adds "Plain text: no markdown, no em dashes."
+(`PLAIN_TEXT_REMINDER`); the gateway converts whatever still slips through (#2886). A scheduled run's
 reply goes nowhere, so its delivery guidance carries the content rule instead.
 
 **Markers.** The block's fixed lines (register, honesty, length exception, content line)
@@ -316,20 +323,18 @@ system_prompt: |
 
 ## Populating `behavioralPreferences`
 
-The `behavioralPreferences` array is populated through three paths:
+The `behavioralPreferences` array is populated through two paths. The Setup page
+(spec 18, Layer 2) sets none: its name step writes only the `assistant` fields and its
+Working style step only `tone.style`, each by read-modify-write. Standing preferences
+come from onboarding and later conversations (#2358).
 
-1. **Form wizard at `/setup`** — step 5 ("Autonomy & preferences") includes a free-form
-   textarea. Submitting step 6 calls `PUT /api/identity` with the wizard's
-   compiled identity payload, including any new preferences **appended** to
-   the existing array. See [spec 18 — Onboarding](18-onboarding.md#layer-2--form-wizard-at-setup).
-
-2. **Console Settings → Standing preferences** (`/settings/posture`, #1376) — post-setup
+1. **Console Settings → Standing preferences** (`/settings/posture`, #1376) — post-setup
    editor that replaces the full `behavioralPreferences` list via `PUT /api/identity`
    with `changedBy: 'api'`. The other fields are preserved via read-modify-write so the
    Personality and Standing preferences pages do not clobber each other. The route keeps
    its old name so existing links work; the page held decision-posture cards until #2143.
 
-3. **`behavioral-preferences-update` skill** — called by the coordinator during
+2. **`behavioral-preferences-update` skill** — its own skill bundle, pinned on the coordinator (#2837), called by the coordinator during
    onboarding and on any later "remember that I…" turn. It is `elevated` and the
    coordinator's only (`allowed_callers`), so it writes only on a live principal
    turn (chat, or a voice call's live hand-off) or with the principal's approval;
@@ -348,8 +353,9 @@ The `behavioralPreferences` array is populated through three paths:
    `src/skills/execution.ts`, and bootstrapped from `src/index.ts`, the same
    way as the other service capabilities (for example `autonomyService`).
 
-   See [spec 18 — Onboarding](18-onboarding.md#layer-3--setup-wizard-specialist-agent)
-   for the conversational flow that drives this skill.
+   See [spec 18 — Onboarding](18-onboarding.md#layer-4--onboarding-2360)
+   for the conversational flow that drives this skill. The `setup-wizard` agent holds
+   no preference tools (#2358).
 
 ---
 
@@ -357,9 +363,9 @@ The `behavioralPreferences` array is populated through three paths:
 
 The identity cache in `OfficeIdentityService` is in-memory. Reload is triggered by:
 
-1. **API endpoint** — `POST /api/identity/reload` re-reads from DB. The wizard calls
-   this after `PUT /api/identity` saves a new version so the next coordinator turn
-   picks up the change.
+1. **API endpoint** — `POST /api/identity/reload` re-reads from DB. The Setup page's
+   Curia's name step calls this after `PUT /api/identity` saves a new version so the next
+   coordinator turn picks up the change.
 2. **Startup** — `OfficeIdentityService.initialize()` runs before the coordinator boots
    and populates the cache from DB (or seeds defaults if absent).
 
@@ -379,7 +385,7 @@ Every identity change emits an audit event on the bus:
     config_type: 'office_identity',
     version: number,           // new version number
     previous_version: number,  // previous version number
-    changed_by: string,        // 'system_default' | 'wizard' | 'api' (or legacy 'file_load')
+    changed_by: string,        // 'system_default' | 'wizard' | 'api' | 'working_style' | 'tool' (or legacy 'file_load')
     note?: string,
     diff_summary: string,      // human-readable summary of what changed
   }
@@ -399,7 +405,7 @@ New routes under the existing HTTP channel (`src/channels/http/routes/identity.t
 | `GET` | `/api/identity` | Returns the current active identity config |
 | `PUT` | `/api/identity` | Saves a new version; triggers hot reload |
 | `GET` | `/api/identity/history` | Returns all versions, newest first |
-| `POST` | `/api/identity/reload` | Forces a reload from DB (used post-wizard) |
+| `POST` | `/api/identity/reload` | Forces a reload from DB (used by the Setup page's name step) |
 
 All routes accept either a session cookie (set by `POST /auth`) or the
 `x-web-bootstrap-secret` header — see `src/channels/http/session-auth.ts`.
@@ -411,7 +417,7 @@ All routes accept either a session cookie (set by `POST /auth`) or the
 The following are explicitly out of scope for this spec. They are valid future extensions:
 
 - **Channel overlays** — e.g., more formal tone on email, more casual on CLI. Deferred to a later spec. The design intentionally leaves room: the `compileSystemPromptBlock()` method can be extended to accept channel context.
-- **Contact overlays** — adapting tone per recipient. Deferred.
+- **Contact overlays** — a per-recipient identity or tone setting. Deferred; drafts already follow the recipient from facts on the contact (see [Recipient-aware drafting](#recipient-aware-drafting-2753)), but no setting overrides the office identity per contact.
 - **LLM-suggested identity refinements** — the agent proposes changes, the user approves. Deferred.
 - **Multi-instance identities** — one Curia serving multiple offices. Out of scope entirely.
 
@@ -480,6 +486,95 @@ job tracks what it has read with a checkpoint (`voice_learn.diffs_checkpoint`); 
 sent-mail observer drops pairs older than 90 days on each append, and a 90-day idle TTL
 expires the document if appends stop (retention rule in [spec 04](04-channels.md)). This
 loop keeps the global guide on `/shared/principal/writing-style.md`. A note about how the principal writes to one recipient is a fact on that contact (`how_principal_writes`), written by this job without a proposal. Who the recipient is to the principal (`relationship_to_principal`) is the other fact. Both are drafting context (#2753), not guide state.
+
+## Recipient-aware drafting (#2753)
+
+The writing style document stays global. What is particular to one recipient lives on
+that contact, and a **recipient block** puts it in front of the drafter. The block is built
+in code (ADR-046's injection rung; `src/drafting/`), so no YAML prompt grows. There is no
+closeness score, deference rank or per-contact setting: the model chooses the register.
+
+### What the block contains
+
+One section per recipient (`## Recipient context`, a system message):
+
+- display name; title, organisation and role when known;
+- `relationship_to_principal` (who they are to the principal), or "(not stated)";
+- `how_principal_writes` (greeting, sign-off, length, formality, humour), or "(no note yet)";
+- correspondence counts from the contact row (inbound, outbound);
+- connections: knowledge-graph edges between that contact and the principal.
+
+An organisation recipient adds one line: write to the people the thread names, such as who
+invited and on whose behalf. The preamble marks the block as private drafting context and
+says to choose the register from it and from the thread itself (who wrote, who they speak
+for, what they hope for); only where both leave it unsure, professional-warm. Writing as the
+assistant shifts tone less than writing as the principal; with several recipients, write for
+the one who needs the most care. Contact text is collapsed to one line and capped per field.
+
+The block is capped at **3,500 characters** (`RECIPIENT_BLOCK_CHAR_CAP`) and at most six
+recipients. Over the cap, connections go first, then recipients from the end of the list;
+one recipient always remains. With the knowledge graph off the block is built from the
+contact row only (title, organisation, role, counts; both notes read as not stated), and
+nothing is filled or written. That is logged once, at info.
+
+### Where the block goes
+
+Turn start, for `coordinator` and `ceo-inbox` only (`WRITING_AGENT_IDS`), after resolved
+entities and before history, on the `recipient_context` context-budget tier; if it does not
+fit, the draft proceeds without it. Recipient ids come only from structure: the inbound
+sender (unless it is the principal) and the recipient fields of tool calls (`to`, `cc`,
+`bcc`, `recipient`, `add_to`, `add_cc`; To before Cc). A UUID in free text, a resolved-entity
+block, an ordinary tool-result field or a delegate's `resolvedContactIds` is not a recipient,
+since that markup could be forged. The principal is left out. A later tool call that names a
+recipient refreshes the block before the next model call, from stored facts only.
+
+**A send waits for its recipient's block (#2855).** A tool call that writes to a contact the
+block does not yet cover is held once, not run: the next model call has that recipient's
+section and rewrites the message before calling again. A recipient is held at most once, so
+one the block cannot show does not loop, and an id the next block would drop for lack of room
+is not held. For the send and draft tools (`email-send`, `email-reply`, `email-draft-save`,
+`signal-send`, `sms-send`, `slack-send`, `ceo-inbox-draft-compose`, `ceo-inbox-draft-reply`,
+`ceo-inbox-draft-edit`), `SendRecipientResolver` (`src/drafting/send-recipients.ts`) adds the
+recipients the input does not name: a raw address through the contact's email identity (never
+Curia, an automated sender or the principal), and for a reply the people its handler would
+address (reply-all, sender-only or an explicit `cc`), read from the message it answers. The
+lookup runs only for a tool the turn offers, on input scrubbed of tracked sign-in codes, and
+follows sender-only mode for an unauthenticated principal lineage. A lookup that fails holds
+only on the ids the input names; one that times out holds on those and whatever it resolved in
+time. The block is a tone aid, not a gate.
+
+### Where the two facts come from
+
+Both are exact-key facts on the contact's knowledge-graph node (confidential), not a new edge
+type or table.
+
+- **`relationship_to_principal`** is written by `extract-facts` only when the attribute is
+  already that key and the turn is principal-originated on an authenticated channel; that sets
+  `stated_by_principal`, which locks the fact against inference (GHSA-p49r-jqh2-v668). A
+  trusted colleague's statement stays an ordinary fact. On a first draft with no relationship,
+  the note-writing call (below) may also infer one from the contact's existing facts, never
+  closeness from a job title, and never over a principal-stated value.
+- **`how_principal_writes`** is written two ways. The first draft to someone with no note reads
+  one page (about twenty messages) of mail the principal sent to that contact across every live
+  mailbox, newest first (never the contact's own mail), and one fast-tier call writes the note
+  (and the relationship when missing). Search and call share a six-second deadline; on failure
+  or timeout the draft proceeds and that contact is skipped for an hour. Nothing found stores
+  `no prior mail (checked <date>)`; an unreadable or partially read mailbox stores no marker,
+  so a false "no mail" does not stick. A mid-turn refresh does not wait for a fill. The weekly
+  `voice-learn` pass (above) also writes it, without a proposal, only for an address in its
+  evidence, revising an existing note rather than replacing it. A pattern across recipients
+  stays a guide edit the principal approves.
+
+### What must not leak
+
+The block and both facts are drafter context: never quoted or paraphrased to a recipient,
+Cc included. The outbound filter's Stage 1 `recipient-context-leak` rule blocks the preamble
+phrase or either key in a body or subject (except to the principal alone), and the Stage 2
+judge covers a paraphrase ([spec 15](15-outbound-safety.md#stage-1-deterministic-rules-implemented)).
+A greeting the principal actually uses is not a leak.
+
+Not covered: how warm the principal really feels, a relationship that just changed, one person
+in two roles, closeness from the calendar.
 
 ---
 

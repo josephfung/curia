@@ -50,6 +50,7 @@ not implement filtering correctly. The gateway is the narrowest chokepoint — e
 message must pass through it regardless of origin.
 
 **Pipeline (in order):**
+0. **Plain text for Signal and SMS** — both show markdown literally, so `send()` first converts the message (`toPlainChatText`, `src/format/plain-chat-text.ts`): emphasis, headings and bullet markers are stripped, each em dash becomes the punctuation the sentence needs, and code spans, fences and URLs stay as written. Every later step, the audit copy and the stored working-memory reply read the converted wire text; the model's own text goes to the content filter only as `promptMarkerSource`, scanned by the system-prompt-fragment rule alone, so a prompt marker still matches through the conversion (#2886)
 1. **Blocked contact check** — reject immediately if the recipient is blocked
 2. **PII step** — tier gating redacts detected personal details to `[REDACTED: …]` tokens and reports the labels in the send result (`redactions`, labels only). Band gating only *detects* here and builds a redacted copy for the steps below; the band review (step 5) rules on each item
 3. **Content filter** — run the two-stage filter pipeline (see below) on the redacted copy. It runs before the band review, so a Stage 2 block wins over any disclosure ruling: the review never sees that send
@@ -298,8 +299,9 @@ Fast, zero-cost pattern matching. Any finding from Stage 1 blocks immediately �
 - **Secret patterns** — reuses existing patterns from `sanitizeOutput()`: API keys, bearer tokens, hex tokens ≥ 32 chars
 - **Contact data leakage** — email addresses in the body that are not the intended recipient, the CEO or one of the assistant's own mailboxes (which the email signature may carry; prompt trim PR 6)
 - **Principal note markup** — a `<note_for_principal>` tag (any spelling) in the body. Notes are cut only out of the coordinator's final response, so one in a send skill's body would reach its recipients (prompt trim PR 5)
+- **Recipient-context leak** — the recipient drafting block's preamble phrase ("private drafting context") or either drafting key (`relationship_to_principal`, `how_principal_writes`) in the body or the subject (`recipient-context-leak`, #2753). The block's rendered heading is not one of the phrases, since it is ordinary markdown. A paraphrase is Stage 2's job. See [spec 13 → Recipient-aware drafting](13-office-identity.md#recipient-aware-drafting-2753)
 
-The identity- and structure-leakage rules, and the principal-note rule, carry a **principal-recipient bypass**: when the outbound message's recipient set is exclusively the structurally-verified principal, these rules do not fire (the principal is entitled to see internal structure). Secret-pattern and contact-leakage rules still apply. (#1334)
+The identity- and structure-leakage rules, the principal-note rule and the recipient-context rule carry a **principal-recipient bypass**: when the outbound message's recipient set is exclusively the structurally-verified principal, these rules do not fire (the principal is entitled to see internal structure). Secret-pattern and contact-leakage rules still apply. (#1334)
 
 ### Stage 2: LLM-as-Judge — audience-leak & sensitive-data detection (implemented)
 
@@ -308,7 +310,12 @@ passes Stage 1 and returns a binary verdict `{leak: true|false}`. It flags two c
 content that should not reach a mixed audience:
 
 1. **Audience leaks** — internal monologue, system/agent status, or side-channel notes
-   ("To the CEO: ...") embedded in a message a non-principal recipient can read.
+   ("To the CEO: ...") embedded in a message a non-principal recipient can read. This
+   includes disclosing the private drafting notes about a recipient (the prompt's
+   category (e), #2753): a description of how the principal writes to someone, a mention
+   of notes kept about the recipient, or the principal's private opinion of them. A
+   greeting the principal actually uses, or a relationship the message itself states (an
+   introduction the principal asked for), is not a leak.
 2. **Hyper-sensitive financial / credential data** — payment card numbers, CVV/PIN, bank
    account and payment-routing details (sort code, routing number, IBAN, SWIFT), passwords,
    passphrases, API keys, private keys, or one-time/2FA codes. Lower-sensitivity PII that is
@@ -452,7 +459,7 @@ Skills tag exported data for sensitivity resolution via an `export_items` input 
 `node_id` resolved against `kg_nodes`); an agent-supplied `sensitivity` can only ratchet *up*, never
 downgrade the resolved value. CEO approval notifications for a gated export include the export item
 list. The authoritative gate definitions and sensitivity-resolution rules live in
-[spec 06 — Audit & Security](06-audit-and-security.md#sensitivity-resolution).
+[spec 06 — Audit & Security](06-audit-and-security.md#data-sensitivity-classification).
 
 ---
 

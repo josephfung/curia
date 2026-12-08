@@ -347,6 +347,8 @@ Full before/after config values are stored in the audit log's JSONB `payload` co
 
 **Limitation:** This is startup-only detection. Config files modified on disk while the system is running are not detected until the next restart. If hot-reload is added in the future, the config watcher must also emit change events. This is lightweight (SHA-256 of YAML files) and requires no file-watching infrastructure.
 
+**Admin settings are tracked apart from this.** Instance-level settings saved from the console (`operator`, `messaging_route`, `voice_route`, `setup.completed_at`) live in the typed `settings` store, outside the knowledge graph ([ADR-067](../adr/067-typed-key-value-settings-store.md), #2709, migration 132). Every write also appends a `settings_history` row (key, old value, new value, `updated_by`, `changed_at`), and a trigger refuses `UPDATE` and `DELETE` on that table, as on `audit_log`. That table, not a `config.change` event, answers "who changed this setting, and when"; the console's operator page shows it.
+
 ---
 
 ## Retention Policy

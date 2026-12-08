@@ -95,11 +95,11 @@ All `/api/antfarm/*` routes call `assertSecret(request, reply, webAppBootstrapSe
 
 ### Scoped `/antfarm/` Content-Security-Policy
 
-The console ships a strict CSP with `img-src 'self'`. Phaser cannot run under it, so `/antfarm/` HTML responses get a **scoped, relaxed** policy — identical to the console's except for the image sources:
+The console ships a strict CSP with `img-src 'self'`. Phaser cannot run under it, so `/antfarm/` HTML responses get a **scoped, relaxed** policy — the console's, except for the image sources, and without three directives Ant Farm does not need: `media-src 'self' blob:` (the console plays Spoken voice samples with it), `manifest-src` and `worker-src`. Those fall back to `default-src 'none'` on `/antfarm/`:
 
 ```
-console:  img-src 'self'
-antfarm:  img-src 'self' data: blob:
+console:  img-src 'self'                 media-src 'self' blob:
+antfarm:  img-src 'self' data: blob:     (no media-src)
 ```
 
 Both additions are load-bearing and image-only (neither can execute script, so `script-src 'self'` — the XSS mitigation — is unchanged):

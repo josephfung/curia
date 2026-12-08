@@ -79,8 +79,12 @@ an [optional upgrade](#optional-higher-web-search-limits-tavily-key) for higher 
 
 Install these before anything else:
 
-- **Node.js 24+:** check with `node --version`
-- **Docker and Docker Compose:** Postgres runs in Docker; install [Docker Desktop](https://www.docker.com/products/docker-desktop/) or the standalone CLI
+- **Node.js 26+:** check with `node --version`
+- **Docker and Docker Compose:** Postgres runs in Docker; install [Docker Desktop](https://www.docker.com/products/docker-desktop/) or the standalone CLI.
+  Docker needs at least 8 GB of memory for the local speech service (an 8 GB machine
+  reports about 7.6 GiB; raise Docker Desktop's limit if needed). Below that a fresh
+  `pnpm run setup` stops; `pnpm run setup -- --allow-small-host` continues with local
+  speech off (voice then needs Deepgram and Cartesia keys).
 - **pnpm:** `npm install -g pnpm`
 - **openssl:** used by `pnpm run setup` to generate secrets; usually
   pre-installed on macOS and Linux. Verify with `openssl version`.
@@ -113,7 +117,12 @@ for you:
    later runs then replace the block where it stands.
 4. Writes `.env` from `.env.example`, leaving the optional embedding-server
    vars commented out. Channel credentials and the optional Tavily key are not
-   `.env` config: they go in the vault, from the console or `seed-vault`.
+   `.env` config: they go in the vault, from the console or `seed-vault`. It also
+   turns voice on: `COMPOSE_PROFILES` gets `voice` (LiveKit, with generated
+   `LIVEKIT_KEYS` and the local LiveKit config) and `speech` (local speech), and the
+   vault is seeded with the LiveKit values and local speech-to-text and text-to-speech.
+   A Bedrock install leaves LiveKit off but keeps the speech service. See
+   [voice-setup.md](voice-setup.md).
 5. Starts the Postgres container, waits for it to be healthy, and applies
    all database migrations.
 6. **Seeds the encrypted secrets vault** from the values it just generated
@@ -169,10 +178,12 @@ step can be opened directly, so you can come back to what's left:
    operator), and the principal's name, title, email, timezone and pronouns.
 2. **Curia's name:** the assistant's name, title and email signature. A new install
    proposes `CURIA_ASSISTANT_NAME` from `.env` when it is set, else a suggested name.
-3. **Email, Messaging, Voice, Email & calendar:** each shows whether it works yet and
-   what it needs. Messaging and Voice ask how Curia reaches the principal (the Curia
-   app, Signal, text message or Slack; a call in the app or on Signal); the keys go in
-   the Settings page each step links to.
+3. **Email, Messaging, Voice, then Business Apps (Email & calendar, Google Workspace):**
+   each shows whether it works yet and what it needs. Messaging and Voice ask how Curia
+   reaches the principal (the Curia app, Signal, text message or Slack; a call in the app
+   or on Signal); the keys go in the Settings page each step links to. Google Workspace
+   is done once Curia's Google account is signed in from the console
+   ([google-drive.md](google-drive.md)).
 4. **Apply & restart:** one restart turns on everything you saved, then every step is
    checked again.
 5. **Start onboarding:** unlocks once every required step is done, and hands Curia to
@@ -270,9 +281,11 @@ Open **Settings -> Channels -> Email** and:
 
 Restart Curia (`pnpm local`). The email channel boots one adapter per enabled account; grants and addresses come only from the email accounts. See [configuration.md](configuration.md#email-accounts) for multiple accounts.
 
+**Sign-in instead of grant IDs (Gmail, https installs).** When `APP_ORIGIN` is the console's public `https://` address, Gmail mailboxes can be added with **Connect with Google** instead of copying a grant ID (#2361). Set it up once in the **Nylas** section of **Settings -> Behaviour -> Email & Calendar** (also shown on the Setup page): the application's region (US or EU, or **Detect** from the API key), the sign-in callback (**Register callback**), and the Google connector (a Nylas sandbox application has one built in; otherwise enter your Google Cloud OAuth client). A plain-http `localhost` dev install can't use sign-in; use the grant ID steps above.
+
 **5. Connect the principal's own mailbox (optional)**
 
-Calendar and the `ceo-inbox` tools work in the principal's own mailbox, through a second Nylas grant. Connect that mailbox in Nylas the same way, then in **Settings -> Behaviour -> Email & Calendar** add it (a short id, a label and its grant ID). Add each of the principal's Gmail accounts the same way. No restart is needed. The page needs the email channel's Nylas API key from step 4; until it is saved, the page says so and adding is off. Until a mailbox is connected, calendar and the inbox tools answer that none is.
+Calendar and the `ceo-inbox` tools work in the principal's own mailbox, through a second Nylas grant. Connect that mailbox in Nylas the same way, then in **Settings -> Behaviour -> Email & Calendar** add it (a short id, a label and its grant ID), or use **Connect with Google** there once sign-in is set up (above). Add each of the principal's Gmail accounts the same way. No restart is needed. The page needs the email channel's Nylas API key from step 4; until it is saved, the page says so and adding is off. Until a mailbox is connected, calendar and the inbox tools answer that none is.
 
 ### Embeddings
 

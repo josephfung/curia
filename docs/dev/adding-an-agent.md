@@ -353,6 +353,17 @@ schedule:
 
 Uses standard UNIX cron syntax (5 fields). Times are in UTC unless a timezone is specified at the job level via the `scheduler-create` skill.
 
+Skills load on demand ([ADR-070](../adr/070-skills-load-on-demand.md)), so a job that needs a skill's tools from its first round lists them in `skills`. The runtime activates them before round 1, alongside `job-report` (`scheduler-report`), which every scheduled turn gets:
+
+```yaml
+schedule:
+  - cron: "0 9 * * 1"
+    task: "Run your weekly contacts dedup scan..."
+    skills: [contact-upkeep, tasks]
+```
+
+The names are not checked when the agent loads. A skill the agent cannot activate (a typo, or one it may not load) is skipped on every run with only a `warn` log, so check the job's first run.
+
 #### Targeting the coordinator from a schedule
 
 If your specialist runs on a schedule and its output should be communicated to the principal,
@@ -467,8 +478,8 @@ To see what a budgeted agent's fixed context is made of before it reaches produc
 
 Behavior is tested with the scenario suite in the release gate: `pnpm scenarios` scores agent decisions against stubbed tools (cases can target a specialist with `agent:`; see `tests/scenarios/README.md` and [behavior-tests.md](behavior-tests.md)). Add a case when you add a route or a behavior. Writing a case is free, but every run bills model calls, so while developing run only the cases you are working on (see "Testing" in the repo's `CLAUDE.md`). For hands-on checks:
 
-1. Start Curia with `docker compose up`
-2. Send a message on the CLI channel: `pnpm cli "your test message"`
+1. Start Curia from source with `pnpm local`, which reads the CLI channel from the terminal (or `pnpm dev` and use the console chat)
+2. Type your test message at the CLI prompt
 3. Watch the pino logs (structured JSON) — filter by `agent: "your-agent-name"` to see its activity
 4. Check the audit log in Postgres for the full event chain
 

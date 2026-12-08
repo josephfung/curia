@@ -151,7 +151,7 @@ docker compose up -d
 
 ### Developer install (source)
 
-For contributing or hacking on the code. Requires Node >= 24, pnpm, and [Docker](https://docs.docker.com/get-docker/) (with the Compose plugin) for the Postgres container.
+For contributing or hacking on the code. Requires Node >= 26, pnpm, and [Docker](https://docs.docker.com/get-docker/) (with the Compose plugin) for the Postgres container.
 
 ```bash
 git clone https://github.com/josephfung/curia.git

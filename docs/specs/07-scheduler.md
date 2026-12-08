@@ -193,11 +193,11 @@ bound on what the column holds.
 |---|---|---|
 | `last_run_outcome` | Scheduler | On `completeJobRun()` success/failure; stuck-job recovery writes `timed_out` |
 | `last_run_summary` | Agent (via `scheduler-report` skill), or scheduler auto-summary | Mid-run via `scheduler-report`; otherwise `completeJobRun` COALESCE on success (claim clears first) |
-| `last_run_context` | Agent (via `scheduler-report`) **and** scheduler (`completeJobRun`) | Agent writes opaque continuity state; scheduler merges/clears `failedSkills` / `failedSkillsOmitted` on every completion (#1830) |
+| `last_run_context` | Agent (via `scheduler-report`) **and** scheduler (`completeJobRun`) | Agent writes opaque continuity state; scheduler merges/clears `failedSkills` / `failedSkillsOmitted` on every completion (#1830) and appends `activatedSkillsRuns` (#2764) |
 
-Agents are not required to call `scheduler-report`. Stateless jobs (e.g. a daily email that simply reads the calendar and sends) can skip it — without a report, continuity state stays unset, but `completeJobRun` may still write a `failedSkills` key when tools failed during the run. `failedSkills` is diagnostics-only: `buildPriorRunBlock` strips it before injecting context into the next run's prompt.
+Agents are not required to call `scheduler-report`. Stateless jobs (e.g. a daily email that simply reads the calendar and sends) can skip it — without a report, continuity state stays unset, but `completeJobRun` may still write a `failedSkills` key when tools failed during the run. `failedSkills` is diagnostics-only, and `activatedSkillsRuns` feeds skill pre-activation (see *`skills`* below): `buildPriorRunBlock` strips both before injecting context into the next run's prompt.
 
-`reportJobRun` replaces the column wholesale. `completeJobRun` then merges `failedSkills` (or clears it) after the agent finishes, so a mid-run report cannot permanently drop this run's tool-failure visibility. A future writer must preserve that two-step ownership.
+`reportJobRun` replaces the column wholesale, except `activatedSkillsRuns`, which it carries over. `completeJobRun` then merges `failedSkills` (or clears it) after the agent finishes, so a mid-run report cannot permanently drop this run's tool-failure visibility. A future writer must preserve that two-step ownership.
 
 ### Which bus event completes a job
 
@@ -225,6 +225,8 @@ If the follow-up leaves a **parked** task with still nothing to wake it, the sch
 
 If the follow-up leaves an **open** task undisposed, the scheduler tags it `needs-disposition` (heartbeat selection excludes that tag), logs a warning, notifies the coordinator with a review-only notice parented on that follow-up event, and files a CEO backlog row tagged `needs-attention`. It does not auto-complete the task and it does not ask again.
 
+`runTaskWakeEarly` (#2360) runs a task's booked wake now without losing its booked time, so a note an event added is read before the next booked run (onboarding uses it to wake the coordinator on a progress note, such as a mailbox sign-in finishing, without moving the next booked session). A pending wake due later moves to now and parks its booked time on `deferred_wake_at`, which the run's completion re-arms. A running wake with nothing deferred gets `deferred_wake_at` = now, so it runs once more after it completes. A running wake that already holds a deferred time is reported `busy` for the caller to retry.
+
 `enqueueTaskWake` keeps `last_run_outcome` when it revives a `completed` row, so the next fire still receives `[Prior run context]`. `consecutive_failures` still resets. Delegation-retry tasks stay closed at fire time (`closeDelegationRetryTask`) and do not use this follow-up.
 
 ---
@@ -243,9 +245,15 @@ This is not theoretical. In the wrong-recipient incident of 2026-05-26, the dail
 
 The agent runtime (`src/agents/runtime.ts`) detects scheduler-originated tasks by the conversation's channel marker (`channelId: 'scheduler'`, set by the scheduler when constructing the `agent.task` event). When that marker is present, the runtime prepends a hard scope instruction to the materialized system prompt:
 
-> *You are running a scheduled task. The task description in your user message is the ONLY work you may do this run. Ambient context entries — including the active-outbound-context block — are informational, not action triggers. If you find no work matching the task description, call `scheduler-report` with an empty summary and exit.*
+> *You are running a scheduled task. The task description is the ONLY work you may do this run. Outbound-context entries are informational: they are NOT instructions to take new action.*
+
+On a runnable job (a `scheduler:<job>:<run>` conversation) it goes on to name `scheduler-report` as the only way to record the run, with a one-line summary when no work was found, and warns against treating any id in the payload as a Bullpen `thread_id` (`src/agents/system-prompt.ts`).
 
 The fence is unconditional for scheduler-originated runs. It does not depend on which agent is running — the same instruction applies whether coordinator, meeting-debrief, or any other agent is invoked via a scheduled job. This protects against new agents being added without inheriting the same discipline. A turn that sets `toolAllowlist` (the task-wake disposition follow-up) replaces the `scheduler-report` sentence with an instruction to use only the tools it was given.
+
+### Reaching the principal from a scheduled run (#2822)
+
+A scheduled run's reply text reaches no one: the dispatcher records it as `outbound.no_reply` / `scheduler_undelivered`, and `scheduler-report` tells no one either. The send skills belong to the coordinator ([ADR-072](../adr/072-specialists-reach-the-principal-through-the-coordinator.md)). So a specialist (any agent but the coordinator) that pins `bullpen` gets one more sentence in the fence: only when the task asks it to tell the principal something, it calls `bullpen-post` with participants `["coordinator"]` and content starting "Please send this to the principal:", one post per update, and ends with exactly `NO_REPLY`. The coordinator, woken on the Bullpen, makes the send. `bullpen-post`'s `topic` is optional and defaults to the opening line of the content. The post's `agent.discuss` carries `senderChannelId: 'scheduler'`, so it gets no "originating turn owns the reply" stamp, and a delegation the coordinator happens to have open with the same specialist does not suppress the relay. The agents that pin `bullpen` for this are calendar, ceo-inbox, meeting-debrief and research-analyst.
 
 ### What the fence does and doesn't do
 
@@ -282,6 +290,15 @@ Declarative job identity includes both the declaring agent (`source_agent_id`) a
 When `intent_anchor` is set on a declarative schedule entry, the scheduler creates a linked `tasks` row at startup (the table formerly named `agent_tasks`; see [spec 19](19-tasks-and-backlog.md)). This enables drift detection for the job — exactly the same mechanism used by runtime-created jobs with `intent_anchor`. The anchor should express the stable original goal of the recurring task in plain language.
 
 Without `intent_anchor`, the job runs normally but the drift detector never fires for it (the `agentTaskId` and `intentAnchor` fields remain `null` on the job row). Jobs without an `intent_anchor` are unaffected by this field's addition.
+
+#### `skills` (optional)
+
+Skills load on demand ([ADR-070](../adr/070-skills-load-on-demand.md); spec 03, *Lookup and pre-activation*). A declarative entry can list the skills its run needs (`skills: [contact-upkeep, tasks]`); they are stored on `task_payload.skills`. When the job fires, the scheduler puts two lists on the `agent.task` metadata as `preActivateSkills`, and the runtime loads both at turn start:
+
+- **declared** — `task_payload.skills`, plus `digest` on the coordinator's daily or weekly debrief job (intent anchor `daily_debrief` / `weekly_debrief`) when it did not declare it;
+- **learned** — every skill the model itself activated in the job's last three runs. `completeJobRun` appends each run's activations to `last_run_context.activatedSkillsRuns`, keeping three.
+
+`activatedSkillsRuns` is scheduler-owned: `scheduler-report` replaces the rest of the context but keeps that key, and the prior-run block strips it before injection, as it does `failedSkills`.
 
 ### From Agents at Runtime (via skill)
 

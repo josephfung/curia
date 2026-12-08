@@ -25,7 +25,7 @@
 | 15 | [Outbound Safety](15-outbound-safety.md) | Content filter, display name sanitization, caller verification, LLM-as-judge gateway |
 | 16 | Smoke Test Framework (retired) | Removed 2026-11; behavior tests are the scenario suite ([`tests/scenarios/README.md`](../../tests/scenarios/README.md), [`docs/dev/behavior-tests.md`](../dev/behavior-tests.md)) |
 | 17 | [Meeting Debrief](17-meeting-debrief.md) | Proactive debrief agent, detection pipeline, follow-up execution via Bullpen-through-coordinator |
-| 18 | [Onboarding](18-onboarding.md) | Single-command host bootstrap, React form wizard at `/setup`, in-chat `setup-wizard` specialist |
+| 18 | [Onboarding](18-onboarding.md) | Host bootstrap (`pnpm run setup` / `install.sh`), operator Setup page at `/setup`, `setup-wizard` setup guide, principal onboarding (homework, deep dive, first conversation) |
 | 19 | [Tasks, Backlog & Resumable Projects](19-tasks-and-backlog.md) | `tasks` table (promoted from `agent_tasks`), `task-*` tools, `tasks`/`documents` skills, BacklogHeartbeat, digest backlog sections, project decomposition; resumable-execution contract (checkpoint/pause), `plan` primitive, frontier advancement, throughput telemetry, adaptive re-planning, principal-facing escalation |
 | 20 | [Agent Document Workspace (OKF)](20-agent-document-workspace.md) | OKF `working_documents` store, `doc-*` skills, backlink index, accumulator spill, `/scratch` TTL sweep, KG distillation |
 | 21 | [Ant Farm Visualization](21-antfarm-visualization.md) | Pixel-art office replay of the audit log, `@curia/antfarm` SPA (Phaser + React), event→directive interpreter, timeline/stream/asset routes, scoped CSP |
@@ -92,7 +92,7 @@ All event types are defined as a TypeScript discriminated union — no `any` pay
 
 ## Tech Stack
 
-- **Runtime:** Node.js 24+ with TypeScript (ESM)
+- **Runtime:** Node.js 26+ with TypeScript (ESM)
 - **Database:** PostgreSQL 16+ with pgvector extension
 - **LLM SDKs:** @anthropic-ai/sdk, openai (embeddings + OpenRouter provider); `ollama` planned for a future local-model provider (not yet implemented — see spec 02)
 - **MCP:** @modelcontextprotocol/sdk (client)
@@ -103,6 +103,7 @@ All event types are defined as a TypeScript discriminated union — no `any` pay
 - **Config:** YAML (js-yaml) with env var interpolation
 - **Logging:** pino (structured JSON)
 - **Migrations:** node-pg-migrate (plain SQL migrations, no ORM coupling)
+- **Speech:** by default an on-host speech service (the `speech` compose profile, `curia-speech` image) for streaming speech-to-text and Pocket text-to-speech; Deepgram and Cartesia are optional cloud alternatives, chosen separately for each direction (ADR-066)
 - **Embeddings:** by default the bundled all-MiniLM-L6-v2 (int8 ONNX, 384-d), run in-process via onnxruntime-node (ADR-065); any OpenAI-compatible `/embeddings` endpoint works via `EMBEDDING_BASE_URL` (ADR-051); width and thresholds from a per-model profile (ADR-051); pgvector HNSW index
 
 ---
@@ -111,6 +112,6 @@ All event types are defined as a TypeScript discriminated union — no `any` pay
 
 - Multi-tenancy
 - Memory decay engine (schema supports it, logic deferred)
-- Voice/telephony beyond Phase 1 console duplex (Signal calling and PSTN remain deferred)
+- PSTN/SIP telephony (voice ships as console WebRTC and Signal calls — see spec 04)
 - Skill marketplace (skill/agent *versioning* has since shipped — see the `version` field convention in [CLAUDE.md](../../CLAUDE.md))
 - Automatic event replay on startup (manual query for now)
