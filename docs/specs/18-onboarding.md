@@ -572,11 +572,10 @@ limit.
 is already live, so principal-authorized writes apply without an approval prompt.
 
 **Voice.** The coordinator parks an agenda (`meeting-agenda-park`) with the greeting and each
-follow-up (no `scheduled_for`), and again from the research brief once it is written (unless a
-booked session's agenda is pending, which stays), so a call
-finds one ready; `greeting_sent` warns when none is parked, and an ended onboarding task closes
-its agendas. The agenda is built
-from the open topics (at most 10; any more are taken in chat after the call), a short summary of
+follow-up (no `scheduled_for`), and again from the research brief once it is written, so a call
+finds one ready. A booked session's agenda (a set time or a calendar event) is never replaced by
+one of these unbooked parks. `greeting_sent` warns when none is parked, and an ended onboarding
+task closes its agendas. The agenda is built from the open topics (at most 10; any more are taken in chat after the call), a short summary of
 each topic rather than its full playbook text and, for "Tell me about yourself", the research
 brief, within the tool's 6,000-character context, with the onboarding task as its owner. The call loads it (#2359). Choices made on the
 call are applied through `async-offramp` with a live-turn grant (#2495); the minutes

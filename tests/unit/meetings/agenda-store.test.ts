@@ -33,6 +33,29 @@ describe('AgendaStore supersede', () => {
     const pending = (await store.listPending(NOW)).map((a) => a.agendaId).sort();
     expect(pending).toEqual([next.agendaId, other.agendaId, untied.agendaId].sort());
   });
+
+  it('an unbooked refresh keeps a booked agenda (event or set time); a booked park still replaces it', async () => {
+    const store = new AgendaStore(memoryWorkingDocsRepo(NOW), createSilentLogger());
+    const withEvent = await store.park(input({ ownerTaskId: OWNER, calendarEventId: 'evt-1', calendarId: 'cal-1' }), NOW);
+    const timed = await store.park(input({ ownerTaskId: OWNER, scheduledFor: new Date(NOW.getTime() + 3600_000) }), NOW);
+    const refresh = await store.park(input({ ownerTaskId: OWNER, title: 'Refresh' }), NOW);
+
+    expect(await store.get(withEvent.agendaId)).toBeNull();
+    expect(await store.get(timed.agendaId)).not.toBeNull();
+    // The unbooked refresh above replaced nothing booked; re-park one and a booked agenda survives it.
+    const again = await store.park(input({ ownerTaskId: OWNER, title: 'Again' }), NOW);
+    expect(await store.get(refresh.agendaId)).toBeNull();
+    expect((await store.get(timed.agendaId))?.status).toBe('pending');
+    expect(await store.get(again.agendaId)).not.toBeNull();
+  });
+
+  it('close with a guard writes nothing when the agenda changed owner since it was listed', async () => {
+    const store = new AgendaStore(memoryWorkingDocsRepo(NOW), createSilentLogger());
+    const agenda = await store.park(input({ ownerTaskId: OTHER }), NOW);
+
+    expect(await store.close(agenda.agendaId, {}, (doc) => doc.ownerTaskId === OWNER)).toBeNull();
+    expect((await store.get(agenda.agendaId))?.status).toBe('pending');
+  });
 });
 
 describe('AgendaStore concurrent parks for one owner', () => {

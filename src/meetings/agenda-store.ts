@@ -7,6 +7,7 @@
 import { randomUUID } from 'node:crypto';
 import type { WorkingDocRow, WorkingDocsRepo } from '../db/working-docs-repo.js';
 import type { Logger } from '../logger.js';
+import { ENDED_TASK_STATUSES } from '../dispatch/task-wake-reply.js';
 import { isUuid } from '../util/uuid.js';
 import type {
   AgendaDoc,
@@ -60,8 +61,10 @@ export interface AgendaStoreOptions {
   ownerTaskEnded?: OwnerTaskEnded;
 }
 
-/** Task statuses that are final. `failed` is what a resumable task's circuit breaker sets. */
-export const ENDED_TASK_STATUSES: ReadonlySet<string> = new Set(['done', 'cancelled', 'failed']);
+/** A booked session: a set time or a calendar event. The agenda parked at the greeting is neither. */
+function isBooked(doc: AgendaDoc): boolean {
+  return doc.scheduledFor !== null || doc.calendarEventId !== null;
+}
 
 /**
  * An `OwnerTaskEnded` that reads the task's status: done, cancelled or failed has ended, and so has
@@ -344,7 +347,7 @@ export class AgendaStore {
       throw new Error(`agenda-store: parked document at ${path} did not parse`);
     }
     this.logger.debug({ agendaId, now: now.toISOString() }, 'agenda-store: parked agenda');
-    if (parsed.ownerTaskId) await this.supersedeOwnedBy(parsed.ownerTaskId, agendaId);
+    if (parsed.ownerTaskId) await this.supersedeOwnedBy(parsed.ownerTaskId, agendaId, !isBooked(parsed));
     return parsed;
   }
 
@@ -353,11 +356,13 @@ export class AgendaStore {
    * (a cancelled or missed session re-booked), so the old one can neither be
    * preloaded onto an unrelated call nor keep the new one from preloading. Runs
    * after the new agenda exists: a failure here leaves two agendas, never none,
-   * and is logged rather than failing the park.
+   * and is logged rather than failing the park. An unbooked new agenda (a refresh) never closes
+   * a booked one, checked on the document being closed: a session booked while the refresh was
+   * being written stays.
    */
-  private async supersedeOwnedBy(ownerTaskId: string, keepAgendaId: string): Promise<void> {
+  private async supersedeOwnedBy(ownerTaskId: string, keepAgendaId: string, keepBooked: boolean): Promise<void> {
     try {
-      await this.closePendingOwnedBy(ownerTaskId, keepAgendaId);
+      await this.closePendingOwnedBy(ownerTaskId, keepAgendaId, keepBooked);
     } catch (err) {
       this.logger.error({ err, ownerTaskId, keepAgendaId }, 'agenda-store: listing agendas to supersede failed');
     }
@@ -369,10 +374,10 @@ export class AgendaStore {
    * A failed listing throws; one agenda that fails to close is logged and the rest still close.
    */
   async closeOwnedBy(ownerTaskId: string): Promise<number> {
-    return this.closePendingOwnedBy(ownerTaskId, null);
+    return this.closePendingOwnedBy(ownerTaskId, null, false);
   }
 
-  private async closePendingOwnedBy(ownerTaskId: string, keepAgendaId: string | null): Promise<number> {
+  private async closePendingOwnedBy(ownerTaskId: string, keepAgendaId: string | null, keepBooked: boolean): Promise<number> {
     const rows = await this.repo.listByPrefix(AGENDA_PREFIX);
     let closedCount = 0;
     // Per agenda: one that fails to close does not keep the others open.
@@ -381,8 +386,14 @@ export class AgendaStore {
       const doc = parseAgendaDoc(row, this.logger);
       if (!doc || doc.agendaId === keepAgendaId) continue;
       if (doc.status !== 'pending' || doc.ownerTaskId !== ownerTaskId) continue;
+      if (keepBooked && isBooked(doc)) continue;
       try {
-        const closed = await this.close(doc.agendaId, {});
+        // Rechecked on the document each write attempt reads: the console may have reassigned or booked it since the listing.
+        const closed = await this.close(
+          doc.agendaId,
+          {},
+          (current) => current.ownerTaskId === ownerTaskId && !(keepBooked && isBooked(current)),
+        );
         if (closed) {
           closedCount += 1;
           this.logger.info(
@@ -534,11 +545,15 @@ export class AgendaStore {
    * Once the done write commits, the agenda is closed and is returned whatever the
    * archive step does: an archive that conflicts or throws is logged, and `cullExpired`
    * archives the leftover later. So a caller always learns of a close that happened.
+   *
+   * `when`, if given, is checked on each document read for a write (as in `markEvent`): false
+   * closes nothing and returns null.
    */
-  async close(agendaId: string, patch: AgendaEventPatch): Promise<AgendaDoc | null> {
+  async close(agendaId: string, patch: AgendaEventPatch, when?: (doc: AgendaDoc) => boolean): Promise<AgendaDoc | null> {
     for (let attempt = 0; attempt < SETTLE_ATTEMPTS; attempt++) {
       const doc = await this.get(agendaId);
       if (!doc || doc.status !== 'pending') return null;
+      if (when && !when(doc)) return null;
       const next: AgendaDoc = {
         ...doc,
         status: 'done',
