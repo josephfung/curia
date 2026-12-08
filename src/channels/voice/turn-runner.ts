@@ -251,8 +251,10 @@ export class VoiceTurnRunner {
           // joins it to the llm.call audit row and OpenRouter's generation lookup.
           // llm_round_wall_ms is not model time for a round that speaks: each text
           // delta waits for its sentence's audio to be handed to the transport, so
-          // it includes TTS and playout backpressure. Only a tool-only round's
-          // wall time is the model's alone.
+          // it includes TTS and playout backpressure. It also includes the llm.call
+          // audit publish, which TelemetryLlmProvider awaits before it yields the
+          // terminal event. For provider time alone, read the llm.call row's
+          // latencyMs, joined by providerRequestId.
           this.log.info(
             {
               streamId,
