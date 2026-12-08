@@ -3,6 +3,7 @@
 
 import { readFileSync } from 'node:fs';
 import * as path from 'node:path';
+import semver from 'semver';
 import { describe, expect, it } from 'vitest';
 import { createLogger } from '../../../src/logger.js';
 import { loadRegistryDefaults } from '../../../src/registry/reconcile.js';
@@ -38,7 +39,9 @@ describe('meetings bundle', () => {
     const { skills } = loadRegistries();
     const meetings = skills.get('meetings');
     expect(meetings).toBeDefined();
-    expect(meetings!.manifest.version).toBe('0.2.1');
+    // A floor, not an exact pin: the release PR bumps versions (CLAUDE.md, Versioning).
+    expect(semver.valid(meetings!.manifest.version)).not.toBeNull();
+    expect(semver.gte(meetings!.manifest.version as string, '0.2.1')).toBe(true);
     expect(meetings!.manifest.tools).toEqual(['meeting-agenda-park']);
     const instructions = meetings!.manifest.instructions;
     expect(instructions).toContain('## Parking an agenda');
