@@ -1121,14 +1121,92 @@ export function describeMessage(msg: Pick<NylasMessageSummary, 'subject' | 'from
 
 // ── HTML → plain text utility ───────────────────────────────────────────────
 
+// Block tags that start a new line. A Gmail signature often opens a <div> directly
+// after the closing word, with no </div> or <br> between them; a newline only on
+// the close glues "Thanks," to "-- ".
+const BLOCK_OPEN =
+  /<(?:div|p|li|tr|blockquote|h[1-6])\b[^>]*>/gi;
+const BLOCK_CLOSE =
+  /<\/(?:div|li|tr|blockquote|h[1-6])\s*>/gi;
+
+/** Entities a href needs decoded before the scheme check. `&amp;` is last so `&amp;lt;` stays `&lt;`. */
+function decodeHrefEntities(value: string): string {
+  return value
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&#(\d+);/g, (_, digits: string) => codePointChar(Number(digits)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex: string) => codePointChar(parseInt(hex, 16)))
+    .replace(/&amp;/gi, '&');
+}
+
+function codePointChar(code: number): string {
+  if (!Number.isInteger(code) || code < 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return '';
+  return String.fromCodePoint(code);
+}
+
+function hrefAttribute(attrs: string): string | undefined {
+  const match = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i.exec(attrs);
+  return match?.[1] ?? match?.[2] ?? match?.[3];
+}
+
+/** http(s) and mailto only. javascript:, data:, whitespace, and control characters are dropped. */
+function isSafeHref(decoded: string): boolean {
+  if (decoded === '' || /[\u0000-\u001f\u007f<>\s]/.test(decoded)) return false;
+  return /^(https?:\/\/|mailto:)/i.test(decoded);
+}
+
+/** Compare ignoring a mailto: prefix, one trailing slash, and case. */
+function hrefKey(decoded: string): string {
+  let key = decoded.trim().replace(/^mailto:/i, '');
+  if (key.endsWith('/')) key = key.slice(0, -1);
+  return key.toLowerCase();
+}
+
+/**
+ * The link text already is the URL, or already ends in `(URL)` from an earlier
+ * conversion. Appending again turns one draft edit into `text (URL) (URL)`.
+ */
+function hrefAlreadyShown(decodedVisible: string, decodedHref: string): boolean {
+  const key = hrefKey(decodedHref);
+  if (key === '') return true;
+  const text = decodedVisible.trim().replace(/[.,;:!?]+$/u, '');
+  if (hrefKey(text) === key) return true;
+  // endsWith, not a paren capture: a URL may itself contain parentheses.
+  const lowered = text.toLowerCase();
+  return lowered.endsWith(`(${key})`) || lowered.endsWith(`(${key}/)`);
+}
+
+/**
+ * `<a href>` becomes `link text (URL)` so the model can see where the link goes.
+ * The text stays even when the URL is dropped: a mismatch between the two is the
+ * phishing signal, and a second copy of the same URL is not.
+ */
+function renderAnchors(html: string): string {
+  return html.replace(/<a\b([^>]*)>([\s\S]*?)<\/a\s*>/gi, (_full, attrs: string, inner: string) => {
+    const rawHref = hrefAttribute(attrs);
+    if (rawHref === undefined) return inner;
+    const decoded = decodeHrefEntities(rawHref).trim();
+    if (/[<>]/.test(rawHref) || !isSafeHref(decoded)) return inner;
+    const visible = decodeHrefEntities(inner.replace(/<[^>]+>/g, '')).trim();
+    if (visible === '') return rawHref.trim();
+    if (hrefAlreadyShown(visible, decoded)) return inner;
+    return `${inner.trimEnd()} (${rawHref.trim()})`;
+  });
+}
+
 export function htmlToPlainText(html: string | undefined | null): string {
   if (!html) return '';
   // First convert block-level tags to newlines (single-pass, not security-sensitive).
+  // Open and close both break the line; </p> keeps a blank line. Runs of 3+ are
+  // collapsed below, as before.
   let text = html
     .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/p>/gi, '\n\n')
-    .replace(/<\/div>/gi, '\n')
-    .replace(/<\/li>/gi, '\n');
+    .replace(BLOCK_OPEN, '\n')
+    .replace(/<\/p\s*>/gi, '\n\n')
+    .replace(BLOCK_CLOSE, '\n');
 
   // Strip <script> and <style> blocks including their content. Loop until the
   // string stops changing to prevent nested-substitution bypass (e.g.
@@ -1141,6 +1219,11 @@ export function htmlToPlainText(html: string | undefined | null): string {
     text = text.replace(/<script[^>]*>[\s\S]*?<\/script[^>]*>/gi, '');
     text = text.replace(/<style[^>]*>[\s\S]*?<\/style[^>]*>/gi, '');
   }
+
+  // Anchors while the tags still exist. Script and style are already gone, so a
+  // href hidden in one of those blocks is not rendered. The tag strip below
+  // removes the <a> when the href was dropped.
+  text = renderAnchors(text);
 
   // Strip all remaining HTML tags. Loop until stable — stripping a complete tag
   // can expose an incomplete <tagname fragment from a nested structure, and

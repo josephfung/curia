@@ -218,7 +218,8 @@ describe('summarise', () => {
     expect(s.voiceSample.map((v) => v.messageId)).toEqual(['m02', 'm08', 'm12', 'm14', 'm04']); // none is pre-AI, so oldest first
     const m02 = s.voiceSample.find((v) => v.messageId === 'm02')!;
     expect(m02).toMatchObject({ to: 'alice.smith@partner.example.com', subject: 'Re: t-alice' });
-    expect(m02.body).toBe('Works for me, Alice.\nThursday it is.');
+    // Adjacent <div>s break on open and on close, so the two lines are separated by a blank line (#2853).
+    expect(m02.body).toBe('Works for me, Alice.\n\nThursday it is.');
     expect(s.voiceSample.find((v) => v.messageId === 'm12')!.body).toBe('Thanks Erin, looping in my work address.');
   });
 
@@ -434,5 +435,35 @@ describe('voiceBody', () => {
   it('drops a quoted <blockquote> that has no reply header, nested or not', () => {
     expect(voiceBody('<div>Yes, thanks.</div><blockquote>Earlier sender text</blockquote>')).toBe('Yes, thanks.');
     expect(voiceBody('<p>Sounds good.</p><BLOCKQUOTE class="q">a<blockquote>b</blockquote>c</BLOCKQUOTE>')).toBe('Sounds good.');
+  });
+
+  it('keeps signature lines and the profile URL, and still cuts quoted history (#2853)', () => {
+    const signature = [
+      '<div>Thanks,',
+      '<div class="gmail_signature" data-smartmail="gmail_signature">',
+      '<div>-- </div>',
+      '<div>555-555-0100</div>',
+      '<div><a href="https://example.com/in/ada">Ada Lovelace</a></div>',
+      '</div></div>',
+    ].join('');
+    expect(voiceBody(signature).split('\n').map((line) => line.trim()).filter(Boolean)).toEqual([
+      'Thanks,',
+      '--',
+      '555-555-0100',
+      'Ada Lovelace (https://example.com/in/ada)',
+    ]);
+
+    const quoted = voiceBody(
+      `${signature}<div>On Tue, Dec 2, 2026 at 9:00 AM Dana &lt;<a href="mailto:dana@example.com">dana@example.com</a>&gt; wrote:</div><blockquote>older</blockquote>`,
+    );
+    expect(quoted).not.toContain('older');
+    expect(quoted).not.toContain('wrote:');
+    expect(quoted).toContain('Ada Lovelace (https://example.com/in/ada)');
+
+    // No closing tag between the reply and the forward marker: the marker still has to land on its own line.
+    const forwarded = voiceBody(
+      '<div>Please handle.<div>---------- Forwarded message ---------</div><div>From: Dana</div></div>',
+    );
+    expect(forwarded).toBe('Please handle.');
   });
 });

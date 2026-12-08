@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import pino from 'pino';
+import { markdownToHtml } from '../../../src/format/markdown-to-html.js';
 import { htmlToPlainText } from '../../../skills/_shared/ceo-nylas-client.js';
 
 // We can't easily mock global fetch per-test with vi.fn(), so instead we
@@ -82,6 +83,54 @@ describe('htmlToPlainText', () => {
 
   it('decodes HTML entities', () => {
     expect(htmlToPlainText('&amp; &lt; &gt;')).toBe('& < >');
+  });
+
+  it('keeps http, https and mailto URLs beside the link text, once (#2853)', () => {
+    expect(htmlToPlainText('<a href="https://example.org/form.pdf">this form (pdf)</a>'))
+      .toBe('this form (pdf) (https://example.org/form.pdf)');
+    expect(htmlToPlainText('<a href="http://example.org/a">docs</a>')).toBe('docs (http://example.org/a)');
+    // The text already is the address: a mailto: prefix or one trailing slash does not count as a difference.
+    expect(htmlToPlainText('<a href="mailto:ada@example.com">ada@example.com</a>')).toBe('ada@example.com');
+    expect(htmlToPlainText('<a href="mailto:ada@example.com">Ada</a>')).toBe('Ada (mailto:ada@example.com)');
+    expect(htmlToPlainText('<a href="https://example.org/form.pdf/">https://example.org/form.pdf</a>'))
+      .toBe('https://example.org/form.pdf');
+
+    // A draft edit sends the plain text back through markdown. linkify turns the URL into
+    // an anchor whose text is the URL; that must not grow a second copy. Same when the
+    // model wraps the already-annotated text as a markdown link.
+    const once = 'this form (pdf) (https://example.org/form.pdf)';
+    const resent = htmlToPlainText(markdownToHtml(once, { wrap: true }));
+    expect(resent.replace(/\s+/g, ' ').trim()).toBe(once);
+    const wrapped = htmlToPlainText(markdownToHtml(`[${once}](https://example.org/form.pdf)`));
+    expect(wrapped.replace(/\s+/g, ' ').trim()).toBe(once);
+    // A sent message whose body is this HTML matches a draft snapshot of the same words:
+    // the bare URL's anchor text is the URL, so it is not written twice.
+    const bare = 'See the form: https://example.org/form.pdf';
+    expect(htmlToPlainText(markdownToHtml(bare, { wrap: true })).replace(/\s+/g, ' ').trim()).toBe(bare);
+  });
+
+  it('drops javascript and data URLs and keeps the link text (#2853)', () => {
+    expect(htmlToPlainText('<a href="javascript:alert(1)">click</a>')).toBe('click');
+    expect(htmlToPlainText('<a href="data:text/html,hi">click</a>')).toBe('click');
+    // The scheme is checked after entity decoding, so an encoded javascript: href does not survive.
+    expect(htmlToPlainText('<a href="&#106;avascript:alert(1)">click</a>')).toBe('click');
+  });
+
+  it('breaks a line where a block opens directly after text (#2853)', () => {
+    const html = [
+      '<div>Thanks,',
+      '<div class="gmail_signature" data-smartmail="gmail_signature">',
+      '<div>-- </div>',
+      '<div>555-555-0100</div>',
+      '<div><a href="https://example.com/in/ada">Ada Lovelace</a></div>',
+      '</div></div>',
+    ].join('');
+    expect(htmlToPlainText(html).split('\n').map((line) => line.trim()).filter(Boolean)).toEqual([
+      'Thanks,',
+      '--',
+      '555-555-0100',
+      'Ada Lovelace (https://example.com/in/ada)',
+    ]);
   });
 });
 

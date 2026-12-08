@@ -101,7 +101,8 @@ export function stripQuotedText(text: string): string {
 
 /**
  * Cut at the first `<blockquote>` (quoted history, which flattening would keep with no marker),
- * HTML stripped (the repo's `htmlToPlainText`), quoted text removed, capped at VOICE_BODY_MAX_CHARS.
+ * HTML converted (the repo's `htmlToPlainText`, which keeps link URLs and block breaks),
+ * quoted text removed, capped at VOICE_BODY_MAX_CHARS.
  */
 export function voiceBody(html: string): string {
   const quote = html.search(/<blockquote\b/i);
