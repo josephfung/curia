@@ -206,6 +206,32 @@ describe('AgendaStore settle when the agenda was replaced mid-call (#2918)', () 
     expect((await store.listPending(NOW)).map((a) => a.agendaId)).toEqual([next.agendaId]);
   });
 
+  it('keeps a booked agenda (set time or event) when only an unbooked refresh was parked during the call', async () => {
+    const store = new AgendaStore(memoryWorkingDocsRepo(NOW), createSilentLogger());
+    const timed = await store.park(input({ ownerTaskId: OWNER, scheduledFor: new Date(NOW.getTime() + 3600_000) }), NOW);
+    const evented = await store.park(input({ ownerTaskId: OTHER, calendarEventId: 'evt-1', calendarId: 'cal-1' }), NOW);
+    expect((await store.lock(timed.agendaId, 's-1', NOW)).ok).toBe(true);
+    expect((await store.lock(evented.agendaId, 's-2', NOW)).ok).toBe(true);
+    await store.park(input({ ownerTaskId: OWNER, title: 'Refresh' }), NOW);
+    await store.park(input({ ownerTaskId: OTHER, title: 'Refresh' }), NOW);
+
+    expect(await store.settle(timed.agendaId, 's-1', { kind: 'return', history })).toBe('settled');
+    expect(await store.settle(evented.agendaId, 's-2', { kind: 'return', history })).toBe('settled');
+
+    expect((await store.get(timed.agendaId))?.status).toBe('pending');
+    expect((await store.get(evented.agendaId))?.status).toBe('pending');
+  });
+
+  it('still closes a booked agenda that a newer booked agenda replaced during the call', async () => {
+    const store = new AgendaStore(memoryWorkingDocsRepo(NOW), createSilentLogger());
+    const old = await store.park(input({ ownerTaskId: OWNER, scheduledFor: new Date(NOW.getTime() + 3600_000) }), NOW);
+    expect((await store.lock(old.agendaId, 's-1', NOW)).ok).toBe(true);
+    await store.park(input({ ownerTaskId: OWNER, scheduledFor: new Date(NOW.getTime() + 7200_000) }), NOW);
+
+    expect(await store.settle(old.agendaId, 's-1', { kind: 'return', history })).toBe('settled');
+    expect(await store.get(old.agendaId)).toBeNull();
+  });
+
   it('leaves one pending agenda when a park lands between settle\'s replacement check and its write', async () => {
     const repo = memoryWorkingDocsRepo(NOW);
     const store = new AgendaStore(repo, createSilentLogger());
