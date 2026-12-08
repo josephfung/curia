@@ -1,5 +1,5 @@
 name: setup-wizard
-version: "0.5.1"
+version: "0.6.0"
 role: specialist
 description: >
   Setup guide. On the console's Setup page it answers the operator directly: what each

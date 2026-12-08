@@ -1,5 +1,5 @@
 name: research-analyst
-version: "0.1.4"
+version: "0.2.0"
 role: specialist
 description: Conducts web research, summarizes findings, and provides analysis on topics the principal asks about
 model:

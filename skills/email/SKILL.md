@@ -4,7 +4,7 @@ description: >
   Compose and send office email: send, reply, draft-save, send-draft. Load when drafting,
   sending, or delegating email composition (before briefing anyone), even from the
   principal's mailbox. Reading and filing live in the mailbox skill.
-version: "0.2.0"
+version: "0.2.1"
 tools:
   - email-send
   - email-reply

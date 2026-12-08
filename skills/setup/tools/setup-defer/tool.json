@@ -1,7 +1,7 @@
 {
   "name": "setup-defer",
   "description": "Record or clear the deferral of an optional Setup extra. Use when the operator wants to leave an optional extra for later. Required steps cannot be deferred: they block Start onboarding. Deferred extras show as 'deferred' on the next setup-status call \u2014 never as done. Use action 'resume' to clear a deferral.",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "sensitivity": "normal",
   "action_risk": "low",
   "inputs": {
