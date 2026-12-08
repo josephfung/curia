@@ -6,7 +6,7 @@
 // and the returned `url` is the store's file:// URL. Callers must persist the
 // image promptly; the temp store is not durable storage.
 //
-// Defaults tuned for essay cover art (widescreen, high quality). Both are
+// Defaults tuned for essay cover art (widescreen, medium quality). Both are
 // overridable so the skill is useful for other agents too.
 //
 // History: this skill originally called DALL-E 3, which OpenAI retired on
@@ -38,6 +38,13 @@ const LEGACY_QUALITY_MAP: Record<string, string> = {
   standard: 'medium',
 };
 
+// DALL-E 3 widescreen/portrait sizes, mapped to the nearest GPT Image size.
+// The API rejects the old values.
+const LEGACY_SIZE_MAP: Record<string, string> = {
+  '1792x1024': '1536x1024',
+  '1024x1792': '1024x1536',
+};
+
 export class ImageGenerateHandler implements ToolHandler {
   async execute(ctx: ToolContext): Promise<ToolResult> {
     const { prompt, size, quality } = ctx.input as {
@@ -61,12 +68,13 @@ export class ImageGenerateHandler implements ToolHandler {
       return { success: false, error: 'OpenAI API key not configured — set OPENAI_API_KEY in the environment' };
     }
 
-    // Apply defaults in the GPT Image vocabulary. The old DALL-E 3 defaults
-    // (size 1792x1024, quality 'hd') map to 1536x1024 and 'high'. No `style`
-    // is sent: GPT Image models reject the parameter — describe the desired
-    // style in the prompt instead.
-    const resolvedSize = size ?? '1536x1024';
-    const resolvedQuality = LEGACY_QUALITY_MAP[quality ?? ''] ?? quality ?? 'high';
+    // Apply defaults in the GPT Image vocabulary. The old DALL-E 3 default
+    // size 1792x1024 maps to 1536x1024. Quality defaults to 'medium', not
+    // 'high': on gpt-image-2 a high-quality 1536x1024 image took ~80s live
+    // (#2582), while medium took ~27s. No `style` is sent: GPT Image models
+    // reject the parameter, so describe the desired style in the prompt instead.
+    const resolvedSize = LEGACY_SIZE_MAP[size ?? ''] ?? size ?? '1536x1024';
+    const resolvedQuality = LEGACY_QUALITY_MAP[quality ?? ''] ?? quality ?? 'medium';
 
     ctx.log.info({ promptLength: prompt.length, size: resolvedSize, quality: resolvedQuality }, 'Generating image via GPT Image');
 
@@ -76,7 +84,7 @@ export class ImageGenerateHandler implements ToolHandler {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          // Bearer <redacted> — never logged, never passed through LLM context
+          // Bearer token — never logged, never passed through LLM context
           'Authorization': `Bearer ${apiKey}`,
         },
         body: JSON.stringify({
@@ -86,9 +94,10 @@ export class ImageGenerateHandler implements ToolHandler {
           size: resolvedSize,
           quality: resolvedQuality,
         }),
-        // 55s hard timeout — shorter than the manifest's 60s so we have
-        // time to surface a clean error before the execution layer kills us
-        signal: AbortSignal.timeout(55000),
+        // 115s hard timeout, shorter than the manifest's 120s so we have
+        // time to surface a clean error before the execution layer kills us.
+        // High-quality 1536x1024 took ~80s live (#2582).
+        signal: AbortSignal.timeout(115000),
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
