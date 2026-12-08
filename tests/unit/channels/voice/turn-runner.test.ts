@@ -648,6 +648,8 @@ describe('VoiceTurnRunner latency telemetry (#2831)', () => {
     await runner.runTurn({ messages: [{ role: 'user', content: 'hi' }], signal: new AbortController().signal });
 
     expect(logged(info, 'voice llm round')[0]).toMatchObject({ round: 0, 'voice.llm_round_ttft_ms': null });
+    // Round 1's clock restarts with the round: the tool's run time is not in its ttft.
+    expect(logged(info, 'voice llm round')[1]!['voice.llm_round_ttft_ms']).toBeLessThan(toolMs);
     const first = logged(info, 'voice first chunk')[0]!;
     expect(first).toMatchObject({ round: 1, 'voice.first_chunk_boundary': 'turn_end' });
     // Measured from round 1's first text, so the tool's run time is not in it.
