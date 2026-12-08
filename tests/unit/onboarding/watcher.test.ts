@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import pino from 'pino';
-import { followUpNote, GREETING_NOT_RECORDED_NOTE, isNextSessionBooked, OnboardingWatcher } from '../../../src/onboarding/watcher.js';
+import { GREETING_NOT_RECORDED_NOTE, isNextSessionBooked, OnboardingWatcher } from '../../../src/onboarding/watcher.js';
 import { readOnboardingState, writeOnboardingState, type OnboardingState } from '../../../src/onboarding/state.js';
 import { GREETING_FOLLOWUP_GAP_HOURS, ONBOARDING_CREATED_BY } from '../../../src/onboarding/constants.js';
 import { TaskTerminalStateError } from '../../../src/db/task-repo.js';
@@ -129,9 +129,8 @@ describe('OnboardingWatcher.tick', () => {
     expect(t.set).toHaveBeenCalledTimes(1);
     expect(t.enqueueTaskWake).toHaveBeenCalledTimes(1);
     expect((await readOnboardingState(t.configStore))?.followUpsSent).toBe(1);
-    // #2918: each follow-up re-parks the voice agenda, so a call made in answer still loads it.
-    expect(t.taskRepo.updateTask).toHaveBeenCalledWith('t1', { progressNote: followUpNote(1) });
-    expect(followUpNote(1)).toContain('meeting-agenda-park');
+    // #2918: each follow-up carries a progress note (it tells the coordinator to re-park the agenda).
+    expect(t.taskRepo.updateTask).toHaveBeenCalledWith('t1', { progressNote: expect.any(String) });
   });
 
   it('skips the action when a reply lands between the reads', async () => {

@@ -506,7 +506,8 @@ settings:
 - **Idle nudge:** when the principal goes quiet for 4 hours with First conversation topics
   still open, one nudge per silence; open topics carry to the next session. No nudge while
   the next session is booked (a pending wake of the onboarding task set for later, or a
-  pending agenda it owns): a deferral or a session that ended is agreed quiet.
+  pending agenda it owns for a set time or a calendar event; the agenda parked at the greeting
+  does not count): a deferral or a session that ended is agreed quiet.
 - **Expired invitation:** an unredeemed invitation past its 48 hours is the operator notice
   `invitation_expired`.
 - **Held drafts news (#2862, #2887):** deep-dive drafts news the hand-off held (a live
@@ -570,7 +571,10 @@ limit.
 **Chat.** The coordinator runs the session in the principal's thread; a principal chat turn
 is already live, so principal-authorized writes apply without an approval prompt.
 
-**Voice.** Before a voice session the coordinator parks an agenda (`meeting-agenda-park`)
+**Voice.** The coordinator parks an agenda (`meeting-agenda-park`) with the greeting and each
+follow-up (no `scheduled_for`), and again from the research brief once it is written, so a call
+finds one ready; `greeting_sent` warns when none is parked, and an ended onboarding task closes
+its agendas. The agenda is built
 from the open topics (at most 10; any more are taken in chat after the call), a short summary of
 each topic rather than its full playbook text and, for "Tell me about yourself", the research
 brief, within the tool's 6,000-character context, with the onboarding task as its owner. The call loads it (#2359). Choices made on the
@@ -626,7 +630,7 @@ busy event on the principal's calendar with the principal the only attendee, or,
 calendar yet, a scheduler job. Either way the onboarding task's own wake time is also
 set to the agreed session time (`task-update` `wake_at`), which is what the idle-nudge check
 reads as "next session booked": a pending (or, mid-wake, deferred) wake of the parent task, or a
-pending agenda it owns.
+pending agenda it owns for a set time or a calendar event.
 
 **An agenda follows its event.** This is general to any calendar-tied agenda, not only
 onboarding's. `meeting-agenda-park` takes `calendar_event_id`, `calendar_id` and

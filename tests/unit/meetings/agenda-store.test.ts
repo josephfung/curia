@@ -173,6 +173,19 @@ describe('AgendaStore settle when the agenda was replaced mid-call (#2918)', () 
     expect((await store.listPending(NOW)).map((a) => a.agendaId)).toEqual([next.agendaId]);
   });
 
+  it.each(['park first', 'settle first'])('leaves one pending agenda when a park overlaps the return (%s)', async (order) => {
+    const store = new AgendaStore(memoryWorkingDocsRepo(NOW), createSilentLogger());
+    const old = await store.park(input({ ownerTaskId: OWNER, title: 'Old' }), NOW);
+    expect((await store.lock(old.agendaId, 's-1', NOW)).ok).toBe(true);
+    const parking = () => store.park(input({ ownerTaskId: OWNER, title: 'New' }), NOW);
+    const settling = () => store.settle(old.agendaId, 's-1', { kind: 'return', history });
+
+    if (order === 'park first') await Promise.all([parking(), settling()]);
+    else await Promise.all([settling(), parking()]);
+
+    expect(await store.listPending(NOW)).toHaveLength(1);
+  });
+
   it('returns it to pending with its history when nothing replaced it, or when the check fails', async () => {
     const repo = memoryWorkingDocsRepo(NOW);
     const store = new AgendaStore(repo, createSilentLogger());
