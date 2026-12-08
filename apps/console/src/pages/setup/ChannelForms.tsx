@@ -430,21 +430,27 @@ export function VaultKeysForm(props: {
   onChanged: () => Promise<void>;
   /** Told whether every field is filled in, typed or already saved (Google Workspace's sign-in button). */
   onFilledChange?: (filled: boolean) => void;
+  /** Text for an unsaved, untouched field, saved only when the operator saves. `note` says where it came from. */
+  prefill?: { key: string; value: string; note: string };
   ref?: Ref<FieldGroupHandle>;
 }): JSX.Element {
-  const { fields, onChanged, onFilledChange } = props;
+  const { fields, onChanged, onFilledChange, prefill } = props;
   const [configured, setConfigured] = useState<Set<string>>(new Set());
+  const [keysLoaded, setKeysLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
   const [values, setValues] = useState<Record<string, string>>({});
   const [message, setMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
   const valuesRef = useRef(values);
   valuesRef.current = values;
   const running = useRef<Promise<boolean> | null>(null);
+  const flushing = useRef(0);
+  const heldBack = useRef<{ key: string; value: string } | null>(null);
 
   /** Re-reads which keys are saved. Returns the failure, if any, for the caller to word. */
   const reload = useCallback(async (): Promise<string | null> => {
     try {
       setConfigured(await loadConfiguredKeys());
+      setKeysLoaded(true);
       return null;
     } catch (err) {
       return err instanceof Error ? err.message : 'unknown error';
@@ -457,6 +463,19 @@ export function VaultKeysForm(props: {
     });
   }, [reload]);
 
+  // Only once the saved keys are known, so a saved key is never covered by the suggestion, and
+  // not during a save, so a click the operator made before seeing it never writes it. The ref
+  // is read as well as `saving`: a save can begin after this render, before the effect runs.
+  useEffect(() => {
+    if (!keysLoaded || saving || flushing.current > 0 || !prefill || configured.has(prefill.key)) return;
+    setValues((v) => (v[prefill.key] === undefined ? { ...v, [prefill.key]: prefill.value } : v));
+  }, [keysLoaded, saving, configured, prefill]);
+  const hintFor = (f: VaultFieldSpec) => (prefill?.key === f.key && values[f.key] === prefill.value ? prefill.note : f.hint);
+  const fieldHint = (f: VaultFieldSpec) => {
+    const hint = hintFor(f);
+    return hint && <span className="setup-hint">{hint}</span>;
+  };
+
   async function saveTyped(): Promise<boolean> {
     // Check every typed value first, so a bad one saves nothing. `submitted` is the text as
     // typed: the field is cleared after its save only if it still holds exactly that.
@@ -464,7 +483,7 @@ export function VaultKeysForm(props: {
     for (const f of fields) {
       const submitted = valuesRef.current[f.key] ?? '';
       const value = submitted.trim();
-      if (!value) continue;
+      if (!value || isHeldBack(f.key, value)) continue;
       if (f.email && !EMAIL_RE.test(value)) {
         setMessage({ kind: 'error', text: `${f.label}: enter an email address, like curia@example.com.` });
         return false;
@@ -504,12 +523,23 @@ export function VaultKeysForm(props: {
     }
   }
 
+  /** True for the suggestion when this flush began without the operator having seen it. */
+  const isHeldBack = (key: string, value: string) => heldBack.current?.key === key && heldBack.current.value === value.trim();
+
   async function flush(): Promise<boolean> {
+    // The suggestion can be set just before the click and not yet rendered, so a later pass
+    // would read it from the ref although the operator never saw it. Hold it out of this flush.
+    if (flushing.current === 0) {
+      heldBack.current = prefill && valuesRef.current[prefill.key] !== prefill.value ? { key: prefill.key, value: prefill.value.trim() } : null;
+    }
+    flushing.current++;
     setSaving(true);
     try {
       return await flushPasses();
     } finally {
-      setSaving(false);
+      // Queued flushes overlap: `saving` stays true until the last one ends.
+      flushing.current--;
+      if (flushing.current === 0) setSaving(false);
     }
   }
 
@@ -527,7 +557,7 @@ export function VaultKeysForm(props: {
         running.current = null;
       }
       if (!ok) return false;
-      if (!Object.values(valuesRef.current).some((v) => v.trim())) return true;
+      if (!Object.entries(valuesRef.current).some(([k, v]) => v.trim() && !isHeldBack(k, v))) return true;
     }
     setMessage({ kind: 'error', text: 'Still saving what you typed. Try again in a moment.' });
     return false;
@@ -550,7 +580,7 @@ export function VaultKeysForm(props: {
           label={f.label}
           saved={configured.has(f.key)}
           secret={!f.plain}
-          hint={f.hint ? <span className="setup-hint">{f.hint}</span> : undefined}
+          hint={fieldHint(f) || undefined}
           saving={saving}
           type={f.plain ? (f.email ? 'email' : 'text') : 'password'}
           value={values[f.key] ?? ''}
