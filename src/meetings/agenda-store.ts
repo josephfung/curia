@@ -622,8 +622,9 @@ export class AgendaStore {
         if (!row.path.startsWith(AGENDA_PREFIX)) continue;
         const other = parseAgendaDoc(row, this.logger);
         if (!other || other.agendaId === doc.agendaId || other.ownerTaskId !== doc.ownerTaskId) continue;
-        // Parked later (parking closes the owner's earlier pending ones), so it replaces this one.
-        if (other.status === 'pending') {
+        // Parked later (parking closes the owner's earlier pending ones), so it replaces this one,
+        // by the park rule: an unbooked refresh never retires a booked agenda.
+        if (other.status === 'pending' && !(isBooked(doc) && !isBooked(other))) {
           this.logger.info({ agendaId: doc.agendaId, supersededBy: other.agendaId }, 'agenda-store: returned agenda was replaced mid-call, closing it');
           return true;
         }
