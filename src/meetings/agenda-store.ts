@@ -273,10 +273,22 @@ export class AgendaStore {
     private readonly options: AgendaStoreOptions = {},
   ) {}
 
-  /** Whether the agenda's owner task has ended. A failed read throws: the caller decides how to degrade. */
+  /**
+   * Whether the agenda's owner task has ended. A failed read counts as not ended (logged): one
+   * task read failing must not take every agenda away from a call, and the closer and the cull
+   * retire the agenda once the read works again.
+   */
   private async ownerEnded(doc: AgendaDoc): Promise<boolean> {
     if (!doc.ownerTaskId || !this.options.ownerTaskEnded) return false;
-    return this.options.ownerTaskEnded(doc.ownerTaskId);
+    try {
+      return await this.options.ownerTaskEnded(doc.ownerTaskId);
+    } catch (err) {
+      this.logger.warn(
+        { err, agendaId: doc.agendaId, ownerTaskId: doc.ownerTaskId },
+        'agenda-store: could not read the owner task; treating the agenda as live',
+      );
+      return false;
+    }
   }
 
   /**

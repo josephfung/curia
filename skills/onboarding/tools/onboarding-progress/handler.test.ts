@@ -401,7 +401,7 @@ describe('onboarding-progress', () => {
     expect(w.taskRepo.updateTask).not.toHaveBeenCalled();
   });
 
-  describe('greeting_sent needs the voice agenda parked (#2918)', () => {
+  describe('greeting_sent checks the voice agenda is parked (#2918)', () => {
     const ONBOARDING_ID = '3c2b1a09-8f7e-4d6c-9b5a-4e3d2c1b0a99';
     const OTHER_TASK = '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
     const now = new Date();
@@ -410,20 +410,21 @@ describe('onboarding-progress', () => {
       sensitivity: 'internal', ownerTaskId, expiresAt: new Date(now.getTime() + 7 * 86_400_000),
     }, now);
 
-    it('fails with no agenda the onboarding task owns, and records once one is parked', async () => {
-      const w = makeWorld({ parentId: ONBOARDING_ID });
+    it('records the greeting either way, warning to park when no agenda the onboarding task owns is pending', async () => {
       const docs = memoryWorkingDocsRepo(now);
       const store = new AgendaStore(docs, logger);
       await park(store, OTHER_TASK);
 
-      const refused = await w.run({ op: 'greeting_sent' }, { workingDocs: docs });
-      expect(refused.success).toBe(false);
-      expect(refused.success ? '' : refused.error).toContain(`owner_task_id ${ONBOARDING_ID}`);
-      expect((await w.service.readState())?.greetingSentAt).toBeNull();
+      // The greeting already went out, so it is recorded even with no agenda: a refusal could get it sent twice.
+      const unparked = makeWorld({ parentId: ONBOARDING_ID });
+      const warned = await unparked.run({ op: 'greeting_sent' }, { workingDocs: docs });
+      expect(warned.success).toBe(true);
+      expect(warned.success ? warned.data : null).toMatchObject({ recorded: true, warning: expect.stringContaining(`owner_task_id ${ONBOARDING_ID}`) });
+      expect((await unparked.service.readState())?.greetingSentAt).not.toBeNull();
 
       await park(store, ONBOARDING_ID);
-      expect(await w.run({ op: 'greeting_sent' }, { workingDocs: docs })).toEqual({ success: true, data: { recorded: true } });
-      expect((await w.service.readState())?.greetingSentAt).not.toBeNull();
+      const parked = makeWorld({ parentId: ONBOARDING_ID });
+      expect(await parked.run({ op: 'greeting_sent' }, { workingDocs: docs })).toEqual({ success: true, data: { recorded: true } });
     });
 
     it('does not re-check once the greeting is recorded', async () => {
