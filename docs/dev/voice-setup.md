@@ -356,7 +356,8 @@ Voice emits structured pino fields for latency debugging:
 - `voice llm round` (`info`, one per model call) — `voice.llm_round_ttft_ms` (round start to
   first visible text; null for a round with none), `voice.llm_round_wall_ms`, the
   `voice.llm_*_tokens` counts (input, output, cache read, cache creation), `actualModel`,
-  `upstreamProvider` and `providerRequestId`. The wall time runs until the tool loop receives
+  `upstreamProvider` and `providerRequestId`. `voice.llm_input_tokens` is the uncached input
+  only; the whole prompt is input + cache read + cache creation tokens. The wall time runs until the tool loop receives
   the round's terminal event, so it includes TTS and playout backpressure for a round that
   speaks and the `llm.call` audit publish. The `llm.call` row's `latencyMs` (joined by
   `providerRequestId`) leaves out the audit publish, but on a round that speaks it still includes
