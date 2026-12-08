@@ -57,7 +57,7 @@ export const CAPABILITIES: readonly Capability[] = [
   {
     id: 'triage', label: 'Email triage', lock: 'principal-in-onboarding',
     description: (p) => `Sorts and labels ${p}’s inbox, and archives what doesn’t need attention.`,
-    agents: ['ceo-inbox'], bundles: ['ceo-inbox', 'learning'], tools: [], needs: ['tasks'],
+    agents: ['ceo-inbox'], bundles: ['ceo-inbox', 'learning-jobs', 'learning-digest'], tools: [], needs: ['tasks'],
   },
 ];
 

@@ -33,7 +33,8 @@ function registry(): Record<'agents' | 'skills' | 'tools', RegistryEntry[]> {
       entry('skill', 'tasks', 'enabled', { tools: ['task-create'] }),
       entry('skill', 'diagnostics', 'uninstalled'),
       entry('skill', 'ceo-inbox', 'uninstalled'),
-      entry('skill', 'learning', 'uninstalled'),
+      entry('skill', 'learning-jobs', 'uninstalled'),
+      entry('skill', 'learning-digest', 'uninstalled'),
     ],
     tools: [entry('tool', 'meeting-notes-start', 'enabled'), entry('tool', 'meeting-agenda-load', 'enabled')],
   };
@@ -182,7 +183,7 @@ describe('CapabilitiesSection', () => {
   it('in Setup, shows Email triage as it really is, still locked', async () => {
     stub({ edit: (reg) => {
       reg.agents.find((e) => e.name === 'ceo-inbox')!.state = 'enabled';
-      for (const b of ['ceo-inbox', 'learning']) reg.skills.find((e) => e.name === b)!.state = 'enabled';
+      for (const b of ['ceo-inbox', 'learning-jobs', 'learning-digest']) reg.skills.find((e) => e.name === b)!.state = 'enabled';
     } });
     await render('setup');
     expect(sw('Email triage').getAttribute('aria-checked')).toBe('true');
@@ -220,10 +221,10 @@ describe('CapabilitiesSection', () => {
     const { posts } = stub({ edit: (reg) => {
       reg.agents.find((e) => e.name === 'ceo-inbox')!.state = 'enabled';
       reg.skills.find((e) => e.name === 'ceo-inbox')!.state = 'enabled';
-      reg.skills.find((e) => e.name === 'learning')!.manifestError = 'bad yaml';
+      reg.skills.find((e) => e.name === 'learning-jobs')!.manifestError = 'bad yaml';
     } });
     await render('settings');
-    expect(host!.textContent).toContain('Not available: learning is missing or broken. The rest is on');
+    expect(host!.textContent).toContain('Not available: learning-jobs is missing or broken. The rest is on');
     expect(sw('Email triage').getAttribute('aria-checked')).toBe('mixed');
     await click('Email triage');
     expect(posts).toEqual(['disable agents/ceo-inbox', 'disable skills/ceo-inbox']);
@@ -279,7 +280,7 @@ describe('CapabilitiesSection', () => {
   it('shows Email triage held by onboarding as held, and switching it on releases the hold', async () => {
     const { posts } = stub({ held: true, edit: (reg) => {
       reg.agents.find((e) => e.name === 'ceo-inbox')!.state = 'enabled';
-      for (const b of ['ceo-inbox', 'learning']) reg.skills.find((e) => e.name === b)!.state = 'enabled';
+      for (const b of ['ceo-inbox', 'learning-jobs', 'learning-digest']) reg.skills.find((e) => e.name === b)!.state = 'enabled';
     } });
     await render('settings');
     expect(host!.textContent).toContain('Held until Dana hears what to expect');
