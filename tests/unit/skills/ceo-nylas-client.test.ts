@@ -144,6 +144,20 @@ describe('htmlToPlainText', () => {
     // Trailing punctuation on the visible URL still counts as already shown.
     expect(htmlToPlainText('<a href="https://example.org/f">https://example.org/f!?</a>'))
       .toBe('https://example.org/f!?');
+    // A URL that itself ends in punctuation matches exactly, so it is not printed twice.
+    expect(htmlToPlainText('<a href="https://example.org/search?q=hello!">https://example.org/search?q=hello!</a>'))
+      .toBe('https://example.org/search?q=hello!');
+    expect(htmlToPlainText('<a href="https://example.org/s?q=a.">https://example.org/s?q=a.</a>'))
+      .toBe('https://example.org/s?q=a.');
+  });
+
+  it('matches a trailing (URL) group with parentheses in linear time (#2853)', () => {
+    const wiki = 'https://en.wikipedia.org/wiki/Foo_(bar)';
+    expect(htmlToPlainText(`<a href="${wiki}">Foo (${wiki})</a>`)).toBe(`Foo (${wiki})`);
+    const start = Date.now();
+    const out = htmlToPlainText(`<a href="https://example.org/x">${'('.repeat(100000)}x)</a>`);
+    expect(out).toContain('(https://example.org/x)');
+    expect(Date.now() - start).toBeLessThan(2000);
   });
 
   it('drops javascript and data URLs and keeps the link text (#2853)', () => {

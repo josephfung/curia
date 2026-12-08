@@ -1184,18 +1184,22 @@ function hrefKey(decoded: string): string {
 function hrefAlreadyShown(decodedVisible: string, decodedHref: string): boolean {
   const key = hrefKey(decodedHref);
   if (key === '') return true;
-  let text = decodedVisible.trim();
+  const full = decodedVisible.trim();
+  // Exact first: a URL may itself end in punctuation (?q=hello!).
+  if (hrefKey(full) === key) return true;
+  let text = full;
   // A backward loop, not /[.,;:!?]+$/: that backtracks quadratically on a long punctuation run.
   let end = text.length;
   while (end > 0 && '.,;:!?'.includes(text[end - 1]!)) end--;
   text = text.slice(0, end);
   if (hrefKey(text) === key) return true;
-  // Any "(" may open the trailing group: a URL may itself contain parentheses.
+  // Our own output is "text (URL)" and a URL holds no whitespace, so the group is the last
+  // whitespace-delimited token: one comparison, linear in the label, parentheses in the URL included.
   if (!text.endsWith(')')) return false;
-  for (let open = text.indexOf('('); open !== -1; open = text.indexOf('(', open + 1)) {
-    if (hrefKey(text.slice(open + 1, -1)) === key) return true;
-  }
-  return false;
+  let ws = text.length - 1;
+  while (ws >= 0 && !/\s/.test(text[ws]!)) ws--;
+  const tail = text.slice(ws + 1);
+  return tail.startsWith('(') && hrefKey(tail.slice(1, -1)) === key;
 }
 
 /**
