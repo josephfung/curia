@@ -123,6 +123,10 @@ describe('AgendaStore agendas of an ended owner task (#2918)', () => {
       expect(await check(OWNER)).toBe(ended);
     });
 
+  it('ownerTaskEndedVia reads a deleted task (lookup returns null) as ended', async () => {
+    expect(await ownerTaskEndedVia({ getTask: async () => null })(OWNER)).toBe(true);
+  });
+
   it('counts an owner whose task read fails as live, so one bad read does not empty the call', async () => {
     const store = new AgendaStore(memoryWorkingDocsRepo(NOW), createSilentLogger(), {
       ownerTaskEnded: async () => { throw new Error('db down'); },

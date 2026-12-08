@@ -48,7 +48,7 @@ export type AgendaSettleOutcome =
 
 type ParkedAgenda = ParkAgendaInput & { expiresAt: Date; sensitivity: AgendaSensitivity };
 
-/** Whether an agenda's owner task has ended (done or cancelled). A task that cannot be found has not. */
+/** Whether an agenda's owner task has ended (done, cancelled or failed), or was deleted. A failed lookup throws and is treated as live. */
 export type OwnerTaskEnded = (taskId: string) => Promise<boolean>;
 
 export interface AgendaStoreOptions {
@@ -60,11 +60,17 @@ export interface AgendaStoreOptions {
   ownerTaskEnded?: OwnerTaskEnded;
 }
 
-/** An `OwnerTaskEnded` that reads the task's status: done, cancelled or failed has ended. */
+/** Task statuses that are final. `failed` is what a resumable task's circuit breaker sets. */
+export const ENDED_TASK_STATUSES: ReadonlySet<string> = new Set(['done', 'cancelled', 'failed']);
+
+/**
+ * An `OwnerTaskEnded` that reads the task's status: done, cancelled or failed has ended, and so has
+ * a task that no longer exists (the console's delete publishes no event, so nothing else closes it).
+ */
 export function ownerTaskEndedVia(tasks: { getTask(taskId: string): Promise<{ status: string } | null> }): OwnerTaskEnded {
   return async (taskId) => {
     const task = await tasks.getTask(taskId);
-    return task !== null && (task.status === 'done' || task.status === 'cancelled' || task.status === 'failed');
+    return task === null || ENDED_TASK_STATUSES.has(task.status);
   };
 }
 
