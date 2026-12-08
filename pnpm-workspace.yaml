@@ -222,7 +222,14 @@ overrides:
   #   - GHSA-3g9m-rv3r-w5w2, GHSA-5rm8-gv32-r954, GHSA-7xg3-fphp-28hg,
   #     GHSA-9v6h-8rgp-m69f, GHSA-r4pc-4jcp-7pqc (MED): cache-replay DoS; redirect
   #     revalidation, same-origin cache and tuple-header credential leaks; SRI bypass
-  undici: '>=8.12.4'
+  # Raised off >=8.12.4, which admitted 8.12.4 through 8.14.0 (the tree resolved 8.13.1).
+  # Published upstream only (descriptions not in the GitHub Advisory Database), all fixed
+  # in 8.14.1 (2026-12-04), flagged by the daily override-floor audit:
+  #   - GHSA-4232-7jh5-4qqf, GHSA-5p8q-mfqp-v63m, GHSA-8gc2-q8ww-ghwg, GHSA-fgj4-8x8v-fqhm,
+  #     GHSA-mf4q-95qj-5v8f, GHSA-v75p-g438-v7rr, GHSA-w33r-f3gw-3gch (HIGH)
+  #   - GHSA-g489-q6j6-rh55, GHSA-hx5c-5pjj-2548, GHSA-pj2v-wx4q-45vc,
+  #     GHSA-qpmw-hmf2-3j36 (MED); GHSA-gc94-vjfp-fm7x, GHSA-qfv9-2fjm-5p4m (LOW)
+  undici: '>=8.14.1'
   # Scorecard vulnerability pins (GHSA alerts flagged in code-scanning #155):
   '@opentelemetry/core': '>=2.8.0'          # GHSA-8988-4f7v-96qf (unbounded baggage header memory allocation)
   # Targeted to onnxruntime-web only, so the 7.x line is what this constrains. >=7.6.3
@@ -316,7 +323,12 @@ overrides:
   # patterns skip braceExpandMax; fixed only in 14.0.6, no 13.x backport, #2568). 14.0.6 is
   # the first release clear of both. Their declared ranges (~13.0.0, ^13.0.0) exclude it, so
   # this override is what moves them. glob@7 (rimraf@3, dev) is outside both advisory ranges.
-  'glob@13': '>=14.0.6 <15'
+  # Raised to 14.0.8 (2026-12-06): upstream-only GHSA-hp5p-9wvv-f553 (LOW) covers 14.0.6
+  # and 14.0.7, flagged by the daily override-floor audit. The ^14 consumers
+  # (@fastify/static, prod; promptfoo, dev) resolved 14.0.6 and fall outside the glob@13
+  # selector, so glob@14 gets the same floor.
+  'glob@13': '>=14.0.8 <15'
+  'glob@14': '>=14.0.8 <15'
   # LOW CVE from Trivy, 2026-12-06 (code-scanning #436): CVE-2026-141514 (LOW, >=11.0.6
   # <11.0.10): an options object with an own `__proto__` poisons minimatch's shared matcher
   # cache, so a later default-options caller can get e.g. case-insensitive matching. Unpinned,
