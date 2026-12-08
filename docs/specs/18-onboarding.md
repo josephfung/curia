@@ -572,7 +572,8 @@ limit.
 is already live, so principal-authorized writes apply without an approval prompt.
 
 **Voice.** The coordinator parks an agenda (`meeting-agenda-park`) with the greeting and each
-follow-up (no `scheduled_for`), and again from the research brief once it is written, so a call
+follow-up (no `scheduled_for`), and again from the research brief once it is written (unless a
+booked session's agenda is pending, which stays), so a call
 finds one ready; `greeting_sent` warns when none is parked, and an ended onboarding task closes
 its agendas. The agenda is built
 from the open topics (at most 10; any more are taken in chat after the call), a short summary of

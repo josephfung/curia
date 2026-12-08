@@ -18,14 +18,15 @@ function setup(closeOwnedBy: (taskId: string) => Promise<number> = async () => 1
 }
 
 describe('AgendaOwnerCloser (#2918)', () => {
-  it('closes the agendas of a task that completes or is cancelled, and of no other update', async () => {
+  it('closes the agendas of a task that completes, is cancelled or fails, and of no other update', async () => {
     const t = setup();
     await t.deliver(createTaskCompleted({ taskId: 'done-task', agentId: null }));
     await t.deliver(createTaskUpdated({ taskId: 'cancelled-task', previousStatus: 'waiting', newStatus: 'cancelled', agentId: null }));
+    await t.deliver(createTaskUpdated({ taskId: 'failed-task', previousStatus: 'waiting', newStatus: 'failed', agentId: null }));
     await t.deliver(createTaskUpdated({ taskId: 'still-open', previousStatus: 'open', newStatus: 'waiting', agentId: null }));
     await t.deliver(createTaskUpdated({ taskId: 'noted', previousStatus: 'open', progressNote: 'note', agentId: null }));
 
-    expect(t.store.closeOwnedBy.mock.calls.map(([id]) => id)).toEqual(['done-task', 'cancelled-task']);
+    expect(t.store.closeOwnedBy.mock.calls.map(([id]) => id)).toEqual(['done-task', 'cancelled-task', 'failed-task']);
   });
 
   it('rethrows a failed close, so the bus logs it as a subscriber error', async () => {
