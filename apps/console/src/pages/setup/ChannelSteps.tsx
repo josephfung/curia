@@ -278,6 +278,29 @@ export function GoogleWorkspaceStep({ task, principal, onSaved, onContinue, onHe
   const fieldsRef = useRef<FieldGroupHandle | null>(null);
   const registerFields = save.register('google');
   const done = task?.status === 'done';
+  // Curia's mailbox address, offered for the address field (#2911). Curia's sign-in callback refuses
+  // and revokes a sign-in as a different account, so the operator corrects an address that isn't
+  // Curia's Google account (a mailbox that isn't Google, or an alias) before signing in.
+  const [prefill, setPrefill] = useState<{ key: string; value: string; note: string }>();
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await apiFetch('/api/registry/email-accounts');
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const { accounts } = await res.json() as { accounts: Array<{ selfEmail: string; enabled: boolean; hasGrant: boolean }> };
+        // A cleared grant can leave a row enabled: only a connected mailbox is Curia's address.
+        // With two connected mailboxes the Workspace identity is ambiguous: a wrong default would
+        // make the sign-in revoke the intended account's grant, so offer nothing.
+        const connected = accounts.filter((a) => a.enabled && a.hasGrant);
+        const email = connected.length === 1 ? connected[0]!.selfEmail : undefined;
+        if (!cancelled && email) setPrefill({ key: 'curia_google_email', value: email, note: 'From Curia’s mailbox' });
+      } catch (err) {
+        console.error('[GoogleWorkspaceStep] could not read Curia’s mailbox', err);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
   return (
     <div>
       <h2>Google Workspace</h2>
@@ -288,6 +311,7 @@ export function GoogleWorkspaceStep({ task, principal, onSaved, onContinue, onHe
       <VaultKeysForm
         ref={(handle) => { registerFields(handle); fieldsRef.current = handle; }}
         fields={GOOGLE_FIELDS}
+        prefill={prefill}
         onChanged={async () => { setFieldsVersion((v) => v + 1); await onSaved(); }}
         onFilledChange={setFilled}
       />
