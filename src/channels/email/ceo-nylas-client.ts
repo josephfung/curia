@@ -1149,7 +1149,7 @@ function codePointChar(code: number): string {
 
 /** The tag's own `href`. Walks the attributes, so `data-href` and a `href=` inside another value never match. */
 function hrefAttribute(attrs: string): string | undefined {
-  const attr = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+  const attr = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>`]+)))?/g;
   for (let m = attr.exec(attrs); m !== null; m = attr.exec(attrs)) {
     if (m[1]!.toLowerCase() === 'href') return m[2] ?? m[3] ?? m[4];
   }
@@ -1177,7 +1177,11 @@ function hrefKey(decoded: string): string {
 function hrefAlreadyShown(decodedVisible: string, decodedHref: string): boolean {
   const key = hrefKey(decodedHref);
   if (key === '') return true;
-  const text = decodedVisible.trim().replace(/[.,;:!?]+$/u, '');
+  let text = decodedVisible.trim();
+  // A backward loop, not /[.,;:!?]+$/: that backtracks quadratically on a long punctuation run.
+  let end = text.length;
+  while (end > 0 && '.,;:!?'.includes(text[end - 1]!)) end--;
+  text = text.slice(0, end);
   if (hrefKey(text) === key) return true;
   // Any "(" may open the trailing group: a URL may itself contain parentheses.
   if (!text.endsWith(')')) return false;
@@ -1193,7 +1197,8 @@ function hrefAlreadyShown(decodedVisible: string, decodedHref: string): boolean 
  * phishing signal, and a second copy of the same URL is not.
  */
 function renderAnchors(html: string): string {
-  return html.replace(/<a\b([^>]*)>([\s\S]*?)<\/a\s*>/gi, (_full, attrs: string, inner: string) => {
+  // The opening tag skips quoted values whole, so a `>` inside `title="a > b"` does not end it.
+  return html.replace(/<a\b((?:[^>"']|"[^"]*"|'[^']*')*)>([\s\S]*?)<\/a\s*>/gi, (_full, attrs: string, inner: string) => {
     const rawHref = hrefAttribute(attrs);
     if (rawHref === undefined) return inner;
     const decoded = decodeHrefEntities(rawHref).trim();

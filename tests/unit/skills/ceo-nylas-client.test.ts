@@ -125,6 +125,17 @@ describe('htmlToPlainText', () => {
       .toBe('Ada (mailto:ada@example.com)');
   });
 
+  it('reads the whole opening tag and an unquoted value that contains = (#2853)', () => {
+    expect(htmlToPlainText('<a title="Step 1 > Step 2" href="https://example.org/form">Form</a>'))
+      .toBe('Form (https://example.org/form)');
+    expect(htmlToPlainText("<a title='a > b' href='https://example.org/f'>F</a>")).toBe('F (https://example.org/f)');
+    expect(htmlToPlainText('<a href=https://example.org/form?id=42>Form</a>'))
+      .toBe('Form (https://example.org/form?id=42)');
+    // Trailing punctuation on the visible URL still counts as already shown.
+    expect(htmlToPlainText('<a href="https://example.org/f">https://example.org/f!?</a>'))
+      .toBe('https://example.org/f!?');
+  });
+
   it('drops javascript and data URLs and keeps the link text (#2853)', () => {
     expect(htmlToPlainText('<a href="javascript:alert(1)">click</a>')).toBe('click');
     expect(htmlToPlainText('<a href="data:text/html,hi">click</a>')).toBe('click');
