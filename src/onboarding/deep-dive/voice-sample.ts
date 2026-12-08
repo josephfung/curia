@@ -89,7 +89,8 @@ export function stripQuotedText(text: string): string {
   const kept: string[] = [];
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!.trim();
-    const next = (lines[i + 1] ?? '').trim();
+    // Block conversion can leave blank lines between adjacent header divs: skip them.
+    const next = (lines.slice(i + 1).find((l) => l.trim() !== '') ?? '').trim();
     if (/^On\s.{0,300}wrote:$/i.test(line)) break;
     if (/^-{2,}\s*(original message|forwarded message)\s*-*$/i.test(line)) break;
     if (/^From:\s/i.test(line) && /^(Sent|Date):\s/i.test(next)) break;

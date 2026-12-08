@@ -1147,9 +1147,13 @@ function codePointChar(code: number): string {
   return String.fromCodePoint(code);
 }
 
+/** The tag's own `href`. Walks the attributes, so `data-href` and a `href=` inside another value never match. */
 function hrefAttribute(attrs: string): string | undefined {
-  const match = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i.exec(attrs);
-  return match?.[1] ?? match?.[2] ?? match?.[3];
+  const attr = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+  for (let m = attr.exec(attrs); m !== null; m = attr.exec(attrs)) {
+    if (m[1]!.toLowerCase() === 'href') return m[2] ?? m[3] ?? m[4];
+  }
+  return undefined;
 }
 
 /** http(s) and mailto only. javascript:, data:, whitespace, and control characters are dropped. */
@@ -1158,11 +1162,12 @@ function isSafeHref(decoded: string): boolean {
   return /^(https?:\/\/|mailto:)/i.test(decoded);
 }
 
-/** Compare ignoring a mailto: prefix, one trailing slash, and case. */
+/** Compare ignoring a mailto: prefix and one trailing slash; case only in the scheme and host (paths are case-sensitive). */
 function hrefKey(decoded: string): string {
-  let key = decoded.trim().replace(/^mailto:/i, '');
+  let key = decoded.trim();
+  if (/^mailto:/i.test(key)) return key.slice(7).toLowerCase();
   if (key.endsWith('/')) key = key.slice(0, -1);
-  return key.toLowerCase();
+  return key.replace(/^(https?:\/\/[^/?#]*)/i, (origin) => origin.toLowerCase());
 }
 
 /**
@@ -1174,9 +1179,12 @@ function hrefAlreadyShown(decodedVisible: string, decodedHref: string): boolean 
   if (key === '') return true;
   const text = decodedVisible.trim().replace(/[.,;:!?]+$/u, '');
   if (hrefKey(text) === key) return true;
-  // endsWith, not a paren capture: a URL may itself contain parentheses.
-  const lowered = text.toLowerCase();
-  return lowered.endsWith(`(${key})`) || lowered.endsWith(`(${key}/)`);
+  // Any "(" may open the trailing group: a URL may itself contain parentheses.
+  if (!text.endsWith(')')) return false;
+  for (let open = text.indexOf('('); open !== -1; open = text.indexOf('(', open + 1)) {
+    if (hrefKey(text.slice(open + 1, -1)) === key) return true;
+  }
+  return false;
 }
 
 /**
@@ -1191,9 +1199,12 @@ function renderAnchors(html: string): string {
     const decoded = decodeHrefEntities(rawHref).trim();
     if (/[<>]/.test(rawHref) || !isSafeHref(decoded)) return inner;
     const visible = decodeHrefEntities(inner.replace(/<[^>]+>/g, '')).trim();
-    if (visible === '') return rawHref.trim();
+    // The final text decode runs once more over the whole body: re-escape `&` so the
+    // validated URL comes out decoded exactly once.
+    const shown = decoded.replace(/&/g, '&amp;');
+    if (visible === '') return shown;
     if (hrefAlreadyShown(visible, decoded)) return inner;
-    return `${inner.trimEnd()} (${rawHref.trim()})`;
+    return `${inner.trimEnd()} (${shown})`;
   });
 }
 

@@ -109,6 +109,22 @@ describe('htmlToPlainText', () => {
     expect(htmlToPlainText(markdownToHtml(bare, { wrap: true })).replace(/\s+/g, ' ').trim()).toBe(bare);
   });
 
+  it('reads the real href, emits it decoded once, and compares paths case-sensitively (#2853)', () => {
+    expect(htmlToPlainText('<a data-href="https://bank.example" href="https://evil.example">Bank</a>'))
+      .toBe('Bank (https://evil.example)');
+    expect(htmlToPlainText('<a title="x href=https://a.example" xlink:href="https://b.example" href="https://c.example/">C</a>'))
+      .toBe('C (https://c.example/)');
+    expect(htmlToPlainText('<a href="https://example.org/form?draft=42&#38;mode=edit">form</a>'))
+      .toBe('form (https://example.org/form?draft=42&mode=edit)');
+    expect(htmlToPlainText('<a href="https://example.org/a?x=1&amp;amp;y">a</a>'))
+      .toBe('a (https://example.org/a?x=1&amp;y)');
+    expect(htmlToPlainText('<a href="https://example.org/Form.pdf">https://example.org/form.pdf</a>'))
+      .toBe('https://example.org/form.pdf (https://example.org/Form.pdf)');
+    expect(htmlToPlainText('<a href="https://EXAMPLE.org/f">https://example.org/f</a>')).toBe('https://example.org/f');
+    expect(htmlToPlainText('<a href="mailto:ada@example.com">Ada (mailto:ada@example.com)</a>'))
+      .toBe('Ada (mailto:ada@example.com)');
+  });
+
   it('drops javascript and data URLs and keeps the link text (#2853)', () => {
     expect(htmlToPlainText('<a href="javascript:alert(1)">click</a>')).toBe('click');
     expect(htmlToPlainText('<a href="data:text/html,hi">click</a>')).toBe('click');

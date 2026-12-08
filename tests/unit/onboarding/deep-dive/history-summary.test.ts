@@ -465,5 +465,10 @@ describe('voiceBody', () => {
       '<div>Please handle.<div>---------- Forwarded message ---------</div><div>From: Dana</div></div>',
     );
     expect(forwarded).toBe('Please handle.');
+
+    // Adjacent Outlook header divs leave a blank line between From: and Sent:; the cut still lands.
+    expect(
+      voiceBody('<div>Yes, thanks.</div><div>From: Dana</div><div>Sent: Tuesday</div><div>Earlier reply</div>'),
+    ).toBe('Yes, thanks.');
   });
 });
