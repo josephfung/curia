@@ -59,7 +59,7 @@ export const GREETING_NOT_RECORDED_NOTE =
  * Wake note for a greeting follow-up. It re-parks the voice agenda too (#2918), so an agenda is
  * ready, with its expiry pushed out, whenever the principal answers by calling in.
  */
-export function followUpNote(n: number): string {
+function followUpNote(n: number): string {
   return `Send follow-up ${n} of ${GREETING_FOLLOWUPS}. Before sending it, park the voice agenda again ` +
     '(meeting-agenda-park with owner_task_id, as the onboarding skill says for the greeting), so a call loads it';
 }

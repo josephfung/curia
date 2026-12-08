@@ -644,15 +644,22 @@ export class AgendaStore {
       if (doc.status !== 'in_call' || doc.inCallSession !== sessionId) return 'not_held';
 
       const history = outcome.kind === 'return' && outcome.history ? [...doc.history, outcome.history] : doc.history;
-      const closing = outcome.kind === 'done' || (await this.retireOnReturn(doc));
-      const next: AgendaDoc = closing
-        ? { ...doc, status: 'done', history }
-        : { ...doc, status: 'pending', inCallSession: null, history };
-      const updated = await this.repo.update(doc.path, {
-        type: DOC_TYPE,
-        frontmatter: frontmatterFor(next),
-        expectedVersion: doc.version,
-      });
+      // The replacement check and the write share the owner's park queue: a park that overlaps the
+      // return either lands first (the check sees it) or after (its supersede scan sees this
+      // agenda back at pending), so two pending agendas cannot be left behind.
+      const checkAndWrite = async () => {
+        const closes = outcome.kind === 'done' || (await this.retireOnReturn(doc));
+        const next: AgendaDoc = closes
+          ? { ...doc, status: 'done', history }
+          : { ...doc, status: 'pending', inCallSession: null, history };
+        const written = await this.repo.update(doc.path, {
+          type: DOC_TYPE,
+          frontmatter: frontmatterFor(next),
+          expectedVersion: doc.version,
+        });
+        return { closing: closes, updated: written };
+      };
+      const { closing, updated } = doc.ownerTaskId ? await serialByOwner(doc.ownerTaskId, checkAndWrite) : await checkAndWrite();
       if (!updated.ok) continue;
       if (closing) {
         const archived = await this.repo.softDeleteAtVersion(doc.path, updated.document.version);

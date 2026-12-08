@@ -58,7 +58,7 @@ Apply each choice as soon as the principal confirms it, then mark the topic done
 
 ## Homework and the research brief
 
-The research brief (`/meetings/onboarding/research-brief.md`) covers only the principal's professional public footprint: company and what it does, role, city, public bio, recent news. Never family, home or personal social accounts. Every item is unconfirmed until the principal confirms it; flag anything that may belong to a namesake. Nothing from the brief goes to memory before the principal confirms it. When the homework wake has written the brief (and listed the drives), complete the homework task with `task-complete`. The greeting may have parked the voice agenda before the brief existed, so if the onboarding task is still open, park the agenda again from the brief (see Voice).
+The research brief (`/meetings/onboarding/research-brief.md`) covers only the principal's professional public footprint: company and what it does, role, city, public bio, recent news. Never family, home or personal social accounts. Every item is unconfirmed until the principal confirms it; flag anything that may belong to a namesake. Nothing from the brief goes to memory before the principal confirms it. When the homework wake has written the brief (and listed the drives), complete the homework task with `task-complete`. The greeting may have parked the voice agenda before the brief existed, so if the onboarding task is still open, park the agenda again from the brief (see Voice), unless the pending agenda already has a `scheduled_for` or `calendar_event_id` (a booked session): leave that one as it is.
 
 ## Tell me about yourself
 
