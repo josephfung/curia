@@ -62,7 +62,10 @@ const DANGEROUS_NONTEXTUAL_TAGS: string[] = [
 function stripDangerousTags(text: string): string {
   let stripped: string;
   try {
-    stripped = sanitizeHtml(text, {
+    // Pre-escape an & that does not start a complete entity, so htmlparser2 does not decode
+    // semicolon-less legacy names in text (?a=1&copy=2 would become ?a=1©=2). Complete
+    // entities (&quot; &#39;) still decode as before; the post-decode below reverses the escape.
+    stripped = sanitizeHtml(text.replace(/&(?![a-z][a-z0-9]*;|#\d+;|#x[0-9a-f]+;)/gi, '&amp;'), {
       allowedTags: [],
       allowedAttributes: {},
       // Content inside these tags is removed entirely, not just the tag delimiters.

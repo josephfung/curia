@@ -1121,14 +1121,119 @@ export function describeMessage(msg: Pick<NylasMessageSummary, 'subject' | 'from
 
 // ── HTML → plain text utility ───────────────────────────────────────────────
 
+// Block tags that start a new line. A Gmail signature often opens a <div> directly
+// after the closing word, with no </div> or <br> between them; a newline only on
+// the close glues "Thanks," to "-- ".
+const BLOCK_OPEN =
+  /<(?:div|p|li|tr|blockquote|h[1-6])\b[^>]*>/gi;
+const BLOCK_CLOSE =
+  /<\/(?:div|li|tr|blockquote|h[1-6])\s*>/gi;
+
+/** Entities a href needs decoded before the scheme check. `&amp;` is last so `&amp;lt;` stays `&lt;`. */
+function decodeHrefEntities(value: string): string {
+  return value
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&#(\d+);/g, (_, digits: string) => codePointChar(Number(digits)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex: string) => codePointChar(parseInt(hex, 16)))
+    .replace(/&amp;/gi, '&');
+}
+
+function codePointChar(code: number): string {
+  if (!Number.isInteger(code) || code < 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return '';
+  return String.fromCodePoint(code);
+}
+
+/** The tag's own `href`. Walks the attributes, so `data-href` and a `href=` inside another value never match. */
+function hrefAttribute(attrs: string): string | undefined {
+  const attr = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>`]+)))?/g;
+  for (let m = attr.exec(attrs); m !== null; m = attr.exec(attrs)) {
+    if (m[1]!.toLowerCase() === 'href') return m[2] ?? m[3] ?? m[4];
+  }
+  return undefined;
+}
+
+/** http(s) and mailto only. javascript:, data:, whitespace, and control characters are dropped. */
+function isSafeHref(decoded: string): boolean {
+  if (decoded === '' || /[\u0000-\u001f\u007f<>\s]/.test(decoded)) return false;
+  return /^(https?:\/\/|mailto:)/i.test(decoded);
+}
+
+/** Compare ignoring a mailto: prefix and one trailing slash; case only in the scheme and host (paths are case-sensitive). */
+function hrefKey(decoded: string): string {
+  let key = decoded.trim();
+  if (/^mailto:/i.test(key)) return key.slice(7).toLowerCase();
+  if (key.endsWith('/')) key = key.slice(0, -1);
+  // markdown-it percent-encodes the href but shows the label decoded (café vs caf%C3%A9):
+  // compare one spelling. decodeURI leaves reserved escapes (%2F, %3F) alone; malformed ones throw.
+  try {
+    key = decodeURI(key);
+  } catch {
+    // Not valid percent-encoding: compare the text as written.
+  }
+  return key.replace(/^(https?:\/\/[^/?#]*)/i, (origin) => origin.toLowerCase());
+}
+
+/**
+ * The link text already is the URL, or already ends in `(URL)` from an earlier
+ * conversion. Appending again turns one draft edit into `text (URL) (URL)`.
+ */
+function hrefAlreadyShown(decodedVisible: string, decodedHref: string): boolean {
+  const key = hrefKey(decodedHref);
+  if (key === '') return true;
+  const full = decodedVisible.trim();
+  // Exact first: a URL may itself end in punctuation (?q=hello!).
+  if (hrefKey(full) === key) return true;
+  let text = full;
+  // A backward loop, not /[.,;:!?]+$/: that backtracks quadratically on a long punctuation run.
+  let end = text.length;
+  while (end > 0 && '.,;:!?'.includes(text[end - 1]!)) end--;
+  text = text.slice(0, end);
+  if (hrefKey(text) === key) return true;
+  // Our own output is "text (URL)" and a URL holds no whitespace, so the group is the last
+  // whitespace-delimited token: one comparison, linear in the label, parentheses in the URL included.
+  if (!text.endsWith(')')) return false;
+  let ws = text.length - 1;
+  while (ws >= 0 && !/\s/.test(text[ws]!)) ws--;
+  const tail = text.slice(ws + 1);
+  return tail.startsWith('(') && hrefKey(tail.slice(1, -1)) === key;
+}
+
+/**
+ * `<a href>` becomes `link text (URL)` so the model can see where the link goes.
+ * The text stays even when the URL is dropped: a mismatch between the two is the
+ * phishing signal, and a second copy of the same URL is not.
+ */
+function renderAnchors(html: string): string {
+  // The opening tag skips quoted values whole, so a `>` inside `title="a > b"` does not end it.
+  return html.replace(/<a\b((?:[^>"']|"[^"]*"|'[^']*')*)>([\s\S]*?)<\/a\s*>/gi, (_full, attrs: string, inner: string) => {
+    const rawHref = hrefAttribute(attrs);
+    if (rawHref === undefined) return inner;
+    const decoded = decodeHrefEntities(rawHref).trim();
+    if (/[<>]/.test(rawHref) || !isSafeHref(decoded)) return inner;
+    const visible = decodeHrefEntities(inner.replace(/<[^>]+>/g, '')).trim();
+    // The final text decode runs once more over the whole body: re-escape `&` so the
+    // validated URL comes out decoded exactly once.
+    const shown = decoded.replace(/&/g, '&amp;');
+    if (visible === '') return shown;
+    if (hrefAlreadyShown(visible, decoded)) return inner;
+    return `${inner.trimEnd()} (${shown})`;
+  });
+}
+
 export function htmlToPlainText(html: string | undefined | null): string {
   if (!html) return '';
   // First convert block-level tags to newlines (single-pass, not security-sensitive).
+  // Open and close both break the line; </p> keeps a blank line. Runs of 3+ are
+  // collapsed below, as before.
   let text = html
     .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/p>/gi, '\n\n')
-    .replace(/<\/div>/gi, '\n')
-    .replace(/<\/li>/gi, '\n');
+    .replace(BLOCK_OPEN, '\n')
+    .replace(/<\/p\s*>/gi, '\n\n')
+    .replace(BLOCK_CLOSE, '\n');
 
   // Strip <script> and <style> blocks including their content. Loop until the
   // string stops changing to prevent nested-substitution bypass (e.g.
@@ -1141,6 +1246,11 @@ export function htmlToPlainText(html: string | undefined | null): string {
     text = text.replace(/<script[^>]*>[\s\S]*?<\/script[^>]*>/gi, '');
     text = text.replace(/<style[^>]*>[\s\S]*?<\/style[^>]*>/gi, '');
   }
+
+  // Anchors while the tags still exist. Script and style are already gone, so a
+  // href hidden in one of those blocks is not rendered. The tag strip below
+  // removes the <a> when the href was dropped.
+  text = renderAnchors(text);
 
   // Strip all remaining HTML tags. Loop until stable — stripping a complete tag
   // can expose an incomplete <tagname fragment from a nested structure, and

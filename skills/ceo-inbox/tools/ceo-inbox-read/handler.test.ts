@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { CeoInboxReadHandler } from './handler.js';
 import { clearFolderCache } from '../../../_shared/ceo-nylas-client.js';
 import type { ToolContext } from '../../../../src/skills/types.js';
+import { sanitizeObjectOutput } from '../../../../src/skills/sanitize.js';
 import { stubPrincipalMailboxes, twoMailboxFixture } from '../../../_shared/principal-mailboxes-test-helpers.js';
 
 function buildCtx(input: Record<string, unknown>): ToolContext {
@@ -63,6 +64,29 @@ describe('CeoInboxReadHandler', () => {
       expect(url.pathname.endsWith('/messages/m1')).toBe(true);
       // System labels only — no /folders lookup: the locate probe and the read, nothing else.
       expect(mockFetch).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps a link URL in body_plain after output sanitization (#2853)', async () => {
+      mockFetch.mockImplementation(async () => jsonResponse({
+        id: 'm1',
+        thread_id: 't1',
+        from: [{ email: 'alice@example.com', name: 'Alice' }],
+        to: [{ email: 'ceo@example.com' }],
+        cc: [],
+        subject: 'How to donate shares',
+        body: '<p>Complete <a href="https://example.org/form.pdf?mode=edit&amp;copy=1&amp;reg=2">this form (pdf)</a>.</p>',
+        date: 1_700_000_000,
+        folders: ['INBOX'],
+        attachments: [],
+      }));
+
+      const result = await handler.execute(buildCtx({ message_id: 'm1' }));
+
+      expect(result.success).toBe(true);
+      const sanitized = sanitizeObjectOutput((result as { data: unknown }).data) as { body_plain: string };
+      expect(sanitized.body_plain).toContain('this form (pdf)');
+      // Literal & survives the sanitizer: &copy and &reg must not decode to © and ®.
+      expect(sanitized.body_plain).toContain('(https://example.org/form.pdf?mode=edit&copy=1&reg=2)');
     });
 
     it('maps a Label_N id to its folder display name (#2035)', async () => {

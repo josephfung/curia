@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import pino from 'pino';
+import { markdownToHtml } from '../../../src/format/markdown-to-html.js';
 import { htmlToPlainText } from '../../../skills/_shared/ceo-nylas-client.js';
 
 // We can't easily mock global fetch per-test with vi.fn(), so instead we
@@ -82,6 +83,105 @@ describe('htmlToPlainText', () => {
 
   it('decodes HTML entities', () => {
     expect(htmlToPlainText('&amp; &lt; &gt;')).toBe('& < >');
+  });
+
+  it('keeps http, https and mailto URLs beside the link text, once (#2853)', () => {
+    expect(htmlToPlainText('<a href="https://example.org/form.pdf">this form (pdf)</a>'))
+      .toBe('this form (pdf) (https://example.org/form.pdf)');
+    expect(htmlToPlainText('<a href="http://example.org/a">docs</a>')).toBe('docs (http://example.org/a)');
+    // The text already is the address: a mailto: prefix or one trailing slash does not count as a difference.
+    expect(htmlToPlainText('<a href="mailto:ada@example.com">ada@example.com</a>')).toBe('ada@example.com');
+    expect(htmlToPlainText('<a href="mailto:ada@example.com">Ada</a>')).toBe('Ada (mailto:ada@example.com)');
+    expect(htmlToPlainText('<a href="https://example.org/form.pdf/">https://example.org/form.pdf</a>'))
+      .toBe('https://example.org/form.pdf');
+
+    // A draft edit sends the plain text back through markdown. linkify turns the URL into
+    // an anchor whose text is the URL; that must not grow a second copy. Same when the
+    // model wraps the already-annotated text as a markdown link.
+    const once = 'this form (pdf) (https://example.org/form.pdf)';
+    const resent = htmlToPlainText(markdownToHtml(once, { wrap: true }));
+    expect(resent.replace(/\s+/g, ' ').trim()).toBe(once);
+    const wrapped = htmlToPlainText(markdownToHtml(`[${once}](https://example.org/form.pdf)`));
+    expect(wrapped.replace(/\s+/g, ' ').trim()).toBe(once);
+    // A sent message whose body is this HTML matches a draft snapshot of the same words:
+    // the bare URL's anchor text is the URL, so it is not written twice.
+    const bare = 'See the form: https://example.org/form.pdf';
+    expect(htmlToPlainText(markdownToHtml(bare, { wrap: true })).replace(/\s+/g, ' ').trim()).toBe(bare);
+    // Non-ASCII paths: markdown-it encodes the href and shows the label decoded; still one copy.
+    for (const url of ['https://example.org/café', 'https://example.org/日本語?q=é']) {
+      const text = `See ${url}`;
+      expect(htmlToPlainText(markdownToHtml(text, { wrap: true })).replace(/\s+/g, ' ').trim()).toBe(text);
+    }
+  });
+
+  it('keeps the URL of an anchor with no visible text, entities decoded once', () => {
+    expect(htmlToPlainText('<a href="https://example.org/a?x=1&amp;y=2"><img src="x"></a>'))
+      .toBe('https://example.org/a?x=1&y=2');
+  });
+
+  it('reads the real href, emits it decoded once, and compares paths case-sensitively (#2853)', () => {
+    expect(htmlToPlainText('<a data-href="https://bank.example" href="https://evil.example">Bank</a>'))
+      .toBe('Bank (https://evil.example)');
+    expect(htmlToPlainText('<a title="x href=https://a.example" xlink:href="https://b.example" href="https://c.example/">C</a>'))
+      .toBe('C (https://c.example/)');
+    expect(htmlToPlainText('<a href="https://example.org/form?draft=42&#38;mode=edit">form</a>'))
+      .toBe('form (https://example.org/form?draft=42&mode=edit)');
+    expect(htmlToPlainText('<a href="https://example.org/a?x=1&amp;amp;y">a</a>'))
+      .toBe('a (https://example.org/a?x=1&amp;y)');
+    expect(htmlToPlainText('<a href="https://example.org/Form.pdf">https://example.org/form.pdf</a>'))
+      .toBe('https://example.org/form.pdf (https://example.org/Form.pdf)');
+    expect(htmlToPlainText('<a href="https://EXAMPLE.org/f">https://example.org/f</a>')).toBe('https://example.org/f');
+    expect(htmlToPlainText('<a href="mailto:ada@example.com">Ada (mailto:ada@example.com)</a>'))
+      .toBe('Ada (mailto:ada@example.com)');
+  });
+
+  it('reads the whole opening tag and an unquoted value that contains = (#2853)', () => {
+    expect(htmlToPlainText('<a title="Step 1 > Step 2" href="https://example.org/form">Form</a>'))
+      .toBe('Form (https://example.org/form)');
+    expect(htmlToPlainText("<a title='a > b' href='https://example.org/f'>F</a>")).toBe('F (https://example.org/f)');
+    expect(htmlToPlainText('<a href=https://example.org/form?id=42>Form</a>'))
+      .toBe('Form (https://example.org/form?id=42)');
+    // Trailing punctuation on the visible URL still counts as already shown.
+    expect(htmlToPlainText('<a href="https://example.org/f">https://example.org/f!?</a>'))
+      .toBe('https://example.org/f!?');
+    // A URL that itself ends in punctuation matches exactly, so it is not printed twice.
+    expect(htmlToPlainText('<a href="https://example.org/search?q=hello!">https://example.org/search?q=hello!</a>'))
+      .toBe('https://example.org/search?q=hello!');
+    expect(htmlToPlainText('<a href="https://example.org/s?q=a.">https://example.org/s?q=a.</a>'))
+      .toBe('https://example.org/s?q=a.');
+  });
+
+  it('matches a trailing (URL) group with parentheses in linear time (#2853)', () => {
+    const wiki = 'https://en.wikipedia.org/wiki/Foo_(bar)';
+    expect(htmlToPlainText(`<a href="${wiki}">Foo (${wiki})</a>`)).toBe(`Foo (${wiki})`);
+    const start = Date.now();
+    const out = htmlToPlainText(`<a href="https://example.org/x">${'('.repeat(100000)}x)</a>`);
+    expect(out).toContain('(https://example.org/x)');
+    expect(Date.now() - start).toBeLessThan(2000);
+  });
+
+  it('drops javascript and data URLs and keeps the link text (#2853)', () => {
+    expect(htmlToPlainText('<a href="javascript:alert(1)">click</a>')).toBe('click');
+    expect(htmlToPlainText('<a href="data:text/html,hi">click</a>')).toBe('click');
+    // The scheme is checked after entity decoding, so an encoded javascript: href does not survive.
+    expect(htmlToPlainText('<a href="&#106;avascript:alert(1)">click</a>')).toBe('click');
+  });
+
+  it('breaks a line where a block opens directly after text (#2853)', () => {
+    const html = [
+      '<div>Thanks,',
+      '<div class="gmail_signature" data-smartmail="gmail_signature">',
+      '<div>-- </div>',
+      '<div>555-555-0100</div>',
+      '<div><a href="https://example.com/in/ada">Ada Lovelace</a></div>',
+      '</div></div>',
+    ].join('');
+    expect(htmlToPlainText(html).split('\n').map((line) => line.trim()).filter(Boolean)).toEqual([
+      'Thanks,',
+      '--',
+      '555-555-0100',
+      'Ada Lovelace (https://example.com/in/ada)',
+    ]);
   });
 });
 
