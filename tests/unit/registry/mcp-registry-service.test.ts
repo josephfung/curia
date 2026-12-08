@@ -81,10 +81,30 @@ describe('McpRegistryService', () => {
   });
 
   it('list(): secretFields shows configured=true when vault has value', async () => {
-    const svc = new McpRegistryService(makeRepo(), [ATPROTO], makeSecrets({ atproto_identifier: 'me.bsky.social', atproto_password: 'secret' }));
+    const svc = new McpRegistryService(makeRepo(), [ATPROTO], makeSecrets({
+      atproto_identifier: 'me.bsky.social',
+      atproto_password: 'pw-do-not-leak',
+    }));
     const entries = await svc.list();
     const field = entries[0]!.secretFields.find(f => f.key === 'atproto_identifier')!;
     expect(field.configured).toBe(true);
+    expect(field.preview).toBe('me.bsky.social');
+    const password = entries[0]!.secretFields.find(f => f.key === 'atproto_password')!;
+    expect(password.configured).toBe(true);
+    expect(password.preview).toBeUndefined();
+    expect(JSON.stringify(entries)).not.toContain('pw-do-not-leak');
+  });
+
+  it('list(): a declaration without an explicit secret flag never previews its value', async () => {
+    // Unvalidated config (e.g. the stale `masked: true` spelling) leaves `secret` undefined: fail closed.
+    const UNFLAGGED = {
+      name: 'unflagged', transport: 'stdio', command: './cmd', action_risk: 'low',
+      secrets: [{ key: 'api_key', label: 'API key', required: true, masked: true, inject: { env: 'API_KEY' } }],
+    } as unknown as McpStdioServerEntry; // deliberately malformed: no `secret`
+    const svc = new McpRegistryService(makeRepo(), [UNFLAGGED], makeSecrets({ api_key: 'key-do-not-leak' }));
+    const entries = await svc.list();
+    expect(entries[0]!.secretFields[0]!.preview).toBeUndefined();
+    expect(JSON.stringify(entries)).not.toContain('key-do-not-leak');
   });
 
   it('list(): requiredResolvable=false when a required secret is missing', async () => {
@@ -170,6 +190,57 @@ describe('McpRegistryService', () => {
     await svc.uninstall('google-workspace', 'actor');
     // google_oauth_client_id is also in SHARED → should NOT be deleted
     expect(secrets.delete).not.toHaveBeenCalledWith('google_oauth_client_id');
+  });
+
+  it('list(): a platform vault key is secret even when a server declares secret: false', async () => {
+    const OPEN_PLATFORM: McpStdioServerEntry = {
+      name: 'c-server', transport: 'stdio', command: './cmd', action_risk: 'low',
+      secrets: [{ key: 'openrouter_api_key', label: 'Key', required: false, secret: false, inject: { env: 'K' } }],
+    };
+    const svc = new McpRegistryService(makeRepo(), [OPEN_PLATFORM], makeSecrets({ openrouter_api_key: 'sk-live' }));
+    const [entry] = await svc.list();
+    expect(entry!.secretFields[0]).toMatchObject({ secret: true, configured: true });
+    expect(entry!.secretFields[0]).not.toHaveProperty('preview');
+  });
+
+  it('list(): a key any server declares secret is secret, with no preview, on every entry', async () => {
+    const SECRET_DECL: McpStdioServerEntry = {
+      name: 'a-server', transport: 'stdio', command: './cmd', action_risk: 'low',
+      secrets: [{ key: 'shared_key', label: 'Key', required: true, secret: true, inject: { env: 'K' } }],
+    };
+    const OPEN_DECL: McpStdioServerEntry = {
+      name: 'b-server', transport: 'stdio', command: './cmd', action_risk: 'low',
+      secrets: [{ key: 'shared_key', label: 'Key', required: true, secret: false, inject: { env: 'K' } }],
+    };
+    const svc = new McpRegistryService(makeRepo(), [SECRET_DECL, OPEN_DECL], makeSecrets({ shared_key: 'hunter2' }));
+    const entries = await svc.list();
+    for (const entry of entries) {
+      expect(entry.secretFields[0]).toMatchObject({ secret: true, configured: true });
+      expect(entry.secretFields[0]).not.toHaveProperty('preview');
+    }
+  });
+
+  it('list(): a key a skill lists in secrets, or a channel marks secret, is secret even when a server declares secret: false', async () => {
+    const OPEN: McpStdioServerEntry = {
+      name: 'c-server', transport: 'stdio', command: './cmd', action_risk: 'low',
+      secrets: [
+        { key: 'crm_api_key', label: 'CRM', required: false, secret: false, inject: { env: 'A' } },
+        { key: 'channel.sms.api_key', label: 'SMS', required: false, secret: false, inject: { env: 'B' } },
+        { key: 'display_name', label: 'Name', required: false, secret: false, inject: { env: 'C' } },
+      ],
+    };
+    const svc = new McpRegistryService(
+      makeRepo(), [OPEN],
+      makeSecrets({ crm_api_key: 'crm-live', 'channel.sms.api_key': 'sms-live', display_name: 'Ada' }),
+      () => ['crm_api_key'],
+    );
+    const [entry] = await svc.list();
+    const [crm, sms, name] = entry!.secretFields;
+    expect(crm).toMatchObject({ secret: true, configured: true });
+    expect(crm).not.toHaveProperty('preview');
+    expect(sms).toMatchObject({ secret: true, configured: true });
+    expect(sms).not.toHaveProperty('preview');
+    expect(name).toMatchObject({ secret: false, preview: 'Ada' });
   });
 
   it('uninstall(): never deletes a platform key a server also declares', async () => {

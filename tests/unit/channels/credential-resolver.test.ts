@@ -33,6 +33,24 @@ describe('channelCredentialStatus', () => {
     expect(res.fields.map(f => f.source)).toEqual(['env', 'env']);
   });
 
+  it('returns a non-secret preview and never a secret value', async () => {
+    const sms: ChannelDescriptor = {
+      name: 'sms', description: '', isToggleable: true,
+      credentialFields: [
+        { key: 'api_key', label: 'API key', secret: true },
+        { key: 'from_number', label: 'Number', secret: false },
+      ],
+      requiredSecretKeys: ['api_key', 'from_number'],
+    };
+    const res = await channelCredentialStatus({
+      secrets: fakeSecrets({ 'channel.sms.api_key': 'KEY_SUPER_SECRET', 'channel.sms.from_number': '+14165550100' }),
+      env: {},
+    }, sms);
+    expect(res.fields.find(f => f.key === 'api_key')!.preview).toBeUndefined();
+    expect(res.fields.find(f => f.key === 'from_number')!.preview).toBe('+14165550100');
+    expect(JSON.stringify(res)).not.toContain('KEY_SUPER_SECRET');
+  });
+
   it('reports missing when neither vault nor env nor config provides a required key', async () => {
     const res = await channelCredentialStatus({ secrets: fakeSecrets({}), env: {} }, signal);
     expect(res.requiredResolvable).toBe(false);

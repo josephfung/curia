@@ -10,6 +10,11 @@ export interface McpSecretFieldStatus {
   label: string;
   secret: boolean;
   configured: boolean;
+  /**
+   * The stored value when this field is not a secret (#2908). Absent for secrets: this
+   * object is what GET /api/registry/mcp returns.
+   */
+  preview?: string;
 }
 
 /** A row in mcp_server_registry, mapped to camelCase. */
