@@ -2,13 +2,13 @@
 
 ## Context
 
-After meetings — particularly those involving external participants, but sometimes key internal meetings too — the CEO wants Curia to proactively prompt for takeaways via a chat channel (Signal today, channel-agnostic by design). Based on the CEO's raw notes, Curia then executes follow-up actions: drafting emails, booking meetings, tracking commitments, doing research, or anything else within its skill set.
+After meetings — particularly those involving external participants, but sometimes key internal meetings too — the CEO wants Curia to proactively prompt for takeaways via a chat channel (Signal today, channel-agnostic by design). Based on the CEO's raw notes, Curia then carries out the follow-up actions: drafting emails, booking meetings, tracking commitments, doing research, or anything else within its skill set. The meeting-debrief agent records those actions; the coordinator does them (§6, #2431).
 
 This is Curia's first **proactive agent flow**: a specialist agent that initiates conversations rather than responding to them. It requires a new architectural primitive — **conversation claims** — that enables any agent to own a user-facing conversation thread.
 
 The feature has two distinct phases per meeting:
 1. **Debrief prompt** — Curia asks the CEO for takeaways (the trigger)
-2. **Follow-up actions** — Curia executes whatever the CEO's notes imply (the value)
+2. **Follow-up actions** — Curia does whatever the CEO's notes imply (the value): meeting-debrief records each one as a task, and the coordinator acts on it
 
 ---
 
@@ -16,12 +16,12 @@ The feature has two distinct phases per meeting:
 
 **New file:** `agents/meeting-debrief.yaml`
 
-A specialist agent triggered by a scheduler cron job. It owns the full meeting follow-up lifecycle: detect → judge → prompt → process response → execute follow-up actions.
+A specialist agent triggered by a scheduler cron job. It owns the debrief lifecycle: detect → judge → prompt → process response → record follow-up actions for the coordinator.
 
 - **Role:** `specialist`
 - **Trigger:** Declarative cron in agent YAML config (`0 7,12,16 * * *`)
-- **Skills:** Calendar, email (draft + send), scheduler, KG/memory, `claim-conversation`, `debrief-status`, plus any future MCP tools. Can post Bullpen threads for cross-specialist work (see Section 6).
-- **Persona:** Speaks as the coordinator's voice (all outbound messages go through OutboundGateway and maintain unified persona)
+- **Pinned tools:** `calendar-list-events` (detection only), `entity-context`, `contact-lookup`, `memory-query`, `memory-store`, the `task-*` tools, `bullpen`, `date-resolve`, `config-store`, `context-bridge-clear` and `scheduler-report`; `allow_discovery: false`. It holds no email-draft, send or calendar-write tool (#2431).
+- **Persona:** Its messages to the principal go through the coordinator on a Bullpen thread (§5), so they keep the unified persona
 
 ### Scheduler integration
 
@@ -95,9 +95,10 @@ Each meeting that warrants a debrief is one task:
 
 Follow-up actions discovered from a CEO reply become **child tasks**
 (`parent_task_id` = the debrief task, `tag = ['debrief-followup']`): work Curia
-does inline is recorded as a completed child; a call only the CEO can make is an
-open `owner='ceo'` child; third-party-blocked work is an open `owner='external'`
-child.
+should do is an open child owned by the coordinator (`target_agent_id:
+'coordinator'`, `owner='curia'`, `wake_at` now; see §6); a call only the CEO can
+make is an open `owner='ceo'` child; third-party-blocked work is an open
+`owner='external'` child.
 
 ### Detection cadence
 
@@ -240,32 +241,40 @@ When the CEO responds (routed via context bridge delegation to meeting-debrief),
 - Entity-enriched attendee profiles (roles, org affiliations, KG facts, preferences)
 - The CEO's raw notes/takeaways
 
-**Action execution:** No fixed categories or classifier. The agent's LLM reads the notes in context and uses its full skill set to execute whatever follow-up actions are implied. Examples:
+### Debrief records, the coordinator acts (#2431)
 
-- "Send Sarah the proposal" → `email-draft-save` (draft-first default)
-- "Set up a follow-up next week" → `calendar-check-conflicts` + `calendar-create-event`
-- "We committed to May 15 delivery" → KG fact on relevant entities
-- "Book me a flight to Toronto for the on-site" → uses whatever travel skill/MCP is available (fails gracefully if none exists, reports back what it couldn't do)
-- "Nothing, just a check-in" → marks debrief complete, no actions
+No fixed categories or classifier: the agent's LLM reads the notes in context and sorts each part (Step D2):
 
-**Cross-specialist work via Bullpen:** For actions that require other specialist agents (e.g., "look into their competitor landscape" → needs the research-analyst), the meeting-debrief agent posts a Bullpen discussion thread mentioning the research-analyst: "Need competitor landscape research for Meridian. Context: [meeting summary]." The BullpenDispatcher delivers this as an `agent.task` (reply-expected) to the research-analyst. The coordinator can observe the thread but doesn't need to be the bottleneck. Results come back in the Bullpen thread, and the meeting-debrief agent incorporates them into its follow-up summary to the CEO. This uses the existing inter-agent collaboration pattern rather than routing everything through the coordinator.
+- something learned ("they're exploring a Q4 pilot") → a KG fact, stored now with `memory-store`;
+- something Curia should do (an email or draft, a meeting, a booking, research, anything else) → a **follow-up for the coordinator**;
+- a call only the principal can make → an open `owner='ceo'` child task, which surfaces in their "For you to do";
+- work blocked on a third party → an open `owner='external'` child with `waiting_on_contact_id` (or `waiting_on_text`);
+- "Nothing, just a check-in" → no actions; the debrief is closed.
 
-**Draft-first default:** All emails are saved as drafts unless the CEO explicitly says "send" or "reply now." Outbound content filter still applies regardless.
+Each follow-up is one `task-create`, a child of the debrief (`tag = ['debrief-followup']`) created with `target_agent_id: 'coordinator'`, `owner: 'curia'` and `wake_at` now. `task-create`'s cross-agent ownership (#880) makes the coordinator the task's owner and the receiver of its wakes, while `created_by` keeps meeting-debrief as the creator. The scheduler's 30-second poll wakes the coordinator on it shortly, and the coordinator does the work with its full toolset: delegating a draft to ceo-inbox (so it lands in the principal's mailbox) or a booking to calendar, the browser through discovery, `email-send`. The task's progress note, which a task wake carries (title and notes, not the description), holds the principal's words for the action verbatim, the contact ids and dates meeting-debrief resolved, and when to report: "Tell the principal the outcome" when it holds something they don't know yet (a booking's confirmed time, a reply), otherwise "Tell the principal only if it can't be done". meeting-debrief never does the action itself. Who an email comes from is the principal's standing preference (office identity `behavioralPreferences`), which every agent and the voice runtime already receive.
 
-**Confirmation message:** After processing, the agent summarizes what it's doing on the same thread:
+**Why.** When meeting-debrief executed follow-ups itself, two things went wrong:
 
-> "On it:
-> 1. Drafting follow-up email to Sarah with the proposal (check your drafts)
-> 2. Finding a 30-min slot with Meridian next week
-> 3. Noted: delivery commitment to Meridian by May 15
-> 4. Kicked off research on Meridian's competitor landscape — I'll send findings when ready
-> Anything to adjust?"
+1. **Drafts landed where the principal never sees them.** Its `email-draft-save` writes to Curia's own mailbox; the principal's mailbox is reachable only through ceo-inbox's tools, which meeting-debrief (no discovery, no `delegate`) could not reach. Its confirmation still said "check your drafts". `email-draft-save` now names the mailbox in its result (`mailbox: "curia"`) and its description says the principal does not see the draft.
+2. **Anything beyond a draft, a calendar event or a KG fact could not be done.** "Book dinner Wednesday and invite them" needs a browser and the calendar specialist. Worse, a task wake runs in the task's source agent when that agent pins the task tools (`resolveContinuationAgent`, `selectHeartbeatCandidates`), so a follow-up meeting-debrief filed for itself woke back into meeting-debrief, which still lacked the tools and closed the task undone.
+
+**Rejected alternatives.** A runtime hand-off field on the delegate result (`agent.response.handoffs`), so the coordinator acts in the reply turn: one message fewer, but a new public event field and runtime plumbing, and it ties the reply turn up for slow work such as a browser booking. A Bullpen post to the coordinator: it works, but the request would live in a thread and a task at once; the task is the work queue.
+
+**What the principal hears.** The reply turn relays meeting-debrief's summary, which says what will happen, never that it is done:
+
+> From your [meeting title] debrief:
+> - Noted that Acme is exploring a partnership in Q4
+> - The follow-up to Sarah Chen will be in your drafts shortly
+> - I'll book a 30-min follow-up Thursday and confirm the time
+> - Left you a reminder to call David yourself
+
+The coordinator's wake turn is a scheduled run, so it sends nothing unless its progress note asks: a draft the principal asked for is silent, a booking is one message with the time. `task-complete` cancels a task's pending wakes, so work done early is not repeated; a wake left open after its turn is flagged `needs-disposition` (#1951) and surfaces to the principal rather than failing silently.
 
 The CEO can reply with corrections — the context bridge delegation keeps the thread routed to the meeting-debrief agent.
 
-**Debrief completion:** When the CEO confirms (or the debrief expires without a response), the agent:
-1. Calls `task-complete` on the debrief task (auto-cancels any pending reminder/expiry wake)
-2. Stores any durable knowledge as KG facts (commitments, outcomes, preferences learned) on relevant contact/org entities
+**Debrief completion:** Once the reply is recorded (or the debrief expires without a response), the agent:
+1. Calls `task-complete` on the debrief task with a note of what was set up (auto-cancels any pending reminder/expiry wake); its open follow-up children stay open for their owners
+2. Releases the meeting's outbound-context entries (`context-bridge-clear`) so no further reply routes back to the debrief
 
 > **Note (tasks migration, #839):** The earlier design released a conversation claim and updated scheduler-report progress here. These are superseded — see the Historical appendix.
 
@@ -330,14 +339,14 @@ These are out of scope for this feature but identified during design:
 ### Behavior tests
 - Scenario cases in `tests/scenarios/` (the 32-series covers debrief detection, reminders and replies)
 - Scenario: "A meeting with external attendees just ended. Does the agent prompt for a debrief?"
-- Scenario: "CEO provides takeaways. Does the agent execute reasonable follow-up actions?"
+- Scenario: "CEO provides takeaways. Does the agent record coordinator-owned follow-ups and close the debrief?" (32f), and the coordinator's wakes on them: a draft delegated to ceo-inbox with nothing sent (15b), a booking made through calendar with one message giving the time (15c)
 - Scenario: "CEO asks what meetings need debrief. Does the status skill return useful info?"
 
 ### Manual testing
 - Run with real calendar data and Signal channel
 - Verify the prompt message names the attendees and asks for takeaways or follow-ups
-- Verify draft emails appear in email drafts
-- Verify calendar events are created in the right time slots
+- Verify follow-up drafts appear in the principal's mailbox drafts (made by ceo-inbox on the coordinator's wake)
+- Verify calendar events are created in the right time slots (by the coordinator, through calendar)
 - Verify KG facts are stored correctly for commitments and preferences
 - Verify claims survive a server restart
 

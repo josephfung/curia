@@ -6,7 +6,7 @@ All external communication flows through a single **Coordinator agent** — the 
 
 ### How It Works
 
-1. Every inbound message routes to the Coordinator — no exceptions
+1. Every inbound message routes to the Coordinator. The one exception is web chat during Setup, which is the operator asking for help and goes to the `setup-wizard` setup guide (see Dispatch Layer below)
 2. The Coordinator decides: handle it directly (small talk, acknowledgments) or delegate to specialists
 3. Specialist agents return results to the Coordinator via the Bullpen or `agent.response`
 4. The Coordinator synthesizes results and responds in its own voice
@@ -35,6 +35,11 @@ validated originator nor `delegationOrigin` still receives the unresolved-sender
 low-trust block. Inbound channel metadata cannot supply `delegationOrigin`; the
 dispatcher strips it, the same way it strips a channel-supplied `originator`.
 Only `delegate` stamps the marker, on the specialist task.
+
+A target that is installed but was not loaded this boot (turned off in the agent
+registry, or turned on since Curia started) fails with an error saying it is
+switched off, that retrying will not help, and that the operator can turn it
+on; an unknown name still lists the specialists that exist (#2885).
 
 Each delegated specialist task emits `delegation.requester_context` with the
 identity evidence placed in the prompt: `contactId`, `channel`, `systemRole`,
@@ -213,7 +218,7 @@ Two further invariants govern the wake:
   The result is not a failure, so a coordinator that ignores the prompt can call `delegate`
   again in the same turn; the prompt is what stops that loop.
 
-The wake restores the stored `originator` (so the follow-up steps still clear the autonomy gate),
+The wake carries no `senderContext`, so its sender block is built from the stored `originator` (#2811): the principal renders as the principal (with the unauthenticated-match line when that originator was not authenticated), a contact at the tier stamped when the request arrived (`known`, `trusted` or `blocked`), and anything else (an `unknown` or missing tier, a system or agent lineage) falls back to the unresolved-sender low-trust block. The wake restores the stored `originator` (so the follow-up steps still clear the autonomy gate),
 marks itself `derived` via `wakeContext` (so the standing ladder can only downgrade authority), and
 deliberately does not carry `liveTurn` — it crosses an async boundary (#1126).
 
@@ -249,7 +254,7 @@ The `role: coordinator` field tells the dispatch layer to route all inbound mess
 
 ### Prompt assembly
 
-Behavior rules go on the highest rung that works ([ADR-046](../adr/046-agent-behavior-fix-placement.md)): code enforcement, then injection with its trigger, then the tool description, then an on-demand skill (body on activation; where guidance that depends on reading intent in free text goes, #2765), and only last the always-on `system_prompt`. Guidance that applies only on some turns rides `agent.task.turnGuidance` and is rendered at the head of that turn's user message, not the system prompt (#1959). The coordinator's `## Available Specialists` roster uses each agent's `delegate_when`, falling back to its `description`. Skill pins contribute a `## Skills` list (name + description only); bodies and member tools load on `skill-activate` or code pre-activation ([ADR-070](../adr/070-skills-load-on-demand.md)). The leading system message is only the stable prefix (identity through pinned context, including the date guardrail), so provider prompt caches can reuse it across turns. Per-turn system rows (sender context, Bullpen, resolved entities, contact history and pre-activated skill bodies) follow the conversation history, and the per-turn context (autonomy, verifications, reach, time, turn budget) is a `[Current turn context]` block at the head of the latest user message. `tests/unit/agents/prompt-budget.test.ts` budgets the always-on YAML prompt, the skill list, and local tool-definition bytes (tool pins) of the coordinator (plus its roster) and of `calendar`, `ceo-inbox`, `contacts` and `meeting-debrief`; a deployment holds its own agents to budgets with the same `measureAgentContext()` (`src/agents/prompt-budget.ts`).
+Behavior rules go on the highest rung that works ([ADR-046](../adr/046-agent-behavior-fix-placement.md)): code enforcement, then injection with its trigger, then the tool description, then an on-demand skill (body on activation; where guidance that depends on reading intent in free text goes, #2765), and only last the always-on `system_prompt`. Guidance that applies only on some turns rides `agent.task.turnGuidance` and is rendered at the head of that turn's user message, not the system prompt (#1959). The block ends with a fixed marker (`TURN_GUIDANCE_FOOTER`) so a short message that reads like framing is not taken as more guidance (#2741). The coordinator's `## Available Specialists` roster uses each agent's `delegate_when`, falling back to its `description`. Skill pins contribute a `## Skills` list (name + description only); bodies and member tools load on `skill-activate` or code pre-activation ([ADR-070](../adr/070-skills-load-on-demand.md)). The leading system message is only the stable prefix (identity through pinned context, including the date guardrail), so provider prompt caches can reuse it across turns. Per-turn system rows (sender context, Bullpen, resolved entities, contact history and pre-activated skill bodies) follow the conversation history, and the per-turn context (autonomy, verifications, reach, time, turn budget) is a `[Current turn context]` block at the head of the latest user message. `tests/unit/agents/prompt-budget.test.ts` budgets the always-on YAML prompt, the skill list, and local tool-definition bytes (tool pins) of the coordinator (plus its roster) and of `calendar`, `ceo-inbox`, `contacts` and `meeting-debrief`; a deployment holds its own agents to budgets with the same `measureAgentContext()` (`src/agents/prompt-budget.ts`).
 ### Model Routing
 
 Agents declare a capability tier rather than a specific model (see [ADR-014](../adr/014-capability-tier-model-routing.md)):
@@ -277,7 +282,9 @@ One delegated item produces one message to the principal.
 - **Borrow-then-answer** — the coordinator owns the channel. The specialist returns work internally. The coordinator composes the one reply.
 - **Transfer-ownership** — the specialist owns the channel and sends the result (Signal, SMS, Slack, or email). The coordinator does not narrate that send back on the same channel.
 
-A bullpen post from a specialist whose delegation is still `running` wakes the delegator with `originTurnOwnsReply` on that task. The wake may still reply on the thread, and a wake with no open delegation may still message the principal. It may not call `email-reply`, `email-send`, `send-draft`, `signal-send`, `sms-send`, or `slack-send`: the originating conversation sends the one reply, so the context bridge stays there. `originator` is still propagated and `liveTurn` is still omitted (#1126). The lookup reads the same running claim as in-flight delegation protection, and it is unwired when late delivery is off. A lookup error still dispatches the wake. (#1917)
+A bullpen post from a specialist whose delegation is still `running` wakes the delegator with `originTurnOwnsReply` on that task. The wake may still reply on the thread, and a wake with no open delegation may still message the principal. It may not call `email-reply`, `email-send`, `send-draft`, `signal-send`, `sms-send`, or `slack-send`: the originating conversation sends the one reply, so the context bridge stays there. `originator` is still propagated and `liveTurn` is still omitted (#1126). The lookup reads the same running claim as in-flight delegation protection, and it is unwired when late delivery is off. A lookup error still dispatches the wake. (#1917) A post from a scheduled run (`agent.discuss.senderChannelId` is `scheduler`) is never the turn a delegation waits on, so it skips the lookup and its wakes carry no `originTurnOwnsReply` (#2822).
+
+A specialist reaches the principal by asking the coordinator, not by pinning a send skill: a `bullpen-post` to `["coordinator"]` whose content starts "Please send this to the principal:" (`topic` is optional and defaults to the content's opening line). This matters on scheduled runs and Bullpen wakes, whose reply text reaches no one ([ADR-072](../adr/072-specialists-reach-the-principal-through-the-coordinator.md), [spec 05](05-error-recovery.md#explicit-no-reply-1732-1734)).
 
 Enforcement is not prompt-only. A successful human-facing send (`email-reply`, `email-send`, `signal-send`, `sms-send`, `slack-send`) sets the dispatcher reply-lock on the task in `tool.result.routingTaskId` only. The recipient matches the inbound sender, or another verified active identity of that contact, so a Signal send can lock an email task for the same person. A delegated specialist runs in a `delegate-…` conversation; `originConversationId` is the principal conversation and `routingTaskId` is the coordinator task that delegated. A direct task's `routingTaskId` is its own id. A channel-supplied `delegationOrigin` is stripped before routing, so it cannot point the lock elsewhere. Another pending task in that conversation still relays. The locked task's later `agent.response` is not delivered. Its text is filed on a closed bullpen thread (no mentions, so nobody is woken). A send to someone else does not lock. (#847, #1860)
 
@@ -303,6 +310,7 @@ allow_discovery: true    # can discover and use non-pinned skills
 schedule:
   - cron: "0 9 * * 1"
     task: "Generate weekly expense summary"
+    skills: [spreadsheet-writer]   # optional: listed skills pre-activated for this job's runs
 error_budget:
   max_turns: 20          # max LLM round-trips per task
   max_cost_usd: 1.00     # max spend per task execution
@@ -519,7 +527,7 @@ All agents receive a `## Current Date & Time` block in their system prompt on ev
 
 **All inbound messages route to the Coordinator.** The dispatch layer does not classify or route messages to specialist agents — that's the Coordinator's job. The dispatcher's responsibilities are:
 
-- Route every `inbound.message` to the Coordinator agent
+- Route every `inbound.message` to the Coordinator agent, except web chat the chat route stamped for the setup guide during Setup (#2358, [spec 18](18-onboarding.md#the-setup-guide-2358)). That turn goes to `setup-wizard` with `setupStep` naming the open Setup step, and skips everything built for a principal turn: trigger guidance, the principal backlog line, turn lanes and the intent check
 - Hold one coordinator turn at a time on a human-channel conversation (`dispatch.turnInjection`, [ADR-053](../adr/053-turn-lanes-and-mid-turn-injection.md)). On in the shipped config; `enabled: false` or omitting the key leaves it off. With the flag on, a live follow-up from the same resolved contact is drained into the turn still running, and the drain is audited as `agent.task.input_injected`. Any other arrival — a different sender, an unresolved sender, auto-generated mail, a message with scanner findings, or a synthetic wake — waits, then runs as its own turn. Scheduler, internal, bullpen, and voice turns are not laned. A waiter that has waited `laneWaitTimeoutMs` (20 minutes) logs an error and runs anyway, without taking the lane.
 - Stamp the sender's own inbound text (clipped; an email with a quoted or forwarded part cut off is marked clipped) and the inbound injection-scan finding count into trusted task metadata, stripped from channel-supplied metadata. No text is stamped when the message may carry a sign-in code (a code registered, or the lookup failed). The cross-conversation note and `turn-handoff` read only these, never task content (see *Cross-conversation awareness* above, [ADR-053](../adr/053-turn-lanes-and-mid-turn-injection.md#cross-conversation-awareness-2588)).
 - Enforce policy: rate limits, blocked senders, required approvals

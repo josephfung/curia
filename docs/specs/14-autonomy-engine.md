@@ -133,6 +133,10 @@ Recent changes:
 
 Any invocation without a valid CEO `CallerContext` fails closed.
 
+### Console
+
+The console sets the score through `PUT /api/autonomy` (recorded with `changed_by: 'web-ui'`): the Settings page's autonomy control, and the Setup page's Working style extra ([spec 18](18-onboarding.md#optional-extras), #2358). Setup offers three levels only, as a starting point: Draft only (65), Ask first (75, the default) and Spot-check (85). Full and Restricted stay in Settings. The principal is offered the level again in the first onboarding conversation.
+
 ---
 
 ## Prompt Injection

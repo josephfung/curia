@@ -305,7 +305,7 @@ The **principal** is the human Curia is built to serve — the CEO, founder, or 
 
 ### Bootstrap-time materialization
 
-The principal contact is created during the setup wizard's "About you" step (`POST /api/setup/principal`) and lives exclusively in the `contacts` table — there is no `CEO_PRIMARY_EMAIL` env var or YAML bootstrap path. `repairPrincipalMetadata` runs at every startup to fix any missing `tier='principal'` or `kind='principal'` flags on the principal row.
+The principal contact is created on the console Setup page's "Who it's for" step (`POST /api/setup/principal`, which also takes pronouns; `GET` returns the contact id; [spec 18](18-onboarding.md)) and lives exclusively in the `contacts` table — there is no `CEO_PRIMARY_EMAIL` env var or YAML bootstrap path. `repairPrincipalMetadata` runs at every startup to fix any missing `tier='principal'` or `kind='principal'` flags on the principal row.
 
 At startup, `contactService.findContactBySystemRole('principal')` is the single source of truth for resolving the principal's `contacts.id` (a UUID). All components that need to know who the principal is — the `PiiRedactor` bypass, CEO notifiers, the outbound filter, and the email adapter — read from the principal contact row rather than from config or env. The runtime caches the ID once; the principal's contact ID is immutable for a deployment, so bootstrap-time resolution is always correct — there is no per-turn refresh.
 
@@ -475,16 +475,9 @@ Stored in `contact_auth_overrides`. Explicit grants and denials that override ro
 
 ### Layer 3: Channel Trust
 
-Even if a contact's role and overrides permit an action, the originating channel's trust level must be sufficient. This uses the existing trust policy from [06-audit-and-security.md](06-audit-and-security.md#trust-gated-actions):
+Even if a contact's role and overrides permit an action, the originating channel's trust level must be sufficient. This uses the trust thresholds from [06-audit-and-security.md](06-audit-and-security.md#trust-gated-actions) (`security.trust_thresholds`: information queries 0.2, scheduling 0.3, data export and financial 0.8), checked against the message's `messageTrustScore`, of which the channel's trust level is one input.
 
-```yaml
-# config/default.yaml
-trust_policy:
-  financial_actions: high
-  data_export: high
-  scheduling: medium
-  information_queries: low
-```
+For the principal the test is not the score but whether the channel authenticated this message (GHSA-p49r-jqh2-v668): a message matching the principal's address over SMS, or email that fails SPF/DKIM/DMARC or SPF alignment, keeps the principal's identity but not their authority, and what needs that authority is confirmed on a verified channel ([06](06-audit-and-security.md#per-channel-authentication), [14](14-autonomy-engine.md#unverified-principal-requests)).
 
 When an action's trust requirement exceeds the channel's trust level, the Coordinator escalates: "Jenna asked for the Q3 financials via email. For security, I need her to confirm via Signal."
 
@@ -499,7 +492,7 @@ Role, overrides, and channel trust gate *what a contact may ask for*. **Gate C**
 
 Contacts created at `tier='unknown'` are promoted to `tier='known'` automatically, without a CEO confirmation step, via these signals (#951):
 
-1. **Correspondence** — when Curia (or the CEO) sends an outbound message to an unknown contact, the outbound gateway elevates the contact to at least `'known'` before send. Mutual communication is sufficient grounds.
+1. **Correspondence** — when Curia (or the CEO) sends an outbound message to an unknown contact, the outbound gateway elevates the contact to at least `'known'` before send. Mutual communication is sufficient grounds. A system notification (`sendNotification`, such as an operator notice) records no recipient at all, so it creates and elevates no contact ([ADR-068](../adr/068-operator-notices.md), #2710).
 2. **Domain / judgment** — a weekly LLM-judge scan and the dispatcher's scoring pipeline evaluate domain, relationship, and communication signals, elevating contacts that cross the confidence threshold. The dispatcher elevates an email sender this way only on `senderVerified` mail (SPF, DKIM and DMARC pass), since a forged From address would otherwise earn `known` (#2227).
 
    **Judgment elevation also needs a prior message and a contact record at least 24 hours old (#2500).** The dispatcher elevates by judgment only when at least one inbound message was counted before this one and the contact has been on record for 24 hours or more (`hasEarlierDayHistory` in `src/contacts/confidence-scorer.ts`). So neither the message that created the contact nor a burst of messages minutes after it can make a sender `known`. Someone who writes several times a day still elevates on the second day, because the day is measured from the contact's creation, not from the previous message. A contact created a day ago can therefore qualify on its second message, even one sent minutes after the first. When the history is missing or unreadable, the dispatcher does not elevate. Accepted limit: a contact created earlier without writing (a CC'd participant, a KG or `contact-create` record) counts from its creation.
@@ -509,7 +502,7 @@ Contacts created at `tier='unknown'` are promoted to `tier='known'` automaticall
    Evidence from the principal is unaffected and still elevates on the first message. That covers a sender on the principal's own domain, or someone the principal has written to (the #2227 check of the principal's mailbox, reasons `principal-domain` and `principal-correspondence`). It also covers correspondence elevation and domain-validated organizations. Note that correspondence elevation (item 1) fires on any outbound send to an `unknown` contact, including Curia's own autonomous reply to that contact's first message; #2500 does not change it.
 3. **One-shot backfill** — `scripts/rederive-contact-tiers.ts` (`rederive:contact-tiers`) recomputes confidence and elevates eligible `unknown` contacts historically. It applies the same `hasEarlierDayHistory` rule as of the contact's latest inbound message: at least two inbound messages, the latest a day or more after the contact was created (#2500).
 
-4. **Onboarding deep dive** — the deep dive's contacts backfill (`src/onboarding/deep-dive/backfill.ts`) creates a two-way correspondent, someone the principal has written to in the scanned window, at `known` with their message counts seeded: the same principal-correspondence evidence #2227 elevates on. A recurring-meeting attendee the principal never wrote to is created at `unknown` (#2885). As with any `known` contact, mail forging such an address gets `known` handling.
+4. **Onboarding deep dive** — the deep dive's contacts backfill (`src/onboarding/deep-dive/backfill.ts`) creates a two-way correspondent, someone the principal has written to in the scanned window, at `known` with their message counts seeded: the same principal-correspondence evidence #2227 elevates on. A recurring-meeting attendee the principal never wrote to is created at `unknown` (#2885). Only a message in the Sent folder counts as written by the principal: a From header is writable by anyone, so mail forged from the principal's address earns no one `known`. As with any `known` contact, mail forging such an address gets `known` handling. With a knowledge graph wired, the backfill also writes the scan's relationships: the principal `relates_to` each two-way correspondent (with the counts), `collaborates_with` recurring-meeting co-attendees, and each person is `member_of` their non-webmail organization.
 
 This replaced the old daily provisional→confirmed promotion sweep (retired in #955). Elevation never raises a contact to `trusted`/`principal` automatically — those require an explicit CEO grant. The CEO can also set a tier directly with `contact-set-tier`, and a weekly `scan-grant-recommendations` job surfaces scheduling-access recommendations for CEO approve/decline (#952).
 
@@ -587,26 +580,44 @@ The `sensitivity` field maps directly to channel trust requirements: `high` sens
 
 ## Contact Management Skills
 
-Contact CRUD operations are exposed as skills, invoked by the Coordinator during conversation:
+Contact operations are tools in three skill bundles, split so an agent loads only what the turn needs ([ADR-070](../adr/070-skills-load-on-demand.md), #2764). Sends to a contact by reference are in a fourth bundle, `messaging` (`signal-send`, `slack-send`, `sms-send`, `web-send`); `email-send` stays in `email`.
 
-| Skill | Description |
+**`contacts`** — records and identities:
+
+| Tool | Description |
 |---|---|
-| `contact.create` | Create a new contact (and optionally link to existing KG person node) |
-| `contact.link-identity` | Add a channel identity to an existing contact |
-| `contact.unlink-identity` | Remove a channel identity from a contact |
-| `contact.set-role` | Set or change a contact's role |
-| `contact.grant-permission` | Add a permission override (grant or deny) |
-| `contact.revoke-permission` | Remove a permission override |
-| `contact.lookup` | Look up a contact by name, role, or channel identifier |
-| `contact.list` | List contacts filtered by role, `tier`, or `kind`, with limit/offset. Default view excludes `automated` and `agent` contacts. Filtering is DB-level for performance. |
-| `contact.set-tier` | Set a contact's `tier` directly ("treat Dana as trusted"); principal-auth guarded, rejects `tier='principal'`. |
-| `contact.merge` | Merge two contacts into one (channel identities, overrides, dedup exclusions, non-conflicting canonical attributes and all contact references always; KG memory fold is best-effort — on failure the merge stays committed and the secondary node is archived). See *Merging contacts*. |
+| `contact-create` | Create a new contact (and optionally link to existing KG person node) |
+| `contact-register` | Register a sender ceo-inbox read from the principal's mail (source `agent_called`) |
+| `contact-link-identity` | Add a channel identity to an existing contact |
+| `contact-unlink-identity` | Remove a channel identity from a contact |
+| `contact-update` | Set canonical attributes (see *Writing canonical attributes*) |
+| `contact-rename` | Change a contact's display name |
+| `contact-set-role` | Set or change a contact's role |
+| `contact-lookup` | Look up a contact by name, role, or channel identifier |
+| `contact-list` | List contacts filtered by role, `tier`, or `kind`, with limit/offset. Default view excludes `automated` and `agent` contacts. Filtering is DB-level for performance. |
+
+**`contact-trust`** — tiers and permissions:
+
+| Tool | Description |
+|---|---|
+| `contact-set-tier` | Set a contact's `tier` directly ("treat Dana as trusted"); principal-auth guarded, rejects `tier='principal'`. |
+| `contact-grant-permission` | Add a permission override (grant or deny). Refused while a pending grant recommendation covers the same contact and permission: that one is answered with `approve-grant-recommendation` |
+| `contact-revoke-permission` | Remove a permission override |
+| `scan-grant-recommendations` / `approve-grant-recommendation` / `decline-grant-recommendation` | The weekly scheduling-access recommendations (#952) |
+
+**`contact-upkeep`** — duplicates and identity status:
+
+| Tool | Description |
+|---|---|
+| `contact-find-duplicates` / `contact-dedup-exclude` | Find likely duplicates; mark a pair as distinct people (ADR-039) |
+| `contact-merge` | Merge two contacts into one (channel identities, overrides, dedup exclusions, non-conflicting canonical attributes and all contact references always; KG memory fold is best-effort — on failure the merge stays committed and the secondary node is archived). See *Merging contacts*. |
+| `contact-set-identity-status` | Mark an identity `active`, `defunct` or `bounced` |
 
 All contact mutations are audit-logged. The Coordinator confirms changes with the CEO before writing:
 
 > Coordinator: "I'll add Jenna's personal phone (+15550002222) to her contact. Confirmed?"
 > CEO: "Yes"
-> → `contact.link-identity` invoked
+> → `contact-link-identity` invoked
 
 ### Merging contacts
 
@@ -671,7 +682,7 @@ Both events are audit-logged before delivery (write-ahead, per [06-audit-and-sec
 |---|---|
 | **01 — Memory System** | Contact records link to KG person nodes via `kg_node_id`. Structured name fields (`given_name`, `family_name`, `preferred_name`) are KG node properties. The contact table is an index, not a duplicate of KG data. |
 | **02 — Agent System** | Coordinator receives enriched messages with contact context. Role and permissions are included in the Coordinator's system prompt context for each conversation. Specialist agents never see external contact info directly. |
-| **03 — Skills & Execution** | Contact management operations (`contact.create`, `contact.link-identity`, etc.) are skills with manifests in `skills/contact/`. |
+| **03 — Skills & Execution** | Contact management operations (`contact-create`, `contact-link-identity`, etc.) are tools in the `skills/contacts/`, `skills/contact-trust/` and `skills/contact-upkeep/` bundles. |
 | **04 — Channels** | Channel adapters produce `InboundMessage` with `sender_id`. The contact resolver in the dispatch layer enriches this before routing to the Coordinator. Email adapter extracts To/CC participants into `metadata.participants`. |
 | **05 — Error Recovery** | Contact resolution and authorization check failures are handled as `AgentError` types. If the contacts DB is unreachable, the resolver degrades gracefully: messages are tagged as `resolution_failed` and treated as unknown senders (safe default). Error budgets from spec 05 apply to contact management skills. |
 | **06 — Audit & Security** | Every identity resolution is audit-logged. Failed resolution attempts are logged for security review. Authorization decisions (allow/deny/escalate) are audit-logged via the `authorization.decision` bus event (#1379) — the dispatcher emits after `AuthorizationService.evaluate` (Gate-1 + three-layer), the execution layer emits for Gate C on skills, and the dispatch layer also emits Gate C for the auto-reply relay (`action: 'dispatcher-relay'`, #1733); all flow to `audit_log` through the write-ahead bus hook. The per-channel sender allowlist from spec 04 is fully superseded by contact resolution once the contacts system is deployed — all channels use the contact resolver, and the old allowlist config is ignored. |
@@ -694,7 +705,7 @@ The migration depends on `kg_nodes` existing (for the foreign key), so it must r
 ## Security Considerations
 
 - **No PII in logs** — contact display names and channel identifiers are audit-logged (they're operational data), but raw message content from unknown senders is redacted per [06-audit-and-security.md](06-audit-and-security.md#redaction).
-- **Spoofing defense** — a spoofed email From header might match a known contact's email, but the email channel's low trust level prevents consequential actions. The Coordinator will ask for Signal/CLI confirmation before acting on sensitive requests from email.
+- **Spoofing defense** — a spoofed email From header might match a known contact's email, but the email channel's low trust level prevents consequential actions. The Coordinator will ask for Signal/CLI confirmation before acting on sensitive requests from email. A spoofed From or SMS caller id that matches the **principal** resolves to the principal's contact but carries no principal authority: only Signal, Slack, the web console, the local CLI, a voice session that authenticated the caller, and email passing SPF, DKIM and DMARC with SPF aligned to the From domain do (GHSA-p49r-jqh2-v668; [06](06-audit-and-security.md#per-channel-authentication)).
 - **Impersonation on new channels** — someone claiming to be a known contact on a new channel identity is `self_claimed` (unverified) until the CEO confirms. The Coordinator never auto-promotes self-claimed identities.
 - **Auto-elevation of unknown contacts** — contacts created at `tier='unknown'` are elevated to `tier='known'` through correspondence (the outbound gateway bumps the tier on send), domain/judgment signals (a weekly LLM-judge scan plus the dispatcher scoring pipeline), and a one-shot `rederive:contact-tiers` backfill (#951). Elevation never reaches `trusted`/`principal` automatically — those require an explicit CEO grant. This replaced the old provisional→confirmed promotion sweep and `contact-register`'s former auto-promotion (#955); the skill itself remains, for ceo-inbox's sender registration (see the source table above). Self-claimed channel identities are still never auto-verified — elevation acts on the contact's tier, not on identity verification.
 - **Contact deletion** — removing a contact also cascades to channel identities and auth overrides (ON DELETE CASCADE). The KG person node is not deleted — it retains historical facts even if the contact record is removed.

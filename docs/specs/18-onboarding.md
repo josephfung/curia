@@ -47,7 +47,7 @@ Fails fast with a one-line message and install link if any are missing:
 |------|-------|
 | `docker` | `docker info` exits 0 |
 | `docker compose` | `docker compose version` exits 0 |
-| `node` | `node --version` ≥ 24 |
+| `node` | `node --version` ≥ 26 |
 | `pnpm` | `pnpm --version` exits 0 |
 | `openssl` | `command -v openssl` (used for CSPRNG secret generation) |
 
@@ -243,14 +243,14 @@ The setup agent as a help panel; it never drives Setup.
 
 ## Layer 3 — `setup-wizard` specialist agent (v0.2.0)
 
-A delegated specialist that owns the conversational first-experience after
-the form wizard exits, and that the coordinator re-invokes for any "help me
-set up X" request thereafter.
+A specialist that answers web chat as the setup guide while Setup runs (below),
+and that the coordinator delegates any "help me set up X" request to thereafter.
 
 ### Delegation model
 
-`setup-wizard` is a specialist — not a user-facing agent. The coordinator
-remains the only voice. The specialist's output is paraphrased and relayed
+`setup-wizard` is a specialist. Outside Setup it is not user-facing: the coordinator
+remains the only voice. The one exception is the Setup page, where web chat reaches it
+directly as the setup guide ([below](#the-setup-guide-2358)). The specialist's output is paraphrased and relayed
 by the coordinator, following the same pattern as `research-analyst`. The
 coordinator's `${available_specialists}` injection picks it up automatically
 from [agents/setup-wizard.yaml](../../agents/setup-wizard.yaml).
@@ -284,7 +284,7 @@ The v0.2.0 prompt replaces the fixed 4-turn interview script with an
 
 The catalog of setup tasks (`skills/setup/tools/setup-status/catalog.yaml`) is owned
 by the skill bundle. Since #2358 it lists the operator's Setup steps only: required
-steps (Who it's for, Curia's name, Email, Messaging, Voice, Email & calendar) and
+steps (Who it's for, Curia's name, Email, Messaging, Voice, Email & calendar, Google Workspace) and
 optional extras. `src/setup/checklist.ts` runs each task's check, and both the console
 (`GET /api/setup/checklist`) and `setup-status` read that one computation, including
 `setup_complete`: true when every required step is done, which unlocks the last step
@@ -439,8 +439,10 @@ Otherwise, under a transaction-scoped advisory lock (two presses serialize, and 
 sees `already_started`), Start:
 
 1. **Holds triage** (below).
-2. **Enables what onboarding needs:** the Email triage agent (`ceo-inbox`) and the `ceo-inbox`,
-   `learning` and `tasks` bundles. If the running process did not load any of them at boot
+2. **Enables what onboarding needs:** the Email triage agent (`ceo-inbox`), the `calendar` agent
+   (enabled here rather than when a mailbox connects, since agents load only at boot; until a
+   mailbox connects its tools say none is connected, #2885) and the `ceo-inbox`, `learning-jobs`,
+   `learning-digest` and `tasks` bundles. If the running process did not load any of them at boot
    (whether this start or an earlier one enabled it), Curia restarts after it replies, and the
    wakes below are set a minute ahead so they fire on the new process. The console waits for
    the restart as Apply & restart does.
@@ -671,7 +673,11 @@ Code in `src/onboarding/deep-dive/` (its README documents each heuristic); desig
 - **The scan.** Metadata only (participants, subjects, folders, event times), paced at one
   request a second with the Nylas backoff on a 429, and capped so it stays inside the free-tier
   limits: 90 days (the voice sample comes from older sent mail), 15,000 messages, 1,500
-  requests, and a bounded sample of sent bodies for voice (`limits.ts`). Hitting a cap ends that step as truncated, not failed; the coverage is
+  requests, and a bounded sample of sent bodies for voice (`limits.ts`). The voice sample (and
+  the calibration's replies) prefer Sent mail from before 30 November 2022 (`VOICE_PRE_AI_CUTOFF`,
+  the day ChatGPT was released), so the guide learns the principal's own writing; with none that
+  old, the oldest Sent mail is used (#2799). Only Sent-folder mail counts as the principal's, so a
+  spoofed From earns no correspondent standing (#2885). Hitting a cap ends that step as truncated, not failed; the coverage is
   recorded and the drafts say so.
 - **The history summary.** `/meetings/onboarding/deep-dive/history-summary.md`: correspondents,
   unopened mail, hand-offs, recurring meetings, where time went, each item with evidence ids. It
@@ -680,7 +686,12 @@ Code in `src/onboarding/deep-dive/` (its README documents each heuristic); desig
 - **Contacts backfill.** Two-way correspondents (at least three messages, one each way) and
   attendees of recurring meetings the principal organised or accepted, minus the principal's own
   addresses and automated or bulk senders. At most 150, highest volume first, created through
-  the email adapter's path so dedup and organisation routing apply.
+  the email adapter's path so dedup and organisation routing apply. Two-way correspondents start
+  `known` (the principal has written to them) with the summary's message counts seeded; a
+  recurring-meeting attendee the principal never wrote to stays `unknown`. With a knowledge
+  graph the backfill also writes principal → correspondent (`relates_to`), principal →
+  recurring co-attendee (`collaborates_with`) and person → organisation (`member_of`, non-webmail
+  domains) edges, existing contacts included (#2885).
 - **The drafts.** One powerful-tier call each, under `/meetings/onboarding/deep-dive/`:
   `working-rules.md`, `priorities.md` and `writing-voice.md`. They use what the principal has said so far and flag
   conflicts with what each would change (#2887: working rules against preferences and the rules documents,

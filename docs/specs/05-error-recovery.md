@@ -163,7 +163,7 @@ A `known_failures` table records tool + error-type combinations that consistentl
 
 - Failed jobs are marked `status: failed` with error details in `last_error`
 - Recurring jobs continue on their next schedule despite failures (don't block the cron)
-- After 3 consecutive failures, the job is marked `status: suspended` and the user is notified via the alert channel
+- After 3 consecutive failures, the job is marked `status: suspended` and the operator is emailed directly by `SuspensionNotifier` (`schedule_suspended`, outside the LLM pipeline; the principal when no operator is set, [ADR-068](../adr/068-operator-notices.md), [spec 07](07-scheduler.md))
 - Manual resume: user can unsuspend via CLI or HTTP API
 
 ### Database Unavailable

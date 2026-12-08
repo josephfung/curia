@@ -157,6 +157,25 @@ remove the key, approved or not. The key is matched case-insensitively and any v
 (fail closed); `src/memory/console-only-docs.ts` holds the reader, and code that relies on a
 document being console-owned checks the mark with `isConsoleOnlyMarked`.
 
+**The priorities document (#2362).** `/shared/principal/priorities.md` holds the principal's
+current priorities ([ADR-069](../adr/069-principal-priorities-record.md)). The coordinator
+declares it in `pinned_context`, which puts it in view every turn and is the coordinator's
+permission to write it (ADR-056); a principal voice call reads it once at call start (#2363).
+`doc-write` gives it standard frontmatter (`src/memory/priorities-doc.ts`): a create starts with
+`title: Priorities`, `as_of` (today), `past` (`/meetings/principal/priorities-past.md`, the durable
+home for superseded priorities, outside the `/shared/` guard) and a `format` line (each priority a
+`##` section with why it matters; update `as_of` on every change; move superseded ones to `past`,
+never delete them). Keys the caller gives win. A `replace` that sends frontmatter keeps the stored
+values of those four keys it leaves out. The deep dive drafts its first version ([spec 18](18-onboarding.md#the-deep-dive-2362)).
+
+**The writing style document.** `/shared/principal/writing-style.md` holds how the principal
+writes ([ADR-071](../adr/071-retire-executive-profile-for-writing-style-document.md)); see
+[spec 13](13-office-identity.md#writing-voice-learning).
+
+A pinned document whose body is blank renders in `pinned_context` as "_Exists, but has no
+content yet._", decided from the body rather than the OKF text, which always carries
+frontmatter (#2756).
+
 **Publishing to Google Docs (#2758).** A document becomes a formatted Google Doc through
 `doc-publish-google` (a standalone tool, `action_risk: low`, reached through discovery rather than
 the auto-pin). The document stays the source of truth; the Doc is a formatted copy:
