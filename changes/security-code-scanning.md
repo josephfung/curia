@@ -1,3 +1,4 @@
 ### Security
 
 - **cross-spawn** — override pinned to ^7.1.2, clearing a CRITICAL Windows command-injection advisory (CVE-2026-137199).
+- **minimatch** — override floor raised to 11.0.10, clearing a LOW matcher-cache poisoning advisory (CVE-2026-141514).
