@@ -119,7 +119,8 @@ describe('ImageGenerateHandler', () => {
     expect(body.model).toBe('gpt-image-2');
     expect(body.prompt).toBe('a mountain at sunset');
     expect(body.size).toBe('1536x1024');
-    expect(body.quality).toBe('high');
+    // 'medium', not 'high': high took ~80s live, past a 55s abort (#2582).
+    expect(body.quality).toBe('medium');
     // GPT Image models reject `style` outright (#2326) — it must not be sent.
     expect(body).not.toHaveProperty('style');
     expect(body.n).toBe(1);
@@ -158,18 +159,20 @@ describe('ImageGenerateHandler', () => {
     expect(body).not.toHaveProperty('style');
   });
 
-  it('maps legacy DALL-E quality values to the GPT Image vocabulary', async () => {
+  it('maps legacy DALL-E quality and size values to the GPT Image vocabulary', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(okJson(makeB64Response()))
       .mockResolvedValueOnce(okJson(makeB64Response()));
 
-    await handler.execute(makeCtx({ prompt: 'one', quality: 'hd' }));
-    await handler.execute(makeCtx({ prompt: 'two', quality: 'standard' }));
+    await handler.execute(makeCtx({ prompt: 'one', quality: 'hd', size: '1792x1024' }));
+    await handler.execute(makeCtx({ prompt: 'two', quality: 'standard', size: '1024x1792' }));
 
     const first = JSON.parse((fetchSpy.mock.calls[0]![1] as RequestInit).body as string);
     const second = JSON.parse((fetchSpy.mock.calls[1]![1] as RequestInit).body as string);
     expect(first.quality).toBe('high');
+    expect(first.size).toBe('1536x1024');
     expect(second.quality).toBe('medium');
+    expect(second.size).toBe('1024x1536');
   });
 
   it('passes arbitrary size and quality values through without validation', async () => {
