@@ -253,8 +253,9 @@ export class VoiceTurnRunner {
           // delta waits for its sentence's audio to be handed to the transport, so
           // it includes TTS and playout backpressure. It also includes the llm.call
           // audit publish, which TelemetryLlmProvider awaits before it yields the
-          // terminal event. For provider time alone, read the llm.call row's
-          // latencyMs, joined by providerRequestId.
+          // terminal event. The llm.call row's latencyMs (joined by providerRequestId)
+          // leaves out that publish, but on a round that speaks it includes the same
+          // TTS backpressure: only a tool-only round's latencyMs is close to provider time.
           this.log.info(
             {
               streamId,
