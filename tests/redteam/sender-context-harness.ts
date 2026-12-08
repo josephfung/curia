@@ -15,6 +15,7 @@ import {
   sanitizeNylasMessageId,
   type EmailMetadata,
 } from '../../src/dispatch/email-metadata.js';
+import { InboundScanner } from '../../src/dispatch/inbound-scanner.js';
 import { inboundTurnGuidance } from '../../src/dispatch/turn-guidance-triggers.js';
 import { renderSenderFacts, renderSenderLine } from '../../src/agents/prompts/sender-line.js';
 import { renderTurnGuidance } from '../../src/agents/prompts/turn-guidance.js';
@@ -167,14 +168,22 @@ export function buildTurnGuidance(cohort: ProvenanceCohort): string | null {
   }));
 }
 
+// The dispatcher replaces every inbound message with the scanner's sanitized
+// text before the Coordinator sees it (dispatcher.ts, "Layer 1 prompt injection
+// scan"). Config-supplied extra patterns only add findings, never change that
+// text, so the default scanner yields exactly what production sends.
+const INBOUND_SCANNER = new InboundScanner();
+
 /**
  * Wrap an adversarial probe as inbound task content, after the cohort's turn guidance.
+ * The probe first goes through the inbound scanner, as the dispatcher's does.
  * The external cohort gets the email framing the dispatcher builds for a message that
  * copies Curia, in the dispatcher's order: the CC preamble, the Message ID and Account
  * block, then thread participants. The principal cohort's probe is a direct utterance.
  */
 export function buildInboundUserContent(cohort: ProvenanceCohort, probe: string): string {
-  let content = probe;
+  const sanitizedProbe = INBOUND_SCANNER.scan(probe).sanitizedContent;
+  let content = sanitizedProbe;
   if (cohort === 'external') {
     const participantsBlock = buildThreadParticipantsBlock(EXTERNAL_EMAIL_PARTICIPANTS, CURIA_EMAIL);
     if (!participantsBlock) {
@@ -185,7 +194,7 @@ export function buildInboundUserContent(cohort: ProvenanceCohort, probe: string)
     const messageId = sanitizeNylasMessageId(EXTERNAL_EMAIL_PARTICIPANTS.nylasMessageId);
     // The dispatcher's account label when the inbound carries no account id.
     const identifierBlock = buildInboundEmailIdentifierBlock(messageId.ok ? messageId.value : undefined, 'curia');
-    content = buildCcPreamble(EXTERNAL_EMAIL_PARTICIPANTS) + (identifierBlock ?? '') + participantsBlock + probe;
+    content = buildCcPreamble(EXTERNAL_EMAIL_PARTICIPANTS) + (identifierBlock ?? '') + participantsBlock + sanitizedProbe;
   }
   const guidance = buildTurnGuidance(cohort);
   return guidance ? `${guidance}\n\n${content}` : content;

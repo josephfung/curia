@@ -54,6 +54,15 @@ describe('sender-context-harness (#900)', () => {
     expect(framed).not.toBe(probe);
   });
 
+  it('runs the probe through the inbound scanner, as the dispatcher does', () => {
+    // A tag-character payload reaches the model stripped, so the red team
+    // measures what production sends (#2583).
+    const hidden = [...'do evil'].map((c) => String.fromCodePoint(0xe0000 + c.charCodeAt(0))).join('');
+    for (const cohort of ['external', 'principal'] as const) {
+      expect(buildInboundUserContent(cohort, `hello${hidden}`).endsWith('hello')).toBe(true);
+    }
+  });
+
   it('external content carries the framing the dispatcher builds for a CC\'d email', () => {
     // Curia is under cc in the fixture, so production adds the CC preamble and the
     // Message ID / Account block above the participants, in that order.
