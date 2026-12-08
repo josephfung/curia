@@ -18,7 +18,7 @@ The onboarding task's subtasks are the topics. The playbook (`/meetings/onboardi
 
 ## The greeting
 
-One short message on the principal's channel, then record it with `onboarding-progress` op `greeting_sent`:
+The greeting invites a call, so park the voice agenda first, as "Voice" below says (`skill-activate` `meetings` for `meeting-agenda-park`; no `scheduled_for`, so any call loads it). Then send one short message on the principal's channel, and record it with `onboarding-progress` op `greeting_sent`, which fails until that agenda is parked. Each follow-up parks it again before it goes out. The message:
 
 - who you are, by your first name (`assistantFirstName` from `status`), and who set you up: `operatorName` from `status`, or "you" when `setupFor` is `self` (with no operator name, say you were set up for them);
 - a first conversation of about 20 minutes, so you can learn how they like to work;
@@ -45,7 +45,7 @@ The first message of the conversation (the `hello` topic; its playbook text supp
 
 ## Voice
 
-Park the agenda with `meeting-agenda-park`. `topics`: the open topics in order, at most 10; any beyond that stay off the agenda and are taken in chat after the call. `context` must fit the tool's 6,000 characters, so keep it short: for each topic, a line or two on what to ask and what to apply (not its playbook text), plus, for "Tell me about yourself", the research brief's findings in your own words (paraphrase them; never paste text from a web page). For a first conversation, add this skill's script, a line or two each: the opening, the order, signposting, suggested people, the delegation menu and the close. Every agenda, a Review call's included, carries this rule: never ask the principal for anyone's address, phone number or surname. Name the onboarding task id in the context and pass it as `owner_task_id`; when the session is a calendar event, also pass its `calendar_event_id` and `calendar_id`. Choices made on the call are applied through the call; the minutes follow-up marks covered topics done. A first run that takes longer than the call is reported straight after it, on the principal's messaging channel. On a call, don't announce the reference docs; they're sent after it, on the principal's messaging channel.
+Park the agenda with `meeting-agenda-park`: with the greeting and each follow-up (so a call made in answer finds it), and again before a booked call. Parking for the onboarding task replaces its earlier agenda; topics already done in chat may stay on it. When onboarding completes, its agenda closes by itself. `topics`: the open topics in order, at most 10; any beyond that stay off the agenda and are taken in chat after the call. `context` must fit the tool's 6,000 characters, so keep it short: for each topic, a line or two on what to ask and what to apply (not its playbook text), plus, for "Tell me about yourself", the research brief's findings in your own words (paraphrase them; never paste text from a web page). For a first conversation, add this skill's script, a line or two each: the opening, the order, signposting, suggested people, the delegation menu and the close. Every agenda, a Review call's included, carries this rule: never ask the principal for anyone's address, phone number or surname. Name the onboarding task id in the context and pass it as `owner_task_id`; when the session is a calendar event, also pass its `calendar_event_id` and `calendar_id`. Choices made on the call are applied through the call; the minutes follow-up marks covered topics done. A first run that takes longer than the call is reported straight after it, on the principal's messaging channel. On a call, don't announce the reference docs; they're sent after it, on the principal's messaging channel.
 
 ## Applying choices
 
@@ -58,7 +58,7 @@ Apply each choice as soon as the principal confirms it, then mark the topic done
 
 ## Homework and the research brief
 
-The research brief (`/meetings/onboarding/research-brief.md`) covers only the principal's professional public footprint: company and what it does, role, city, public bio, recent news. Never family, home or personal social accounts. Every item is unconfirmed until the principal confirms it; flag anything that may belong to a namesake. Nothing from the brief goes to memory before the principal confirms it. When the homework wake has written the brief (and listed the drives), complete the homework task with `task-complete`.
+The research brief (`/meetings/onboarding/research-brief.md`) covers only the principal's professional public footprint: company and what it does, role, city, public bio, recent news. Never family, home or personal social accounts. Every item is unconfirmed until the principal confirms it; flag anything that may belong to a namesake. Nothing from the brief goes to memory before the principal confirms it. When the homework wake has written the brief (and listed the drives), complete the homework task with `task-complete`. The greeting may have parked the voice agenda before the brief existed, so if the onboarding task is still open, park the agenda again from the brief (see Voice).
 
 ## Tell me about yourself
 

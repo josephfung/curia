@@ -101,6 +101,87 @@ describe('AgendaStore close when the archive step fails', () => {
   });
 });
 
+describe('AgendaStore agendas of an ended owner task (#2918)', () => {
+  const endedOwners = (...ended: string[]) => ({ ownerTaskEnded: async (taskId: string) => ended.includes(taskId) });
+
+  it('is not pending: left out of the list, refused by lock, archived by the cull', async () => {
+    const store = new AgendaStore(memoryWorkingDocsRepo(NOW), createSilentLogger(), endedOwners(OWNER));
+    const ended = await store.park(input({ ownerTaskId: OWNER }), NOW);
+    const live = await store.park(input({ ownerTaskId: OTHER }), NOW);
+    const untied = await store.park(input(), NOW);
+
+    expect((await store.listPending(NOW)).map((a) => a.agendaId).sort()).toEqual([live.agendaId, untied.agendaId].sort());
+    expect(await store.lock(ended.agendaId, 's-1', NOW)).toEqual({ ok: false, reason: 'not_pending' });
+    expect(await store.cullExpired(NOW)).toBe(1);
+    expect(await store.get(ended.agendaId)).toBeNull();
+    expect(await store.get(live.agendaId)).not.toBeNull();
+  });
+
+  it('closeOwnedBy closes the owner\'s pending agendas and leaves one a call holds to settle', async () => {
+    const repo = memoryWorkingDocsRepo(NOW);
+    const store = new AgendaStore(repo, createSilentLogger());
+    const held = await store.park(input({ ownerTaskId: OWNER, title: 'Held' }), NOW);
+    expect((await store.lock(held.agendaId, 's-1', NOW)).ok).toBe(true);
+    const pending = await store.park(input({ ownerTaskId: OWNER, title: 'Pending' }), NOW);
+    const other = await store.park(input({ ownerTaskId: OTHER }), NOW);
+
+    expect(await store.closeOwnedBy(OWNER)).toBe(1);
+
+    expect(await store.get(pending.agendaId)).toBeNull();
+    expect((await store.get(held.agendaId))?.status).toBe('in_call');
+    expect((await store.listPending(NOW)).map((a) => a.agendaId)).toEqual([other.agendaId]);
+  });
+
+  it('a held agenda whose task ended during the call is closed, not returned, when the call settles', async () => {
+    let ended = false;
+    const store = new AgendaStore(memoryWorkingDocsRepo(NOW), createSilentLogger(), {
+      ownerTaskEnded: async () => ended,
+    });
+    const parked = await store.park(input({ ownerTaskId: OWNER }), NOW);
+    expect((await store.lock(parked.agendaId, 's-1', NOW)).ok).toBe(true);
+    ended = true;
+
+    expect(await store.settle(parked.agendaId, 's-1', { kind: 'return' })).toBe('settled');
+    expect(await store.get(parked.agendaId)).toBeNull();
+  });
+});
+
+describe('AgendaStore settle when the agenda was replaced mid-call (#2918)', () => {
+  const history = { sessionId: 's-1', date: NOW.toISOString(), topics: [{ topic: 'Topic', coverage: 'partial' as const }] };
+
+  it('closes the returned agenda, leaving only the newer one pending', async () => {
+    const store = new AgendaStore(memoryWorkingDocsRepo(NOW), createSilentLogger());
+    const old = await store.park(input({ ownerTaskId: OWNER, title: 'Old' }), NOW);
+    expect((await store.lock(old.agendaId, 's-1', NOW)).ok).toBe(true);
+    // Parked while the call holds the old one: supersede skips an in_call agenda.
+    const next = await store.park(input({ ownerTaskId: OWNER, title: 'New' }), NOW);
+
+    expect(await store.settle(old.agendaId, 's-1', { kind: 'return', history })).toBe('settled');
+
+    expect(await store.get(old.agendaId)).toBeNull();
+    expect((await store.listPending(NOW)).map((a) => a.agendaId)).toEqual([next.agendaId]);
+  });
+
+  it('returns it to pending with its history when nothing replaced it, or when the check fails', async () => {
+    const repo = memoryWorkingDocsRepo(NOW);
+    const store = new AgendaStore(repo, createSilentLogger());
+    const solo = await store.park(input({ ownerTaskId: OWNER }), NOW);
+    expect((await store.lock(solo.agendaId, 's-1', NOW)).ok).toBe(true);
+    expect(await store.settle(solo.agendaId, 's-1', { kind: 'return', history })).toBe('settled');
+    const returned = await store.get(solo.agendaId);
+    expect(returned?.status).toBe('pending');
+    expect(returned?.history).toHaveLength(1);
+
+    // The replaced-agenda scan cannot list: the agenda goes back to pending as before, not closed.
+    expect((await store.lock(solo.agendaId, 's-2', NOW)).ok).toBe(true);
+    const list = repo.listByPrefix.bind(repo);
+    (repo as { listByPrefix: typeof repo.listByPrefix }).listByPrefix = async () => { throw new Error('db down'); };
+    expect(await store.settle(solo.agendaId, 's-2', { kind: 'return' })).toBe('settled');
+    (repo as { listByPrefix: typeof repo.listByPrefix }).listByPrefix = list;
+    expect((await store.get(solo.agendaId))?.status).toBe('pending');
+  });
+});
+
 describe('parseAgendaDoc event fields', () => {
   it('ignores a non-UUID owner and an event id without its calendar', async () => {
     const repo = memoryWorkingDocsRepo(NOW);

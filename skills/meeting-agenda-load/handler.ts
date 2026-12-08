@@ -6,7 +6,7 @@
 // consume it — settlement after the call decides that.
 
 import type { ToolHandler, ToolContext, ToolResult } from '../../src/skills/types.js';
-import { AgendaStore, agendaSnapshot, type AgendaLockResult } from '../../src/meetings/agenda-store.js';
+import { AgendaStore, agendaSnapshot, ownerTaskEndedVia, type AgendaLockResult } from '../../src/meetings/agenda-store.js';
 import type { AgendaDoc, AgendaSnapshot } from '../../src/meetings/types.js';
 import { formatDisplayTimezone, toLocalIso } from '../../src/time/timestamp.js';
 import { isPrincipalOriginated } from '../../src/contacts/principal.js';
@@ -79,7 +79,12 @@ export class MeetingAgendaLoadHandler implements ToolHandler {
     const agendaId = typeof ctx.input.agenda_id === 'string' ? ctx.input.agenda_id.trim() : '';
     if (!agendaId) return { success: false, error: 'agenda_id is required' };
     try {
-      const store = new AgendaStore(ctx.workingDocs, ctx.log);
+      // An agenda whose owner task has ended is not offered or opened (#2918).
+      const store = new AgendaStore(
+        ctx.workingDocs,
+        ctx.log,
+        ctx.taskRepo ? { ownerTaskEnded: ownerTaskEndedVia(ctx.taskRepo) } : {},
+      );
       const now = new Date();
       // Asking again for an agenda this call already holds is not an error (#2428).
       const current = await store.get(agendaId);

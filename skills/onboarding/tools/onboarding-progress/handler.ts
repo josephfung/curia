@@ -22,6 +22,7 @@ import { isDraftsNewsOut } from '../../../../src/onboarding/drafts-announcement.
 import { DRAFT_KINDS } from '../../../../src/onboarding/deep-dive/prompts.js';
 import type { PlaybookSession, PlaybookTopic } from '../../../../src/onboarding/playbook.js';
 import type { TaskRepo } from '../../../../src/db/task-repo.js';
+import { AgendaStore, ownerTaskEndedVia } from '../../../../src/meetings/agenda-store.js';
 import type { TaskRow } from '../../../../src/db/queries/tasks.js';
 import { findOpenOnboardingTask, OPEN_STATUSES } from '../../../../src/onboarding/state.js';
 import {
@@ -393,7 +394,25 @@ async function isMailboxConnected(ctx: ToolContext): Promise<boolean> {
   }
 }
 
-async function greetingSent({ svc }: Deps): Promise<ToolResult> {
+/**
+ * The greeting invites a call, so a call must find the onboarding agenda waiting (#2918): with
+ * none parked, the call runs with no onboarding topics at all. Recording the greeting therefore
+ * needs a pending agenda the onboarding task owns. A greeting already recorded is not re-checked.
+ */
+async function greetingSent({ svc, repo, parent, ctx }: Deps): Promise<ToolResult> {
+  const state = await svc.readState();
+  if (state !== null && state.greetingSentAt === null) {
+    if (!ctx.workingDocs) return fail('greeting_sent requires the workingDocs capability to check for the voice agenda');
+    const store = new AgendaStore(ctx.workingDocs, ctx.log, { ownerTaskEnded: ownerTaskEndedVia(repo) });
+    const pending = await store.listPending(new Date());
+    if (!pending.some((a) => a.ownerTaskId === parent.id)) {
+      return fail(
+        'The greeting is not recorded yet: no voice agenda is parked for onboarding, so a call would have no topics. ' +
+        `Park it with meeting-agenda-park (owner_task_id ${parent.id}, no scheduled_for), as the onboarding skill's Voice ` +
+        'section says, then call greeting_sent again. If the greeting already went out, do not send it again.',
+      );
+    }
+  }
   const at = await svc.markGreetingSent();
   if (!at) return fail('Onboarding has no recorded state, so the greeting cannot be recorded.');
   return { success: true, data: { recorded: true } };

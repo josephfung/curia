@@ -7,6 +7,8 @@ import type { ToolContext } from '../../../../src/skills/types.js';
 import type { TaskRow } from '../../../../src/db/queries/tasks.js';
 import type { CreateTaskParams, ListTasksFilters } from '../../../../src/db/task-repo.js';
 import type { WorkingDocsRepo } from '../../../../src/db/working-docs-repo.js';
+import { AgendaStore } from '../../../../src/meetings/agenda-store.js';
+import { memoryWorkingDocsRepo } from '../../../../tests/unit/meetings/memory-working-docs-repo.js';
 
 const logger = pino({ level: 'silent' });
 const PRINCIPAL_CONTACT_ID = '00000000-0000-4000-8000-0000000000a1';
@@ -35,9 +37,10 @@ function task(p: Partial<TaskRow> & { id: string }): TaskRow {
   return { status: 'open', tags: [], parentTaskId: null, createdBy: 'onboarding', title: p.id, ...p } as TaskRow;
 }
 
-function makeWorld(opts: { withParent?: boolean; playbook?: string } = {}) {
+function makeWorld(opts: { withParent?: boolean; playbook?: string; parentId?: string } = {}) {
+  const parentId = opts.parentId ?? 'parent';
   const tasks: TaskRow[] = [];
-  if (opts.withParent ?? true) tasks.push(task({ id: 'parent', tags: ['onboarding'], status: 'waiting', waitingOnContactId: PRINCIPAL_CONTACT_ID }));
+  if (opts.withParent ?? true) tasks.push(task({ id: parentId, tags: ['onboarding'], status: 'waiting', waitingOnContactId: PRINCIPAL_CONTACT_ID }));
   let nextId = 1;
   const notes = new Map<string, string | undefined>();
   const taskRepo = {
@@ -103,7 +106,7 @@ function makeWorld(opts: { withParent?: boolean; playbook?: string } = {}) {
   store.set(
     'onboarding/state',
     JSON.stringify({
-      taskId: 'parent',
+      taskId: parentId,
       startedAt: '2026-01-01T00:00:00.000Z',
       route: 'app',
       greetingSentAt: null,
@@ -396,6 +399,39 @@ describe('onboarding-progress', () => {
       expect(result.success, event).toBe(false);
     }
     expect(w.taskRepo.updateTask).not.toHaveBeenCalled();
+  });
+
+  describe('greeting_sent needs the voice agenda parked (#2918)', () => {
+    const ONBOARDING_ID = '3c2b1a09-8f7e-4d6c-9b5a-4e3d2c1b0a99';
+    const OTHER_TASK = '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
+    const now = new Date();
+    const park = (store: AgendaStore, ownerTaskId: string) => store.park({
+      title: 'Onboarding', topics: ['Hello'], context: 'Context.', source: 'coordinator',
+      sensitivity: 'internal', ownerTaskId, expiresAt: new Date(now.getTime() + 7 * 86_400_000),
+    }, now);
+
+    it('fails with no agenda the onboarding task owns, and records once one is parked', async () => {
+      const w = makeWorld({ parentId: ONBOARDING_ID });
+      const docs = memoryWorkingDocsRepo(now);
+      const store = new AgendaStore(docs, logger);
+      await park(store, OTHER_TASK);
+
+      const refused = await w.run({ op: 'greeting_sent' }, { workingDocs: docs });
+      expect(refused.success).toBe(false);
+      expect(refused.success ? '' : refused.error).toContain(`owner_task_id ${ONBOARDING_ID}`);
+      expect((await w.service.readState())?.greetingSentAt).toBeNull();
+
+      await park(store, ONBOARDING_ID);
+      expect(await w.run({ op: 'greeting_sent' }, { workingDocs: docs })).toEqual({ success: true, data: { recorded: true } });
+      expect((await w.service.readState())?.greetingSentAt).not.toBeNull();
+    });
+
+    it('does not re-check once the greeting is recorded', async () => {
+      const w = makeWorld({ parentId: ONBOARDING_ID });
+      await w.service.markGreetingSent();
+      const again = await w.run({ op: 'greeting_sent' }, { workingDocs: memoryWorkingDocsRepo(now) });
+      expect(again).toEqual({ success: true, data: { recorded: true } });
+    });
   });
 
   it('operator_notice accepts deep_dive_delivery_failed', async () => {

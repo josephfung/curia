@@ -15,5 +15,6 @@
   "secrets": [],
   "timeout": 15000,
   "capabilities": ["workingDocs"],
+  "optional_capabilities": ["taskRepo"],
   "allowed_callers": ["coordinator"]
 }

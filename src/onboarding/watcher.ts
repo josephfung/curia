@@ -55,6 +55,15 @@ export interface OnboardingWatcherOptions {
 export const GREETING_NOT_RECORDED_NOTE =
   "The greeting hasn't been recorded as sent: send it now if it wasn't, then record it with onboarding-progress op greeting_sent";
 
+/**
+ * Wake note for a greeting follow-up. It re-parks the voice agenda too (#2918), so an agenda is
+ * ready, with its expiry pushed out, whenever the principal answers by calling in.
+ */
+export function followUpNote(n: number): string {
+  return `Send follow-up ${n} of ${GREETING_FOLLOWUPS}. Before sending it, park the voice agenda again ` +
+    '(meeting-agenda-park with owner_task_id, as the onboarding skill says for the greeting), so a call loads it';
+}
+
 export class OnboardingWatcher {
   private handle: NodeJS.Timeout | null = null;
   private tickInFlight = false;
@@ -125,7 +134,7 @@ export class OnboardingWatcher {
           const n = state.followUpsSent + 1;
           // State first: a failed write must not leave a sent follow-up uncounted (the cap would slip).
           if (!(await this.updateState(stillApplies, (s) => ({ ...s, followUpsSent: s.followUpsSent + 1, lastFollowUpAt: now.toISOString() })))) break;
-          await noteAndWakeCoordinator(this.o, task, `Send follow-up ${n} of ${GREETING_FOLLOWUPS}`);
+          await noteAndWakeCoordinator(this.o, task, followUpNote(n));
           break;
         }
         case 'idle_nudge':
@@ -264,13 +273,19 @@ function isRunInvitation(
 
 /**
  * Whether the onboarding task's next session is booked: a pending wake of the task set for later
- * than `now` (a session booked with no calendar, or a deferral), or a pending agenda it owns (a
- * session on the calendar). The idle nudge is skipped then: the quiet was agreed.
+ * than `now` (a session booked with no calendar, or a deferral), or a pending agenda it owns for a
+ * set time or a calendar event (a session on the calendar). The idle nudge is skipped then: the
+ * quiet was agreed. The agenda parked with the greeting has neither (#2918): it is ready for
+ * whenever the principal calls, not a booking, so it does not hold the nudge back.
  */
 export async function isNextSessionBooked(
   deps: {
     pool: { query: (sql: string, params: unknown[]) => Promise<{ rows: Array<Record<string, unknown>> }> };
-    listPendingAgendas: (now: Date) => Promise<ReadonlyArray<{ ownerTaskId: string | null }>>;
+    listPendingAgendas: (now: Date) => Promise<ReadonlyArray<{
+      ownerTaskId: string | null;
+      scheduledFor: string | null;
+      calendarEventId: string | null;
+    }>>;
   },
   taskId: string,
   now: Date,
@@ -288,5 +303,7 @@ export async function isNextSessionBooked(
     [taskId, now],
   );
   if (rows[0]?.['booked'] === true) return true;
-  return (await deps.listPendingAgendas(now)).some((a) => a.ownerTaskId === taskId);
+  return (await deps.listPendingAgendas(now)).some(
+    (a) => a.ownerTaskId === taskId && (a.scheduledFor !== null || a.calendarEventId !== null),
+  );
 }
