@@ -634,6 +634,9 @@ describe('VoiceTurnRunner latency telemetry (#2831)', () => {
     const { info, logger: spyLogger } = spy();
     const toolCall: ToolCall = { id: 'call_1', name: 'lookup', input: {} };
     const toolMs = 80;
+    // A stubbed clock that only the tool call advances, so host scheduling can't move the numbers.
+    let clock = 1_000_000;
+    const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => clock);
     const provider = new FakeStreamProvider([
       [textDelta('\n\n'), { type: 'tool_use', toolCalls: [toolCall], usage, provenance }],
       [textDelta('Found it.'), { type: 'message_end', content: 'Found it.', usage, provenance }],
@@ -643,20 +646,24 @@ describe('VoiceTurnRunner latency telemetry (#2831)', () => {
       model: 'm',
       logger: spyLogger,
       invokeTool: async () => {
-        await new Promise((r) => setTimeout(r, toolMs));
+        clock += toolMs;
         return { content: 'ok' };
       },
       onSpeechText: async () => {},
     });
-    await runner.runTurn({ messages: [{ role: 'user', content: 'hi' }], signal: new AbortController().signal });
+    try {
+      await runner.runTurn({ messages: [{ role: 'user', content: 'hi' }], signal: new AbortController().signal });
+    } finally {
+      nowSpy.mockRestore();
+    }
 
     expect(logged(info, 'voice llm round')[0]).toMatchObject({ round: 0, 'voice.llm_round_ttft_ms': null });
     // Round 1's clock restarts with the round: the tool's run time is not in its ttft.
-    expect(logged(info, 'voice llm round')[1]!['voice.llm_round_ttft_ms']).toBeLessThan(toolMs);
+    expect(logged(info, 'voice llm round')[1]!['voice.llm_round_ttft_ms']).toBe(0);
     const first = logged(info, 'voice first chunk')[0]!;
     expect(first).toMatchObject({ round: 1, 'voice.first_chunk_boundary': 'turn_end' });
     // Measured from round 1's first text, so the tool's run time is not in it.
-    expect(first['voice.first_sentence_wait_ms']).toBeLessThan(toolMs);
+    expect(first['voice.first_sentence_wait_ms']).toBe(0);
   });
 
   it('does not log a first chunk for the exhaustion fallback, which had no first token', async () => {
