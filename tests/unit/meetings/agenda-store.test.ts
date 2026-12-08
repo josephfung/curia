@@ -232,6 +232,32 @@ describe('AgendaStore settle when the agenda was replaced mid-call (#2918)', () 
     expect(await store.get(old.agendaId)).toBeNull();
   });
 
+  it('keeps a returned unbooked refresh when only an older booked agenda is pending', async () => {
+    const store = new AgendaStore(memoryWorkingDocsRepo(NOW), createSilentLogger());
+    const booked = await store.park(input({ ownerTaskId: OWNER, scheduledFor: new Date(NOW.getTime() + 3600_000) }), NOW);
+    const refresh = await store.park(input({ ownerTaskId: OWNER, title: 'Refresh' }), NOW);
+    expect((await store.lock(refresh.agendaId, 's-1', NOW)).ok).toBe(true);
+
+    expect(await store.settle(refresh.agendaId, 's-1', { kind: 'return', history })).toBe('settled');
+
+    expect((await store.get(refresh.agendaId))?.status).toBe('pending');
+    expect((await store.get(refresh.agendaId))?.history).toHaveLength(1);
+    expect((await store.get(booked.agendaId))?.status).toBe('pending');
+  });
+
+  it('closes an older agenda that a newer one, held by a second call, replaced', async () => {
+    const store = new AgendaStore(memoryWorkingDocsRepo(NOW), createSilentLogger());
+    const older = await store.park(input({ ownerTaskId: OWNER, title: 'A' }), NOW);
+    expect((await store.lock(older.agendaId, 's-1', NOW)).ok).toBe(true);
+    const newer = await store.park(input({ ownerTaskId: OWNER, title: 'B' }), NOW);
+    expect((await store.lock(newer.agendaId, 's-2', NOW)).ok).toBe(true);
+
+    expect(await store.settle(older.agendaId, 's-1', { kind: 'return', history })).toBe('settled');
+
+    expect(await store.get(older.agendaId)).toBeNull();
+    expect((await store.get(newer.agendaId))?.status).toBe('in_call');
+  });
+
   it('leaves one pending agenda when a park lands between settle\'s replacement check and its write', async () => {
     const repo = memoryWorkingDocsRepo(NOW);
     const store = new AgendaStore(repo, createSilentLogger());
