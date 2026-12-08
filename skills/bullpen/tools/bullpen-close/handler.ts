@@ -5,7 +5,7 @@
 // already concluded. Concluding with a message is bullpen-reply with close_after.
 
 import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skills/types.js';
-import { isToolResult, requireBullpenContext, requiredString, runBullpenTool } from '../../../_shared/bullpen.js';
+import { isToolResult, requireBullpenContext, requiredThreadId, runBullpenTool } from '../../../_shared/bullpen.js';
 
 export class BullpenCloseHandler implements ToolHandler {
   async execute(ctx: ToolContext): Promise<ToolResult> {
@@ -13,7 +13,7 @@ export class BullpenCloseHandler implements ToolHandler {
     if (isToolResult(bp)) return bp;
 
     return runBullpenTool(ctx, 'bullpen-close', async () => {
-      const threadId = requiredString(ctx, 'thread_id');
+      const threadId = requiredThreadId(ctx);
       if (typeof threadId !== 'string') return threadId;
 
       // closeThread throws if missing or if the requesting agent is not the
