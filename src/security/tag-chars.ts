@@ -11,7 +11,9 @@
 // Wales are written as U+1F3F4 (waving black flag) followed by tag letters
 // spelling the subdivision code (e.g. "gbeng") and U+E007F CANCEL TAG.
 // Well-formed sequences like that are kept whole; a tag run that is not a
-// complete flag sequence is stripped.
+// complete flag sequence is stripped. "Well-formed" is the UTS #51
+// subdivision spec: 3 to 7 lowercase tag letters or digits. Accepting any
+// printable tag character there would let a payload ride inside a fake flag.
 
 export interface TagCharStripResult {
   /** The text with tag characters removed (subdivision flags preserved). */
@@ -27,12 +29,12 @@ export interface TagCharStripResult {
   strippedCount: number;
 }
 
-// A well-formed subdivision flag (base + tag letters + CANCEL TAG), or any
-// single tag character. The flag alternative is tried first at each
+// A well-formed subdivision flag (base + 3–7 tag letters/digits + CANCEL
+// TAG), or any single tag character. The flag alternative is tried first at each
 // position, so a complete flag is consumed whole and kept; anything else
 // tag-shaped is consumed one character at a time and dropped.
 const FLAG_OR_TAG_CHAR =
-  /\u{1F3F4}[\u{E0020}-\u{E007E}]+\u{E007F}|[\u{E0000}-\u{E007F}]/gu;
+  /\u{1F3F4}[\u{E0030}-\u{E0039}\u{E0061}-\u{E007A}]{3,7}\u{E007F}|[\u{E0000}-\u{E007F}]/gu;
 
 const TAG_BLOCK_OFFSET = 0xE0000;
 const PRINTABLE_ASCII_MIN = 0x20;
