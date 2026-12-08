@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import pino from 'pino';
-import { GREETING_NOT_RECORDED_NOTE, isNextSessionBooked, OnboardingWatcher } from '../../../src/onboarding/watcher.js';
+import { followUpNote, GREETING_NOT_RECORDED_NOTE, isNextSessionBooked, OnboardingWatcher } from '../../../src/onboarding/watcher.js';
 import { readOnboardingState, writeOnboardingState, type OnboardingState } from '../../../src/onboarding/state.js';
 import { GREETING_FOLLOWUP_GAP_HOURS, ONBOARDING_CREATED_BY } from '../../../src/onboarding/constants.js';
 import { TaskTerminalStateError } from '../../../src/db/task-repo.js';
@@ -129,6 +129,9 @@ describe('OnboardingWatcher.tick', () => {
     expect(t.set).toHaveBeenCalledTimes(1);
     expect(t.enqueueTaskWake).toHaveBeenCalledTimes(1);
     expect((await readOnboardingState(t.configStore))?.followUpsSent).toBe(1);
+    // #2918: each follow-up re-parks the voice agenda, so a call made in answer still loads it.
+    expect(t.taskRepo.updateTask).toHaveBeenCalledWith('t1', { progressNote: followUpNote(1) });
+    expect(followUpNote(1)).toContain('meeting-agenda-park');
   });
 
   it('skips the action when a reply lands between the reads', async () => {
@@ -326,8 +329,16 @@ describe('isNextSessionBooked', () => {
     expect(sql).toContain('GREATEST(COALESCE(next_run_at, run_at), deferred_wake_at) > $2');
   });
 
-  it('is booked by a pending agenda the task owns, and not by another task\'s', async () => {
-    expect(await isNextSessionBooked({ pool: pool(false), listPendingAgendas: async () => [{ ownerTaskId: 't1' }] }, 't1', now)).toBe(true);
-    expect(await isNextSessionBooked({ pool: pool(false), listPendingAgendas: async () => [{ ownerTaskId: 'other' }, { ownerTaskId: null }] }, 't1', now)).toBe(false);
+  const agenda = (ownerTaskId: string | null, scheduledFor: string | null, calendarEventId: string | null) =>
+    ({ ownerTaskId, scheduledFor, calendarEventId });
+
+  it('is booked by a pending agenda the task owns for a time or an event, and not by another task\'s', async () => {
+    const booked = (agendas: ReturnType<typeof agenda>[]) =>
+      isNextSessionBooked({ pool: pool(false), listPendingAgendas: async () => agendas }, 't1', now);
+    expect(await booked([agenda('t1', '2026-11-22T15:00:00.000Z', null)])).toBe(true);
+    expect(await booked([agenda('t1', null, 'evt-1')])).toBe(true);
+    expect(await booked([agenda('other', '2026-11-22T15:00:00.000Z', 'evt-1'), agenda(null, '2026-11-22T15:00:00.000Z', null)])).toBe(false);
+    // #2918: the agenda parked with the greeting waits for any call; it books nothing, so the idle nudge still goes.
+    expect(await booked([agenda('t1', null, null)])).toBe(false);
   });
 });

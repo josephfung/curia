@@ -31,7 +31,7 @@ function ctx(
   } as unknown as ToolContext;
 }
 
-async function parkedRepo(overrides: { status?: string; expiresAt?: string; scheduledFor?: Date } = {}): Promise<{
+async function parkedRepo(overrides: { status?: string; expiresAt?: string; scheduledFor?: Date; ownerTaskId?: string } = {}): Promise<{
   repo: WorkingDocsRepo;
   agendaId: string;
   store: AgendaStore;
@@ -97,6 +97,7 @@ async function parkedRepo(overrides: { status?: string; expiresAt?: string; sche
     expiresAt: new Date(NOW.getTime() + 7 * 24 * 60 * 60 * 1000),
     role: 'Be brief.',
     scheduledFor: overrides.scheduledFor ?? null,
+    ...(overrides.ownerTaskId ? { ownerTaskId: overrides.ownerTaskId } : {}),
   }, NOW);
   if (overrides.status || overrides.expiresAt) {
     const row = docs.get(parked.path)!;
@@ -189,6 +190,17 @@ describe('meeting-agenda-load', () => {
     ));
     expect(expiredResult.success).toBe(false);
     if (!expiredResult.success) expect(expiredResult.error).toBe('That agenda has expired.');
+  });
+
+  it('refuses an agenda whose owner task has ended (#2918)', async () => {
+    const owner = '3c2b1a09-8f7e-4d6c-9b5a-4e3d2c1b0a99';
+    const { repo, agendaId } = await parkedRepo({ ownerTaskId: owner });
+    const taskRepo = { getTask: async (id: string) => (id === owner ? { status: 'done' } : null) };
+    const result = await new MeetingAgendaLoadHandler().execute({
+      ...ctx({ agenda_id: agendaId }, repo, 'session-1'),
+      taskRepo,
+    } as unknown as ToolContext);
+    expect(result).toEqual({ success: false, error: 'That agenda is not available right now.' });
   });
 
   // #2428: the call already held the agenda and kept guessing ids. Asking again

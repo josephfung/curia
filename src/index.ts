@@ -150,7 +150,8 @@ import { deleteVoiceRoom, listVoiceRooms } from './channels/voice/livekit/token.
 import { liveKitJoinUrl } from './channels/voice/livekit/server-url.js';
 import { SignalCallBridge } from './channels/voice/signal/signal-call-bridge.js';
 import { AgendaEventSync, readAgendaEvent } from './meetings/agenda-event-sync.js';
-import { AgendaStore } from './meetings/agenda-store.js';
+import { AgendaStore, ownerTaskEndedVia } from './meetings/agenda-store.js';
+import { AgendaOwnerCloser } from './meetings/agenda-owner-closer.js';
 import { wakeAgendaOwner } from './meetings/owner-wake.js';
 import { MinutesPipeline } from './meetings/minutes-pipeline.js';
 import { MeetingPipelineRecovery } from './meetings/recovery.js';
@@ -2103,8 +2104,6 @@ async function main(): Promise<void> {
   // TODO(#2839): remove with the executive_profile tables
   const writingStyleOutcome = await migrateWritingStyleFromProfile({ pool, docs: workingDocsRepo, logger });
   logger.info({ outcome: writingStyleOutcome }, 'Writing-style conversion from executive profile');
-  // #2322: parked agendas and the post-call pipeline share this store.
-  const agendaStore = new AgendaStore(workingDocsRepo, logger);
   // Who Curia contacted for a task (#2312): tools write it, and a task's rows close when it ends.
   const taskOutreachRepo = new TaskOutreachRepo(pool);
   // The principal's own company is never an outreach org domain, on either side (#2312).
@@ -2122,6 +2121,9 @@ async function main(): Promise<void> {
       })
     : undefined;
   const taskRepo = new TaskRepo(pool, bus, logger, config.timezone, workingDocsRepo, taskOutreachRepo, outboundContextService);
+  // #2322: parked agendas and the post-call pipeline share this store. An agenda whose owner
+  // task has ended is not pending (#2918), so it never preloads onto a later, unrelated call.
+  const agendaStore = new AgendaStore(workingDocsRepo, logger, { ownerTaskEnded: ownerTaskEndedVia(taskRepo) });
   // The principal's yes or no on a personal-data ask, per thread (#2312): approve/deny write
   // it, band review reads it. A yes on a strongly linked thread learns the requester onto the outreach row.
   const disclosureDecisionsRepo = new DisclosureDecisionsRepo(pool);
@@ -4156,6 +4158,9 @@ async function main(): Promise<void> {
     resumableCeilings: tasksConfig.resumableCeilings,
   });
   planFrontierSubscriber.start();
+
+  // A task that ends closes the agendas it owns (#2918).
+  new AgendaOwnerCloser({ bus, logger, store: agendaStore }).start();
 
   // The Google OAuth client id on the Nylas Google connector, read with the live key; undefined when
   // unknown. Shared by the onboarding blocked-sign-in notice and the sign-in resume subscriber.
