@@ -317,6 +317,13 @@ overrides:
   # the first release clear of both. Their declared ranges (~13.0.0, ^13.0.0) exclude it, so
   # this override is what moves them. glob@7 (rimraf@3, dev) is outside both advisory ranges.
   'glob@13': '>=14.0.6 <15'
+  # LOW CVE from Trivy, 2026-12-06 (code-scanning #436): CVE-2026-141514 (LOW, >=11.0.6
+  # <11.0.10): an options object with an own `__proto__` poisons minimatch's shared matcher
+  # cache, so a later default-options caller can get e.g. case-insensitive matching. Unpinned,
+  # every ^11 consumer (glob 14 via @fastify/static and node-pg-migrate, prod; eslint, dev)
+  # resolved 11.0.9. 11.0.10 is the first patched release. minimatch@3 (glob@7, dev) is
+  # outside the range, so the selector is scoped to 11.x.
+  'minimatch@11': '>=11.0.10 <12'
   #
   # No advisory is currently left without a clearing override. The extract-zip pair that
   # used to sit here (GHSA-7pqw-9j4j-h8q3, GHSA-jmr9-qjv8-65gv; no fixed release) left the
