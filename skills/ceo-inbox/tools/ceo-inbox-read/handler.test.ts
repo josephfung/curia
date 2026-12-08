@@ -74,7 +74,7 @@ describe('CeoInboxReadHandler', () => {
         to: [{ email: 'ceo@example.com' }],
         cc: [],
         subject: 'How to donate shares',
-        body: '<p>Complete <a href="https://example.org/form.pdf">this form (pdf)</a>.</p>',
+        body: '<p>Complete <a href="https://example.org/form.pdf?mode=edit&amp;copy=1&amp;reg=2">this form (pdf)</a>.</p>',
         date: 1_700_000_000,
         folders: ['INBOX'],
         attachments: [],
@@ -85,7 +85,8 @@ describe('CeoInboxReadHandler', () => {
       expect(result.success).toBe(true);
       const sanitized = sanitizeObjectOutput((result as { data: unknown }).data) as { body_plain: string };
       expect(sanitized.body_plain).toContain('this form (pdf)');
-      expect(sanitized.body_plain).toContain('https://example.org/form.pdf');
+      // Literal & survives the sanitizer: &copy and &reg must not decode to © and ®.
+      expect(sanitized.body_plain).toContain('(https://example.org/form.pdf?mode=edit&copy=1&reg=2)');
     });
 
     it('maps a Label_N id to its folder display name (#2035)', async () => {

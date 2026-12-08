@@ -1167,6 +1167,13 @@ function hrefKey(decoded: string): string {
   let key = decoded.trim();
   if (/^mailto:/i.test(key)) return key.slice(7).toLowerCase();
   if (key.endsWith('/')) key = key.slice(0, -1);
+  // markdown-it percent-encodes the href but shows the label decoded (café vs caf%C3%A9):
+  // compare one spelling. decodeURI leaves reserved escapes (%2F, %3F) alone; malformed ones throw.
+  try {
+    key = decodeURI(key);
+  } catch {
+    // Not valid percent-encoding: compare the text as written.
+  }
   return key.replace(/^(https?:\/\/[^/?#]*)/i, (origin) => origin.toLowerCase());
 }
 

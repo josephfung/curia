@@ -107,6 +107,16 @@ describe('htmlToPlainText', () => {
     // the bare URL's anchor text is the URL, so it is not written twice.
     const bare = 'See the form: https://example.org/form.pdf';
     expect(htmlToPlainText(markdownToHtml(bare, { wrap: true })).replace(/\s+/g, ' ').trim()).toBe(bare);
+    // Non-ASCII paths: markdown-it encodes the href and shows the label decoded; still one copy.
+    for (const url of ['https://example.org/café', 'https://example.org/日本語?q=é']) {
+      const text = `See ${url}`;
+      expect(htmlToPlainText(markdownToHtml(text, { wrap: true })).replace(/\s+/g, ' ').trim()).toBe(text);
+    }
+  });
+
+  it('keeps the URL of an anchor with no visible text, entities decoded once', () => {
+    expect(htmlToPlainText('<a href="https://example.org/a?x=1&amp;y=2"><img src="x"></a>'))
+      .toBe('https://example.org/a?x=1&y=2');
   });
 
   it('reads the real href, emits it decoded once, and compares paths case-sensitively (#2853)', () => {
