@@ -18,7 +18,7 @@ The onboarding task's subtasks are the topics. The playbook (`/meetings/onboardi
 
 ## The greeting
 
-The greeting invites a call, so park the voice agenda first, as "Voice" below says (`skill-activate` `meetings` for `meeting-agenda-park`; no `scheduled_for`, so any call loads it). Then send one short message on the principal's channel, and record it with `onboarding-progress` op `greeting_sent`, which fails until that agenda is parked. Each follow-up parks it again before it goes out. The message:
+The greeting invites a call, so park the voice agenda first, as "Voice" below says (`skill-activate` `meetings` for `meeting-agenda-park`; no `scheduled_for`, so any call loads it). Then send one short message on the principal's channel, and record it with `onboarding-progress` op `greeting_sent`, which warns if no agenda is parked. Each follow-up parks it again before it goes out. The message:
 
 - who you are, by your first name (`assistantFirstName` from `status`), and who set you up: `operatorName` from `status`, or "you" when `setupFor` is `self` (with no operator name, say you were set up for them);
 - a first conversation of about 20 minutes, so you can learn how they like to work;

@@ -117,6 +117,17 @@ describe('AgendaStore agendas of an ended owner task (#2918)', () => {
     expect(await store.get(live.agendaId)).not.toBeNull();
   });
 
+  it('counts an owner whose task read fails as live, so one bad read does not empty the call', async () => {
+    const store = new AgendaStore(memoryWorkingDocsRepo(NOW), createSilentLogger(), {
+      ownerTaskEnded: async () => { throw new Error('db down'); },
+    });
+    const agenda = await store.park(input({ ownerTaskId: OWNER }), NOW);
+
+    expect((await store.listPending(NOW)).map((a) => a.agendaId)).toEqual([agenda.agendaId]);
+    expect(await store.cullExpired(NOW)).toBe(0);
+    expect((await store.lock(agenda.agendaId, 's-1', NOW)).ok).toBe(true);
+  });
+
   it('closeOwnedBy closes the owner\'s pending agendas and leaves one a call holds to settle', async () => {
     const repo = memoryWorkingDocsRepo(NOW);
     const store = new AgendaStore(repo, createSilentLogger());

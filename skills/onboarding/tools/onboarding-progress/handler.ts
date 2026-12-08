@@ -396,26 +396,45 @@ async function isMailboxConnected(ctx: ToolContext): Promise<boolean> {
 
 /**
  * The greeting invites a call, so a call must find the onboarding agenda waiting (#2918): with
- * none parked, the call runs with no onboarding topics at all. Recording the greeting therefore
- * needs a pending agenda the onboarding task owns. A greeting already recorded is not re-checked.
+ * none parked, the call runs with no onboarding topics at all. The greeting has already gone out
+ * when this runs, so it is always recorded (refusing would leave it unrecorded and a later wake
+ * could send it twice); with no agenda parked for the onboarding task, the result tells the model
+ * to park it now.
  */
-async function greetingSent({ svc, repo, parent, ctx }: Deps): Promise<ToolResult> {
+async function greetingSent({ svc, repo, ctx }: Deps): Promise<ToolResult> {
   const state = await svc.readState();
-  if (state !== null && state.greetingSentAt === null) {
-    if (!ctx.workingDocs) return fail('greeting_sent requires the workingDocs capability to check for the voice agenda');
-    const store = new AgendaStore(ctx.workingDocs, ctx.log, { ownerTaskEnded: ownerTaskEndedVia(repo) });
-    const pending = await store.listPending(new Date());
-    if (!pending.some((a) => a.ownerTaskId === parent.id)) {
-      return fail(
-        'The greeting is not recorded yet: no voice agenda is parked for onboarding, so a call would have no topics. ' +
-        `Park it with meeting-agenda-park (owner_task_id ${parent.id}, no scheduled_for), as the onboarding skill's Voice ` +
-        'section says, then call greeting_sent again. If the greeting already went out, do not send it again.',
-      );
-    }
-  }
+  const taskId = state !== null && state.greetingSentAt === null ? state.taskId : null;
   const at = await svc.markGreetingSent();
   if (!at) return fail('Onboarding has no recorded state, so the greeting cannot be recorded.');
+  if (taskId !== null && !(await agendaParked({ repo, ctx }, taskId))) {
+    return {
+      success: true,
+      data: {
+        recorded: true,
+        warning:
+          'No voice agenda is parked for onboarding, so a call would have no topics. Park it now with ' +
+          `meeting-agenda-park (owner_task_id ${taskId}, no scheduled_for), as the onboarding skill's Voice ` +
+          'section says. Do not send the greeting again.',
+      },
+    };
+  }
   return { success: true, data: { recorded: true } };
+}
+
+/** Whether a pending agenda owned by the onboarding task exists. A failed check counts as parked (logged). */
+async function agendaParked({ repo, ctx }: Pick<Deps, 'repo' | 'ctx'>, taskId: string): Promise<boolean> {
+  if (!ctx.workingDocs) {
+    ctx.log.error({ taskId }, 'onboarding-progress: no workingDocs capability; cannot check the voice agenda');
+    return true;
+  }
+  try {
+    const store = new AgendaStore(ctx.workingDocs, ctx.log, { ownerTaskEnded: ownerTaskEndedVia(repo) });
+    const pending = await store.listPending(new Date());
+    return pending.some((a) => a.ownerTaskId === taskId);
+  } catch (err) {
+    ctx.log.error({ err, taskId }, 'onboarding-progress: checking for the voice agenda failed');
+    return true;
+  }
 }
 
 /** 1 to PEOPLE_ANSWERED_MAX strings that each look like an address; null when the input is not that. */
