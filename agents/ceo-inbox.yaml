@@ -1,5 +1,5 @@
 name: ceo-inbox
-version: "0.24.2"
+version: "0.25.0"
 role: specialist
 description: >
   Manages the principal's personal email inbox. Handles standing-rule management,

@@ -1,7 +1,7 @@
 {
   "name": "doc-write",
   "description": "Write to the OKF document workspace. Modes: `create` (new document — requires `type`, optional `body`/`frontmatter`), `append` (add content — requires `content` + `expected_version`), `replace` (swap full body — requires `body` + `expected_version`), `section-edit` (replace a `##` section's body — requires `section`, `content`), `section-delete` (remove a `##` section and its heading — requires `section`; errors if missing). Section modes take optional `expected_section_version`. Each write appends to the directory's `log.md`. On version mismatch returns `conflict: true` with the latest versions — re-read and retry. **Retention:** `/projects/…` is durable. `/scratch/<conversation-id>/…` is ephemeral — omit `ttl_days` for the scratch TTL, `ttl_days: <n>` overrides, `0` opts out. `ttl_days` elsewhere is ignored (returns a `retention_warning`).",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "sensitivity": "normal",
   "action_risk": "low",
   "inputs": {

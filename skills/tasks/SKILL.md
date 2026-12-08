@@ -4,7 +4,7 @@ description: >
   Defer, track, and resume multi-step work (create/list/update/complete, plan,
   checkpoint). Load when promising any follow-up or committing to a later action,
   when work spans turns, or when asking what is open.
-version: "0.2.3"
+version: "0.2.4"
 heartbeat: true
 tools:
   - task-create

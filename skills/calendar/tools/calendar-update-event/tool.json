@@ -1,7 +1,7 @@
 {
   "name": "calendar-update-event",
   "description": "Modify a calendar event. Send only the fields that change, except times: start alone moves the event and keeps its duration (the end moves too); to move the start with the end fixed, send both. A series master or all-day event needs both. An occurrence's id edits only it; its masterEventId edits the series (recurrence changes go there; UNTIL ends a series). attendees replaces the whole guest list, not a per-person patch (see its notes; the principal's own RSVP is calendar-respond-to-invite). Guest-list and time changes send invitation emails by default. notifyAttendees=false suppresses them (see its caveats).",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "sensitivity": "normal",
   "action_risk": "high",
   "inputs": {

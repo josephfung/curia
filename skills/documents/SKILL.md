@@ -4,7 +4,7 @@ description: >
   OKF document workspace: doc-read/list/write/search/place for mutable working
   state by path. Load when reading or writing project docs; pair with tasks for
   resumable multi-step work.
-version: "0.3.0"
+version: "0.3.1"
 document_workspace: true
 tools:
   - doc-read
