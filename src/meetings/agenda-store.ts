@@ -617,14 +617,19 @@ export class AgendaStore {
   private async retireOnReturn(doc: AgendaDoc): Promise<boolean> {
     if (!doc.ownerTaskId) return false;
     try {
-      const rows = await this.repo.listByPrefix(AGENDA_PREFIX);
+      const rows = (await this.repo.listByPrefix(AGENDA_PREFIX)).filter((r) => r.path.startsWith(AGENDA_PREFIX));
+      // Park order is the rows' creation order, not status: a booked agenda stays pending after
+      // a later refresh is parked, so "another one is pending" does not mean it was parked later.
+      const ownCreatedAt = rows.find((r) => r.path === doc.path)?.createdAt;
+      if (ownCreatedAt === undefined) return false;
+      const ownCreated = Date.parse(ownCreatedAt);
       for (const row of rows) {
-        if (!row.path.startsWith(AGENDA_PREFIX)) continue;
         const other = parseAgendaDoc(row, this.logger);
         if (!other || other.agendaId === doc.agendaId || other.ownerTaskId !== doc.ownerTaskId) continue;
-        // Parked later (parking closes the owner's earlier pending ones), so it replaces this one,
-        // by the park rule: an unbooked refresh never retires a booked agenda.
-        if (other.status === 'pending' && !(isBooked(doc) && !isBooked(other))) {
+        // Parked later and still live (pending, or held by a second call), so it replaces this
+        // one, by the park rule: an unbooked refresh never retires a booked agenda.
+        const newer = Date.parse(row.createdAt) > ownCreated;
+        if (newer && (other.status === 'pending' || other.status === 'in_call') && !(isBooked(doc) && !isBooked(other))) {
           this.logger.info({ agendaId: doc.agendaId, supersededBy: other.agendaId }, 'agenda-store: returned agenda was replaced mid-call, closing it');
           return true;
         }
