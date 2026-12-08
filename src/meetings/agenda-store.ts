@@ -60,11 +60,11 @@ export interface AgendaStoreOptions {
   ownerTaskEnded?: OwnerTaskEnded;
 }
 
-/** An `OwnerTaskEnded` that reads the task's status: done or cancelled has ended. */
+/** An `OwnerTaskEnded` that reads the task's status: done, cancelled or failed has ended. */
 export function ownerTaskEndedVia(tasks: { getTask(taskId: string): Promise<{ status: string } | null> }): OwnerTaskEnded {
   return async (taskId) => {
     const task = await tasks.getTask(taskId);
-    return task !== null && (task.status === 'done' || task.status === 'cancelled');
+    return task !== null && (task.status === 'done' || task.status === 'cancelled' || task.status === 'failed');
   };
 }
 

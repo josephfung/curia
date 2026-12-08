@@ -11,7 +11,9 @@ import type { TaskCompletedEvent, TaskUpdatedEvent } from '../bus/events.js';
 import type { Logger } from '../logger.js';
 import type { AgendaStore } from './agenda-store.js';
 
-const ENDED_STATUSES = new Set(['done', 'cancelled']);
+// `failed` is what a resumable task's circuit breaker sets (TaskRepo.failResumableTask); it is
+// final too. Keep in step with `ownerTaskEndedVia` in agenda-store.ts.
+const ENDED_STATUSES = new Set(['done', 'cancelled', 'failed']);
 
 export interface AgendaOwnerCloserOptions {
   bus: EventBus;

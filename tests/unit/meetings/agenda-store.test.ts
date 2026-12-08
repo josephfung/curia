@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createSilentLogger } from '../../../src/logger.js';
-import { AgendaStore, parseAgendaDoc } from '../../../src/meetings/agenda-store.js';
+import { AgendaStore, ownerTaskEndedVia, parseAgendaDoc } from '../../../src/meetings/agenda-store.js';
 import type { ParkAgendaInput } from '../../../src/meetings/types.js';
 import { memoryWorkingDocsRepo } from './memory-working-docs-repo.js';
 
@@ -117,6 +117,12 @@ describe('AgendaStore agendas of an ended owner task (#2918)', () => {
     expect(await store.get(live.agendaId)).not.toBeNull();
   });
 
+  it.each([['done', true], ['cancelled', true], ['failed', true], ['waiting', false]])(
+    'ownerTaskEndedVia reads task status %s as ended=%s', async (status, ended) => {
+      const check = ownerTaskEndedVia({ getTask: async () => ({ status }) });
+      expect(await check(OWNER)).toBe(ended);
+    });
+
   it('counts an owner whose task read fails as live, so one bad read does not empty the call', async () => {
     const store = new AgendaStore(memoryWorkingDocsRepo(NOW), createSilentLogger(), {
       ownerTaskEnded: async () => { throw new Error('db down'); },
@@ -173,15 +179,33 @@ describe('AgendaStore settle when the agenda was replaced mid-call (#2918)', () 
     expect((await store.listPending(NOW)).map((a) => a.agendaId)).toEqual([next.agendaId]);
   });
 
-  it.each(['park first', 'settle first'])('leaves one pending agenda when a park overlaps the return (%s)', async (order) => {
-    const store = new AgendaStore(memoryWorkingDocsRepo(NOW), createSilentLogger());
+  it('leaves one pending agenda when a park lands between settle\'s replacement check and its write', async () => {
+    const repo = memoryWorkingDocsRepo(NOW);
+    const store = new AgendaStore(repo, createSilentLogger());
     const old = await store.park(input({ ownerTaskId: OWNER, title: 'Old' }), NOW);
     expect((await store.lock(old.agendaId, 's-1', NOW)).ok).toBe(true);
-    const parking = () => store.park(input({ ownerTaskId: OWNER, title: 'New' }), NOW);
-    const settling = () => store.settle(old.agendaId, 's-1', { kind: 'return', history });
 
-    if (order === 'park first') await Promise.all([parking(), settling()]);
-    else await Promise.all([settling(), parking()]);
+    // Hold settle right after its replacement scan, then start the park. Unless the two share a
+    // queue, the park finishes first (it skips the in_call agenda) and settle then returns the
+    // old agenda to pending beside the new one.
+    const list = repo.listByPrefix.bind(repo);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let scanned!: () => void;
+    const scanDone = new Promise<void>((resolve) => { scanned = resolve; });
+    let armed = true;
+    (repo as { listByPrefix: typeof repo.listByPrefix }).listByPrefix = async (...args) => {
+      const rows = await list(...args);
+      if (armed) { armed = false; scanned(); await gate; }
+      return rows;
+    };
+
+    const settling = store.settle(old.agendaId, 's-1', { kind: 'return', history });
+    await scanDone;
+    const parking = store.park(input({ ownerTaskId: OWNER, title: 'New' }), NOW);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    release();
+    await Promise.all([settling, parking]);
 
     expect(await store.listPending(NOW)).toHaveLength(1);
   });

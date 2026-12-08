@@ -61,7 +61,8 @@ export const GREETING_NOT_RECORDED_NOTE =
  */
 function followUpNote(n: number): string {
   return `Send follow-up ${n} of ${GREETING_FOLLOWUPS}. Before sending it, park the voice agenda again ` +
-    '(meeting-agenda-park with owner_task_id, as the onboarding skill says for the greeting), so a call loads it';
+    '(meeting-agenda-park with owner_task_id, as the onboarding skill says for the greeting), so a call loads it, ' +
+    'unless a pending agenda already has a scheduled_for or calendar_event_id: that is a booked session, so leave it';
 }
 
 export class OnboardingWatcher {
