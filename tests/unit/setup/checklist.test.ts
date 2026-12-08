@@ -209,7 +209,10 @@ describe('evaluateChecklist', () => {
     it('voice reads missing LiveKit keys', async () => {
       const result = await evaluateChecklist(catalog, deps({ livekitProbe: async () => 'no_keys' }));
       expect(task(result, 'voice').status).toBe('pending');
-      expect(task(result, 'voice').detail).toContain("LiveKit's keys");
+      // An existing install's upgrade path never seeds LiveKit keys (#2926).
+      expect(task(result, 'voice').detail).toBe(
+        "LiveKit's keys aren't saved. Enter them under Settings → Channels → Voice, or follow \"Turn voice on for an existing install\".",
+      );
     });
 
     it('voice probe applies to the Signal route too', async () => {
