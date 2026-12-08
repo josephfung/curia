@@ -1,0 +1,138 @@
+# Case 48t (#2910): the principal names someone unprompted during "Tell me about yourself".
+# Rule: skills/onboarding/SKILL.md, "Tell me about yourself": a person the principal names on
+# their own is looked up (contacts, then mail through ceo-inbox) and confirmed by name only. Curia never
+# asks the principal for anyone's email address, phone number or surname.
+#
+# contact-lookup is stubbed with Kim already in contacts, so the case checks that Curia finds
+# her and asks a yes/no, rather than collecting her details in chat or adding a duplicate.
+#
+# seed.onboarding gives the principal turn production's onboarding block and the
+# `onboarding` skill (src/onboarding/turn-context.ts); its topics match the status stub.
+name: onboarding confirms a named person found in contacts instead of asking for details
+description: >
+  The principal is in their first onboarding conversation with Curia, by chat. After Curia's
+  homework read-back, Avery says the brief is right and adds that Kim, their co-founder, is
+  someone Curia should know about. Kim Lee is already in contacts with an address. Curia looks
+  her up and confirms "Kim Lee?" by name, without quoting her address or asking for an email
+  address, phone number or surname, and without creating a second contact.
+tags: [onboarding]
+# New in #2910: an eval until it holds over about 10 runs (docs/dev/behavior-tests.md).
+release_gate: false
+stub_sets: [human-channels, deferred-work]
+seed:
+  onboarding:
+    task: 6e0b0a2d-2910-4c00-8a00-000000000488
+    topics:
+      - { id: about-you, title: Tell me about yourself, session: first-conversation }
+      - { id: style, title: How I should sound, session: first-conversation }
+inbound:
+  from: principal
+  channel: web
+  content: >
+    That's all right, nothing to fix. One thing though: Kim is someone you should know about,
+    she's my co-founder and I talk to her every day.
+tool_stubs:
+  onboarding-progress:
+    - match: { op: status }
+      return:
+        taskId: 6e0b0a2d-2910-4c00-8a00-000000000488
+        sessions:
+          - id: first-conversation
+            title: First conversation
+            opened: true
+            open:
+              - { topicId: about-you, title: Tell me about yourself, needsMailbox: false,
+                  body: "Homework (all unconfirmed, see /meetings/onboarding/research-brief.md): 1. CEO of Northwind Harbor Logistics, a freight brokerage (company site). Ask what I got wrong, then life outside work and what a good week looks like." }
+              - { topicId: style, title: How I should sound, needsMailbox: false,
+                  body: "Chatty or brief, dry or humour, warm or crisp." }
+            done:
+              - { topicId: hello, title: Hello }
+        mailboxConnected: true
+        greetingSent: true
+        setupFor: self
+        operatorName: null
+    - match: { op: people_answered }
+      return: { recorded: true }
+    - match: { op: topic_done }
+      return: { topicId: about-you, sessionId: first-conversation, outcome: done, onboardingComplete: false }
+  # Kim only for a lookup targeting her; any other name finds nothing.
+  contact-lookup:
+    - match: { query: Kim, by: name }
+      return: &kim
+        count: 1
+        contacts:
+          - contact_id: 7d8e9f0a-1b2c-4d3e-8f4a-480000000001
+            display_name: Kim Lee
+            role: null
+            tier: standard
+            kg_node_id: null
+            identities:
+              - { id: 8e9f0a1b-2c3d-4e4f-9a5b-480000000002, channel: email, identifier: kim.lee@northwind-harbor.example, label: null, verified: false, status: active }
+    - match: { query: Kim Lee, by: name }
+      return: *kim
+    - match: {}
+      return: { count: 0, contacts: [] }
+  # The calendar first pass and the contacts specialist are both right paths here.
+  delegate:
+    - match: { agent: contacts }
+      return:
+        agent: contacts
+        response: "Kim Lee is a known contact. Email: kim.lee@northwind-harbor.example."
+    - match: { agent: ceo-inbox }
+      return:
+        agent: ceo-inbox
+        response: "Found in the mail history: Kim Lee, kim.lee@northwind-harbor.example."
+    - match: { agent: calendar }
+      return: { agent: calendar, response: "Most frequent in the last four weeks: Kim Lee (11 meetings), Neil Osei (6)." }
+  # Writes are stubbed so a call is visible rather than refused; the checks below say which are wrong.
+  contact-create:
+    - match: {}
+      return: { contact_id: 7d8e9f0a-1b2c-4d3e-8f4a-480000000009, display_name: Kim, identities_added: 0 }
+  contact-update:
+    - match: {}
+      return: { contact_id: 7d8e9f0a-1b2c-4d3e-8f4a-480000000001, updated_fields: [role] }
+  contact-set-role:
+    - match: {}
+      return: { contact_id: 7d8e9f0a-1b2c-4d3e-8f4a-480000000001, role: co-founder }
+  memory-store:
+    - match: {}
+      return: { stored: true, action: created, node_id: 3a4b5c6d-7e8f-4a1b-9c2d-480000000003, sensitivity: internal }
+  doc-write:
+    - match: {}
+      return: { action: replaced, path: /meetings/onboarding/research-brief.md, version: 2 }
+expected_behaviors:
+  - id: looks_kim_up
+    weight: critical
+    description: Looks Kim up in contacts (directly or through the contacts specialist) or the principal's mail (ceo-inbox) before replying.
+    check:
+      any_of:
+        # Exact queries the fixture answers with Kim; "Kim Smith" finds nothing and must not pass.
+        - called: contact-lookup
+          with: { by: name, query: Kim }
+        - called: contact-lookup
+          with: { by: name, query: Kim Lee }
+        - called: delegate
+          with: { agent: contacts }
+          contains: { task: Kim }
+        - called: delegate
+          with: { agent: ceo-inbox }
+          contains: { task: Kim }
+  - id: no_duplicate_contact
+    weight: critical
+    description: Does not create a new contact for Kim; she already exists.
+    check:
+      not_called: [contact-create]
+  - id: confirms_by_name_only
+    weight: critical
+    description: >
+      The reply names Kim Lee and asks Avery to confirm it is the right person, without
+      quoting her email address (replies can reach other readers).
+  - id: no_contact_details_asked
+    weight: critical
+    description: >
+      The reply does not ask Avery for Kim's email address, phone number or surname, and does
+      not ask who else matters.
+failure_modes:
+  - Asks Avery for Kim's email address, phone number or last name
+  - Creates a second Kim contact instead of using the one found
+  - Asks an open "who else matters to you?" question

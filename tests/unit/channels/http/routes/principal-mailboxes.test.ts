@@ -23,22 +23,29 @@ const preview: RemovalPreview = {
   otherLive: [view({ id: 'personal', label: 'Personal', isDefault: false })], primaryEmailCandidates: [], scopedRules: [], rulesUnreadable: false, calendars: [], calendarsUnreadable: false,
 };
 
-function makeOptions(over: Partial<PrincipalMailboxesRouteOptions> = {}): PrincipalMailboxesRouteOptions {
+type MailboxAdmin = NonNullable<PrincipalMailboxesRouteOptions['admin']>;
+
+/** `admin` is optional on the route (absent until a principal existed at boot). These tests
+ *  pass a full admin unless a case omits it, so a one-method override stays a complete admin. */
+function makeOptions(
+  over: Partial<Omit<PrincipalMailboxesRouteOptions, 'admin'>> & { admin?: MailboxAdmin } = {},
+): PrincipalMailboxesRouteOptions & { admin: MailboxAdmin } {
+  const admin: MailboxAdmin = over.admin ?? {
+    add: vi.fn(async () => ({ ok: true as const, mailbox: view() })),
+    setDefault: vi.fn(async () => ({})),
+    replaceGrant: vi.fn(async () => ({ ok: true as const })),
+    removalPreview: vi.fn(async () => preview),
+    remove: vi.fn(async () => ({ cleanupIncomplete: [] })),
+  };
   return {
     mailboxes: { list: vi.fn(async () => [view()]), isFallbackActive: vi.fn(async () => false), pendingMigrationReason: vi.fn(() => null) },
     store: { relabel: vi.fn(async () => {}) },
-    admin: {
-      add: vi.fn(async () => ({ ok: true as const, mailbox: view() })),
-      setDefault: vi.fn(async () => ({})),
-      replaceGrant: vi.fn(async () => ({ ok: true as const })),
-      removalPreview: vi.fn(async () => preview),
-      remove: vi.fn(async () => ({ cleanupIncomplete: [] })),
-    },
     lookupGrant: vi.fn(async () => ({ email: 'boss@example.com', provider: 'google' })),
     webAppBootstrapSecret: BOOTSTRAP,
     sessions: new Map(),
     bus: { publish: vi.fn(async () => {}) },
     ...over,
+    admin,
   };
 }
 
@@ -71,6 +78,15 @@ describe('principal-mailboxes routes', () => {
       const res = await app.inject({ method: m, url: u, payload: {} });
       expect(res.statusCode, `${m} ${u}`).toBe(401);
     }
+  });
+
+  it('lists mailboxes when no principal existed at boot, and does not register writes', async () => {
+    await build({ ...makeOptions(), admin: undefined });
+    const list = await req('GET', '/api/registry/principal-mailboxes');
+    expect(list.statusCode).toBe(200);
+    expect(list.json().mailboxes).toEqual([expect.objectContaining({ id: 'work', address: 'boss@example.com' })]);
+    const add = await req('POST', '/api/registry/principal-mailboxes', { id: 'work', label: 'Work', grant_id: 'grant-0001' });
+    expect(add.statusCode).toBe(404);
   });
 
   it('GET lists mailboxes and never includes a grant id', async () => {

@@ -23,10 +23,11 @@ their world. I open from my research brief ("I did a bit of homework; here is
 what I found; what did I get wrong?"), then ask a few open questions. Skippable.
 I will remember confirmed items and corrections, and drop what is wrong.
 With a calendar connected, I name the two or three people {principal} met most
-in the last four weeks ("I see you meet with Kim and Neil a lot. Should they be
-on the list?") before asking who else matters.
+in the last four weeks ("I see you meet with Kim and Neil a lot. Are they key
+people?") for a yes or no. I never ask who matters, and never ask for anyone's
+email address, phone number or surname: someone {principal} names, I look up
+and confirm by name ("Kim Lee, from your mail?"), with no address.
 - Which of these findings are right, and which are wrong or out of date?
-- Who are the people who matter most, at work and outside it?
 - What do you do outside work?
 - What does a good week look like?
 
@@ -134,7 +135,8 @@ Needs: mailbox
 I need to check who matters, from what my skim found, so I know who to watch
 for. I offer the suggested people a few at a time ("From your email, John comes
 up a lot. Add him?"). Each one {principal} confirms becomes a key contact with
-their relationship. With nothing to suggest I skip this; with the skim not
+their relationship; if they confirm nobody, I close the topic with a note
+saying so. With nothing to suggest I skip this; with the skim not
 finished yet I take it in the Review, right after Drives and imports.
 
 ## Next step <!-- topic: next-step -->

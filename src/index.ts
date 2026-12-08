@@ -4698,16 +4698,20 @@ async function main(): Promise<void> {
       boot: nylasBoot,
     },
     googleWorkspaceSignIn,
-    principalMailboxConsole: principalMailboxAdmin
-      ? {
-          mailboxes: principalMailboxes,
-          store: principalMailboxStore,
-          admin: principalMailboxAdmin,
-          lookupGrant: principalMailboxApiKey
-            ? (grantId: string) => new NylasClient(principalMailboxApiKey, grantId, logger, undefined, nylasApiUri(config.nylasRegion)).getGrant()
-            : undefined,
-        }
-      : undefined,
+    // The list is mounted even when Setup creates the principal after boot (#2909). Writes
+    // stay off until `admin` exists, which needs that principal at startup.
+    principalMailboxConsole: {
+      mailboxes: principalMailboxes,
+      store: principalMailboxStore,
+      ...(principalMailboxAdmin
+        ? {
+            admin: principalMailboxAdmin,
+            ...(principalMailboxApiKey
+              ? { lookupGrant: (grantId: string) => new NylasClient(principalMailboxApiKey, grantId, logger, undefined, nylasApiUri(config.nylasRegion)).getGrant() }
+              : {}),
+          }
+        : {}),
+    },
     principalFallbackActive: () => principalMailboxes.isFallbackActive(),
     livePrincipalMailboxIds: async () => (await principalMailboxStore.listLive()).map((m) => m.id),
     setupRequiredAtBoot,

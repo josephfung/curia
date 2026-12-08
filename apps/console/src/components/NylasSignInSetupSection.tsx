@@ -103,9 +103,15 @@ function StepMessage({ msg }: { msg: { notice?: string; error?: string } | undef
  * onChanged: called after any action here (including the automatic ones) has been re-checked.
  * target: whose mailbox the page signs in (#2888). Curia's own may use a key saved on this boot,
  * since its sign-in restarts Curia; the principal's (the default) waits for a restart.
+ * collapseWhenReady: Setup's email & calendar step (#2909). Once every check passes, the panel
+ * is one line; Change Nylas settings opens it. A failed check or a needed restart stays open.
+ * Settings and the Email step leave this off: that is where Nylas is configured.
  */
-export function NylasSignInSetupSection({ keyLocation = 'under Channels → Email', restartAction, onChanged, target = 'principal' }: {
+export function NylasSignInSetupSection({
+  keyLocation = 'under Channels → Email', restartAction, onChanged, target = 'principal', collapseWhenReady = false,
+}: {
   keyLocation?: string; restartAction?: ReactNode; onChanged?: () => void; target?: 'principal' | 'curia';
+  collapseWhenReady?: boolean;
 } = {}) {
   const onChangedRef = useRef(onChanged);
   onChangedRef.current = onChanged;
@@ -118,6 +124,8 @@ export function NylasSignInSetupSection({ keyLocation = 'under Channels → Emai
   const [clientId, setClientId] = useState('');
   const [clientSecret, setClientSecret] = useState('');
   const [topic, setTopic] = useState('');
+  // The collapsed summary's "Change Nylas settings". Stays open for this visit once chosen.
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   // Only the newest check may apply its result: a slow earlier one must not overwrite it.
   const checkSeq = useRef(0);
@@ -227,6 +235,20 @@ export function NylasSignInSetupSection({ keyLocation = 'under Channels → Emai
   }, [check, act, hold, invalidateChecks]);
 
   const ready = status?.ready === true;
+  // Every check passed: region, callback and Google connector. Anything else, including a
+  // restart, keeps the steps visible so the problem is on the page without a click.
+  if (collapseWhenReady && ready && !settingsOpen) {
+    return (
+      <p className="nylas-ready-summary" role="status">
+        Nylas is set up
+        {' · '}
+        <button type="button" className="setup-link" onClick={() => setSettingsOpen(true)}>
+          Change Nylas settings
+        </button>
+      </p>
+    );
+  }
+
   const region: Region | undefined = status?.region;
   const regionDone = region !== undefined && status?.reason !== 'bad_api_key';
   const callbackUrl = status?.callbackUrl ?? null;

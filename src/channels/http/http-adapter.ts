@@ -163,7 +163,8 @@ export interface HttpAdapterConfig {
   onVaultSecretChanged?: (name: string) => void;
   /** The speech providers this install resolves, read from the vault on each request. */
   speechSelection?: () => Promise<{ stt: string | null; tts: string | null }>;
-  /** Backs /api/registry/principal-mailboxes/* (#2475). Absent in setup-required mode. */
+  /** Backs /api/registry/principal-mailboxes/* (#2475). The list is always mounted. Writes
+   *  are mounted only when `admin` is set, which needs a principal at boot (#2909). */
   principalMailboxConsole?: Pick<
     import('./routes/principal-mailboxes.js').PrincipalMailboxesRouteOptions,
     'mailboxes' | 'store' | 'admin' | 'lookupGrant'

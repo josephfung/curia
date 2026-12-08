@@ -1490,6 +1490,9 @@ a.dash-num-link:focus-visible, .dash-num-link:has(.dash-num-open:focus-visible) 
   text-transform: uppercase; letter-spacing: 0.06em;
   font-weight: 600;
 }
+/* Setup's email & calendar step (#2909): one line once every Nylas check has passed. */
+.nylas-ready-summary { margin: 0; font-size: 13px; line-height: 1.45; color: var(--app-fg); }
+.nylas-ready-summary .setup-link { font-size: inherit; }
 .sr-only {
   position: absolute; width: 1px; height: 1px;
   padding: 0; margin: -1px; overflow: hidden;

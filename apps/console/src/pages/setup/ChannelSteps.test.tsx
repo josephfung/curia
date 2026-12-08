@@ -5,7 +5,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { EmailStep, MessagingStep, VoiceStep, speechChoice, speechSaveError } from './ChannelSteps.js';
+import { EmailStep, MessagingStep, SignInStep, VoiceStep, speechChoice, speechSaveError } from './ChannelSteps.js';
 import type { ChecklistTask } from './setup-steps.js';
 import type { MessagingRoute, SetupFields } from './setup-api.js';
 
@@ -396,6 +396,78 @@ describe('VoiceStep local speech', () => {
     await settle();
     expect(onContinue).toHaveBeenCalledTimes(1);
     expect(calls.some((p) => p.startsWith('/api/registry/channels'))).toBe(false);
+  });
+});
+
+const SIGN_IN_TASK: ChecklistTask = {
+  id: 'mailbox_signin', label: 'Email & calendar', optional: false, status: 'done',
+  credential_how_to: null, docs_url: null,
+};
+
+const READY_SIGNIN = {
+  ready: true, region: 'us', callbackUrl: 'https://curia.example/api/mailbox-signin/callback',
+  environment: 'sandbox', checks: { callbackRegistered: true, googleConnector: true },
+};
+
+/** The step's two mailbox outcomes (#2909). The panel's own tests own collapse and a failed check. */
+describe('SignInStep — email and calendar (#2909)', () => {
+  function stub(mailboxes: Array<{ address: string }>) {
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+      const url = String(path);
+      if (url.startsWith('/api/registry/nylas/signin')) return json(200, READY_SIGNIN);
+      if (url === '/api/registry/principal-mailboxes') {
+        return json(200, {
+          mailboxes: mailboxes.map((m, i) => ({ id: `mb${i}`, label: 'Work', address: m.address, isDefault: i === 0 })),
+          can_add_mailboxes: true,
+        });
+      }
+      if (url === '/api/registry/channels') {
+        return json(200, { channels: [{
+          name: 'email', state: 'enabled', requiredResolvable: true,
+          credentialFields: [{ key: 'nylas_api_key', label: 'Nylas API key', secret: true, configured: true }],
+        }] });
+      }
+      return json(404, { error: 'not in this test' });
+    }));
+  }
+
+  async function render(onContinue: () => void = () => {}): Promise<Page> {
+    const page = newPage();
+    page.root = createRoot(page.host);
+    await act(async () => {
+      page.root!.render(
+        <SignInStep task={SIGN_IN_TASK} principal="Dana" onSaved={async () => {}} onContinue={onContinue} />,
+      );
+    });
+    for (let i = 0; i < 5; i++) await settle();
+    return page;
+  }
+
+  it('with no mailbox, says it is not connected, and Setup can still finish', async () => {
+    stub([]);
+    const onContinue = vi.fn();
+    const page = await render(onContinue);
+    // Wiring: this step asks the panel to collapse once sign-in is ready.
+    expect(page.host.textContent).toContain('Nylas is set up');
+    expect(page.host.textContent).not.toContain('api.us.nylas.com');
+    const status = page.host.querySelector('.setup-status');
+    expect(status?.textContent).toContain('Ready to connect.');
+    expect(status?.textContent).toContain('Dana’s mailbox isn’t connected yet');
+    expect(status?.textContent).toContain('isn’t needed to finish Setup');
+    expect(status?.textContent).not.toMatch(/\bDone\b/);
+    const next = Array.from(page.host.querySelectorAll('button')).find((b) => b.textContent === 'Save and continue')!;
+    await act(async () => { next.click(); });
+    for (let i = 0; i < 5; i++) await settle();
+    expect(onContinue).toHaveBeenCalledTimes(1);
+  });
+
+  it('names the mailbox that is connected', async () => {
+    stub([{ address: 'dana@example.com' }]);
+    const page = await render();
+    const status = page.host.querySelector('.setup-status');
+    expect(status?.textContent).toContain('Connected: dana@example.com');
+    expect(status?.textContent).not.toContain('isn’t connected yet');
+    expect(page.host.textContent).not.toMatch(/\bDone\b/);
   });
 });
 
