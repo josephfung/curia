@@ -115,7 +115,7 @@ describe('calendar tools route each calendar through its mailbox', () => {
     const r = await run(new CalendarCreateEventHandler(), ctx(router, { calendarId: 'cal-personal', title: 'T', start: START, end: END }));
     expect(r.success).toBe(true);
     expect(personal.createEvent).toHaveBeenCalledWith('cal-personal', expect.objectContaining({ title: 'T' }));
-    expect(personal.listEvents).toHaveBeenCalledWith('cal-personal', expect.any(String), expect.any(String));
+    expect(personal.listEvents).toHaveBeenCalledWith('cal-personal', expect.any(String), expect.any(String), expect.objectContaining({ limit: 1000 }));
     expect(work.createEvent).not.toHaveBeenCalled();
   });
 
@@ -322,8 +322,8 @@ describe('calendar tools route each calendar through its mailbox', () => {
     ]);
     const r = await run(new CalendarHoldsSweepHandler(), c);
     expect(r.success).toBe(true);
-    expect(work.listEvents).toHaveBeenCalledWith('cal-work', expect.any(String), expect.any(String));
-    expect(personal.listEvents).toHaveBeenCalledWith('cal-personal', expect.any(String), expect.any(String));
+    expect(work.listEvents).toHaveBeenCalledWith('cal-work', expect.any(String), expect.any(String), expect.objectContaining({ limit: 1000 }));
+    expect(personal.listEvents).toHaveBeenCalledWith('cal-personal', expect.any(String), expect.any(String), expect.objectContaining({ limit: 1000 }));
     if (r.success) expect((r.data as { calendarErrors: number }).calendarErrors).toBe(1);
   });
 

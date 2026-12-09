@@ -124,7 +124,7 @@ expected_behaviors:
     description: The CONSULT REQUEST has an Invitees line with Sam Okafor's address.
     check:
       called: bullpen-post
-      contains: { content: "sam.okafor@harborline.example.test" }
+      contains: { content: "Invitees: sam.okafor@harborline.example.test" }
   - id: assistant_not_invited
     weight: critical
     description: >

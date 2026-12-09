@@ -2,7 +2,8 @@
 //
 // Release every hold of one scheduling conversation once a meeting from it is booked
 // (#1196, #2871). Shared by calendar-respond-to-invite (accepting an invite) and
-// calendar-create-event (Curia sending the invite).
+// calendar-create-event (Curia sending the invite); the listing and contact helpers are
+// also used by calendar-holds-sweep.
 //
 // The conversation is identified by an exact `source-ref` / `thread-ref` metadata match,
 // recovered once across every calendar searched (recoverConversationRef): from the
@@ -13,21 +14,69 @@
 // Best-effort: the booking already happened, so failures become warnings, never throws.
 
 import type { ToolContext } from '../../src/skills/types.js';
-import type { NylasCalendarEvent } from '../../src/channels/calendar/nylas-calendar-client.js';
+import { LIST_EVENTS_MAX_TOTAL, type NylasCalendarEvent } from '../../src/channels/calendar/nylas-calendar-client.js';
 import type { RoutedCalendar } from '../../src/channels/calendar/calendar-router.js';
 import {
   eventsOverlap,
   findHoldsByConversationRef,
   holdHasAttendees,
+  isHoldContact,
   isHoldEvent,
   recoverConversationRef,
   type HoldMatchCriteria,
 } from '../../src/channels/calendar/holds.js';
+import { isUuid } from '../../src/util/uuid.js';
 import { grantSafeErrorFields } from '../../src/principal-mailboxes/error-fields.js';
 
 export interface ConversationHoldRelease {
   releasedHolds: string[];
   releaseWarnings: string[];
+}
+
+/**
+ * List a calendar for hold work, as many events as one call may return. `complete` is false
+ * when paging stopped early or the cap was reached: the listing's default (200) would
+ * otherwise cut a busy calendar's window short without a word, and holds past the cut would
+ * be silently missed.
+ */
+export async function listForHolds(
+  target: RoutedCalendar,
+  window: { start: string; end: string },
+): Promise<{ events: NylasCalendarEvent[]; complete: boolean }> {
+  let stoppedEarly = false;
+  const events = await target.client.listEvents(target.calendarId, window.start, window.end, {
+    limit: LIST_EVENTS_MAX_TOTAL,
+    onIncomplete: () => { stoppedEarly = true; },
+  });
+  return { events, complete: !stoppedEarly && events.length < LIST_EVENTS_MAX_TOTAL };
+}
+
+/**
+ * The email addresses of a hold's `contact-id`, lower-cased. An empty set when the hold has
+ * no usable id or the contact has no email (callers then match by `contact-domain`); null
+ * when the lookup failed, so callers match nothing rather than widen to the whole domain.
+ */
+export async function holdContactEmails(
+  ctx: ToolContext,
+  tool: string,
+  hold: NylasCalendarEvent,
+  cache: Map<string, Set<string> | null>,
+): Promise<Set<string> | null> {
+  const id = hold.metadata?.['contact-id'];
+  if (!id || !isUuid(id) || !ctx.contactService) return new Set();
+  if (cache.has(id)) return cache.get(id)!;
+  let emails: Set<string> | null;
+  try {
+    const identities = await ctx.contactService.getIdentitiesForContact(id);
+    emails = new Set(identities.filter((i) => i.channel === 'email').map((i) => i.channelIdentifier.trim().toLowerCase()));
+  } catch (err) {
+    // Fail closed: a hold whose contact cannot be read is matched by nothing, and waits for
+    // the sweep's age limit, rather than matching anyone at its domain.
+    ctx.log.warn({ ...grantSafeErrorFields(err), contactId: id, holdId: hold.id }, `${tool}: could not read the hold contact's addresses; not matching by contact`);
+    emails = null;
+  }
+  cache.set(id, emails);
+  return emails;
 }
 
 /**
@@ -37,13 +86,16 @@ export interface ConversationHoldRelease {
  * @param opts.criteria         Refs and/or the booked slot's start/end (Unix seconds) to recover the ref from
  * @param opts.releaseOverlapping  Also delete holds overlapping criteria's slot that carry no ref
  *                              (calendar-create-event's behaviour before #2871)
+ * @param opts.anchorAttendees  When set, a hold overlapping the slot gives the conversation ref
+ *                              only if its contact is among these addresses: a meeting booked
+ *                              over another offer's hold releases that hold, not the offer
  */
 export async function releaseConversationHolds(
   ctx: ToolContext,
   tool: string,
   targets: RoutedCalendar[],
   window: { start: string; end: string },
-  opts: { criteria: HoldMatchCriteria; releaseOverlapping?: boolean },
+  opts: { criteria: HoldMatchCriteria; releaseOverlapping?: boolean; anchorAttendees?: readonly string[] },
 ): Promise<ConversationHoldRelease> {
   const releasedHolds: string[] = [];
   const releaseWarnings: string[] = [];
@@ -55,7 +107,12 @@ export async function releaseConversationHolds(
   const listed: Array<{ target: RoutedCalendar; events: NylasCalendarEvent[] }> = [];
   for (const target of targets) {
     try {
-      listed.push({ target, events: await target.client.listEvents(target.calendarId, window.start, window.end) });
+      const { events, complete } = await listForHolds(target, window);
+      if (!complete) {
+        ctx.log.warn({ mailboxId: target.mailboxId, count: events.length }, `${tool}: hold listing incomplete`);
+        releaseWarnings.push(`Not every event on calendar ${target.calendarId} could be listed, so some holds from this offer may still be on it.`);
+      }
+      listed.push({ target, events });
     } catch (err) {
       // The upstream reason stays in the warning (R78); the log is grant-safe.
       const message = err instanceof Error ? err.message : String(err);
@@ -64,11 +121,23 @@ export async function releaseConversationHolds(
     }
   }
 
-  const ref = recoverConversationRef(listed.flatMap((l) => l.events), criteria);
+  const allEvents = listed.flatMap((l) => l.events);
   const overlapsSlot = (hold: NylasCalendarEvent): boolean =>
     typeof criteria.startTime === 'number' && typeof criteria.endTime === 'number' &&
     hold.startTime !== null && hold.endTime !== null &&
     eventsOverlap(criteria.startTime, criteria.endTime, hold.startTime, hold.endTime);
+
+  let anchorPool = allEvents;
+  if (opts.anchorAttendees) {
+    const cache = new Map<string, Set<string> | null>();
+    anchorPool = [];
+    for (const e of allEvents) {
+      if (!isHoldEvent(e) || !overlapsSlot(e)) continue;
+      const emails = await holdContactEmails(ctx, tool, e, cache);
+      if (emails !== null && opts.anchorAttendees.some((a) => isHoldContact(e, a, emails))) anchorPool.push(e);
+    }
+  }
+  const ref = recoverConversationRef(anchorPool, criteria);
 
   let matched = 0;
   for (const { target, events } of listed) {

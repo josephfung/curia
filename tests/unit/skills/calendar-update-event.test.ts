@@ -175,6 +175,20 @@ describe('CalendarUpdateEventHandler', () => {
     expect(nylasCalendarClient.updateEvent).not.toHaveBeenCalled();
   });
 
+  it('still lets the guest list of a hold that already has attendees change (pre-#2871 meeting)', async () => {
+    const participants = [{ email: 'a@example.test', name: 'A', status: 'yes' }];
+    const nylasCalendarClient = {
+      getEvent: vi.fn().mockResolvedValue(makeEvent({ metadata: { 'curia-hold': 'true' }, participants })),
+      updateEvent: vi.fn().mockResolvedValue(makeEvent({ participants: [...participants, { email: 'b@example.test', name: '', status: 'noreply' }] })),
+    };
+    const result = await handler.execute(makeCtx(
+      { calendarId: 'cal-1', eventId: 'evt-1', attendees: [{ email: 'a@example.test' }, { email: 'b@example.test' }] },
+      { calendarRouter: singleMailboxRouter(nylasCalendarClient) },
+    ));
+    expect(result.success).toBe(true);
+    expect(nylasCalendarClient.updateEvent).toHaveBeenCalled();
+  });
+
   it('still edits a hold without attendees (a retitle reads nothing)', async () => {
     const nylasCalendarClient = {
       getEvent: vi.fn(),

@@ -453,6 +453,23 @@ describe('CalendarHoldsSweepHandler — offers booked elsewhere (#2871)', () => 
     expect(deleteEvent).not.toHaveBeenCalled();
   });
 
+  it('matches nothing for a contact whose addresses cannot be read, rather than the whole domain', async () => {
+    const a = offerHold('hold-a', 24, { 'contact-id': CONTACT_ID, 'contact-domain': 'counterpart.example' });
+    const deleteEvent = vi.fn().mockResolvedValue(undefined);
+    const ctx = makeCtx({
+      contactService: {
+        getCalendarsForContact: vi.fn().mockResolvedValue([{ nylasCalendarId: 'cal-work' }]),
+        getIdentitiesForContact: vi.fn(async (id: string) => {
+          if (id === CONTACT_ID) throw new Error('db down');
+          return [];
+        }),
+      } as unknown as ToolContext['contactService'],
+      calendarRouter: singleMailboxRouter({ listEvents: vi.fn().mockResolvedValue([a, meeting('lee@counterpart.example')]), deleteEvent }),
+    });
+    await new CalendarHoldsSweepHandler().execute(ctx);
+    expect(deleteEvent).not.toHaveBeenCalled();
+  });
+
   it('matches by contact-domain when the hold has no contact id, and ignores an attendee who declined', async () => {
     const a = offerHold('hold-a', 24, { 'contact-domain': 'counterpart.example' });
     const declined = await run([a, meeting('pat@counterpart.example', 'no')]);
@@ -490,7 +507,9 @@ describe('CalendarHoldsSweepHandler — far-out holds (#2871)', () => {
     const deleteEvent = vi.fn().mockResolvedValue(undefined);
     const ctx = makeCtx({ calendarRouter: singleMailboxRouter({ listEvents, deleteEvent }) });
     await new CalendarHoldsSweepHandler().execute(ctx);
-    const timeMax = (listEvents.mock.calls[0] as [string, string, string])[2];
+    const [, , timeMax, opts] = listEvents.mock.calls[0] as [string, string, string, { limit?: number }];
+    // A full listing, not the 200-event default, so a busy calendar's far end is not cut off.
+    expect(opts.limit).toBe(1000);
     expect(Date.parse(timeMax)).toBeGreaterThanOrEqual(farOld.endTime * 1000);
     expect(deleteEvent).toHaveBeenCalledWith('cal-work', 'evt-far');
   });

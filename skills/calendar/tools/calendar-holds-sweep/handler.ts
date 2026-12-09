@@ -40,6 +40,7 @@ import {
   type ConversationRef,
 } from '../../../../src/channels/calendar/holds.js';
 import type { NylasCalendarEvent } from '../../../../src/channels/calendar/nylas-calendar-client.js';
+import { holdContactEmails, listForHolds } from '../../../_shared/hold-release.js';
 import { isUnresolvedPlaceholder, unresolvedPlaceholderError } from '../../../../src/skills/_shared/placeholder-guard.js';
 import { canonicalUuid, isUuid } from '../../../../src/util/uuid.js';
 import { CalendarRouteError, type RoutedCalendar } from '../../../../src/channels/calendar/calendar-router.js';
@@ -225,7 +226,13 @@ export class CalendarHoldsSweepHandler implements ToolHandler {
     const listed: Array<{ routed: RoutedCalendar; events: NylasCalendarEvent[] }> = [];
     for (const routed of sweep) {
       try {
-        listed.push({ routed, events: await routed.client.listEvents(routed.calendarId, windowStartIso, windowEndIso) });
+        const { events, complete } = await listForHolds(routed, { start: windowStartIso, end: windowEndIso });
+        if (!complete) {
+          // Holds past the cut were not seen, so the run is not clean: counted like a failed listing.
+          ctx.log.error({ mailboxId: routed.mailboxId, count: events.length }, 'calendar-holds-sweep: listing incomplete, later holds not swept');
+          calendarErrors++;
+        }
+        listed.push({ routed, events });
       } catch (err) {
         // One calendar failed — log it, increment the counter, and move on to the next.
         ctx.log.error({ ...grantSafeErrorFields(err), mailboxId: routed.mailboxId }, 'calendar-holds-sweep: failed to list events for calendar, skipping');
@@ -241,23 +248,9 @@ export class CalendarHoldsSweepHandler implements ToolHandler {
 
     // Offers booked some other way (#2871): a non-hold event overlapping one of the offer's
     // holds has the hold's contact among its attendees. All holds of that conversation go.
-    const contactEmails = new Map<string, Set<string>>();
-    const emailsOf = async (hold: NylasCalendarEvent): Promise<Set<string>> => {
-      const id = hold.metadata?.['contact-id'];
-      if (!id || !isUuid(id)) return new Set();
-      const known = contactEmails.get(id);
-      if (known) return known;
-      let emails = new Set<string>();
-      try {
-        const identities = await ctx.contactService!.getIdentitiesForContact(id);
-        emails = new Set(identities.filter((i) => i.channel === 'email').map((i) => i.channelIdentifier.trim().toLowerCase()));
-      } catch (err) {
-        // Fail open to the contact-domain match: a missed booking only waits for the age limit.
-        ctx.log.warn({ ...grantSafeErrorFields(err) }, 'calendar-holds-sweep: could not read the hold contact\'s addresses; matching by domain');
-      }
-      contactEmails.set(id, emails);
-      return emails;
-    };
+    // A contact whose addresses cannot be read matches nothing (null): its offer waits for the
+    // age limit rather than being released by anyone at its domain.
+    const contactEmails = new Map<string, Set<string> | null>();
     // The principal's own addresses never count as the contact (an offer to a colleague has the
     // principal's domain). Read once, on the first open hold.
     let own: Set<string> | undefined;
@@ -266,7 +259,9 @@ export class CalendarHoldsSweepHandler implements ToolHandler {
     const bookedIds = new Set<string>();
     for (const hold of allEvents) {
       if (!isOpenHold(hold)) continue;
-      if (!isHoldBookedElsewhere(hold, allEvents, await emailsOf(hold), await ownAddresses())) continue;
+      const emails = await holdContactEmails(ctx, 'calendar-holds-sweep', hold, contactEmails);
+      if (emails === null) continue;
+      if (!isHoldBookedElsewhere(hold, allEvents, emails, await ownAddresses())) continue;
       bookedIds.add(hold.id);
       const ref = extractConversationRef(hold);
       if (ref) bookedRefs.push(ref);
@@ -305,8 +300,8 @@ export class CalendarHoldsSweepHandler implements ToolHandler {
           // Increment failed so callers can distinguish "nothing stale" from "deletes failed".
           failed++;
           ctx.log.error(
-            { ...grantSafeErrorFields(err), mailboxId: routed.mailboxId, eventId: event.id },
-            'calendar-holds-sweep: failed to delete stale hold, continuing sweep',
+            { ...grantSafeErrorFields(err), mailboxId: routed.mailboxId, eventId: event.id, booked },
+            'calendar-holds-sweep: failed to delete hold, continuing sweep',
           );
         }
       }
