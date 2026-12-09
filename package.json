@@ -81,6 +81,7 @@
     "cytoscape-fcose": "^2.2.0",
     "fastify": "^5.12.8",
     "googleapis": "^190.0.0",
+    "html-to-text": "^10.0.1",
     "js-yaml": "^5.5.0",
     "layout-base": "^2.0.1",
     "libphonenumber-js": "^1.13.17",

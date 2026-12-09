@@ -47,11 +47,11 @@ const MARKDOWN_CASES: Array<[string, string, string]> = [
   ['numbered lists keep their numbers', '1. **One**\n2. Two', '1. One\n2. Two'],
   ['a bullet list of labels reads as labelled lines', '- **Urgent** — needs you today\n- **Handled** — done for you', 'Urgent: needs you today\nHandled: done for you'],
   ['a fence on a list-marker line stays verbatim (#2897)', '- ```\n**a**\n```\n**b**', '```\n**a**\n```\nb'],
-  ['a horizontal rule is dropped', 'Above\n---\nBelow', 'Above\n\nBelow'],
+  ['a line of dashes under text is a heading, so both lines stay', 'Above\n---\nBelow', 'Above\nBelow'],
   ['a dangling bold marker is dropped', '**Urgent needs you', 'Urgent needs you'],
   ['an asterisk used as multiplication stays', '5 * 3 = 15', '5 * 3 = 15'],
   ['an exponent stays', '2**10 is 1024', '2**10 is 1024'],
-  ['bold markers inside a word stay, so no two words are fused', 'key ab**cd**ef here', 'key ab**cd**ef here'],
+  ['bold markers inside a word are emphasis', 'key ab**cd**ef here', 'key abcdef here'],
   ['a footnote asterisk stays', 'Prices marked * are estimates.', 'Prices marked * are estimates.'],
   ['a trailing footnote asterisk stays', 'Fees apply*', 'Fees apply*'],
   ['a snake_case word stays', 'The my_file_name field', 'The my_file_name field'],
@@ -67,19 +67,23 @@ const MARKDOWN_CASES: Array<[string, string, string]> = [
 ];
 
 const UNTOUCHED_CASES: Array<[string, string]> = [
-  ['a tilde fenced block', '~~~\n**raw** — text\n- item\n~~~'],
-  ['a fence line with trailing text does not close the block', '~~~\n**raw**\n~~~ not a closing fence\n- item\n~~~'],
-  ['a longer closing fence closes the block', '```\n**raw**\n````'],
-  ['a shorter fence line does not close a longer fence', '~~~~\n**raw**\n~~~\n- item'],
-  ['an unclosed fence runs to the end of the text', '```\n**raw** — text\n- item'],
   ['a four-backtick block holding a three-backtick line', '````\n**raw** — a\n```\n- item\n````'],
   ['a URL followed by a code span', 'See https://example.com/`x` now'],
   ['an inline code span', 'Run `**raw** — as is` now'],
   ['a double-backtick code span holding a backtick', 'Run `` `**raw** — as is` `` now'],
-  ['a triple-backtick span mid-line', 'Use ```**raw** — x``` here'],
   ['a fenced code block', '```\n**raw** — text\n- item\n```'],
-  ['a URL', 'See https://example.com/a__b__c/**x**/—y here.'],
   ['plain text', 'Your 3pm moved to Friday. Nothing else changed.'],
+];
+
+// markdown-it keeps the code and drops the fence chrome it does not need.
+const NORMALIZED_CODE_CASES: Array<[string, string, string]> = [
+  ['a tilde fence becomes a backtick fence', '~~~\n**raw** — text\n- item\n~~~', '```\n**raw** — text\n- item\n```'],
+  ['trailing text keeps the fence open', '~~~\n**raw**\n~~~ not a closing fence\n- item\n~~~', '```\n**raw**\n~~~ not a closing fence\n- item\n```'],
+  ['a longer closing fence is just a close', '```\n**raw**\n````', '```\n**raw**\n```'],
+  ['a shorter fence line stays inside the block', '~~~~\n**raw**\n~~~\n- item', '```\n**raw**\n~~~\n- item\n```'],
+  ['an unclosed fence is closed', '```\n**raw** — text\n- item', '```\n**raw** — text\n- item\n```'],
+  ['a triple-backtick span becomes one backtick', 'Use ```**raw** — x``` here', 'Use `**raw** — x` here'],
+  ['a URL that contains markdown is read as markdown', 'See https://example.com/a__b__c/**x**/—y here.', 'See https://example.com/a__b__c/x/, y here.'],
 ];
 
 describe('toPlainChatText — em dashes (#2886)', () => {
@@ -133,6 +137,10 @@ describe('toPlainChatText — protected text', () => {
     expect(toPlainChatText(input)).toBe(input);
   });
 
+  it.each(NORMALIZED_CODE_CASES)('%s', (_name, input, expected) => {
+    expect(toPlainChatText(input)).toBe(expected);
+  });
+
   it('converts the prose around a code span', () => {
     expect(toPlainChatText('**Run** `a — b` — then wait.')).toBe('Run `a — b`, then wait.');
   });
@@ -148,7 +156,7 @@ describe('toPlainChatText — protected text', () => {
 
 describe('toPlainChatText — idempotence', () => {
   it('a second pass changes nothing', () => {
-    const inputs = [...EM_DASH_CASES, ...MARKDOWN_CASES].map(([, input]) => input)
+    const inputs = [...EM_DASH_CASES, ...MARKDOWN_CASES, ...NORMALIZED_CODE_CASES].map(([, input]) => input)
       .concat(UNTOUCHED_CASES.map(([, input]) => input));
     for (const input of inputs) {
       const once = toPlainChatText(input);

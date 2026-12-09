@@ -38,7 +38,10 @@
     "tests/**/*.ts",
     "apps/**/*.test.ts",
     "scripts/**/*.test.ts",
-    "vitest.config.ts"
+    "vitest.config.ts",
+    // Ambient module for html-to-text. The src project includes it; this project
+    // typechecks src/format/plain-chat-text.ts by import and would not see it otherwise.
+    "src/format/html-to-text.d.ts"
   ],
   "exclude": ["node_modules", "dist"]
 }
