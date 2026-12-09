@@ -18,6 +18,9 @@ const EM_DASH_CASES: Array<[string, string, string]> = [
   ['a dash after a stripped marker still ends the line', '**Urgent** —', 'Urgent'],
   ['a dash inside closing emphasis adds no second space', 'Please **hold —** confirm.', 'Please hold - confirm.'],
   ['a dash inside closing italics adds no second space', 'Please *hold —* confirm.', 'Please hold - confirm.'],
+  ['a dash inside opening emphasis adds no second space', 'one **— two**', 'one - two'],
+  ['a dash inside opening italics adds no second space', 'one *— two* three', 'one - two three'],
+  ['a dash hugging both marker runs adds no spaces', 'one **—** two', 'one - two'],
   ['an en dash is left alone', 'Office hours are 9:30–5:30 – weekdays.', 'Office hours are 9:30–5:30 – weekdays.'],
   ['a dash inside link text', '[Plan — v2](https://example.com/p)', 'Plan - v2 (https://example.com/p)'],
 ];

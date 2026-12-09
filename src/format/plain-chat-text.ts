@@ -114,10 +114,15 @@ export function toPlainChatText(input: string): string {
       else if (blank(to, lineEnd)) cut(from, to);
       else if (m[0] === '—' && /\d/.test(source[from - 1] ?? '') && /\d/.test(source[to] ?? '')) cut(from, to, '-');
       else {
-        // Closing markers right after the dash go; a space behind them already separates the words.
+        // Markers deleted next to the dash go; a space behind them already separates the words,
+        // on either side (`one **— two**` and `**one —** two` both read `one - two`).
         let next = to;
         while (gone[next]) next++;
-        cut(from, to, next > to && /\s/.test(source[next] ?? '') ? ' -' : ' - ');
+        let prev = from - 1;
+        while (prev >= 0 && gone[prev]) prev--;
+        const spaceBefore = prev < from - 1 && /\s/.test(source[prev] ?? '');
+        const spaceAfter = next > to && /\s/.test(source[next] ?? '');
+        cut(from, to, `${spaceBefore ? '' : ' '}-${spaceAfter ? '' : ' '}`);
       }
     }
   }
