@@ -506,7 +506,7 @@ describe('OutboundGateway', () => {
 
   describe('plain text on Signal and SMS (#2886)', () => {
     const written = '**Urgent** — reaches you right away';
-    const plain = 'Urgent: reaches you right away';
+    const plain = 'Urgent - reaches you right away';
 
     it('converts a Signal message before the filter, sending and auditing the plain text', async () => {
       const signalClient = makeSignalClient();

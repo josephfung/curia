@@ -218,7 +218,7 @@ describe('AgentRuntime', () => {
   // #2886: the next turn reads the history, so a Signal or SMS reply is stored as the plain
   // text the gateway sends, or the model keeps copying its own markdown and em dashes.
   it.each([
-    ['signal', 'Urgent: reaches you right away'],
+    ['signal', 'Urgent - reaches you right away'],
     ['cli', '**Urgent** — reaches you right away'],
   ])('stores a %s reply as it goes out', async (channelId, stored) => {
     const written = '**Urgent** — reaches you right away';
