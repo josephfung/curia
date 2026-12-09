@@ -10,8 +10,14 @@
 // The em-dash rules then run on those lines. Code is parked first, so a dash inside
 // it is never rewritten.
 
+import { createRequire } from 'node:module';
 import MarkdownIt from 'markdown-it';
-import { convert } from 'html-to-text';
+
+// html-to-text ships no types. Load its CommonJS build and type the one call this file makes.
+const _require = createRequire(import.meta.url);
+const { convert } = _require('html-to-text') as {
+  convert(html: string, options?: object): string;
+};
 
 /** Channels whose clients show text exactly as sent: no markdown rendering. */
 const PLAIN_TEXT_CHANNELS: ReadonlySet<string> = new Set(['signal', 'sms']);
