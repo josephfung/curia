@@ -6,8 +6,7 @@
 //
 // Security boundary: this is a security gate, not a skill. It never throws, and it never
 // reports a failure as a pass: an unreachable, timed-out or malformed verdict comes back
-// as a failure for the caller to act on. (The contact-tier classifiers it also held were
-// removed with tier gating in #2194.)
+// as a failure for the caller to act on.
 
 import { createHash } from 'node:crypto';
 import type { LLMProvider, LLMUsage, LLMCallProvenance, ReasoningOmission } from '../agents/llm/provider.js';

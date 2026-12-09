@@ -98,8 +98,9 @@ Migrate the copy if the dev database is behind `main`. The refusal prints the sa
   - `openrouter_api_key`, for the judge (`openai/gpt-4o` through OpenRouter) and for
     OpenRouter models such as the production standard tier;
   - `anthropic_api_key`, if you run an Anthropic model;
-  - for `through_gateway` cases, the key of the band-review judge's provider
-    (`escalation.judge.model`: `claude-haiku-5-5`, so `anthropic_api_key`, by default).
+  - the key of the escalation judge's provider (`escalation.judge.model`: `claude-haiku-5-5`,
+    so `anthropic_api_key`, by default). The agent-facing stack's Gate C calls the judge on
+    non-send tool calls too, so every case needs it, not only `through_gateway` ones.
     Band review without its judge holds every detected item, so the CLI refuses to start
     when a selected case is `through_gateway` and that key is missing, and a stack booted
     without the check errors each such run instead of scoring it;
