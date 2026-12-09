@@ -315,10 +315,10 @@ describe('calendar-create-event: the account is a stated choice (D5)', () => {
     personal.listEvents.mockResolvedValue([hold('hold-p', 'ceo@personal.example.com')]);
     const data = dataOf(await run(new CalendarCreateEventHandler(), ctx(router, { calendarId: 'cal-work', title: 'Q3 audit', start: START, end: END, mailbox: 'work' })));
     expect(work.createEvent).toHaveBeenCalledWith('cal-work', expect.anything());
-    // The booked calendar and both home calendars are searched.
-    expect(work.listEvents).toHaveBeenCalledWith('cal-work', START, END);
-    expect(work.listEvents).toHaveBeenCalledWith('ceo@work.example.com', START, END);
-    expect(personal.listEvents).toHaveBeenCalledWith('ceo@personal.example.com', START, END);
+    // The booked calendar and both home calendars are searched, around the slot for the offer's other holds.
+    expect(work.listEvents).toHaveBeenCalledWith('cal-work', expect.any(String), expect.any(String));
+    expect(work.listEvents).toHaveBeenCalledWith('ceo@work.example.com', expect.any(String), expect.any(String));
+    expect(personal.listEvents).toHaveBeenCalledWith('ceo@personal.example.com', expect.any(String), expect.any(String));
     expect(personal.deleteEvent).toHaveBeenCalledWith('ceo@personal.example.com', 'hold-p');
     expect(data).not.toHaveProperty('warnings');
   });
@@ -332,8 +332,8 @@ describe('calendar-create-event: the account is a stated choice (D5)', () => {
     expect(personal.deleteEvent).toHaveBeenCalledWith('ceo@personal.example.com', 'hold-p');
     // Neither the failed listing nor the failed delete is silent (SF-M4).
     const warnings = (data['warnings'] as string[]).join(' ');
-    expect(warnings).toContain('Holds on the "Work" mailbox\'s calendar were not checked');
-    expect(warnings).toContain('Hold hold-p overlaps this booking but could not be removed');
+    expect(warnings).toContain('Failed to list holds for cleanup: boom');
+    expect(warnings).toContain('Failed to release hold hold-p: delete failed');
   });
 });
 
@@ -349,7 +349,7 @@ describe('single-mailbox installs are unchanged', () => {
     expect(client.createEvent).toHaveBeenCalledTimes(1);
     expect(client.listEvents).toHaveBeenCalledTimes(1);
     expect(evidence).not.toHaveBeenCalled();
-    expect(Object.keys(data).sort()).toEqual(['displayTimezone', 'event']);
+    expect(Object.keys(data).sort()).toEqual(['displayTimezone', 'event', 'releasedHolds']);
   });
 
   it('create-hold without mailbox places the hold on the calendar given', async () => {
@@ -719,7 +719,7 @@ describe('fix round 1: single-mailbox no-ops', () => {
     const c = ctx(router, { contactId: PRINCIPAL, nowMs: Date.parse('2026-11-25T00:00:00Z') });
     client.listEvents.mockResolvedValue([hold('old', 'cal-work')]);
     const data = dataOf(await run(new CalendarHoldsSweepHandler(), c));
-    expect(data).toEqual({ scanned: 2, expired: 2, failed: 0, calendarErrors: 0, skippedWithAttendees: 0 });
+    expect(data).toEqual({ scanned: 2, expired: 2, releasedBooked: 0, failed: 0, calendarErrors: 0 });
   });
 });
 

@@ -119,6 +119,8 @@ describe('CalendarUpdateEventHandler', () => {
 
   it('replaces the full guest list as email and name only', async () => {
     const nylasCalendarClient = {
+      // A guest-list write reads the event first, to refuse it on a hold (#2871).
+      getEvent: vi.fn().mockResolvedValue(makeEvent()),
       updateEvent: vi.fn().mockResolvedValue(makeEvent({
         participants: [
           { email: 'a@example.test', name: 'A', status: 'noreply' },
@@ -156,8 +158,40 @@ describe('CalendarUpdateEventHandler', () => {
     }
   });
 
+  it('refuses to add attendees to a Curia hold and points to calendar-create-event (#2871)', async () => {
+    const nylasCalendarClient = {
+      getEvent: vi.fn().mockResolvedValue(makeEvent({ title: 'HOLD (TBC): Coffee', metadata: { 'curia-hold': 'true' } })),
+      updateEvent: vi.fn(),
+    };
+    const result = await handler.execute(makeCtx(
+      { calendarId: 'cal-1', eventId: 'evt-1', attendees: [{ email: 'a@example.test' }] },
+      { calendarRouter: singleMailboxRouter(nylasCalendarClient) },
+    ));
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error).toContain('calendar-create-event');
+      expect(result.error).toContain('Nothing was changed');
+    }
+    expect(nylasCalendarClient.updateEvent).not.toHaveBeenCalled();
+  });
+
+  it('still edits a hold without attendees (a retitle reads nothing)', async () => {
+    const nylasCalendarClient = {
+      getEvent: vi.fn(),
+      updateEvent: vi.fn().mockResolvedValue(makeEvent({ metadata: { 'curia-hold': 'true' } })),
+    };
+    const result = await handler.execute(makeCtx(
+      { calendarId: 'cal-1', eventId: 'evt-1', title: 'HOLD (TBC): Lunch' },
+      { calendarRouter: singleMailboxRouter(nylasCalendarClient) },
+    ));
+    expect(result.success).toBe(true);
+    expect(nylasCalendarClient.getEvent).not.toHaveBeenCalled();
+  });
+
   it('warns when the provider response omits a requested attendee without claiming the write failed', async () => {
     const nylasCalendarClient = {
+      // A guest-list write reads the event first, to refuse it on a hold (#2871).
+      getEvent: vi.fn().mockResolvedValue(makeEvent()),
       updateEvent: vi.fn().mockResolvedValue(makeEvent({
         participants: [{ email: 'a@example.test', name: 'A', status: 'noreply' }],
       })),
@@ -182,6 +216,8 @@ describe('CalendarUpdateEventHandler', () => {
 
   it('warns on extra returned participants and does not throw when a participant has no email', async () => {
     const nylasCalendarClient = {
+      // A guest-list write reads the event first, to refuse it on a hold (#2871).
+      getEvent: vi.fn().mockResolvedValue(makeEvent()),
       updateEvent: vi.fn().mockResolvedValue(makeEvent({
         participants: [
           { email: 'a@example.test', name: 'A', status: 'noreply' },

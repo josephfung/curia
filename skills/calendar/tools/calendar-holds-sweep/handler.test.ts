@@ -151,7 +151,7 @@ describe('CalendarHoldsSweepHandler — core sweep logic', () => {
     }
   });
 
-  it('leaves a stale hold with attendees in place and counts it', async () => {
+  it('leaves a hold given attendees alone and does not count it: it is a meeting now (#2871)', async () => {
     const handler = new CalendarHoldsSweepHandler();
     const pastHoldWithGuest = { ...pastHold, participants: [{ email: 'guest@example.test', name: 'Guest', status: 'noreply' }] };
     const deleteEvent = vi.fn().mockResolvedValue(undefined);
@@ -165,9 +165,11 @@ describe('CalendarHoldsSweepHandler — core sweep logic', () => {
     const result = await handler.execute(ctx);
 
     expect(result.success).toBe(true);
-    const data = (result as { success: true; data: { expired: number; skippedWithAttendees: number } }).data;
+    const data = (result as { success: true; data: Record<string, number> }).data;
     expect(data.expired).toBe(1);
-    expect(data.skippedWithAttendees).toBe(1);
+    // Not re-reported every night: converted meetings are neither scanned nor skipped-and-counted.
+    expect(data.scanned).toBe(1);
+    expect(data).not.toHaveProperty('skippedWithAttendees');
     expect(deleteEvent).toHaveBeenCalledTimes(1);
     expect(deleteEvent).toHaveBeenCalledWith('cal-work', 'evt-old');
   });
@@ -332,7 +334,7 @@ describe('CalendarHoldsSweepHandler — resilience', () => {
     expect(result.success).toBe(true);
     const data = (result as { success: true; data: Record<string, number> }).data;
     // Every success result carries every declared output, zeroed here.
-    expect(data).toEqual({ scanned: 0, expired: 0, failed: 0, calendarErrors: 0, skippedWithAttendees: 0 });
+    expect(data).toEqual({ scanned: 0, expired: 0, releasedBooked: 0, failed: 0, calendarErrors: 0 });
   });
 
   it('returns success:false when the calendar router is not configured', async () => {
@@ -395,5 +397,101 @@ describe('CalendarHoldsSweepHandler — resilience', () => {
     // No per-event delete failures
     expect(data.failed).toBe(0);
     expect(calendarClientOf(ctx).deleteEvent).toHaveBeenCalledWith('cal-personal', 'evt-past');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// #2871: offers booked elsewhere, and holds far out
+// ---------------------------------------------------------------------------
+
+describe('CalendarHoldsSweepHandler — offers booked elsewhere (#2871)', () => {
+  const CONTACT_ID = '11111111-2222-4333-8444-555555555555';
+  const offerHold = (id: string, slotOffset: number, extra: Record<string, string>) => {
+    const e = makeEvent({ id, slotOffset });
+    return { ...e, metadata: { ...e.metadata!, 'source-ref': 'msg-offer', ...extra }, participants: [] };
+  };
+  const meeting = (attendee: string, status = 'yes') => ({
+    ...makeEvent({ id: 'evt-booked', slotOffset: 24, isHold: false }),
+    participants: [{ email: 'ceo@example.test', name: 'CEO', status: 'yes' }, { email: attendee, name: 'X', status }],
+  });
+
+  function run(events: unknown[], identities: Array<{ channel: string; channelIdentifier: string }> = []) {
+    const deleteEvent = vi.fn().mockResolvedValue(undefined);
+    const ctx = makeCtx({
+      contactService: {
+        getCalendarsForContact: vi.fn().mockResolvedValue([{ nylasCalendarId: 'cal-work' }]),
+        // The swept contact (the principal) has their own address; the hold's contact has `identities`.
+        getIdentitiesForContact: vi.fn(async (id: string) =>
+          id === CONTACT_ID ? identities : [{ channel: 'email', channelIdentifier: 'ceo@example.test' }]),
+      } as unknown as ToolContext['contactService'],
+      calendarRouter: singleMailboxRouter({ listEvents: vi.fn().mockResolvedValue(events), deleteEvent }),
+    });
+    return new CalendarHoldsSweepHandler().execute(ctx).then((result) => ({ result, deleteEvent }));
+  }
+
+  it('releases every hold of the offer when a meeting with the hold\'s contact overlaps one', async () => {
+    const a = offerHold('hold-a', 24, { 'contact-id': CONTACT_ID });
+    const b = offerHold('hold-b', 72, { 'contact-id': CONTACT_ID });
+    const other = { ...makeEvent({ id: 'hold-other', slotOffset: 96 }), participants: [] };
+    const { result, deleteEvent } = await run(
+      [a, b, other, meeting('Pat@Counterpart.example')],
+      [{ channel: 'email', channelIdentifier: 'pat@counterpart.example' }],
+    );
+    expect(result.success).toBe(true);
+    const deleted = deleteEvent.mock.calls.map((c: unknown[]) => c[1]);
+    expect(deleted.sort()).toEqual(['hold-a', 'hold-b']);
+    expect((result as { success: true; data: Record<string, number> }).data.releasedBooked).toBe(2);
+  });
+
+  it('leaves the offer open when the overlapping meeting does not include the contact', async () => {
+    const a = offerHold('hold-a', 24, { 'contact-id': CONTACT_ID, 'contact-domain': 'counterpart.example' });
+    const b = offerHold('hold-b', 72, { 'contact-id': CONTACT_ID });
+    const { deleteEvent } = await run(
+      [a, b, meeting('someone@elsewhere.example')],
+      [{ channel: 'email', channelIdentifier: 'pat@counterpart.example' }],
+    );
+    expect(deleteEvent).not.toHaveBeenCalled();
+  });
+
+  it('matches by contact-domain when the hold has no contact id, and ignores an attendee who declined', async () => {
+    const a = offerHold('hold-a', 24, { 'contact-domain': 'counterpart.example' });
+    const declined = await run([a, meeting('pat@counterpart.example', 'no')]);
+    expect(declined.deleteEvent).not.toHaveBeenCalled();
+    const accepted = await run([a, meeting('pat@counterpart.example')]);
+    expect(accepted.deleteEvent).toHaveBeenCalledWith('cal-work', 'hold-a');
+  });
+});
+
+describe('CalendarHoldsSweepHandler — offers to colleagues (#2871)', () => {
+  it('does not take the principal on an overlapping meeting for the contact when the domain is their own', async () => {
+    const e = makeEvent({ id: 'hold-colleague', slotOffset: 24 });
+    const hold = { ...e, metadata: { ...e.metadata!, 'contact-domain': 'example.test' }, participants: [] };
+    const ownMeeting = {
+      ...makeEvent({ id: 'evt-own', slotOffset: 24, isHold: false }),
+      participants: [{ email: 'ceo@example.test', name: 'CEO', status: 'yes' }, { email: 'vendor@other.example', name: 'V', status: 'yes' }],
+    };
+    const deleteEvent = vi.fn().mockResolvedValue(undefined);
+    const ctx = makeCtx({
+      contactService: {
+        getCalendarsForContact: vi.fn().mockResolvedValue([{ nylasCalendarId: 'cal-work' }]),
+        getIdentitiesForContact: vi.fn().mockResolvedValue([{ channel: 'email', channelIdentifier: 'ceo@example.test' }]),
+      } as unknown as ToolContext['contactService'],
+      calendarRouter: singleMailboxRouter({ listEvents: vi.fn().mockResolvedValue([hold, ownMeeting]), deleteEvent }),
+    });
+    await new CalendarHoldsSweepHandler().execute(ctx);
+    expect(deleteEvent).not.toHaveBeenCalled();
+  });
+});
+
+describe('CalendarHoldsSweepHandler — far-out holds (#2871)', () => {
+  it('lists far enough ahead to expire a hold 40 days out once it is over 7 days old', async () => {
+    const farOld = makeEvent({ id: 'evt-far', slotOffset: 40 * 24, createdDaysAgo: 8 });
+    const listEvents = vi.fn().mockResolvedValue([farOld]);
+    const deleteEvent = vi.fn().mockResolvedValue(undefined);
+    const ctx = makeCtx({ calendarRouter: singleMailboxRouter({ listEvents, deleteEvent }) });
+    await new CalendarHoldsSweepHandler().execute(ctx);
+    const timeMax = (listEvents.mock.calls[0] as [string, string, string])[2];
+    expect(Date.parse(timeMax)).toBeGreaterThanOrEqual(farOld.endTime * 1000);
+    expect(deleteEvent).toHaveBeenCalledWith('cal-work', 'evt-far');
   });
 });

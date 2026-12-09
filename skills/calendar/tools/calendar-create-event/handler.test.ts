@@ -2,7 +2,8 @@
 //
 // Unit tests for the calendar-create-event skill handler.
 // Covers:
-//   - Self-release: after a successful booking, overlapping curia-hold events are deleted
+//   - Self-release: after a successful booking, overlapping curia-hold events and the rest of
+//     the same offer's holds are deleted (#2871)
 //   - Self-release robustness: if listEvents throws, the booking still returns success:true
 //   - Only curia-hold events are deleted (real meetings and the new event itself are left alone)
 
@@ -212,6 +213,64 @@ describe('CalendarCreateEventHandler -- self-release holds', () => {
 
     // Warn log emitted for the per-event failure
     expect((ctx.log.warn as ReturnType<typeof vi.fn>)).toHaveBeenCalled();
+  });
+
+  // #2871: booking one slot ends the whole offer.
+  const DAY = 24 * 60 * 60;
+  const offerHold = (id: string, dayOffset: number, ref: Record<string, string>) => makeEvent({
+    id,
+    title: 'HOLD (TBC): coffee',
+    status: 'tentative',
+    startTime: START_UNIX + dayOffset * DAY,
+    endTime: END_UNIX + dayOffset * DAY,
+    metadata: { [CURIA_HOLD_KEY]: 'true', 'created-at': new Date().toISOString(), 'contact-id': 'contact-1', ...ref },
+  });
+
+  it('releases every hold of the offer, not only the one on the booked slot (#2871)', async () => {
+    const deleteEvent = vi.fn().mockResolvedValue(undefined);
+    const listEvents = vi.fn().mockResolvedValue([
+      CREATED_EVENT,
+      offerHold('hold-booked', 0, { 'source-ref': 'msg-1', 'thread-ref': 'thr-1' }),
+      offerHold('hold-other-slot', 2, { 'source-ref': 'msg-1', 'thread-ref': 'thr-1' }),
+    ]);
+    const result = await handler.execute(makeCtx({ listEvents, deleteEvent }));
+
+    expect(result.success).toBe(true);
+    expect(deleteEvent.mock.calls.map((c: unknown[]) => c[1]).sort()).toEqual(['hold-booked', 'hold-other-slot']);
+    if (result.success) expect((result.data as { releasedHolds: string[] }).releasedHolds).toHaveLength(2);
+    // The search reaches past the booked slot, where the offer's other slots sit.
+    const [, timeMin, timeMax] = listEvents.mock.calls[0] as [string, string, string];
+    expect(Date.parse(timeMin)).toBeLessThan(START_UNIX * 1000);
+    expect(Date.parse(timeMax)).toBeGreaterThan(END_UNIX * 1000 + 2 * DAY * 1000);
+  });
+
+  it('does not release holds from a different offer to the same contact (#1196 over-release, #2871)', async () => {
+    const deleteEvent = vi.fn().mockResolvedValue(undefined);
+    const result = await handler.execute(makeCtx({
+      listEvents: vi.fn().mockResolvedValue([
+        offerHold('hold-booked', 0, { 'source-ref': 'msg-1' }),
+        offerHold('hold-other-offer', 2, { 'source-ref': 'msg-2' }),
+      ]),
+      deleteEvent,
+    }));
+
+    expect(result.success).toBe(true);
+    expect(deleteEvent).toHaveBeenCalledTimes(1);
+    expect(deleteEvent).toHaveBeenCalledWith('cal-work', 'hold-booked');
+  });
+
+  it('with no overlapping hold, releases nothing, even holds that carry a ref (#2871)', async () => {
+    const deleteEvent = vi.fn().mockResolvedValue(undefined);
+    const result = await handler.execute(makeCtx({
+      listEvents: vi.fn().mockResolvedValue([
+        offerHold('hold-elsewhere', 2, { 'source-ref': 'msg-1' }),
+        makeEvent({ ...OVERLAPPING_HOLD, id: 'hold-no-ref', startTime: START_UNIX + DAY, endTime: END_UNIX + DAY }),
+      ]),
+      deleteEvent,
+    }));
+
+    expect(result.success).toBe(true);
+    expect(deleteEvent).not.toHaveBeenCalled();
   });
 });
 

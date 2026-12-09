@@ -20,7 +20,8 @@
   },
   "outputs": {
     "event": "object",
-    "warnings": "string[]? (an overlapping hold left in place or not checked)",
+    "releasedHolds": "string[] (ids of the holds removed: those on this slot and the rest of the same offer)",
+    "warnings": "string[]? (a hold left in place or not checked)",
     "mailbox": "string? (the account used, when several are connected)",
     "mailbox_label": "string? (absent with account_note)",
     "evidence": "string? (agrees | leans_other | none | split for the account used)",
