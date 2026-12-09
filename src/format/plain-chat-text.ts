@@ -76,7 +76,8 @@ export function toPlainChatText(input: string): string {
       // `<url>` and bare URLs (GFM autolink literals) are not `[text](url)`: they stay whole.
       if (source[start(node)] !== '[') return;
       // The parser's destination: escapes, `<...>` and a wrap onto a quoted line are already resolved.
-      const target = node.url;
+      // Whitespace is percent-encoded: a plain-text linkifier would stop at it.
+      const target = node.url.replace(/\s/g, (c) => encodeURIComponent(c));
       if (target !== '' && LINK_SCHEME.test(target)) {
         if (inner.trim() === '' || inner.trim() === target) return cut(start(node), end(node), target);
         cut(start(node), start(first!));
@@ -100,10 +101,10 @@ export function toPlainChatText(input: string): string {
   for (const { node, block } of texts) {
     const slice = source.slice(start(node), end(node));
     for (const m of slice.matchAll(ESCAPE)) cut(start(node) + m.index, start(node) + m.index + 1);
-    const urls = [...slice.matchAll(URL_IN_TEXT)].map((u): [number, number] => [u.index, u.index + u[0].length]);
     for (const m of slice.matchAll(/[ \t]*—[ \t]*/g)) {
-      const dash = m.index + m[0].indexOf('—');
-      if (urls.some(([a, b]) => dash > a && dash < b)) continue;
+      // Judged against the whole source: the parser may split a URL across several text nodes.
+      const dash = start(node) + m.index + m[0].indexOf('—');
+      if (urlSpans.some(([a, b]) => dash > a && dash < b)) continue;
       const from = start(node) + m.index;
       const to = from + m[0].length;
       const lineStart = Math.max(source.lastIndexOf('\n', from - 1) + 1, start(block));
