@@ -75,6 +75,39 @@ describe('CalendarUpdateEventHandler -- visibility (#2869)', () => {
     if (!result.success) expect(result.error).toContain('visibility');
     expect(updateEvent).not.toHaveBeenCalled();
   });
+
+  // Google spreads a more restrictive visibility set on one occurrence to the whole
+  // series, and ignores a less restrictive one (verified live on PR #2938).
+  it('refuses visibility on one occurrence of a series, naming the master, and changes nothing', async () => {
+    const getEvent = vi.fn().mockResolvedValue(makeEvent({ id: 'master_20261109T140000Z', masterEventId: 'master' }));
+    const updateEvent = vi.fn();
+    const result = await new CalendarUpdateEventHandler().execute(
+      makeCtx({ calendarId: 'cal-work', eventId: 'master_20261109T140000Z', title: 'Renamed', visibility: 'private' }, { getEvent, updateEvent }),
+    );
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error).toContain("master event id 'master'");
+      expect(result.error).toContain('Nothing was changed');
+    }
+    expect(updateEvent).not.toHaveBeenCalled();
+  });
+
+  it('warns when the calendar kept a different visibility than the one sent', async () => {
+    const getEvent = vi.fn().mockResolvedValue(makeEvent({ id: 'evt' }));
+    const updateEvent = vi.fn().mockResolvedValue(makeEvent({ id: 'evt', visibility: 'private' }));
+    const result = await new CalendarUpdateEventHandler().execute(
+      makeCtx({ calendarId: 'cal-work', eventId: 'evt', visibility: 'public' }, { getEvent, updateEvent }),
+    );
+
+    expect(result.success).toBe(true);
+    if (result.success) {
+      const warnings = (result.data as { warnings?: string[] }).warnings ?? [];
+      expect(warnings.join(' ')).toContain("visibility is still 'private'");
+    }
+    // A visibility-only change sends no times.
+    expect(updateEvent.mock.calls[0]![2]).not.toHaveProperty('start');
+  });
 });
 
 describe('CalendarUpdateEventHandler -- conferencing (#2536)', () => {

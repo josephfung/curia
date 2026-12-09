@@ -114,6 +114,36 @@ export class CalendarUpdateEventHandler implements ToolHandler {
         }
       }
 
+      // The event as it stands, read at most once and only by the checks that need it.
+      type TargetRead = { ok: true; event: Awaited<ReturnType<typeof client.getEvent>> } | { ok: false; result: ToolResult };
+      let targetRead: Promise<TargetRead> | undefined;
+      const readTarget = (): Promise<TargetRead> => (targetRead ??= (async (): Promise<TargetRead> => {
+        try {
+          return { ok: true, event: await client.getEvent(targetCalendarId, eventId) };
+        } catch (err) {
+          // Read failed, so nothing was attempted: keep raw provider text (it can carry a
+          // grant ID) out of the reply, and keep the update-only notify hint away from it.
+          ctx.log.error({ ...grantSafeErrorFields(err), eventId }, 'Failed to read event before update');
+          return { ok: false, result: { success: false, error: `Could not read event '${eventId}' before updating it. Nothing was changed.` } };
+        }
+      })());
+
+      // Visibility is a series-level setting on Google: set on one occurrence, a more
+      // restrictive value spreads to the master and every occurrence, and a less
+      // restrictive one is silently ignored (both verified live on PR #2938). Either
+      // way the occurrence-only change the agent asked for does not happen, so refuse
+      // and name the master, as the rule path below does.
+      if (changes.visibility) {
+        const read = await readTarget();
+        if (!read.ok) return read.result;
+        if (read.event.masterEventId) {
+          return {
+            success: false,
+            error: `Event '${eventId}' is one occurrence of a recurring series, and visibility applies to the whole series. To change it, pass the master event id '${read.event.masterEventId}' as eventId. Nothing was changed.`,
+          };
+        }
+      }
+
       // Nylas accepts a timespan `when` only whole (both times), so a one-sided time
       // change is completed from the event as it stands (#2824). A rule change needs
       // the whole `when` too, even when neither time changes.
@@ -137,15 +167,9 @@ export class CalendarUpdateEventHandler implements ToolHandler {
             };
           }
         }
-        let target: Awaited<ReturnType<typeof client.getEvent>>;
-        try {
-          target = await client.getEvent(targetCalendarId, eventId);
-        } catch (err) {
-          // Read failed, so nothing was attempted: keep raw provider text (it can carry a
-          // grant ID) out of the reply, and keep the update-only notify hint away from it.
-          ctx.log.error({ ...grantSafeErrorFields(err), eventId }, 'Failed to read event before update');
-          return { success: false, error: `Could not read event '${eventId}' before updating it. Nothing was changed.` };
-        }
+        const read = await readTarget();
+        if (!read.ok) return read.result;
+        const target = read.event;
         // The rule lives on the series master. An instance id here would at best
         // detach that one occurrence, so refuse and name the master instead.
         if (shape && target.masterEventId) {
@@ -242,6 +266,12 @@ export class CalendarUpdateEventHandler implements ToolHandler {
             'calendar-update-event: provider guest list did not match the request',
           );
         }
+      }
+      // The provider can keep a different value than the one sent (Google ignores a
+      // less restrictive visibility on a series occurrence), so report what it stored.
+      if (changes.visibility && event.visibility && event.visibility !== changes.visibility) {
+        ctx.log.warn({ eventId, requested: changes.visibility, stored: event.visibility }, 'calendar-update-event: provider kept a different visibility');
+        warnings.push(`The calendar did not apply visibility '${changes.visibility}': the event's visibility is still '${event.visibility}'.`);
       }
       if (notifyAttendees === false) {
         warnings.push(
