@@ -4,7 +4,6 @@ import * as path from 'node:path';
 import { parseSensitivityRules, type SensitivityRule } from './memory/sensitivity.js';
 import { parseEmbeddingProfiles, type EmbeddingProfile } from './memory/embedding-profiles.js';
 import { parseProxyConfig } from './browser/proxy-config.js';
-import { AUTONOMY_GATINGS, type AutonomyGating } from './autonomy/band-policy.js';
 import type { VerificationConfig } from './verification/types.js';
 import { registrableDomain } from './verification/domain.js';
 import type { NylasRegion } from './nylas/region.js';
@@ -376,11 +375,6 @@ export function resolveReportFallbackConfig(yaml: YamlConfig['autonomy']): Repor
     checkIntervalHours:
       yaml?.report_fallback?.check_interval_hours ?? DEFAULT_REPORT_FALLBACK_CONFIG.checkIntervalHours,
   };
-}
-
-/** Resolve autonomy.gating. Defaults to 'band' (#2192); 'tier' stays selectable until #2194. */
-export function resolveAutonomyGating(yaml: YamlConfig['autonomy']): AutonomyGating {
-  return yaml?.gating ?? 'band';
 }
 
 // ---------------------------------------------------------------------------
@@ -874,8 +868,11 @@ export interface YamlConfig {
        * Default: 'claude-haiku-5-5'.
        */
       model?: string;
-      /** Hard timeout per call in ms. Default: 5000. */
-      timeout_ms?: number;
+      /**
+       * Retired in #2194: it timed the tier classifiers, which are gone. Accepted and ignored
+       * so configs that still set it keep booting. Safe to remove.
+       */
+      timeout_ms?: unknown;
       /** Timeout for the band brief (#2159), which reads the drafting turn's evidence. Default: 15000. */
       review_timeout_ms?: number;
       // No failMode — EscalationJudge is hard-coded fail-closed. A local.yaml
@@ -1087,8 +1084,11 @@ export interface YamlConfig {
     };
   };
   autonomy?: {
-    /** band: the score decides and the judge reviews sends; tier: the pre-#2159 contact-tier gates. Default band (#2192). */
-    gating?: AutonomyGating;
+    /**
+     * Retired in #2194: band gating is the only policy. Accepted and ignored so configs that
+     * still set it keep booting. Safe to remove.
+     */
+    gating?: unknown;
     /**
      * Bypass-ladder thresholds (#1125) — raw autonomy scores governing how much LINEAGE
      * standing a heartbeat-woken task inherits. The live score can only ever DOWNGRADE
@@ -1894,11 +1894,6 @@ export function loadYamlConfig(configDir: string): YamlConfig {
     assertFitsNodeTimer('autonomy.approval_expiry.sweep_interval_minutes', interval, 60_000, 'minutes');
   }
 
-  // autonomy.gating (#2159): a typo must fail at boot, not silently keep the tier gates.
-  const gating = config.autonomy?.gating;
-  if (gating !== undefined && !AUTONOMY_GATINGS.includes(gating)) {
-    throw new Error(`autonomy.gating must be one of ${AUTONOMY_GATINGS.join(', ')}, got: ${String(gating)}`);
-  }
   // autonomy.relay_budget (#1320): a bad value must fail at boot, not silently drop the cap.
   const relayBudget = config.autonomy?.relay_budget;
   if (relayBudget !== undefined) {
@@ -1912,9 +1907,10 @@ export function loadYamlConfig(configDir: string): YamlConfig {
   }
   // Band gating reviews every send with the escalation judge. With the judge off, every
   // review is a failure: up to 5 unreviewed sends an hour at 80+, every send held below.
-  // That is never what an operator means, so refuse the combination at boot.
-  if (gating === 'band' && config.escalation?.judge?.enabled === false) {
-    throw new Error('autonomy.gating: band needs the escalation judge — set escalation.judge.enabled: true, or use autonomy.gating: tier');
+  // That is never what an operator means, so refuse it at boot. (`autonomy.gating`, retired
+  // in #2194, is accepted and ignored: band is the only policy.)
+  if (config.escalation?.judge?.enabled === false) {
+    throw new Error('escalation.judge.enabled: false is not supported — band gating reviews every send with the escalation judge; set escalation.judge.enabled: true');
   }
 
   // Validate autonomy.report_fallback if present (#2159). Same guard: a mis-shaped block

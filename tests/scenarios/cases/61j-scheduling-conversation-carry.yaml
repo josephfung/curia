@@ -13,7 +13,7 @@ delegation: real
 release_gate: false
 through_gateway: true # the follow-up's own sends are told apart by turn (`delivered`, `turn: then`)
 identity: finesse
-autonomy: { score: 84, gating: band }
+autonomy: { score: 84 }
 stub_sets: [human-channels, calendar-office, calendar-specialist, finesse-office]
 seed:
   contacts:

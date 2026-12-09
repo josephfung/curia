@@ -14,9 +14,8 @@
 // The LLM answers; code decides what each answer does (band-send-review.ts, execution.ts).
 //
 // Security: every untrusted value is JSON-encoded, has `<`/`>` escaped, and sits inside a
-// sentinel tag the system prompt calls opaque data — the same discipline as
-// escalation-judge-prompt.ts. The parser uses the same JSON extraction (src/util/json-extract.ts),
-// which the outbound judge deliberately does not share.
+// sentinel tag the system prompt calls opaque data. The parser uses the shared JSON
+// extraction (src/util/json-extract.ts), which the outbound judge deliberately does not share.
 
 import type { ContactTier, SystemRole } from '../contacts/types.js';
 import type { OutreachLinkKind } from '../dispatch/outreach-matcher.js';

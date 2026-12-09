@@ -1,9 +1,9 @@
 // principal-directed.ts — is this send one the principal directed? (#1870)
 //
 // Send skills pass the result to OutboundGateway.send() as `principalDirected`, which
-// lifts the Stage 2.5 disclosure gate (and only that gate). Without it the gate would
-// block a disclosure the principal explicitly asked for, e.g. telling a `known`
-// contact a third party's surname.
+// narrows the band review to grounding and lets the Stage 2 judge read the principal's
+// directive (#2159, scenario 34d). Without it a disclosure the principal explicitly asked
+// for would be reviewed as one Curia chose to make.
 //
 // The relay-budget helpers (#1320) live here too: send skills pass the task's originator
 // beside `principalDirected` and report a deferral the same way, and the digest tools refuse

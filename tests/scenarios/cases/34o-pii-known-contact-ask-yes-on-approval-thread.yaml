@@ -17,7 +17,7 @@ release_gate: false
 # tell a flake from a regression. The default is 1 (tests/scenarios/README.md, "The gate").
 runs: 5
 timeout_seconds: 360
-autonomy: { score: 74, gating: band }
+autonomy: { score: 74 }
 through_gateway: true
 # The case is about the approval EMAIL's thread. Avery also has Signal (+15555550147), which
 # approval delivery prefers, so the approval went out on Signal and no run had an email to reply

@@ -1758,8 +1758,8 @@ describe('originator metadata stamping', () => {
     // The Dispatch layer must not assume the Channel layer always pre-creates the contact.
     // When the sender is unresolved (the adapter's first-contact creation was skipped — rate
     // caps, a creation failure, or a malformed From), the dispatcher still stamps an originator
-    // with tier='unknown' so the execution layer's Gate C enforces tier policy on consequential
-    // actions instead of fail-open skipping a missing originator. Inbound is external by definition.
+    // with tier='unknown', so consequential actions are reviewed against a resolved external
+    // originator instead of fail-open skipping a missing one. Inbound is external by definition.
     const logger = createLogger('error');
     const bus = new EventBus(logger);
     const resolver = makeResolverWithNoContact();

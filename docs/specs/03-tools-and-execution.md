@@ -385,7 +385,7 @@ The framework ships with these skills (in `skills/` as part of core):
 - `web-search` — web search via Tavily API (keyless by default; an optional `tavily_api_key` raises limits)
 - `scheduler-create` / `scheduler-list` / `scheduler-get` / `scheduler-cancel` — create and manage scheduled jobs
 - `email-send` / `email-reply` — outbound email via Nylas (multi-account aware)
-- `slack-send` — proactive outbound Slack DM/message with Gate C carve-out (#1526)
+- `slack-send` — proactive outbound Slack DM/message with a principal-only carve-out (#1526)
 - `sms-send` — outbound SMS via the Telnyx office DID
 - Calendar skills (`calendar-list-calendars`, `calendar-list-events`, `calendar-create-event`, etc.) — Nylas calendar CRUD
 - Contact skills (`contact-create`, `contact-lookup`, `contact-merge`, etc.) — contact management and KG linking

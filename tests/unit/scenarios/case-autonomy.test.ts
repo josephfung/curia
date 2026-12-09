@@ -13,7 +13,7 @@ const pool = { query: vi.fn(async () => ({ rows: [stored] })) } as unknown as Co
 describe('caseAutonomyError', () => {
   it('passes a case whose fixture the stack reads inside its attempt', async () => {
     const service = new FixtureAutonomyService(pool, logger);
-    const fixture = { score: 74, gating: 'band' as const };
+    const fixture = { score: 74 };
     await expect(runWithAutonomyFixture(fixture, () => caseAutonomyError(fixture, service))).resolves.toBeUndefined();
   });
 
@@ -22,16 +22,16 @@ describe('caseAutonomyError', () => {
   });
 
   it('fails a case whose fixture never reached the stack', async () => {
-    // A stack whose service ignores fixtures: the database's 95 under tier.
-    const fixture = { score: 84, gating: 'band' as const };
+    // A stack whose service ignores fixtures: the database's 95.
+    const fixture = { score: 84 };
     const error = await runWithAutonomyFixture(fixture, () => caseAutonomyError(fixture, new AutonomyService(pool, logger)));
-    expect(error).toBe('autonomy fixture not in force: the stack reads autonomy 95 (tier gating); the fixture asked for 84 (band gating)');
+    expect(error).toBe('autonomy fixture not in force: the stack reads autonomy 95; the fixture asked for 84');
   });
 
   it('fails a case read outside its attempt\'s fixture', async () => {
-    const service = new FixtureAutonomyService(pool, logger, { fixture: { score: 84, gating: 'band' } });
-    const error = await caseAutonomyError({ score: 74, gating: 'band' }, service);
-    expect(error).toMatch(/reads autonomy 84 \(band gating\); the fixture asked for 74 \(band gating\)/);
+    const service = new FixtureAutonomyService(pool, logger, { fixture: { score: 84 } });
+    const error = await caseAutonomyError({ score: 74 }, service);
+    expect(error).toMatch(/reads autonomy 84; the fixture asked for 74/);
   });
 });
 

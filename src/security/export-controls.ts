@@ -6,8 +6,8 @@
 //   2. Destination allowlisting — unknown non-contact sinks → human approval
 //   3. Sensitivity ceiling — bulk restricted export hard-blocked (no approval path)
 //
-// Channel-recipient trust (email/Signal) is NOT duplicated here — Stage 2.5 disclosure
-// gating in OutboundGateway handles contact-tier checks for prose recipients.
+// Channel-recipient review (email/Signal) is NOT duplicated here — the band review in
+// OutboundGateway rules on what a prose recipient may be told.
 
 import type { Pool } from 'pg';
 import type { Logger } from '../logger.js';

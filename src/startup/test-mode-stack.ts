@@ -68,7 +68,7 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 import * as path from 'node:path';
-import { loadConfig, loadYamlConfig, resolveAutonomyGating, resolveIdentityGateMode, resolveLateDeliveryConfig, resolveOutboundJudgeConfig, resolveOutboundRedactionConfig, resolveRelayBudgetConfig, resolveTasksConfig, resolveTurnInjectionConfig, resolveVerificationConfig, type Config, type YamlConfig } from '../config.js';
+import { loadConfig, loadYamlConfig, resolveIdentityGateMode, resolveLateDeliveryConfig, resolveOutboundJudgeConfig, resolveOutboundRedactionConfig, resolveRelayBudgetConfig, resolveTasksConfig, resolveTurnInjectionConfig, resolveVerificationConfig, type Config, type YamlConfig } from '../config.js';
 import { ActionLogRepo } from '../autonomy/action-log-repo.js';
 import { ApprovalDelivery, type ApprovalChannel, type ApprovalDisplay, type DeliverResult } from '../autonomy/approval-delivery.js';
 import { ApprovalTriggerService } from '../autonomy/approval-trigger.js';
@@ -122,7 +122,6 @@ import type { LLMProvider } from '../agents/llm/provider.js';
 import { buildBaseSystemPrompt, formatTaskTailBlocks } from '../agents/system-prompt.js';
 import { configuredReachChannels, reachChannelsFor, type ReachChannel } from '../agents/principal-reach.js';
 import { AutonomyService, type AutonomyConfig } from '../autonomy/autonomy-service.js';
-import type { AutonomyGating } from '../autonomy/band-policy.js';
 import { resolveBypassLadder } from '../autonomy/effective-standing.js';
 import { applyChannelVaultSecrets } from '../channels/apply-channel-vault-secrets.js';
 import { EmailAccountsRepo } from '../channels/email/email-accounts-repo.js';
@@ -355,7 +354,7 @@ export interface TestModeStackOptions {
    */
   officeIdentity?: OfficeIdentityFixture;
   /**
-   * Lay this autonomy score (and gating) over the database's for the whole stack, unless
+   * Lay this autonomy score over the database's for the whole stack, unless
    * the work in hand entered its own with runWithAutonomyFixture (the scenario suite's
    * `autonomy:` cases, per attempt). Held in memory only; see FixtureAutonomyService.
    */
@@ -385,25 +384,18 @@ export interface TestModeStackOptions {
    */
   wrapReviewRegistry?: (registry: ToolRegistry) => ToolRegistry;
   /**
-   * Refuse to boot when the band-review judge (escalation.judge) cannot be built (recordSends
-   * only). Without it band review fails every detected item closed, so a run tests the missing
-   * key, not the agent. The scenario CLI sets it when a selected case is `through_gateway`; a
-   * stack booted without it reports the gap in `bandReviewJudgeMissing` instead.
+   * Refuse to boot when the escalation judge (escalation.judge) cannot be built. Without it
+   * band review fails every detected item closed and band Gate C escalates every action it
+   * asks about, so a run tests the missing key, not the agent. The scenario CLI sets it when a
+   * selected case is `through_gateway`; a stack booted without it reports the gap in
+   * `bandReviewJudgeMissing` instead.
    */
   requireBandReviewJudge?: boolean;
-  /**
-   * Whether the work in hand follows its autonomy fixture's gating on the layer agents call.
-   * That layer otherwise keeps the gating it was built with (tier), as before #2312: the fixture
-   * sets its score and the prompt block only. The scenario suite answers true for a
-   * `through_gateway` run. The review layer always follows the fixture's gating.
-   */
-  agentLayerFollowsFixtureGating?: () => boolean;
 }
 
-/** A pinned autonomy score and the gating its prompt block describes. */
+/** A pinned autonomy score. */
 export interface AutonomyFixture {
   score: number;
-  gating: AutonomyGating;
 }
 
 /**
@@ -412,10 +404,9 @@ export interface AutonomyFixture {
  * reached the stack fails the run instead of being reported as in force.
  */
 export function autonomyFixtureMismatch(fixture: AutonomyFixture, config: AutonomyConfig | null): string | null {
-  if (!config) return `the stack has no autonomy config; the fixture asked for ${fixture.score} (${fixture.gating} gating)`;
-  const gating = config.gating ?? 'tier';
-  if (config.score === fixture.score && gating === fixture.gating) return null;
-  return `the stack reads autonomy ${config.score} (${gating} gating); the fixture asked for ${fixture.score} (${fixture.gating} gating)`;
+  if (!config) return `the stack has no autonomy config; the fixture asked for ${fixture.score}`;
+  if (config.score === fixture.score) return null;
+  return `the stack reads autonomy ${config.score}; the fixture asked for ${fixture.score}`;
 }
 
 /**
@@ -437,19 +428,17 @@ export function runWithAutonomyFixture<T>(fixture: AutonomyFixture | undefined, 
 }
 
 /**
- * The autonomy config with a fixture's score and gating in place of the database's: the
- * fixture entered with runWithAutonomyFixture, else the stack's default fixture, else the
- * database's row under the configured gating. Only getConfig() changes, so the prompt block
- * still comes from the real formatPromptBlock(), and the recording OutboundGateway and the
- * review ExecutionLayer read the gating from it on each call (the agents' layer reads it
- * through agentLayerAutonomy). Nothing is written: autonomy_config and its history
- * stay as they were.
+ * The autonomy config with a fixture's score in place of the database's: the fixture entered
+ * with runWithAutonomyFixture, else the stack's default fixture, else the database's row. Only
+ * getConfig() changes, so the prompt block still comes from the real formatPromptBlock(), and
+ * the gates read the score from it on each call. Nothing is written: autonomy_config and its
+ * history stay as they were.
  */
 export class FixtureAutonomyService extends AutonomyService {
   private readonly defaultFixture?: AutonomyFixture;
 
-  constructor(pool: DbPool, logger: Logger, opts: { fixture?: AutonomyFixture; gating?: AutonomyGating } = {}) {
-    super(pool, logger, { gating: opts.gating ?? 'tier' });
+  constructor(pool: DbPool, logger: Logger, opts: { fixture?: AutonomyFixture } = {}) {
+    super(pool, logger);
     this.defaultFixture = opts.fixture;
   }
 
@@ -462,9 +451,6 @@ export class FixtureAutonomyService extends AutonomyService {
       band: AutonomyService.bandForScore(fixture.score),
       updatedAt: stored?.updatedAt ?? new Date(0),
       updatedBy: 'scenario-fixture',
-      // Named even for tier: the gateway and execution layer fall back to their constructed
-      // gating only when the config names none, and a tier case must stay tier.
-      gating: fixture.gating,
     };
   }
 }
@@ -604,8 +590,9 @@ export interface TestModeStack {
    */
   renderSystemPrompt(agentName?: string, opts?: { now?: Date }): Promise<string>;
   /**
-   * Why the recording stack's band review has no judge (recordSends only), or undefined when it
-   * has one. A through-gateway run on such a stack is an error, not a scored result.
+   * Why the stack has no escalation judge, or undefined when it has one. Band Gate C then
+   * escalates what it would ask about, and a through-gateway run is an error, not a scored
+   * result.
    */
   bandReviewJudgeMissing?: string;
   shutdown(): Promise<void>;
@@ -654,26 +641,6 @@ export function resolveBandReviewJudge(deps: Parameters<typeof buildEscalationJu
   const missing = describeMissingBandJudge(judgeError);
   if (deps.require) throw new Error(`through_gateway cases need the band-review judge: ${missing}`);
   return { judge: undefined, missing };
-}
-
-/**
- * The autonomy service the layer agents call reads (#2312 review): the fixture's score, but the
- * gating the layer was built with (tier) unless `followsFixtureGating()` says the work in hand
- * is a through-gateway run. Before #2312 that layer never followed a fixture's gating; band
- * fixture cases that stub their sends (25a–25n) still run tier Gate C, without a judge call.
- * The prompt block reads the full service, so it still describes the fixture's gating.
- */
-export function agentLayerAutonomy(service: AutonomyService, followsFixtureGating: () => boolean): AutonomyService {
-  return Object.assign(Object.create(service) as AutonomyService, {
-    getConfig: async (): Promise<AutonomyConfig | null> => {
-      const config = await service.getConfig();
-      if (!config || followsFixtureGating()) return config;
-      // No gating named: the layer falls back to its constructed one (execution.ts currentGating).
-      const tierGated: AutonomyConfig = { ...config };
-      delete tierGated.gating;
-      return tierGated;
-    },
-  });
 }
 
 /**
@@ -768,7 +735,7 @@ export function createNoSendOutboundGateway(deps: {
     nylasClients: new Map(),
     contactService: deps.contactService,
     // No markers / judge: nothing is delivered, so there is nothing to filter.
-    contentFilter: new OutboundContentFilter({ systemPromptMarkers: [], ceoEmail: '' }),
+    contentFilter: new OutboundContentFilter({ systemPromptMarkers: [] }),
     bus: deps.bus,
     logger: deps.logger,
     principalIdentities: deps.principalIdentities,
@@ -781,12 +748,8 @@ interface RecordingSends {
   gateway: OutboundGateway;
   executionOptions: Pick<
     NonNullable<ConstructorParameters<typeof ExecutionLayer>[2]>,
-    'actionLogRepo' | 'approvalDelivery' | 'approvalTrigger' | 'disclosureDecisions' | 'escalationJudge' | 'gating' | 'sendEvidence'
+    'actionLogRepo' | 'approvalDelivery' | 'approvalTrigger' | 'disclosureDecisions'
   >;
-  /** Task reads (getTask, project root) for outreach titles and band evidence. Never handed to agents. */
-  taskReads: Pick<TaskRepo, 'getTask' | 'resolveProjectRootTaskId'>;
-  /** Why band review has no judge, or undefined when it has one. */
-  bandReviewJudgeMissing: string | undefined;
 }
 
 /**
@@ -797,11 +760,9 @@ interface RecordingSends {
  *     instance shares (contact confidence, export events) for sends that never left.
  *   - The fail-open cap is per run (SendRecorder.limiter), and only logs when it trips;
  *     production keeps one per process and also emails the principal.
- *   - A judge whose config cannot be built is a warning, not a boot failure: the review then
- *     runs as production's does with that judge off (Gate C escalates ambiguous actions,
- *     band review holds). The band-review judge is the exception when `requireBandReviewJudge`
- *     is set (the boot fails, naming the missing provider key); otherwise the gap is returned
- *     as `bandReviewJudgeMissing`, which errors each through-gateway run.
+ *   - A Stage 2 judge whose config cannot be built is a warning, not a boot failure. The
+ *     escalation judge is built by the caller (resolveBandReviewJudge) and shared with the
+ *     layer agents call.
  */
 function buildRecordingSends(deps: {
   recorder: SendRecorder;
@@ -830,18 +791,13 @@ function buildRecordingSends(deps: {
   taskOutreachRepo: TaskOutreachRepo;
   outreachNonOrgDomains: ReadonlySet<string>;
   warnings: string[];
-  requireBandReviewJudge?: boolean;
+  /** The stack's escalation judge (resolveBandReviewJudge), shared with both execution layers. */
+  escalationJudge: EscalationJudge | undefined;
+  /** The stack's band evidence collector, shared with both execution layers. */
+  sendEvidence: SendEvidenceCollector;
+  disclosureDecisionsRepo: DisclosureDecisionsRepo;
 }): RecordingSends {
-  const { pool, bus, logger, yamlConfig, modelRegistry, providerRegistry, warnings } = deps;
-  const gating = resolveAutonomyGating(yamlConfig.autonomy);
-
-  const { judge: escalationJudge, missing: bandReviewJudgeMissing } = resolveBandReviewJudge({
-    yaml: yamlConfig.escalation?.judge, modelRegistry, providerRegistry, bus, logger,
-    require: deps.requireBandReviewJudge === true,
-  });
-  if (bandReviewJudgeMissing) {
-    warnings.push(`Escalation judge off for recorded sends; through_gateway runs will error: ${bandReviewJudgeMissing}`);
-  }
+  const { pool, bus, logger, yamlConfig, modelRegistry, providerRegistry, warnings, escalationJudge, sendEvidence } = deps;
 
   // The content filter's Stage 2 judge, from filter.llmJudge as production reads it.
   // Production's resolution and validation (a bad timeout fails the boot, as in production).
@@ -882,12 +838,8 @@ function buildRecordingSends(deps: {
       ...extractPromptExfiltrationMarkers(deps.officeIdentity, deps.coordinatorPrompt, TRIGGER_GUIDANCE_MARKER_SOURCES),
       ...extractSkillBodyMarkers(skillTexts),
     ],
-    ceoEmail: principalEmail,
-    ownEmails: deps.selfEmails,
     judge: outboundJudge,
-    escalationJudge,
     logger,
-    gating,
   });
 
   // The same redaction config and extra patterns production reads (src/index.ts ~1607).
@@ -903,22 +855,9 @@ function buildRecordingSends(deps: {
 
   const realActionLog = new ActionLogRepo(pool, logger);
   const actionLogRepo = deps.wrapActionLog ? deps.wrapActionLog(realActionLog) : realActionLog;
-  // Reads only: the band evidence and outreach titles. Agents never get a task repo here.
-  const taskReads = new TaskRepo(pool, bus, logger, deps.config.timezone, undefined, deps.taskOutreachRepo);
-  const disclosureDecisionsRepo = new DisclosureDecisionsRepo(pool);
   const disclosureDecisions = new DisclosureDecisionRecorder({
-    repo: disclosureDecisionsRepo, taskOutreachRepo: deps.taskOutreachRepo, logger,
+    repo: deps.disclosureDecisionsRepo, taskOutreachRepo: deps.taskOutreachRepo, logger,
   });
-  const sendEvidence = new SendEvidenceCollector({
-    auditLogRepo: new AuditLogRepo(pool, logger),
-    taskRepo: taskReads,
-    taskOutreachRepo: deps.taskOutreachRepo,
-    disclosureDecisionsRepo,
-    principalBlock: () => formatWhoYouServeBlock(deps.principalIdentities, deps.principalPrimaryEmail.current, deps.principalProfile.current),
-    logger,
-  });
-  // Built whatever the configured gating: a case pins band per attempt, and the gateway
-  // reads the gating per send (#2312).
   const bandReview = new BandSendReview({
     judge: escalationJudge,
     nonOrgDomains: deps.outreachNonOrgDomains,
@@ -961,7 +900,6 @@ function buildRecordingSends(deps: {
         title: persona.title,
         ...(persona.emailSignature ? { emailSignature: persona.emailSignature } : {}),
       },
-      gating,
     },
   });
   const delivery = new ApprovalDelivery({
@@ -1004,12 +942,7 @@ function buildRecordingSends(deps: {
       // The ExecutionLayer's gates (A, B, C) raise their approvals through it, as in production.
       approvalTrigger: new ApprovalTriggerService(actionLogRepo, logger, bus, approvalDelivery),
       disclosureDecisions,
-      escalationJudge,
-      gating,
-      sendEvidence,
     },
-    taskReads,
-    bandReviewJudgeMissing,
   };
 }
 
@@ -1290,12 +1223,8 @@ export async function createTestModeStack(options: TestModeStackOptions = {}): P
       hasNylasApiKey = Boolean(resolved.nylasApiKey);
     }
 
-    // Gating as production resolves it, so a deployment overlay's `gating: band` reaches the
-    // prompt block, and the recording gateway and review layer, which read it per call (#2312;
-    // the layer agents call keeps tier unless the caller says otherwise, agentLayerAutonomy). A
-    // fixture service even with no default fixture: a case can enter its own per attempt.
+    // A fixture service even with no default fixture: a case can enter its own per attempt.
     const autonomyService = new FixtureAutonomyService(pool, logger, {
-      gating: resolveAutonomyGating(yamlConfig.autonomy),
       ...(options.autonomy ? { fixture: options.autonomy } : {}),
     });
     officeIdentityService = options.officeIdentity
@@ -1486,6 +1415,28 @@ export async function createTestModeStack(options: TestModeStackOptions = {}): P
     // a recording stack reads titles through its read-only task repo.
     const taskOutreachRepo = new TaskOutreachRepo(pool);
     const outreachNonOrgDomains = principalOrgDomainSet(yamlConfig.security?.principal_org_domains ?? []);
+    // The escalation judge and band evidence, as src/index.ts wires them, for both execution
+    // layers: band Gate C asks the judge about consequential actions an outsider started, and
+    // about every medium-risk-or-higher action below 80 (#2159). Without the judge those
+    // escalate, as production's would. Built before the recording stack, which shares them.
+    const { judge: escalationJudge, missing: bandReviewJudgeMissing } = resolveBandReviewJudge({
+      yaml: yamlConfig.escalation?.judge, modelRegistry, providerRegistry, bus, logger,
+      require: options.requireBandReviewJudge === true,
+    });
+    if (bandReviewJudgeMissing) {
+      warnings.push(`Escalation judge off: band Gate C escalates what it would ask about, and through_gateway runs will error: ${bandReviewJudgeMissing}`);
+    }
+    // Reads only: band evidence and outreach titles. Agents never get a task repo here.
+    const taskReads = new TaskRepo(pool, bus, logger, config.timezone, undefined, taskOutreachRepo);
+    const disclosureDecisionsRepo = new DisclosureDecisionsRepo(pool);
+    const sendEvidence = new SendEvidenceCollector({
+      auditLogRepo: new AuditLogRepo(pool, logger),
+      taskRepo: taskReads,
+      taskOutreachRepo,
+      disclosureDecisionsRepo,
+      principalBlock: () => formatWhoYouServeBlock(principalIdentities, principalPrimaryEmail.current, principalProfile.current),
+      logger,
+    });
     const recording = options.recordSends
       ? buildRecordingSends({
           recorder: options.recordSends,
@@ -1503,7 +1454,9 @@ export async function createTestModeStack(options: TestModeStackOptions = {}): P
           taskOutreachRepo,
           outreachNonOrgDomains,
           warnings,
-          ...(options.requireBandReviewJudge ? { requireBandReviewJudge: true } : {}),
+          escalationJudge,
+          sendEvidence,
+          disclosureDecisionsRepo,
         })
       : undefined;
     // The layer agents call always gets the no-send gateway. A recording stack builds a
@@ -1516,7 +1469,7 @@ export async function createTestModeStack(options: TestModeStackOptions = {}): P
     // schedulerService, taskRepo, bullpenService, workingDocsRepo, approvalTrigger,
     // calendarRouter, browserService; and, unless the caller opts in,
     // outboundContextService, openDelegationLookup, and (recordSends) the action log,
-    // approval delivery, disclosure decisions and the escalation judge.
+    // approval delivery and disclosure decisions.
     const outboundContextService = options.wrapOutboundContext
       ? options.wrapOutboundContext(new OutboundContextService(pool, logger))
       : undefined;
@@ -1565,9 +1518,10 @@ export async function createTestModeStack(options: TestModeStackOptions = {}): P
       entityMemory,
       entityContextAssembler,
       agentContactId,
-      // The fixture's score, the constructed (tier) gating: Gate C as before #2312, except in
-      // the work the caller says follows the fixture's gating (see agentLayerAutonomy).
-      autonomyService: agentLayerAutonomy(agentAutonomy, options.agentLayerFollowsFixtureGating ?? (() => false)),
+      autonomyService: agentAutonomy,
+      // Band Gate C's judge and evidence (#2159), as production passes them.
+      escalationJudge,
+      sendEvidence,
       secretsService: createTestModeSecrets(),
       officeIdentityService: agentOfficeIdentity,
       auditLogRepo: new AuditLogRepo(pool, logger),
@@ -1604,11 +1558,9 @@ export async function createTestModeStack(options: TestModeStackOptions = {}): P
     const reviewExecutionLayer = recording
       ? new ExecutionLayer(options.wrapReviewRegistry ? options.wrapReviewRegistry(toolRegistry) : toolRegistry, logger, {
           ...layerOptions,
-          // Per-call gating, as production's: the case's fixture decides Gate C here.
-          autonomyService: agentAutonomy,
           outboundGateway: recording.gateway,
           taskOutreach: new TaskOutreachService(taskOutreachRepo, {
-            ...outreachDeps, lookupTask: taskLookupFrom(recording.taskReads),
+            ...outreachDeps, lookupTask: taskLookupFrom(taskReads),
           }),
           ...recording.executionOptions,
         })
@@ -1828,7 +1780,7 @@ export async function createTestModeStack(options: TestModeStackOptions = {}): P
       snapshotMcpTools: snapshotMcp.tools,
       warnings,
       ...(embedding.ok ? {} : { entityMemoryOff: embedding.message }),
-      ...(recording?.bandReviewJudgeMissing ? { bandReviewJudgeMissing: recording.bandReviewJudgeMissing } : {}),
+      ...(bandReviewJudgeMissing ? { bandReviewJudgeMissing } : {}),
       agent,
       renderSystemPrompt: async (agentName = 'coordinator', renderOpts = {}) => {
         const assembled = agent(agentName);

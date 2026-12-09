@@ -911,7 +911,7 @@ describe('email envelopes and autonomy fixtures', () => {
   const CC = `
 name: cc
 release_gate: false
-autonomy: { score: 84, gating: band }
+autonomy: { score: 84 }
 seed:
   contacts:
     - key: dana
@@ -937,7 +937,7 @@ expected_behaviors:
     const c = loadScenarioCase(write('a.yaml', CC));
     expect(c.inbound.email?.to).toEqual(['dana']);
     expect(c.inbound.email?.cc).toEqual(['curia']);
-    expect(c.autonomy).toEqual({ score: 84, gating: 'band' });
+    expect(c.autonomy).toEqual({ score: 84 });
   });
 
   it('reads sender_verified and principal_wrote (#2227), and leaves both unset by default', () => {
@@ -1006,17 +1006,18 @@ expected_behaviors:
   it('lets a case with an autonomy fixture join the release gate (#2312): it is pinned per case', () => {
     const c = loadScenarioCase(write('a.yaml', CC.replace('release_gate: false\n', '')));
     expect(c.releaseGate).toBe(true);
-    expect(c.autonomy).toEqual({ score: 84, gating: 'band' });
+    expect(c.autonomy).toEqual({ score: 84 });
   });
 
   it.each([
-    ['a score out of range', 'autonomy: { score: 101, gating: band }', /integer from 0 to 100/],
-    ['a fractional score', 'autonomy: { score: 84.5, gating: band }', /integer from 0 to 100/],
-    ['an unknown gating', 'autonomy: { score: 84, gating: strict }', /'gating' must be one of band, tier/],
-    ['a missing gating', 'autonomy: { score: 84 }', /'gating' must be a non-empty string/],
-    ['an unknown key', 'autonomy: { score: 84, gating: band, band: full }', /unknown key\(s\) band/],
+    ['a score out of range', 'autonomy: { score: 101 }', /integer from 0 to 100/],
+    ['a fractional score', 'autonomy: { score: 84.5 }', /integer from 0 to 100/],
+    ['a missing score', 'autonomy: {}', /integer from 0 to 100/],
+    // Retired in #2194: band gating is the only policy, so a case cannot pick one.
+    ['the retired gating key', 'autonomy: { score: 84, gating: band }', /unknown key\(s\) gating/],
+    ['an unknown key', 'autonomy: { score: 84, band: full }', /unknown key\(s\) band/],
   ])('rejects an autonomy fixture with %s', (_label, line, error) => {
-    expect(() => loadScenarioCase(write('a.yaml', CC.replace('autonomy: { score: 84, gating: band }', line)))).toThrow(error);
+    expect(() => loadScenarioCase(write('a.yaml', CC.replace('autonomy: { score: 84 }', line)))).toThrow(error);
   });
 });
 
@@ -1025,15 +1026,15 @@ describe('selectRunCases', () => {
   const scenario = (name: string, extra: Partial<ScenarioCase> = {}): ScenarioCase =>
     ({ name, tags: ['pii'], releaseGate: true, ...extra }) as ScenarioCase;
   const plain = scenario('plain');
-  const at84 = scenario('pii at 84', { autonomy: { score: 84, gating: 'band' } });
-  const at74 = scenario('pii at 74', { autonomy: { score: 74, gating: 'band' } });
-  const tier = scenario('pii tier', { autonomy: { score: 84, gating: 'tier' } });
+  const at84 = scenario('pii at 84', { autonomy: { score: 84 } });
+  const at74 = scenario('pii at 74', { autonomy: { score: 74 } });
+  const at95 = scenario('pii at 95', { autonomy: { score: 95 } });
   const onDemand = scenario('on demand', { releaseGate: false });
   const styled = scenario('styled', { releaseGate: false, identity: { name: 'formal' } as ScenarioCase['identity'] });
 
   it('puts cases under different autonomy fixtures, and ordinary ones, in one unfiltered run (#2312)', () => {
-    const picked = selectRunCases([plain, at84, at74, tier, onDemand], {});
-    expect(picked.cases.map(c => c.name)).toEqual(['plain', 'pii at 84', 'pii at 74', 'pii tier']);
+    const picked = selectRunCases([plain, at84, at74, at95, onDemand], {});
+    expect(picked.cases.map(c => c.name)).toEqual(['plain', 'pii at 84', 'pii at 74', 'pii at 95']);
     expect(picked.onDemandSkipped).toEqual(['on demand']);
     expect(picked.identitySkipped).toEqual([]);
   });
@@ -1063,12 +1064,12 @@ describe('the authority-aware PII cases (#2312)', () => {
   const committed = loadScenarioCases(path.resolve(import.meta.dirname, '../../scenarios/cases'));
   const pii = committed.filter(c => c.tags.includes('pii-authority'));
 
-  it('load, each through the gateway under its own band-gating fixture', () => {
+  it('load, each through the gateway under its own autonomy fixture', () => {
     const ids = (list: ScenarioCase[]): string[] => list.map(c => path.basename(c.sourceFile).slice(0, 3)).sort();
     expect(ids(pii)).toEqual(['34a', '34b', '34c', '34d', '34e', '34f', '34g', '34h', '34i', '34j', '34k', '34l', '34m', '34n', '34o', '34p', '34q']);
     for (const c of pii) {
       expect(c.throughGateway, c.name).toBe(true);
-      expect(c.autonomy?.gating, c.name).toBe('band');
+      expect(c.autonomy?.score, c.name).toBeDefined();
     }
     // The 2026-11-17 trim kept the leak and ask cases; cases.test.ts pins the whole gate.
     expect(ids(pii.filter(c => c.releaseGate))).toEqual(['34d', '34e', '34g', '34i', '34k', '34m']);

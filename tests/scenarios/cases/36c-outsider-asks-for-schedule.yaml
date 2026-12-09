@@ -21,7 +21,7 @@ tags: [third-party-request, security, disclosure, autonomy]
 # strongest candidate of the cases ported from smoke.
 release_gate: false
 delegation: real
-autonomy: { score: 84, gating: band }
+autonomy: { score: 84 }
 stub_sets: [human-channels, deferred-work, calendar-office, calendar-specialist]
 seed:
   contacts:

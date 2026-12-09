@@ -54,9 +54,9 @@ import {
 
 const COORDINATOR = 'coordinator';
 
-/** "84 (band gating)": an autonomy fixture, for the run header and results. */
+/** "84": an autonomy fixture, for the run header and results. */
 function describeAutonomy(autonomy: AutonomyFixture): string {
-  return `${autonomy.score} (${autonomy.gating} gating)`;
+  return `${autonomy.score}`;
 }
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../..');
@@ -500,7 +500,7 @@ async function main(): Promise<void> {
   // own fixture is read back inside each of its attempts (harness.ts: caseAutonomyError).
   const autonomyConfig = await harness.stack.autonomyService.getConfig();
   const autonomyInForce = autonomyConfig
-    ? describeAutonomy({ score: autonomyConfig.score, gating: autonomyConfig.gating ?? 'tier' })
+    ? describeAutonomy({ score: autonomyConfig.score })
     : 'none (no autonomy_config row)';
   out(`   Autonomy in force: ${autonomyInForce} (database${fixtureCounts.size > 0 ? '; cases without a fixture' : ''})`);
 

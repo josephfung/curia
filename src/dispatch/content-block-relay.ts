@@ -229,7 +229,6 @@ export function summarizeBlockFindings(findings: Array<{ rule: string; detail: s
       // draft only if it is told which word. The send skills already return this detail.
       const showDetail = (
         f.rule.startsWith('llm-judge-')
-        || f.rule === 'disclosure-tier-gate'
         || f.rule === 'ungrounded-claim'
         || f.rule === 'unneeded-disclosure'
         || f.rule === 'pii-not-authorized'

@@ -62,7 +62,6 @@ import type { ActionLogRepo } from '../autonomy/action-log-repo.js';
 import { approvalAdvisory, buildApprovalDeliveryWake, generateShortRef, readApprovalNumber, type ApprovalWakeAsk } from '../autonomy/approval-trigger.js';
 import { enrichGatewayApprovalPayload } from '../autonomy/approval-notification.js';
 import type { ApprovalDelivery } from '../autonomy/approval-delivery.js';
-import type { AutonomyGating } from '../autonomy/band-policy.js';
 import { budgetedOriginator, type RelayBudget } from '../autonomy/relay-budget.js';
 import { principalDirectiveFrom, type SendEvidenceCollector } from '../autonomy/send-evidence.js';
 import { isUuid } from '../util/uuid.js';
@@ -414,16 +413,11 @@ export interface OutboundGatewayConfig {
   outboundQueueReadiness?: ReadonlyMap<string, () => boolean>;
 
   /**
-   * Which policy reviews sends (#2159). Under 'band', a send that passes the content
-   * filter is reviewed by `bandReview` (the escalation judge's brief) before dispatch.
-   * Default 'tier': no band review, today's behavior. A gating on the autonomy config
-   * overrides it per send (#2312): production stamps this same value there; the scenario
-   * suite pins it per case.
-   */
-  gating?: AutonomyGating;
-  /**
-   * The band review (#2159). Used only when gating is 'band'. `releaseHeld` is called when a
-   * repeated block's hold raised no approval, so an identical retry is not told one is waiting.
+   * The band review (#2159): a send that passes the content filter is reviewed by it (the
+   * escalation judge's brief) before dispatch. `releaseHeld` is called when a repeated
+   * block's hold raised no approval, so an identical retry is not told one is waiting.
+   * Absent (tests and scripts that build a bare gateway): personal details are redacted
+   * and nothing else reviews the send; production logs that at error.
    */
   bandReview?: Pick<BandSendReview, 'review'> & Partial<Pick<BandSendReview, 'releaseHeld'>>;
   /**
@@ -997,16 +991,13 @@ function relayNoticeRequest(request: OutboundSendRequest, text: string, subject:
  * provider that carries the notification).
  *
  * Per-finding policy, keyed on the rule name:
- *   - Stage-2 LLM judge findings (rule prefix `llm-judge-`) and Stage-2.5 escalation
- *     judge findings (`disclosure-tier-gate`) carry an ABSTRACT, redaction-safe detail
- *     by construction: the judge prompt forbids quoting the offending value, and the
- *     Stage-2.5 detail is constructed from verdict.disclosureClass + verdict.reason
- *     (never raw content). Their detail is therefore safe to surface, and it is exactly
+ *   - Stage-2 LLM judge findings (rule prefix `llm-judge-`) carry an ABSTRACT,
+ *     redaction-safe detail by construction: the judge prompt forbids quoting the
+ *     offending value. Their detail is therefore safe to surface, and it is exactly
  *     the "judge's reason" the principal needs to understand the block.
- *   - Stage-1 deterministic-rule findings (`secret-pattern`, `contact-data-leak`,
- *     `internal-structure`, `system-prompt-fragment`) and any other rule can have
- *     the matched fragment embedded in their detail (a secret, an internal marker,
- *     a third party's address). For those we surface ONLY the rule name — never the
+ *   - Stage-1 deterministic-rule findings (`secret-pattern`, `internal-structure`,
+ *     `system-prompt-fragment`) and any other rule can have the matched fragment
+ *     embedded in their detail (a secret, an internal marker). For those we surface ONLY the rule name — never the
  *     detail. This preserves the existing "no sensitive content in the notification"
  *     invariant for the deterministic stage.
  */
@@ -1027,7 +1018,6 @@ function buildBlockReasonSummary(findings: Array<{ rule: string; detail: string 
       // message (#2159); it never carries a matched secret or a third party's data.
       const showDetail = (
         f.rule.startsWith('llm-judge-')
-        || f.rule === 'disclosure-tier-gate'
         || f.rule === 'principal-note-markup'
         || f.rule === BAND_RULES.ungrounded
         || f.rule === BAND_RULES.unneeded
@@ -1314,7 +1304,6 @@ export class OutboundGateway {
   private readonly exportControlService?: ExportControlService;
   private readonly outboundQueue?: OutboundQueueRepo;
   private readonly outboundQueueReadiness: Map<string, () => boolean>;
-  private readonly gating: AutonomyGating;
   private readonly bandReview?: Pick<BandSendReview, 'review'> & Partial<Pick<BandSendReview, 'releaseHeld'>>;
   private readonly sendEvidence?: Pick<SendEvidenceCollector, 'collect'>;
   private readonly relayBudget?: RelayBudget;
@@ -1356,7 +1345,6 @@ export class OutboundGateway {
     this.exportControlService = config.exportControlService;
     this.outboundQueue = config.outboundQueue;
     this.outboundQueueReadiness = new Map(config.outboundQueueReadiness ?? []);
-    this.gating = config.gating ?? 'tier';
     this.bandReview = config.bandReview;
     this.sendEvidence = config.sendEvidence;
     this.relayBudget = config.relayBudget;
@@ -1370,10 +1358,11 @@ export class OutboundGateway {
     this.draftProvenance = config.draftProvenance;
     this.sendLedger = config.sendLedger;
     this.notificationRecipients = config.notificationRecipients;
-    if (this.gating === 'band' && !this.bandReview) {
-      // The filter turns contact-data-leak and Stage 2.5 off under band; without the review
-      // that replaces them, sends would go out with no disclosure review at all.
-      this.log.error({ gating: this.gating }, 'outbound-gateway: band gating without a band review — sends get no disclosure review');
+    if (!this.bandReview) {
+      // The band review is the send's disclosure review (#2159); without it, sends go out
+      // with only the content filter's integrity rules. Warn, not error: test mode's no-send
+      // gateway is built without one on purpose. Production always wires it (src/index.ts).
+      this.log.warn('outbound-gateway: no band review wired — sends get no disclosure review');
     }
     if (!this.actionLogRepo) {
       // Once here rather than per send: without the repo no autonomous send reaches the
@@ -1533,15 +1522,14 @@ export class OutboundGateway {
       recipientDisplayName?: string;
       /**
        * The principal directed this send. Send skills compute it with
-       * isPrincipalDirectedSend(). It lifts only the Stage 2.5 disclosure gate;
-       * every other check still runs. Omitted means the gate applies (#1870).
-       * Under band gating it narrows the band review to grounding (#2159).
+       * isPrincipalDirectedSend(). It narrows the band review to grounding (#2159) and lets
+       * the Stage 2 judge read the principal's directive (scenario 34d); every other check
+       * still runs. Omitted means not directed (#1870).
        */
       principalDirected?: boolean;
       /**
        * What to replay on approval if band review holds this send (#2159). Same shape as
-       * reExecRecipe; used only by the band hold, so tier gating never writes approval rows
-       * for it. Falls back to reExecRecipe when absent.
+       * reExecRecipe; used only by the band hold. Falls back to reExecRecipe when absent.
        */
       holdRecipe?: SendRecipe;
       /**
@@ -1608,7 +1596,7 @@ export class OutboundGateway {
     // allowed the skill, the gateway independently blocks the actual send
     // when the score is too low. Fail-open if the service is not wired
     // or the config table is missing.
-    // One read per send (#2312): this gate, the gating and the band review's score share it.
+    // One read per send (#2312): this gate and the band review's score share it.
     const autonomy = await this.readAutonomy();
     if (this.autonomyService && options?.humanApproved) {
       // principal is explicitly in the loop — autonomy gate does not apply. Log the bypass
@@ -1779,14 +1767,14 @@ export class OutboundGateway {
     // ------------------------------------------------------------------
     // Resolve the recipient to a known contact. If they are explicitly blocked
     // by the principal, reject immediately without touching the transport layer or filter.
-    // We also capture the contact's trust level here for the content filter's
-    // contact-data-leak rule — no extra DB call needed.
+    // We also capture the contact's tier here for the band review (it weighs an outsider
+    // steering Curia) — no extra DB call needed.
     //
     // Fail-open on DB errors: an infra failure should not silently prevent
     // sending. We warn so the anomaly is visible in logs/alerting.
     let recipientTier: ContactTier = 'unknown';
-    // Set when the lookup threw, so the disclosure gate can label an outage-caused
-    // 'unknown' tier rather than treat it as a genuinely unknown recipient (#1870).
+    // Set when the lookup threw, so the band review can tell an outage-caused 'unknown'
+    // tier from a genuinely unknown recipient (#1870).
     let recipientTierUnresolved = false;
     let recipientContactId: string | undefined;
     let recipientIdentityVerified = false;
@@ -1803,7 +1791,7 @@ export class OutboundGateway {
           );
           return asPolicyHold({ success: false, blockedReason: 'Recipient is blocked' });
         }
-        // Capture tier for the content filter's disclosure gate, and the contact UUID for the
+        // Capture tier for the band review, and the contact UUID for the
         // audit and delivery events (the PII redactor no longer uses it for a principal bypass).
         recipientTier = contact.tier;
         recipientContactId = contact.contactId;
@@ -1812,9 +1800,8 @@ export class OutboundGateway {
       }
     } catch (err) {
       // DB or service error — log at warn and proceed.
-      // recipientTier stays 'unknown', which is the safe/conservative fallback.
-      // The Stage 2.5 disclosure gate still evaluates at 'unknown' (fail-closed); see
-      // FilterCheckInput.recipientTierUnresolved for why.
+      // recipientTier stays 'unknown', which is the safe/conservative fallback; the band
+      // review is told the lookup failed.
       recipientTierUnresolved = true;
       this.log.warn(
         { err, channel: request.channel, recipientId: redactId(recipientId) },
@@ -1985,18 +1972,17 @@ export class OutboundGateway {
     // Built once and reused by Step 2: the redactor's principal bypass keys on the same
     // sole-recipient computation as the content filter (#2312).
     //
-    // Under band gating (#2312) the review, not the redactor, decides each disclosure. When
-    // the review will run, the PII is detected, the filter gets a redacted copy, and the
-    // message goes out as written only if the review authorizes every item. An approved
-    // replay (humanApproved) goes out intact: the principal approved this exact message.
-    // Otherwise (a system notice, the principal alone, no review wired) band redacts as tier.
+    // The band review (#2312), not the redactor, decides each disclosure. When the review will
+    // run, the PII is detected, the filter gets a redacted copy, and the message goes out as
+    // written only if the review authorizes every item. An approved replay (humanApproved)
+    // goes out intact: the principal approved this exact message. Otherwise (a system
+    // notice, the principal alone, no review wired) the redacted copy is sent.
     const { recipients, principalIncluded, principalIsSoleRecipient } = this.buildFilterRecipients(request);
-    const gating = this.currentGating(autonomy);
-    const bandReviewRuns = gating === 'band' && this.bandReview !== undefined
+    const bandReviewRuns = this.bandReview !== undefined
       && !options?.isSystemNotification && !options?.humanApproved && !principalIsSoleRecipient;
-    const sendIntact = gating === 'band' && options?.humanApproved === true;
-    // The redacted copy: what the content filter and the audit events see. Under tier it is
-    // also what is sent; under band review it never goes on the wire.
+    const sendIntact = options?.humanApproved === true;
+    // The redacted copy: what the content filter and the audit events see. When no review
+    // runs it is also what is sent; under band review it never goes on the wire.
     let redactedBody = messageBody;
     // Email subjects can contain PII just as the body can — track a separate
     // variable so we can pass the cleaned subject to dispatchEmail() below.
@@ -2063,8 +2049,8 @@ export class OutboundGateway {
         return this.blockForRedactorError(err, request, messageBody, recipientId, options);
       }
     } else if (this.piiRedactor) {
-      // Tier redaction (and band with no review). An email's quoted thread is not scanned or
-      // redacted here: that is the pre-#2312 behavior, unchanged. Band review covers quotes above.
+      // No band review wired (a gateway built without one): redact. An email's quoted thread is
+      // not scanned or redacted here: that is the pre-#2312 behavior. Band review covers quotes above.
       try {
         const redactionResult = await this.piiRedactor.redact(
           messageBody,
@@ -2109,16 +2095,11 @@ export class OutboundGateway {
         ...(redactedSubject ? { subject: redactedSubject } : {}),
         // Only the prompt-marker rule reads it; it reports a fingerprint, never text (#2886).
         ...(promptMarkerSource !== undefined ? { promptMarkerSource } : {}),
-        // For Signal sends: passing the phone number/groupId as recipientEmail is intentional.
-        // The contact-data-leak rule scans for *email addresses* in the content — a phone
-        // number passed here will never match an email pattern, so any leaked email address
-        // in the Signal message body is still correctly flagged. The field name is email-centric
-        // but the semantics are "the intended recipient identifier".
+        // The field name is email-centric but the semantics are "the intended recipient
+        // identifier": a Signal send passes the phone number or group id.
         recipientEmail: recipientId,
         conversationId: '',
         channelId: request.channel,
-        recipientTier,
-        recipientTierUnresolved,
         principalDirected: options?.principalDirected === true,
         // send()'s humanApproved is set only on an approval replay (ctx.humanApproved).
         ...(await this.principalDirectiveOption(options, principalIsSoleRecipient, options?.humanApproved === true)),
@@ -2130,8 +2111,6 @@ export class OutboundGateway {
           && request.channel === 'email' && recipients.length === 1 && !principalIncluded
           ? { operatorNotice: true }
           : {}),
-        // The send's gating (#2312): the filter's tier-keyed rules follow it, not its constructed value.
-        gating,
       });
       filterPassed = filterResult.passed;
       filterFindings = filterResult.findings;
@@ -2264,7 +2243,7 @@ export class OutboundGateway {
     }
 
     // ------------------------------------------------------------------
-    // Step 2.5: Band review (#2159) — under band gating, the judge's brief replaces Stage 2.5.
+    // Step 2.5: Band review (#2159) — the escalation judge's brief.
     // ------------------------------------------------------------------
     // Skipped for system notifications, for sends the principal approved (they read this
     // exact message), and for the principal alone (nobody else reads it).
@@ -2822,9 +2801,8 @@ export class OutboundGateway {
         const sent = row.payload.channel === 'email'
           ? row.payload.body
           : row.payload.message;
-        // A row queued under band gating may hold details the review authorized raw, and the
-        // gating may have changed since it was queued: the audit event always gets a redacted
-        // copy (#2312), so it never carries them.
+        // A queued row may hold details the band review authorized raw: the audit event always
+        // gets a redacted copy (#2312), so it never carries them.
         const content = this.redactedCopy(sent, row.payload.channel, row.recipient);
         // A queued system notice must not create a contact (#2710): the flag travelled with the
         // row, so the flush path treats it exactly like the direct one.
@@ -3552,8 +3530,8 @@ export class OutboundGateway {
   }
 
   /**
-   * The autonomy config, read once per send (#2312) and shared by the autonomy gate, the
-   * gating and the band review's score. Never throws: a failed read is reported in the result
+   * The autonomy config, read once per send (#2312) and shared by the autonomy gate and the
+   * band review's score. Never throws: a failed read is reported in the result
    * and each user fails open or closed as it always has.
    */
   private async readAutonomy(): Promise<AutonomyRead> {
@@ -3563,16 +3541,6 @@ export class OutboundGateway {
     } catch (err) {
       return { config: null, failed: true, error: err };
     }
-  }
-
-  /**
-   * The gating this send follows (#2312): the autonomy config's, else the constructed value.
-   * Production's AutonomyService stamps the configured gating on every read, so the two agree
-   * there; the scenario suite's fixture service pins it per case on one shared gateway. An
-   * unreadable config keeps the constructed gating, as before this was read per send.
-   */
-  private currentGating(autonomy: AutonomyRead): AutonomyGating {
-    return autonomy.config?.gating ?? this.gating;
   }
 
   /** The live score for band review, from the send's read. Unreadable counts as 0: below 80, failures hold. */
@@ -4879,17 +4847,15 @@ export class OutboundGateway {
    *   3. Nylas drafts.send() dispatch — sends the actual draft, not a reconstructed copy
    *   4. Recipient contact promotion (provisional → confirmed)
    *
-   * A stored draft is sent as written: it cannot be redacted in place (#2312). Under band
-   * gating the review rules on each detected detail, and anything but a send holds the draft.
-   * Under tier gating a draft with details the channel does not allow is refused, unless
-   * the send is principal-directed.
+   * A stored draft is sent as written: it cannot be redacted in place (#2312). The band
+   * review rules on each detected detail, and anything but a send holds the draft. With no
+   * review to run, a draft with detected details is refused.
    *
    * @param draftId        Nylas draft ID to send
    * @param accountId      Which named account to use. Defaults to the primary account.
    * @param draftMeta      Draft content for safety checks — caller must pre-fetch the draft.
    * @param options        humanApproved: true skips Step 0 only (principal in the loop).
-   *                       principalDirected: true lifts the Stage 2.5 disclosure gate only,
-   *                       as in send() (#1870).
+   *                       principalDirected: as in send() (#1870).
    *                       principalApproved: true when the principal approved this draft as
    *                       written: no PII detection, sent intact (#2312).
    */
@@ -4915,7 +4881,7 @@ export class OutboundGateway {
     // ------------------------------------------------------------------
     // Step 0: Autonomy gate
     // ------------------------------------------------------------------
-    // One read per draft send (#2312): this gate, the gating and the band review's score share it.
+    // One read per draft send (#2312): this gate and the band review's score share it.
     const autonomy = await this.readAutonomy();
     if (this.autonomyService && options?.humanApproved) {
       this.log.info(
@@ -5263,10 +5229,9 @@ export class OutboundGateway {
       // review B3): an allowlist, not "not an outsider", so missing metadata or a missing
       // originator (a bullpen wake with none, a resumed task) refuses (fail closed).
       if (!isAutonomousSendOrigin(options.authority.taskMetadata)) return stop('origin_unknown');
-      // Fail closed: with no band review running, the draft would send unreviewed (design D2). The
-      // autonomy config can set one send's gating, so this read is the one the checks use.
+      // Fail closed: with no band review running, the draft would send unreviewed (design D2).
       autonomy = await this.readAutonomy();
-      if (this.currentGating(autonomy) !== 'band' || !this.bandReview) return stop('no_band_review');
+      if (!this.bandReview) return stop('no_band_review');
       // Fail closed: with no task or no provenance, nothing can show Curia drafted it in this task (D4.1).
       // Fail closed as before, but with no task or no provenance store wired nothing was checked:
       // a failure on the console, not a hold (#2587). The refusal text is unchanged.
@@ -6061,30 +6026,25 @@ export class OutboundGateway {
         return { result: await this.blockForRedactorError(err, draftRequest, body, recipientEmail, options) };
       }
     }
-    const gating = this.currentGating(autonomy);
-    const bandReviewRuns = gating === 'band' && this.bandReview !== undefined && !draftPrincipalSole;
+    const bandReviewRuns = this.bandReview !== undefined && !draftPrincipalSole;
     if (autonomousMailbox && !bandReviewRuns) {
       // Fail closed: sendPrincipalDraft checks this first; an autonomous send never goes unreviewed.
       const reason = "Held for the principal: the send review isn't running.";
       this.log.warn({ draftId }, 'outbound-gateway: autonomous principal-mailbox send with no band review — left as a draft');
       return { result: { success: false, blockedReason: reason }, held: reason };
     }
-    // Under tier gating a principal-directed draft (a live principal turn, or an approval
-    // replay) is sent as written: the principal is in the loop, as tier has no review to ask.
-    // Band with no review wired still refuses: band means a review decides, and none can.
-    const tierPrincipalDirected = gating === 'tier' && options?.principalDirected === true;
-    if (detectedItems.length > 0 && !bandReviewRuns && !tierPrincipalDirected) {
-      // Tier gating (or band with no review wired) would redact these, and a stored draft
-      // cannot be. Labels only, never the values.
+    // With no review wired a draft with personal details is refused: a review decides on
+    // them, and none can. (A principal-sole draft is caught above: it skips the review.)
+    if (detectedItems.length > 0 && !bandReviewRuns) {
+      // A send would redact these, and a stored draft cannot be. Labels only, never the values.
       const labels = [...new Set(detectedItems.map((d) => d.label))].join(', ');
       this.log.info({ draftId, labels }, 'outbound-gateway: draft send refused — it contains personal data that cannot be redacted in place');
       const refused: OutboundSendResult = {
         success: false,
         blockedReason: `Not sent: this draft contains ${labels}, which can't be sent to this recipient. Edit the draft to remove them, or ask the principal.`,
       };
-      // Tier gating refusing details it cannot redact is the rule at work (#2587). Band gating
-      // with no review wired means nothing judged them: a failure, not a hold.
-      return { result: gating === 'band' ? refused : asPolicyHold(refused) };
+      // No review wired means nothing judged them: a failure, not a hold (#2587).
+      return { result: refused };
     }
 
     // ------------------------------------------------------------------
@@ -6102,15 +6062,12 @@ export class OutboundGateway {
         recipientEmail,
         conversationId: '',
         channelId: 'email',
-        recipientTier: recipientTierForDraft,
-        recipientTierUnresolved: recipientTierUnresolvedForDraft,
         principalDirected: options?.principalDirected === true,
         // Not options.humanApproved: send-draft sets it on every call, live turns included.
         ...(await this.principalDirectiveOption(options, draftPrincipalSole, options?.approvalReplay === true || options?.principalApproved === true)),
         recipients: draftRecipients,
         principalIncluded: draftPrincipalIncluded,
         principalIsSoleRecipient: draftPrincipalSole,
-        gating,
       });
       filterPassed = filterResult.passed;
       filterFindings = filterResult.findings;
@@ -6192,8 +6149,7 @@ export class OutboundGateway {
     // ------------------------------------------------------------------
     // Keyed on principalDirected, not humanApproved: send-draft sets humanApproved on every
     // call (its task-origin check is its gate), so it does not mean the principal read this
-    // draft. A live principal turn or an explicit approval did; a woken task did not. This
-    // is also when tier gating skips Stage 2.5.
+    // draft. A live principal turn or an explicit approval did; a woken task did not.
     //
     // A principal-directed draft is still reviewed when it holds personal data (#2312): the
     // review rules on each item, as it does for send(). Any outcome but send holds it.

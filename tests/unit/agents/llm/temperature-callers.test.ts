@@ -97,21 +97,17 @@ describe('temperature:0 callers pass temperature 0 to the provider (#2038)', () 
   });
 
   it('escalation judge passes temperature 0', async () => {
-    mockCreate.mockResolvedValue(makeTextResponse('{"class": "public", "reason": "fine"}'));
+    mockCreate.mockResolvedValue(makeTextResponse('{"unsupportedClaims": [], "reason": "ok"}'));
     const { provider, passedTemperature } = spiedProvider(logger, registry);
     const judge = new EscalationJudge(
       provider,
-      { enabled: true, model: 'claude-haiku-4-5', timeoutMs: 5000 },
+      { enabled: true, model: 'claude-haiku-4-5' },
       fakeBus(),
       logger,
       registry,
     );
 
-    await judge.classifyDisclosure({
-      content: 'hello',
-      recipientTier: 'unknown',
-      conversationId: 'c1',
-    });
+    await judge.review({ questions: ['grounding'], message: 'hello', recipients: ['sam@example.com'], band: 'spot-check', evidence: { toolResults: [] }, conversationId: 'c1' });
 
     expect(passedTemperature()).toBe(0);
     expect(mockCreate.mock.calls[0]![0]).not.toHaveProperty('temperature');
@@ -183,16 +179,16 @@ describe('llm.call rows for a Claude model the registry does not know (#2439)', 
   });
 
   it('escalation judge records null', async () => {
-    mockCreate.mockResolvedValue({ ...makeTextResponse('{"class": "public", "reason": "fine"}'), model: MODEL });
+    mockCreate.mockResolvedValue({ ...makeTextResponse('{"unsupportedClaims": [], "reason": "ok"}'), model: MODEL });
     const bus = fakeBus();
     const judge = new EscalationJudge(
       new AnthropicProvider('test-key', logger, registry),
-      { enabled: true, model: MODEL, timeoutMs: 5000 },
+      { enabled: true, model: MODEL },
       bus,
       logger,
       registry,
     );
-    await judge.classifyDisclosure({ content: 'hello', recipientTier: 'unknown', conversationId: 'c1' });
+    await judge.review({ questions: ['grounding'], message: 'hello', recipients: ['sam@example.com'], band: 'spot-check', evidence: { toolResults: [] }, conversationId: 'c1' });
 
     expect(llmCallTemperatures(bus)).toEqual([null]);
   });
@@ -245,21 +241,17 @@ describe('temperature:0 callers on claude-haiku-5-5 send no sampling parameters 
   });
 
   it('escalation judge omits temperature and its llm.call row records null', async () => {
-    mockCreate.mockResolvedValue({ ...makeTextResponse('{"class": "public", "reason": "fine"}'), model: MODEL });
+    mockCreate.mockResolvedValue({ ...makeTextResponse('{"unsupportedClaims": [], "reason": "ok"}'), model: MODEL });
     const bus = fakeBus();
     const judge = new EscalationJudge(
       new AnthropicProvider('test-key', logger, registry),
-      { enabled: true, model: MODEL, timeoutMs: 5000 },
+      { enabled: true, model: MODEL },
       bus,
       logger,
       registry,
     );
 
-    await judge.classifyDisclosure({
-      content: 'hello',
-      recipientTier: 'unknown',
-      conversationId: 'c1',
-    });
+    await judge.review({ questions: ['grounding'], message: 'hello', recipients: ['sam@example.com'], band: 'spot-check', evidence: { toolResults: [] }, conversationId: 'c1' });
 
     const request = mockCreate.mock.calls[0]![0];
     for (const key of SAMPLING_KEYS) expect(request).not.toHaveProperty(key);

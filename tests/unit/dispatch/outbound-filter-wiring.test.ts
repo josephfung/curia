@@ -1,4 +1,5 @@
-// outbound-filter-wiring.test.ts — escalation.judge config parsing (#2159: review_timeout_ms).
+// outbound-filter-wiring.test.ts — escalation.judge config parsing (#2159: review_timeout_ms;
+// #2194: timeout_ms retired) and the filter's boot log.
 
 import { describe, expect, it, vi } from 'vitest';
 import { buildEscalationJudge, buildOutboundContentFilter, EscalationJudgeConfigError } from '../../../src/dispatch/outbound-filter-wiring.js';
@@ -50,13 +51,22 @@ describe('buildEscalationJudge — review_timeout_ms (#2159)', () => {
   });
 });
 
-describe('buildOutboundContentFilter — band gating boot log (#2159)', () => {
-  it('logs band review at info, not as an inactive gate', () => {
+describe('buildEscalationJudge — retired timeout_ms (#2194)', () => {
+  it('builds with a block that still sets timeout_ms, whatever its value', () => {
+    // It timed the removed tier classifiers; it is accepted and ignored, never validated.
+    expect(buildEscalationJudge(deps({ timeout_ms: 10 }))).toBeDefined();
+    expect(buildEscalationJudge(deps({ timeout_ms: 'nonsense' }))).toBeDefined();
+  });
+});
+
+describe('buildOutboundContentFilter — boot log', () => {
+  it('logs the filter at info, never a warning', () => {
     const info = vi.fn();
     const warn = vi.fn();
     const log = { ...createSilentLogger(), info, warn } as unknown as ReturnType<typeof createSilentLogger>;
-    buildOutboundContentFilter({ systemPromptMarkers: [], ceoEmail: '', escalationJudge: undefined, gating: 'band', logger: log });
+    buildOutboundContentFilter({ systemPromptMarkers: [], logger: log });
     expect(warn).not.toHaveBeenCalled();
-    expect(info).toHaveBeenCalledWith(expect.objectContaining({ disclosureGate: 'band-review' }), expect.stringContaining('band gating'));
+    expect(info).toHaveBeenCalledOnce();
+    expect(info).toHaveBeenCalledWith(expect.objectContaining({ markerCount: 0 }), expect.stringContaining('band review'));
   });
 });

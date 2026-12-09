@@ -1,5 +1,5 @@
 // Email channel contribution: principal identity compare, outbound recipient
-// projection, and email-send / email-reply Gate C carve-out.
+// projection, and email-send / email-reply principal-only send carve-out.
 
 import type {
   PrincipalChannelRules,
@@ -39,8 +39,8 @@ const EMAIL_REPLY_UNPARSED_RECIPIENT_KEYS = [
  * Parse email-send recipients from skill input. Returns null when the input contains
  * recipient-shaped keys this parser does not model (fail closed).
  *
- * `to` / `cc` hold contact references (a contact UUID or "principal"); Gate C
- * resolves them to addresses before comparing. The retired raw-address inputs
+ * `to` / `cc` hold contact references (a contact UUID or "principal"); the execution
+ * layer resolves them to addresses before comparing. The retired raw-address inputs
  * (#2041) are refused before any gate; one that reaches this parser fails it closed.
  */
 function parseEmailSendRecipients(input: Record<string, unknown>): string[] | null {
@@ -69,7 +69,7 @@ function parseEmailSendRecipients(input: Record<string, unknown>): string[] | nu
 /**
  * Sync parser for email-reply. Recipients live on the original message, not in
  * the skill input, so this always returns null. Unmodeled recipient-shaped keys
- * also fail closed. Gate C must call `resolveEmailReplyRecipients`.
+ * also fail closed. The execution layer must call `resolveEmailReplyRecipients`.
  */
 function parseEmailReplyRecipients(input: Record<string, unknown>): string[] | null {
   for (const key of EMAIL_REPLY_UNPARSED_RECIPIENT_KEYS) {
@@ -100,7 +100,7 @@ export async function resolveEmailReplyRecipients(
   const messageId = replyToMessageIdFromInput(input);
   if (!messageId) return null;
   // Reject before any Nylas fetch (#1817): an outbound_context entry_id UUID is
-  // not a message id. Throw so Gate C can surface the actionable error instead
+  // not a message id. Throw so the caller can surface the actionable error instead
   // of a generic escalate-after-404.
   if (looksLikeOutboundContextEntryId(messageId)) {
     throw new ReplyToMessageIdShapeError();

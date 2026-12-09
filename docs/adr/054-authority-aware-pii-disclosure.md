@@ -146,7 +146,8 @@ redactor behaves as before and the gateway only reports what it removed.
   correct; weak links and unconfirmed rows cost an ask where a strong link would have shared.
 - `gating: tier` is unchanged apart from reporting: sends say what was redacted, the quoted
   thread is still not redacted, and a tier-gated saved draft from the principal still sends
-  as written. Operators move to band to get the full flow.
+  as written. Operators move to band to get the full flow. *(Tier gating was removed in
+  #2194, so this flow is the only one.)*
 - A trusted contact's directive to send the principal's details costs an approval at any
   score; loosening that is a permissions change, not a band-review one.
 - Scenario cases run through the production gateway into recording transports (`through_gateway`)

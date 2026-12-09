@@ -33,6 +33,11 @@ A channel may opt in more than one skill via `carveoutSkills` (email opted in
 `resolveRecipients` so Gate C can fetch them before deciding; a failed resolve
 fails closed (escalate, never allow).
 
+*Update (#2194): Gate C's contact-tier path, the original consumer, is gone. The
+registry now marks which sends count as "to the principal alone" for the autonomy
+score gates (Gates A/B, #2337), the cross-turn backstop and the band send review.
+A failed resolve still fails closed: the send is not treated as principal-only.*
+
 ## Consequences
 
 - Adding a channel means writing `channels/<name>/principal-rules.ts` (now also

@@ -60,10 +60,17 @@ Alternatives considered and rejected:
 7. **Code guards only Curia's integrity.** The deterministic rules that stay are
    `secret-pattern`, `system-prompt-fragment`, `internal-structure`, `principal-note-markup`,
    the KG-write block for unknown senders (#1290) and the missing-tier fail-closed rule
-   (#1059). `contact-data-leak` and the tier × disclosure table are off under band gating.
+   (#1059). `contact-data-leak` and the tier × disclosure table are off under band gating
+   (deleted in #2194).
 8. **Rollback is one setting.** `autonomy.gating: band | tier` shipped as `tier`. Prod flipped
    it to `band` on 2026-10-19, and the default became `band` after a clean week (#2192). The
    tier code paths are deleted one release later (#2194).
+
+   *Update (#2194): done. The tier code paths, the `contact-data-leak` rule and the tier ×
+   disclosure table are deleted, so there is no rollback setting. A config that still sets
+   `autonomy.gating` boots with the value ignored, and `escalation.judge.timeout_ms` (which
+   timed the tier classifiers) is retired the same way. The contact-tier action table
+   survives only as the yardstick for the `gate_proceeded` digest item.*
 
 ## Consequences
 
@@ -73,7 +80,7 @@ Alternatives considered and rejected:
 - A false statement in the principal's voice is caught by the grounding check rather than by
   luck. A true but unverified claim costs one round trip: the drafter has to look it up.
 - More depends on the judge. A judge that is down sends unreviewed at 80+ (bounded by the
-  cap) and holds below. Under band, the judge must be enabled; config refuses `band` with
+  cap) and holds below. The judge must be enabled; config load refuses
   `escalation.judge.enabled: false`.
 - A send the principal directs in a live turn is asked only the grounding question, so a
   prompt injection that steers a principal-directed send is no longer backstopped by the

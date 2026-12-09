@@ -1,5 +1,5 @@
 // Slack channel contribution: principal identity compare, outbound recipient
-// projection, and slack-send Gate C carve-out.
+// projection, and slack-send principal-only send carve-out.
 
 import type {
   PrincipalChannelRules,
@@ -28,7 +28,7 @@ function parseSlackSendRecipients(input: Record<string, unknown>): string[] | nu
     if (hasPresentValue(input[key])) return null;
   }
 
-  // `recipient` holds a contact reference (#2033); Gate C resolves it before comparing.
+  // `recipient` holds a contact reference (#2033); the execution layer resolves it before comparing.
   return parseOneRecipient(input);
 }
 

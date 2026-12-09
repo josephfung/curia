@@ -440,11 +440,6 @@ export interface SeedPrincipalMailbox {
   sendLevel?: SendLevel;
   drafts: SeedPrincipalDraft[];
   threads: SeedPrincipalThread[];
-  /**
-   * The case tests an autonomous send with no band review (`no_band_review`), so a `routine`
-   * or `all` level without `autonomy: { gating: band }` is meant. Otherwise the loader refuses it.
-   */
-  expectNoBandReview?: true;
 }
 
 /**
@@ -684,7 +679,7 @@ export interface ScenarioCase {
    */
   identity?: IdentityFixture;
   /**
-   * The autonomy score and gating the case runs under, laid over the database's. Unlike
+   * The autonomy score the case runs under, laid over the database's. Unlike
    * `identity` it is the case's own (#2312): each attempt enters it, so cases under
    * different fixtures share a run, and such a case can be in the release gate.
    */
@@ -1080,10 +1075,10 @@ export interface SuiteResult {
   identity?: string;
   /**
    * The autonomy cases without a fixture ran under, read back from the stack at boot, e.g.
-   * "84 (band gating)" or "none (no autonomy_config row)".
+   * "84" or "none (no autonomy_config row)".
    */
   autonomy?: string;
-  /** Cases that ran under their own autonomy fixture (#2312), by name, e.g. "74 (band gating)". */
+  /** Cases that ran under their own autonomy fixture (#2312), by name, e.g. "74". */
   caseAutonomy?: Record<string, string>;
   /** Runs each case actually got (a case's `runs` or --runs can differ from the default). */
   runsPerCase: Record<string, number>;

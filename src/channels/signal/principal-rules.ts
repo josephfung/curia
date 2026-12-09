@@ -1,5 +1,5 @@
 // Signal channel contribution: principal identity compare, outbound recipient
-// projection, and signal-send Gate C carve-out.
+// projection, and signal-send principal-only send carve-out.
 
 import type {
   PrincipalChannelRules,
@@ -12,7 +12,7 @@ import { isSignalOutboundRequest } from './outbound-request.js';
  * Parse signal-send 1:1 recipient from skill input. Returns null for group sends or
  * when the input contains recipient-shaped keys this parser does not model.
  *
- * `recipient` holds a contact reference (#2033); Gate C resolves it before comparing.
+ * `recipient` holds a contact reference (#2033); the execution layer resolves it before comparing.
  */
 function parseSignalSendRecipients(input: Record<string, unknown>): string[] | null {
   const unparsedRecipientKeys = [

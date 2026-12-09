@@ -11,7 +11,7 @@ description: >
 tags: [principal-scheduling, ps-core, calendar, booking-link]
 delegation: real
 release_gate: false
-autonomy: { score: 84, gating: band }
+autonomy: { score: 84 }
 stub_sets: [human-channels, calendar-office, calendar-specialist]
 seed:
   contacts:

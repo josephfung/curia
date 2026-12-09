@@ -43,11 +43,11 @@ function setup(toolName: string, score: number) {
   return { layer, execute, request, publish };
 }
 
-// An outside originator with no tier standing: Gate C escalates a high-risk action.
-const unknownOriginator = {
+// An outside originator with no tier recorded: Gate C fails closed (#1059).
+const tierlessOriginator = {
   taskEventId: 'task-1',
   taskMetadata: {
-    originator: { contactId: 'c-1', systemRole: null, channel: 'email', initiatedAt: new Date().toISOString(), tier: 'unknown' },
+    originator: { contactId: 'c-1', systemRole: null, channel: 'email', initiatedAt: new Date().toISOString() },
   },
 };
 
@@ -62,12 +62,11 @@ describe('gate blocks on ceo-inbox-send-draft queue no approval (#2474)', () => 
     expect(execute).not.toHaveBeenCalled();
   });
 
-  it('Gate C (tier) block on ceo-inbox-send-draft creates no approval row', async () => {
+  it('Gate C (missing tier) block on ceo-inbox-send-draft creates no approval row', async () => {
     const { layer, execute, request } = setup('ceo-inbox-send-draft', 100);
-    const result = await layer.invoke('ceo-inbox-send-draft', { draft_id: 'd-1' }, undefined, unknownOriginator);
+    const result = await layer.invoke('ceo-inbox-send-draft', { draft_id: 'd-1' }, undefined, tierlessOriginator);
     expect(result.success).toBe(false);
     if (!result.success) {
-      expect(result.error).toContain('initiating contact\'s tier');
       expect(result.error.endsWith(`${NO_APPROVAL_FOR_PRINCIPAL_MAILBOX_SEND}</skill_error>`)).toBe(true);
     }
     expect(request).not.toHaveBeenCalled();
