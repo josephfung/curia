@@ -241,9 +241,9 @@ export class CalendarHoldsSweepHandler implements ToolHandler {
     }
     const allEvents = listed.flatMap((l) => l.events);
 
-    // A hold with attendees was turned into the meeting itself (calendar-update-event allowed
-    // that before #2871). It is a meeting now, and deleting it would email its attendees a
-    // cancellation, so the sweep leaves it alone and does not count it as a hold.
+    // A hold with attendees was turned into the meeting itself. It is a meeting now, and
+    // deleting it would email its attendees a cancellation, so the sweep leaves it alone and
+    // does not count it as a hold.
     const isOpenHold = (e: NylasCalendarEvent): boolean => isHoldEvent(e) && !holdHasAttendees(e);
 
     // Offers booked some other way (#2871): a non-hold event overlapping one of the offer's

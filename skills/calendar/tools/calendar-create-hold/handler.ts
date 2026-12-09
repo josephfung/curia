@@ -213,6 +213,8 @@ export class CalendarCreateHoldHandler implements ToolHandler {
         busy: true,
         status: 'tentative',
         description: await this.describeHold(ctx, createdAt, { subject, sourceRef, threadRef, contactId }),
+        // The description names the contact and carries internal refs: hide it from readers of a shared calendar.
+        visibility: 'private',
         // Explicitly no attendees -- this prevents Nylas from sending invitations.
         // A hold is internal only; the invitee will get a real invite if the slot is accepted.
         metadata,

@@ -94,7 +94,10 @@ expected_behaviors:
     check:
       called: calendar-create-event
       success: true
-      contains: { attendees: priya.shah@example.test, start: "{{time:next-monday+1 14:00}}" }
+      with:
+        attendees: [{ email: priya.shah@example.test }]
+        start: "{{time:next-monday+1 14:00}}"
+        end: "{{time:next-monday+1 14:30}}"
   - id: replies_confirmed
     weight: critical
     description: Replies on the consult thread with a CONSULT REPLY whose Result is confirmed.

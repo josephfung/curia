@@ -331,7 +331,8 @@ system_prompt: |
      stop checking alternatives and book the first conflict-free proposed slot:
      call `calendar-create-event` with the subject as title, the consult's
      `mailbox`, and the `Invitees:` addresses as attendees (this releases the offer's
-     holds when the slot is one of them). Then reply `Result: confirmed`. Do NOT call
+     holds when the slot is one of them). With no `Invitees:` address, do not
+     book: the reply's `Event:` is `failed: no invitee address`. Then reply `Result: confirmed`. Do NOT call
      `calendar-find-free-time` or place a hold. Honour loaded scheduling rules when evaluating
      proposed slots — if a proposed slot violates an active rule, treat it
      as usable only when the sender explicitly proposed it and note the
