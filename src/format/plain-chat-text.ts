@@ -22,8 +22,11 @@ export function plainTextForChannel(channel: string | undefined, text: string): 
   return isPlainTextChannel(channel) ? toPlainChatText(text) : text;
 }
 const LINK_SCHEME = /^(?:https?:|www\.|mailto:|tel:)/i;
-/** A backslash escape: CommonMark lets any ASCII punctuation be escaped (`\\\\` too). */
+/** A backslash escape: CommonMark lets any ASCII punctuation be escaped (including an escaped backslash). */
 const ESCAPE = /\\[!-/:-@[-`{-~]/g;
+/** A URL inside running text (a bracketed `[https://x/a—b]` is text to the parser). */
+const URL_IN_TEXT = /(?:https?:\/\/|www\.)[^\s<>]+/gi;
+type Edit = { start: number; end: number; text: string };
 const start = (node: Nodes): number => node.position!.start.offset!;
 const end = (node: Nodes): number => node.position!.end.offset!;
 
@@ -37,21 +40,34 @@ const end = (node: Nodes): number => node.position!.end.offset!;
  */
 export function toPlainChatText(input: string): string {
   const source = input.replace(/\r\n?/g, '\n');
-  const [edits, texts]: [Array<{ start: number; end: number; text: string }>, Array<{ node: Text; block: Nodes }>] = [[], []];
-  const cut = (from: number, to: number, text = ''): void => void edits.push({ start: from, end: to, text });
+  const edits: Edit[] = [];
+  const texts: Array<{ node: Text; block: Nodes }> = [];
+  const cut = (from: number, to: number, text = ''): void => {
+    edits.push({ start: from, end: to, text });
+  };
   // code, inlineCode and html have no children and no case: their text stays as written.
   const visit = (node: Nodes, block: Nodes): void => {
     const kids = 'children' in node ? (node as Parent).children as Nodes[] : [];
     const [first, last] = [kids[0], kids.at(-1)];
     const inner = first && last ? source.slice(start(first), end(last)) : '';
-    if (node.type === 'text') return void texts.push({ node, block });
+    if (node.type === 'text') {
+      texts.push({ node, block });
+      return;
+    }
     if (node.type === 'thematicBreak' || (node.type === 'heading' && !inner)) return cut(start(node), end(node));
     if (node.type === 'paragraph' || node.type === 'heading') block = node;
     if ((node.type === 'strong' || node.type === 'emphasis' || node.type === 'heading') && first && last) {
-      // A setext underline (`Title\n===`) goes and leaves its line empty.
-      const nl = source.slice(end(last), end(node)).indexOf('\n');
-      cut(start(node), start(first));
-      cut(node.type === 'heading' && nl !== -1 ? end(last) + nl + 1 : end(last), end(node));
+      const setext = node.type === 'heading' && !/^#{1,6}(?:[ \t]|\n|$)/.test(source.slice(start(node), end(node)));
+      if (setext) {
+        // A setext heading's span can begin at a link definition before it, and its underline
+        // can sit behind a `> `: only the underline's own `=`/`-` run goes, the line stays.
+        const nl = source.indexOf('\n', end(last));
+        const under = nl === -1 || nl >= end(node) ? null : /[=-]+[ \t]*$/.exec(source.slice(nl + 1, end(node)));
+        if (under) cut(nl + 1 + under.index, end(node));
+      } else {
+        cut(start(node), start(first));
+        cut(end(last), end(node));
+      }
     }
     if (node.type === 'link') {
       // `<url>` and bare URLs (GFM autolink literals) are not `[text](url)`: they stay whole.
@@ -81,7 +97,10 @@ export function toPlainChatText(input: string): string {
   for (const { node, block } of texts) {
     const slice = source.slice(start(node), end(node));
     for (const m of slice.matchAll(ESCAPE)) cut(start(node) + m.index, start(node) + m.index + 1);
+    const urls = [...slice.matchAll(URL_IN_TEXT)].map((u): [number, number] => [u.index, u.index + u[0].length]);
     for (const m of slice.matchAll(/[ \t]*—[ \t]*/g)) {
+      const dash = m.index + m[0].indexOf('—');
+      if (urls.some(([a, b]) => dash > a && dash < b)) continue;
       const from = start(node) + m.index;
       const to = from + m[0].length;
       const lineStart = Math.max(source.lastIndexOf('\n', from - 1) + 1, start(block));
@@ -93,7 +112,11 @@ export function toPlainChatText(input: string): string {
       else cut(from, to, ' - ');
     }
   }
-  let [out, at] = ['', 0];
-  for (const e of edits.sort((a, b) => a.start - b.start)) [out, at] = [out + source.slice(at, e.start) + e.text, e.end];
+  let out = '';
+  let at = 0;
+  for (const e of edits.sort((a, b) => a.start - b.start)) {
+    out += source.slice(at, e.start) + e.text;
+    at = e.end;
+  }
   return out + source.slice(at);
 }
