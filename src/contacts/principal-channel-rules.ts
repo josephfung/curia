@@ -63,7 +63,7 @@ export interface CarveoutSkillSpec {
 
 /**
  * Channel contribution for principal-identity checks, outbound recipient
- * projection, and optional Gate C carve-out.
+ * projection, and optional principal-only send carve-out (Gates A/B, #2337).
  *
  * - `identifiersEqual` — how this channel compares a candidate identifier to a
  *   stored verified identity (email folds case; Signal/Slack are exact).

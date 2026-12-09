@@ -21,12 +21,12 @@ unopted skills get no carve-out.
 
 Each channel exports a `PrincipalChannelRules` contribution (comparator + optional
 `carveoutSkill` opt-in with a recipient parser). Contributions are listed in
-`src/contacts/principal-channel-registry.ts` — the single auditable Gate C opt-in
+`src/contacts/principal-channel-registry.ts` — the single auditable carve-out opt-in (Gate C when written; Gates A/B since #2194)
 surface. `principal-recipient.ts` stays channel-agnostic: it looks up the registry
 and fails closed when the skill/channel is absent or has no `carveoutSkill`.
 
 Omit `carveoutSkill` to keep the conservative default (identity matching for the
-outbound gateway, no Gate C carve-out until a send skill opts in). Slack opted in
+outbound gateway, no carve-out until a send skill opts in). Slack opted in
 via `slack-send` (#1526); channels without a send skill still omit the field.
 A channel may opt in more than one skill via `carveoutSkills` (email opted in
 `email-reply` in #1815). Skills whose recipients are not literal inputs set
@@ -43,7 +43,7 @@ A failed resolve still fails closed: the send is not treated as principal-only.*
 - Adding a channel means writing `channels/<name>/principal-rules.ts` (now also
   with `extractRecipients` per ADR-035) and appending one registry entry — no new
   branches inside `principal-recipient.ts`.
-- Reviewers audit Gate C opt-in by reading the registry (and the derived
+- Reviewers audit the carve-out opt-in by reading the registry (and the derived
   `GATE_C_PRINCIPAL_CARVEOUT_SKILLS` Set), not by grepping adapters.
 - Call sites use `isPrincipalIdentity(channel, …)` instead of per-channel helpers.
 - Trade-off: the registry still imports each channel module explicitly (no
