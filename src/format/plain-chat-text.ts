@@ -42,6 +42,7 @@ export function toPlainChatText(input: string): string {
   const source = input.replace(/\r\n?/g, '\n');
   const edits: Edit[] = [];
   const texts: Array<{ node: Text; block: Nodes }> = [];
+  const urlSpans = [...source.matchAll(URL_IN_TEXT)].map((u): [number, number] => [u.index, u.index + u[0].length]);
   const cut = (from: number, to: number, text = ''): void => {
     edits.push({ start: from, end: to, text });
   };
@@ -56,7 +57,9 @@ export function toPlainChatText(input: string): string {
     }
     if (node.type === 'thematicBreak' || (node.type === 'heading' && !inner)) return cut(start(node), end(node));
     if (node.type === 'paragraph' || node.type === 'heading') block = node;
-    if ((node.type === 'strong' || node.type === 'emphasis' || node.type === 'heading') && first && last) {
+    // Markers inside a URL belong to it (`[https://x/__init__.py]` parses as strong emphasis).
+    const inUrl = urlSpans.some(([a, b]) => start(node) > a && start(node) < b);
+    if ((node.type === 'strong' || node.type === 'emphasis' || node.type === 'heading') && first && last && !inUrl) {
       const setext = node.type === 'heading' && !/^#{1,6}(?:[ \t]|\n|$)/.test(source.slice(start(node), end(node)));
       if (setext) {
         // A setext heading's span can begin at a link definition before it, and its underline
@@ -72,9 +75,9 @@ export function toPlainChatText(input: string): string {
     if (node.type === 'link') {
       // `<url>` and bare URLs (GFM autolink literals) are not `[text](url)`: they stay whole.
       if (source[start(node)] !== '[') return;
-      const dest = /^\]\(\s*(?:<([^>\n]*)>|(\S+?))(?=\s|\)$)/.exec(source.slice(last ? end(last) : start(node) + 1, end(node)));
-      const target = (dest?.[1] ?? dest?.[2])?.replace(/\\(?=[!-/:-@[-`{-~])/g, '');
-      if (target !== undefined && LINK_SCHEME.test(node.url)) {
+      // The parser's destination: escapes, `<...>` and a wrap onto a quoted line are already resolved.
+      const target = node.url;
+      if (target !== '' && LINK_SCHEME.test(target)) {
         if (inner.trim() === '' || inner.trim() === target) return cut(start(node), end(node), target);
         cut(start(node), start(first!));
         cut(end(last!), end(node), ` (${target})`);
@@ -109,7 +112,12 @@ export function toPlainChatText(input: string): string {
       if (blank(lineStart, from, true)) cut(from + m[0].indexOf('—'), to);
       else if (blank(to, lineEnd)) cut(from, to);
       else if (m[0] === '—' && /\d/.test(source[from - 1] ?? '') && /\d/.test(source[to] ?? '')) cut(from, to, '-');
-      else cut(from, to, ' - ');
+      else {
+        // Closing markers right after the dash go; a space behind them already separates the words.
+        let next = to;
+        while (gone[next]) next++;
+        cut(from, to, next > to && /\s/.test(source[next] ?? '') ? ' -' : ' - ');
+      }
     }
   }
   let out = '';
