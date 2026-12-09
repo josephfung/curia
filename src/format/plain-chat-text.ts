@@ -6,8 +6,9 @@
 // reply it stores for them, so the conversation history the model reads next is plain
 // too. Deterministic and line-based, like markdown-to-mrkdwn.ts: not a markdown parser.
 //
-// Code spans, fenced blocks and URLs are parked first and come back unchanged. A markdown
-// link `[text](url)` becomes `text (url)`, or just the URL when the text is the URL.
+// A line opening with ``` toggles a code region; inline code spans and URLs are parked and
+// come back unchanged. List bullets stay. A markdown link `[text](url)` becomes `text (url)`,
+// or just the URL when the text is the URL.
 
 /** Channels whose clients show text exactly as sent: no markdown rendering. */
 const PLAIN_TEXT_CHANNELS: ReadonlySet<string> = new Set(['signal', 'sms']);
@@ -28,16 +29,19 @@ const PARK_CLOSE = '\uE001';
 const SENTINELS = /[\uE000\uE001]/g;
 const PLACEHOLDER = /\uE000(\d+)\uE001/g;
 
-/**
- * Fenced blocks (backtick or tilde), then inline code spans: parked before anything else
- * looks at the text. As in CommonMark, a fence opens at the start of a line with its whole
- * marker run, and closes on a line of its own holding at least that run, so a shorter run
- * inside the body (three backticks in a four-backtick block) or a fence line with text
- * after it does not end it. An unclosed fence runs to the end of the text. A code span
- * closes on a backtick run as long as the one that opened it, so `` `x` `` holds its
- * inner backticks.
- */
-const CODE = /(?<=^|\n)[ \t]{0,3}((`|~)\2{2,})(?!\2)[\s\S]*?(?:\n[ \t]*\1\2*[ \t]*(?=\n|$)|$)|(?<!`)(`+)(?!`)[^\n]+?(?<!`)\3(?!`)/g;
+/** A line opening with ``` toggles a code region. An inline span stays literal, including a longer run. */
+const FENCE_LINE = /^[ \t]*```[^`]*$/;
+const INLINE_CODE = /(?<!`)(`+)(?!`)[^\n]+?(?<!`)\1(?!`)/g;
+
+function parkCode(text: string, park: (span: string) => string): string {
+  let inCode = false;
+  return text.split('\n').map((line) => {
+    const fence = FENCE_LINE.test(line);
+    if (fence) inCode = !inCode;
+    // A blank line stays blank, so it still counts as nothing below an em dash.
+    return fence || (inCode && line !== '') ? park(line) : line.replace(INLINE_CODE, park);
+  }).join('\n');
+}
 
 /**
  * A URL may hold `*`, `__` or a dash. It does not end in a marker or sentence punctuation,
@@ -54,9 +58,9 @@ const MARKDOWN_LINK =
 
 /**
  * Convert LLM-authored chat text to plain text for a channel that renders none of it:
- * markdown emphasis, headings and list markers are removed, and each em dash is replaced
- * with the punctuation a person would have typed. En dashes are left alone (number
- * ranges). Running it twice gives the same text as running it once.
+ * markdown emphasis and headings are removed, list bullets stay, and each em dash is
+ * replaced with the punctuation a person would have typed. En dashes are left alone
+ * (number ranges). Running it twice gives the same text as running it once.
  */
 export function toPlainChatText(input: string): string {
   const parked: string[] = [];
@@ -64,10 +68,7 @@ export function toPlainChatText(input: string): string {
     parked.push(match);
     return `${PARK_OPEN}${parked.length - 1}${PARK_CLOSE}`;
   };
-  const text = input
-    .replace(SENTINELS, '')
-    .replace(/\r\n?/g, '\n')
-    .replace(CODE, park)
+  const text = parkCode(input.replace(SENTINELS, '').replace(/\r\n?/g, '\n'), park)
     .replace(MARKDOWN_LINK, (_m, label: string, url: string) => (label.trim() === url ? url : `${label} (${url})`))
     // A URL may run straight into a parked code span: keep that span's text, not its placeholder.
     .replace(URL_SPAN, (url) => park(url.replace(PLACEHOLDER, (_m, idx: string) => parked[Number(idx)] ?? '')));
@@ -83,14 +84,13 @@ export function toPlainChatText(input: string): string {
 
 /**
  * Replace a line's em dashes, then strip markdown again until nothing changes: dropping a
- * leading dash can uncover a list marker or heading (`— * foo`). Each round removes a dash
- * or a marker and adds neither, so it ends, and a second call finds nothing to do.
+ * leading dash can uncover a heading (`— # Title`). Each round removes a dash or a marker
+ * and adds neither, so it ends, and a second call finds nothing to do.
  */
 function plainLine(stripped: string, moreBelow: boolean): string {
   let line = replaceEmDashes(stripped, moreBelow);
   for (;;) {
-    // Strip first: a marker can stand in front of another (`- - item`, `**- first**`) with
-    // no em dash left to change the line.
+    // Em-dash replacement can uncover a heading (`— # Title`); strip that before comparing.
     const next = replaceEmDashes(stripMarkdownLine(line), moreBelow);
     if (next === line) return line;
     line = next;
@@ -108,11 +108,8 @@ function stripMarkdownLine(line: string): string {
   const heading = line.match(/^\s{0,3}#{1,6}\s+(.*?)(?:\s+#+)?\s*$/);
   if (heading) return stripInlineMarkdown(heading[1]!);
 
-  // A bulleted item becomes a plain line. Numbered items keep their numbers: they read
-  // the same in plain text.
-  const bullet = line.match(/^\s*[-*+]\s+(.*)$/);
-  if (bullet) return stripInlineMarkdown(bullet[1]!);
-
+  // List bullets stay (`- item`, `* item`, `+ item`): a text message uses them as written.
+  // Only the emphasis inside the line is removed.
   return stripInlineMarkdown(line);
 }
 
