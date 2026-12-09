@@ -266,7 +266,7 @@ export class CalendarCreateHoldHandler implements ToolHandler {
       try {
         contactName = (await ctx.contactService.getContact(opts.contactId))?.displayName || undefined;
       } catch (err) {
-        ctx.log.warn({ err }, 'calendar-create-hold: could not read the contact name for the hold description');
+        ctx.log.warn({ ...grantSafeErrorFields(err) }, 'calendar-create-hold: could not read the contact name for the hold description');
       }
     }
     const zone = ctx.timezone && isValidTimezone(ctx.timezone) ? ctx.timezone : 'UTC';

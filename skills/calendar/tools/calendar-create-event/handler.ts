@@ -14,6 +14,7 @@ import { parseEventVisibility, type CreateEventInput } from '../../../../src/cha
 import { parseWritableAttendees } from '../../../../src/channels/calendar/attendee-input.js';
 import { formatDisplayTimezone } from '../../../../src/time/timestamp.js';
 import { localizeEventTimes } from '../../../../src/channels/calendar/event-display.js';
+import { HOLD_MAX_LEAD_DAYS } from '../../../../src/channels/calendar/holds.js';
 import { releaseConversationHolds } from '../../../_shared/hold-release.js';
 import { parseRecurrence } from '../../../../src/channels/calendar/recurrence-input.js';
 import { parseConferencing } from '../../../../src/channels/calendar/conferencing-input.js';
@@ -37,8 +38,8 @@ const DECLARED_INPUTS = [
   'visibility', 'mailbox', 'topic_matches_account',
 ] as const;
 
-/** How far either side of the booking the offer's other holds are looked for (as calendar-respond-to-invite). */
-const HOLD_SEARCH_PADDING_MS = 14 * 24 * 60 * 60 * 1000;
+/** How far either side of the booking the offer's other holds are looked for: the whole hold horizon, so no sibling is out of reach. */
+const HOLD_SEARCH_PADDING_MS = HOLD_MAX_LEAD_DAYS * 24 * 60 * 60 * 1000;
 
 export class CalendarCreateEventHandler implements ToolHandler {
   async execute(ctx: ToolContext): Promise<ToolResult> {
@@ -149,10 +150,8 @@ export class CalendarCreateEventHandler implements ToolHandler {
 
       // Self-release (#2871): a real booking ends the offer, so every hold from the same
       // scheduling conversation goes, not only the one on this slot. The hold overlapping the
-      // new event gives the conversation ref (the time anchor, #1196), but only when that
-      // hold's contact is invited: a meeting booked over another offer's hold releases just
-      // that hold, and the offer stays open. With no ref, only overlapping holds go, as before. Best-effort: the event is already created, so a
-      // failure is a warning in the result, never a failed booking.
+      // new event gives the conversation ref (see releaseConversationHolds). Best-effort: the
+      // event is already created, so a failure is a warning, never a failed booking.
       const warnings: string[] = [];
       // With several mailboxes a hold for this slot may sit on another account's home calendar
       // (D7): every live home calendar is searched. With one mailbox, only this calendar, as before.
@@ -161,7 +160,7 @@ export class CalendarCreateEventHandler implements ToolHandler {
       const startMs = new Date(start).getTime();
       const endMs = new Date(end).getTime();
       const released = await releaseConversationHolds(ctx, TOOL, release.targets, {
-        // The other slots of the same offer sit around this one; the sweep catches any further out.
+        // The other slots of the same offer sit around this one, up to the hold horizon.
         start: new Date(startMs - HOLD_SEARCH_PADDING_MS).toISOString(),
         end: new Date(endMs + HOLD_SEARCH_PADDING_MS).toISOString(),
       }, {

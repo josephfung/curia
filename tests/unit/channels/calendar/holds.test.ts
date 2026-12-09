@@ -430,6 +430,7 @@ describe('isHoldBookedElsewhere (#2871)', () => {
     ['the contact declined', [meeting('pat@counterpart.example', { status: 'no' })], emails, false],
     ['the meeting only touches the hold\'s end', [meeting('pat@counterpart.example', { start: 2000, end: 3000 })], emails, false],
     ['the overlapping event is another hold', [meeting('pat@counterpart.example', { hold: true })], emails, false],
+    ['the overlapping event was cancelled', [{ ...meeting('pat@counterpart.example'), status: 'cancelled' }], emails, false],
   ])('%s → %s', (_label, events, contactEmails, expected) => {
     expect(isHoldBookedElsewhere(hold, events, contactEmails)).toBe(expected);
   });
