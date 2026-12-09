@@ -32,10 +32,10 @@ describe('checkBandGatingReady', () => {
     expect(log.warn).not.toHaveBeenCalled();
   });
 
-  it('warns that a leftover autonomy.gating is ignored, naming the value', () => {
+  it.each([['tier'], [{ toString: 'x' }], [['a']]])('warns that a leftover autonomy.gating (%j) is ignored, without throwing', (value) => {
     const log = logger();
-    checkBandGatingReady({ isEnabled: () => true } as unknown as EscalationJudge, log, 'tier');
-    expect(log.warn).toHaveBeenCalledWith({ gating: 'tier' }, expect.stringContaining('autonomy.gating is retired'));
+    checkBandGatingReady({ isEnabled: () => true } as unknown as EscalationJudge, log, value);
+    expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('autonomy.gating is retired'));
     expect(log.info).toHaveBeenCalledWith(expect.stringContaining('Autonomy gating: band'));
   });
 });

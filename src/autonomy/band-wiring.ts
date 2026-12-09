@@ -14,8 +14,8 @@ export function checkBandGatingReady(
   retiredGating?: unknown,
 ): void {
   if (retiredGating !== undefined) {
+    // The value is never logged: it is an arbitrary parsed YAML node and need not stringify.
     logger.warn(
-      { gating: String(retiredGating) },
       'autonomy.gating is retired (#2194) and ignored: band gating is the only policy — remove it from config',
     );
   }
