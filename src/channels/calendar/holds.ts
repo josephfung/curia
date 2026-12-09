@@ -396,6 +396,27 @@ export function isHoldContact(hold: HoldLike, email: string, contactEmails: Read
   return domain !== null && normalizeContactDomain(address) === domain;
 }
 
+/**
+ * Return true when `email` anchors the hold's conversation to a booked meeting: the hold's
+ * contact, or someone at the contact's organisation (an assistant's offer is held for the
+ * assistant, while the executive they book for is the invitee). The organisation is the
+ * hold's `contact-domain` and the domains of the contact's own addresses. A domain for which
+ * `sharedDomain` is true (the principal's own, a webmail provider) names no one organisation,
+ * so it never anchors.
+ */
+export function isHoldAnchor(
+  hold: HoldLike,
+  email: string,
+  contactEmails: ReadonlySet<string>,
+  sharedDomain: (domain: string) => boolean,
+): boolean {
+  if (isHoldContact(hold, email, contactEmails)) return true;
+  const domain = normalizeContactDomain(email);
+  if (domain === null || sharedDomain(domain)) return false;
+  const holdDomains = [hold.metadata?.['contact-domain'], ...contactEmails].map((v) => normalizeContactDomain(v));
+  return holdDomains.includes(domain);
+}
+
 export function findMatchingHolds<T extends HoldLike>(
   events: T[],
   criteria: HoldMatchCriteria,

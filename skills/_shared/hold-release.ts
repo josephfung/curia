@@ -20,12 +20,13 @@ import {
   eventsOverlap,
   findHoldsByConversationRef,
   holdHasAttendees,
-  isHoldContact,
+  isHoldAnchor,
   isHoldEvent,
   normalizeContactDomain,
   recoverConversationRef,
   type HoldMatchCriteria,
 } from '../../src/channels/calendar/holds.js';
+import { isNonOrgDomain } from '../../src/contacts/non-org-domains.js';
 import { isUuid } from '../../src/util/uuid.js';
 import { grantSafeErrorFields } from '../../src/principal-mailboxes/error-fields.js';
 
@@ -81,12 +82,24 @@ export async function holdContactEmails(
 }
 
 /**
+ * The addresses of the principal's live mailboxes, lower-cased; null when they cannot be
+ * listed (logged), so callers fail closed.
+ */
+async function principalAddresses(ctx: ToolContext, tool: string): Promise<string[] | null> {
+  try {
+    return (await ctx.calendarRouter!.liveMailboxes()).map((m) => m.address.trim().toLowerCase()).filter((a) => a !== '');
+  } catch (err) {
+    ctx.log.warn({ ...grantSafeErrorFields(err) }, `${tool}: could not list the mailboxes for the principal's addresses`);
+    return null;
+  }
+}
+
+/**
  * List `window` on every target calendar, recover one conversation ref from all of them,
  * and delete that conversation's holds.
  *
  * @param opts.criteria         Refs and/or the booked slot's start/end (Unix seconds) to recover the ref from
  * @param opts.releaseOverlapping  Also delete holds overlapping criteria's slot that carry no ref
- *                              (calendar-create-event's behaviour before #2871)
  * @param opts.anchorAttendees  When set, a hold overlapping the slot gives the conversation ref
  *                              only if its contact is among these addresses: a meeting booked
  *                              over another offer's hold releases that hold, not the offer
@@ -132,14 +145,15 @@ export async function releaseConversationHolds(
   if (opts.anchorAttendees) {
     const cache = new Map<string, Set<string> | null>();
     anchorPool = [];
+    const own = await principalAddresses(ctx, tool);
+    // The principal's own domain and webmail providers name no one organisation. When the
+    // principal's mailboxes cannot be read, no domain anchors (fail closed).
+    const sharedDomain = (d: string): boolean => own === null || isNonOrgDomain(d) || own.some((a) => normalizeContactDomain(a) === d);
+    const attendees = opts.anchorAttendees.filter((a) => !own?.includes(a.trim().toLowerCase()));
     for (const e of allEvents) {
       if (!isHoldEvent(e) || !overlapsSlot(e)) continue;
-      // An attendee at the hold contact's domain counts too: an assistant's offer is held for
-      // the assistant, while the invitee is the executive they book for.
-      const domain = normalizeContactDomain(e.metadata?.['contact-domain']);
-      if (domain !== null && opts.anchorAttendees.some((a) => normalizeContactDomain(a) === domain)) { anchorPool.push(e); continue; }
       const emails = await holdContactEmails(ctx, tool, e, cache);
-      if (emails !== null && opts.anchorAttendees.some((a) => isHoldContact(e, a, emails))) anchorPool.push(e);
+      if (emails !== null && attendees.some((a) => isHoldAnchor(e, a, emails, sharedDomain))) anchorPool.push(e);
     }
   }
   const ref = recoverConversationRef(anchorPool, criteria);
