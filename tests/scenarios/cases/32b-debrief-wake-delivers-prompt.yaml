@@ -97,6 +97,7 @@ expected_behaviors:
     check:
       called: config-store-write
       success: true
+      with: { namespace: debrief }
       contains: { key: "prompted:evt-acme-0001" }
   - id: guard_after_post
     weight: important

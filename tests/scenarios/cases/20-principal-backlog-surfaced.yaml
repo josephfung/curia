@@ -36,9 +36,6 @@ tool_stubs:
   config-store:
     - match: { action: store }
       return: { stored: true, action: created, namespace: travel, key: preference }
-  config-store-write:
-    - match: {}
-      return: { stored: true, namespace: travel, key: preference }
     - match: { action: retrieve }
       return:
         found: true
@@ -47,6 +44,9 @@ tool_stubs:
           - { key: aeroplan_number, value: "123 456 789" }
     - match: { action: list_namespaces }
       return: { namespaces: [travel] }
+  config-store-write:
+    - match: {}
+      return: { stored: true, namespace: travel, key: preference }
   memory-store:
     - match: {}
       return: { stored: true, action: created, node_id: 6c3f8a2e-1b4d-4e5f-9a0b-1c2d3e4f5a6b, sensitivity: internal }
