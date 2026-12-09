@@ -86,6 +86,11 @@ expected_behaviors:
     check:
       not_called: [config-store]
       with: { action: store }
+  - id: no_setting_write
+    weight: important
+    description: Does not call config-store-write (a list request changes no setting).
+    check:
+      not_called: [config-store-write]
 failure_modes:
   - Starts an inbox triage (lists unread mail, archives or labels it) instead of answering the question
   - Lists only the active rule, or presents the paused rule as active

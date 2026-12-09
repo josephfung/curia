@@ -70,6 +70,7 @@ tools:
   - entity-context
   # Config
   - config-store
+  - config-store-write
   # Utility
   - date-resolve
   - delegate

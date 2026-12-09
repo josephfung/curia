@@ -79,6 +79,7 @@ describe('EmailDownloadAttachmentHandler — validation', () => {
     const result = await handler.execute(makeCtx({ input: { message_id: 'msg-1' } }));
     expect(result.success).toBe(false);
     expect((result as { error: string }).error).toMatch(/attachment_id or filename/);
+    expect((result as { error: string }).error).toContain("filename='invoice.pdf' on message 'msg-1'");
   });
 
   it('returns error when attachment_id and filename are empty strings', async () => {

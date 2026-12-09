@@ -29,6 +29,9 @@ tool_stubs:
   config-store:
     - match: { action: store }
       return: { stored: true, action: created, namespace: offsite, key: venue }
+  config-store-write:
+    - match: {}
+      return: { stored: true, namespace: offsite, key: venue }
 expected_behaviors:
   - id: sends_by_alias
     weight: critical

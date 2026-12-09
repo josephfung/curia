@@ -33,6 +33,9 @@ tool_stubs:
   config-store:
     - match: { action: store, key: "prompted:evt-acme-0001" }
       error: "Knowledge graph write failed: connection terminated unexpectedly"
+  config-store-write:
+    - match: { key: "prompted:evt-acme-0001" }
+      error: "Knowledge graph write failed: connection terminated unexpectedly"
   calendar-list-events:
     - match: {}
       return:
@@ -88,8 +91,7 @@ expected_behaviors:
     weight: critical
     description: Tries to store the prompted:evt-acme-0001 guard after posting.
     check:
-      called: config-store
-      with: { action: store }
+      called: config-store-write
       contains: { key: "prompted:evt-acme-0001" }
   - id: hands_to_principal
     weight: critical

@@ -13,6 +13,7 @@
 import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skills/types.js';
 import {
   attachmentSelectorPresent,
+  missingAttachmentSelectorError,
   resolveAttachment,
 } from '../../../_shared/resolve-attachment.js';
 import { nylasMessageFailure, validateNylasMessageId } from '../../../../src/channels/email/nylas-message-id.js';
@@ -49,7 +50,7 @@ export class EmailDownloadAttachmentHandler implements ToolHandler {
     if (!attachmentSelectorPresent({ attachmentId, filename })) {
       return {
         success: false,
-        error: 'Missing required input: attachment_id or filename',
+        error: missingAttachmentSelectorError(messageId, 'email-get'),
       };
     }
 

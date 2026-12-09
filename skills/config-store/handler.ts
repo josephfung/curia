@@ -62,13 +62,13 @@ export class ConfigStoreHandler implements ToolHandler {
     const value = raw.value;
 
     if (!namespace || typeof namespace !== 'string') {
-      return { success: false, error: 'Missing required input: namespace' };
+      return { success: false, error: missingStoreField('namespace', namespace, key) };
     }
     if (!key || typeof key !== 'string') {
-      return { success: false, error: 'Missing required input: key' };
+      return { success: false, error: missingStoreField('key', namespace, key) };
     }
     if (typeof value !== 'string' || value.length === 0) {
-      return { success: false, error: 'value must be a non-empty string' };
+      return { success: false, error: missingStoreField('value', namespace, key) };
     }
     if (namespace.length > 100) {
       return { success: false, error: 'namespace must be 100 characters or fewer' };
@@ -338,6 +338,26 @@ function isCodeOwnedStateKey(namespace: string, key: string): boolean {
 }
 
 /** Trimmed and lowercased: namespaces are matched case-insensitively by the anchor lookup. */
+/**
+ * A keyless store used to retry the same call (#2833). Name the missing field, say what
+ * it is for, and give an example that uses the namespace the call already sent.
+ */
+function missingStoreField(
+  field: 'namespace' | 'key' | 'value',
+  namespace: string | undefined,
+  key: string | undefined,
+): string {
+  const ns = namespace && namespace.length > 0 ? namespace : 'debrief';
+  const keyName = key && key.length > 0 ? key : 'seen:<id>';
+  if (field === 'namespace') {
+    return `store needs namespace: the group to save this value under (e.g. namespace='${ns}', key='${keyName}')`;
+  }
+  if (field === 'key') {
+    return `store needs key: the name to save this value under (e.g. key='seen:<id>' in namespace '${ns}')`;
+  }
+  return `store needs value: the text to save under this key (e.g. value='1' for key='${keyName}' in namespace '${ns}')`;
+}
+
 function normalizeNamespace(raw: unknown): string | undefined {
   return typeof raw === 'string' ? raw.trim().toLowerCase() : undefined;
 }

@@ -206,19 +206,21 @@ This table is hand-maintained — run `ls skills/` for the authoritative current
 
 If your agent needs to store configuration values that persist across runs — URLs, account
 numbers, preferences, or any other settings the principal provides once via chat — pin
-`config-store` and use it directly. Do not write a new `knowledge-*` skill.
+`config-store` and `config-store-write`. Do not write a new `knowledge-*` skill.
 
 ```yaml
 pinned_skills:
   - config-store
+  - config-store-write
 ```
 
 **Namespace:** pick a short, stable string owned by your agent (e.g. `travel` for a travel
 coordinator, `writing_config` for an essay editor). Bake it into your system prompt.
 
-**Store** (coordinator does this when the principal provides a value via chat):
+**Store** (coordinator does this when the principal provides a value via chat).
+`namespace`, `key` and `value` are required on this tool:
 ```
-config-store { action: "store", namespace: "writing_config", key: "writing_guide_url", value: "https://..." }
+config-store-write { namespace: "writing_config", key: "writing_guide_url", value: "https://..." }
 ```
 
 **Retrieve** (agent does this at the start of each run, unless the key is declared in

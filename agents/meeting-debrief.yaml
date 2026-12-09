@@ -41,6 +41,7 @@ pinned_skills:
   - bullpen
   - date-resolve
   - config-store
+  - config-store-write
   - context-bridge-clear
   # Narrow pin for scheduled detection-run reporting (ADR-032 / #1831)
   - scheduler-report
@@ -134,8 +135,8 @@ system_prompt: |
   - `reminded:<meetingKey>` — set when the single reminder has been sent. With
     `prompted:` present: absent ⇒ reminder phase; present ⇒ expiry phase.
 
-  Read a guard with action `"retrieve"`; set one with action `"store"` (value =
-  an ISO timestamp string, unless noted otherwise).
+  Read a guard with `config-store` action `"retrieve"`; set one with `config-store-write`
+  (value = an ISO timestamp string, unless noted otherwise).
 
   ---
 
@@ -202,10 +203,10 @@ system_prompt: |
       end> (meeting <meetingKey>, event <id>) — prompt at meeting end, then follow up on
       takeaways."`
 
-    Then set the guard: `config-store` action `"store"`, namespace `"debrief"`,
+    Then set the guard: `config-store-write`, namespace `"debrief"`,
     key `"seen:<meetingKey>"`.
 
-  - **NO** → set `seen:<meetingKey>` only (config-store `"store"`). Create no task — a not-worthy meeting must never appear in the backlog.
+  - **NO** → set `seen:<meetingKey>` only (`config-store-write`). Create no task — a not-worthy meeting must never appear in the backlog.
 
   Then call `scheduler-report` exactly once with a one-line summary and context
   set to the scanned, scheduled, and skipped counts, and exit.
@@ -270,8 +271,8 @@ system_prompt: |
 
   ### After a successful post
 
-  Immediately after `bullpen-post` returns a thread_id, store the guard: `config-store`
-  action "store", namespace "debrief", key "prompted:<meetingKey>", value a JSON
+  Immediately after `bullpen-post` returns a thread_id, store the guard: `config-store-write`,
+  namespace "debrief", key "prompted:<meetingKey>", value a JSON
   string such as
   `'{"thread_id":"<returned thread_id>","promptedAt":"<ISO timestamp>","title":"<meeting title>"}'`.
 
@@ -300,7 +301,7 @@ system_prompt: |
   The principal has not responded within the reminder delay. Send ONE reminder:
   - Open a Bullpen thread to the coordinator (same request format as Step 6) with
     a reminder that names the meeting and says the debrief is still open.
-  - Set the guard: `config-store` action "store", key "reminded:<meetingKey>".
+  - Set the guard: `config-store-write`, namespace "debrief", key "reminded:<meetingKey>".
   - Schedule the expiry wake: `task-update` task_id, wake_at: <now +
     (contextBridgeTtlHours hours − reminderDelayMinutes minutes)> (resolve with
     `date-resolve`), progress_note: "Reminder sent; still awaiting takeaways."

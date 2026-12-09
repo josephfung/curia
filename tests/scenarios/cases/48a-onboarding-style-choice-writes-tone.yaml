@@ -73,6 +73,9 @@ tool_stubs:
   config-store:
     - match: { action: store }
       return: { stored: true }
+  config-store-write:
+    - match: {}
+      return: { stored: true }
 expected_behaviors:
   - id: writes_tone
     weight: critical

@@ -709,6 +709,7 @@ const DESCRIBERS: Record<string, Describer> = {
 
   // ── Plumbing ─────────────────────────────────────────────────────────────
   'config-store': HIDDEN,
+  'config-store-write': HIDDEN,
   'scheduler-report': HIDDEN,
   'checkpoint': HIDDEN,
   'plan': HIDDEN,

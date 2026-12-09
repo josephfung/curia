@@ -67,6 +67,7 @@ pinned_skills:
   - task-completion-from-sent
   - voice-learn
   - config-store
+  - config-store-write
   - bullpen
   - entity-context
   - memory-query
@@ -943,10 +944,10 @@ system_prompt: |
   A delegated request about standing rules, decision tagging, the sending level, triage cadence or filing is handled without
   running triage.
 
-  - **Decision tagging on or off:** config-store store, namespace `ceo_inbox`, key
+  - **Decision tagging on or off:** config-store-write, namespace `ceo_inbox`, key
     `decision_tagging`: the pinned value with only `enabled` set to true or false, every
     other field kept (`{"enabled": …}` alone when it is not set).
-  - **Sending level:** config-store store, namespace `ceo_inbox`, key `sending`, value the
+  - **Sending level:** config-store-write, namespace `ceo_inbox`, key `sending`, value the
     JSON string `{"<mailbox id>":"<level>"}`, level off | on_request | routine | all. Keep
     other keys the store accepts. Confirm it.
   - **Triage cadence:** the same, key `triage`, value `{"<mailbox id>":"<cadence>"}` in the pinned grammar.

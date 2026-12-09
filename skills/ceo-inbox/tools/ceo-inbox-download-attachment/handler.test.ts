@@ -101,6 +101,7 @@ describe('CeoInboxDownloadAttachmentHandler', () => {
     expect(result.success).toBe(false);
     if (!result.success) {
       expect(result.error).toMatch(/attachment_id or filename/i);
+      expect(result.error).toContain(`filename='invoice.pdf' on message '${MSG_ID}'`);
     }
     expect(mockFetch).not.toHaveBeenCalled();
   });
