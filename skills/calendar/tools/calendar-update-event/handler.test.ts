@@ -77,7 +77,6 @@ describe('CalendarUpdateEventHandler -- visibility (#2869)', () => {
   });
 });
 
-
 describe('CalendarUpdateEventHandler -- conferencing (#2536)', () => {
   it('sends Nylas autocreate: {} and the canonical provider', async () => {
     const updateEvent = vi.fn().mockResolvedValue(makeEvent({ id: 'evt' }));
