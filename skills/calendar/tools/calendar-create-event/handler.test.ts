@@ -281,6 +281,30 @@ describe('CalendarCreateEventHandler -- self-release holds', () => {
     expect(deleteEvent).toHaveBeenCalledWith('cal-work', 'hold-booked');
   });
 
+  it('releases the offer when an assistant held it and the executive is the invitee (#2871)', async () => {
+    const deleteEvent = vi.fn().mockResolvedValue(undefined);
+    const contactId = '11111111-1111-4111-8111-111111111111';
+    const ctx = makeCtx({
+      listEvents: vi.fn().mockResolvedValue([
+        offerHold('hold-booked', 0, { 'source-ref': 'msg-1', 'contact-id': contactId }),
+        offerHold('hold-other-slot', 2, { 'source-ref': 'msg-1', 'contact-id': contactId }),
+        // Past the old 14-day padding, still inside the hold horizon.
+        offerHold('hold-far-slot', 21, { 'source-ref': 'msg-1', 'contact-id': contactId }),
+      ]),
+      deleteEvent,
+    });
+    (ctx as unknown as { contactService: unknown }).contactService = {
+      getIdentitiesForContact: vi.fn().mockResolvedValue([{ channel: 'email', channelIdentifier: 'jordan@counterpart.example' }]),
+      resolveCalendar: vi.fn().mockResolvedValue(null),
+    };
+    // Sam, the executive, is invited; Jordan, the assistant, is the hold's contact.
+    Object.assign(ctx.input, { attendees: [{ email: 'sam@counterpart.example' }] });
+    const result = await handler.execute(ctx);
+
+    expect(result.success).toBe(true);
+    expect(deleteEvent.mock.calls.map((c: unknown[]) => c[1]).sort()).toEqual(['hold-booked', 'hold-far-slot', 'hold-other-slot']);
+  });
+
   it('asks for a full listing and warns when it came back incomplete (#2871)', async () => {
     const listEvents = vi.fn().mockImplementation(async (_c: string, _s: string, _e: string, opts?: { onIncomplete?: () => void }) => {
       opts?.onIncomplete?.();

@@ -363,13 +363,13 @@ export interface ParticipantLike {
  */
 export function isHoldBookedElsewhere(
   hold: HoldLike,
-  events: ReadonlyArray<HoldLike & { organizerEmail?: string | null; participants?: readonly ParticipantLike[] | null }>,
+  events: ReadonlyArray<HoldLike & { organizerEmail?: string | null; status?: string | null; participants?: readonly ParticipantLike[] | null }>,
   contactEmails: ReadonlySet<string>,
   ownAddresses: ReadonlySet<string> = new Set(),
 ): boolean {
   if (!isHoldEvent(hold) || hold.startTime === null || hold.endTime === null) return false;
   return events.some((e) => {
-    if (isHoldEvent(e) || e.startTime === null || e.endTime === null) return false;
+    if (isHoldEvent(e) || e.status === 'cancelled' || e.startTime === null || e.endTime === null) return false;
     if (!eventsOverlap(hold.startTime!, hold.endTime!, e.startTime, e.endTime)) return false;
     const organizer = e.organizerEmail?.trim().toLowerCase();
     const own = (e.participants ?? []).filter((p) => ownAddresses.has(p.email?.trim().toLowerCase() ?? ''));

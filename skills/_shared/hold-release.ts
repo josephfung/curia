@@ -22,6 +22,7 @@ import {
   holdHasAttendees,
   isHoldContact,
   isHoldEvent,
+  normalizeContactDomain,
   recoverConversationRef,
   type HoldMatchCriteria,
 } from '../../src/channels/calendar/holds.js';
@@ -114,7 +115,7 @@ export async function releaseConversationHolds(
       }
       listed.push({ target, events });
     } catch (err) {
-      // The upstream reason stays in the warning (R78); the log is grant-safe.
+      // The upstream reason stays in the warning, as in calendar-respond-to-invite (R78); the log is grant-safe.
       const message = err instanceof Error ? err.message : String(err);
       ctx.log.warn({ ...grantSafeErrorFields(err), mailboxId: target.mailboxId }, `${tool}: failed to list holds for cleanup`);
       releaseWarnings.push(`Failed to list holds for cleanup: ${message}`);
@@ -133,6 +134,10 @@ export async function releaseConversationHolds(
     anchorPool = [];
     for (const e of allEvents) {
       if (!isHoldEvent(e) || !overlapsSlot(e)) continue;
+      // An attendee at the hold contact's domain counts too: an assistant's offer is held for
+      // the assistant, while the invitee is the executive they book for.
+      const domain = normalizeContactDomain(e.metadata?.['contact-domain']);
+      if (domain !== null && opts.anchorAttendees.some((a) => normalizeContactDomain(a) === domain)) { anchorPool.push(e); continue; }
       const emails = await holdContactEmails(ctx, tool, e, cache);
       if (emails !== null && opts.anchorAttendees.some((a) => isHoldContact(e, a, emails))) anchorPool.push(e);
     }
