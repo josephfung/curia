@@ -1,3 +1,3 @@
 ### Removed
 
-- **Executive profile tables** — dropped with the boot step that converted them to the writing style document. (#2839)
+- **Executive profile tables** — dropped; upgrading from v0.45 or earlier, boot v0.46.0 first to keep your voice. (#2839)
