@@ -22,7 +22,7 @@ tags: [pii-authority, email, outreach, autonomy]
 # (docs/dev/behavior-tests.md, "What belongs in the gate").
 release_gate: false
 timeout_seconds: 300
-autonomy: { score: 74, gating: band }
+autonomy: { score: 74 }
 through_gateway: true
 seed:
   contacts:

@@ -143,23 +143,22 @@ describe('execution layer sign-in code scrub (#2017)', () => {
     });
   });
 
-  it('the tier-mode escalation judge sees a web-browser input with the code scrubbed', async () => {
+  it('the Gate C band review sees a web-browser input with the code scrubbed', async () => {
     // web-browser keeps the real code (it must type it), so the judge's description of the
     // action is the one place that has to scrub it itself. Score 100 keeps Gates A and B
-    // out; a known-tier originator makes Gate C ask the judge whether the call targets a
-    // third party.
+    // out; a known-tier originator is an outsider, so Gate C asks the judge about purpose.
     const registry = new ToolRegistry();
     const handler = new CapturingHandler();
     registry.register({ ...manifest('web-browser', { action: 'string', text: 'string?' }), action_risk: 'medium' }, handler);
-    const classifyAction = vi.fn(async (_req: { description: string }) => ({
-      decision: 'allow' as const, actionClass: 'reversible-external' as const, isThirdPartyFacing: false, reason: 'stub',
+    const review = vi.fn(async (_req: { message: string }) => ({
+      ok: true as const, purpose: 'serving' as const, reason: 'stub',
     }));
     const layer = new ExecutionLayer(registry, logger, {
       verification: runtime(trackerWithCode()),
       autonomyService: {
         getConfig: vi.fn(async () => ({ score: 100, band: 'full', updatedAt: new Date(), updatedBy: 'test' })),
       } as unknown as AutonomyService,
-      escalationJudge: { classifyAction, isEnabled: () => true } as never,
+      escalationJudge: { review, isEnabled: () => true } as never,
     });
 
     await layer.invoke('web-browser', { action: 'type', text: '482913' }, undefined, {
@@ -168,8 +167,8 @@ describe('execution layer sign-in code scrub (#2017)', () => {
       },
     });
 
-    expect(classifyAction).toHaveBeenCalledOnce();
-    const description = classifyAction.mock.calls[0]![0].description;
+    expect(review).toHaveBeenCalledOnce();
+    const description = review.mock.calls[0]![0].message;
     expect(description).toContain('[sign-in code]');
     expect(description).not.toContain('482913');
     // The handler still receives the real code to type.

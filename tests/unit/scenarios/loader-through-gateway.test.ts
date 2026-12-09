@@ -19,7 +19,7 @@ function load(body: string) {
 const CASE = `
 name: vendor asks for the SIN
 through_gateway: true
-autonomy: { score: 84, gating: band }
+autonomy: { score: 84 }
 seed:
   contacts:
     - key: pat
@@ -411,10 +411,10 @@ describe('seed.principal_mailbox (#2474)', () => {
   const atLevel = (level: string, extra = '') =>
     withMailbox(CASE, `${pinnedSending(`{"default": "${level}"}`)}${MAILBOX.replace('send_level: on_request', `send_level: ${level}${extra}`)}`);
 
-  it('accepts an autonomous level under a band fixture, or without one when the case says it means it', () => {
+  // #2194: every send gets the band review, so an autonomous level needs no fixture to say so.
+  it('accepts an autonomous level with or without an autonomy fixture', () => {
     expect(load(atLevel('routine')).seed.principalMailbox?.sendLevel).toBe('routine');
-    const noBand = load(atLevel('all', '\n    expect_no_band_review: true').replace('gating: band', 'gating: tier'));
-    expect(noBand.seed.principalMailbox?.expectNoBandReview).toBe(true);
+    expect(load(atLevel('all').replace('autonomy: { score: 84 }\n', '')).seed.principalMailbox?.sendLevel).toBe('all');
   });
 
   it('accepts send_level and the pinned setting at the same level, absent on both sides meaning on_request', () => {
@@ -437,10 +437,8 @@ describe('seed.principal_mailbox (#2474)', () => {
   });
 
   it.each([
-    ['an autonomous level without a band fixture', (s: string) => withMailbox(s, MAILBOX.replace('send_level: on_request', 'send_level: routine')).replace('autonomy: { score: 84, gating: band }\n', ''), /send_level routine needs autonomy: \{ gating: band \}/],
-    ['an autonomous level under tier gating', (s: string) => withMailbox(s, MAILBOX.replace('send_level: on_request', 'send_level: all')).replace('gating: band', 'gating: tier'), /send_level all needs autonomy/],
-    ['expect_no_band_review under a band fixture', (s: string) => withMailbox(s, MAILBOX.replace('send_level: on_request', 'send_level: all\n    expect_no_band_review: true')), /contradicts autonomy gating: band/],
-    ['expect_no_band_review: false', (s: string) => withMailbox(s, MAILBOX.replace('send_level: on_request', 'send_level: on_request\n    expect_no_band_review: false')), /'expect_no_band_review' is true or absent/],
+    // Retired in #2194 with tier gating: no send skips the band review.
+    ['the retired expect_no_band_review key', (s: string) => withMailbox(s, MAILBOX.replace('send_level: on_request', 'send_level: on_request\n    expect_no_band_review: true')), /unknown key\(s\) expect_no_band_review/],
     ['a thread message dated in the future', (s: string) => withThreads(s, THREADS.replace('"{{at:now-2h}}"', '"{{at:now+2h}}"')), /'date' must not be in the future/],
     ['by_curia: true (PR 1\'s, now earlier)', (s: string) => withMailbox(s, MAILBOX.replace('by_curia: earlier', 'by_curia: true')), /'by_curia' must be false, same_task or earlier/],
     ['an unknown by_curia value', (s: string) => withMailbox(s, MAILBOX.replace('by_curia: earlier', 'by_curia: yesterday')), /'by_curia' must be false, same_task or earlier/],

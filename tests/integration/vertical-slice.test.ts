@@ -90,21 +90,20 @@ describe('Vertical Slice: CLI → Dispatch → Coordinator → Response', () => 
     expect(outbound[0]?.payload.channelId).toBe('cli');
     expect(outbound[0]?.payload.conversationId).toBe('cli:local:default');
 
-    // -- Assert the complete 7-event audit trail --
-    // This sequence is the spec-mandated message flow from 00-overview.md,
-    // plus Gate C authorization.decision on the relay (#1733).
+    // -- Assert the complete 6-event audit trail --
+    // This sequence is the spec-mandated message flow from 00-overview.md. Relay Gate C
+    // records an authorization.decision only when it escalates (#1059, #2194).
     // The order is guaranteed because the bus awaits each publish before returning.
     // context.budget is published after assembly, before the LLM call (#24).
     // llm.call is published inside agent task processing (between agent.task and agent.response).
-    expect(auditLog).toHaveLength(7);
+    expect(auditLog).toHaveLength(6);
     expect(auditLog.map((e) => e.type)).toEqual([
       'inbound.message',         // 1. Channel publishes user input
       'agent.task',              // 2. Dispatcher converts inbound.message to a task for the coordinator
       'context.budget',          // 3. Runtime publishes context budget telemetry after assembly (#24)
       'llm.call',                // 4. Runtime publishes LLM provenance after the API call (spec 10)
       'agent.response',          // 5. Coordinator publishes the LLM result
-      'authorization.decision',  // 6. Dispatcher Gate C allow on the relay (#1733)
-      'outbound.message',        // 7. Dispatcher converts agent.response back to a channel message
+      'outbound.message',        // 6. Dispatcher converts agent.response back to a channel message
     ]);
 
     // -- Assert the causal chain is intact --

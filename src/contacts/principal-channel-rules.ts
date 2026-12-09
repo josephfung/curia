@@ -1,5 +1,5 @@
 // principal-channel-rules.ts — per-channel contribution contract for principal
-// identity matching, Gate C carve-out opt-in, and outbound recipient projection.
+// identity matching, the principal-only send carve-out, and outbound recipient projection.
 //
 // Channels own comparator + send-skill recipient parsing + request→identifier
 // projection; the central registry (principal-channel-registry.ts) is the single
@@ -70,9 +70,11 @@ export interface CarveoutSkillSpec {
  * - `extractRecipients` — maps this channel's outbound request wire-shape onto
  *   recipient identifiers for principal tagging. Returns null when the request
  *   is not this channel's shape (fail closed).
- * - `carveoutSkill` — explicit opt-in. Absent ⇒ fail closed for Gate C
- *   (comparator + projector may still exist for the outbound gateway without a
- *   send-skill carve-out).
+ * - `carveoutSkill` — explicit opt-in. Absent ⇒ the skill never counts as a send
+ *   to the principal alone, so Gates A and B always apply to it (comparator +
+ *   projector may still exist for the outbound gateway without a send-skill
+ *   carve-out). The name dates from the contact-tier Gate C (removed in #2194),
+ *   which also honoured it.
  */
 export interface PrincipalChannelRules {
   /** Stable channel id: 'email' | 'signal' | 'slack' | … */
@@ -86,8 +88,9 @@ export interface PrincipalChannelRules {
    */
   extractRecipients(request: unknown): ProjectedRecipient[] | null;
   /**
-   * When set, `skillName` is opted into Gate C's principal-only carve-out and
-   * `parseRecipients` fully models that skill's recipient-shaped input.
+   * When set, `skillName` is opted into the principal-only send carve-out (a send
+   * to the principal alone skips Gates A and B, #2337, and the cross-turn backstop)
+   * and `parseRecipients` fully models that skill's recipient-shaped input.
    * Returns null when the input contains unmodeled recipient keys (fail closed).
    *
    * Prefer this singular field when the channel has one send skill. Use
@@ -95,7 +98,7 @@ export interface PrincipalChannelRules {
    */
   readonly carveoutSkill?: CarveoutSkillSpec;
   /**
-   * Additional Gate C opt-in skills for this channel (beyond `carveoutSkill`).
+   * Additional carve-out opt-in skills for this channel (beyond `carveoutSkill`).
    * Skill names must be unique across the whole registry.
    */
   readonly carveoutSkills?: readonly CarveoutSkillSpec[];

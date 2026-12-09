@@ -22,7 +22,7 @@ import type { SmsClient } from '../channels/sms/sms-client.js';
 import type { ApprovalChannel, ApprovalDisplay } from '../autonomy/approval-delivery.js';
 import type { ActionLogRepo } from '../autonomy/action-log-repo.js';
 import type { AutonomyService } from '../autonomy/autonomy-service.js';
-import { FailOpenLimiter, type AutonomyGating } from '../autonomy/band-policy.js';
+import { FailOpenLimiter } from '../autonomy/band-policy.js';
 import type { RelayBudget } from '../autonomy/relay-budget.js';
 import type { SendEvidenceCollector } from '../autonomy/send-evidence.js';
 import type { EventBus } from '../bus/bus.js';
@@ -501,7 +501,6 @@ export interface RecordingGatewayReview {
   identityGate?: IdentityGateMode;
   relayBudget?: RelayBudget;
   agentPersona?: AgentPersona;
-  gating?: AutonomyGating;
   /**
    * The drafting turn's evidence, as production wires it (src/index.ts): the gateway reads the
    * principal's directive for the Stage 2 judge from it (scenario 34d). Without it the harness
@@ -560,7 +559,6 @@ export function createRecordingOutboundGateway(deps: {
     ...(review.sendEvidence ? { sendEvidence: review.sendEvidence } : {}),
     // No outboundQueue and no readiness probes: nothing is ever deferred to a later flush,
     // which a real instance sharing the database would perform with real transports.
-    gating: review.gating ?? 'tier',
     ...(bandReview ? { bandReview } : {}),
     ...(review.relayBudget ? { relayBudget: review.relayBudget } : {}),
     ...(principalMailbox

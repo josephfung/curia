@@ -2227,7 +2227,7 @@ export type PrincipalReportSource =
   | 'blocked_content'
   | 'approval_pending'
   | 'approval_expired'
-  | 'gate_proceeded'       // band gating let through an action the tier policy would have held (#2159)
+  | 'gate_proceeded'       // band gating let through an action the tier action table would have held (#2159)
   | 'sent_without_review'  // the judge was unavailable at 80+, so the send went out unreviewed (#2159)
   | 'claim_trimmed'        // no longer emitted (#2312: Curia never cuts text); kept for historical audit rows
   | 'relay_deferred'       // an outside contact used up their relay budget; the relay waits here (#1320)

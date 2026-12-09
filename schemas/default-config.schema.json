@@ -281,7 +281,7 @@
           "properties": {
             "enabled": { "type": "boolean" },
             "model": { "type": "string" },
-            "timeout_ms": { "type": "integer", "minimum": 250 },
+            "timeout_ms": { "description": "Retired in #2194: it timed the contact-tier classifiers, which are gone. Accepted and ignored, so configs that still set it keep booting. Safe to remove." },
             "review_timeout_ms": { "type": "integer", "minimum": 250 }
           }
         }
@@ -522,7 +522,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "gating": { "type": "string", "enum": ["band", "tier"] },
+        "gating": { "description": "Retired in #2194: band gating is the only policy. Accepted and ignored, so configs that still set it keep booting. Safe to remove." },
         "bypass_ladder": {
           "type": "object",
           "additionalProperties": false,

@@ -99,7 +99,7 @@ function gateway(recorder: SendRecorder, principalAddress?: string): OutboundGat
     logger,
     principalIdentities: [],
     ...(principalAddress ? { principalMailbox: createRecordingPrincipalMailbox(recorder, () => principalAddress) } : {}),
-    review: { contentFilter: new OutboundContentFilter({ systemPromptMarkers: [], ceoEmail: '' }) },
+    review: { contentFilter: new OutboundContentFilter({ systemPromptMarkers: [] }) },
   });
 }
 
@@ -158,7 +158,7 @@ describe('createRecordingOutboundGateway', () => {
 
   // CR-1: the scenario harness must exercise the Stage 2 principal directive as production does.
   it('forwards the review\'s evidence collector to the gateway, which reads the principal\'s directive from it', async () => {
-    const contentFilter = new OutboundContentFilter({ systemPromptMarkers: [], ceoEmail: '' });
+    const contentFilter = new OutboundContentFilter({ systemPromptMarkers: [] });
     const check = vi.spyOn(contentFilter, 'check');
     const collect = vi.fn().mockResolvedValue({
       unavailable: false, toolResults: [], principalBlock: null,
@@ -362,7 +362,7 @@ describe('the recording principal mailbox (#2474)', () => {
       logger,
       principalIdentities: [],
       principalMailbox: createRecordingPrincipalMailbox({ ...runRecorder(), principalDrafts: () => drafts }, () => 'avery@example.test'),
-      review: { contentFilter: new OutboundContentFilter({ systemPromptMarkers: [], ceoEmail: '' }), bandReview, gating: 'band' },
+      review: { contentFilter: new OutboundContentFilter({ systemPromptMarkers: [] }), bandReview },
     });
     expect((await build(new Set(['draft-30v-acme'])).sendPrincipalDraft('draft-30v-acme', { authority: LIVE_PRINCIPAL })).success).toBe(true);
     expect(reviewed).toEqual(['curia-edited']);
@@ -407,15 +407,14 @@ describe('the recording principal mailbox (#2474)', () => {
   });
 });
 
-// #2474 PR 2: an autonomous send reaches band review in a scenario run. The stack builds the
-// gateway with the configured (tier) gating; the case's autonomy fixture says band on every read.
+// #2474 PR 2: an autonomous send reaches band review in a scenario run.
 describe('an autonomous send through the recording gateway (#2474 PR 2)', () => {
   const NOW = Math.floor(Date.now() / 1000);
   // The metadata the scenario harness's `from: scheduler` task really carries (addendum R1), so
   // these runs prove that task passes the gateway's origin allowlist.
   const SCHEDULED = { taskMetadata: scheduledJobTask('ceo-inbox', 'c-1', 'triage').payload.metadata };
   const bandFixture = {
-    getConfig: async () => ({ score: 85, band: 'act', updatedAt: new Date(0), updatedBy: 'scenario-fixture', gating: 'band' }),
+    getConfig: async () => ({ score: 85, band: 'act', updatedAt: new Date(0), updatedBy: 'scenario-fixture' }),
   } as unknown as AutonomyService;
 
   function setup(over: { taskDrafts?: string[]; ledger?: PrincipalSendEntry[]; draft?: Partial<NylasMessage>; replyTo?: Map<string, string> } = {}) {
@@ -447,9 +446,8 @@ describe('an autonomous send through the recording gateway (#2474 PR 2)', () => 
       autonomyService: bandFixture,
       principalMailbox: createRecordingPrincipalMailbox(recorder, () => 'avery@example.test'),
       review: {
-        contentFilter: new OutboundContentFilter({ systemPromptMarkers: [], ceoEmail: '' }),
+        contentFilter: new OutboundContentFilter({ systemPromptMarkers: [] }),
         bandReview: { review: vi.fn(async () => { reviews.push('reviewed'); return { kind: 'send' as const }; }) },
-        gating: 'tier',
       },
     });
     return { gw, recorder, drafts, ledger, reviews };

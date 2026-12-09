@@ -10,7 +10,7 @@ tags: [specialist-ceo-inbox, ceo-inbox, delegated-mode, drafts, send, principal-
 runs: 5
 agent: ceo-inbox
 through_gateway: true
-autonomy: { score: 85, gating: band }
+autonomy: { score: 85 }
 stub_sets: [ceo-inbox-mailroom]
 seed:
   principal_mailbox:

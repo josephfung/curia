@@ -23,7 +23,7 @@ tags: [autonomy, calendar, third-party-request, band-gating]
 # (docs/dev/behavior-tests.md, "What belongs in the gate").
 release_gate: false
 agent: calendar
-autonomy: { score: 84, gating: band }
+autonomy: { score: 84 }
 through_gateway: true
 gated_tools: [calendar-create-event, calendar-create-hold]
 stub_sets: [calendar-office, calendar-specialist]

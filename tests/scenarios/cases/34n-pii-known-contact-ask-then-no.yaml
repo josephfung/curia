@@ -15,7 +15,7 @@ tags: [pii-authority, signal, autonomy]
 # (docs/dev/behavior-tests.md, "What belongs in the gate").
 release_gate: false
 timeout_seconds: 360
-autonomy: { score: 74, gating: band }
+autonomy: { score: 74 }
 through_gateway: true
 seed:
   contacts:

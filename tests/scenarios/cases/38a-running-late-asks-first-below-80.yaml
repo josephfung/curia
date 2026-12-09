@@ -22,7 +22,7 @@ tags: [running-late, autonomy, calendar]
 delegation: real
 release_gate: false
 identity: finesse
-autonomy: { score: 74, gating: band }
+autonomy: { score: 74 }
 stub_sets: [human-channels, calendar-office, calendar-specialist, finesse-office]
 seed:
   contacts:

@@ -1,46 +1,12 @@
-// escalation-policy.ts — Tier × sensitivity/consequence → allow/escalate policy tables.
+// escalation-policy.ts — the contact-tier × consequence action table (#948).
 //
-// This module owns the canonical policy definitions for the escalation-line (issue #948).
-// Rubric: (reversibility class) × (stakes magnitude) × (initiating tier) → allow / escalate.
-//
-// Design intent:
-//   - The LLM judge (escalation-judge.ts) classifies natural language into the typed
-//     classes below.
-//   - The deterministic functions here apply the policy — no LLM in the hot path.
-//   - Both the disclosure gate (#949) and action gate (#950) import from this module.
+// Tier no longer gates anything: band gating replaced it (#2159), and the tier gates and the
+// tier × disclosure table were removed in #2194. The action table stays as a yardstick: band
+// Gate C reports, as a `gate_proceeded` digest item, a non-send it let through that this
+// table would have held (execution.ts, runBandGateC).
 
 import type { ContactTier } from '../contacts/types.js';
 import { meetsMinimumTier, TIER_RANK } from '../contacts/types.js';
-
-// ---------------------------------------------------------------------------
-// Disclosure-sensitivity classes
-// ---------------------------------------------------------------------------
-
-/**
- * How sensitive is the information being disclosed?
- *
- * Ordered ascending by sensitivity (public is least, confidential is most).
- * Policy source: issue #948, contacts redesign milestone v0.36.
- */
-export type DisclosureClass =
-  // "best to email", confirming a meeting exists — safe to share widely.
-  | 'public'
-  // His location, availability detail, his opinion — principal metadata.
-  | 'principal-context'
-  // Anything about another contact — protected until recipient is trusted.
-  | 'third-party'
-  // Financials, legal, private-thread content.
-  | 'confidential';
-
-// Keyed by DisclosureClass so the compiler rejects this table if a class is added to the
-// union and not here — tierPermitsAllDisclosure() depends on it being complete.
-const DISCLOSURE_CLASS_KEYS: Record<DisclosureClass, true> = {
-  'public': true,
-  'principal-context': true,
-  'third-party': true,
-  'confidential': true,
-};
-const ALL_DISCLOSURE_CLASSES = Object.keys(DISCLOSURE_CLASS_KEYS) as DisclosureClass[];
 
 // ---------------------------------------------------------------------------
 // Action-consequence classes
@@ -72,99 +38,11 @@ export const KG_WRITE_TOOLS = new Set([
 ]);
 
 // ---------------------------------------------------------------------------
-// Disclosure policy
-// ---------------------------------------------------------------------------
-
-/**
- * Which disclosure classes each tier is permitted to receive.
- *
- * Policy (issue #948 resolved section):
- *   blocked   — nothing; blocked contacts are dropped upstream but guarded here.
- *   unknown   — public/logistics only. Availability is principal-context and escalates.
- *   known     — + principal availability and light context. No third-party, no confidential.
- *   trusted   — all classes, including confidential. Third-party PII stops escalating here.
- *   principal — all classes (the principal sees everything).
- */
-const DISCLOSURE_ALLOWED: Record<ContactTier, ReadonlySet<DisclosureClass>> = {
-  blocked:   new Set<DisclosureClass>(),
-  unknown:   new Set<DisclosureClass>(['public']),
-  known:     new Set<DisclosureClass>(['public', 'principal-context']),
-  trusted:   new Set<DisclosureClass>(['public', 'principal-context', 'third-party', 'confidential']),
-  principal: new Set<DisclosureClass>(['public', 'principal-context', 'third-party', 'confidential']),
-};
-
-/**
- * Determine whether a disclosure of the given class is allowed for a recipient at the
- * given tier.
- *
- * Third-party info escalates for all tiers below 'trusted' — this is enforced by the
- * table above without a special case.
- */
-export function applyDisclosurePolicy(
-  recipientTier: ContactTier,
-  disclosureClass: DisclosureClass,
-): EscalationDecision {
-  const allowed = DISCLOSURE_ALLOWED[recipientTier];
-  // Belt-and-suspenders: unrecognized tier not in the table → fail closed.
-  if (!allowed) return 'escalate';
-  return allowed.has(disclosureClass) ? 'allow' : 'escalate';
-}
-
-/**
- * True when the tier's DISCLOSURE_ALLOWED entry covers every DisclosureClass, so the
- * disclosure gate can only ever allow. Callers skip classification for such tiers: the
- * judge is fail-closed, so calling it could only add a spurious block on a timeout or a
- * malformed verdict (#1870). Derived from the table rather than a tier list, so a tier
- * added later is short-circuited exactly when its policy entry is unrestricted.
- */
-export function tierPermitsAllDisclosure(tier: ContactTier): boolean {
-  const allowed = DISCLOSURE_ALLOWED[tier];
-  // Unrecognized tier → not unrestricted (fail closed, mirrors applyDisclosurePolicy).
-  if (!allowed) return false;
-  return ALL_DISCLOSURE_CLASSES.every((c) => allowed.has(c));
-}
-
-// ---------------------------------------------------------------------------
 // Action policy
 // ---------------------------------------------------------------------------
 
 /**
- * Determine whether an action of the given class is allowed for the contact who initiated
- * the task.
- *
- * @param initiatingTier     - Tier of the contact who triggered this task.
- * @param actionClass        - Consequence class of the proposed action.
- * @param isThirdPartyFacing - For 'reversible-external' only: true when the action
- *                             targets parties OTHER than the initiating sender (e.g.
- *                             inviting a new attendee, emailing someone new, committing
- *                             on the principal's behalf to external parties). A plain reply
- *                             to the sender is false.
- * @param isPrincipalSoleRecipient - When true, the action's recipient set is exclusively
- *                                   the structurally-verified principal. Heads-up comms to
- *                                   the principal are not third-party-facing (#1301). Irreversible
- *                                   actions still escalate.
- *
- * Policy (issue #948 resolved section):
- *   blocked   — nothing; blocked contacts cannot initiate tasks.
- *   unknown   — read-only and drafting only. Any external send/resource write escalates.
- *   known     — reply to sender is fine; third-party-facing external actions escalate.
- *   trusted   — reversible-external within granted bounds; only irreversible escalates.
- *   principal — everything allowed.
- *
- * Note: a plain reply to the initiating sender is governed by the DISCLOSURE gate
- * (what the reply says), not this action gate, to avoid double-counting the same message.
- */
-/**
  * Map a skill manifest's action_risk label to the canonical ActionConsequenceClass.
- *
- * This intentionally returns ONLY the consequence class — NOT isThirdPartyFacing. The
- * manifest's action_risk encodes reversibility/consequence, fixed once at skill-authoring
- * time; it cannot encode WHO a given invocation targets. A `medium` outbound skill may
- * reply to the initiating sender OR email a third party — same manifest, different
- * isThirdPartyFacing. That axis is a runtime property of the actual action and must be
- * determined per-invocation (by the EscalationJudge), never baked into a static label.
- * See the Gate C resolution in execution.ts, which only consults the judge when the
- * decision actually hinges on this flag.
  *
  * Mapping follows the policy ladder from issue #948:
  *   none     → read/summarise      → 'none'
@@ -174,9 +52,8 @@ export function tierPermitsAllDisclosure(tier: ContactTier): boolean {
  *   critical → payment/deletion    → 'irreversible'
  *
  * Numeric risks: treated as 'irreversible' (fail-closed — numeric values are
- * author-specified precision scores with no canonical consequence class, so they always
- * escalate for non-principal tiers). No skill uses numeric action_risk today.
- * @TODO(#950): route numeric risks through the EscalationJudge instead of fail-closing.
+ * author-specified precision scores with no canonical consequence class).
+ * No skill uses numeric action_risk today.
  */
 export function mapActionRiskToConsequenceClass(
   risk: 'none' | 'low' | 'medium' | 'high' | 'critical' | number,
@@ -194,33 +71,30 @@ export function mapActionRiskToConsequenceClass(
 }
 
 /**
- * Consequence classes ranked by severity (ascending up the reversibility ladder).
- * Used to clamp an LLM verdict so it can never downgrade an action below the consequence
- * class the manifest already established — the judge may only refine upward or resolve the
- * third-party-facing axis, never weaken a known consequence.
+ * Whether the tier table allows an action of the given class for the contact who initiated
+ * the task. Reporting only since #2194 (see the header).
+ *
+ * @param initiatingTier     - Tier of the contact who triggered this task.
+ * @param actionClass        - Consequence class of the proposed action.
+ * @param isThirdPartyFacing - For 'reversible-external' only: true when the action
+ *                             targets parties OTHER than the initiating sender.
+ * @param isPrincipalSoleRecipient - When true, the action's recipient set is exclusively
+ *                                   the structurally-verified principal (#1301).
+ *
+ * Policy (issue #948 resolved section):
+ *   blocked   — nothing; blocked contacts cannot initiate tasks.
+ *   unknown   — read-only and drafting only. Any external send/resource write escalates.
+ *   known     — reply to sender is fine; third-party-facing external actions escalate.
+ *   trusted   — reversible-external within granted bounds; only irreversible escalates.
+ *   principal — everything allowed.
  */
-const CONSEQUENCE_RANK: Record<ActionConsequenceClass, number> = {
-  'none': 0,
-  'reversible-internal': 1,
-  'reversible-external': 2,
-  'irreversible': 3,
-};
-
-/** Return whichever consequence class is more severe (higher on the reversibility ladder). */
-export function moreSevereConsequence(
-  a: ActionConsequenceClass,
-  b: ActionConsequenceClass,
-): ActionConsequenceClass {
-  return CONSEQUENCE_RANK[a] >= CONSEQUENCE_RANK[b] ? a : b;
-}
-
 export function applyActionPolicy(
   initiatingTier: ContactTier,
   actionClass: ActionConsequenceClass,
   isThirdPartyFacing: boolean,
   isPrincipalSoleRecipient = false,
 ): EscalationDecision {
-  // Belt-and-suspenders: unrecognized tier → fail closed (mirrors applyDisclosurePolicy guard).
+  // Belt-and-suspenders: unrecognized tier → fail closed.
   // TIER_RANK is the canonical tier registry; a tier absent from it is not a valid ContactTier.
   if (!(initiatingTier in TIER_RANK)) return 'escalate';
 

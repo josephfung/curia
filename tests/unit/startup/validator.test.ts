@@ -144,6 +144,14 @@ describe('startup validator — default config', () => {
       runWith({ config: path.join(F, 'config/retired-weak-expired-weight') }),
     ).resolves.toBeUndefined();
   });
+
+  // #2194 retired autonomy.gating (band is the only policy) and escalation.judge.timeout_ms.
+  // A config that still sets either must keep booting: accepted and ignored.
+  it('passes for a config that still sets the retired autonomy.gating and escalation.judge.timeout_ms', async () => {
+    await expect(
+      runWith({ config: path.join(F, 'config/retired-gating-judge-timeout') }),
+    ).resolves.toBeUndefined();
+  });
 });
 
 // ── skills.yaml (MCP server config) validation ──────────────────────────────

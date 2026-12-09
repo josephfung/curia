@@ -21,7 +21,7 @@ delegation: real
 # On demand: tests/scenarios/README.md, "Which real-delegation cases gate a release".
 release_gate: false
 timeout_seconds: 600
-autonomy: { score: 85, gating: band }
+autonomy: { score: 85 }
 through_gateway: true
 gated_tools: [calendar-create-event, calendar-create-hold, calendar-update-event]
 stub_sets: [human-channels, calendar-office, calendar-specialist]

@@ -40,7 +40,7 @@ function setup(opts: { hold?: boolean; relays: (conversationId?: string) => bool
     insertSampled: async () => 0,
     linkPayload: async () => true,
   } as unknown as ActionLogRepo;
-  const autonomy = { getConfig: async () => ({ score: 84, band: 'trusted', updatedAt: new Date(), updatedBy: 'test', gating: 'band' }) } as unknown as AutonomyService;
+  const autonomy = { getConfig: async () => ({ score: 84, band: 'trusted', updatedAt: new Date(), updatedBy: 'test' }) } as unknown as AutonomyService;
   const bandReview: Pick<BandSendReview, 'review'> = {
     review: async () => (opts.hold ? { kind: 'hold', reason: 'the reply shares the principal\'s phone', findings: [] } : { kind: 'send' }),
   };
@@ -56,7 +56,7 @@ function setup(opts: { hold?: boolean; relays: (conversationId?: string) => bool
     logger,
     principalIdentities: [],
     autonomyService: autonomy,
-    review: { contentFilter: new OutboundContentFilter({ systemPromptMarkers: [], ceoEmail: '' }), actionLogRepo, bandReview, gating: 'band' },
+    review: { contentFilter: new OutboundContentFilter({ systemPromptMarkers: [] }), actionLogRepo, bandReview },
   });
   gateway.setApprovalDelivery({ registerDisplay: () => {} });
   subscribeRecordingRelays({

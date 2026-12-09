@@ -21,22 +21,15 @@ import type { ToolResult, ToolContext, CallerContext, AgentPersona, ToolDefiniti
 import { normalizeTimestamp } from '../time/timestamp.js';
 import { isPrincipalOriginated, isOutsiderOriginated, isLivePrincipalTurn, getInitiatingTier, isExternalOriginatorMissingTier, isUnauthenticatedPrincipal, hasUnauthenticatedPrincipalLineage } from '../contacts/principal.js';
 import { unverifiedChannelLabel } from '../autonomy/approval-delivery.js';
-import { resolvePrincipalIsSoleRecipientFromSkillInput, isSolelyInitiatingSender } from '../contacts/principal-recipient.js';
+import { resolvePrincipalIsSoleRecipientFromSkillInput } from '../contacts/principal-recipient.js';
 import { findCarveoutSkill } from '../contacts/principal-channel-registry.js';
-import { emailAccountIdFromInput } from '../channels/email/account-id.js';
 import { ReplyToMessageIdShapeError } from '../channels/email/principal-rules.js';
-import {
-  looksLikeOutboundContextEntryId,
-  replyToMessageIdLooksLikeEntryIdError,
-  validateNylasMessageId,
-} from '../channels/email/nylas-message-id.js';
 import type { ChannelIdentity } from '../contacts/types.js';
 import type { SetupChecklist } from '../setup/checklist.js';
 import { isCaretOrDeleteKey, keyedCharacter, provenanceSourceText } from '../contacts/identifier-provenance.js';
 import { mainFrameProse } from './_shared/web-page-content.js';
 import { SENDER_ONLY_CC_REFUSAL } from './_shared/principal-directed.js';
-import { applyActionPolicy, mapActionRiskToConsequenceClass, moreSevereConsequence, KG_WRITE_TOOLS } from '../autonomy/escalation-policy.js';
-import type { ActionConsequenceClass, EscalationDecision } from '../autonomy/escalation-policy.js';
+import { applyActionPolicy, mapActionRiskToConsequenceClass, KG_WRITE_TOOLS } from '../autonomy/escalation-policy.js';
 import type { EscalationJudge } from '../autonomy/escalation-judge.js';
 import type { ContactTier } from '../contacts/types.js';
 import type { ToolRegistry } from './registry.js';
@@ -136,7 +129,7 @@ import type { PrincipalMailboxes } from '../principal-mailboxes/service.js';
 import type { EntityContextAssembler } from '../entity-context/assembler.js';
 import { AutonomyService } from '../autonomy/autonomy-service.js';
 import type { AutonomyConfig } from '../autonomy/autonomy-service.js';
-import { HUMAN_SEND_SKILLS, isSpotCheckOrAbove, type AutonomyGating } from '../autonomy/band-policy.js';
+import { HUMAN_SEND_SKILLS, isSpotCheckOrAbove } from '../autonomy/band-policy.js';
 import type { SendEvidenceCollector } from '../autonomy/send-evidence.js';
 import type { BriefEvidence, BriefQuestion } from '../autonomy/judge-brief.js';
 import { meetsMinimumTier } from '../contacts/types.js';
@@ -447,7 +440,6 @@ export class ExecutionLayer {
   private bullpenService?: import('../memory/bullpen.js').BullpenService;
   private approvalTrigger?: ApprovalTriggerService;
   private escalationJudge?: EscalationJudge;
-  private gating: AutonomyGating;
   private sendEvidence?: Pick<SendEvidenceCollector, 'collect'>;
   private actionLogRepo?: import('../autonomy/action-log-repo.js').ActionLogRepo;
   private approvalDelivery?: import('../autonomy/approval-delivery.js').ApprovalDelivery;
@@ -527,16 +519,12 @@ export class ExecutionLayer {
     browserService?: BrowserService;
     bullpenService?: import('../memory/bullpen.js').BullpenService;
     approvalTrigger?: ApprovalTriggerService;
-    /** LLM escalation judge — consulted by Gate C only when the tier decision hinges on
-     *  whether the action is third-party-facing (a runtime property the manifest can't encode). */
-    escalationJudge?: EscalationJudge;
     /**
-     * Which policy Gate C follows (#2159). Under 'band' the autonomy score decides and the
-     * escalation judge's brief flags an outsider steering Curia or a send that speaks for
-     * the principal. Default 'tier'. A gating on the autonomy config overrides it per call
-     * (#2312): production stamps this same value there; the scenario suite pins it per case.
+     * The escalation judge whose brief band Gate C asks (#2159): it flags an outsider
+     * steering Curia or an action that speaks for the principal. Absent: every band Gate C
+     * review fails, and a failure escalates.
      */
-    gating?: AutonomyGating;
+    escalationJudge?: EscalationJudge;
     /** The drafting turn's evidence, for Gate C's band questions (#2159). */
     sendEvidence?: Pick<SendEvidenceCollector, 'collect'>;
     actionLogRepo?: import('../autonomy/action-log-repo.js').ActionLogRepo;
@@ -613,7 +601,6 @@ export class ExecutionLayer {
     this.bullpenService = options?.bullpenService;
     this.approvalTrigger = options?.approvalTrigger;
     this.escalationJudge = options?.escalationJudge;
-    this.gating = options?.gating ?? 'tier';
     this.sendEvidence = options?.sendEvidence;
     this.actionLogRepo = options?.actionLogRepo;
     this.approvalDelivery = options?.approvalDelivery;
@@ -1076,7 +1063,9 @@ export class ExecutionLayer {
   }
 
   /**
-   * Build the advisory error message for Gate C (tier-based block).
+   * Build the advisory error message for a Gate C escalation: band Gate C's (with
+   * `bandReason`), or one of its two integrity checks, which name the tier (#1290's KG
+   * write from an unknown or blocked sender, #1059's unresolved tier).
    * Creates an approval request when the trigger is wired; falls back to a static message.
    */
   private async buildTierGateError(
@@ -1888,237 +1877,12 @@ export class ExecutionLayer {
   }
 
   /**
-   * Collect initiating-sender identifiers on `channel` only: the inbound senderId
-   * when the originator arrived on this channel, plus verified active identities
-   * on this channel. Never includes contactId, unverified, defunct, bounced, or
-   * cross-channel rows (#1815 review).
-   */
-  private async collectInitiatingSenderIdentifiers(
-    options: InvokeOptions | undefined,
-    skillLogger: Logger,
-    channel: string,
-  ): Promise<string[]> {
-    const ids: string[] = [];
-    const seen = new Set<string>();
-    const add = (value: string | undefined | null): void => {
-      if (!value || value.length === 0) return;
-      const key = value.toLowerCase();
-      if (seen.has(key)) return;
-      seen.add(key);
-      ids.push(value);
-    };
-
-    const rawOriginator: unknown = options?.taskMetadata?.['originator'];
-    let contactId: string | undefined;
-    let originatorChannel: string | undefined;
-    if (rawOriginator !== null && typeof rawOriginator === 'object') {
-      const originator = rawOriginator as unknown as { contactId?: unknown; channel?: unknown };
-      if (typeof originator.contactId === 'string') contactId = originator.contactId;
-      if (typeof originator.channel === 'string') originatorChannel = originator.channel;
-    }
-
-    if (originatorChannel === channel) {
-      add(options?.senderId);
-    }
-
-    if (this.contactService && contactId) {
-      try {
-        const identities = await this.contactService.getIdentitiesForContact(contactId);
-        for (const identity of identities) {
-          if (
-            identity.channel === channel
-            && identity.verified
-            && identity.status === 'active'
-          ) {
-            add(identity.channelIdentifier);
-          }
-        }
-      } catch (err) {
-        skillLogger.warn(
-          { err, contactId, channel },
-          'autonomy gate: Gate C failed to load originator identities — continuing with senderId only',
-        );
-      }
-    }
-
-    return ids;
-  }
-
-  /**
-   * Resolve the Gate C decision for a consequential action initiated by a non-principal contact.
-   *
-   * Fast path (no LLM): when applyActionPolicy returns the SAME decision regardless of whether
-   * the action is third-party-facing, the manifest's action_risk is sufficient — decide
-   * deterministically. This covers the obvious majority: `unknown` always escalates on any
-   * external send; `trusted`/`principal` always allow reversible-external; `irreversible`
-   * always escalates; internal/read-only always allow.
-   *
-   * Judge path: when the decision hinges on isThirdPartyFacing — today only a `known` contact
-   * proposing a `reversible-external` action, where a reply to the sender is allowed but
-   * emailing a third party must escalate — the static manifest cannot distinguish the two.
-   * Defer to the EscalationJudge, which inspects the actual action. The judge is fail-closed
-   * internally (LLM error/timeout/malformed verdict → escalate). When no judge is wired or it
-   * is disabled, an *ambiguous* consequential action (third-party axis not pinned) still
-   * fails closed. A structural pin is trusted without a judge: there is no class-upgrade
-   * mechanism when the judge is off, and failing closed would re-escalate every known
-   * sender-only reply (#1815).
-   */
-  private async resolveTierGateDecision(
-    initiatingTier: ContactTier,
-    actionClass: ActionConsequenceClass,
-    toolName: string,
-    manifest: ToolManifest,
-    input: Record<string, unknown>,
-    options: InvokeOptions | undefined,
-    skillLogger: Logger,
-    isPrincipalSoleRecipient: boolean,
-    structuralIsThirdPartyFacing: boolean | undefined,
-    judgeDescriptionExtras?: {
-      initiatingSender?: readonly string[];
-      resolvedRecipients?: readonly string[] | null;
-    },
-  ): Promise<EscalationDecision> {
-    const decisionIfReplyToSender = applyActionPolicy(initiatingTier, actionClass, false, isPrincipalSoleRecipient);
-    const decisionIfThirdParty = applyActionPolicy(initiatingTier, actionClass, true, isPrincipalSoleRecipient);
-
-    // Obvious: the third-party-facing axis doesn't change the outcome → no judge needed.
-    if (decisionIfReplyToSender === decisionIfThirdParty) {
-      if (isPrincipalSoleRecipient && decisionIfReplyToSender === 'allow') {
-        skillLogger.info(
-          { toolName, initiatingTier, actionClass, isPrincipalSoleRecipient },
-          'autonomy gate: Gate C allowed — recipient set is exclusively the verified principal (#1301)',
-        );
-      }
-      return decisionIfReplyToSender;
-    }
-
-    // Structural determination (#1815): when recipients resolved against the
-    // initiating sender, pin isThirdPartyFacing. The judge still runs when a
-    // class upgrade to irreversible could change the outcome (it spots a
-    // payment behind a "send"). Skip the judge only when that upgrade cannot
-    // change the decision — otherwise this path would fail open.
-    if (structuralIsThirdPartyFacing !== undefined) {
-      const decisionWithClass = applyActionPolicy(
-        initiatingTier,
-        actionClass,
-        structuralIsThirdPartyFacing,
-        isPrincipalSoleRecipient,
-      );
-      const decisionIfIrreversible = applyActionPolicy(
-        initiatingTier,
-        'irreversible',
-        structuralIsThirdPartyFacing,
-        isPrincipalSoleRecipient,
-      );
-      if (decisionWithClass === decisionIfIrreversible) {
-        skillLogger.info(
-          {
-            toolName,
-            initiatingTier,
-            actionClass,
-            isPrincipalSoleRecipient,
-            isThirdPartyFacing: structuralIsThirdPartyFacing,
-            decision: decisionWithClass,
-          },
-          'autonomy gate: Gate C used structurally resolved recipients for the third-party-facing determination (#1815)',
-        );
-        return decisionWithClass;
-      }
-      // Structural pin is stronger evidence than the judge's third-party guess.
-      // With the judge off there is no class-upgrade path anywhere, so trusting
-      // the pin (including allow for known + sender-only) is the #1815 outcome.
-      // Failing closed here would re-escalate every known sender-only reply
-      // whenever the judge is unwired or kill-switched.
-      if (!this.escalationJudge?.isEnabled()) {
-        skillLogger.info(
-          {
-            toolName,
-            initiatingTier,
-            actionClass,
-            isPrincipalSoleRecipient,
-            isThirdPartyFacing: structuralIsThirdPartyFacing,
-            decision: decisionWithClass,
-          },
-          'autonomy gate: Gate C trusted structurally resolved recipients with no escalation judge (#1815)',
-        );
-        return decisionWithClass;
-      }
-    }
-
-    // Ambiguous: the outcome depends on who the action actually targets, and/or a
-    // class upgrade could still escalate. Ask the judge — but only to resolve the
-    // axes we do not already know. We recompute the policy ourselves against the
-    // manifest's consequence class so a misclassification (or crafted input)
-    // cannot DOWNGRADE the action below the class the manifest already established. The
-    // judge's class is honored only when it is MORE severe (an upgrade, e.g. it spots a
-    // payment behind a "send"). A failed/timed-out judge returns escalate with no flag
-    // (isThirdPartyFacing === undefined) → fail closed, unless the third-party axis
-    // was already pinned structurally.
-    if (this.escalationJudge?.isEnabled()) {
-      const verdict = await this.escalationJudge.classifyAction({
-        description: this.describeActionForJudge(toolName, manifest, input, judgeDescriptionExtras),
-        initiatingTier,
-        conversationId: options?.conversationId ?? 'system',
-      });
-      const isThirdPartyFacing = structuralIsThirdPartyFacing ?? verdict.isThirdPartyFacing;
-      if (isThirdPartyFacing === undefined) {
-        skillLogger.info(
-          { toolName, initiatingTier, actionClass, reason: verdict.reason },
-          'autonomy gate: Gate C escalation judge returned no third-party determination — failing closed (escalate)',
-        );
-        return 'escalate';
-      }
-      // Clamp the consequence class up to the manifest floor before applying the policy.
-      const effectiveClass = moreSevereConsequence(actionClass, verdict.actionClass ?? actionClass);
-      const decision = applyActionPolicy(
-        initiatingTier,
-        effectiveClass,
-        isThirdPartyFacing,
-        isPrincipalSoleRecipient,
-      );
-      skillLogger.info(
-        {
-          toolName,
-          initiatingTier,
-          manifestClass: actionClass,
-          judgedClass: verdict.actionClass,
-          effectiveClass,
-          isThirdPartyFacing,
-          judgedIsThirdPartyFacing: verdict.isThirdPartyFacing,
-          isPrincipalSoleRecipient,
-          decision,
-          reason: verdict.reason,
-        },
-        'autonomy gate: Gate C consulted the escalation judge for the third-party-facing determination',
-      );
-      return decision;
-    }
-
-    // No judge available and the third-party axis was not pinned structurally —
-    // fail closed rather than guess permissively.
-    skillLogger.warn(
-      { toolName, initiatingTier, actionClass },
-      'autonomy gate: Gate C decision is third-party-sensitive but no escalation judge is configured — failing closed (escalate)',
-    );
-    return 'escalate';
-  }
-
-  /**
-   * The gating this call follows (#2312): the autonomy config's, else the constructed value.
-   * Production's AutonomyService stamps the configured gating on every read, so the two agree
-   * there; the scenario suite's fixture service pins it per case on one shared layer. Takes the
-   * invocation's one config read rather than reading again, so score and gating always agree.
-   */
-  private currentGating(config: AutonomyConfig | null): AutonomyGating {
-    return config?.gating ?? this.gating;
-  }
-
-  /**
    * Gate C under band gating (#2159, spec "Phase 2 → Gate C"). Runs after Gates A and B, for
    * a consequential action that is not principal-originated. Returns `{ blocked: null }` to
-   * proceed, or `{ blocked }` with a failed ToolResult that escalates (an approval request, as
-   * Gate C's tier escalation does). On proceed, `gateProceeded` says whether band gating let
-   * through what the tier policy would have held, which the spot-check pool records.
+   * proceed, or `{ blocked }` with a failed ToolResult that escalates (an approval request).
+   * On proceed, `gateProceeded` says whether band gating let through what the contact-tier
+   * action table (escalation-policy.ts, reporting only) would have held, which the spot-check
+   * pool records.
    *
    *   a send, any band              → proceed. The gateway's band review asks all five
    *                                   questions with the whole message and its resolved
@@ -2133,7 +1897,7 @@ export class ExecutionLayer {
    *   judge or evidence failure     → escalate, at every band. Purpose is an outsider's only
    *                                   check on a non-send, so it never fails open here.
    *
-   * At 80+, a non-send the tier policy would have escalated emits a `gate_proceeded` digest
+   * At 80+, a non-send the tier action table would have escalated emits a `gate_proceeded` digest
    * item, so the principal sees what band gating let through.
    */
   private async runBandGateC(args: {
@@ -2186,7 +1950,7 @@ export class ExecutionLayer {
       skillLogger.info({ toolName, currentScore }, 'autonomy gate: Gate C band — allowed (system or agent originator)');
     }
 
-    // What band gating let through that the tier policy would have held, for the digest.
+    // What band gating let through that the tier action table would have held, for the digest.
     // Not for sends: the gateway has not reviewed them yet, and it reports its own outcome.
     let gateProceeded = false;
     if (highBand && !isSend && initiatingTier !== null && applyActionPolicy(
@@ -2527,9 +2291,6 @@ export class ExecutionLayer {
         skillLogger.warn({ err, toolName }, 'autonomy gate: failed to read autonomy_config — skipping gate (fail-open)');
       }
     }
-    // Gate C's policy, from the same read (#2312): the config's gating, else the constructed one.
-    const gating = this.currentGating(autonomyConfig);
-
     // Effective standing (#1125): for a live turn this is the raw task metadata (lineage IS the
     // standing); for a heartbeat wake the bypass ladder lets the live score only DOWNGRADE the
     // lineage's standing to agent (propose-only), never grant it. The execution-layer gates read
@@ -2783,7 +2544,7 @@ export class ExecutionLayer {
     // the score is unavailable (unwired service vs. null config) — otherwise the metadata downgrade
     // would be decorative for an autonomous execution with no human in the loop (#1125).
     //
-    // gateProceeded: band Gate C let this through where the tier policy would have asked. The
+    // gateProceeded: band Gate C let this through where the tier action table would have asked. The
     // spot-check pool row records it after the handler succeeds (#2159 Phase 3).
     let gateProceeded = false;
     // A new event or hold that is going to answer needs_mailbox (several principal mailboxes, no
@@ -2895,17 +2656,14 @@ export class ExecutionLayer {
             };
           }
 
-          // Gate C: Contact-tier gate — consequential actions from lower-tier contacts
-          // escalate instead of auto-executing, even when the autonomy score permits them.
-          // Principal bypass is already handled above. System/agent tasks and tasks with no
-          // originator at all skip the gate (structurally not externally initiated — e.g. the
-          // checkpoint processor invoking extract-facts with no task metadata). An EXTERNAL
-          // originator that carries no resolved tier instead FAILS CLOSED (#1059) — see the
-          // else-if below — because we cannot establish the tier the gate needs.
-          // Gate C reads EFFECTIVE standing too (#1125): a wake the ladder downgraded to agent
-          // reads as a non-external originator → skips the tier gate (gates A/B already enforced).
-          // The ladder never downgrades an EXTERNAL lineage (only principal/system), so an
-          // external-originated woken task still has its tier enforced here.
+          // Gate C (band gating, #2159; spec 14 "Gate C under band"): the judge asks whether
+          // an outsider is steering a consequential action and, below 80, whether it speaks
+          // for the principal. Principal bypass is already handled above. Two integrity checks
+          // come first and hold at every band: a KG write from an unknown or blocked sender
+          // (#1290), and an EXTERNAL originator that carries no resolved tier (#1059). System
+          // and agent originators get the band questions too (the else-if at the end).
+          // Gate C reads EFFECTIVE standing (#1125): a wake the ladder downgraded to agent
+          // reads as an agent originator.
           const initiatingTier = getInitiatingTier(effectiveTaskMetadata);
           if (initiatingTier !== null && manifest.action_risk !== 'none') {
             // KG writes from unknown/blocked external senders are not prompt-only (#1290).
@@ -2929,212 +2687,22 @@ export class ExecutionLayer {
                 error: this.wrapSkillError(gateCError),
               };
             }
-            if (gating === 'band') {
-              // Band gating (#2159): the score decides; the judge flags steering and speaking
-              // for the principal. The #1290 KG-write block above still applies.
-              const gate = await this.runBandGateC({
-                toolName, manifest, input, options, skillLogger, currentScore, initiatingTier, sendPins,
-              });
-              if (gate.blocked) return gate.blocked;
-              gateProceeded = gate.gateProceeded;
-            } else {
-              const actionClass = mapActionRiskToConsequenceClass(manifest.action_risk);
-              const foundCarveout = findCarveoutSkill(toolName);
-              // Shape-check email-reply before the Gate C policy shortcut (#1817 /
-              // CodeRabbit). When both policy axes escalate (e.g. unknown tier),
-              // resolveGateCRecipients is skipped and the agent would only see a
-              // generic escalate error. This check is sync and never fetches.
-              if (toolName === 'email-reply') {
-                const replyTo = input['reply_to_message_id'];
-                if (typeof replyTo === 'string' && looksLikeOutboundContextEntryId(replyTo)) {
-                  skillLogger.info(
-                    { toolName },
-                    'autonomy gate: email-reply reply_to_message_id failed shape check before Gate C shortcut (#1817)',
-                  );
-                  return {
-                    success: false,
-                    error: this.wrapSkillError(replyToMessageIdLooksLikeEntryIdError()),
-                  };
-                }
-                // Placeholder text or a malformed Gmail ID would otherwise reach
-                // Gate C's message fetch and come back as a 404 escalation (#2083).
-                const shapeError =
-                  typeof replyTo === 'string' && replyTo.trim()
-                    ? validateNylasMessageId(replyTo, 'reply_to_message_id')
-                    : null;
-                if (shapeError) {
-                  skillLogger.info(
-                    { toolName },
-                    'autonomy gate: email-reply reply_to_message_id failed shape check before Gate C shortcut (#2083)',
-                  );
-                  return { success: false, error: this.wrapSkillError(shapeError), errorType: 'VALIDATION_ERROR' };
-                }
-              }
-              // Cheap sync parse only. Async resolveRecipients (Nylas) waits until the
-              // third-party axis actually matters — blocked/unknown never pay that round trip.
-              let recipients: string[] | null = null;
-              let resolutionFailed = false;
-              if (foundCarveout && !foundCarveout.carveout.resolveRecipients) {
-                recipients = foundCarveout.carveout.parseRecipients(input);
-                // Send skills take contact references (#2033, #2041). The pre-gate check
-                // above refused anything that is not a reference and, when a contact
-                // service is configured, resolved each one, so swap in the resolved
-                // address here: the principal carve-out and the reply-to-sender check then
-                // compare the address that will actually be sent to. Without a contact
-                // service there is no resolved address, and the reference is refused here
-                // (fail closed). No contact read happens here. An entry that is not
-                // reference-shaped would pass through unchanged, but no send skill
-                // produces one now; a caller that holds a raw address (a non-skill call
-                // to OutboundGateway.send) never reaches this skill-input path.
-                if (recipients !== null) {
-                  const normalized = this.substituteResolvedRecipients(recipients, sendRecipients);
-                  if (!normalized.ok) {
-                    skillLogger.info({ toolName }, 'autonomy gate: Gate C refused an unresolved recipient reference (#2033)');
-                    return { success: false, error: this.wrapSkillError(normalized.error) };
-                  }
-                  recipients = normalized.recipients;
-                }
-              }
-              let isPrincipalSoleRecipient = resolvePrincipalIsSoleRecipientFromSkillInput(
-                toolName,
-                input,
-                this.principalIdentities,
-                recipients,
-              );
-              const decisionIfReplyToSender = applyActionPolicy(
-                initiatingTier, actionClass, false, isPrincipalSoleRecipient,
-              );
-              const decisionIfThirdParty = applyActionPolicy(
-                initiatingTier, actionClass, true, isPrincipalSoleRecipient,
-              );
-
-              // Both axes already agree, so resolveGateCRecipients is skipped below
-              // and a misspelled mailbox would become a generic escalation (#1832).
-              // Validate the name against the client map — no message fetch.
-              if (
-                decisionIfReplyToSender === decisionIfThirdParty
-                && toolName === 'email-reply'
-                && this.outboundGateway
-              ) {
-                const accountId = emailAccountIdFromInput(input);
-                if (accountId) {
-                  try {
-                    this.outboundGateway.requireKnownEmailAccount(accountId);
-                  } catch (err) {
-                    if (err instanceof UnknownEmailAccountError) {
-                      skillLogger.info(
-                        { toolName },
-                        'autonomy gate: email-reply account is not a configured mailbox (#1832)',
-                      );
-                      return {
-                        success: false,
-                        error: this.wrapSkillError(err.message),
-                      };
-                    }
-                    throw err;
-                  }
-                }
-              }
-
-              let structuralIsThirdPartyFacing: boolean | undefined;
-              let initiatingIdentifiers: string[] = [];
-              if (decisionIfReplyToSender !== decisionIfThirdParty) {
-                if (foundCarveout?.carveout.resolveRecipients) {
-                  const resolved = await this.resolveGateCRecipients(
-                    toolName, input, skillLogger, fetchMessageForGateC,
-                  );
-                  if (resolved.inputError) {
-                    skillLogger.info(
-                      { toolName },
-                      resolved.inputErrorKind === 'unknown-account'
-                        ? 'autonomy gate: email-reply account is not a configured mailbox (#1832)'
-                        : 'autonomy gate: email-reply reply_to_message_id failed shape check before Nylas fetch (#1817)',
-                    );
-                    return {
-                      success: false,
-                      error: this.wrapSkillError(resolved.inputError),
-                    };
-                  }
-                  recipients = resolved.recipients;
-                  resolutionFailed = resolved.resolutionFailed;
-                  // email-reply's cc may hold references (#2131). Compare the addresses
-                  // the handler will send to, as the sync path does for email-send.
-                  if (recipients !== null) {
-                    const normalized = this.substituteResolvedRecipients(recipients, sendRecipients);
-                    if (!normalized.ok) {
-                      skillLogger.info({ toolName }, 'autonomy gate: Gate C refused an unresolved recipient reference (#2131)');
-                      return { success: false, error: this.wrapSkillError(normalized.error) };
-                    }
-                    recipients = normalized.recipients;
-                  }
-                  isPrincipalSoleRecipient = resolvePrincipalIsSoleRecipientFromSkillInput(
-                    toolName,
-                    input,
-                    this.principalIdentities,
-                    resolutionFailed ? null : recipients,
-                  );
-                }
-                if (foundCarveout) {
-                  initiatingIdentifiers = await this.collectInitiatingSenderIdentifiers(
-                    options, skillLogger, foundCarveout.rules.channel,
-                  );
-                }
-                if (resolutionFailed) {
-                  // Resolver ran and failed — never allow (#1815).
-                  structuralIsThirdPartyFacing = true;
-                } else if (
-                  recipients !== null
-                  && initiatingIdentifiers.length > 0
-                  && foundCarveout
-                ) {
-                  structuralIsThirdPartyFacing = !isSolelyInitiatingSender(
-                    recipients,
-                    initiatingIdentifiers,
-                    foundCarveout.rules.identifiersEqual.bind(foundCarveout.rules),
-                  );
-                }
-              }
-              const recipientCount = recipients === null ? undefined : recipients.length;
-              const tierDecision = await this.resolveTierGateDecision(
-                initiatingTier, actionClass, toolName, manifest, input, options, skillLogger,
-                isPrincipalSoleRecipient,
-                structuralIsThirdPartyFacing,
-                {
-                  initiatingSender: initiatingIdentifiers,
-                  resolvedRecipients: foundCarveout ? recipients : undefined,
-                },
-              );
-              if (tierDecision === 'escalate') {
-                skillLogger.info(
-                  { toolName, initiatingTier, actionClass, actionRisk: manifest.action_risk },
-                  'autonomy gate: skill blocked — initiating contact tier below required minimum (Gate C)',
-                );
-                const auditFail = await this.publishGateCDecision(
-                  'escalate', toolName, initiatingTier, options, skillLogger, recipientCount,
-                );
-                if (auditFail) return auditFail;
-                const gateCError = await this.buildTierGateError(
-                  toolName, input, initiatingTier, manifest.action_risk, currentScore, options, skillLogger, sendPins,
-                );
-                return {
-                  success: false,
-                  error: this.wrapSkillError(gateCError),
-                };
-              }
-              const allowAuditFail = await this.publishGateCDecision(
-                'allow', toolName, initiatingTier, options, skillLogger, recipientCount,
-              );
-              if (allowAuditFail) return allowAuditFail;
-            }
+            // Band gating (#2159): the score decides; the judge flags steering and speaking
+            // for the principal. The #1290 KG-write block above still applies.
+            const gate = await this.runBandGateC({
+              toolName, manifest, input, options, skillLogger, currentScore, initiatingTier, sendPins,
+            });
+            if (gate.blocked) return gate.blocked;
+            gateProceeded = gate.gateProceeded;
           } else if (
             manifest.action_risk !== 'none' &&
             isExternalOriginatorMissingTier(effectiveTaskMetadata)
           ) {
             // Fail-closed (#1059): an external contact (systemRole not system/agent) drove a
             // consequential action but carries no resolved tier — a pre-#950 task in flight
-            // during a deploy or a dispatcher stamping defect. The tier Gate C needs cannot be
-            // established, so the action must NOT auto-execute: escalate rather than bypassing
-            // tier enforcement entirely (which would defeat the escalation judge wired in #1057).
+            // during a deploy or a dispatcher stamping defect. Whether an outsider is steering
+            // cannot be established, so the action must NOT auto-execute: escalate rather than
+            // run it as if no one outside had asked.
             // The warn keeps the unstamped-tier task observable instead of silently escalating.
             // originatorContactId is hoisted out as a flat field (in addition to the full
             // originator object) so operators can aggregate this warn by contact when sizing
@@ -3170,9 +2738,9 @@ export class ExecutionLayer {
               success: false,
               error: this.wrapSkillError(gateCError),
             };
-          } else if (gating === 'band' && manifest.action_risk !== 'none') {
-            // System and agent originators (#2159): tier gating skipped them, but the band
-            // table is about what Curia does, not who asked.
+          } else if (manifest.action_risk !== 'none') {
+            // System and agent originators (#2159): the band table is about what Curia does,
+            // not who asked.
             const gate = await this.runBandGateC({
               toolName, manifest, input, options, skillLogger, currentScore, initiatingTier: null, sendPins,
             });

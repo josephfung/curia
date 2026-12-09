@@ -190,8 +190,8 @@ async function main(): Promise<number> {
     : new OpenRouterProvider(key, logger, registry);
   const router = new LLMProviderRouter(registry, new Map([[providerName, provider]]));
   const telemetry: CallTelemetry[] = [];
-  // config/default.yaml escalation.judge: timeout_ms 5000, review_timeout_ms 15000.
-  const judge = new EscalationJudge(router, { enabled: true, model: args.model, timeoutMs: 5000, reviewTimeoutMs: 15000 }, capturingBus(telemetry), logger, registry);
+  // config/default.yaml escalation.judge: review_timeout_ms 15000.
+  const judge = new EscalationJudge(router, { enabled: true, model: args.model, reviewTimeoutMs: 15000 }, capturingBus(telemetry), logger, registry);
 
   const cases = GROUNDING_CASES.filter((c) => args.caseId === undefined || c.id === args.caseId);
   const results: CaseResult[] = [];

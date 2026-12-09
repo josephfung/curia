@@ -154,7 +154,7 @@ describeIf('Reply from a gateway-created contact (#2040)', () => {
   }
 
   /**
-   * Gate C on a relay to the principal: the coordinator forwarding the reply with
+   * Gate C on a relay to the principal (the gateway's band review is not built here): the coordinator forwarding the reply with
    * email-send to "principal", under the originator the dispatcher stamped.
    */
   async function relayToPrincipal(task: AgentTaskEvent, address: string) {
@@ -222,7 +222,9 @@ describeIf('Reply from a gateway-created contact (#2040)', () => {
     });
   }
 
-  it('the same contact at unknown: the reply is dropped under ignore, and the relay escalates', async () => {
+  // Since #2194 Gate C no longer vetoes by tier: the relay passes it and the gateway's band
+  // review (not built here) decides. The #1059 missing-tier check is the only tier escalate.
+  it('the same contact at unknown: the reply is dropped under ignore, and the relay passes Gate C', async () => {
     const address = `stranger-${runId}@example.com`;
     const resolved = await createViaGateway(creationPaths[0], address);
     await stack.contactService.setTier(resolved.contactId, 'unknown');
@@ -237,7 +239,7 @@ describeIf('Reply from a gateway-created contact (#2040)', () => {
     expect(task.payload.metadata?.['originator']).toMatchObject({ tier: 'unknown' });
 
     const { result, handler } = await relayToPrincipal(task, address);
-    expect(result.success).toBe(false);
-    expect(handler.execute).not.toHaveBeenCalled();
+    expect(result.success).toBe(true);
+    expect(handler.execute).toHaveBeenCalledOnce();
   });
 });

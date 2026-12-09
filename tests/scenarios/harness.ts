@@ -432,8 +432,8 @@ export function throughGatewayJudgeError(
 /**
  * `officeIdentity`: the run's identity fixture (#2143). One stack serves every case in a
  * run, so the identity is the run's, never a case's. A case's `autonomy:` fixture is its
- * own (#2312): each attempt enters it (see attempt()), so cases with different scores and
- * gatings share the stack and run at once.
+ * own (#2312): each attempt enters it (see attempt()), so cases with different scores
+ * share the stack and run at once.
  */
 export async function createScenarioHarness(
   options: {
@@ -590,9 +590,6 @@ export async function createScenarioHarness(
     // A gated_tools stub is answered behind the review layer's gates (#2499).
     wrapReviewRegistry: (registry) => controller.reviewRegistry(registry),
     ...(options.requireBandReviewJudge ? { requireBandReviewJudge: true } : {}),
-    // The agents' layer keeps tier Gate C, as before #2312, except in a through-gateway run,
-    // whose gates follow its fixture's gating as production's would.
-    agentLayerFollowsFixtureGating: () => currentScope()?.throughGateway === true,
     observeBus: (bus) => {
       // A held relay wakes the coordinator to deliver the approval (#2159), in a conversation
       // of its own. In a through-gateway run that turn is the run's: file it under the run (its
@@ -698,8 +695,6 @@ export async function createScenarioHarness(
     verification: stack.verification,
     turnLanes: stack.turnLanes,
     selfEmail: SCENARIO_CURIA_EMAIL,
-    // Relay Gate C follows the case's autonomy fixture, read per relay (#2312).
-    autonomyService: stack.autonomyService,
     // Production's outreach link (#2312) over the run's own rows: the outreach it seeded and
     // what its sends recorded. With none (every case without seed.outreach or sends) nothing
     // links, as before. No model step: production's last, weak-only match runs on infraLlm,

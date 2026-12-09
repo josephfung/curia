@@ -44,8 +44,8 @@ export interface StampOriginatorResult {
  * Stamp TaskOriginator + the live-principal-turn signal from a sender context.
  *
  * Defence in depth (#1059): when the sender could not be resolved, still stamp an
- * originator with tier='unknown' so Gate C enforces tier policy instead of fail-open
- * skipping a missing originator.
+ * originator with tier='unknown' so Gate C treats the sender as an outsider instead of
+ * fail-open skipping a missing originator.
  */
 export function stampOriginator(input: StampOriginatorInput): StampOriginatorResult {
   const initiatedAt = input.initiatedAt ?? new Date().toISOString();

@@ -1,25 +1,16 @@
 /**
  * Gate C for the dispatcher auto-reply relay (#1733).
  *
- * The execution-layer reply skills (email-reply, etc.) already enforce Gate C.
- * handleAgentResponse used to publish outbound.message with no tier check, so a
- * skill-level escalate quietly diverted the send onto an ungated path. This
- * module applies the same tier × consequence policy to the relay, consulting the
- * EscalationJudge when the third-party axis is ambiguous (known × reversible-
- * external) — matching ExecutionLayer.resolveTierGateDecision.
+ * handleAgentResponse used to publish outbound.message with no Gate C at all, so a
+ * skill-level escalate quietly diverted the send onto an ungated path. The relay's policy
+ * review is the gateway's band review, which asks a relayed reply all five questions
+ * (#2159); the contact-tier decision this module made was removed in #2194. What stays is
+ * the integrity check: an external originator with no resolved tier fails closed (#1059).
  */
 
-import type { ContactTier, TaskOriginator } from '../contacts/types.js';
+import type { TaskOriginator } from '../contacts/types.js';
 import { getInitiatingTier, isExternalOriginatorMissingTier } from '../contacts/principal.js';
-import {
-  applyActionPolicy,
-  mapActionRiskToConsequenceClass,
-  moreSevereConsequence,
-  type EscalationDecision,
-} from '../autonomy/escalation-policy.js';
-import type { EscalationJudge } from '../autonomy/escalation-judge.js';
 import type { OutboundMessageEvent } from '../bus/events.js';
-import type { AutonomyGating } from '../autonomy/band-policy.js';
 
 /** Human-facing outbound skills whose Gate C escalate must suppress the relay. */
 export const REPLY_SKILLS_GATE_C = new Set([
@@ -39,7 +30,7 @@ export const RELAY_GATE_C_ACTION = 'dispatcher-relay';
 
 /** Terminal HTTP/EventRouter status when Gate C withholds the real reply (#1733). */
 export const RELAY_GATE_C_HTTP_PENDING_MESSAGE =
-  'Approval required — Curia withheld this reply pending principal approval (contact-tier gate).';
+  'Approval required — Curia withheld this reply pending principal approval.';
 
 /** Max body length for a relayed reply — shared by approval creation and dispatcher-relay. */
 export const RELAY_BODY_MAX_LENGTH = 50_000;
@@ -48,126 +39,46 @@ export const RELAY_BODY_MAX_LENGTH = 50_000;
 export const RELAY_ACTION_RISK = 'medium' as const;
 
 export type RelayGateCOutcome =
-  | { kind: 'skip'; reason: 'originator_absent' | 'system_or_agent' | 'band_gating' }
+  | { kind: 'skip'; reason: 'originator_absent' | 'system_or_agent' | 'band_review' }
   | {
       kind: 'decide';
-      decision: EscalationDecision;
-      tier: ContactTier | 'unresolved';
-      reason: string;
+      decision: 'escalate';
+      tier: 'unresolved';
+      reason: 'external_originator_missing_tier';
     };
 
-export interface DecideRelayGateCOptions {
-  originator: TaskOriginator | undefined;
-  /** Reply body — fed to the EscalationJudge description when the axis is ambiguous. */
-  content: string;
-  conversationId: string;
-  channelId: string;
-  /** When wired and enabled, resolves known × reversible-external like email-reply. */
-  escalationJudge?: EscalationJudge;
-  /** 'band' (#2159): skip the tier decision; the gateway's band review covers the relay. */
-  gating?: AutonomyGating;
-}
-
 /**
- * Decide Gate C for a dispatcher-relayed reply.
- *
- * Mirrors ExecutionLayer.resolveTierGateDecision for action_risk medium:
- * deterministic when reply-to-sender vs third-party agree; otherwise consult
- * the EscalationJudge (fail closed when absent/disabled/undetermined).
- * Principal-sole-recipient carve-out (#1301) does not apply: the relay
- * recipient *is* the initiator.
+ * Decide Gate C for a dispatcher-relayed reply. Escalates only an external originator with
+ * no resolved tier (#1059); every other relay is left to the gateway's band review.
  */
-export async function decideRelayGateC(
-  opts: DecideRelayGateCOptions,
-): Promise<RelayGateCOutcome> {
-  const { originator, content, conversationId, channelId, escalationJudge } = opts;
-
+export function decideRelayGateC(opts: { originator: TaskOriginator | undefined }): RelayGateCOutcome {
+  const { originator } = opts;
   if (!originator) {
     return { kind: 'skip', reason: 'originator_absent' };
   }
 
   const metadata: Record<string, unknown> = { originator };
-  const initiatingTier = getInitiatingTier(metadata);
-
-  if (initiatingTier === null) {
-    if (isExternalOriginatorMissingTier(metadata)) {
-      return {
-        kind: 'decide',
-        decision: 'escalate',
-        tier: 'unresolved',
-        reason: 'external_originator_missing_tier',
-      };
-    }
-    return { kind: 'skip', reason: 'system_or_agent' };
+  if (getInitiatingTier(metadata) !== null) {
+    // The gateway's band review asks a relayed reply all five questions, and an ask-first
+    // verdict raises the approval there (#2159).
+    return { kind: 'skip', reason: 'band_review' };
   }
-
-  // Band gating (#2159): a relayed reply had no Gate C at the skill, so the gateway's band
-  // review asks it all five questions, and an ask-first verdict raises the approval there.
-  // The missing-tier fail-closed above (#1059) still applies: that is integrity, not policy.
-  if (opts.gating === 'band') return { kind: 'skip', reason: 'band_gating' };
-
-  const actionClass = mapActionRiskToConsequenceClass(RELAY_ACTION_RISK);
-  const decisionIfReplyToSender = applyActionPolicy(initiatingTier, actionClass, false, false);
-  const decisionIfThirdParty = applyActionPolicy(initiatingTier, actionClass, true, false);
-
-  if (decisionIfReplyToSender === decisionIfThirdParty) {
+  if (isExternalOriginatorMissingTier(metadata)) {
     return {
       kind: 'decide',
-      decision: decisionIfReplyToSender,
-      tier: initiatingTier,
-      reason:
-        decisionIfReplyToSender === 'allow' ? 'tier_permits_external_send' : 'tier_requires_approval',
+      decision: 'escalate',
+      tier: 'unresolved',
+      reason: 'external_originator_missing_tier',
     };
   }
-
-  // Ambiguous cell (known × reversible-external): consult the judge, same as email-reply.
-  if (escalationJudge?.isEnabled()) {
-    const excerpt = content.length > 500 ? `${content.slice(0, 500)}…` : content;
-    const verdict = await escalationJudge.classifyAction({
-      description:
-        `Dispatcher auto-reply on channel '${channelId}' to the inbound sender. ` +
-        `The email adapter may reply-all (CC thread participants). Body:\n${excerpt}`,
-      initiatingTier,
-      conversationId,
-    });
-    if (verdict.isThirdPartyFacing === undefined) {
-      return {
-        kind: 'decide',
-        decision: 'escalate',
-        tier: initiatingTier,
-        reason: 'judge_no_third_party_determination',
-      };
-    }
-    const effectiveClass = moreSevereConsequence(actionClass, verdict.actionClass ?? actionClass);
-    const decision = applyActionPolicy(
-      initiatingTier,
-      effectiveClass,
-      verdict.isThirdPartyFacing,
-      false,
-    );
-    return {
-      kind: 'decide',
-      decision,
-      tier: initiatingTier,
-      reason: verdict.isThirdPartyFacing
-        ? 'judge_third_party_facing'
-        : 'judge_reply_to_sender',
-    };
-  }
-
-  return {
-    kind: 'decide',
-    decision: 'escalate',
-    tier: initiatingTier,
-    reason: 'third_party_axis_ambiguous_no_judge',
-  };
+  return { kind: 'skip', reason: 'system_or_agent' };
 }
 
 /**
  * Gateway send options for a dispatcher-relayed reply, used by the channel adapters (#2159).
  * No agent turn is waiting on the result, so a held approval wakes the coordinator
  * (`postTurn`), and a band hold replays the reply through dispatcher-relay on approval —
- * the same skill the tier relay gate's approvals use. An approved relay is sent as
+ * the same skill relay Gate C's approvals use. An approved relay is sent as
  * humanApproved so it is not held for review again.
  */
 export function relaySendOptions(

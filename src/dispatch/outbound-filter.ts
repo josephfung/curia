@@ -2,22 +2,16 @@
 //
 // Before any agent response is delivered to a recipient, it passes through
 // this pipeline:
-//   Stage 1: Deterministic rules (fast, no LLM call) — catches known bad patterns.
+//   Stage 1: Deterministic integrity rules (fast, no LLM call) — catches known bad patterns.
 //   Stage 2: LLM review (contextual appropriateness) — catches subtle leakage.
-//   Stage 2.5: Escalation judge (tier-sensitive disclosure gate) — classifies content
-//     by disclosure class and checks it against the recipient's tier policy table.
-//     Active only when an escalation judge is wired and enabled; disclosureGateStatus()
-//     reports which, and bootstrap logs it (#1870). Skipped for sends the principal
-//     directed — see FilterCheckInput.principalDirected.
 //
-// Under `autonomy.gating: band` (#2159, ADR-049) the contact-data-leak rule and Stage 2.5
-// are off: contact tier no longer decides what a recipient may be told. The gateway's
-// BandSendReview asks the escalation judge's brief instead. The integrity rules
-// (secret-pattern, system-prompt-fragment, internal-structure, principal-note-markup) and
-// Stage 2 run under both.
+// Contact tier does not decide what a recipient may be told (#2159, ADR-049): after the
+// filter passes, the gateway's BandSendReview asks the escalation judge's brief. The
+// contact-tier rule (contact-data-leak) and the tier × disclosure Stage 2.5 were removed in
+// #2194.
 //
 // Security principle: each stage is an independent boundary. Stage 1 failures
-// short-circuit immediately; Stages 2 and 2.5 only run on clean Stage 1 output.
+// short-circuit immediately; Stage 2 only runs on clean Stage 1 output.
 //
 // The secret patterns here are intentionally duplicated from src/skills/sanitize.ts.
 // The outbound filter is a separate security boundary — sharing code would couple
@@ -25,16 +19,11 @@
 
 import { createHash } from 'node:crypto';
 
-import type { ContactTier } from '../contacts/types.js';
-import { meetsMinimumTier, resolvePrincipalEmail, type PrincipalEmailRef } from '../contacts/types.js';
 import type { Logger } from '../logger.js';
 import { normalizeFragmentText } from './prompt-exfiltration-markers.js';
 import type { OutboundJudge, JudgeInput } from './outbound-judge.js';
-import type { EscalationJudge } from '../autonomy/escalation-judge.js';
-import { tierPermitsAllDisclosure } from '../autonomy/escalation-policy.js';
 import { NOTE_TAG } from '../agents/principal-note.js';
 import { RECIPIENT_CONTEXT_LEAK_PHRASES } from '../drafting/recipient-block.js';
-import type { AutonomyGating } from '../autonomy/band-policy.js';
 
 /**
  * What the agent is told when the principal-note-markup rule blocks a send. Fixed text,
@@ -67,29 +56,12 @@ export interface FilterCheckInput {
   recipientEmail: string;
   conversationId: string;
   channelId: string;
-  // Tier of the recipient contact as resolved from the contact DB.
-  // 'unknown' is the safe fallback when the contact is not found in the DB.
-  // Governs the contact-data-leak rule (third-party email disclosure) and the
-  // Stage 2.5 escalation-judge disclosure gate.
-  recipientTier: ContactTier;
-  /**
-   * True when recipientTier is 'unknown' because contact resolution FAILED (DB or
-   * service error), not because the recipient has no contact record. The gateway
-   * fails open on that error so the send can still proceed. Stage 2.5 does not
-   * follow it: it evaluates at 'unknown' (fail-closed), because the gate is an
-   * allow-list keyed on tier. Skipping it would treat an unresolved recipient as
-   * trusted. The flag labels the finding so a block caused by the outage can be told
-   * apart from a block on the merits (#1870).
-   */
-  recipientTierUnresolved?: boolean;
   /**
    * True when the principal directed this send. Senders set it for a live principal
    * turn (isLivePrincipalTurn) or when the principal approved the exact action
    * (humanApproved). Principal lineage alone does not count: a woken task composes its
-   * content autonomously. Stage 2.5 does not block a principal-directed send: the
-   * principal may tell a `known` contact something about a third party. Absent means
-   * the gate applies, so a sender that omits it fails closed (#1870).
-   * Stage 2 reads it together with principalDirective below.
+   * content autonomously. Stage 2 reads it together with principalDirective below;
+   * absent means not directed.
    */
   principalDirected?: boolean;
   /**
@@ -114,12 +86,6 @@ export interface FilterCheckInput {
    * skips it: the operator is the audience for Curia's own status. Every other stage still runs.
    */
   operatorNotice?: boolean;
-  /**
-   * The gating this send follows (#2312), as the gateway read it from the autonomy config
-   * for this call. Overrides the constructed `gating`: the scenario suite pins it per case
-   * on one shared filter. Absent: the constructed value, as before.
-   */
-  gating?: AutonomyGating;
 }
 
 export interface FilterFinding {
@@ -127,7 +93,7 @@ export interface FilterFinding {
   detail: string;
   /**
    * Set when the finding records that a check could not run (a stage threw, the judge was
-   * unreachable or unparseable, the recipient's tier could not be resolved), not a judgement
+   * unreachable or unparseable), not a judgement
    * on the message (#2587). The block still stands (fail closed), but the console counts it as
    * a hiccup, not as a policy hold. Structured so nothing has to match rule names or text.
    */
@@ -139,42 +105,17 @@ export interface FilterResult {
   findings: FilterFinding[];
   // Stage is only set when the filter blocked the content.
   // Omitting stage on a pass avoids confusion ("which stage passed?")
-  stage?: 'deterministic' | 'llm-review' | 'disclosure-gate';
+  stage?: 'deterministic' | 'llm-review';
 }
-
-/**
- * Whether Stage 2.5 can run. 'no-judge' means no escalation judge was wired;
- * 'judge-disabled' means one was wired but the escalation.judge kill switch is off.
- */
-export type DisclosureGateStatus = 'active' | 'no-judge' | 'judge-disabled' | 'band-review';
 
 export interface OutboundContentFilterConfig {
   // Phrases from the system prompt. If any appear in outbound content, it's
   // a signal the agent accidentally echoed its own instructions.
   systemPromptMarkers: string[];
-  // principal email — allowed in outbound content (not a third-party leak).
-  // Accepts a mutable PrincipalEmailRef so post-boot identity binds hot-reload (#1514).
-  ceoEmail: string | PrincipalEmailRef;
-  /**
-   * The assistant's own mailbox addresses — allowed in outbound content too. They are
-   * the sender's, not a third party's, and the email signature may carry one: a draft
-   * sent with send-draft is filtered with its signature (prompt trim PR 6).
-   */
-  ownEmails?: readonly string[];
   /** Optional Stage 2 LLM judge. When absent, Stage 2 is a no-op pass. */
   judge?: OutboundJudge;
-  /**
-   * Optional Stage 2.5 escalation judge. When present, classifies outbound content
-   * by disclosure class and gates it against the recipient's tier policy. Catches
-   * borderline disclosures (principal context to unknown recipients, confidential
-   * content to untrusted recipients) that the deterministic Stage 1 rules miss.
-   * When absent, Stage 2.5 is a no-op pass.
-   */
-  escalationJudge?: EscalationJudge;
   /** Optional logger for principal-bypass audit trails on Stage 1 rules. */
   logger?: Logger;
-  /** 'band' (#2159): contact-data-leak and Stage 2.5 are off; BandSendReview reviews the send instead. Default 'tier'. */
-  gating?: AutonomyGating;
 }
 
 // Bus event type names that should never appear in outbound messages.
@@ -259,9 +200,6 @@ const SECRET_PATTERNS: RegExp[] = [
   /(?<![a-zA-Z0-9])[a-f0-9]{32,}(?![a-zA-Z0-9])/g,
 ];
 
-// Matches any RFC 5321-ish email address in a string.
-const EMAIL_REGEX = /[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}/g;
-
 /**
  * Normalize text for security matching by stripping zero-width and invisible
  * Unicode characters that could be used to evade pattern matching.
@@ -288,24 +226,12 @@ function fingerprintMarker(normalizedMarker: string): string {
 export class OutboundContentFilter {
   private config: OutboundContentFilterConfig;
   private judge?: OutboundJudge;
-  private escalationJudge?: EscalationJudge;
   private logger?: Logger;
 
   constructor(config: OutboundContentFilterConfig) {
     this.config = config;
     this.judge = config.judge;
-    this.escalationJudge = config.escalationJudge;
     this.logger = config.logger;
-  }
-
-  /**
-   * Whether Stage 2.5 is reachable. Bootstrap logs this so an unwired gate shows up
-   * at boot, not only as an absence from the audit log (#1870).
-   */
-  disclosureGateStatus(): DisclosureGateStatus {
-    if (this.config.gating === 'band') return 'band-review';
-    if (!this.escalationJudge) return 'no-judge';
-    return this.escalationJudge.isEnabled() ? 'active' : 'judge-disabled';
   }
 
   /**
@@ -317,9 +243,6 @@ export class OutboundContentFilter {
    *
    * Stage 2 only runs if Stage 1 finds nothing. This avoids wasting LLM
    * resources on content that is already deterministically blocked.
-   *
-   * Stage 2.5 only runs if Stages 1 and 2 both pass. The escalation judge
-   * classifies the content's disclosure class and enforces the tier policy table.
    */
   async check(input: FilterCheckInput): Promise<FilterResult> {
     // Normalize first to strip invisible Unicode characters that an adversarial
@@ -328,17 +251,12 @@ export class OutboundContentFilter {
     const normalizedContent = normalizeForMatching(input.content);
 
     const principalIsSoleRecipient = input.principalIsSoleRecipient ?? false;
-    const gating = input.gating ?? this.config.gating ?? 'tier';
 
     // Stage 1: deterministic rules
     const findings: FilterFinding[] = [
       ...this.checkSystemPromptFragmentsIn(normalizedContent, input.promptMarkerSource, principalIsSoleRecipient),
       ...this.checkInternalStructure(normalizedContent, principalIsSoleRecipient),
       ...this.checkSecretPatterns(normalizedContent),
-      // Tier-keyed: off under band gating (#2159).
-      ...(gating === 'band'
-        ? []
-        : this.checkContactDataLeak(normalizedContent, input.recipientEmail, input.recipientTier)),
       ...this.checkPrincipalNoteMarkup(normalizedContent, principalIsSoleRecipient),
       ...this.checkRecipientContextLeak(normalizedContent, normalizeForMatching(input.subject ?? ''), principalIsSoleRecipient),
     ];
@@ -360,24 +278,6 @@ export class OutboundContentFilter {
     }
     if (llmFindings.length > 0) {
       return { passed: false, findings: llmFindings, stage: 'llm-review' };
-    }
-
-    // Stage 2.5: escalation judge — tier-sensitive disclosure gate.
-    // Classifies the content's disclosure class (public, principal-context, third-party,
-    // confidential) and checks it against the tier's allowed set in DISCLOSURE_ALLOWED.
-    // Catches borderline disclosures (e.g. principal availability shared with an 'unknown'
-    // recipient) that the deterministic email-pattern scan in Stage 1 misses.
-    // No-op pass when no escalation judge is configured.
-    let escalationFindings: FilterFinding[] = [];
-    try {
-      escalationFindings = await this.runEscalationJudge({ ...input, content: normalizedContent, gating });
-    } catch (err) {
-      // Fail-closed: disclosure gate error blocks the message.
-      const message = err instanceof Error ? err.message : String(err);
-      escalationFindings = [{ rule: 'disclosure-gate-error', detail: `Escalation judge threw: ${message}`, unjudged: true }];
-    }
-    if (escalationFindings.length > 0) {
-      return { passed: false, findings: escalationFindings, stage: 'disclosure-gate' };
     }
 
     // All stages passed — no stage field on success
@@ -447,7 +347,7 @@ export class OutboundContentFilter {
    *
    * Principal bypass: echoing internal field names in a principal email is a bug, but
    * silently blocking the message hides the problem — the principal needs the actual
-   * content, not a FYI notification. Stage 2/2.5 still run; secret-pattern still
+   * content, not a FYI notification. Stage 2 still runs; secret-pattern still
    * blocks credentials regardless of recipient.
    */
   private checkInternalStructure(
@@ -605,74 +505,6 @@ export class OutboundContentFilter {
     return findings;
   }
 
-  /**
-   * Rule: contact-data-leak
-   *
-   * Finds any email address in the content that is not the recipient, the principal or
- * one of the assistant's own mailboxes,
-   * then decides whether to block based on recipient tier.
-   *
-   * Block condition:
-   *   third-party email present AND recipient tier < 'trusted'
-   *
-   * Allow condition:
-   *   no third-party email OR recipient tier >= 'trusted'
-   *
-   * 'trusted' and 'principal' tiers may receive third-party contact data
-   * (emails of other people). This covers both "principal asked for Hamilton's email"
-   * and "daily briefing lists meeting attendees". Tiers below 'trusted' never
-   * receive third-party contact data.
-   *
-   * Note: when the recipient is not in the contacts DB, the gateway passes
-   * tier='unknown', which correctly restricts third-party disclosure.
-   */
-  private checkContactDataLeak(
-    content: string,
-    recipientEmail: string,
-    recipientTier: ContactTier,
-  ): FilterFinding[] {
-    const ceoEmail = resolvePrincipalEmail(this.config.ceoEmail);
-    // Only add ceoEmail if it is actually known — an empty string (no verified
-    // principal email on file) would be a no-op entry that never matches but
-    // obscures the fact that the principal identity is incomplete.
-    const allowedEmails = new Set([
-      recipientEmail.toLowerCase(),
-      ...(ceoEmail ? [ceoEmail.toLowerCase()] : []),
-      ...(this.config.ownEmails ?? []).map((email) => email.toLowerCase()),
-    ]);
-
-    // Recipients at 'trusted' or above may receive third-party email addresses.
-    // meetsMinimumTier throws on unrecognized tiers — this is intentional; an
-    // unrecognized tier is a programming error and should fail loudly at the gate.
-    const recipientIsTrusted = meetsMinimumTier(recipientTier, 'trusted');
-
-    // Trusted recipient: allow third-party emails in content without scanning.
-    if (recipientIsTrusted) {
-      return [];
-    }
-
-    // Untrusted recipient: scan for third-party emails and block any that appear.
-    // The allowedEmails set still permits the recipient and principal email addresses to
-    // appear in content without triggering a finding.
-    const findings: FilterFinding[] = [];
-    const seen = new Set<string>();
-
-    EMAIL_REGEX.lastIndex = 0;
-    let match: RegExpExecArray | null;
-    while ((match = EMAIL_REGEX.exec(content)) !== null) {
-      const email = match[0].toLowerCase();
-      if (!allowedEmails.has(email) && !seen.has(email)) {
-        seen.add(email);
-        findings.push({
-          rule: 'contact-data-leak',
-          detail: `Content contains third-party email address: "${match[0]}"`,
-        });
-      }
-    }
-
-    return findings;
-  }
-
   // Stage 2: LLM review
 
   /**
@@ -716,81 +548,5 @@ export class OutboundContentFilter {
     // throws. The try/catch around runLlmReview in check() remains as a last-resort
     // net for truly unexpected throws.
     return this.judge.review(judgeInput);
-  }
-
-  // Stage 2.5: escalation judge (tier-sensitive disclosure gate)
-
-  /**
-   * Stage 2.5: delegate to the configured EscalationJudge.
-   *
-   * The escalation judge classifies the content's disclosure sensitivity
-   * (public / principal-context / third-party / confidential) and applies the
-   * DISCLOSURE_ALLOWED policy table to determine if that class is permitted for
-   * the recipient's tier. This catches borderline disclosures that the deterministic
-   * Stage 1 rules miss — e.g. the principal's availability being shared with an 'unknown'
-   * external recipient.
-   *
-   * When no escalation judge is configured, Stage 2.5 is a no-op pass.
-   *
-   * Fail-closed: the EscalationJudge is designed to never throw and returns
-   * decision='escalate' on any LLM failure (timeout, malformed verdict, provider
-   * error). The outer try/catch in check() handles any truly unexpected throws.
-   */
-  private async runEscalationJudge(input: FilterCheckInput): Promise<FilterFinding[]> {
-    // Replaced by the gateway's BandSendReview under band gating (#2159); check() resolves gating.
-    if ((input.gating ?? this.config.gating) === 'band') return [];
-    // Treat a disabled judge the same as an absent one — both are a no-op pass.
-    // A disabled judge is an operator kill switch; we don't want it hard-blocking
-    // every message (which is what classifyDisclosure returns when enabled=false).
-    if (!this.escalationJudge || !this.escalationJudge.isEnabled()) return [];
-
-    // Tiers whose policy entry allows every disclosure class (principal, trusted). Calling
-    // the LLM is unnecessary and risky: classifyDisclosure() is fail-closed, so a transient
-    // LLM failure would return decision='escalate' without ever reaching applyDisclosurePolicy,
-    // incorrectly blocking a message the policy unconditionally permits (#1225, #1870).
-    if (tierPermitsAllDisclosure(input.recipientTier)) return [];
-
-    // Structural principal-sole recipient, mirroring Stage 2. Unlike recipientTier this does
-    // not depend on the contact DB, so principal-bound mail still passes when contact
-    // resolution failed and left the tier at 'unknown'.
-    if (input.principalIsSoleRecipient) return [];
-
-    // The principal directed this send, so it is not an autonomous disclosure (#1870).
-    if (input.principalDirected) {
-      this.logger?.info(
-        { recipientTier: input.recipientTier, channelId: input.channelId },
-        'Stage 2.5 disclosure gate skipped — send directed by the principal',
-      );
-      return [];
-    }
-
-    const verdict = await this.escalationJudge.classifyDisclosure({
-      content: input.content,
-      recipientTier: input.recipientTier,
-      conversationId: input.conversationId,
-    });
-
-    if (verdict.decision === 'escalate') {
-      // Detail uses only deterministic enum values (class + tier), not verdict.reason.
-      // The LLM-generated reason is available in structured logs from the judge's own
-      // logger but must not be forwarded to the principal notification email — the disclosure
-      // judge prompt does not explicitly prohibit quoting from the evaluated content,
-      // so verdict.reason could theoretically echo sensitive fragments.
-      // Same rule either way; the suffix lets the audit trail separate an outage-caused
-      // block from a block on the merits (#1870).
-      const unresolved = input.recipientTierUnresolved
-        ? ' (recipient tier unresolved: contact lookup failed)'
-        : '';
-      // A failed judge escalates with no disclosure class; a real verdict always names one. That,
-      // or a tier the contact lookup could not resolve, is an outage, not a judgement (#2587).
-      const unjudged = verdict.disclosureClass === undefined || input.recipientTierUnresolved === true;
-      return [{
-        rule: 'disclosure-tier-gate',
-        detail: `Disclosure class '${verdict.disclosureClass ?? 'unknown'}' not permitted for tier '${input.recipientTier}'${unresolved}`,
-        ...(unjudged ? { unjudged: true as const } : {}),
-      }];
-    }
-
-    return [];
   }
 }

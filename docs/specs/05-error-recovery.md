@@ -75,8 +75,7 @@ same control at two altitudes, not a primary and a backstop.
 
 **There is no outbound truthfulness gate, by design.** The two-stage outbound
 filter (`src/dispatch/outbound-filter.ts`) is a *disclosure* control — Stage 2
-returns `{"leak": true|false}` and Stage 2.5 classifies tier-sensitive disclosure.
-Neither evaluates whether a claim is true, for any recipient. Its
+returns `{"leak": true|false}`. It does not evaluate whether a claim is true, for any recipient. Its
 principal-sole-recipient bypass is correct for that purpose and is not a coverage
 gap in honesty.
 
