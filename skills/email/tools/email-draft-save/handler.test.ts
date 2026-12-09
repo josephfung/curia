@@ -241,6 +241,7 @@ describe('EmailDraftSaveHandler — principal mailbox', () => {
     const isPrincipalMailbox = vi.fn().mockReturnValue(true);
     const gateway = makeMockGateway({ isPrincipalMailbox });
     const { account: _omitted, ...input } = BASE_INPUT;
+    void _omitted;
     const result = await new EmailDraftSaveHandler().execute(makeCtx({ agentId: 'coordinator', input, outboundGateway: gateway }));
     expect(result.success).toBe(false);
     expect(isPrincipalMailbox).toHaveBeenCalledWith(undefined);
@@ -258,6 +259,7 @@ describe('EmailDraftSaveHandler — principal mailbox', () => {
 describe('EmailDraftSaveHandler — mailbox in the result', () => {
   it("names Curia's mailbox and the primary account when account is omitted", async () => {
     const { account: _omitted, ...input } = BASE_INPUT;
+    void _omitted;
     const result = await new EmailDraftSaveHandler().execute(makeCtx({ agentId: 'meeting-debrief', input }));
     expect(result.success).toBe(true);
     if (result.success) expect(result.data).toMatchObject({ mailbox: 'curia', account: 'primary' });
