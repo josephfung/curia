@@ -450,7 +450,7 @@ the executive profile (`ExecutiveProfile.WritingVoice`), which is retired (#2838
   email-driven write. History is a revision counter and the directory change log, not
   earlier bodies.
 - **Existing installs.** v0.46.0 shipped a boot step that converted a stored executive
-  profile into the document once. Once every install had booted on it, #2839 removed the
+  profile into the document once. Once every known install had booted on it, #2839 removed the
   step and dropped the profile tables (migration 136).
 
 ### Observation → learn loop (ADR-029)
