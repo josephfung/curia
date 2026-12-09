@@ -449,10 +449,9 @@ the executive profile (`ExecutiveProfile.WritingVoice`), which is retired (#2838
   record a change after it happens. With the lock off, only that guidance stops an
   email-driven write. History is a revision counter and the directory change log, not
   earlier bodies.
-- **Existing installs.** A boot step (`src/writing-style/migrate-profile.ts`) converts a
-  stored executive profile into the document once. It skips a missing profile, the
-  shipped default voice, and any document already at the path, archived included. #2839
-  drops the old tables and the step.
+- **Existing installs.** v0.46.0 shipped a boot step that converted a stored executive
+  profile into the document once. Once every install had booted on it, #2839 removed the
+  step and dropped the profile tables (migration 136).
 
 ### Observation → learn loop (ADR-029)
 
