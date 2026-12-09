@@ -45,6 +45,10 @@ const MARKDOWN_CASES: Array<[string, string, string]> = [
   ['a one-word remainder stays an afterthought', '- **Urgent** — today', '- Urgent, today'],
   ['nested bullets stay as written', '- top\n  - nested', '- top\n  - nested'],
   ['numbered lists keep their numbers', '1. **One**\n2. Two', '1. One\n2. Two'],
+  ['a heading inside a bullet loses its marker', '- ## Today', '- Today'],
+  ['an acknowledgment after a bullet still takes a comma', '- Done — moved your 3pm to Friday.', '- Done, moved your 3pm to Friday.'],
+  ['a dashed thematic break is dropped, not kept as a bullet', 'Above\n- - -\nBelow', 'Above\n\nBelow'],
+  ['a tilde fence is not protected', '~~~\n**raw**\n~~~', '~~~\nraw\n~~~'],
   ['a bullet list of labels keeps its bullets', '- **Urgent** — needs you today\n- **Handled** — done for you', '- Urgent: needs you today\n- Handled: done for you'],
   ['a horizontal rule is dropped', 'Above\n---\nBelow', 'Above\n\nBelow'],
   ['a dangling bold marker is dropped', '**Urgent needs you', 'Urgent needs you'],
@@ -120,6 +124,7 @@ const ESCAPE_CASES: Array<[string, string, string]> = [
   ['escaped brackets are not a link', '\\[a\\](https://example.com)', '[a](https://example.com)'],
   ['a backslash before a letter stays', 'C:\\Users\\sam', 'C:\\Users\\sam'],
   ['a backslash inside a code span stays', 'Type `\\*` here', 'Type `\\*` here'],
+  ['escaped backticks are literal, not a code span', '\\`word\\` here', '`word` here'],
 ];
 
 describe('toPlainChatText — backslash escapes', () => {

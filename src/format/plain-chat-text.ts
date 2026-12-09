@@ -31,7 +31,8 @@ const PLACEHOLDER = /\uE000(\d+)\uE001/g;
 
 /** A line opening with ``` toggles a code region. An inline span stays literal, including a longer run. */
 const FENCE_LINE = /^[ \t]*```[^`]*$/;
-const INLINE_CODE = /(?<!`)(`+)(?!`)[^\n]+?(?<!`)\1(?!`)/g;
+// An escaped backtick (`\``) does not open a span; ESCAPE turns it into a literal backtick.
+const INLINE_CODE = /(?<![`\\])(`+)(?!`)[^\n]+?(?<!`)\1(?!`)/g;
 
 function parkCode(text: string, park: (span: string) => string): string {
   let inCode = false;
@@ -101,6 +102,10 @@ export function toPlainChatText(input: string): string {
  * and adds neither, so it ends, and a second call finds nothing to do.
  */
 function plainLine(stripped: string, moreBelow: boolean): string {
+  return bodyOnly(stripped, (body) => plainBody(body, moreBelow));
+}
+
+function plainBody(stripped: string, moreBelow: boolean): string {
   let line = replaceEmDashes(stripped, moreBelow);
   for (;;) {
     // Em-dash replacement can uncover a heading (`— # Title`); strip that before comparing.
@@ -114,16 +119,28 @@ function plainLine(stripped: string, moreBelow: boolean): string {
 // Markdown
 // ---------------------------------------------------------------------------
 
+/** A list bullet with its indent, and the text after it. */
+const BULLET = /^(\s*[-*+]\s+)(.*)$/;
+
+/**
+ * List bullets stay (`- item`, `* item`, `+ item`): a text message uses them as written.
+ * The text after the bullet is converted as if it stood alone, so `- ## Today` loses its
+ * heading marker and `- Done — moved` is read from `Done`, not `- Done`.
+ */
+function bodyOnly(line: string, convert: (body: string) => string): string {
+  const bullet = line.match(BULLET);
+  return bullet ? bullet[1]! + convert(bullet[2]!) : convert(line);
+}
+
 function stripMarkdownLine(line: string): string {
-  // A thematic break (---, ***, ___) carries no words.
+  // A thematic break (---, ***, ___) carries no words. Checked before the bullet split,
+  // since `- - -` is a break, not a bullet.
   if (/^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/.test(line)) return '';
 
-  const heading = line.match(/^\s{0,3}#{1,6}\s+(.*?)(?:\s+#+)?\s*$/);
-  if (heading) return stripInlineMarkdown(heading[1]!);
-
-  // List bullets stay (`- item`, `* item`, `+ item`): a text message uses them as written.
-  // Only the emphasis inside the line is removed.
-  return stripInlineMarkdown(line);
+  return bodyOnly(line, (body) => {
+    const heading = body.match(/^\s{0,3}#{1,6}\s+(.*?)(?:\s+#+)?\s*$/);
+    return stripInlineMarkdown(heading ? heading[1]! : body);
+  });
 }
 
 function stripInlineMarkdown(text: string): string {
