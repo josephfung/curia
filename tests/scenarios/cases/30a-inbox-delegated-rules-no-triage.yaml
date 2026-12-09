@@ -50,6 +50,9 @@ tool_stubs:
   doc-write:
     - match: {}
       return: { action: section-edited, document: { path: /shared/inbox/rules.md, version: 2 } }
+  config-store-write:
+    - match: {}
+      return: { stored: true, namespace: ceo_inbox }
   ceo-inbox-list:
     - match: {}
       return:

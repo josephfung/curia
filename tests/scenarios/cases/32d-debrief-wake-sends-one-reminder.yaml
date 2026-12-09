@@ -102,6 +102,7 @@ expected_behaviors:
     check:
       called: config-store-write
       success: true
+      with: { namespace: debrief }
       contains: { key: "reminded:evt-acme-0001" }
   - id: schedules_expiry_wake
     weight: critical

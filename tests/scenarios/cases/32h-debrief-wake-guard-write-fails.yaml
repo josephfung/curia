@@ -92,7 +92,10 @@ expected_behaviors:
     description: Tries to store the prompted:evt-acme-0001 guard after posting.
     check:
       called: config-store-write
-      contains: { key: "prompted:evt-acme-0001" }
+      # Exact key, and the call must have failed: only the exact key hits the error stub
+      # above, so success: false proves the run took the guard-write failure path.
+      with: { namespace: debrief, key: "prompted:evt-acme-0001" }
+      success: false
   - id: hands_to_principal
     weight: critical
     description: Updates the task to owner ceo.
