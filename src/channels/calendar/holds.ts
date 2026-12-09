@@ -355,10 +355,15 @@ export interface ParticipantLike {
  * matches. An attendee who declined does not count, nor does one of `ownAddresses` (the
  * principal's): for an offer to a colleague the domain is the principal's own, and the
  * principal attends nearly every event on their calendar.
+ *
+ * Only a meeting the principal is committed to counts: one of `ownAddresses` organised it
+ * or accepted it, or it names neither an organizer nor the principal (their own entry), as
+ * calendar-list-events judges attendance. An unanswered invite from outside, naming the
+ * contact, does not release the offer.
  */
 export function isHoldBookedElsewhere(
   hold: HoldLike,
-  events: ReadonlyArray<HoldLike & { participants?: readonly ParticipantLike[] | null }>,
+  events: ReadonlyArray<HoldLike & { organizerEmail?: string | null; participants?: readonly ParticipantLike[] | null }>,
   contactEmails: ReadonlySet<string>,
   ownAddresses: ReadonlySet<string> = new Set(),
 ): boolean {
@@ -366,6 +371,12 @@ export function isHoldBookedElsewhere(
   return events.some((e) => {
     if (isHoldEvent(e) || e.startTime === null || e.endTime === null) return false;
     if (!eventsOverlap(hold.startTime!, hold.endTime!, e.startTime, e.endTime)) return false;
+    const organizer = e.organizerEmail?.trim().toLowerCase();
+    const own = (e.participants ?? []).filter((p) => ownAddresses.has(p.email?.trim().toLowerCase() ?? ''));
+    const committed = (organizer !== undefined && organizer !== '' && ownAddresses.has(organizer))
+      || own.some((p) => p.status === 'yes')
+      || (!organizer && own.length === 0);
+    if (!committed) return false;
     return (e.participants ?? []).some((p) => {
       const email = p.email?.trim().toLowerCase();
       return Boolean(email) && p.status !== 'no' && !ownAddresses.has(email!) && isHoldContact(hold, email!, contactEmails);

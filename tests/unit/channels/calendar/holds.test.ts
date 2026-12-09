@@ -434,6 +434,18 @@ describe('isHoldBookedElsewhere (#2871)', () => {
     expect(isHoldBookedElsewhere(hold, events, contactEmails)).toBe(expected);
   });
 
+  it('counts only a meeting the principal organised or accepted, not an unanswered invite (#2871)', () => {
+    const own = new Set(['ceo@example.test']);
+    const invite = (status: string, organizerEmail?: string) => ({
+      ...meeting('pat@counterpart.example'),
+      organizerEmail,
+      participants: [{ email: 'pat@counterpart.example', status: 'yes' }, { email: 'ceo@example.test', status }],
+    });
+    expect(isHoldBookedElsewhere(hold, [invite('noreply', 'stranger@other.example')], emails, own)).toBe(false);
+    expect(isHoldBookedElsewhere(hold, [invite('yes', 'stranger@other.example')], emails, own)).toBe(true);
+    expect(isHoldBookedElsewhere(hold, [invite('noreply', 'ceo@example.test')], emails, own)).toBe(true);
+  });
+
   it('never takes one of the principal\'s own addresses for the contact', () => {
     const own = new Set(['ceo@counterpart.example']);
     expect(isHoldBookedElsewhere(hold, [meeting('ceo@counterpart.example')], new Set(), own)).toBe(false);
