@@ -363,18 +363,26 @@ export function isHoldBookedElsewhere(
   ownAddresses: ReadonlySet<string> = new Set(),
 ): boolean {
   if (!isHoldEvent(hold) || hold.startTime === null || hold.endTime === null) return false;
-  const domain = normalizeContactDomain(hold.metadata?.['contact-domain']);
-  if (contactEmails.size === 0 && !domain) return false;
-  const isContact = (email: string): boolean =>
-    contactEmails.size > 0 ? contactEmails.has(email) : normalizeContactDomain(email) === domain;
   return events.some((e) => {
     if (isHoldEvent(e) || e.startTime === null || e.endTime === null) return false;
     if (!eventsOverlap(hold.startTime!, hold.endTime!, e.startTime, e.endTime)) return false;
     return (e.participants ?? []).some((p) => {
       const email = p.email?.trim().toLowerCase();
-      return Boolean(email) && p.status !== 'no' && !ownAddresses.has(email!) && isContact(email!);
+      return Boolean(email) && p.status !== 'no' && !ownAddresses.has(email!) && isHoldContact(hold, email!, contactEmails);
     });
   });
+}
+
+/**
+ * Return true when `email` is the hold's contact: one of `contactEmails` (the addresses of
+ * the hold's `contact-id`) when there are any, else an address at the hold's
+ * `contact-domain`. With neither, nothing is.
+ */
+export function isHoldContact(hold: HoldLike, email: string, contactEmails: ReadonlySet<string>): boolean {
+  const address = email.trim().toLowerCase();
+  if (contactEmails.size > 0) return contactEmails.has(address);
+  const domain = normalizeContactDomain(hold.metadata?.['contact-domain']);
+  return domain !== null && normalizeContactDomain(address) === domain;
 }
 
 export function findMatchingHolds<T extends HoldLike>(

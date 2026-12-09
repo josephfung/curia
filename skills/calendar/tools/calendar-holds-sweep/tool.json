@@ -13,8 +13,8 @@
     "scanned": "number (curia-hold events without attendees examined)",
     "expired": "number (stale holds deleted)",
     "releasedBooked": "number (holds deleted because their offer was booked elsewhere)",
-    "failed": "number (stale holds where deleteEvent threw — e.g. revoked grant; 0 on a clean run)",
-    "calendarErrors": "number (calendars whose listEvents threw and were skipped; 0 on a clean run)"
+    "failed": "number (holds to delete where deleteEvent threw — e.g. revoked grant; 0 on a clean run)",
+    "calendarErrors": "number (calendars whose listEvents threw or came back incomplete; 0 on a clean run)"
   },
   "permissions": [],
   "secrets": [],

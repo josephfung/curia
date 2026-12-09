@@ -316,9 +316,9 @@ describe('calendar-create-event: the account is a stated choice (D5)', () => {
     const data = dataOf(await run(new CalendarCreateEventHandler(), ctx(router, { calendarId: 'cal-work', title: 'Q3 audit', start: START, end: END, mailbox: 'work' })));
     expect(work.createEvent).toHaveBeenCalledWith('cal-work', expect.anything());
     // The booked calendar and both home calendars are searched, around the slot for the offer's other holds.
-    expect(work.listEvents).toHaveBeenCalledWith('cal-work', expect.any(String), expect.any(String));
-    expect(work.listEvents).toHaveBeenCalledWith('ceo@work.example.com', expect.any(String), expect.any(String));
-    expect(personal.listEvents).toHaveBeenCalledWith('ceo@personal.example.com', expect.any(String), expect.any(String));
+    expect(work.listEvents).toHaveBeenCalledWith('cal-work', expect.any(String), expect.any(String), expect.objectContaining({ limit: 1000 }));
+    expect(work.listEvents).toHaveBeenCalledWith('ceo@work.example.com', expect.any(String), expect.any(String), expect.objectContaining({ limit: 1000 }));
+    expect(personal.listEvents).toHaveBeenCalledWith('ceo@personal.example.com', expect.any(String), expect.any(String), expect.objectContaining({ limit: 1000 }));
     expect(personal.deleteEvent).toHaveBeenCalledWith('ceo@personal.example.com', 'hold-p');
     expect(data).not.toHaveProperty('warnings');
   });
@@ -520,7 +520,7 @@ describe('calendar-respond-to-invite answers as the arrival mailbox (D7)', () =>
       calendarId: 'primary', eventId: 'e1', response: 'accept', mailbox: 'personal',
       holdMatchCriteria: { threadRef: 'thread-1' }, holdSearchStart: '2026-11-19T00:00:00Z', holdSearchEnd: '2026-11-22T00:00:00Z',
     })));
-    expect(personal.listEvents).toHaveBeenCalledWith('ceo@personal.example.com', '2026-11-19T00:00:00Z', '2026-11-22T00:00:00Z');
+    expect(personal.listEvents).toHaveBeenCalledWith('ceo@personal.example.com', '2026-11-19T00:00:00Z', '2026-11-22T00:00:00Z', expect.objectContaining({ limit: 1000 }));
     expect(work.deleteEvent).toHaveBeenCalledWith('ceo@work.example.com', 'hold-w');
     expect(data['releasedHolds']).toEqual(['hold-w']);
   });

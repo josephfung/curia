@@ -149,8 +149,9 @@ export class CalendarCreateEventHandler implements ToolHandler {
 
       // Self-release (#2871): a real booking ends the offer, so every hold from the same
       // scheduling conversation goes, not only the one on this slot. The hold overlapping the
-      // new event gives the conversation ref (the time anchor, #1196); with no ref, only
-      // overlapping holds go, as before. Best-effort: the event is already created, so a
+      // new event gives the conversation ref (the time anchor, #1196), but only when that
+      // hold's contact is invited: a meeting booked over another offer's hold releases just
+      // that hold, and the offer stays open. With no ref, only overlapping holds go, as before. Best-effort: the event is already created, so a
       // failure is a warning in the result, never a failed booking.
       const warnings: string[] = [];
       // With several mailboxes a hold for this slot may sit on another account's home calendar
@@ -166,6 +167,7 @@ export class CalendarCreateEventHandler implements ToolHandler {
       }, {
         criteria: { startTime: Math.floor(startMs / 1000), endTime: Math.floor(endMs / 1000) },
         releaseOverlapping: true,
+        anchorAttendees: attendeeAddresses,
       });
       warnings.push(...released.releaseWarnings);
 

@@ -22,7 +22,7 @@ import { parseConferencing } from '../../../../src/channels/calendar/conferencin
 import { undeclaredInputError } from '../../../../src/skills/_shared/undeclared-input-guard.js';
 import { gateCalendarWrite, readCalendarMailbox } from '../../../_shared/calendar-route.js';
 import { budgetExpired } from '../../../../src/util/call-budget.js';
-import { isHoldEvent } from '../../../../src/channels/calendar/holds.js';
+import { holdHasAttendees, isHoldEvent } from '../../../../src/channels/calendar/holds.js';
 import { grantSafeErrorFields } from '../../../../src/principal-mailboxes/error-fields.js';
 
 // Mirrors tool.json `inputs`. Anything else is refused rather than silently dropped (#2385).
@@ -152,7 +152,8 @@ export class CalendarUpdateEventHandler implements ToolHandler {
       if (changes.attendees && changes.attendees.length > 0) {
         const read = await readTarget();
         if (!read.ok) return read.result;
-        if (isHoldEvent(read.event)) {
+        // A hold that already has attendees is a meeting from before #2871: its guest list may change.
+        if (isHoldEvent(read.event) && !holdHasAttendees(read.event)) {
           return {
             success: false,
             error: `Event '${eventId}' is a Curia hold (HOLD (TBC)), not a meeting, so attendees are not added to it. To book this slot, create the meeting with calendar-create-event: it removes this hold and the other holds from the same offer. Nothing was changed.`,

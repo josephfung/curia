@@ -230,8 +230,8 @@ system_prompt: |
         recommended response, linked calendar_id/event_id, and conflict summary.
 
   5. **Result: confirmed** — the calendar specialist found the sender's
-     proposed time conflict-free and booked it (`Event:`), which invites the
-     invitees and releases the offer's holds. If `Event:` is not `created`,
+     proposed time conflict-free and booked it (`Event:`), which sends the
+     invitees an invite. If `Event:` is not `created`,
      record that in the Response Format.
      a. Use the writing style in your pinned context (Step 1).
      b. Call `memory-query` with a natural-language query anchored on the sender
@@ -249,7 +249,7 @@ system_prompt: |
         as a clean confirmation of the sender's time (e.g. "That works for me")
         rather than offering alternatives. Do NOT mention holds, "pending your
         calendar", or ask them to pick among options — availability was already
-        checked. Say an invite is coming only when `Event: created`.
+        checked. Say an invite was sent only when `Event: created`.
      e. Call `ceo-inbox-update-folders` with
         `add_folders: ['✍️ Drafted'], remove_folders: ['⏳ In Progress']`.
      f. Call `ceo-inbox-archive` with the message_id. (The message was already
