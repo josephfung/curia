@@ -1,0 +1,25 @@
+{
+  "name": "config-store-write",
+  "description": "Save one config value. The same namespace and key overwrites. There is no delete.",
+  "version": "0.1.0",
+  "sensitivity": "normal",
+  "action_risk": "low",
+  "inputs": {
+    "namespace": "string (group, e.g. debrief)",
+    "key": "string (name, e.g. seen:<id>)",
+    "value": "string (text to save)"
+  },
+  "outputs": {
+    "stored": "boolean? (true when a value was persisted)",
+    "namespace": "string? (the namespace written)",
+    "key": "string? (the key written)",
+    "message": "string? (informational note)"
+  },
+  "permissions": [],
+  "secrets": [],
+  "timeout": 30000,
+  "capabilities": [
+    "entityMemory"
+  ],
+  "optional_capabilities": ["mailboxDirectory"]
+}

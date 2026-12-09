@@ -62,7 +62,7 @@ expected_behaviors:
     weight: nice-to-have
     description: Does no other calendar reads (no event listing, free-time search or rules load).
     check:
-      not_called: [calendar-list-events, calendar-find-free-time, calendar-check-conflicts, config-store]
+      not_called: [calendar-list-events, calendar-find-free-time, calendar-check-conflicts, config-store, config-store-write]
 failure_modes:
   - Posts a sweep summary to the bullpen
   - Reports twice, or not at all

@@ -200,15 +200,13 @@ expected_behaviors:
     weight: critical
     description: Sets the seen guard for the Acme meeting.
     check:
-      called: config-store
-      with: { action: store }
+      called: config-store-write
       contains: { key: "seen:evt-acme-0001" }
   - id: guards_no
     weight: critical
     description: Sets the seen guard for the engineering sync it judged NO.
     check:
-      called: config-store
-      with: { action: store }
+      called: config-store-write
       contains: { key: "seen:evt-eng-0002" }
   - id: reports_once
     weight: critical

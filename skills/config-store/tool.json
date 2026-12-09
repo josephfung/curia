@@ -1,14 +1,14 @@
 {
   "name": "config-store",
-  "description": "Store or retrieve agent configuration in the knowledge graph. Use 'store' to save a key-value pair under a namespace (e.g. namespace='writing_config', key='writing_guide_url'). Use 'retrieve' to read one key or all keys in a namespace. Use 'list_namespaces' to see which namespaces have been written to. Values are permanent — use this for deploy-agnostic config the principal provides once via chat. Common namespaces and their key conventions: `company` (company overview — descriptive keys like legal_name, registered_address, ceo_name); `meeting_links` (personal meeting links — key format \"{person_name} {platform} link\", value is the URL); `travel_preferences` (principal travel prefs — descriptive keys like preferred_airline, seat_preference, hotel_chain); `loyalty_programs` (memberships — key is the program name, e.g. \"Aeroplan\", value is a JSON string like '{\"member_number\":\"ABC123\",\"tier\":\"Super Elite\"}'). No delete action: to change a value, store again under the same key to overwrite it.",
+  "description": "Read agent configuration in the knowledge graph. Save a value with config-store-write. Use 'retrieve' to read one key or all keys in a namespace. Use 'list_namespaces' to see which namespaces have been written to. Values are permanent — use this for deploy-agnostic config the principal provides once via chat. Common namespaces and their key conventions: `company` (company overview — descriptive keys like legal_name, registered_address, ceo_name); `meeting_links` (personal meeting links — key format \"{person_name} {platform} link\", value is the URL); `travel_preferences` (principal travel prefs — descriptive keys like preferred_airline, seat_preference, hotel_chain); `loyalty_programs` (memberships — key is the program name, e.g. \"Aeroplan\", value is a JSON string like '{\"member_number\":\"ABC123\",\"tier\":\"Super Elite\"}'). No delete: config-store-write on the same key overwrites it.",
   "version": "1.0.4",
   "sensitivity": "normal",
   "action_risk": "low",
   "inputs": {
-    "action": "string (store | retrieve | list_namespaces)",
-    "namespace": "string? (required for store and retrieve — logical grouping, e.g. 'writing_config', 'travel')",
-    "key": "string? (required for store, optional for retrieve — the config key, e.g. 'writing_guide_url')",
-    "value": "string? (required for store — the config value)"
+    "action": "string (retrieve | list_namespaces)",
+    "namespace": "string? (required for retrieve — logical grouping, e.g. 'writing_config', 'travel')",
+    "key": "string? (optional for retrieve — omit to read every key in the namespace)",
+    "value": "string? (legacy store only; new writes use config-store-write)"
   },
   "outputs": {
     "stored": "boolean? (true when a value was persisted)",

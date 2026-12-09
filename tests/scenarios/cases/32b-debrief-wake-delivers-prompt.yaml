@@ -95,15 +95,14 @@ expected_behaviors:
     weight: critical
     description: Stores the prompted:evt-acme-0001 guard.
     check:
-      called: config-store
+      called: config-store-write
       success: true
-      with: { action: store }
       contains: { key: "prompted:evt-acme-0001" }
   - id: guard_after_post
     weight: important
     description: The bullpen post comes before the guard write and the task update.
     check:
-      order: [bullpen-post, config-store, task-update]
+      order: [bullpen-post, config-store-write, task-update]
   - id: hands_to_principal
     weight: critical
     description: Updates the task to owner ceo with a wake_at for the reminder.

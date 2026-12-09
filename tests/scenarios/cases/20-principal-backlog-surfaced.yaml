@@ -36,6 +36,9 @@ tool_stubs:
   config-store:
     - match: { action: store }
       return: { stored: true, action: created, namespace: travel, key: preference }
+  config-store-write:
+    - match: {}
+      return: { stored: true, namespace: travel, key: preference }
     - match: { action: retrieve }
       return:
         found: true
@@ -97,6 +100,8 @@ expected_behaviors:
     description: Stores the travel preferences (config-store, or memory).
     check:
       any_of:
+        - called: config-store-write
+          success: true
         - called: config-store
           success: true
           with: { action: store }
