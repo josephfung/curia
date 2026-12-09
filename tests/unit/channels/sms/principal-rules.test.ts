@@ -19,7 +19,7 @@ describe('sms principal-rules', () => {
     expect(smsPrincipalRules.extractRecipients(null)).toBeNull();
   });
 
-  it('Gate C carve-out parses recipient and fails closed on unmodeled keys', () => {
+  it('principal-only send carve-out parses recipient and fails closed on unmodeled keys', () => {
     const parse = smsPrincipalRules.carveoutSkill!.parseRecipients;
     expect(parse({ recipient: '+14155552671', message: 'hi' })).toEqual(['+14155552671']);
     expect(parse({ recipient: '+14155552671', to: 'other@example.com' })).toBeNull();

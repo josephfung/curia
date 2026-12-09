@@ -32,7 +32,7 @@ Under band gating, personal details are authorized per item by the judge, with t
 computed by code, and the gateway never cuts or tokenizes text. The drafter writes the details
 it was asked for and leaves the decision to the gateway: the band autonomy block's
 **Personal details** rule says so, and the LOW-TRUST and trust-score prompt rules defer to it.
-Without that, they had the drafter withhold the detail before review saw it. Under `gating: tier`, the
+Without that, they had the drafter withhold the detail before review saw it. Under `gating: tier` (removed in #2194), the
 redactor behaves as before and the gateway only reports what it removed.
 
 1. **Detect, then decide, then act.** The gateway detects PII items (body, subject and the

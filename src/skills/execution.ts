@@ -1240,7 +1240,6 @@ export class ExecutionLayer {
     tier: ContactTier | 'unresolved',
     options: InvokeOptions | undefined,
     skillLogger: Logger,
-    recipientCount?: number,
   ): Promise<ToolResult | null> {
     if (!this.bus) return null;
 
@@ -1280,7 +1279,6 @@ export class ExecutionLayer {
         conversationId: options?.conversationId,
         parentEventId: options?.taskEventId ?? options?.parentEventId,
         sourceLayer: 'execution',
-        ...(recipientCount !== undefined ? { recipientCount } : {}),
       }));
       return null;
     } catch (err) {

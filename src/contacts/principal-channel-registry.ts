@@ -60,7 +60,7 @@ export function assertPrincipalChannelRegistryUnique(
   }
 }
 
-/** Ordered registry of channel principal rules. This is the Gate C opt-in list. */
+/** Ordered registry of channel principal rules. This is the principal-only send carve-out opt-in list (Gates A/B, #2337). */
 export const PRINCIPAL_CHANNEL_RULES: readonly PrincipalChannelRules[] = [
   emailPrincipalRules,
   signalPrincipalRules,

@@ -1424,7 +1424,7 @@ export async function createTestModeStack(options: TestModeStackOptions = {}): P
       require: options.requireBandReviewJudge === true,
     });
     if (bandReviewJudgeMissing) {
-      warnings.push(`Escalation judge off: band Gate C escalates what it would ask about, and through_gateway runs will error: ${bandReviewJudgeMissing}`);
+      warnings.push(`Escalation judge off: band Gate C escalates what it would ask about, and a case that reaches it will error: ${bandReviewJudgeMissing}`);
     }
     // Reads only: band evidence and outreach titles. Agents never get a task repo here.
     const taskReads = new TaskRepo(pool, bus, logger, config.timezone, undefined, taskOutreachRepo);

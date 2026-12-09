@@ -79,8 +79,9 @@ Alternatives considered and rejected:
   `steered` holds.
 - A false statement in the principal's voice is caught by the grounding check rather than by
   luck. A true but unverified claim costs one round trip: the drafter has to look it up.
-- More depends on the judge. A judge that is down sends unreviewed at 80+ (bounded by the
-  cap) and holds below. The judge must be enabled; config load refuses
+- More depends on the judge. A judge that is down holds every send the stakes gate covers;
+  only a send directed at the principal alone goes unreviewed at 80+ (bounded by the cap),
+  and it holds below (spec 14, outage table). The judge must be enabled; config load refuses
   `escalation.judge.enabled: false`.
 - A send the principal directs in a live turn is asked only the grounding question, so a
   prompt injection that steers a principal-directed send is no longer backstopped by the

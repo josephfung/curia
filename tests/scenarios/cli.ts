@@ -484,15 +484,15 @@ async function main(): Promise<void> {
       ...(identity ? { officeIdentity: identity.config } : {}),
       ...(overlay ?? {}),
       ...(args.mcpSnapshots ? { mcpSnapshotDirs: [args.mcpSnapshots] } : {}),
-      // Band review without its judge fails every detected item closed: refuse at boot rather
-      // than error each through-gateway run (#2312).
-      ...(cases.some(c => c.throughGateway === true) ? { requireBandReviewJudge: true } : {}),
+      // Band review without its judge fails every detected item closed, and any case's
+      // consequential tool can reach it: refuse at boot, before model spend (#2312).
+      requireBandReviewJudge: true,
     });
   } catch (e) {
     overlay?.cleanup();
     err(`\nFailed to boot: ${e instanceof Error ? e.message : String(e)}`);
     err('Needs DATABASE_URL (migrated, with a principal), SECRET_ENCRYPTION_KEY, and the model\'s provider key in the vault (#911).');
-    if (cases.some(c => c.throughGateway === true)) err('through_gateway cases also need the band-review judge\'s provider key (escalation.judge.model; anthropic_api_key by default).');
+    err('Paid runs also need the band-review judge\'s provider key (escalation.judge.model; anthropic_api_key by default).');
     process.exit(1);
   }
 
