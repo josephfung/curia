@@ -1909,7 +1909,11 @@ export function loadYamlConfig(configDir: string): YamlConfig {
   // review is a failure: up to 5 unreviewed sends an hour at 80+, every send held below.
   // That is never what an operator means, so refuse it at boot. (`autonomy.gating`, retired
   // in #2194, is accepted and ignored: band is the only policy.)
-  if (config.escalation?.judge?.enabled === false) {
+  const judgeEnabled: unknown = config.escalation?.judge?.enabled;
+  if (judgeEnabled !== undefined && typeof judgeEnabled !== 'boolean') {
+    throw new Error(`escalation.judge.enabled must be a boolean, got: ${typeof judgeEnabled}`);
+  }
+  if (judgeEnabled === false) {
     throw new Error('escalation.judge.enabled: false is not supported — band gating reviews every send with the escalation judge; set escalation.judge.enabled: true');
   }
 

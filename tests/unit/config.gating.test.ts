@@ -40,6 +40,12 @@ describe('loadYamlConfig — escalation judge (#2194)', () => {
       .toThrow(/escalation.judge.enabled: false is not supported/);
   });
 
+  it.each(['0', '"false"', 'null', '[]'])('refuses a non-boolean escalation.judge.enabled: %s', (value) => {
+    // A falsy non-boolean would otherwise disable the judge without tripping the `=== false` guard.
+    expect(() => loadYamlConfig(writeConfig(`escalation:\n  judge:\n    enabled: ${value}\n`)))
+      .toThrow(/escalation.judge.enabled must be a boolean/);
+  });
+
   it('refuses it even with the retired autonomy.gating: tier alongside', () => {
     expect(() => loadYamlConfig(writeConfig('autonomy:\n  gating: tier\nescalation:\n  judge:\n    enabled: false\n')))
       .toThrow(/escalation.judge.enabled: false is not supported/);
