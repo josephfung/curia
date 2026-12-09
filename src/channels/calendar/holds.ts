@@ -12,6 +12,15 @@
 // Stored as a string 'true' because Nylas metadata values must be strings.
 export const CURIA_HOLD_KEY = 'curia-hold';
 
+/** Days an unbooked hold stays before the sweep releases it (its default `maxAgeDays`). */
+export const HOLD_MAX_AGE_DAYS = 7;
+
+/**
+ * How far ahead a hold may be placed. The sweep lists this far forward, so every hold
+ * Curia places is in its window and the age limit applies however far out the slot is.
+ */
+export const HOLD_MAX_LEAD_DAYS = 60;
+
 const HOLD_TITLE_PREFIX_RE = /^hold\s*\(tbc\)\s*:\s*/i;
 const REPLY_PREFIX_RE = /^(re|fw|fwd)\s*:\s*/i;
 const METADATA_VALUE_MAX = 1024;
@@ -63,6 +72,34 @@ export function buildHoldMetadata(opts: {
     base['contact-domain'] = contactDomain;
   }
   return base;
+}
+
+/**
+ * The readable description put on a hold, so the principal (and an agent reading
+ * calendar-list-events) can see why it exists and when it goes. Release logic never
+ * reads it: matching uses metadata only (#1196).
+ *
+ * @param opts.releaseDate  The automatic release date, already formatted as the principal's local date
+ */
+export function buildHoldDescription(opts: {
+  contactName?: string;
+  subject?: string;
+  releaseDate: string;
+  sourceRef?: string;
+  threadRef?: string;
+}): string {
+  const to = opts.contactName ? ` to ${opts.contactName}` : '';
+  const about = opts.subject ? ` for "${opts.subject}"` : '';
+  const lines = [
+    `Tentative hold placed by Curia while offering times${to}${about}.`,
+    `Released automatically when one of the offered times is booked, or on ${opts.releaseDate} if none is.`,
+  ];
+  const refs = [
+    opts.sourceRef ? opts.sourceRef : null,
+    opts.threadRef ? `thread ${opts.threadRef}` : null,
+  ].filter((r): r is string => r !== null);
+  if (refs.length > 0) lines.push(`Curia ref: ${refs.join(' · ')}`);
+  return lines.join('\n');
 }
 
 // ---------------------------------------------------------------------------
@@ -301,6 +338,43 @@ export function findHoldsForConversationRelease<T extends HoldLike>(
   const ref = recoverConversationRef(events, criteria);
   if (!ref) return [];
   return findHoldsByConversationRef(events, ref);
+}
+
+export interface ParticipantLike {
+  email?: string | null;
+  status?: string | null;
+}
+
+/**
+ * Return true when the offer this hold belongs to was booked some other way: a
+ * non-hold event overlaps the hold and has the hold's contact among its attendees.
+ * Covers a counterpart's invite accepted outside Curia and a meeting booked by hand.
+ *
+ * The contact is matched by `contactEmails` (the addresses of the hold's `contact-id`)
+ * when there are any, else by the hold's `contact-domain`. With neither, nothing
+ * matches. An attendee who declined does not count, nor does one of `ownAddresses` (the
+ * principal's): for an offer to a colleague the domain is the principal's own, and the
+ * principal attends nearly every event on their calendar.
+ */
+export function isHoldBookedElsewhere(
+  hold: HoldLike,
+  events: ReadonlyArray<HoldLike & { participants?: readonly ParticipantLike[] | null }>,
+  contactEmails: ReadonlySet<string>,
+  ownAddresses: ReadonlySet<string> = new Set(),
+): boolean {
+  if (!isHoldEvent(hold) || hold.startTime === null || hold.endTime === null) return false;
+  const domain = normalizeContactDomain(hold.metadata?.['contact-domain']);
+  if (contactEmails.size === 0 && !domain) return false;
+  const isContact = (email: string): boolean =>
+    contactEmails.size > 0 ? contactEmails.has(email) : normalizeContactDomain(email) === domain;
+  return events.some((e) => {
+    if (isHoldEvent(e) || e.startTime === null || e.endTime === null) return false;
+    if (!eventsOverlap(hold.startTime!, hold.endTime!, e.startTime, e.endTime)) return false;
+    return (e.participants ?? []).some((p) => {
+      const email = p.email?.trim().toLowerCase();
+      return Boolean(email) && p.status !== 'no' && !ownAddresses.has(email!) && isContact(email!);
+    });
+  });
 }
 
 export function findMatchingHolds<T extends HoldLike>(

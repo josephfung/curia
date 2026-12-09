@@ -115,7 +115,7 @@ describe('calendar tools route each calendar through its mailbox', () => {
     const r = await run(new CalendarCreateEventHandler(), ctx(router, { calendarId: 'cal-personal', title: 'T', start: START, end: END }));
     expect(r.success).toBe(true);
     expect(personal.createEvent).toHaveBeenCalledWith('cal-personal', expect.objectContaining({ title: 'T' }));
-    expect(personal.listEvents).toHaveBeenCalledWith('cal-personal', START, END);
+    expect(personal.listEvents).toHaveBeenCalledWith('cal-personal', expect.any(String), expect.any(String));
     expect(work.createEvent).not.toHaveBeenCalled();
   });
 

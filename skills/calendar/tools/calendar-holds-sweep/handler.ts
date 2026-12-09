@@ -8,6 +8,9 @@
 //
 //   Stale condition 1: slot end is already in the past (the hold served its purpose or lapsed)
 //   Stale condition 2: created-at age exceeds maxAgeDays (offer was never accepted, free the slot)
+//   Booked elsewhere: a non-hold event with the hold's contact overlaps one of the offer's
+//     holds (a counterpart invite accepted outside Curia, a meeting booked by hand); every
+//     hold of that conversation goes (#2871)
 //
 // Design decisions:
 //   - action_risk: "low" — this only deletes Curia's own internal holds (no attendees, no
@@ -25,23 +28,33 @@
 //     and Date.now() is used. Do NOT set this in the scheduler payload.
 
 import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skills/types.js';
-import { holdHasAttendees, isHoldEvent, isHoldStale } from '../../../../src/channels/calendar/holds.js';
+import {
+  extractConversationRef,
+  holdHasAttendees,
+  holdSharesConversationRef,
+  HOLD_MAX_AGE_DAYS,
+  HOLD_MAX_LEAD_DAYS,
+  isHoldBookedElsewhere,
+  isHoldEvent,
+  isHoldStale,
+  type ConversationRef,
+} from '../../../../src/channels/calendar/holds.js';
+import type { NylasCalendarEvent } from '../../../../src/channels/calendar/nylas-calendar-client.js';
 import { isUnresolvedPlaceholder, unresolvedPlaceholderError } from '../../../../src/skills/_shared/placeholder-guard.js';
 import { canonicalUuid, isUuid } from '../../../../src/util/uuid.js';
 import { CalendarRouteError, type RoutedCalendar } from '../../../../src/channels/calendar/calendar-router.js';
 import { grantSafeErrorFields } from '../../../../src/principal-mailboxes/error-fields.js';
 import { calendarRouteErrorMessage, readCalendarMailbox, settledHomeCalendars } from '../../../_shared/calendar-route.js';
 
-// Default maximum hold age in days.
-const DEFAULT_MAX_AGE_DAYS = 7;
-
-// Sweep window: list events from 14 days in the past through 14 days ahead (symmetric ±14d).
+// Sweep window: list events from 14 days in the past through HOLD_MAX_LEAD_DAYS ahead.
 // The lookback into the past is critical for AC #6: Nylas filters out events that have
 // already ended, so a forward-only window (timeMin=now) would never return holds whose
 // slot has already elapsed — the "slot end in the past" staleness branch would never fire
 // in production. By starting 14 days ago, we ensure past-slot holds are returned by
 // listEvents and can be detected and deleted by isHoldStale condition 1.
-const SWEEP_WINDOW_DAYS = 14;
+// Forward, calendar-create-hold places no hold further out than HOLD_MAX_LEAD_DAYS, so every
+// hold is in the window and the age limit applies however far out its slot is (#2871).
+const SWEEP_LOOKBACK_DAYS = 14;
 
 export class CalendarHoldsSweepHandler implements ToolHandler {
   async execute(ctx: ToolContext): Promise<ToolResult> {
@@ -98,15 +111,14 @@ export class CalendarHoldsSweepHandler implements ToolHandler {
     // isHoldStale expects maxAgeMs in milliseconds — this is the critical unit conversion.
     const maxAgeDays = typeof maxAgeDaysInput === 'number' && maxAgeDaysInput > 0
       ? maxAgeDaysInput
-      : DEFAULT_MAX_AGE_DAYS;
+      : HOLD_MAX_AGE_DAYS;
     const maxAgeMs = maxAgeDays * 86_400_000; // days → ms
 
-    // Build the symmetric ±14d time window for listEvents.
     // timeMin reaches 14 days into the past so that holds whose slot has already elapsed
     // are included in the Nylas response (AC #6: "holds whose slot is past" must be swept).
-    // timeMax reaches 14 days into the future to catch recently-placed pending holds.
-    const windowStartMs = nowMs - SWEEP_WINDOW_DAYS * 86_400_000;
-    const windowEndMs = nowMs + SWEEP_WINDOW_DAYS * 86_400_000;
+    // timeMax reaches as far ahead as a hold can be placed.
+    const windowStartMs = nowMs - SWEEP_LOOKBACK_DAYS * 86_400_000;
+    const windowEndMs = nowMs + HOLD_MAX_LEAD_DAYS * 86_400_000;
     const windowStartIso = new Date(windowStartMs).toISOString();
     const windowEndIso = new Date(windowEndMs).toISOString();
 
@@ -127,11 +139,11 @@ export class CalendarHoldsSweepHandler implements ToolHandler {
     }
 
     // Sweep counters.
-    let scanned = 0;          // curia-hold events examined
+    let scanned = 0;          // open curia-hold events examined (not ones given attendees)
     let expired = 0;          // holds successfully deleted
     let failed = 0;           // stale holds where deleteEvent threw (partial failure)
     let calendarErrors = 0;   // calendars whose listEvents threw / were skipped
-    let skippedWithAttendees = 0; // stale holds left in place because someone added attendees
+    let releasedBooked = 0;   // holds deleted because their offer was booked elsewhere
 
     // Each calendar goes through its own mailbox (#2475); one that cannot be routed (its
     // mailbox removed, say) is skipped and counted like a calendar whose listing failed.
@@ -203,28 +215,69 @@ export class CalendarHoldsSweepHandler implements ToolHandler {
     // Nothing to do if the contact has no calendars.
     if (sweep.length === 0 && calendarErrors === 0) {
       ctx.log.info({ contactId }, 'calendar-holds-sweep: no calendars registered, skipping');
-      return { success: true, data: { scanned: 0, expired: 0, failed: 0, calendarErrors: 0, skippedWithAttendees: 0 } };
+      return { success: true, data: { scanned: 0, expired: 0, releasedBooked: 0, failed: 0, calendarErrors: 0 } };
     }
 
-    // Process each calendar independently.
+    // Every calendar is listed first: an offer booked elsewhere is found from any calendar's
+    // events, and then all of that conversation's holds go, wherever they sit.
     // A failure on one calendar (revoked grant, temporary Nylas error) does not
     // prevent sweeping the others — we log and continue.
+    const listed: Array<{ routed: RoutedCalendar; events: NylasCalendarEvent[] }> = [];
     for (const routed of sweep) {
-
-      let events: Array<{ id: string; startTime: number | null; endTime: number | null; metadata: Record<string, string> | null; participants: readonly unknown[] }>;
       try {
-        events = await routed.client.listEvents(routed.calendarId, windowStartIso, windowEndIso);
+        listed.push({ routed, events: await routed.client.listEvents(routed.calendarId, windowStartIso, windowEndIso) });
       } catch (err) {
         // One calendar failed — log it, increment the counter, and move on to the next.
         ctx.log.error({ ...grantSafeErrorFields(err), mailboxId: routed.mailboxId }, 'calendar-holds-sweep: failed to list events for calendar, skipping');
         calendarErrors++;
-        continue;
       }
+    }
+    const allEvents = listed.flatMap((l) => l.events);
 
-      // Filter to Curia holds only, then check each for staleness.
+    // A hold with attendees was turned into the meeting itself (calendar-update-event allowed
+    // that before #2871). It is a meeting now, and deleting it would email its attendees a
+    // cancellation, so the sweep leaves it alone and does not count it as a hold.
+    const isOpenHold = (e: NylasCalendarEvent): boolean => isHoldEvent(e) && !holdHasAttendees(e);
+
+    // Offers booked some other way (#2871): a non-hold event overlapping one of the offer's
+    // holds has the hold's contact among its attendees. All holds of that conversation go.
+    const contactEmails = new Map<string, Set<string>>();
+    const emailsOf = async (hold: NylasCalendarEvent): Promise<Set<string>> => {
+      const id = hold.metadata?.['contact-id'];
+      if (!id || !isUuid(id)) return new Set();
+      const known = contactEmails.get(id);
+      if (known) return known;
+      let emails = new Set<string>();
+      try {
+        const identities = await ctx.contactService!.getIdentitiesForContact(id);
+        emails = new Set(identities.filter((i) => i.channel === 'email').map((i) => i.channelIdentifier.trim().toLowerCase()));
+      } catch (err) {
+        // Fail open to the contact-domain match: a missed booking only waits for the age limit.
+        ctx.log.warn({ ...grantSafeErrorFields(err) }, 'calendar-holds-sweep: could not read the hold contact\'s addresses; matching by domain');
+      }
+      contactEmails.set(id, emails);
+      return emails;
+    };
+    // The principal's own addresses never count as the contact (an offer to a colleague has the
+    // principal's domain). Read once, on the first open hold.
+    let own: Set<string> | undefined;
+    const ownAddresses = async (): Promise<Set<string>> => (own ??= await this.ownAddresses(ctx, contactId));
+    const bookedRefs: ConversationRef[] = [];
+    const bookedIds = new Set<string>();
+    for (const hold of allEvents) {
+      if (!isOpenHold(hold)) continue;
+      if (!isHoldBookedElsewhere(hold, allEvents, await emailsOf(hold), await ownAddresses())) continue;
+      bookedIds.add(hold.id);
+      const ref = extractConversationRef(hold);
+      if (ref) bookedRefs.push(ref);
+    }
+    const isBooked = (hold: NylasCalendarEvent): boolean =>
+      bookedIds.has(hold.id) || bookedRefs.some((ref) => holdSharesConversationRef(hold, ref));
+
+    for (const { routed, events } of listed) {
       for (const event of events) {
-        // Skip non-hold events (regular meetings, all-day events, etc.)
-        if (!isHoldEvent(event)) {
+        // Skip non-hold events (regular meetings, all-day events, etc.) and converted meetings.
+        if (!isOpenHold(event)) {
           continue;
         }
 
@@ -232,27 +285,21 @@ export class CalendarHoldsSweepHandler implements ToolHandler {
 
         // isHoldStale: returns true when slot end is in the past OR age exceeds maxAgeMs.
         // Note: nowUnix is seconds; maxAgeMs is milliseconds — matches isHoldStale's signature.
-        if (!isHoldStale(event, nowUnix, maxAgeMs)) {
-          // Hold is fresh — leave it in place.
+        const booked = isBooked(event);
+        if (!booked && !isHoldStale(event, nowUnix, maxAgeMs)) {
+          // Hold is fresh and its offer still open — leave it in place.
           continue;
         }
 
-        // A hold someone added attendees to would email them a cancellation on
-        // delete; leave it for a person to handle.
-        if (holdHasAttendees(event)) {
-          skippedWithAttendees++;
-          ctx.log.warn({ mailboxId: routed.mailboxId, eventId: event.id }, 'calendar-holds-sweep: stale hold has attendees, leaving it in place');
-          continue;
-        }
-
-        // Stale hold — attempt deletion.
+        // Stale or booked hold — attempt deletion.
         // Per-event try/catch: one failure must not abort the rest of the sweep.
         // The hold has no attendees, so the default delete emails nobody. Omit
         // notifyAttendees: Microsoft rejects notify_participants=false with a 400.
         try {
           await routed.client.deleteEvent(routed.calendarId, event.id);
-          expired++;
-          ctx.log.info({ mailboxId: routed.mailboxId, eventId: event.id }, 'calendar-holds-sweep: deleted stale hold');
+          if (booked) releasedBooked++;
+          else expired++;
+          ctx.log.info({ mailboxId: routed.mailboxId, eventId: event.id, booked }, 'calendar-holds-sweep: deleted hold');
         } catch (err) {
           // Log and continue — the hold stays on calendar but the sweep succeeds overall.
           // Increment failed so callers can distinguish "nothing stale" from "deletes failed".
@@ -265,7 +312,31 @@ export class CalendarHoldsSweepHandler implements ToolHandler {
       }
     }
 
-    ctx.log.info({ contactId, scanned, expired, failed, calendarErrors, skippedWithAttendees }, 'calendar-holds-sweep: sweep complete');
-    return { success: true, data: { scanned, expired, failed, calendarErrors, skippedWithAttendees } };
+    ctx.log.info({ contactId, scanned, expired, releasedBooked, failed, calendarErrors }, 'calendar-holds-sweep: sweep complete');
+    return { success: true, data: { scanned, expired, releasedBooked, failed, calendarErrors } };
+  }
+
+  /**
+   * The principal's addresses: the swept contact's email identities and every live mailbox.
+   * Best-effort: an unreadable source is logged and left out, since the cost is only a
+   * colleague's offer released early by a meeting that overlaps it.
+   */
+  private async ownAddresses(ctx: ToolContext, contactId: string): Promise<Set<string>> {
+    const own = new Set<string>();
+    try {
+      for (const i of await ctx.contactService!.getIdentitiesForContact(contactId)) {
+        if (i.channel === 'email') own.add(i.channelIdentifier.trim().toLowerCase());
+      }
+    } catch (err) {
+      ctx.log.warn({ ...grantSafeErrorFields(err) }, 'calendar-holds-sweep: could not read the principal\'s addresses');
+    }
+    try {
+      for (const m of await ctx.calendarRouter!.liveMailboxes()) {
+        if (m.address.trim() !== '') own.add(m.address.trim().toLowerCase());
+      }
+    } catch (err) {
+      ctx.log.warn({ ...grantSafeErrorFields(err) }, 'calendar-holds-sweep: could not list the mailboxes for the principal\'s addresses');
+    }
+    return own;
   }
 }

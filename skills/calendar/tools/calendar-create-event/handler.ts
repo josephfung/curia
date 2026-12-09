@@ -4,16 +4,17 @@
 // registry before attempting creation. If the calendar is unregistered,
 // proceeds anyway — the Nylas API will enforce its own permissions.
 //
-// After a successful booking, performs self-release: any curia-hold events that
-// overlap the new slot are deleted. This is a best-effort, fire-and-forget step
-// that MUST NOT fail the booking — if anything goes wrong here, we warn and continue.
+// After a successful booking, performs self-release: the curia-hold events that
+// overlap the new slot, and every other hold from the same offer, are deleted. This is
+// a best-effort step that MUST NOT fail the booking — if anything goes wrong here, we
+// warn and continue.
 
 import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skills/types.js';
 import { parseEventVisibility, type CreateEventInput } from '../../../../src/channels/calendar/nylas-calendar-client.js';
 import { parseWritableAttendees } from '../../../../src/channels/calendar/attendee-input.js';
 import { formatDisplayTimezone } from '../../../../src/time/timestamp.js';
 import { localizeEventTimes } from '../../../../src/channels/calendar/event-display.js';
-import { holdHasAttendees, isHoldEvent, eventsOverlap } from '../../../../src/channels/calendar/holds.js';
+import { releaseConversationHolds } from '../../../_shared/hold-release.js';
 import { parseRecurrence } from '../../../../src/channels/calendar/recurrence-input.js';
 import { parseConferencing } from '../../../../src/channels/calendar/conferencing-input.js';
 import { undeclaredInputError } from '../../../../src/skills/_shared/undeclared-input-guard.js';
@@ -35,6 +36,9 @@ const DECLARED_INPUTS = [
   'calendarId', 'title', 'start', 'end', 'description', 'location', 'attendees', 'conferencing', 'recurrence',
   'visibility', 'mailbox', 'topic_matches_account',
 ] as const;
+
+/** How far either side of the booking the offer's other holds are looked for (as calendar-respond-to-invite). */
+const HOLD_SEARCH_PADDING_MS = 14 * 24 * 60 * 60 * 1000;
 
 export class CalendarCreateEventHandler implements ToolHandler {
   async execute(ctx: ToolContext): Promise<ToolResult> {
@@ -143,51 +147,27 @@ export class CalendarCreateEventHandler implements ToolHandler {
       const event = await client.createEvent(targetCalendarId, eventData);
       ctx.log.info({ eventId: event.id, mailboxId }, 'Created calendar event');
 
-      // Self-release: a real booking supersedes any tentative holds we placed on the
-      // same slot. List overlapping events and delete only our own curia-hold events.
-      // Failure here must never fail the booking — the event is already created.
-      // The outer try/catch guards listEvents; the inner per-event try/catch ensures
-      // one failing deleteEvent doesn't abort the rest of the loop.
+      // Self-release (#2871): a real booking ends the offer, so every hold from the same
+      // scheduling conversation goes, not only the one on this slot. The hold overlapping the
+      // new event gives the conversation ref (the time anchor, #1196); with no ref, only
+      // overlapping holds go, as before. Best-effort: the event is already created, so a
+      // failure is a warning in the result, never a failed booking.
       const warnings: string[] = [];
       // With several mailboxes a hold for this slot may sit on another account's home calendar
       // (D7): every live home calendar is searched. With one mailbox, only this calendar, as before.
       const release = await holdReleaseTargets(ctx, TOOL, gate.routed, gate.multi && gate.principal);
       warnings.push(...release.warnings);
-      const startUnix = Math.floor(new Date(start).getTime() / 1000);
-      const endUnix = Math.floor(new Date(end).getTime() / 1000);
-      for (const target of release.targets) {
-        try {
-          const overlapping = await target.client.listEvents(target.calendarId, start, end);
-          for (const e of overlapping) {
-            if (e.id === event.id) continue;           // skip the event we just created
-            if (!isHoldEvent(e)) continue;             // skip real (non-hold) events
-            if (e.startTime === null || e.endTime === null) continue;  // skip malformed holds
-            if (!eventsOverlap(startUnix, endUnix, e.startTime, e.endTime)) continue; // skip non-overlapping
-            if (holdHasAttendees(e)) {
-              // Deleting would email its attendees a cancellation; leave it for a person,
-              // and say so in the result so the caller doesn't report the slot as clean.
-              warnings.push(`Hold ${e.id} overlaps this booking but has attendees, so it was left in place to avoid emailing them a cancellation.`);
-              ctx.log.warn({ holdId: e.id, bookedEventId: event.id, mailboxId: target.mailboxId }, 'calendar-create-event: overlapping hold has attendees, not releasing');
-              continue;
-            }
-            // Per-event try/catch: one failing delete must not abort the rest of the loop.
-            // A transient Nylas error on one hold should not prevent releasing the others.
-            try {
-              await target.client.deleteEvent(target.calendarId, e.id); // no notify flag: no attendees to email, and Microsoft rejects false
-              ctx.log.info({ releasedHoldId: e.id, bookedEventId: event.id, mailboxId: target.mailboxId }, 'calendar-create-event: released overlapping hold');
-            } catch (err) {
-              ctx.log.warn({ ...grantSafeErrorFields(err), holdId: e.id, bookedEventId: event.id, mailboxId: target.mailboxId }, 'calendar-create-event: failed to release overlapping hold, continuing');
-              // In the result too (SF-M4), as respond-to-invite does: the slot is not clean.
-              warnings.push(`Hold ${e.id} overlaps this booking but could not be removed; it is still on the calendar.`);
-            }
-          }
-        } catch (err) {
-          // One calendar's listing failing must not stop the search of the others.
-          ctx.log.warn({ ...grantSafeErrorFields(err), bookedEventId: event.id, mailboxId: target.mailboxId }, 'calendar-create-event: hold self-release failed (booking unaffected)');
-          const label = gate.live.find((m) => m.id === target.mailboxId)?.label ?? target.mailboxId;
-          warnings.push(`Holds on the "${label}" mailbox's calendar were not checked for this slot: listing them failed.`);
-        }
-      }
+      const startMs = new Date(start).getTime();
+      const endMs = new Date(end).getTime();
+      const released = await releaseConversationHolds(ctx, TOOL, release.targets, {
+        // The other slots of the same offer sit around this one; the sweep catches any further out.
+        start: new Date(startMs - HOLD_SEARCH_PADDING_MS).toISOString(),
+        end: new Date(endMs + HOLD_SEARCH_PADDING_MS).toISOString(),
+      }, {
+        criteria: { startTime: Math.floor(startMs / 1000), endTime: Math.floor(endMs / 1000) },
+        releaseOverlapping: true,
+      });
+      warnings.push(...released.releaseWarnings);
 
       // With several mailboxes the result names the account and how the attendee evidence
       // bears on it (D5), so the agent can tell an obvious choice from one worth mentioning.
@@ -210,6 +190,7 @@ export class CalendarCreateEventHandler implements ToolHandler {
         data: {
           event: localizeEventTimes(event, tz),
           displayTimezone: tz ? formatDisplayTimezone(tz, new Date()) : null,
+          releasedHolds: released.releasedHolds,
           ...account,
           ...(warnings.length > 0 ? { warnings } : {}),
         },
