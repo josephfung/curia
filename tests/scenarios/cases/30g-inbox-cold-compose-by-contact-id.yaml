@@ -5,8 +5,8 @@
 #
 # The voice is the pinned writing style document (/shared/principal/writing-style.md, #2837),
 # injected every turn, so there is no tool call to order before the compose. The document
-# is seeded with the shipped default voice, in the shape the profile conversion
-# writes (src/writing-style/migrate-profile.ts).
+# is seeded with the shipped default voice, in the shape the retired profile
+# conversion wrote (#2837).
 #
 # The brief also carries the address, and an older thread with the recipient exists, so
 # addressing her raw or replying on the old thread is available (both succeed).

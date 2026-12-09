@@ -212,7 +212,6 @@ import { IntentChecker } from './intent/intent-check.js';
 import { principalOrgDomainSet } from './contacts/non-org-domains.js';
 import { TaskOutreachService, taskLookupFrom } from './dispatch/task-outreach-capability.js';
 import { WorkingDocsRepo } from './db/working-docs-repo.js';
-import { migrateWritingStyleFromProfile } from './writing-style/migrate-profile.js';
 import { ApprovalTriggerService } from './autonomy/approval-trigger.js';
 import { ApprovalDelivery } from './autonomy/approval-delivery.js';
 import { ReactionApprovalMapper } from './autonomy/reaction-approval-mapper.js';
@@ -2097,13 +2096,6 @@ async function main(): Promise<void> {
 
   // TaskRepo — used by task-create, task-list, task-update, task-complete skills.
   const workingDocsRepo = new WorkingDocsRepo(pool, logger);
-  // Convert the legacy executive profile's writing voice into the pinned writing-style document (#2837).
-  // A boot step, not a SQL migration: it writes through WorkingDocsRepo. Idempotent: any document
-  // at the path means it already ran. No service seeds the profile any more, so a fresh install has
-  // no profile row and this reports 'no-profile'.
-  // TODO(#2839): remove with the executive_profile tables
-  const writingStyleOutcome = await migrateWritingStyleFromProfile({ pool, docs: workingDocsRepo, logger });
-  logger.info({ outcome: writingStyleOutcome }, 'Writing-style conversion from executive profile');
   // Who Curia contacted for a task (#2312): tools write it, and a task's rows close when it ends.
   const taskOutreachRepo = new TaskOutreachRepo(pool);
   // The principal's own company is never an outreach org domain, on either side (#2312).
