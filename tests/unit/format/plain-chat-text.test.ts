@@ -16,6 +16,8 @@ const EM_DASH_CASES: Array<[string, string, string]> = [
   ['a continuation line keeps its indent', '- a\n  — b', '- a\n  b'],
   ['a leading dash in a quote continuation goes', '> a\n> — b', '> a\n> b'],
   ['a dash after a stripped marker still ends the line', '**Urgent** —', 'Urgent'],
+  ['a dash inside closing emphasis adds no second space', 'Please **hold —** confirm.', 'Please hold - confirm.'],
+  ['a dash inside closing italics adds no second space', 'Please *hold —* confirm.', 'Please hold - confirm.'],
   ['an en dash is left alone', 'Office hours are 9:30–5:30 – weekdays.', 'Office hours are 9:30–5:30 – weekdays.'],
   ['a dash inside link text', '[Plan — v2](https://example.com/p)', 'Plan - v2 (https://example.com/p)'],
 ];
@@ -72,6 +74,8 @@ const UNTOUCHED_CASES: Array<[string, string]> = [
   ['an indented code block', 'Run this:\n\n    **raw** — text'],
   ['a bare URL ending in an em dash', 'See https://example.com/a—b now'],
   ['a bracketed URL with an em dash', 'See [https://example.com/plan—draft]'],
+  ['a bracketed URL with underscores in its path', 'See [https://example.com/docs/__init__.py]'],
+  ['a bracketed URL with an emphasis-like segment', 'See [https://example.com/*a*/b]'],
   ['a URL', 'See https://example.com/a__b__c/**x**/—y here.'],
   ['plain text', 'Your 3pm moved to Friday. Nothing else changed.'],
 ];
@@ -109,6 +113,8 @@ const LINK_CASES: Array<[string, string, string]> = [
   ['a link title is dropped', '[a](https://example.com "Example")', 'a (https://example.com)'],
   ['a bare URL is untouched', 'Go to https://example.com/a_(b) now', 'Go to https://example.com/a_(b) now'],
   ['brackets that are not a link stay', 'Item [1] and arr[0](x) stay', 'Item [1] and arr[0](x) stay'],
+  ['a link wrapped inside a quote keeps its URL', '> [Agenda](\n> https://example.com/agenda)', '> Agenda (https://example.com/agenda)'],
+  ['a link title on a quoted line keeps its URL', '> [a](https://example.com\n> "t")', '> a (https://example.com)'],
   ['a link inside a code span stays', 'Type `[a](https://example.com)` as written', 'Type `[a](https://example.com)` as written'],
 ];
 
