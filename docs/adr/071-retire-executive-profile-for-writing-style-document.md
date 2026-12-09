@@ -41,7 +41,7 @@ something cogent, and no code parses its structure.
 - **Learning.** `voice-learn` proposes line edits to the document body (#2801), and the
   `resolve-learning-digest` `approve_voice` action applies them through
   `ctx.workingDocs`. Stale edits and version conflicts change nothing.
-- **Migration.** A boot step (`src/writing-style/migrate-profile.ts`) converts an existing
+- **Migration.** A boot step (`src/writing-style/migrate-profile.ts`, removed in #2839 with the tables) converts an existing
   profile once. It skips a missing profile, the shipped default voice, and any document
   already at the path, archived included. It reads the profile tables with SQL, so the
   service, tools, route, config file and page are deleted now. #2839 drops the tables and

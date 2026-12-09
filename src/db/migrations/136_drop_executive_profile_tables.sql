@@ -13,12 +13,12 @@
 
 -- Up Migration
 
-DROP TABLE IF EXISTS executive_profile_current;
-DROP TABLE IF EXISTS executive_profile_versions;
+DROP TABLE IF EXISTS public.executive_profile_current;
+DROP TABLE IF EXISTS public.executive_profile_versions;
 
 -- Down Migration
 
-CREATE TABLE IF NOT EXISTS executive_profile_versions (
+CREATE TABLE IF NOT EXISTS public.executive_profile_versions (
   id          SERIAL PRIMARY KEY,
   version     INTEGER NOT NULL UNIQUE,
   config      JSONB NOT NULL,
@@ -27,8 +27,8 @@ CREATE TABLE IF NOT EXISTS executive_profile_versions (
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE TABLE IF NOT EXISTS executive_profile_current (
+CREATE TABLE IF NOT EXISTS public.executive_profile_current (
   singleton   BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton = TRUE),
-  version_id  INTEGER NOT NULL REFERENCES executive_profile_versions(id),
+  version_id  INTEGER NOT NULL REFERENCES public.executive_profile_versions(id),
   updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
