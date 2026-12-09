@@ -18,4 +18,4 @@ tools:
   - calendar-holds-sweep
 ---
 
-Set `visibility` to `private` when an event's title or description is only for the principal: a meeting-prep briefing, personal time, or a health appointment. Anyone who can see the calendar then gets "busy" with no title or details. Leave `visibility` unset for everything else, so the calendar's own default applies.
+Set `visibility` to `private` when an event's title or description is only for the principal: a meeting-prep briefing, personal time, or a health appointment. People the calendar is shared with then see only "busy". It is not principal-only: attendees, and anyone who can edit the calendar, still see the details, so keep principal-only notes on an event with no attendees. Visibility applies to a whole recurring series, so change it through the master event id. Leave `visibility` unset for everything else, so the calendar's own default applies.

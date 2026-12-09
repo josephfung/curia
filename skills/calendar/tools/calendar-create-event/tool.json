@@ -14,7 +14,7 @@
     "attendees": "object[]? (each { email, name? }. Cannot set RSVP status; use calendar-respond-to-invite for the principal's own RSVP.)",
     "conferencing": "object? (new link: { provider: Google Meet/Microsoft Teams, autocreate: true }. Zoom/other existing link: { provider, details: { url } })",
     "recurrence": "string[]? (one RRULE plus optional EXDATE lines, e.g. [\"RRULE:FREQ=WEEKLY;BYDAY=MO\"]; start is the first occurrence)",
-    "visibility": "string? (default | private | public. Omit to keep the calendar's own default. private hides the title and details from everyone but the principal: use it for prep briefings, personal time and health. default is Google only; Microsoft and EWS reject it.)",
+    "visibility": "string? (default | private | public. Omit to keep the calendar's own default. private shows people the calendar is shared with only \"busy\"; attendees and anyone who can edit the calendar still see the details. default is Google only; Microsoft and EWS reject it.)",
     "topic_matches_account": "boolean? (true if the topic plainly belongs to that account)",
     "mailbox": "string? (account the event goes out from. With several connected it is required on the principal's calendars and must own calendarId; without it nothing is created and a needs_mailbox error gives per-account evidence for the attendees. Mention the account only when evidence or topic left it in doubt; ask when split.)"
   },
