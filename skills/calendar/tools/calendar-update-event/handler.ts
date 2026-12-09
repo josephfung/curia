@@ -8,7 +8,7 @@
 // calendar-respond-to-invite (sendRsvp).
 
 import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skills/types.js';
-import type { CreateEventInput } from '../../../../src/channels/calendar/nylas-calendar-client.js';
+import { parseEventVisibility, type CreateEventInput } from '../../../../src/channels/calendar/nylas-calendar-client.js';
 import { isNylasBadRequest } from '../../../../src/channels/calendar/nylas-calendar-client.js';
 import {
   parseWritableAttendees,
@@ -27,7 +27,7 @@ import { grantSafeErrorFields } from '../../../../src/principal-mailboxes/error-
 // Mirrors tool.json `inputs`. Anything else is refused rather than silently dropped (#2385).
 const DECLARED_INPUTS = [
   'calendarId', 'eventId', 'title', 'start', 'end', 'description', 'location', 'attendees',
-  'conferencing', 'recurrence', 'notifyAttendees', 'mailbox',
+  'conferencing', 'recurrence', 'visibility', 'notifyAttendees', 'mailbox',
 ] as const;
 
 export class CalendarUpdateEventHandler implements ToolHandler {
@@ -63,6 +63,9 @@ export class CalendarUpdateEventHandler implements ToolHandler {
       return { success: false, error: 'Invalid input: notifyAttendees must be a boolean' };
     }
 
+    const parsedVisibility = parseEventVisibility(ctx.input.visibility);
+    if (!parsedVisibility.ok) return { success: false, error: parsedVisibility.error };
+
     const mailbox = readCalendarMailbox(ctx.input);
     if (!mailbox.ok) return { success: false, error: mailbox.error };
 
@@ -94,6 +97,7 @@ export class CalendarUpdateEventHandler implements ToolHandler {
       }
       if (description !== undefined) changes.description = description;
       if (location !== undefined) changes.location = location;
+      if (parsedVisibility.visibility) changes.visibility = parsedVisibility.visibility;
       if (attendees !== undefined) {
         const parsed = parseWritableAttendees(attendees);
         if (!parsed.ok) return { success: false, error: parsed.error };
@@ -212,7 +216,7 @@ export class CalendarUpdateEventHandler implements ToolHandler {
 
       // Guard against silent no-ops — require at least one field to update.
       if (Object.keys(changes).length === 0) {
-        return { success: false, error: 'No fields provided to update — at least one of title, start, end, description, location, attendees, conferencing, or recurrence is required' };
+        return { success: false, error: 'No fields provided to update — at least one of title, start, end, description, location, attendees, conferencing, recurrence, or visibility is required' };
       }
 
       // The read above can outlast the tool's timeout, which the agent has then been

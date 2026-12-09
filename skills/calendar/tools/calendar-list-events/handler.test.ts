@@ -575,4 +575,26 @@ describe('CalendarListEventsHandler — recurring occurrences (#2385)', () => {
       expect(evt!.originalStartTime).toBe('2026-11-09T09:00:00.000-05:00');
     }
   });
+
+  it('returns each event visibility the calendar reported (#2869)', async () => {
+    const handler = new CalendarListEventsHandler();
+    const listEvents = vi.fn().mockResolvedValue([{
+      id: 'prep', title: 'Prep: intro', description: 'briefing', location: '',
+      startTime: 1794232800, endTime: 1794233700, startDate: null, endDate: null,
+      participants: [], conferencing: null, status: 'confirmed', calendarId: 'cal-primary', busy: true, metadata: null,
+      visibility: 'private',
+    }]);
+
+    const result = await handler.execute(makeCtx({
+      input: { calendarId: 'cal-primary', timeMin: '2026-11-09T00:00:00Z', timeMax: '2026-11-10T00:00:00Z' },
+      calendarRouter: singleMailboxRouter({ listEvents }),
+      timezone: 'America/Toronto',
+    }));
+
+    expect(result.success).toBe(true);
+    if (result.success) {
+      const [evt] = (result.data as { events: Array<Record<string, unknown>> }).events;
+      expect(evt!.visibility).toBe('private');
+    }
+  });
 });

@@ -408,6 +408,35 @@ describe('CalendarCreateEventHandler -- recurrence', () => {
   });
 });
 
+describe('CalendarCreateEventHandler -- visibility (#2869)', () => {
+  it('passes private through and leaves visibility off when it is omitted', async () => {
+    const createEvent = vi.fn().mockResolvedValue(CREATED_EVENT);
+    const ctx = makeCtx({ createEvent });
+    ctx.input = { ...ctx.input, visibility: 'private' };
+
+    const result = await new CalendarCreateEventHandler().execute(ctx);
+
+    expect(result.success).toBe(true);
+    expect(createEvent.mock.calls[0]![1].visibility).toBe('private');
+
+    const omitted = vi.fn().mockResolvedValue(CREATED_EVENT);
+    await new CalendarCreateEventHandler().execute(makeCtx({ createEvent: omitted }));
+    expect(omitted.mock.calls[0]![1]).not.toHaveProperty('visibility');
+  });
+
+  it('rejects an unknown visibility and creates nothing', async () => {
+    const createEvent = vi.fn();
+    const ctx = makeCtx({ createEvent });
+    ctx.input = { ...ctx.input, visibility: 'secret' };
+
+    const result = await new CalendarCreateEventHandler().execute(ctx);
+
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toContain('visibility');
+    expect(createEvent).not.toHaveBeenCalled();
+  });
+});
+
 describe('CalendarCreateEventHandler -- undeclared inputs', () => {
   it('rejects an input the manifest does not declare, naming it, without creating anything', async () => {
     const createEvent = vi.fn();
