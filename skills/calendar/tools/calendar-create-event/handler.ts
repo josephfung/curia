@@ -9,7 +9,7 @@
 // that MUST NOT fail the booking — if anything goes wrong here, we warn and continue.
 
 import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skills/types.js';
-import type { CreateEventInput } from '../../../../src/channels/calendar/nylas-calendar-client.js';
+import { parseEventVisibility, type CreateEventInput } from '../../../../src/channels/calendar/nylas-calendar-client.js';
 import { parseWritableAttendees } from '../../../../src/channels/calendar/attendee-input.js';
 import { formatDisplayTimezone } from '../../../../src/time/timestamp.js';
 import { localizeEventTimes } from '../../../../src/channels/calendar/event-display.js';
@@ -33,7 +33,7 @@ const TOOL = 'calendar-create-event';
 // Mirrors tool.json `inputs`. Anything else is refused rather than silently dropped (#2385).
 const DECLARED_INPUTS = [
   'calendarId', 'title', 'start', 'end', 'description', 'location', 'attendees', 'conferencing', 'recurrence',
-  'mailbox', 'topic_matches_account',
+  'visibility', 'mailbox', 'topic_matches_account',
 ] as const;
 
 export class CalendarCreateEventHandler implements ToolHandler {
@@ -101,6 +101,8 @@ export class CalendarCreateEventHandler implements ToolHandler {
       if (!parsed.ok) return { success: false, error: parsed.error };
       parsedConferencing = parsed.conferencing;
     }
+    const parsedVisibility = parseEventVisibility(ctx.input.visibility);
+    if (!parsedVisibility.ok) return { success: false, error: parsedVisibility.error };
 
     const mailbox = readCalendarMailbox(ctx.input);
     if (!mailbox.ok) return { success: false, error: mailbox.error };
@@ -136,6 +138,7 @@ export class CalendarCreateEventHandler implements ToolHandler {
         eventData.recurrence = parsedRecurrence;
         eventData.timezone = ctx.timezone;
       }
+      if (parsedVisibility.visibility) eventData.visibility = parsedVisibility.visibility;
 
       const event = await client.createEvent(targetCalendarId, eventData);
       ctx.log.info({ eventId: event.id, mailboxId }, 'Created calendar event');

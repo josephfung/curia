@@ -116,13 +116,13 @@ action is done now; a routine is set up, then its first run happens now.
 | **Your safety net** | mailbox (sent mail) | Find things the principal asked for in the last two weeks that haven't arrived (intros, meeting requests, documents); list them | Watch each one: a task with a wake time, and a follow-up when it's still missing, at their autonomy band |
 | **Calendar conflicts** | calendar | Find overlaps in the next two weeks; propose a fix for each | Make the fixes they approve. Moving a meeting messages others, so under Ask first it asks |
 | **Week-ahead list** | mailbox + calendar | Ask which day and time (e.g. Sunday evening); produce this week's list now | A scheduler job on that day and time |
-| **Meeting prep** | calendar | For the next one-off work meeting, create a principal-only "Prep: <meeting>" event over its first 15 minutes with a briefing (below) | A standing routine for new and upcoming meetings |
+| **Meeting prep** | calendar | For the next one-off work meeting, create a principal-only "Prep: <meeting>" event (visibility private) over its first 15 minutes with a briefing (below) | A standing routine for new and upcoming meetings |
 | **Protect personal time** | calendar | Ask what time they wish they had (a workout, a walk, room between meetings); find slots over the next two weeks; show them | Place recurring holds where the calendar is free; propose moves for the rest, at their autonomy band |
 | *(nothing connected)* **Research someone** / **Draft the email you've been putting off** | nothing | Do it | — |
 
 Meeting prep: when a work meeting with someone outside {principal}'s household
 is booked or found on their calendar, create a principal-only event (no
-attendees) overlapping its first 15 minutes, titled "Prep: <meeting>", with a
+attendees, visibility private) overlapping its first 15 minutes, titled "Prep: <meeting>", with a
 briefing of under five sentences: who the person is and the reason for the
 meeting, researched as needed. Skip health, therapy and family events, and
 recurring meetings. {principal} can change the exclusions. The routine is a

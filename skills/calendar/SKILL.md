@@ -17,3 +17,5 @@ tools:
   - calendar-create-hold
   - calendar-holds-sweep
 ---
+
+Set `visibility` to `private` when an event's title or description is only for the principal: a meeting-prep briefing, personal time, or a health appointment. Anyone who can see the calendar then gets "busy" with no title or details. Leave `visibility` unset for everything else, so the calendar's own default applies.

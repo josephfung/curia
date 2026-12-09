@@ -48,6 +48,36 @@ function makeCtx(input: Record<string, unknown>, opts: {
 
 const UNTIL_RULE = ['RRULE:FREQ=WEEKLY;BYDAY=MO;UNTIL=20261231T235959Z'];
 
+describe('CalendarUpdateEventHandler -- visibility (#2869)', () => {
+  it('passes a visibility change through and leaves it off when omitted', async () => {
+    const updateEvent = vi.fn().mockResolvedValue(makeEvent({ id: 'evt' }));
+    const result = await new CalendarUpdateEventHandler().execute(
+      makeCtx({ calendarId: 'cal-work', eventId: 'evt', visibility: 'private' }, { updateEvent }),
+    );
+
+    expect(result.success).toBe(true);
+    expect(updateEvent.mock.calls[0]![2].visibility).toBe('private');
+
+    const omitted = vi.fn().mockResolvedValue(makeEvent({ id: 'evt' }));
+    await new CalendarUpdateEventHandler().execute(
+      makeCtx({ calendarId: 'cal-work', eventId: 'evt', title: 'Renamed' }, { updateEvent: omitted }),
+    );
+    expect(omitted.mock.calls[0]![2]).not.toHaveProperty('visibility');
+  });
+
+  it('rejects an unknown visibility and updates nothing', async () => {
+    const updateEvent = vi.fn();
+    const result = await new CalendarUpdateEventHandler().execute(
+      makeCtx({ calendarId: 'cal-work', eventId: 'evt', visibility: 'secret' }, { updateEvent }),
+    );
+
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toContain('visibility');
+    expect(updateEvent).not.toHaveBeenCalled();
+  });
+});
+
+
 describe('CalendarUpdateEventHandler -- conferencing (#2536)', () => {
   it('sends Nylas autocreate: {} and the canonical provider', async () => {
     const updateEvent = vi.fn().mockResolvedValue(makeEvent({ id: 'evt' }));

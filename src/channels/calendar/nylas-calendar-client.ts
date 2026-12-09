@@ -149,6 +149,8 @@ interface NylasRawEvent {
   status?: string;
   calendarId?: string;
   busy?: boolean;
+  /** Nylas `visibility`: `default` (Google only), `public`, or `private`. */
+  visibility?: string;
   metadata?: Record<string, string>;
   // Recurring events: masters carry `recurrence`; expanded instances carry
   // `masterEventId` and `originalStartTime` (unix seconds).
@@ -206,6 +208,11 @@ export interface NylasCalendarEvent {
   status: string;
   calendarId: string;
   busy: boolean;
+  /**
+   * Who can read the event's title and details. Present when Nylas reports it
+   * (`default`, `public`, or `private`). Omitted when the provider sends nothing.
+   */
+  visibility?: string;
   /** Arbitrary string key/value pairs attached to the event by Curia (e.g. `{ "curia-hold": "true" }`). Null when absent. */
   metadata: Record<string, string> | null;
   /** RFC 5545 RRULE/EXDATE/RDATE lines. Present only on a recurring series' master event. */
@@ -226,6 +233,23 @@ export interface NylasFreeBusyResult {
     endTime: number;
     status: string;
   }>;
+}
+
+/** Nylas event visibility. `default` is valid for Google only. */
+export const EVENT_VISIBILITIES = ['default', 'public', 'private'] as const;
+export type EventVisibility = (typeof EVENT_VISIBILITIES)[number];
+
+export function parseEventVisibility(
+  raw: unknown,
+): { ok: true; visibility?: EventVisibility } | { ok: false; error: string } {
+  if (raw === undefined || raw === null) return { ok: true };
+  if (typeof raw === 'string' && (EVENT_VISIBILITIES as readonly string[]).includes(raw)) {
+    return { ok: true, visibility: raw as EventVisibility };
+  }
+  return {
+    ok: false,
+    error: "visibility must be 'default', 'private', or 'public'. Omit it to leave the calendar's own setting.",
+  };
 }
 
 export type NylasRsvpStatus = 'yes' | 'no' | 'maybe';
@@ -249,6 +273,12 @@ export interface CreateEventInput {
   status?: string;
   /** Whether the event should block calendar time. Defaults to true in Nylas. */
   busy?: boolean;
+  /**
+   * Who can read the title and details. `private` shows others only "busy".
+   * `default` is Google-only (the calendar's own sharing); Microsoft and EWS
+   * reject it. Omit to leave the provider's current value unchanged.
+   */
+  visibility?: EventVisibility;
   /** RFC 5545 RRULE/EXDATE/RDATE lines that make this a recurring series. */
   recurrence?: string[];
   /**
@@ -512,6 +542,7 @@ export class NylasCalendarClient {
       if (event.metadata) requestBody.metadata = event.metadata;
       if (event.status) requestBody.status = event.status;
       if (typeof event.busy === 'boolean') requestBody.busy = event.busy;
+      if (event.visibility) requestBody.visibility = event.visibility;
 
       const response = await this.nylas.events.create({
         identifier: this.grantId,
@@ -567,6 +598,7 @@ export class NylasCalendarClient {
       if (changes.metadata) requestBody.metadata = changes.metadata;
       if (changes.status) requestBody.status = changes.status;
       if (typeof changes.busy === 'boolean') requestBody.busy = changes.busy;
+      if (changes.visibility) requestBody.visibility = changes.visibility;
 
       const queryParams: UpdateEventQueryParams = { calendarId };
       if (notifyAttendees !== undefined) {
@@ -806,6 +838,7 @@ export class NylasCalendarClient {
       status: evt.status ?? 'confirmed',
       calendarId: evt.calendarId ?? '',
       busy: evt.busy ?? true,
+      ...(evt.visibility ? { visibility: evt.visibility } : {}),
       metadata: evt.metadata ?? null,
       // Included only when present, so one-off events read exactly as before.
       ...(evt.recurrence && evt.recurrence.length > 0 ? { recurrence: evt.recurrence } : {}),
