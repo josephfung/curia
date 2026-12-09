@@ -964,10 +964,9 @@ export class ExecutionLayer {
     toolName: string,
     manifest: ToolManifest,
     input: Record<string, unknown>,
-    extras?: Parameters<typeof buildActionDescription>[3],
   ): string {
     const tracker = this.verification?.tracker;
-    return buildActionDescription(toolName, manifest, tracker ? tracker.scrubDeep(input) : input, extras);
+    return buildActionDescription(toolName, manifest, tracker ? tracker.scrubDeep(input) : input);
   }
 
   /**
