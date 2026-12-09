@@ -46,6 +46,7 @@ const MARKDOWN_CASES: Array<[string, string, string]> = [
   ['nested list markers lose their indent', '- top\n  - nested', 'top\nnested'],
   ['numbered lists keep their numbers', '1. **One**\n2. Two', '1. One\n2. Two'],
   ['a bullet list of labels reads as labelled lines', '- **Urgent** — needs you today\n- **Handled** — done for you', 'Urgent: needs you today\nHandled: done for you'],
+  ['a fence on a list-marker line stays verbatim (#2897)', '- ```\n**a**\n```\n**b**', '```\n**a**\n```\nb'],
   ['a horizontal rule is dropped', 'Above\n---\nBelow', 'Above\n\nBelow'],
   ['a dangling bold marker is dropped', '**Urgent needs you', 'Urgent needs you'],
   ['an asterisk used as multiplication stays', '5 * 3 = 15', '5 * 3 = 15'],
