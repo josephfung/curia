@@ -63,7 +63,6 @@ const MARKDOWN_CASES: Array<[string, string, string]> = [
   ['a Unicode bullet stays', '• Urgent\n• Handled', '• Urgent\n• Handled'],
   ['nested dash bullets stay', '- - item', '- - item'],
   ['bold around a bullet leaves the bullet', '**- first**', '- first'],
-  ['a backslash escape', '\\*not\\*', '\\not\\'],
   ['a bullet in front of a fence does not open it', '- ```\n**a**\n```\n**b**', '- ```\na\n```\n**b**'],
   ['prose after a fenced block is still converted', '```js\nconst x = 1;\n```\n**Done** — thanks.', '```js\nconst x = 1;\n```\nDone, thanks.'],
 ];
@@ -112,6 +111,22 @@ const LINK_CASES: Array<[string, string, string]> = [
   ['brackets that are not a link stay', 'Item [1] and arr[0](x) stay', 'Item [1] and arr[0](x) stay'],
   ['a link inside a code span stays', 'Type `[a](https://example.com)` as written', 'Type `[a](https://example.com)` as written'],
 ];
+
+// Left out of the idempotence check on purpose: an escape's output is the literal
+// character, which a second pass would read as markdown. Nothing runs the pass twice.
+const ESCAPE_CASES: Array<[string, string, string]> = [
+  ['an escaped asterisk keeps its asterisk', '\\*not\\* final', '*not* final'],
+  ['an escaped underscore keeps its underscore', 'use 5\\_000', 'use 5_000'],
+  ['escaped brackets are not a link', '\\[a\\](https://example.com)', '[a](https://example.com)'],
+  ['a backslash before a letter stays', 'C:\\Users\\sam', 'C:\\Users\\sam'],
+  ['a backslash inside a code span stays', 'Type `\\*` here', 'Type `\\*` here'],
+];
+
+describe('toPlainChatText — backslash escapes', () => {
+  it.each(ESCAPE_CASES)('%s', (_name, input, expected) => {
+    expect(toPlainChatText(input)).toBe(expected);
+  });
+});
 
 describe('toPlainChatText — markdown links', () => {
   it.each(LINK_CASES)('%s', (_name, input, expected) => {

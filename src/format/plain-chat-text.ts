@@ -44,6 +44,14 @@ function parkCode(text: string, park: (span: string) => string): string {
 }
 
 /**
+ * A backslash escape (`\*`, `\_`, `\[`): CommonMark's way to write a markdown character
+ * literally. The backslash goes and the character is parked, so `\*not\*` reads `*not*`
+ * instead of losing its asterisks to the emphasis rule. Any ASCII punctuation may be
+ * escaped; `\U` in a Windows path is not an escape and stays.
+ */
+const ESCAPE = /\\([!-/:-@[-`{-~])/g;
+
+/**
  * A URL may hold `*`, `__` or a dash. It does not end in a marker or sentence punctuation,
  * so `**https://x.com/a**` keeps its link intact and loses its bold.
  */
@@ -60,7 +68,10 @@ const MARKDOWN_LINK =
  * Convert LLM-authored chat text to plain text for a channel that renders none of it:
  * markdown emphasis and headings are removed, list bullets stay, and each em dash is
  * replaced with the punctuation a person would have typed. En dashes are left alone
- * (number ranges). Running it twice gives the same text as running it once.
+ * (number ranges). Running it twice gives the same text as running it once, except on a
+ * backslash escape: `\*not\*` becomes `*not*`, which a second pass reads as emphasis.
+ * Nothing runs the pass on its own output (the gateway and the runtime each convert the
+ * model's original text), so the reader seeing `*not*` wins.
  */
 export function toPlainChatText(input: string): string {
   const parked: string[] = [];
@@ -69,6 +80,8 @@ export function toPlainChatText(input: string): string {
     return `${PARK_OPEN}${parked.length - 1}${PARK_CLOSE}`;
   };
   const text = parkCode(input.replace(SENTINELS, '').replace(/\r\n?/g, '\n'), park)
+    // After code, so a backslash inside a code span stays as written.
+    .replace(ESCAPE, (_m, ch: string) => park(ch))
     .replace(MARKDOWN_LINK, (_m, label: string, url: string) => (label.trim() === url ? url : `${label} (${url})`))
     // A URL may run straight into a parked code span: keep that span's text, not its placeholder.
     .replace(URL_SPAN, (url) => park(url.replace(PLACEHOLDER, (_m, idx: string) => parked[Number(idx)] ?? '')));
