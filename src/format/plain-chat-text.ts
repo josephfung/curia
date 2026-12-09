@@ -37,8 +37,7 @@ const end = (node: Nodes): number => node.position!.end.offset!;
  */
 export function toPlainChatText(input: string): string {
   const source = input.replace(/\r\n?/g, '\n');
-  const edits: Array<{ start: number; end: number; text: string }> = [];
-  const texts: Array<{ node: Text; block: Nodes }> = [];
+  const [edits, texts]: [Array<{ start: number; end: number; text: string }>, Array<{ node: Text; block: Nodes }>] = [[], []];
   const cut = (from: number, to: number, text = ''): void => void edits.push({ start: from, end: to, text });
   // code, inlineCode and html have no children and no case: their text stays as written.
   const visit = (node: Nodes, block: Nodes): void => {
@@ -72,10 +71,11 @@ export function toPlainChatText(input: string): string {
   const tree = fromMarkdown(source, { extensions: [gfmAutolinkLiteral()], mdastExtensions: [autolinks] });
   visit(tree, tree);
   // Deleted markers count as nothing when deciding whether a dash opens or ends a line.
-  const deleted = (i: number): boolean => edits.some((e) => e.text === '' && i >= e.start && i < e.end);
+  const gone = new Uint8Array(source.length);
+  for (const e of edits) if (e.text === '') gone.fill(1, e.start, e.end);
   // A blockquote's `>` opening a continuation line is a line prefix, not words.
   const blank = (from: number, to: number, quote = false): boolean => {
-    for (let i = from; i < to; i++) if (!/\s/.test(source[i]!) && !(quote && source[i] === '>') && !deleted(i)) return false;
+    for (let i = from; i < to; i++) if (!/\s/.test(source[i]!) && !(quote && source[i] === '>') && !gone[i]) return false;
     return true;
   };
   for (const { node, block } of texts) {
