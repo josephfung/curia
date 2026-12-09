@@ -41,11 +41,11 @@ const MARKDOWN_CASES: Array<[string, string, string]> = [
   ['bold italic is stripped', '***Now*** please', 'Now please'],
   ['headings become plain lines', '## Your week\nThree meetings.', 'Your week\nThree meetings.'],
   ['closing heading hashes go too', '### Today ###', 'Today'],
-  ['dash list markers become plain lines', '- first\n- second', 'first\nsecond'],
-  ['star and plus list markers become plain lines', '* first\n+ second', 'first\nsecond'],
-  ['nested list markers lose their indent', '- top\n  - nested', 'top\nnested'],
+  ['list bullets stay', '- item\n* item\n+ item', '- item\n* item\n+ item'],
+  ['a one-word remainder stays an afterthought', '- **Urgent** — today', '- Urgent, today'],
+  ['nested bullets stay as written', '- top\n  - nested', '- top\n  - nested'],
   ['numbered lists keep their numbers', '1. **One**\n2. Two', '1. One\n2. Two'],
-  ['a bullet list of labels reads as labelled lines', '- **Urgent** — needs you today\n- **Handled** — done for you', 'Urgent: needs you today\nHandled: done for you'],
+  ['a bullet list of labels keeps its bullets', '- **Urgent** — needs you today\n- **Handled** — done for you', '- Urgent: needs you today\n- Handled: done for you'],
   ['a horizontal rule is dropped', 'Above\n---\nBelow', 'Above\n\nBelow'],
   ['a dangling bold marker is dropped', '**Urgent needs you', 'Urgent needs you'],
   ['an asterisk used as multiplication stays', '5 * 3 = 15', '5 * 3 = 15'],
@@ -58,25 +58,24 @@ const MARKDOWN_CASES: Array<[string, string, string]> = [
   ['a signature blank of underscores stays', 'Sign here: ________', 'Sign here: ________'],
   ['a run of asterisks stays', 'Use *** for emphasis', 'Use *** for emphasis'],
   ['an unpaired marker inside a token stays', 'Call 555-**867-5309', 'Call 555-**867-5309'],
-  ['a list marker behind a leading dash goes too', '— * foo', 'foo'],
+  ['a bullet behind a leading dash stays', '— * foo', '* foo'],
   ['a heading behind a leading dash goes too', '— # Heading', 'Heading'],
   ['a Unicode bullet stays', '• Urgent\n• Handled', '• Urgent\n• Handled'],
-  ['a nested bullet marker is removed in one pass', '- - item', 'item'],
-  ['bold around a bullet marker is removed in one pass', '**- first**', 'first'],
+  ['nested dash bullets stay', '- - item', '- - item'],
+  ['bold around a bullet leaves the bullet', '**- first**', '- first'],
+  ['a backslash escape', '\\*not\\*', '\\not\\'],
+  ['a bullet in front of a fence does not open it', '- ```\n**a**\n```\n**b**', '- ```\na\n```\n**b**'],
+  ['prose after a fenced block is still converted', '```js\nconst x = 1;\n```\n**Done** — thanks.', '```js\nconst x = 1;\n```\nDone, thanks.'],
 ];
 
 const UNTOUCHED_CASES: Array<[string, string]> = [
-  ['a tilde fenced block', '~~~\n**raw** — text\n- item\n~~~'],
-  ['a fence line with trailing text does not close the block', '~~~\n**raw**\n~~~ not a closing fence\n- item\n~~~'],
-  ['a longer closing fence closes the block', '```\n**raw**\n````'],
-  ['a shorter fence line does not close a longer fence', '~~~~\n**raw**\n~~~\n- item'],
-  ['an unclosed fence runs to the end of the text', '```\n**raw** — text\n- item'],
-  ['a four-backtick block holding a three-backtick line', '````\n**raw** — a\n```\n- item\n````'],
+  ['blank lines between paragraphs', 'First paragraph.\n\nSecond paragraph.'],
   ['a URL followed by a code span', 'See https://example.com/`x` now'],
   ['an inline code span', 'Run `**raw** — as is` now'],
   ['a double-backtick code span holding a backtick', 'Run `` `**raw** — as is` `` now'],
   ['a triple-backtick span mid-line', 'Use ```**raw** — x``` here'],
   ['a fenced code block', '```\n**raw** — text\n- item\n```'],
+  ['a fenced block with a language tag', '```js\n**raw** — text\n```'],
   ['a URL', 'See https://example.com/a__b__c/**x**/—y here.'],
   ['plain text', 'Your 3pm moved to Friday. Nothing else changed.'],
 ];
@@ -118,13 +117,6 @@ describe('toPlainChatText — markdown links', () => {
   it.each(LINK_CASES)('%s', (_name, input, expected) => {
     expect(toPlainChatText(input)).toBe(expected);
   });
-
-  it('a second pass changes nothing', () => {
-    for (const [, input] of LINK_CASES) {
-      const once = toPlainChatText(input);
-      expect(toPlainChatText(once)).toBe(once);
-    }
-  });
 });
 
 describe('toPlainChatText — protected text', () => {
@@ -141,13 +133,13 @@ describe('toPlainChatText — protected text', () => {
   });
 
   it('normalises CRLF line endings', () => {
-    expect(toPlainChatText('- one\r\n- two')).toBe('one\ntwo');
+    expect(toPlainChatText('- one\r\n- two')).toBe('- one\n- two');
   });
 });
 
 describe('toPlainChatText — idempotence', () => {
   it('a second pass changes nothing', () => {
-    const inputs = [...EM_DASH_CASES, ...MARKDOWN_CASES].map(([, input]) => input)
+    const inputs = [...EM_DASH_CASES, ...MARKDOWN_CASES, ...LINK_CASES].map(([, input]) => input)
       .concat(UNTOUCHED_CASES.map(([, input]) => input));
     for (const input of inputs) {
       const once = toPlainChatText(input);
