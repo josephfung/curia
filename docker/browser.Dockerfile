@@ -51,7 +51,7 @@ RUN set -eu; \
 
 # Runtime stage. Debian slim rather than node: only the egress proxy runs Node, and it
 # needs the binary alone.
-FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 
 # Chromium's system libraries and fonts, from Patchright's own list for this Debian
 # release (install-deps), so the list moves with the Chromium build. Node and
