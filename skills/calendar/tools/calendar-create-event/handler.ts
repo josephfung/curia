@@ -41,6 +41,9 @@ const DECLARED_INPUTS = [
 /** How far either side of the booking the offer's other holds are looked for: the whole hold horizon, so no sibling is out of reach. */
 const HOLD_SEARCH_PADDING_MS = HOLD_MAX_LEAD_DAYS * 24 * 60 * 60 * 1000;
 
+/** The invite is already sent when cleanup starts, so it gets well under the manifest's 30 s timeout: a slow cleanup must not turn a booking into a failure. */
+const HOLD_RELEASE_BUDGET_MS = 12_000;
+
 export class CalendarCreateEventHandler implements ToolHandler {
   async execute(ctx: ToolContext): Promise<ToolResult> {
     if (!ctx.calendarRouter) {
@@ -167,6 +170,7 @@ export class CalendarCreateEventHandler implements ToolHandler {
         criteria: { startTime: Math.floor(startMs / 1000), endTime: Math.floor(endMs / 1000) },
         releaseOverlapping: true,
         anchorAttendees: attendeeAddresses,
+        deadlineMs: Date.now() + HOLD_RELEASE_BUDGET_MS,
       });
       warnings.push(...released.releaseWarnings);
 

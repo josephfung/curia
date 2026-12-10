@@ -8,6 +8,7 @@ import {
   CURIA_HOLD_KEY,
   buildHoldDescription,
   buildHoldMetadata,
+  isHoldAnchor,
   isHoldBookedElsewhere,
   extractConversationRef,
   findHoldsByConversationRef,
@@ -445,6 +446,22 @@ describe('isHoldBookedElsewhere (#2871)', () => {
     expect(isHoldBookedElsewhere(hold, [invite('noreply', 'stranger@other.example')], emails, own)).toBe(false);
     expect(isHoldBookedElsewhere(hold, [invite('yes', 'stranger@other.example')], emails, own)).toBe(true);
     expect(isHoldBookedElsewhere(hold, [invite('noreply', 'ceo@example.test')], emails, own)).toBe(true);
+  });
+
+  it('matches a counterpart listed only as the organizer of an accepted invite', () => {
+    const own = new Set(['ceo@example.test']);
+    const invite = (status: string) => ({
+      ...meeting('ceo@example.test', { status }),
+      organizerEmail: 'pat@counterpart.example',
+    });
+    expect(isHoldBookedElsewhere(hold, [invite('yes')], emails, own)).toBe(true);
+    expect(isHoldBookedElsewhere(hold, [invite('noreply')], emails, own)).toBe(false);
+  });
+
+  it('never matches a webmail domain by domain alone (#2871)', () => {
+    const webmail = { ...hold, metadata: { [CURIA_HOLD_KEY]: 'true', 'contact-domain': 'gmail.com' } };
+    expect(isHoldBookedElsewhere(webmail, [meeting('friend@gmail.com')], new Set())).toBe(false);
+    expect(isHoldAnchor(webmail, 'friend@gmail.com', new Set(), (d) => d === 'gmail.com')).toBe(false);
   });
 
   it('never takes one of the principal\'s own addresses for the contact', () => {

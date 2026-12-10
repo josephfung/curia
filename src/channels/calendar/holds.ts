@@ -8,6 +8,8 @@
 // from the DB or Nylas layers. It operates only on plain values so it can be
 // tested without mocks and imported by any layer that needs to identify holds.
 
+import { isNonOrgDomain } from '../../contacts/non-org-domains.js';
+
 // The metadata key that marks a Nylas event as a Curia hold.
 // Stored as a string 'true' because Nylas metadata values must be strings.
 export const CURIA_HOLD_KEY = 'curia-hold';
@@ -377,7 +379,13 @@ export function isHoldBookedElsewhere(
       || own.some((p) => p.status === 'yes')
       || (!organizer && own.length === 0);
     if (!committed) return false;
-    return (e.participants ?? []).some((p) => {
+    // The counterpart may be listed only as the organizer (providers normalise it apart from
+    // the participants), so the organizer is matched like an attendee who has not declined.
+    const counterparts = [
+      ...(organizer ? [{ email: organizer, status: null as string | null | undefined }] : []),
+      ...(e.participants ?? []),
+    ];
+    return counterparts.some((p) => {
       const email = p.email?.trim().toLowerCase();
       return Boolean(email) && p.status !== 'no' && !ownAddresses.has(email!) && isHoldContact(hold, email!, contactEmails);
     });
@@ -389,11 +397,18 @@ export function isHoldBookedElsewhere(
  * the hold's `contact-id`) when there are any, else an address at the hold's
  * `contact-domain`. With neither, nothing is.
  */
-export function isHoldContact(hold: HoldLike, email: string, contactEmails: ReadonlySet<string>): boolean {
+export function isHoldContact(
+  hold: HoldLike,
+  email: string,
+  contactEmails: ReadonlySet<string>,
+  sharedDomain: (domain: string) => boolean = isNonOrgDomain,
+): boolean {
   const address = email.trim().toLowerCase();
   if (contactEmails.size > 0) return contactEmails.has(address);
+  // A domain-only hold matches by organisation, so a webmail or otherwise shared domain
+  // (which names no one organisation) never matches.
   const domain = normalizeContactDomain(hold.metadata?.['contact-domain']);
-  return domain !== null && normalizeContactDomain(address) === domain;
+  return domain !== null && !sharedDomain(domain) && normalizeContactDomain(address) === domain;
 }
 
 /**
@@ -410,7 +425,7 @@ export function isHoldAnchor(
   contactEmails: ReadonlySet<string>,
   sharedDomain: (domain: string) => boolean,
 ): boolean {
-  if (isHoldContact(hold, email, contactEmails)) return true;
+  if (isHoldContact(hold, email, contactEmails, sharedDomain)) return true;
   const domain = normalizeContactDomain(email);
   if (domain === null || sharedDomain(domain)) return false;
   const holdDomains = [hold.metadata?.['contact-domain'], ...contactEmails].map((v) => normalizeContactDomain(v));
