@@ -136,6 +136,34 @@ describe('turnActionLine (#2914)', () => {
     );
   });
 
+  it('shortens quoted text, never an id or a wake time, when a line must be cut', () => {
+    const wake = '2026-12-11T16:00:00-05:00';
+    const task = turnActionLine(
+      'task-create',
+      { title: 'Follow up on shared drive access approval', wake_at: wake },
+      { success: true, data: { task_id: TASK_ID } },
+    )!;
+    const specialistLines = [task, task.replace('created', 'updated'), task.replace('created', 'completed')];
+    const delegated = turnActionLine(
+      'delegate',
+      { agent: 'research-analyst', task: `Chase the drive access request with IT and set reminders ${'x'.repeat(60)}` },
+      { success: true, data: { agent: 'research-analyst', failed: true, actions: specialistLines } },
+    )!;
+    expect(delegated.length).toBeLessThanOrEqual(240);
+    expect(delegated).toMatch(/^FAILED partway, some of it done: delegate to research-analyst "Chase the /);
+    // The task reference keeps its id and full wake; the lines that do not fit whole are counted.
+    expect(delegated).toContain(`created task ${TASK_ID} "`);
+    expect(delegated).toContain(`, wake ${wake}; and 2 more)`);
+
+    // A specialist line already cut inside its quote is closed and shortened, not cut again blind.
+    const hold = turnActionLine(
+      'delegate',
+      { agent: 'calendar', task: 'Hold time' },
+      { success: true, data: { agent: 'calendar', actions: [`placed calendar hold h1 "${'q'.repeat(150)}…`] } },
+    )!;
+    expect(hold).toMatch(/^delegated to calendar "Hold time" \(calendar did: placed calendar hold h1 "q+…"\)$/);
+  });
+
   it('marks a refused delegation failed and a timed-out one as still running', () => {
     expect(turnActionLine('delegate', { agent: 'calendar', task: 'x' }, { success: true, data: { in_flight: true, blocked: true } }))
       .toBe('FAILED, not done: delegate to calendar "x"');

@@ -1184,11 +1184,15 @@ export class DelegateHandler implements ToolHandler {
       const doneActions = err instanceof Error ? (err as Error & { actions?: unknown }).actions : undefined;
       if (Array.isArray(doneActions) && doneActions.length > 0) {
         // Same shape as a structured failure: the coordinator must see what was already done (#2914).
+        // reason and retryable make it one the runtime's failure handling parses. Not retryable:
+        // some of the work is done, so a whole retry would repeat it.
         return {
           success: true,
           data: {
             agent,
             failed: true,
+            reason: 'api_error',
+            retryable: false,
             message: nextStep ? `${message.replace(/[.\s]+$/, '')}. ${nextStep}` : message,
             actions: doneActions,
           },
