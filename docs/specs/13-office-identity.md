@@ -542,7 +542,9 @@ text is read. These ids are shown, never held on.
 block does not yet cover is held once, not run: the next model call has that recipient's
 section and rewrites the message before calling again. A recipient is held at most once, so
 one the block cannot show does not loop, and an id the next block would drop for lack of room
-is not held. For the send and draft tools (`email-send`, `email-reply`, `email-draft-save`,
+is not held. A message to more people than the block can show (six, less the inbound
+sender) is not held at all (#2881): no block covers them all, so a hold would only change which
+ones it shows. For the send and draft tools (`email-send`, `email-reply`, `email-draft-save`,
 `signal-send`, `sms-send`, `slack-send`, `ceo-inbox-draft-compose`, `ceo-inbox-draft-reply`,
 `ceo-inbox-draft-edit`), `SendRecipientResolver` (`src/drafting/send-recipients.ts`) adds the
 recipients the input does not name: a raw address through the contact's email identity (never

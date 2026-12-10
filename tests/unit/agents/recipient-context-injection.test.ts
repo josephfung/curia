@@ -654,6 +654,46 @@ describe('recipient context injection (#2753)', () => {
     expect(recipientsFor).not.toHaveBeenCalled();
   });
 
+  it('does not hold a message to more people than the block can show (#2881)', async () => {
+    const mem = entityMemory();
+    const sam = await samContact(mem);
+    const source = new RecipientContextAssembler({
+      contactService: { getContact: async (id) => (id === SAM ? sam : undefined) },
+      entityMemory: mem,
+      principalContactId: null,
+      logger: createSilentLogger(),
+    });
+    const team = Array.from({ length: 7 }, (_, i) => `00000000-0000-4000-8000-00000000000${i}`);
+    for (const to of [team, team.slice(0, 6)]) {
+      let calls = 0;
+      const provider: LLMProvider = {
+        id: 'mock',
+        chat: async () => {
+          calls += 1;
+          if (calls > 2) return text('Sent.');
+          return {
+            type: 'tool_use' as const,
+            toolCalls: [{ id: `call-${calls}`, name: 'email-send', input: { to, subject: 'Late', body: 'Two minutes late.' } }],
+            usage: USAGE,
+            provenance: PROVENANCE,
+          };
+        },
+      };
+      const invoke = vi.fn(async () => ({ success: true, data: {} }));
+      const { bus } = runtime('coordinator', provider, { invoke } as unknown as ExecutionLayer, source);
+      await bus.publish('dispatch', createAgentTask({
+        agentId: 'coordinator',
+        conversationId: `conv-team-${to.length}`,
+        channelId: 'email',
+        senderId: 'principal@example.com',
+        content: 'Tell the stand-up I am late.',
+        parentEventId: 'parent-1',
+      }));
+      // Seven recipients exceed the block's six: both sends run. Six fit: the first is held.
+      expect(invoke).toHaveBeenCalledTimes(to.length > 6 ? 2 : 1);
+    }
+  });
+
   it('holds every call in the round that first names an uncovered recipient, then runs them all the next round', async () => {
     const ROBIN = '33333333-3333-4333-8333-333333333333';
     const mem = entityMemory();
