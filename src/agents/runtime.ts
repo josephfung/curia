@@ -1,4 +1,5 @@
 import type { LLMProvider, LLMResponse, LLMUsage, Message, ToolDefinition, LLMCallProvenance } from './llm/provider.js';
+import { historyCacheSegments } from './llm/provider.js';
 import {
   llmResponseAsStream,
   runStreamingToolLoop,
@@ -2318,8 +2319,9 @@ export class AgentRuntime {
     // provider never sees an orphaned prompt; the current user is appended below.
     const history = historyForLlm(rawHistory);
 
+    // The summary row is marked `extended`, so a new summary leaves the base prompt cached (#2831).
     const budgetedHistory = ctxBudget.allocateHistory(
-      history.map(t => ({ role: t.role, content: t.content }) as Message),
+      historyCacheSegments(history.map(t => ({ role: t.role, content: t.content }) as Message)),
     );
     if (history.length > 0 && budgetedHistory.length === 0) {
       logger.warn(

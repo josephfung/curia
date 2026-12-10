@@ -108,6 +108,18 @@ export interface Message {
   cacheSegment?: SystemCacheSegment;
 }
 
+/**
+ * Mark the system rows of stored conversation history `extended`. The only
+ * such row is working memory's `[Conversation summary]`, which is rewritten
+ * every time the conversation compacts. Left as `base`, it is joined into the
+ * stable system prompt's cached block, and each new summary re-writes the whole
+ * prompt cache (#2831). Every path that turns history into provider messages
+ * calls this.
+ */
+export function historyCacheSegments(history: readonly Message[]): Message[] {
+  return history.map((m): Message => (m.role === 'system' ? { ...m, cacheSegment: 'extended' } : m));
+}
+
 export interface LLMUsage {
   inputTokens: number;
   outputTokens: number;

@@ -34,6 +34,7 @@ import type { OutboundContextService } from '../../dispatch/outbound-context.js'
 import type { IntentChecker } from '../../intent/intent-check.js';
 import type { Logger } from '../../logger.js';
 import type { LLMProvider, Message, ToolCall, ToolDefinition } from '../../agents/llm/provider.js';
+import { historyCacheSegments } from '../../agents/llm/provider.js';
 import { DATE_RESOLVE_GUARDRAIL } from '../../agents/prompts/date-resolve-guardrail.js';
 import { VOICE_ASYNC_OFFRAMP_GUIDANCE } from '../../agents/prompts/voice-async-offramp.js';
 import { TurnDateResolveTracker } from '../../agents/delegate-brief-date-validation.js';
@@ -150,10 +151,11 @@ function isHardTtsFailure(err: unknown): boolean {
  * Collapse consecutive same-role turns and drop a trailing unpaired `user`
  * turn so the next utterance (or greeting cue) is appended onto a
  * provider-safe prefix (#1767 / #1776). String-only: voice history never
- * stores content-block arrays.
+ * stores content-block arrays. The working-memory summary row is marked
+ * `extended`, so a new summary leaves the base prompt cached (#2831).
  */
 function spokenHistoryForLlm(turns: Array<{ role: Message['role']; content: string }>): Message[] {
-  return historyForLlm(turns);
+  return historyCacheSegments(historyForLlm(turns));
 }
 
 /** Join two pieces of one spoken utterance; either may be empty. */

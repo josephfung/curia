@@ -254,7 +254,8 @@ describe('AgentRuntime', () => {
     const provider = createMockProvider('Response 2');
     const memory = WorkingMemory.createInMemory();
 
-    // Seed conversation history
+    // Seed conversation history, led by the summary row compaction leaves.
+    await memory.addTurn('conv-1', 'coordinator', { role: 'system', content: '[Conversation summary]\nEarlier.' });
     await memory.addTurn('conv-1', 'coordinator', { role: 'user', content: 'First message' });
     await memory.addTurn('conv-1', 'coordinator', { role: 'assistant', content: 'First response' });
 
@@ -292,8 +293,11 @@ describe('AgentRuntime', () => {
         ]),
       }),
     );
-    const msgs = (provider.chat as ReturnType<typeof vi.fn>).mock.calls[0]![0].messages as Array<{ role: string; content: string }>;
+    const msgs = (provider.chat as ReturnType<typeof vi.fn>).mock.calls[0]![0].messages as Array<{ role: string; content: string; cacheSegment?: string }>;
     expectUserPrompt(lastUserContent(msgs), 'Second message');
+    // The summary changes at each compaction, so it stays out of the base cached block (#2831).
+    expect(msgs.find(m => m.content === '[Conversation summary]\nEarlier.')?.cacheSegment).toBe('extended');
+    expect(msgs[0]!.cacheSegment).toBeUndefined();
   });
 
   it('calls entityMemory.resetRateLimit() after task completes (success path)', async () => {
