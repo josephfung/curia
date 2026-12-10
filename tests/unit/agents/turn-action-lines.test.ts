@@ -66,6 +66,8 @@ describe('turnActionLine (#2914)', () => {
   it('records a Slack send by recipient, never its text', () => {
     expect(turnActionLine('slack-send', { recipient: 'principal', message: 'secret body' }, { success: true, data: {} }))
       .toBe('sent a Slack message to principal');
+    expect(turnActionLine('web-send', { recipient: 'principal', message: 'secret body' }, { success: true, data: {} }))
+      .toBe('sent an app message to principal');
   });
 
   it('records a task update\'s changes, not the note text', () => {
