@@ -86,6 +86,8 @@ interface SpecialistReply {
   gateRefusals?: string[];
   /** Contacts the specialist's contact tools returned (`agent.response.lookedUpContactIds`, #2881). */
   lookedUpContactIds?: string[];
+  /** The specialist's action record (`agent.response.actions`, #2914). */
+  actions?: string[];
 }
 
 /** Rejected when a queued follow-up ends the wait (#2018). Not a specialist failure:
@@ -121,6 +123,8 @@ interface StructuredDelegateFailure {
   delegateConversationId?: string;
   /** Timeout only (#1799): the wait that elapsed, in ms — sets the handle's TTL floor. */
   waitTimeoutMs?: number;
+  /** What the specialist did before it failed (`agent.response.actions`, #2914). */
+  actions?: string[];
 }
 
 function isStructuredDelegateFailure(err: unknown): err is StructuredDelegateFailure {
@@ -859,7 +863,7 @@ export class DelegateHandler implements ToolHandler {
               // LLM failure, budget exhaustion). Reject so the catch block returns
               // { success: false } or a structured failure result when reason is present.
               if (responseEvent.payload.isError) {
-                const { errorType, reason, retryable } = responseEvent.payload;
+                const { errorType, reason, retryable, actions } = responseEvent.payload;
                 if (reason !== undefined && retryable !== undefined) {
                   reject({
                     __structuredDelegateFailure: true,
@@ -867,6 +871,7 @@ export class DelegateHandler implements ToolHandler {
                     reason,
                     retryable,
                     ...(errorType !== undefined && { errorType }),
+                    ...(actions !== undefined && actions.length > 0 && { actions }),
                   } satisfies StructuredDelegateFailure);
                   return;
                 }
@@ -894,6 +899,7 @@ export class DelegateHandler implements ToolHandler {
                   sends: responseEvent.payload.sends,
                   gateRefusals: responseEvent.payload.gateRefusals,
                   lookedUpContactIds: responseEvent.payload.lookedUpContactIds,
+                  actions: responseEvent.payload.actions,
                 });
               }
             }
@@ -923,7 +929,7 @@ export class DelegateHandler implements ToolHandler {
       // catch. Both leave the specialist running. A specialist that reports
       // reason 'timeout' does not, and retaining the claim would block the
       // conversation until the sweep re-delivered the answer.
-      const [{ content: response, sends, gateRefusals, lookedUpContactIds }] = await Promise.all([
+      const [{ content: response, sends, gateRefusals, lookedUpContactIds, actions }] = await Promise.all([
         responsePromise,
         ctx.bus.publish('dispatch', taskEvent),
       ]);
@@ -1098,6 +1104,9 @@ export class DelegateHandler implements ToolHandler {
           // From the specialist's contact-tool results, not its text (#2881): the delegating
           // writer's recipient block shows these contacts before it writes.
           ...(lookedUpContactIds?.length ? { lookedUpContactIds } : {}),
+          // What the specialist did, as its runtime recorded it (#2914). The coordinator's
+          // own action record folds these into the line for this delegation.
+          ...(actions !== undefined && actions.length > 0 ? { actions } : {}),
         },
       };
     } catch (err) {
@@ -1152,6 +1161,8 @@ export class DelegateHandler implements ToolHandler {
               delegate_conversation_id: err.delegateConversationId,
             }),
             ...(err.waitTimeoutMs !== undefined && { wait_timeout_ms: err.waitTimeoutMs }),
+            // A failed run may still have done some of the work (#2914).
+            ...(err.actions !== undefined && { actions: err.actions }),
             // Only a failure the coordinator may retry; the rest are escalated (#1860).
             ...(err.retryable && err.reason !== 'timeout' ? failureNextStep(err.agent) : {}),
           },

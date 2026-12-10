@@ -240,6 +240,13 @@ interface AgentResponsePayload {
    */
   activatedSkills?: string[];
   /**
+   * The task's action record (#2914): one code-built line per side-effecting tool call,
+   * capped, the same lines stored on its working-memory turn. Set on responses that end
+   * the tool-use loop without an error, only when there was one. The delegate skill hands
+   * them to the coordinator so its own record of the delegation says what the specialist did.
+   */
+  actions?: string[];
+  /**
    * Set by the agent runtime when it detects a no-reply sentinel (or a near-miss)
    * in the model output. Dispatch honours this the same way it honours the
    * in-band `NO_REPLY` token. Other `agent.response` subscribers (scheduler,

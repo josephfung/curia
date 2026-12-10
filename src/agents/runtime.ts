@@ -28,6 +28,8 @@ import { createHash } from 'node:crypto';
 import { buildLlmArchiveResponse } from '../audit/llm-archive-response.js';
 import type { Logger } from '../logger.js';
 import type { WorkingMemory } from '../memory/working-memory.js';
+import { capTurnActionLines } from '../memory/turn-actions.js';
+import { turnActionLine } from './turn-action-lines.js';
 import { historyForLlm, llmFailurePairing, llmFailureTurnContent, LLM_FAILURE_USER_MESSAGE } from '../memory/llm-failure-turn.js';
 import { renderBudgetExhaustedVerificationReply } from './prompts/verification-block.js';
 import { buildOtherTurnViews, renderOtherTurnsBlock, showsHandoffGuidance, type OtherTurnView } from './prompts/other-turns-block.js';
@@ -1641,8 +1643,13 @@ export class AgentRuntime {
      * scheduled job is not marked completed.
      */
     let pendingIdentityMismatch: AgentError | null = null;
+    // The turn's action record (#2914): one code-built line per side-effecting call,
+    // stored with the reply so the next turn sees what this one already did. On the
+    // handoff too: a turn that ends in an error has still done its work.
+    const turnActionLines: string[] = [];
     const budgetHandoff = {
       conversationId,
+      actionLines: turnActionLines,
       skillsCalled,
       failedSkills,
       failedSkillsOmittedRef: { count: 0 as number },
@@ -2927,7 +2934,11 @@ export class AgentRuntime {
               });
 
               if (memory) {
-                await memory.addTurn(conversationId, agentId, { role: 'assistant', content: clarificationContent }, {
+                await memory.addTurn(conversationId, agentId, {
+                  role: 'assistant',
+                  content: clarificationContent,
+                  actions: capTurnActionLines(turnActionLines),
+                }, {
                   channelId: turnChannelId,
                   summarize: TURN_SUMMARIZE,
                 });
@@ -2990,7 +3001,11 @@ export class AgentRuntime {
               }
 
               if (memory) {
-                await memory.addTurn(conversationId, agentId, { role: 'assistant', content: plainTextForChannel(turnChannelId, escalationContent) }, {
+                await memory.addTurn(conversationId, agentId, {
+                  role: 'assistant',
+                  content: plainTextForChannel(turnChannelId, escalationContent),
+                  actions: capTurnActionLines(turnActionLines),
+                }, {
                   channelId: turnChannelId,
                   summarize: TURN_SUMMARIZE,
                 });
@@ -3383,6 +3398,8 @@ export class AgentRuntime {
           }
 
           bullpenToolTouches.push(toBullpenToolTouch(toolCall.name, skillInput, result));
+          const actionLine = turnActionLine(toolCall.name, skillInput, result);
+          if (actionLine) turnActionLines.push(actionLine);
 
           // Publish tool.result for audit trail
           // Published by agent layer on behalf of the execution layer —
@@ -4244,7 +4261,11 @@ export class AgentRuntime {
         // Stored as the channel shows it (#2886): plain text on Signal and SMS, so the next
         // turn does not copy markdown and em dashes the principal never saw.
         const stored = plainTextForChannel(turnChannelId, prepared.content);
-        await memory.addTurn(conversationId, agentId, { role: 'assistant', content: stored }, {
+        await memory.addTurn(conversationId, agentId, {
+          role: 'assistant',
+          content: stored,
+          actions: capTurnActionLines(turnActionLines),
+        }, {
           channelId: turnChannelId,
           summarize: TURN_SUMMARIZE,
         });
@@ -4270,6 +4291,8 @@ export class AgentRuntime {
       ...(principalNote !== undefined && { principalNote }),
       ...failedSkillsPayload(),
       ...(modelActivatedSkills.length > 0 && { activatedSkills: [...modelActivatedSkills] }),
+      // Also on an error fallback: what the turn did before failing is still done.
+      ...(turnActionLines.length > 0 && { actions: capTurnActionLines(turnActionLines) }),
       parentEventId: taskEvent.id,
     });
     try {
@@ -4721,6 +4744,7 @@ export class AgentRuntime {
       skillsCalled: string[];
       failedSkills: Array<{ name: string; error: string }>;
       failedSkillsOmittedRef: { count: number };
+      actionLines?: readonly string[];
       boundTaskCtx: BoundTaskContext | null;
       memory?: WorkingMemory;
       sliceCostTracker?: { usd: number };
@@ -4977,6 +5001,7 @@ export class AgentRuntime {
       skillsCalled: string[];
       failedSkills: Array<{ name: string; error: string }>;
       failedSkillsOmittedRef: { count: number };
+      actionLines?: readonly string[];
       boundTaskCtx: BoundTaskContext | null;
       memory?: WorkingMemory;
       sliceCostTracker?: { usd: number };
@@ -5003,6 +5028,7 @@ export class AgentRuntime {
       skillsCalled: string[];
       failedSkills: Array<{ name: string; error: string }>;
       failedSkillsOmittedRef: { count: number };
+      actionLines?: readonly string[];
       boundTaskCtx: BoundTaskContext | null;
       memory?: WorkingMemory;
       sliceCostTracker?: { usd: number };
@@ -5025,6 +5051,7 @@ export class AgentRuntime {
           budget,
           reason,
           handoff.sliceCostTracker?.usd,
+          handoff.actionLines,
         );
         return;
       }
@@ -5110,8 +5137,10 @@ export class AgentRuntime {
     budget: ErrorBudget,
     reason: 'maxTurns',
     sliceCostUsd?: number,
+    actionLines: readonly string[] = [],
   ): Promise<void> {
     const { agentId, logger } = this.config;
+    const actions = capTurnActionLines(actionLines);
     logger.info(
       { agentId, taskId, done: checkpoint.done, total: checkpoint.total, budget, reason, sliceCostUsd },
       'Resumable task hit turn budget — pausing from last checkpoint',
@@ -5124,7 +5153,7 @@ export class AgentRuntime {
     });
 
     if (memory) {
-      await memory.addTurn(conversationId, agentId, { role: 'assistant', content }, {
+      await memory.addTurn(conversationId, agentId, { role: 'assistant', content, actions }, {
         channelId: taskEvent.payload.channelId,
         summarize: TURN_SUMMARIZE,
       });
@@ -5139,6 +5168,7 @@ export class AgentRuntime {
         failedSkills: [...failedSkills],
         ...(failedSkillsOmitted > 0 && { failedSkillsOmitted }),
       }),
+      ...(actions.length > 0 && { actions }),
       parentEventId: taskEvent.id,
     });
     await this.publishAgentResponse(taskEvent, responseEvent);
@@ -5231,6 +5261,7 @@ export class AgentRuntime {
     handoff?: {
       failedSkills: Array<{ name: string; error: string }>;
       failedSkillsOmittedRef: { count: number };
+      actionLines?: readonly string[];
     },
     /** User-facing text replacing the generic failure message (#2201). */
     content: string = LLM_FAILURE_USER_MESSAGE,
@@ -5247,10 +5278,13 @@ export class AgentRuntime {
             }),
           }
         : {};
+    // What the turn did before it failed is still done (#2914).
+    const actions = capTurnActionLines(handoff?.actionLines ?? []);
     const responseEvent = createAgentResponse({
       agentId,
       conversationId,
       content,
+      ...(actions.length > 0 && { actions }),
       // Mark as an error response so consumers (e.g. the delegate skill) can distinguish
       // a failure from a real specialist result and surface it as { success: false }.
       isError: true,
@@ -5263,7 +5297,7 @@ export class AgentRuntime {
     // error reply — maybeSummarize inside addTurn can issue an LLM call (#1767).
     // Must not throw: a memory failure here would re-enter handleTask's catch
     // and double-publish.
-    await this.persistLlmFailureTurn(conversationId, taskEvent.payload.content, taskEvent.payload.channelId, content);
+    await this.persistLlmFailureTurn(conversationId, taskEvent.payload.content, taskEvent.payload.channelId, content, actions);
   }
 
   /**
@@ -5337,6 +5371,7 @@ export class AgentRuntime {
     expectedUserContent: string,
     channelId: string,
     message: string = LLM_FAILURE_USER_MESSAGE,
+    actions: readonly string[] = [],
   ): Promise<void> {
     const { memory, agentId, logger } = this.config;
     if (!memory) return;
@@ -5357,6 +5392,7 @@ export class AgentRuntime {
       await memory.addTurn(conversationId, agentId, {
         role: 'assistant',
         content: llmFailureTurnContent(message),
+        actions,
       }, {
         channelId,
         summarize: TURN_SUMMARIZE,

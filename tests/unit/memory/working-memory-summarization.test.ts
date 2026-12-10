@@ -207,6 +207,40 @@ describe('WorkingMemory — context summarization', () => {
     expect(promptContent).not.toContain('_curia_protocol');
   });
 
+  it('carries archived action records onto the summary row (#2914)', async () => {
+    const now = new Date('2026-01-01T12:00:00Z');
+    const archivedRows = [
+      { id: makeId(0), role: 'system', content: '[Conversation summary]\nolder', created_at: now, actions: ['created task t0 "Old"'] },
+      { id: makeId(1), role: 'user', content: 'share later', created_at: new Date(now.getTime() + 1000), actions: null },
+      {
+        id: makeId(2),
+        role: 'assistant',
+        content: 'I will check back.',
+        created_at: new Date(now.getTime() + 2000),
+        actions: ['created task t1 "Follow up", wake 16:00', 'and 2 more action(s) not listed'],
+      },
+    ];
+    const queryHandler = (sql: string): QueryResult<unknown> => {
+      const normalized = sql.replace(/\s+/g, ' ').trim();
+      if (normalized.startsWith('SELECT COUNT(*)')) return { rows: [{ count: '21' }] };
+      if (normalized.startsWith('SELECT id, role, content, created_at')) return { rows: archivedRows };
+      if (normalized.startsWith('SELECT created_at')) return { rows: [{ created_at: new Date(now.getTime() + 3000) }] };
+      return { rows: [] };
+    };
+    const pool = buildMockPool(queryHandler);
+    const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never;
+    const config: SummarizationConfig = { threshold: 20, keepWindow: 10, provider: buildMockProvider(), model: 'm' };
+    const memory = WorkingMemory.createWithPostgres(pool, logger, config);
+    await memory.addTurn(CONV, AGENT, { role: 'user', content: 'Trigger turn' });
+
+    const client = await (pool as unknown as { connect(): Promise<{ query: MockedFunction<() => unknown> }> }).connect();
+    const insert = client.query.mock.calls.find(
+      (c) => ((c as unknown[])[0] as string).startsWith('INSERT INTO working_memory'),
+    ) as unknown as [string, unknown[]];
+    // $6: the carried lines, oldest first, without the stale overflow line.
+    expect(insert[1][5]).toEqual(['created task t0 "Old"', 'created task t1 "Follow up", wake 16:00']);
+  });
+
   it('archives old turns and inserts synthetic summary in a transaction', async () => {
     const toArchiveCount = 11;
     const { pool, mockProvider } = buildPool(21, toArchiveCount);

@@ -9,6 +9,7 @@ import {
 } from '../db/resilience.js';
 import { rewriteLlmFailureTurns } from './llm-failure-turn.js';
 import { isUuid } from '../util/uuid.js';
+import { carryForwardActionLines, expandTurnActions } from './turn-actions.js';
 import {
   CONTACT_RECENT_HISTORY_MAX_TURNS,
   normalizeAddTurnAttribution,
@@ -46,6 +47,13 @@ export interface ConversationTurn {
    * the flag to keep the follow-up grouped with the turn it joined.
    */
   injected?: true;
+  /**
+   * Side-effecting actions Curia took in this turn, one code-built line each
+   * (#2914). Set on assistant rows and on summary rows that carried them
+   * forward. Stored in their own column, never in `content`, so they cannot
+   * reach a channel. `getHistory` shows them as a system row after the turn.
+   */
+  actions?: readonly string[];
 }
 
 /**
@@ -57,6 +65,7 @@ function conversationTurnFromStored(
   role: string,
   content: string,
   injectedIntoTaskId: string | null | undefined,
+  actions?: readonly string[] | null,
 ): ConversationTurn {
   const turn: ConversationTurn = {
     role: role as ConversationTurn['role'],
@@ -64,6 +73,9 @@ function conversationTurnFromStored(
   };
   if (isUuid(injectedIntoTaskId)) {
     turn.injected = true;
+  }
+  if (actions && actions.length > 0) {
+    turn.actions = [...actions];
   }
   return turn;
 }
@@ -74,6 +86,8 @@ export interface GetHistoryOptions {
    * Skip {@link rewriteLlmFailureTurns} and return stored protocol envelopes.
    * Default false — new call sites see the user-facing error text.
    * Opt-out must be visible at the call site (`{ raw: true }`).
+   * Raw turns also keep action records on `actions` instead of expanding
+   * them into system rows (#2914).
    */
   raw?: boolean;
 }
@@ -176,7 +190,8 @@ export class WorkingMemory {
     // summarization, and new readers never see the raw marker (#1775). Callers
     // that must inspect storage (persist pairing, diagnostics, tests) pass `{ raw: true }`.
     if (options?.raw) return turns;
-    return rewriteLlmFailureTurns(turns);
+    // Each turn's action record follows it as a system row (#2914).
+    return expandTurnActions(rewriteLlmFailureTurns(turns));
   }
 
   /**
@@ -234,6 +249,11 @@ export class WorkingMemory {
   async drainSummarization(timeoutMs = 5_000): Promise<void> {
     await this.backend.drainSummarization(timeoutMs);
   }
+}
+
+/** Column value for a turn's action record: null when it has none (#2914). */
+function storedActions(turn: ConversationTurn): string[] | null {
+  return turn.actions && turn.actions.length > 0 ? [...turn.actions] : null;
 }
 
 /**
@@ -381,9 +401,9 @@ class PostgresBackend implements StorageBackend {
       if (attribution.createdAt) {
         await this.pool.query(
           `INSERT INTO working_memory (
-             conversation_id, agent_id, role, content, expires_at, sender_contact_id, channel_id, synthetic, created_at, injected_into_task_id
+             conversation_id, agent_id, role, content, expires_at, sender_contact_id, channel_id, synthetic, created_at, injected_into_task_id, actions
            )
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
           [
             conversationId,
             agentId,
@@ -395,14 +415,15 @@ class PostgresBackend implements StorageBackend {
             attribution.synthetic,
             attribution.createdAt,
             attribution.injectedIntoTaskId,
+            storedActions(turn),
           ],
         );
       } else {
         await this.pool.query(
           `INSERT INTO working_memory (
-             conversation_id, agent_id, role, content, expires_at, sender_contact_id, channel_id, synthetic, injected_into_task_id
+             conversation_id, agent_id, role, content, expires_at, sender_contact_id, channel_id, synthetic, injected_into_task_id, actions
            )
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
           [
             conversationId,
             agentId,
@@ -413,6 +434,7 @@ class PostgresBackend implements StorageBackend {
             attribution.channelId,
             attribution.synthetic,
             attribution.injectedIntoTaskId,
+            storedActions(turn),
           ],
         );
       }
@@ -593,9 +615,10 @@ class PostgresBackend implements StorageBackend {
         role: string;
         content: string;
         injected_into_task_id: string | null;
+        actions: string[] | null;
       }>(
-        `SELECT role, content, injected_into_task_id FROM (
-           SELECT role, content, injected_into_task_id, created_at
+        `SELECT role, content, injected_into_task_id, actions FROM (
+           SELECT role, content, injected_into_task_id, actions, created_at
            FROM working_memory
            WHERE conversation_id = $1
              AND agent_id = $2
@@ -610,6 +633,7 @@ class PostgresBackend implements StorageBackend {
         row.role,
         row.content,
         row.injected_into_task_id,
+        row.actions,
       ));
     } catch (err) {
       if (isDbUnavailableError(err)) {
@@ -797,8 +821,14 @@ class PostgresBackend implements StorageBackend {
     // Fetch the oldest toArchiveCount active rows in chronological order.
     // Existing synthetic summary turns (role = 'system') are included so the new
     // summary absorbs prior summaries rather than leaving orphaned ones behind.
-    const turnsResult = await this.pool.query<{ id: string; role: string; content: string; created_at: Date }>(
-      `SELECT id, role, content, created_at
+    const turnsResult = await this.pool.query<{
+      id: string;
+      role: string;
+      content: string;
+      created_at: Date;
+      actions: string[] | null;
+    }>(
+      `SELECT id, role, content, created_at, actions
        FROM working_memory
        WHERE conversation_id = $1
          AND agent_id = $2
@@ -813,6 +843,11 @@ class PostgresBackend implements StorageBackend {
       return;
     }
 
+    // Action records are carried forward in code, not left to the summarizer,
+    // so a task or wake created many turns ago is still visible (#2914). Prior
+    // summary rows are in this window, so their carried lines merge in too.
+    const carriedActions = carryForwardActionLines(turnsToArchive.map((t) => t.actions));
+
     // Build the summarization prompt from the turns being archived.
     // Prior summaries (system role) are labelled distinctly so the LLM carries them forward.
     // This path reads the archive window via raw SQL (oldest N, not getHistory),
@@ -826,12 +861,21 @@ class PostgresBackend implements StorageBackend {
       })
       .join('\n\n');
 
-    if (!transcript.trim()) {
+    if (!transcript.trim() && carriedActions.length === 0) {
       // An all-empty window (or one that rewrites to nothing) must still be
       // archived so it is not reprocessed, but must not be sent to the
       // summariser — that would store a hallucinated summary as real history.
       const archiveIds = turnsToArchive.map((t) => t.id);
       await withDbRetry(() => this.archiveTurnsOnly(archiveIds));
+      return;
+    }
+
+    if (!transcript.trim()) {
+      // Nothing to condense, but the action lines must survive the archive.
+      const archiveIds = turnsToArchive.map((t) => t.id);
+      await withDbRetry(() =>
+        this.persistSummary(conversationId, agentId, archiveIds, '(no conversation text)', carriedActions),
+      );
       return;
     }
 
@@ -876,6 +920,7 @@ class PostgresBackend implements StorageBackend {
         agentId,
         archiveIds,
         summaryContent,
+        carriedActions,
       ),
     );
   }
@@ -898,6 +943,7 @@ class PostgresBackend implements StorageBackend {
     agentId: string,
     archiveIds: string[],
     summaryContent: string,
+    actions: readonly string[],
   ): Promise<void> {
     // The synthetic summary is inserted 1ms before the oldest *kept* turn so that
     // chronological ordering places it at the head of the active window.
@@ -940,9 +986,16 @@ class PostgresBackend implements StorageBackend {
         ? new Date(Date.now() + this.ttlDays * 24 * 60 * 60 * 1000)
         : null;
       await client.query(
-        `INSERT INTO working_memory (conversation_id, agent_id, role, content, created_at, expires_at)
-         VALUES ($1, $2, 'system', $3, $4, $5)`,
-        [conversationId, agentId, `[Conversation summary]\n${summaryContent}`, summaryTimestamp, summaryExpiresAt],
+        `INSERT INTO working_memory (conversation_id, agent_id, role, content, created_at, expires_at, actions)
+         VALUES ($1, $2, 'system', $3, $4, $5, $6)`,
+        [
+          conversationId,
+          agentId,
+          `[Conversation summary]\n${summaryContent}`,
+          summaryTimestamp,
+          summaryExpiresAt,
+          actions.length > 0 ? [...actions] : null,
+        ],
       );
 
       await client.query('COMMIT');
@@ -983,7 +1036,7 @@ class PostgresBackend implements StorageBackend {
  * Does not implement summarization — use integration tests for end-to-end coverage.
  */
 class InMemoryBackend implements StorageBackend {
-  private store = new Map<string, ContactRecentSourceTurn[]>();
+  private store = new Map<string, Array<ContactRecentSourceTurn & { actions: string[] | null }>>();
   private seq = 0;
 
   private key(conversationId: string, agentId: string): string {
@@ -1010,6 +1063,7 @@ class InMemoryBackend implements StorageBackend {
       archived: false,
       synthetic: attribution.synthetic,
       injectedIntoTaskId: attribution.injectedIntoTaskId,
+      actions: storedActions(turn),
       seq: this.seq++,
     });
     this.store.set(k, turns);
@@ -1022,6 +1076,7 @@ class InMemoryBackend implements StorageBackend {
       row.role,
       row.content,
       row.injectedIntoTaskId,
+      row.actions,
     ));
     if (maxTurns && visible.length > maxTurns) {
       // Return the last N turns (most recent), preserving chronological order

@@ -88,6 +88,11 @@ describeIf('migration 106 and agent.task.input_injected (#2018)', () => {
     );
     expect(column.rows).toEqual([{ is_nullable: 'YES', data_type: 'text' }]);
 
+    // The scratch schema stops at 106, but the round trip runs today's WorkingMemory,
+    // which also writes the columns later migrations added to working_memory:
+    // `actions` (137, #2914). Added here as that migration adds it.
+    await pool.query('ALTER TABLE working_memory ADD COLUMN IF NOT EXISTS actions text[] NULL');
+
     // No sender_contact_id: that column has a foreign key, and this case is
     // about the host-task column, not contact rows.
     const memory = WorkingMemory.createWithPostgres(pool, logger);

@@ -192,7 +192,8 @@ describe('resolved entity continuity (#1818)', () => {
     expect(composedBody).not.toContain('last name to be confirmed');
     expect(describeUnresolvedIdentity(composedBody, ['Joseph Fung', 'Xiaopu Chen'])).toBeNull();
 
-    const history = await memory.getHistory('conv-xiaopu', 'coordinator');
+    // Stored rows: getHistory's default adds each turn's action record as a system row (#2914).
+    const history = await memory.getHistory('conv-xiaopu', 'coordinator', { raw: true });
     expect(history.map(turn => turn.role)).toEqual(['user', 'assistant', 'user', 'assistant', 'user', 'assistant']);
     expect(history.some(turn => turn.content.includes('<resolved_entities>'))).toBe(false);
 
