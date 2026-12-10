@@ -274,10 +274,11 @@ describe('otherTurnContactId', () => {
 });
 
 describe('cross-turn hold marker', () => {
-  it('marks a result by identity without changing its shape', () => {
+  it('marks a result with a structured errorType that survives a copy (#2937)', () => {
     const held = markCrossTurnHold({ success: false, error: 'held' });
-    expect(held).toEqual({ success: false, error: 'held' });
-    expect(isCrossTurnHold(held)).toBe(true);
+    expect(held).toEqual({ success: false, error: 'held', errorType: 'CROSS_TURN_HOLD' });
+    expect(isCrossTurnHold({ ...held })).toBe(true);
     expect(isCrossTurnHold({ success: false, error: 'held' })).toBe(false);
+    expect(isCrossTurnHold({ success: false, error: 'held', errorType: 'POLICY_HOLD' })).toBe(false);
   });
 });

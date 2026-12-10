@@ -18,6 +18,10 @@ export type ErrorType =
   // refusal, a blocked recipient). Not a fault: the console counts it as "held for you",
   // never as a hiccup (#2587). Not retryable — the same call meets the same rule.
   | 'POLICY_HOLD'
+  // The runtime paused the call for the agent's own loop (a recipient-context hold, a
+  // cross-turn backstop hold); the model re-issues it. Not an outcome: the activity feed and
+  // the Hiccups tile skip it, and it never counts against the error budget (#2937).
+  | 'CROSS_TURN_HOLD'
   | 'UNKNOWN';               // fallback — something unexpected
 
 export interface AgentError {

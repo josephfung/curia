@@ -279,6 +279,67 @@ describe('projectActivity', () => {
     });
   });
 
+  describe('cross-turn holds (#2937)', () => {
+    const HELD = {
+      success: false as const,
+      error: 'Not run: recipient context for this contact is added before your next step.',
+      errorType: 'CROSS_TURN_HOLD',
+    };
+    const DRAFT_INPUT = { reply_to_message_id: 'm', body: 'b' };
+    const DRAFTED = { success: true as const, data: { to: [{ email: 'john@example.com' }] } };
+    const named = ctx({ name: (ref) => (ref === 'email:john@example.com' ? 'John Doe' : null) });
+
+    it('renders a held call followed by a successful retry as only the retry', () => {
+      const root = task('t1');
+      const children = [
+        ...toolCall('t1', 'ceo-inbox-draft-reply', DRAFT_INPUT, HELD),
+        ...toolCall('t1', 'ceo-inbox-draft-reply', DRAFT_INPUT, DRAFTED),
+      ];
+      const retryOnly = toolCall('t1', 'ceo-inbox-draft-reply', DRAFT_INPUT, DRAFTED);
+      const item = projectActivity(rows([root], children), named)[0]!;
+      const expected = projectActivity(rows([root], retryOnly), named)[0]!;
+      expect(item.headline).toBe('drafted a reply to John Doe');
+      expect(item.details).toEqual(expected.details);
+      expect(item.outcome).toBe('success');
+    });
+
+    it('drops a job whose only call was held and that sent no reply', () => {
+      const root = task('t1');
+      const children = [
+        ...toolCall('t1', 'ceo-inbox-draft-reply', DRAFT_INPUT, HELD),
+        response('t1', 'NO_REPLY', { suppressDelivery: true }),
+      ];
+      expect(projectActivity(rows([root], children), named)).toEqual([]);
+    });
+
+    it('drops a scheduled job whose only call was held, instead of "no action needed"', () => {
+      const jobId = '0b8f2f8e-1f7a-4c3e-9a51-3f0e2a1d4c56';
+      const root = task('t1', { agentId: 'ceo-inbox', channelId: 'scheduler' }, { conversationId: `scheduler:${jobId}:run-1` });
+      const children = toolCall('t1', 'ceo-inbox-draft-reply', DRAFT_INPUT, HELD);
+      expect(projectActivity(rows([root], children), ctx({ ...named, jobLabel: () => 'Inbox triage' }))).toEqual([]);
+    });
+
+    it('keeps a scheduled job that was held and then failed genuinely as a failure', () => {
+      const jobId = '0b8f2f8e-1f7a-4c3e-9a51-3f0e2a1d4c56';
+      const root = task('t1', { agentId: 'ceo-inbox', channelId: 'scheduler' }, { conversationId: `scheduler:${jobId}:run-1` });
+      const children = [
+        ...toolCall('t1', 'ceo-inbox-draft-reply', DRAFT_INPUT, HELD),
+        ...toolCall('t1', 'ceo-inbox-draft-reply', DRAFT_INPUT, { success: false, error: HELD.error }),
+      ];
+      const items = projectActivity(rows([root], children), ctx({ ...named, jobLabel: () => 'Inbox triage' }));
+      expect(items).toHaveLength(1);
+      expect(items[0]!.outcome).toBe('failed');
+    });
+
+    it('still shows a genuine failure of the same tool as a failure', () => {
+      const root = task('t1');
+      const children = toolCall('t1', 'ceo-inbox-draft-reply', DRAFT_INPUT, { success: false, error: HELD.error });
+      const item = projectActivity(rows([root], children), named)[0]!;
+      expect(item.headline).toMatch(/^couldn't /);
+      expect(item.outcome).toBe('failed');
+    });
+  });
+
   it('marks a job failed when its only action failed', () => {
     const root = task('t1');
     const children = toolCall('t1', 'calendar-create-event', { title: 'Lunch' }, { success: false, error: 'conflict' });
