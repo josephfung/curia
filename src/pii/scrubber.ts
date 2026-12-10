@@ -1,6 +1,9 @@
 // pii/scrubber.ts — synchronous PII scrubber for error strings and log output.
 //
-// Uses regex patterns extracted from openredaction at module-load time. Keeping
+// Uses regex patterns extracted from openredaction at module-load time. We depend on
+// @openredaction/core (zero dependencies) rather than the `openredaction` umbrella
+// package, which also pulls in its unused express, react and server adapter
+// packages. Only `allPatterns` is used, and core exports it. Keeping
 // the scrubber synchronous is a deliberate choice — it plugs into
 // sanitizeOutput() and sanitizeMessage(), which are both sync. Making those async
 // would cascade through the entire error normalization path.
@@ -12,7 +15,7 @@
 // false-positive on UUID segments (e.g. "0000-0000-0000-0001" looks like a card
 // number). We protect UUIDs before scrubbing and restore them after.
 
-import { allPatterns as _allPatterns } from 'openredaction';
+import { allPatterns as _allPatterns } from '@openredaction/core';
 
 /** A compiled PII pattern ready for synchronous scrubbing. */
 export interface PiiPattern {
