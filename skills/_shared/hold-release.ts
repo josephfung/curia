@@ -100,8 +100,6 @@ async function principalAddresses(ctx: ToolContext, tool: string): Promise<strin
  *
  * @param opts.criteria         Refs and/or the booked slot's start/end (Unix seconds) to recover the ref from
  * @param opts.releaseOverlapping  Also delete holds overlapping criteria's slot that carry no ref
- * @param opts.deadlineMs       Epoch ms after which no listing is awaited and no hold is deleted
- *                              (a warning says so), keeping the cleanup inside the tool's timeout
  * @param opts.anchorAttendees  When set, a hold overlapping the slot gives the conversation ref
  *                              only if its contact is among these addresses: a meeting booked
  *                              over another offer's hold releases that hold, not the offer
@@ -111,7 +109,7 @@ export async function releaseConversationHolds(
   tool: string,
   targets: RoutedCalendar[],
   window: { start: string; end: string },
-  opts: { criteria: HoldMatchCriteria; releaseOverlapping?: boolean; anchorAttendees?: readonly string[]; deadlineMs?: number },
+  opts: { criteria: HoldMatchCriteria; releaseOverlapping?: boolean; anchorAttendees?: readonly string[] },
 ): Promise<ConversationHoldRelease> {
   const releasedHolds: string[] = [];
   const releaseWarnings: string[] = [];
@@ -120,26 +118,10 @@ export async function releaseConversationHolds(
   // Every calendar is listed first, and one conversation ref is recovered from all of them:
   // a ref recovered per calendar could anchor on a different overlapping hold on each, and
   // release holds of more than one conversation.
-  // The calendars are listed in parallel, each raced against the deadline (when one is set).
-  const deadline = opts.deadlineMs;
-  const timeLeft = (): number => (deadline === undefined ? Infinity : deadline - Date.now());
+  // The calendars are listed in parallel.
   const outcomes = await Promise.all(targets.map(async (target) => {
     try {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const pending = listForHolds(target, window);
-      const result = Number.isFinite(timeLeft())
-        ? await Promise.race([
-            pending,
-            new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), Math.max(0, timeLeft())); }),
-          ]).finally(() => clearTimeout(timer))
-        : await pending;
-      if (result === null) {
-        // The listing keeps running unobserved; swallow its late rejection.
-        pending.catch(() => undefined);
-        ctx.log.warn({ mailboxId: target.mailboxId }, `${tool}: hold listing ran out of time`);
-        releaseWarnings.push(`Listing calendar ${target.calendarId} ran out of time, so holds from this offer may still be on it.`);
-        return null;
-      }
+      const result = await listForHolds(target, window);
       if (!result.complete) {
         ctx.log.warn({ mailboxId: target.mailboxId, count: result.events.length }, `${tool}: hold listing incomplete`);
         releaseWarnings.push(`Not every event on calendar ${target.calendarId} could be listed, so some holds from this offer may still be on it.`);
@@ -163,38 +145,18 @@ export async function releaseConversationHolds(
 
   let anchorPool = allEvents;
   if (opts.anchorAttendees) {
-    const anchorAttendees = opts.anchorAttendees;
-    const anchored: NylasCalendarEvent[] = [];
-    const findAnchors = async (): Promise<void> => {
-      const cache = new Map<string, Set<string> | null>();
-      const own = await principalAddresses(ctx, tool);
-      // The principal's own domain and webmail providers name no one organisation. When the
-      // principal's mailboxes cannot be read, no domain anchors (fail closed).
-      const sharedDomain = (d: string): boolean => own === null || isNonOrgDomain(d) || own.some((a) => normalizeContactDomain(a) === d);
-      const attendees = anchorAttendees.filter((a) => !own?.includes(a.trim().toLowerCase()));
-      for (const e of allEvents) {
-        if (!isHoldEvent(e) || !overlapsSlot(e)) continue;
-        const emails = await holdContactEmails(ctx, tool, e, cache);
-        if (emails !== null && attendees.some((a) => isHoldAnchor(e, a, emails, sharedDomain))) anchored.push(e);
-      }
-    };
-    // The mailbox and contact reads have no deadline of their own: raced against the cleanup
-    // deadline so a stalled database cannot outlast the tool's timeout after the booking succeeded.
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const pending = findAnchors();
-    const finished = Number.isFinite(timeLeft())
-      ? await Promise.race([
-          pending.then(() => true),
-          new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), Math.max(0, timeLeft())); }),
-        ]).finally(() => clearTimeout(timer))
-      : await pending.then(() => true);
-    if (!finished) {
-      pending.catch(() => undefined);
-      ctx.log.warn({}, `${tool}: hold anchor lookup ran out of time`);
-      releaseWarnings.push('Looking up the offer\'s holds ran out of time, so holds from this offer may still be on the calendar. The sweep will remove them.');
+    const cache = new Map<string, Set<string> | null>();
+    anchorPool = [];
+    const own = await principalAddresses(ctx, tool);
+    // The principal's own domain and webmail providers name no one organisation. When the
+    // principal's mailboxes cannot be read, no domain anchors (fail closed).
+    const sharedDomain = (d: string): boolean => own === null || isNonOrgDomain(d) || own.some((a) => normalizeContactDomain(a) === d);
+    const attendees = opts.anchorAttendees.filter((a) => !own?.includes(a.trim().toLowerCase()));
+    for (const e of allEvents) {
+      if (!isHoldEvent(e) || !overlapsSlot(e)) continue;
+      const emails = await holdContactEmails(ctx, tool, e, cache);
+      if (emails !== null && attendees.some((a) => isHoldAnchor(e, a, emails, sharedDomain))) anchorPool.push(e);
     }
-    // After a timeout the late lookup may still push; take a snapshot now.
-    anchorPool = finished ? anchored : [...anchored];
   }
   const ref = recoverConversationRef(anchorPool, criteria);
 
@@ -209,10 +171,6 @@ export async function releaseConversationHolds(
         // Deleting would email its attendees a cancellation; leave it for a person.
         releaseWarnings.push(`Hold ${hold.id} has attendees, so it was left in place to avoid emailing them a cancellation.`);
         ctx.log.warn({ mailboxId: target.mailboxId, holdId: hold.id }, `${tool}: matching hold has attendees, not releasing`);
-        continue;
-      }
-      if (timeLeft() <= 0) {
-        releaseWarnings.push(`Hold ${hold.id} was not released: cleanup ran out of time. The sweep will remove it.`);
         continue;
       }
       try {
