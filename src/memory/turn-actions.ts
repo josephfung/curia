@@ -48,8 +48,14 @@ export function sanitizeActionText(value: string, maxChars: number = MAX_LINE_CH
   // A lone surrogate in the input would make the JSONB audit insert fail: replace it.
   const flat = value.replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '�').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
   if (flat.length <= maxChars) return flat;
-  // Cut on a code-point boundary so an emoji at the cap is dropped whole, never split.
-  return `${Array.from(flat).slice(0, Math.max(0, maxChars - 1)).join('').trimEnd()}…`;
+  // Cut on a code-point boundary so an emoji at the cap is dropped whole, never split,
+  // and count UTF-16 units as the check above does, so the result never exceeds maxChars.
+  let cut = '';
+  for (const char of flat) {
+    if (cut.length + char.length > maxChars - 1) break;
+    cut += char;
+  }
+  return `${cut.trimEnd()}…`;
 }
 
 export function isOverflowLine(line: string): boolean {

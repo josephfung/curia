@@ -20,7 +20,12 @@ describe('turn action records (#2914)', () => {
 
   it('cuts on a code-point boundary and replaces a lone surrogate', () => {
     // The emoji straddles the cap: it is dropped whole, never split into a lone surrogate.
-    expect(sanitizeActionText(`${'a'.repeat(9)}😀bbb`, 11)).toBe(`${'a'.repeat(9)}😀…`);
+    // The cap counts UTF-16 units, as String#length does: an emoji takes two.
+    expect(sanitizeActionText(`${'a'.repeat(8)}😀bbb`, 11)).toBe(`${'a'.repeat(8)}😀…`);
+    expect(sanitizeActionText(`${'a'.repeat(9)}😀bbb`, 11)).toBe(`${'a'.repeat(9)}…`);
+    for (let n = 0; n < 12; n += 1) {
+      expect(sanitizeActionText(`${'a'.repeat(n)}${'😀'.repeat(8)}`, 11).length).toBeLessThanOrEqual(11);
+    }
     const split = sanitizeActionText(`${'a'.repeat(10)}😀bbb`, 11);
     expect(split).toBe(`${'a'.repeat(10)}…`);
     expect(sanitizeActionText('x\ud83dy')).toBe('x�y');

@@ -334,7 +334,10 @@ function fitLine(line: string, maxChars: number): string {
     const inner = longest[1]!;
     const keep = Math.max(QUOTE_MIN_CHARS, inner.length - (fitted.length - maxChars));
     const start = longest.index;
-    fitted = `${fitted.slice(0, start)}"${sanitizeActionText(inner, keep)}"${fitted.slice(start + longest[0].length)}`;
+    const shortened = `${fitted.slice(0, start)}"${sanitizeActionText(inner, keep)}"${fitted.slice(start + longest[0].length)}`;
+    // Each pass must make the line shorter, or the loop would never end.
+    if (shortened.length >= fitted.length) break;
+    fitted = shortened;
   }
   return sanitizeActionText(fitted, maxChars);
 }
