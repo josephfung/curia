@@ -159,7 +159,8 @@ describeIf('task-wake bindings of finished tasks (#2592)', () => {
       metadata: { [TASK_WAKE_TASK_ID_KEY]: id },
       expiresInHours: 96,
     });
-    const entryId = await tagged(taskId);
+    // Written by the agent, so its case is not guaranteed.
+    const entryId = await tagged(taskId.toUpperCase());
     const other = await tagged(otherTaskId);
 
     await taskRepo.completeTask(taskId, 'Booked');

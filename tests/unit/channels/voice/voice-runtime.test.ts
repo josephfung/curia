@@ -2506,19 +2506,25 @@ describe('VoiceRuntime opening greeting (#1596)', () => {
 
     it('makes no status claim when only stale or answered entries are active', async () => {
       const text = await greetingSystemText('g3', [
-        // The incident: a 6-hour-old question, superseded by a newer recap on the same task.
+        // The incident's shape: a question superseded by a newer recap on the same task.
+        // Both are inside the age limit, so only the supersede rule drops the question.
         entry({
           id: 'entry-stale',
           contentPreview: 'The payment drafts are sitting unsent.',
           metadata: { task_id: 'task-call' },
-          createdAt: new Date(Date.now() - 6 * 60 * 60 * 1000),
+          createdAt: new Date(Date.now() - 2 * 60 * 60 * 1000),
         }),
         entry({
           id: 'entry-recap',
           contentPreview: 'Recap: the reply is out.',
           expectedReply: null,
           metadata: { task_id: 'task-call' },
-          createdAt: new Date(Date.now() - 5 * 60 * 60 * 1000),
+          createdAt: new Date(Date.now() - 60 * 60 * 1000),
+        }),
+        entry({
+          id: 'entry-old',
+          contentPreview: 'Which invoice should I pay first?',
+          createdAt: new Date(Date.now() - 6 * 60 * 60 * 1000),
         }),
         entry({ id: 'entry-fyi', contentPreview: 'Google security alert.', expectedReply: null }),
       ]);
@@ -2530,6 +2536,7 @@ describe('VoiceRuntime opening greeting (#1596)', () => {
       expect(text).not.toContain('unsent');
       expect(text).not.toContain('reply is out');
       expect(text).not.toContain('security alert');
+      expect(text).not.toContain('invoice');
     });
   });
 

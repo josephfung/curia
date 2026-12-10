@@ -528,14 +528,14 @@ export class OutboundContextService {
    *
    * Not undone if the task is reopened: cleanupExpired deletes released rows at startup and
    * daily, so there is usually nothing left to restore. A reopened task that still needs
-   * the answer has to ask again.
+   * the answer has to ask again. Case-insensitive: an agent can write the id itself.
    */
   async releaseEntriesForTask(taskId: string): Promise<number> {
     const result = await this.pool.query(
       `UPDATE outbound_context
           SET released = true
         WHERE released = false AND expires_at > now()
-          AND metadata ->> $1::text = $2::text`,
+          AND lower(metadata ->> $1::text) = lower($2::text)`,
       [TASK_WAKE_TASK_ID_KEY, taskId],
     );
     const released = result.rowCount ?? 0;

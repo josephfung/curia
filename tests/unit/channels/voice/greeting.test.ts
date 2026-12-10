@@ -132,12 +132,12 @@ describe('greeting open questions (#2921)', () => {
 
   it('formats each open question with its age and JSON-encoded text', () => {
     const block = formatGreetingOpenQuestionsBlock(
-      [entry({ id: 'open', createdAt: hoursAgo(2), contentPreview: 'Book "the" call?\nThanks' })],
+      [entry({ id: 'open', createdAt: hoursAgo(2), contentPreview: 'Book "the" call?\nThanks', expectedReply: 'which\u2028slot' })],
       NOW,
     );
     expect(block).toBe([
       GREETING_OPEN_QUESTIONS_HEADING,
-      '- sent 2 hours ago via signal: "Book \\"the\\" call? Thanks"; still waiting for: "which slot to book"',
+      '- sent 2 hours ago via signal: "Book \\"the\\" call? Thanks"; still waiting for: "which slot"',
     ].join('\n'));
   });
 

@@ -138,6 +138,11 @@ export function selectGreetingOpenQuestions(
     .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
 }
 
+/** JSON-encode for the block, dropping line separators JSON.stringify leaves as-is (U+2028/9). */
+function encodeLine(value: string): string {
+  return JSON.stringify(value.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, ' '));
+}
+
 /**
  * The greeting's open-question block (#2921), or null when there is none. Each line carries
  * the entry's age. Message and expected reply are JSON strings: the preview can quote what
@@ -150,6 +155,6 @@ export function formatGreetingOpenQuestionsBlock(
   if (entries.length === 0) return null;
   const lines = entries.map(e =>
     `- sent ${timeAgo(e.createdAt, now.getTime())} via ${e.channelId}: ` +
-    `${JSON.stringify(e.contentPreview.replace(/\n/g, ' '))}; still waiting for: ${JSON.stringify(e.expectedReply)}`);
+    `${encodeLine(e.contentPreview)}; still waiting for: ${encodeLine(e.expectedReply ?? '')}`);
   return [GREETING_OPEN_QUESTIONS_HEADING, ...lines].join('\n');
 }
