@@ -875,7 +875,13 @@ export class DelegateHandler implements ToolHandler {
                   } satisfies StructuredDelegateFailure);
                   return;
                 }
-                reject(new Error(`Specialist '${agent}' encountered an error and could not complete the task`));
+                const failure = new Error(`Specialist '${agent}' encountered an error and could not complete the task`);
+                // No structured reason (e.g. empty text after tool use), but the specialist may
+                // still have done some of the work: carry its record to the catch block (#2914).
+                if (actions !== undefined && actions.length > 0) {
+                  (failure as Error & { actions?: string[] }).actions = actions;
+                }
+                reject(failure);
               } else {
                 const pausedPayload = parseExecutionPausedPayload(responseEvent.payload.content, ctx.log);
                 if (pausedPayload) {
@@ -1175,6 +1181,19 @@ export class DelegateHandler implements ToolHandler {
       ctx.log.error({ err, targetAgent: agent }, 'Delegation failed');
       // A failed tool result has only the error text, so the next step rides in it.
       const nextStep = delegateFailureNextStep(agent);
+      const doneActions = err instanceof Error ? (err as Error & { actions?: unknown }).actions : undefined;
+      if (Array.isArray(doneActions) && doneActions.length > 0) {
+        // Same shape as a structured failure: the coordinator must see what was already done (#2914).
+        return {
+          success: true,
+          data: {
+            agent,
+            failed: true,
+            message: nextStep ? `${message.replace(/[.\s]+$/, '')}. ${nextStep}` : message,
+            actions: doneActions,
+          },
+        };
+      }
       return { success: false, error: nextStep ? `${message.replace(/[.\s]+$/, '')}. ${nextStep}` : message };
     } finally {
       // Always clean up the timeout on any exit path. Unset when we returned

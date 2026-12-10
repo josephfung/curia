@@ -16,9 +16,12 @@ const AGENT = 'coordinator';
 describeIf('working memory action records (Postgres, #2914)', () => {
   let pool: pg.Pool;
 
+  let databaseValidated = false;
+
   beforeAll(async () => {
     pool = new pg.Pool({ connectionString: DATABASE_URL });
     await requireCuriaTestDatabase(pool);
+    databaseValidated = true;
   });
 
   beforeEach(async () => {
@@ -26,7 +29,8 @@ describeIf('working memory action records (Postgres, #2914)', () => {
   });
 
   afterAll(async () => {
-    await pool.query('DELETE FROM working_memory WHERE conversation_id = $1', [CONVERSATION]);
+    // Vitest runs this even when beforeAll threw: delete only from a database that passed the check.
+    if (databaseValidated) await pool.query('DELETE FROM working_memory WHERE conversation_id = $1', [CONVERSATION]);
     await pool.end();
   });
 
