@@ -8,6 +8,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { AnthropicProvider } from '../../../../src/agents/llm/anthropic.js';
 import { ModelRegistry } from '../../../../src/agents/llm/model-registry.js';
+import { historyCacheSegments } from '../../../../src/agents/llm/provider.js';
 import type { Message, ToolDefinition } from '../../../../src/agents/llm/provider.js';
 import { createSilentLogger } from '../../../../src/logger.js';
 import { formatAgendaPromptBlock } from '../../../../src/meetings/agenda-prompt.js';
@@ -144,5 +145,29 @@ describe('voice prompt cache prefix (#2831)', () => {
     expect(greeting.at(-1)!.text).toContain(VOICE_GREETING_INSTRUCTION);
     expect(greeting.at(-1)!.cache_control).toBeUndefined();
     expect(turn[1]!.text).toBe(`${CONTACT_RECENT}\n\n${PRIORITIES}`);
+  });
+
+  it('a new working-memory summary re-writes only the extended block, not the base block', async () => {
+    const at = new Date('2026-12-08T16:31:10Z');
+    const withSummary = (summary: string | null): Message[] => {
+      const turn = turnMessages({ at, recap: null });
+      const system = turn.slice(0, -1);
+      const user = turn.at(-1)!;
+      const history = historyCacheSegments([
+        ...(summary ? [{ role: 'system' as const, content: `[Conversation summary]\n${summary}` }] : []),
+        { role: 'user', content: 'earlier question' },
+        { role: 'assistant', content: 'earlier answer' },
+      ]);
+      return [...system, ...history, user];
+    };
+    const first = await systemSent(withSummary('They discussed the offsite.'));
+    const second = await systemSent(withSummary('They discussed the offsite and the budget.'));
+    const none = await systemSent(withSummary(null));
+
+    expect(second[0]).toEqual(first[0]);
+    expect(none[0]).toEqual(first[0]);
+    expect(first[0]!.text).not.toContain('[Conversation summary]');
+    expect(first[1]!.text).toBe(`${CONTACT_RECENT}\n\n${PRIORITIES}\n\n[Conversation summary]\nThey discussed the offsite.`);
+    expect(first[1]!.cache_control).toEqual({ type: 'ephemeral' });
   });
 });

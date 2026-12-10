@@ -1347,6 +1347,9 @@ describe('VoiceRuntime brain/context parity (#1551)', () => {
 
   it('sources spoken-turn context from working_memory, including turns persisted before this process', async () => {
     const wm = WorkingMemory.createInMemory();
+    // The summary row compaction leaves; it changes at each compaction, so it must
+    // not join the base cached block (#2831).
+    await wm.addTurn('voice:wm1', 'coordinator', { role: 'system', content: '[Conversation summary]\nEarlier: the offsite.' });
     // Turns persisted mid-call by a previous process — must not be silently dropped.
     await wm.addTurn('voice:wm1', 'coordinator', { role: 'user', content: 'remember the budget is 50k' });
     await wm.addTurn('voice:wm1', 'coordinator', { role: 'assistant', content: 'Noted: the budget is 50k.' });
@@ -1364,6 +1367,9 @@ describe('VoiceRuntime brain/context parity (#1551)', () => {
     // Current utterance appended exactly once, as the last message.
     expect(messages[messages.length - 1]!.content).toBe('what was the budget again');
     expect(contents.filter(c => c === 'what was the budget again')).toHaveLength(1);
+    const summary = messages.find(m => m.content === '[Conversation summary]\nEarlier: the offsite.');
+    expect(summary?.cacheSegment).toBe('extended');
+    expect(messages[0]!.cacheSegment).toBeUndefined();
   });
 
   it('keeps console history and spoken-turn context single-sourced across turns', async () => {
