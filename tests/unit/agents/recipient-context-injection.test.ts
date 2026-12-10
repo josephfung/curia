@@ -414,12 +414,14 @@ describe('recipient context injection (#2753)', () => {
       sampleTimeoutMs: 2_000,
     });
     const seen: Array<string | undefined> = [];
+    const segments: Array<string | undefined> = [];
     let calls = 0;
     const provider: LLMProvider = {
       id: 'mock',
       chat: async ({ messages }) => {
         calls += 1;
         seen.push(blockIn(messages));
+        segments.push(messages.find((m) => typeof m.content === 'string' && m.content.startsWith(RECIPIENT_CONTEXT_HEADING))?.cacheSegment);
         if (calls <= 2) {
           return {
             type: 'tool_use' as const,
@@ -447,6 +449,8 @@ describe('recipient context injection (#2753)', () => {
     expect(seen[0]).toBeUndefined();
     expect(seen[1]).toContain('Sam Lee');
     expect(seen[1]).toContain('(no note yet)');
+    // The mid-turn block stays out of the cached prefix (#2831).
+    expect(segments[1]).toBe('extended');
     // Held once before the block was in, then run with the block in context.
     expect(invoke).toHaveBeenCalledTimes(1);
   });

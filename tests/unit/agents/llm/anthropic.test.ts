@@ -227,6 +227,59 @@ describe('AnthropicProvider — prompt caching', () => {
     ]);
   });
 
+  it('sends one system block per cache segment, uncached after every breakpoint (#2831)', async () => {
+    const provider = new AnthropicProvider('test-key', createSilentLogger(), new ModelRegistry(createSilentLogger()));
+    await provider.chat({
+      model: 'claude-sonnet-4-6',
+      messages: [
+        { role: 'system', content: 'Clock.', cacheSegment: 'uncached' },
+        { role: 'system', content: 'Recent.', cacheSegment: 'extended' },
+        { role: 'system', content: 'Persona.' },
+        { role: 'system', content: 'Agenda.', cacheSegment: 'uncached' },
+        { role: 'system', content: 'Roster.', cacheSegment: 'base' },
+        { role: 'user', content: 'Hello' },
+      ],
+    });
+
+    const params = mockCreate.mock.calls[0]![0];
+    expect(params.system).toEqual([
+      { type: 'text', text: 'Persona.\n\nRoster.', cache_control: { type: 'ephemeral' } },
+      { type: 'text', text: 'Recent.', cache_control: { type: 'ephemeral' } },
+      { type: 'text', text: 'Clock.\n\nAgenda.' },
+    ]);
+  });
+
+  it('lists tools without allowing calls when options.toolChoice is none (#2831)', async () => {
+    const provider = new AnthropicProvider('test-key', createSilentLogger(), new ModelRegistry(createSilentLogger()));
+    const tools = [{ name: 'lookup', description: 'Look up.', input_schema: { type: 'object' as const, properties: {} } }];
+    await provider.chat({ model: 'claude-sonnet-4-6', messages: [{ role: 'user', content: 'Hi' }], tools, options: { toolChoice: 'none' } });
+    await provider.chat({ model: 'claude-sonnet-4-6', messages: [{ role: 'user', content: 'Hi' }], tools });
+
+    const listed = mockCreate.mock.calls[0]![0];
+    const callable = mockCreate.mock.calls[1]![0];
+    expect(listed.tool_choice).toEqual({ type: 'none' });
+    expect(callable.tool_choice).toBeUndefined();
+    expect(listed.tools).toEqual(callable.tools);
+  });
+
+  it('leaves out an empty cache segment', async () => {
+    const provider = new AnthropicProvider('test-key', createSilentLogger(), new ModelRegistry(createSilentLogger()));
+    await provider.chat({
+      model: 'claude-sonnet-4-6',
+      messages: [
+        { role: 'system', content: 'Persona.' },
+        { role: 'system', content: 'Clock.', cacheSegment: 'uncached' },
+        { role: 'user', content: 'Hello' },
+      ],
+    });
+
+    const params = mockCreate.mock.calls[0]![0];
+    expect(params.system).toEqual([
+      { type: 'text', text: 'Persona.', cache_control: { type: 'ephemeral' } },
+      { type: 'text', text: 'Clock.' },
+    ]);
+  });
+
   it('merges after-history pre-activated skill bodies into system with no loss (#2774)', async () => {
     // Runtime wire: stable system → history → after-history system (skill bodies) → user.
     // Anthropic lifts every system row into the top-level `system` param.

@@ -474,6 +474,20 @@ describe('OpenRouterProvider', () => {
     expect(result.provenance.providerRequestId).toBe('chatcmpl-alias-001');
   });
 
+  it('lists tools without allowing calls when options.toolChoice is none (#2831)', async () => {
+    const provider = new OpenRouterProvider('test-key', createSilentLogger(), new ModelRegistry(createSilentLogger()));
+    await provider.chat({
+      messages: [{ role: 'user', content: 'Hello' }],
+      model: 'openai/gpt-4o',
+      tools: [{ name: 'lookup', description: 'Look up.', input_schema: { type: 'object', properties: {} } }],
+      options: { toolChoice: 'none' },
+    });
+
+    const params = mockCreate.mock.calls[0]![0];
+    expect(params.tool_choice).toBe('none');
+    expect(params.tools).toHaveLength(1);
+  });
+
   it('falls back to options.model when model param is not provided', async () => {
     const provider = new OpenRouterProvider('test-key', createSilentLogger(), new ModelRegistry(createSilentLogger()));
     await provider.chat({

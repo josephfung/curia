@@ -172,6 +172,9 @@ describe('AgentRuntime contact recent history (#1599)', () => {
     // #2774 option a: contact-recent is a per-turn system message after history
     // turns and before the latest user prompt.
     expect(blockAt).toBeLessThan(historyAt);
+    // #2831: after-history rows get their own cache segment; the leading prompt stays base.
+    expect(messages[blockAt]!.cacheSegment).toBe('extended');
+    expect(messages[0]!.cacheSegment).toBeUndefined();
 
     // The turn just written is itself recallable from a later conversation.
     const stamped = await memory.getContactRecentHistory({
