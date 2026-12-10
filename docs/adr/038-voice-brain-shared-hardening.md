@@ -463,7 +463,8 @@ that, put `channels.voice.model` back to `claude-haiku-4-5` while it is still se
 - **The gate is `llm_ttft_ms` on `turnKind: user`, `round: 0` lines only** (`voice llm
   first token`, #2271). That is the span behind the spike's ~660 ms: user turns with
   voice's tools, where at `none` the model spoke first and ran its tools after. Greetings
-  send no tools and are the call's cold first request, so they are reported apart. The
+  list the tools with calls disabled (`tool_choice` none) and are the call's cold first
+  request, so they are reported apart. The
   1 s threshold is unchanged. The maintainer agreed this filter on #2323, before the
   verdict below was recorded.
 - **`round` ≥ 1 lines also time the tool and a later model call.** The model opened with a

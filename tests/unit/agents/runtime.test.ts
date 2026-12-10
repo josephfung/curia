@@ -6066,7 +6066,7 @@ describe('AgentRuntime Bullpen context refresh', () => {
 
     // Track the messages array passed to each provider.chat() call so we can
     // verify the Bullpen system message content changed between rounds.
-    const capturedMessageSnapshots: Array<Array<{ role: string; content: unknown }>> = [];
+    const capturedMessageSnapshots: Array<Array<{ role: string; content: unknown; cacheSegment?: string }>> = [];
 
     let chatCallCount = 0;
     const provider: LLMProvider = {
@@ -6074,7 +6074,7 @@ describe('AgentRuntime Bullpen context refresh', () => {
       chat: vi.fn(async ({ messages }) => {
         // Deep-copy the messages to capture the state at each call
         capturedMessageSnapshots.push(
-          messages.map((m: { role: string; content: unknown }) => ({ role: m.role, content: m.content })),
+          messages.map((m: { role: string; content: unknown; cacheSegment?: string }) => ({ role: m.role, content: m.content, cacheSegment: m.cacheSegment })),
         );
         chatCallCount++;
         if (chatCallCount === 1) {
@@ -6187,6 +6187,8 @@ describe('AgentRuntime Bullpen context refresh', () => {
     expect(secondSystemMsgs).toHaveLength(1);
     expect(secondSystemMsgs[1 - 1]!.content).toContain('2 total messages');
     expect(secondSystemMsgs[0]!.content).toContain('Follow-up reply');
+    // The refreshed row must stay out of the cached base block (#2831).
+    expect(secondSystemMsgs[0]!.cacheSegment).toBe('extended');
   });
 
   // ---------------------------------------------------------------------------
