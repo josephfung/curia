@@ -1906,7 +1906,8 @@ export function loadYamlConfig(configDir: string): YamlConfig {
     }
   }
   // Band gating reviews every send with the escalation judge. With the judge off, every
-  // review is a failure: up to 5 unreviewed sends an hour at 80+, every send held below.
+  // review is a failure: every autonomous send holds, and at 80+ up to 5 principal-directed
+  // sends an hour go out unreviewed (spec 14, outage table).
   // That is never what an operator means, so refuse it at boot. (`autonomy.gating`, retired
   // in #2194, is accepted and ignored: band is the only policy.)
   const judgeEnabled: unknown = config.escalation?.judge?.enabled;

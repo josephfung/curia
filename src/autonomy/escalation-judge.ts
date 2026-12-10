@@ -100,8 +100,8 @@ export class EscalationJudge {
     );
     if (result === null) return { ok: false, failure: 'unreachable' };
     // Before parsing, so a malformed verdict's raw response is archived too: under band
-    // gating a malformed verdict can send unreviewed at 80+, and the archive is how to tell
-    // a truncated answer from a garbled one. Fire-and-forget: never delays the review.
+    // gating a malformed verdict lets a principal-directed send go out unreviewed at 80+, and
+    // the archive is how to tell a truncated answer from a garbled one. Fire-and-forget: never delays the review.
     void this.publishTelemetry(result, userPrompt, input.conversationId);
     const answers = parseBriefVerdict(result.content, input.questions, {
       detectedIds: input.detectedItems?.map((i) => i.id),

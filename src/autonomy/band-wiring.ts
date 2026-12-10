@@ -21,7 +21,7 @@ export function checkBandGatingReady(
   }
   if (!judge?.isEnabled()) {
     logger.error(
-      'band gating has no escalation judge — every send review fails: at 80+ up to 5 sends an hour go out unreviewed, the rest hold; below 80 every send holds',
+      'band gating has no escalation judge — every send review fails: every autonomous send holds; at 80+ up to 5 principal-directed sends an hour go out unreviewed',
     );
     return;
   }

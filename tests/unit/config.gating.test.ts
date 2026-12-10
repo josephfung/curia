@@ -35,7 +35,7 @@ describe('loadYamlConfig — retired autonomy.gating (#2194)', () => {
 
 describe('loadYamlConfig — escalation judge (#2194)', () => {
   it('refuses escalation.judge.enabled: false', () => {
-    // Every band review would be a judge failure: unreviewed sends at 80+, holds below.
+    // Every band review would be a judge failure: autonomous sends hold, principal-directed ones go unreviewed at 80+.
     expect(() => loadYamlConfig(writeConfig('escalation:\n  judge:\n    enabled: false\n')))
       .toThrow(/escalation.judge.enabled: false is not supported/);
   });
