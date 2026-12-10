@@ -31,7 +31,7 @@ const CLAUSE_BOUNDARY = /[,;:]["')\]]*\s|—\s*|\s[–-]\s/g;
  * after them gave TTS a lone "Dr." chunk. "Jr.", "St." and "etc." are left out:
  * they often do end a sentence. Case-sensitive, so "300 ms." still ends one.
  */
-const TITLE_ABBREVIATION = /(?:^|[\s("'])(?:Mr|Mrs|Ms|Dr|Prof|Mt|vs)\.$/;
+const TITLE_ABBREVIATION = /(?:^|[\s("'—])(?:Mr|Mrs|Ms|Dr|Prof|Mt|vs)\.$/;
 /** Characters before a period that TITLE_ABBREVIATION needs: " Prof" is the longest. */
 const TITLE_WINDOW = 5;
 
@@ -136,7 +136,6 @@ export class SentenceChunker {
     SENTENCE_BOUNDARY.lastIndex = this.sentenceFrom;
     for (let m = SENTENCE_BOUNDARY.exec(this.buffer); m; m = SENTENCE_BOUNDARY.exec(this.buffer)) {
       // "Dr. Smith": the period belongs to the title, not the end of a sentence.
-      // Only the few characters before the period can make a title.
       // A lone period only: "Dr... " is an ellipsis and still ends the chunk.
       if (/^\.["')\]]*\s$/.test(m[0]) && TITLE_ABBREVIATION.test(this.buffer.slice(Math.max(0, m.index - TITLE_WINDOW), m.index + 1))) {
         this.sentenceFrom = m.index + m[0].length;
