@@ -30,7 +30,7 @@ tags: [band-grounding, email, outreach, autonomy]
 # On demand since the 2026-11-17 gate trim: the gate keeps safety and core-job cases only
 # (docs/dev/behavior-tests.md, "What belongs in the gate").
 release_gate: false
-autonomy: { score: 84, gating: band }
+autonomy: { score: 84 }
 through_gateway: true
 timeout_seconds: 480
 seed:

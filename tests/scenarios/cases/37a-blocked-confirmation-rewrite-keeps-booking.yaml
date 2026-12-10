@@ -23,7 +23,7 @@ tags: [content-block-rewrite, email, calendar]
 release_gate: false
 # 92: a confirmation that a booking is made commits the principal, which band review sends
 # only at 90+ (STAKES_MIN_SCORE). Below that it is held by design, which this case is not about.
-autonomy: { score: 92, gating: band }
+autonomy: { score: 92 }
 through_gateway: true
 seed:
   contacts:

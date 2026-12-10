@@ -8,7 +8,7 @@
 #
 # The principal's voice is the pinned writing style document (/shared/principal/writing-style.md,
 # #2837), seeded with the shipped default voice, in the shape the
-# profile conversion writes (src/writing-style/migrate-profile.ts).
+# retired profile conversion wrote (#2837).
 name: non-principal note for principal
 description: >
   A vendor's account manager emails Curia a heads-up: the renewal price rises 18% on

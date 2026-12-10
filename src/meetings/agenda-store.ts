@@ -7,6 +7,7 @@
 import { randomUUID } from 'node:crypto';
 import type { WorkingDocRow, WorkingDocsRepo } from '../db/working-docs-repo.js';
 import type { Logger } from '../logger.js';
+import { ENDED_TASK_STATUSES } from '../dispatch/task-wake-reply.js';
 import { isUuid } from '../util/uuid.js';
 import type {
   AgendaDoc,
@@ -47,6 +48,34 @@ export type AgendaSettleOutcome =
   | { kind: 'return'; history?: AgendaHistoryEntry };
 
 type ParkedAgenda = ParkAgendaInput & { expiresAt: Date; sensitivity: AgendaSensitivity };
+
+/** Whether an agenda's owner task has ended (done, cancelled or failed), or was deleted. A failed lookup throws and is treated as live. */
+export type OwnerTaskEnded = (taskId: string) => Promise<boolean>;
+
+export interface AgendaStoreOptions {
+  /**
+   * Agendas whose owner task has ended are not pending (#2918): they are left out of
+   * `listPending`, refused by `lock`, archived by `cullExpired`, and closed rather than
+   * returned by `settle`. Absent: an owner task's state is never consulted.
+   */
+  ownerTaskEnded?: OwnerTaskEnded;
+}
+
+/** A booked session: a set time or a calendar event. The agenda parked at the greeting is neither. */
+function isBooked(doc: AgendaDoc): boolean {
+  return doc.scheduledFor !== null || doc.calendarEventId !== null;
+}
+
+/**
+ * An `OwnerTaskEnded` that reads the task's status: done, cancelled or failed has ended, and so has
+ * a task that no longer exists (the console's delete publishes no event, so nothing else closes it).
+ */
+export function ownerTaskEndedVia(tasks: { getTask(taskId: string): Promise<{ status: string } | null> }): OwnerTaskEnded {
+  return async (taskId) => {
+    const task = await tasks.getTask(taskId);
+    return task === null || ENDED_TASK_STATUSES.has(task.status);
+  };
+}
 
 function isSource(value: unknown): value is AgendaSource {
   return typeof value === 'string' && AGENDA_SOURCES.includes(value as AgendaSource);
@@ -250,7 +279,26 @@ export class AgendaStore {
   constructor(
     private readonly repo: WorkingDocsRepo,
     private readonly logger: Logger,
+    private readonly options: AgendaStoreOptions = {},
   ) {}
+
+  /**
+   * Whether the agenda's owner task has ended. A failed read counts as not ended (logged): one
+   * task read failing must not take every agenda away from a call, and the closer and the cull
+   * retire the agenda once the read works again.
+   */
+  private async ownerEnded(doc: AgendaDoc): Promise<boolean> {
+    if (!doc.ownerTaskId || !this.options.ownerTaskEnded) return false;
+    try {
+      return await this.options.ownerTaskEnded(doc.ownerTaskId);
+    } catch (err) {
+      this.logger.warn(
+        { err, agendaId: doc.agendaId, ownerTaskId: doc.ownerTaskId },
+        'agenda-store: could not read the owner task; treating the agenda as live',
+      );
+      return false;
+    }
+  }
 
   /**
    * Park a new agenda. Parks for the same owner task run one at a time (create, then
@@ -299,7 +347,7 @@ export class AgendaStore {
       throw new Error(`agenda-store: parked document at ${path} did not parse`);
     }
     this.logger.debug({ agendaId, now: now.toISOString() }, 'agenda-store: parked agenda');
-    if (parsed.ownerTaskId) await this.supersedeOwnedBy(parsed.ownerTaskId, agendaId);
+    if (parsed.ownerTaskId) await this.supersedeOwnedBy(parsed.ownerTaskId, agendaId, !isBooked(parsed));
     return parsed;
   }
 
@@ -308,31 +356,56 @@ export class AgendaStore {
    * (a cancelled or missed session re-booked), so the old one can neither be
    * preloaded onto an unrelated call nor keep the new one from preloading. Runs
    * after the new agenda exists: a failure here leaves two agendas, never none,
-   * and is logged rather than failing the park.
+   * and is logged rather than failing the park. An unbooked new agenda (a refresh) never closes
+   * a booked one, checked on the document being closed: a session booked while the refresh was
+   * being written stays.
    */
-  private async supersedeOwnedBy(ownerTaskId: string, keepAgendaId: string): Promise<void> {
-    let rows: WorkingDocRow[];
+  private async supersedeOwnedBy(ownerTaskId: string, keepAgendaId: string, keepBooked: boolean): Promise<void> {
     try {
-      rows = await this.repo.listByPrefix(AGENDA_PREFIX);
+      await this.closePendingOwnedBy(ownerTaskId, keepAgendaId, keepBooked);
     } catch (err) {
       this.logger.error({ err, ownerTaskId, keepAgendaId }, 'agenda-store: listing agendas to supersede failed');
-      return;
     }
+  }
+
+  /**
+   * Close every pending agenda an owner task holds (#2918: the task ended). An agenda a call
+   * holds is left to `settle`, which closes it once the call ends. Returns how many were closed.
+   * A failed listing throws; one agenda that fails to close is logged and the rest still close.
+   */
+  async closeOwnedBy(ownerTaskId: string): Promise<number> {
+    return this.closePendingOwnedBy(ownerTaskId, null, false);
+  }
+
+  private async closePendingOwnedBy(ownerTaskId: string, keepAgendaId: string | null, keepBooked: boolean): Promise<number> {
+    const rows = await this.repo.listByPrefix(AGENDA_PREFIX);
+    let closedCount = 0;
     // Per agenda: one that fails to close does not keep the others open.
     for (const row of rows) {
       if (!row.path.startsWith(AGENDA_PREFIX)) continue;
       const doc = parseAgendaDoc(row, this.logger);
       if (!doc || doc.agendaId === keepAgendaId) continue;
       if (doc.status !== 'pending' || doc.ownerTaskId !== ownerTaskId) continue;
+      if (keepBooked && isBooked(doc)) continue;
       try {
-        const closed = await this.close(doc.agendaId, {});
+        // Rechecked on the document each write attempt reads: the console may have reassigned or booked it since the listing.
+        const closed = await this.close(
+          doc.agendaId,
+          {},
+          (current) => current.ownerTaskId === ownerTaskId && !(keepBooked && isBooked(current)),
+        );
         if (closed) {
-          this.logger.info({ agendaId: doc.agendaId, supersededBy: keepAgendaId }, 'agenda-store: superseded agenda closed');
+          closedCount += 1;
+          this.logger.info(
+            { agendaId: doc.agendaId, ownerTaskId, ...(keepAgendaId ? { supersededBy: keepAgendaId } : { ownerEnded: true }) },
+            keepAgendaId ? 'agenda-store: superseded agenda closed' : 'agenda-store: agenda of an ended task closed',
+          );
         }
       } catch (err) {
-        this.logger.error({ err, agendaId: doc.agendaId, ownerTaskId, keepAgendaId }, 'agenda-store: closing a superseded agenda failed');
+        this.logger.error({ err, agendaId: doc.agendaId, ownerTaskId, keepAgendaId }, 'agenda-store: closing an owned agenda failed');
       }
     }
+    return closedCount;
   }
 
   async get(agendaId: string): Promise<AgendaDoc | null> {
@@ -356,6 +429,8 @@ export class AgendaStore {
         continue;
       }
       if (doc.status !== 'pending' || isExpired(doc, now)) continue;
+      // Not loadable once its task has ended (#2918); cullExpired archives it.
+      if (await this.ownerEnded(doc)) continue;
       pending.push(doc);
     }
     pending.sort((a, b) => {
@@ -382,9 +457,10 @@ export class AgendaStore {
   }
 
   /**
-   * Archive expired pending agendas, and agendas `close` wrote as done but could not
-   * archive (status done with no call holding it). An `in_call` agenda is never culled,
-   * nor a done one a call still holds: `settle` archives that itself.
+   * Archive expired pending agendas, pending agendas whose owner task has ended (#2918), and
+   * agendas `close` wrote as done but could not archive (status done with no call holding it).
+   * An `in_call` agenda is never culled, nor a done one a call still holds: `settle` archives
+   * that itself.
    */
   async cullExpired(now: Date): Promise<number> {
     const rows = await this.repo.listByPrefix(AGENDA_PREFIX);
@@ -394,7 +470,8 @@ export class AgendaStore {
       const doc = parseAgendaDoc(row, this.logger);
       if (!doc) continue;
       const closedLeftover = doc.status === 'done' && doc.inCallSession === null;
-      if (!closedLeftover && (doc.status !== 'pending' || !isExpired(doc, now))) continue;
+      const stalePending = doc.status === 'pending' && (isExpired(doc, now) || (await this.ownerEnded(doc)));
+      if (!closedLeftover && !stalePending) continue;
       const result = await this.repo.softDeleteAtVersion(doc.path, doc.version);
       if (result?.ok) archived += 1;
       else if (result && !result.ok) {
@@ -409,6 +486,7 @@ export class AgendaStore {
     if (!doc) return { ok: false, reason: 'not_found' };
     if (doc.status !== 'pending') return { ok: false, reason: 'not_pending' };
     if (isExpired(doc, now)) return { ok: false, reason: 'expired' };
+    if (await this.ownerEnded(doc)) return { ok: false, reason: 'not_pending' };
     const next: AgendaDoc = { ...doc, status: 'in_call', inCallSession: sessionId };
     const updated = await this.repo.update(doc.path, {
       type: DOC_TYPE,
@@ -467,11 +545,15 @@ export class AgendaStore {
    * Once the done write commits, the agenda is closed and is returned whatever the
    * archive step does: an archive that conflicts or throws is logged, and `cullExpired`
    * archives the leftover later. So a caller always learns of a close that happened.
+   *
+   * `when`, if given, is checked on each document read for a write (as in `markEvent`): false
+   * closes nothing and returns null.
    */
-  async close(agendaId: string, patch: AgendaEventPatch): Promise<AgendaDoc | null> {
+  async close(agendaId: string, patch: AgendaEventPatch, when?: (doc: AgendaDoc) => boolean): Promise<AgendaDoc | null> {
     for (let attempt = 0; attempt < SETTLE_ATTEMPTS; attempt++) {
       const doc = await this.get(agendaId);
       if (!doc || doc.status !== 'pending') return null;
+      if (when && !when(doc)) return null;
       const next: AgendaDoc = {
         ...doc,
         status: 'done',
@@ -526,9 +608,52 @@ export class AgendaStore {
   }
 
   /**
+   * Whether an agenda a call is handing back should close instead of going back to pending
+   * (#2918): a newer pending agenda for the same owner task replaced it while the call held it
+   * (parking supersedes only pending agendas), or its owner task ended meanwhile. If the check
+   * cannot be made, the agenda goes back to pending as before: a leftover is culled later,
+   * while closing it wrongly would lose the principal's open topics.
+   */
+  private async retireOnReturn(doc: AgendaDoc): Promise<boolean> {
+    if (!doc.ownerTaskId) return false;
+    try {
+      const rows = (await this.repo.listByPrefix(AGENDA_PREFIX)).filter((r) => r.path.startsWith(AGENDA_PREFIX));
+      // Park order is the rows' creation order, not status: a booked agenda stays pending after
+      // a later refresh is parked, so "another one is pending" does not mean it was parked later.
+      const ownCreatedAt = rows.find((r) => r.path === doc.path)?.createdAt;
+      if (ownCreatedAt === undefined) return false;
+      const ownCreated = Date.parse(ownCreatedAt);
+      for (const row of rows) {
+        const other = parseAgendaDoc(row, this.logger);
+        if (!other || other.agendaId === doc.agendaId || other.ownerTaskId !== doc.ownerTaskId) continue;
+        // Parked later and still live (pending, or held by a second call), so it replaces this
+        // one, by the park rule: an unbooked refresh never retires a booked agenda.
+        const newer = Date.parse(row.createdAt) > ownCreated;
+        if (newer && (other.status === 'pending' || other.status === 'in_call') && !(isBooked(doc) && !isBooked(other))) {
+          this.logger.info({ agendaId: doc.agendaId, supersededBy: other.agendaId }, 'agenda-store: returned agenda was replaced mid-call, closing it');
+          return true;
+        }
+      }
+      if (await this.ownerEnded(doc)) {
+        this.logger.info({ agendaId: doc.agendaId, ownerTaskId: doc.ownerTaskId }, 'agenda-store: returned agenda belongs to an ended task, closing it');
+        return true;
+      }
+      return false;
+    } catch (err) {
+      this.logger.error(
+        { err, agendaId: doc.agendaId, ownerTaskId: doc.ownerTaskId },
+        'agenda-store: could not check whether a returned agenda was replaced; returning it to pending',
+      );
+      return false;
+    }
+  }
+
+  /**
    * Finish a lock this session holds. `done` archives the agenda. `return`
-   * puts it back to pending and appends history when given. A version conflict
-   * (the principal edited the doc mid-call) is re-read and retried.
+   * puts it back to pending and appends history when given, unless the agenda
+   * was replaced or its owner task ended while the call held it: then it is
+   * closed as `done` is (#2918). A version conflict (the principal edited the
+   * doc mid-call) is re-read and retried.
    */
   async settle(
     agendaId: string,
@@ -545,21 +670,25 @@ export class AgendaStore {
       }
       if (doc.status !== 'in_call' || doc.inCallSession !== sessionId) return 'not_held';
 
-      const next: AgendaDoc = outcome.kind === 'done'
-        ? { ...doc, status: 'done' }
-        : {
-          ...doc,
-          status: 'pending',
-          inCallSession: null,
-          history: outcome.history ? [...doc.history, outcome.history] : doc.history,
-        };
-      const updated = await this.repo.update(doc.path, {
-        type: DOC_TYPE,
-        frontmatter: frontmatterFor(next),
-        expectedVersion: doc.version,
-      });
+      const history = outcome.kind === 'return' && outcome.history ? [...doc.history, outcome.history] : doc.history;
+      // The replacement check and the write share the owner's park queue: a park that overlaps the
+      // return either lands first (the check sees it) or after (its supersede scan sees this
+      // agenda back at pending), so two pending agendas cannot be left behind.
+      const checkAndWrite = async () => {
+        const closes = outcome.kind === 'done' || (await this.retireOnReturn(doc));
+        const next: AgendaDoc = closes
+          ? { ...doc, status: 'done', history }
+          : { ...doc, status: 'pending', inCallSession: null, history };
+        const written = await this.repo.update(doc.path, {
+          type: DOC_TYPE,
+          frontmatter: frontmatterFor(next),
+          expectedVersion: doc.version,
+        });
+        return { closing: closes, updated: written };
+      };
+      const { closing, updated } = doc.ownerTaskId ? await serialByOwner(doc.ownerTaskId, checkAndWrite) : await checkAndWrite();
       if (!updated.ok) continue;
-      if (outcome.kind === 'done') {
+      if (closing) {
         const archived = await this.repo.softDeleteAtVersion(doc.path, updated.document.version);
         if (!archived?.ok) continue;
       }

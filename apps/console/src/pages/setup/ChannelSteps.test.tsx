@@ -5,7 +5,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { EmailStep, MessagingStep, VoiceStep, speechChoice, speechSaveError } from './ChannelSteps.js';
+import { EmailStep, GoogleWorkspaceStep, MessagingStep, SignInStep, VoiceStep, speechChoice, speechSaveError } from './ChannelSteps.js';
 import type { ChecklistTask } from './setup-steps.js';
 import type { MessagingRoute, SetupFields } from './setup-api.js';
 
@@ -399,6 +399,78 @@ describe('VoiceStep local speech', () => {
   });
 });
 
+const SIGN_IN_TASK: ChecklistTask = {
+  id: 'mailbox_signin', label: 'Email & calendar', optional: false, status: 'done',
+  credential_how_to: null, docs_url: null,
+};
+
+const READY_SIGNIN = {
+  ready: true, region: 'us', callbackUrl: 'https://curia.example/api/mailbox-signin/callback',
+  environment: 'sandbox', checks: { callbackRegistered: true, googleConnector: true },
+};
+
+/** The step's two mailbox outcomes (#2909). The panel's own tests own collapse and a failed check. */
+describe('SignInStep — email and calendar (#2909)', () => {
+  function stub(mailboxes: Array<{ address: string }>) {
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+      const url = String(path);
+      if (url.startsWith('/api/registry/nylas/signin')) return json(200, READY_SIGNIN);
+      if (url === '/api/registry/principal-mailboxes') {
+        return json(200, {
+          mailboxes: mailboxes.map((m, i) => ({ id: `mb${i}`, label: 'Work', address: m.address, isDefault: i === 0 })),
+          can_add_mailboxes: true,
+        });
+      }
+      if (url === '/api/registry/channels') {
+        return json(200, { channels: [{
+          name: 'email', state: 'enabled', requiredResolvable: true,
+          credentialFields: [{ key: 'nylas_api_key', label: 'Nylas API key', secret: true, configured: true }],
+        }] });
+      }
+      return json(404, { error: 'not in this test' });
+    }));
+  }
+
+  async function render(onContinue: () => void = () => {}): Promise<Page> {
+    const page = newPage();
+    page.root = createRoot(page.host);
+    await act(async () => {
+      page.root!.render(
+        <SignInStep task={SIGN_IN_TASK} principal="Dana" onSaved={async () => {}} onContinue={onContinue} />,
+      );
+    });
+    for (let i = 0; i < 5; i++) await settle();
+    return page;
+  }
+
+  it('with no mailbox, says it is not connected, and Setup can still finish', async () => {
+    stub([]);
+    const onContinue = vi.fn();
+    const page = await render(onContinue);
+    // Wiring: this step asks the panel to collapse once sign-in is ready.
+    expect(page.host.textContent).toContain('Nylas is set up');
+    expect(page.host.textContent).not.toContain('api.us.nylas.com');
+    const status = page.host.querySelector('.setup-status');
+    expect(status?.textContent).toContain('Ready to connect.');
+    expect(status?.textContent).toContain('Dana’s mailbox isn’t connected yet');
+    expect(status?.textContent).toContain('isn’t needed to finish Setup');
+    expect(status?.textContent).not.toMatch(/\bDone\b/);
+    const next = Array.from(page.host.querySelectorAll('button')).find((b) => b.textContent === 'Save and continue')!;
+    await act(async () => { next.click(); });
+    for (let i = 0; i < 5; i++) await settle();
+    expect(onContinue).toHaveBeenCalledTimes(1);
+  });
+
+  it('names the mailbox that is connected', async () => {
+    stub([{ address: 'dana@example.com' }]);
+    const page = await render();
+    const status = page.host.querySelector('.setup-status');
+    expect(status?.textContent).toContain('Connected: dana@example.com');
+    expect(status?.textContent).not.toContain('isn’t connected yet');
+    expect(page.host.textContent).not.toMatch(/\bDone\b/);
+  });
+});
+
 describe('Email step — Nylas sign-in (#2863)', () => {
   it('registers the sign-in callback itself, so Connect with Google works without the later step', async () => {
     let registered = false;
@@ -449,5 +521,199 @@ describe('Email step — Nylas sign-in (#2863)', () => {
     expect(page.host.textContent).not.toContain('Restart Curia');
     const connect = Array.from(page.host.querySelectorAll('button')).find((b) => b.textContent === 'Connect with Google');
     expect(connect?.disabled).toBe(false);
+  });
+});
+
+describe('Google Workspace address', () => {
+  const NOTE = 'From Curia’s mailbox';
+
+  function stub(opts: { email?: string | null; second?: string; saved?: boolean; statusFails?: boolean; mailbox?: Promise<void>; holdPut?: Promise<void> }): string[] {
+    const puts: string[] = [];
+    const configured = new Set(opts.saved ? ['curia_google_email'] : []);
+    vi.stubGlobal('fetch', vi.fn(async (path: string, init?: RequestInit) => {
+      const method = init?.method ?? 'GET';
+      if (path === '/api/vault/status') return opts.statusFails ? json(500, { error: 'down' }) : json(200, { configured_keys: [...configured] });
+      if (path === '/api/registry/email-accounts') {
+        await opts.mailbox;
+        // A disabled mailbox and an enabled one with no grant first: the first connected one is offered.
+        const accounts = opts.email ? [
+          { selfEmail: 'old@example.com', enabled: false, hasGrant: true },
+          { selfEmail: 'cleared@example.com', enabled: true, hasGrant: false },
+          { selfEmail: opts.email, enabled: true, hasGrant: true },
+          ...(opts.second ? [{ selfEmail: opts.second, enabled: true, hasGrant: true }] : []),
+        ] : [];
+        return json(200, { accounts });
+      }
+      if (path === '/api/google-workspace/status') {
+        return json(200, { state: 'not_signed_in', callbackUrl: 'https://curia.example.com/api/google-workspace/callback' });
+      }
+      if (method === 'PUT' && path.startsWith('/api/vault/secrets/')) {
+        await opts.holdPut;
+        puts.push((JSON.parse(String(init?.body)) as { value: string }).value);
+        configured.add(decodeURIComponent(path.split('/').pop()!));
+        return json(200, { ok: true });
+      }
+      return json(404, { error: `${method} ${path}` });
+    }));
+    return puts;
+  }
+
+  async function mount(): Promise<Page> {
+    const page = newPage();
+    page.root = createRoot(page.host);
+    await act(async () => {
+      page.root!.render(
+        <GoogleWorkspaceStep task={undefined} principal="Dana" onSaved={async () => {}} onContinue={() => {}} />,
+      );
+    });
+    for (let i = 0; i < 6; i++) await settle();
+    return page;
+  }
+
+  // SavedValueField labels its input by id (#2908), not by nesting it.
+  function fieldInput(page: Page, labelStart: string): HTMLInputElement | null {
+    const label = Array.from(page.host.querySelectorAll('label')).find((l) => l.textContent?.startsWith(labelStart));
+    const input = label?.htmlFor ? page.host.ownerDocument.getElementById(label.htmlFor) : null;
+    return input instanceof HTMLInputElement ? input : null;
+  }
+
+  function emailInput(page: Page): HTMLInputElement {
+    const input = fieldInput(page, 'Curia’s Google address');
+    if (!input) throw new Error('address input not found');
+    return input;
+  }
+
+  function saveButton(page: Page): HTMLButtonElement {
+    const button = Array.from(page.host.querySelectorAll('button')).find((b) => b.textContent === 'Save');
+    if (!button) throw new Error('Save button not found');
+    return button as HTMLButtonElement;
+  }
+
+  function type(input: HTMLInputElement, value: string): void {
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      setter.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  }
+
+  it('offers the mailbox address and saves it only when the operator saves', async () => {
+    const puts = stub({ email: 'curia@example.com' });
+    const page = await mount();
+    expect(emailInput(page).value).toBe('curia@example.com');
+    expect(page.host.textContent).toContain(NOTE);
+    expect(puts).toEqual([]);
+    await act(async () => { saveButton(page).click(); });
+    for (let i = 0; i < 4; i++) await settle();
+    expect(puts).toEqual(['curia@example.com']);
+  });
+
+  it('offers nothing when two mailboxes are connected', async () => {
+    stub({ email: 'curia@example.com', second: 'other@example.com' });
+    const page = await mount();
+    expect(emailInput(page).value).toBe('');
+    expect(page.host.textContent).not.toContain(NOTE);
+  });
+
+  it('saves an edited address instead of the offered one', async () => {
+    const puts = stub({ email: 'curia@example.com' });
+    const page = await mount();
+    type(emailInput(page), 'other@example.com');
+    await settle();
+    expect(page.host.textContent).not.toContain(NOTE);
+    await act(async () => { saveButton(page).click(); });
+    for (let i = 0; i < 4; i++) await settle();
+    expect(puts).toEqual(['other@example.com']);
+  });
+
+  it('leaves the field empty when no mailbox is connected', async () => {
+    const puts = stub({ email: null });
+    const page = await mount();
+    expect(emailInput(page).value).toBe('');
+    expect(page.host.textContent).not.toContain(NOTE);
+    expect(puts).toEqual([]);
+  });
+
+  it('offers nothing when the saved keys cannot be read', async () => {
+    const puts = stub({ email: 'curia@example.com', statusFails: true });
+    const page = await mount();
+    expect(emailInput(page).value).toBe('');
+    expect(page.host.textContent).not.toContain(NOTE);
+    expect(puts).toEqual([]);
+  });
+
+  it('keeps a late suggestion out of a save already in progress', async () => {
+    let releaseMailbox!: () => void;
+    let releasePut!: () => void;
+    const puts = stub({
+      email: 'curia@example.com',
+      mailbox: new Promise<void>((r) => { releaseMailbox = r; }),
+      holdPut: new Promise<void>((r) => { releasePut = r; }),
+    });
+    const page = await mount();
+    const clientId = fieldInput(page, 'OAuth client ID');
+    if (!clientId) throw new Error('client ID input not found');
+    type(clientId, 'client-id-1');
+    await act(async () => { saveButton(page).click(); });
+    releaseMailbox();
+    for (let i = 0; i < 4; i++) await settle();
+    releasePut();
+    for (let i = 0; i < 6; i++) await settle();
+    expect(puts).toEqual(['client-id-1']);
+    // After the save the operator can see it; it is offered, not saved.
+    expect(emailInput(page).value).toBe('curia@example.com');
+  });
+
+  it('keeps a late suggestion out of a queued retry after the first save failed', async () => {
+    let releaseMailbox!: () => void;
+    let releasePut!: () => void;
+    const mailbox = new Promise<void>((r) => { releaseMailbox = r; });
+    const holdPut = new Promise<void>((r) => { releasePut = r; });
+    const puts = stub({ email: 'curia@example.com', mailbox, holdPut });
+    const stubbed = globalThis.fetch;
+    let putCalls = 0;
+    let releaseRetry!: () => void;
+    const holdRetry = new Promise<void>((r) => { releaseRetry = r; });
+    // The first PUT fails once released; the queued retry then waits until released, so the
+    // suggestion can arrive while it is in flight.
+    vi.stubGlobal('fetch', vi.fn(async (path: string, init?: RequestInit) => {
+      if (init?.method === 'PUT' && path.startsWith('/api/vault/secrets/')) {
+        const call = putCalls++;
+        if (call === 0) {
+          await holdPut;
+          return json(500, { error: 'down' });
+        }
+        if (call === 1) await holdRetry;
+      }
+      return stubbed(path, init);
+    }));
+    const page = await mount();
+    const clientId = fieldInput(page, 'OAuth client ID');
+    if (!clientId) throw new Error('client ID input not found');
+    type(clientId, 'client-id-1');
+    const form = clientId.closest('form')!;
+    // Two flushes overlap, as Save then Save and continue would.
+    await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+    await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+    await act(async () => { releasePut(); });
+    // The first save has failed and the retry is pending: the suggestion arrives now.
+    for (let i = 0; i < 4; i++) await settle();
+    releaseMailbox();
+    for (let i = 0; i < 4; i++) await settle();
+    expect(emailInput(page).value).toBe('');
+    releaseRetry();
+    for (let i = 0; i < 8; i++) await settle();
+    expect(puts).toEqual(['client-id-1']);
+    expect(emailInput(page).value).toBe('curia@example.com');
+  });
+
+  it('does not replace an address that is already saved', async () => {
+    const puts = stub({ email: 'office@example.com', saved: true });
+    const page = await mount();
+    // A saved address shows as a saved row with Replace, not an input holding the suggestion.
+    expect(fieldInput(page, 'Curia’s Google address')).toBeNull();
+    expect(page.host.querySelector('[aria-label="Replace Curia’s Google address"]')).not.toBeNull();
+    expect(page.host.textContent).not.toContain('office@example.com');
+    expect(puts).toEqual([]);
   });
 });

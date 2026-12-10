@@ -12,6 +12,7 @@ import { BullpenPostHandler } from '../bullpen/tools/bullpen-post/handler.js';
 import { BullpenReplyHandler } from '../bullpen/tools/bullpen-reply/handler.js';
 import { BullpenReadHandler } from '../bullpen/tools/bullpen-read/handler.js';
 import { BullpenCloseHandler } from '../bullpen/tools/bullpen-close/handler.js';
+import { errorOf, makeCtx } from './bullpen-test-helpers.js';
 
 const TOOLS_DIR = resolve(import.meta.dirname, '../bullpen/tools');
 
@@ -51,4 +52,44 @@ describe('bullpen tools run with only their declared capabilities', () => {
       expect(result, JSON.stringify(result)).toMatchObject({ success: true });
     },
   );
+});
+
+describe('non-UUID thread ids (#2726)', () => {
+  const badId = '6aff667f';
+  const copy = `No bullpen thread with ID ${badId} exists. Bullpen thread ids are full UUIDs.`;
+
+  it.each([
+    ['bullpen-read', new BullpenReadHandler(), { thread_id: badId }, 'getThread'],
+    ['bullpen-reply', new BullpenReplyHandler(), { thread_id: badId, content: 'hello' }, 'getThread'],
+    ['bullpen-close', new BullpenCloseHandler(), { thread_id: badId }, 'closeThread'],
+  ] as Array<[string, ToolHandler, Record<string, unknown>, 'getThread' | 'closeThread']>)(
+    '%s names the bad id and does not query',
+    async (_tool, handler, input, method) => {
+      const ctx = makeCtx(input);
+      const spy = vi.spyOn(ctx.bullpenService!, method);
+      const error = errorOf(await handler.execute(ctx));
+      expect(error).toBe(copy);
+      expect(error).not.toContain('invalid input syntax');
+      expect(spy).not.toHaveBeenCalled();
+    },
+  );
+
+  it('maps a 22P02 from the backend to the same copy', async () => {
+    const threadId = '00000000-0000-4000-8000-000000000099';
+    const pgErr = Object.assign(
+      new Error(`invalid input syntax for type uuid: "${threadId}"`),
+      { code: '22P02' },
+    );
+    const getThread = vi.fn().mockRejectedValue(pgErr);
+    const ctx = makeCtx(
+      { thread_id: threadId },
+      { bullpenService: { getThread } as unknown as ToolContext['bullpenService'] },
+    );
+    const error = errorOf(await new BullpenReadHandler().execute(ctx));
+    expect(error).toBe(
+      `No bullpen thread with ID ${threadId} exists. Bullpen thread ids are full UUIDs.`,
+    );
+    expect(error).not.toContain('invalid input syntax');
+    expect(getThread).toHaveBeenCalledOnce();
+  });
 });

@@ -191,6 +191,20 @@ dispatch:
 
 ---
 
+### `conversationActiveSkills`
+
+Controls how long a skill an agent activated stays loaded across later messages in the same conversation ([ADR-070](../adr/070-skills-load-on-demand.md), #2764).
+
+```yaml
+conversationActiveSkills:
+  idleTtlHours: 24   # Drop a skill unused for this long. 0 carries nothing.
+  cap: 8             # At most this many per conversation and agent, most recently used first.
+```
+
+"Used" means activated again or any of its member tools called. An absent, negative or non-numeric `idleTtlHours` falls back to 24; a `cap` that is not a positive number falls back to 8.
+
+---
+
 ### `workingMemory`
 
 Controls rolling context summarization (spec §01-memory-system.md). Agents that run long conversations will eventually exceed their LLM's context window. Summarization prevents this by condensing old turns into a compact narrative and archiving the originals.
@@ -284,19 +298,11 @@ scheduler:
 
 ---
 
-### `autonomy.gating`
+### `autonomy.gating` (retired)
 
-Which policy decides when Curia asks first (#2159, [ADR-049](../adr/049-band-driven-autonomy.md)).
+Retired in #2194. The autonomy score decides when Curia asks first (band gating, #2159, [ADR-049](../adr/049-band-driven-autonomy.md)); the contact-tier policy it selected is gone. A config that still sets `autonomy.gating` boots with the value ignored and a warning in the boot log. It is safe to remove.
 
-```yaml
-autonomy:
-  gating: band   # or tier
-```
-
-- `band` (the default since #2192): the autonomy score decides. The escalation judge reviews each send for an outsider steering Curia, for statements in the principal's voice, and for claims about the principal that the drafting turn did not look up. `contact-data-leak` and Stage 2.5 are off.
-- `tier`: contact tier gates consequential actions (Gate C) and what a recipient may be told (Stage 2.5 of the outbound filter). Set it in `local.yaml` to keep the pre-#2159 behaviour; it is removed in a later release (#2194).
-
-`band` needs the escalation judge: config load refuses `gating: band` with `escalation.judge.enabled: false`. The judge's brief has its own timeout, `escalation.judge.review_timeout_ms` (default 15000, between 250 and 2147483647), longer than the classifiers' `timeout_ms` because it reads the turn's evidence. The live gating is logged at boot. See [spec 14](../specs/14-autonomy-engine.md#band-gating-2159).
+Band gating needs the escalation judge: config load refuses `escalation.judge.enabled: false`. The judge's brief has its own timeout, `escalation.judge.review_timeout_ms` (default 15000, between 250 and 2147483647). `escalation.judge.timeout_ms`, which timed the contact-tier classifiers, is retired the same way: accepted and ignored. See [spec 14](../specs/14-autonomy-engine.md#band-gating-2159).
 
 ### `autonomy.approval_expiry`
 
@@ -685,6 +691,9 @@ servers:
     action_risk: low          # required — none | low | medium | high | critical
     sensitivity: normal       # optional — "normal" (default) or "elevated" (CEO-only)
     timeout_ms: 30000         # optional — per-invocation timeout in ms (default: 30000)
+    description: "Google Drive files. Load when a request involves a Drive file."
+                              # optional — the skill's line in skill lists and discovery (#2764);
+                              # omitted means a generic "MCP server …" line. Say when to load it.
     # env:                    # optional — extra env vars for the spawned process only
     #   SOME_VAR: value       # vars already in .env are inherited automatically
     # secrets:                # optional — declare vault keys this server needs
@@ -844,9 +853,10 @@ from `.env`.
 | `AWS_REGION` | Optional | `.env` | Bedrock region (e.g. `ca-central-1`). Required for Bedrock to register. |
 | `AWS_BEDROCK_TIMEOUT` | Optional | `.env` | Per-call Bedrock timeout in seconds (default `120`). |
 | `NYLAS_API_KEY` | Tier 2 | vault | Shared Nylas app key for the email channel. Per-account grants are managed in the console (Settings → Channels → Email) and stored in the vault at `channel.email.<name>.nylas_grant_id`. |
+| `NYLAS_REGION` | Optional | `.env` | Fallback for the Nylas data-center region, `us` (default) or `eu`; selects the Nylas API host. The vault setting `channel.email.nylas_region` (set by the console's email sign-in setup) wins over it. Any other value is logged and ignored. |
 | `SIGNAL_PHONE_NUMBER` | Tier 3 | vault | Enables Signal channel |
 | `TAVILY_API_KEY` | Optional | vault | Raises `web-search` limits; without it search runs keyless (#2445). Provision `tavily_api_key` via the console (Settings → Tools → web) or the setup assistant's link; the env var is a fallback only and should be unset in production. |
-| `SIGNAL_VOICE_CALLS_ENABLED` | Optional | `.env` | Enables inbound Signal voice calls (default `false`). Requires the Signal channel, the fully configured Voice channel (LiveKit + Deepgram + Cartesia), `SIGNAL_PULSE_SOCKET_PATH`, and deploy-side infrastructure (signal-cli ≥ 0.14.7, `signal-call-tunnel`, PulseAudio in the signal-cli container). Missing prerequisites log a warning at boot and leave the bridge unstarted. See [voice-setup.md](voice-setup.md#signal-calls-experimental). |
+| `SIGNAL_VOICE_CALLS_ENABLED` | Optional | `.env` | Enables inbound Signal voice calls (default `false`). Requires the Signal channel, the fully configured Voice channel (LiveKit plus speech-to-text and text-to-speech, cloud or local), `SIGNAL_PULSE_SOCKET_PATH`, and deploy-side infrastructure (signal-cli ≥ 0.14.7, `signal-call-tunnel`, PulseAudio in the signal-cli container). Missing prerequisites log a warning at boot and leave the bridge unstarted. See [voice-setup.md](voice-setup.md#signal-calls-experimental). |
 | `SIGNAL_PULSE_SOCKET_PATH` | Optional | `.env` | Path to the PulseAudio socket shared out of the signal-cli container (production compose: `/var/run/pulse-shared/native`). Required for Signal voice calls; also what the `signal_voice` health probe connects to. |
 | `SIGNAL_VOICE_MAX_CALL_SECONDS` | Optional | `.env` | Hard per-call duration cap in seconds (default `600`). The call is hung up on expiry with no spoken wrap-up. |
 | `GOOGLE_APPLICATION_CREDENTIALS` | Optional | `.env` | Path to service account JSON for Google Drive |

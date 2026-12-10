@@ -47,7 +47,7 @@ Fails fast with a one-line message and install link if any are missing:
 |------|-------|
 | `docker` | `docker info` exits 0 |
 | `docker compose` | `docker compose version` exits 0 |
-| `node` | `node --version` ≥ 24 |
+| `node` | `node --version` ≥ 26 |
 | `pnpm` | `pnpm --version` exits 0 |
 | `openssl` | `command -v openssl` (used for CSPRNG secret generation) |
 
@@ -147,8 +147,8 @@ other business application Curia is authorized for) and Finish.
 | Email | The Nylas API key, the Nylas sign-in checks (region, callback), then Curia's own mailbox (Connect with Google, or a pasted grant ID); the email channel is turned on once both are there. Connect with Google works with a key saved on this boot; it turns the channel on and restarts Curia once, which also ends setup-required mode, so no manual restart is needed here (#2888) | `PUT /api/vault/secrets/channel.email.nylas_api_key`, the email accounts routes, `/api/registry/nylas/*`, `POST /api/registry/channels/email/{install,enable}` |
 | Messaging | The route (the Curia app, Signal, SMS or Slack), that route's credentials, and the principal's id on it (Signal number, mobile, Slack member id), linked to their contact. Nothing is sent to the principal | `PUT /api/setup/state`, the vault, the channel routes, `POST /api/contacts/:id/identities` |
 | Voice | The route (the app or a Signal call; Phone shows as coming soon). Setup offers speech on this server only, saved on Save and continue, with the voice cards (Alba unless another is saved). Without speech on this server (a host Docker reports under 8 GB installed with `--allow-small-host`), the step points to Settings and continues; cloud speech is set up under Settings → Channels → Voice and Behaviour → Spoken voice (#2834). LiveKit's keys come with the install (#2689). A Signal call also takes Signal's credentials and the principal's number when messaging isn't Signal | `PUT /api/setup/state`, the vault, the channel routes |
-| Email & calendar | The Nylas API key again (the same key, so the step stands alone), the Nylas sign-in checks, and Connect with Google for the principal | the vault, `/api/registry/nylas/*` |
-| Google Workspace | Curia's Google address and the OAuth client ID and secret, then Sign in as Curia (#2683). Required: the deep dive delivers its drafts as Google Docs (#2362). Done means Google accepts the saved token (a live refresh, with the saved OAuth client) and the google-workspace MCP server is enabled, so an install signed in by hand reads done once its server is on. The console sign-in enables the server itself. A sign-in restarts Curia once | `PUT /api/vault/secrets/{curia_google_email,google_oauth_client_id,google_oauth_client_secret}`, `/api/google-workspace/{status,signin}`, then Google's redirect to the public `/api/google-workspace/callback` and `/google-workspace/done` |
+| Email & calendar | The Nylas API key again (the same key, so the step stands alone). When region, callback and the Google connector all pass, those checks collapse to one line; **Change Nylas settings** opens them. A failed check or a needed restart leaves them open. Connect with Google is for the principal. The line under it names a connected mailbox, or says none is connected yet and that one is not required to finish Setup. The step is done when sign-in is ready, with or without a mailbox | the vault, `/api/registry/nylas/*`, `GET /api/registry/principal-mailboxes` (listed even when the principal was created during this Setup, before a restart) |
+| Google Workspace | Curia's Google address (offered from Curia's own mailbox when exactly one of Curia's mailboxes is connected and the address is not saved yet; nothing is stored until the step is saved, #2911) and the OAuth client ID and secret, then Sign in as Curia (#2683). Required: the deep dive delivers its drafts as Google Docs (#2362). Done means Google accepts the saved token (a live refresh, with the saved OAuth client) and the google-workspace MCP server is enabled, so an install signed in by hand reads done once its server is on. The console sign-in enables the server itself. A sign-in restarts Curia once | `PUT /api/vault/secrets/{curia_google_email,google_oauth_client_id,google_oauth_client_secret}`, `/api/google-workspace/{status,signin}`, then Google's redirect to the public `/api/google-workspace/callback` and `/google-workspace/done` |
 | Apply & restart | One restart turns on everything saved; the step keeps waiting while Curia is down (gateway errors count as restarting), then every step is checked again and the required ones still open are listed | `POST /api/system/restart`, then `GET /api/system` until `bootedAt` changes |
 | Start onboarding | Locked until `setupComplete`, listing what's left. Two choices, and both end Setup. **Start onboarding** finishes Setup, then starts onboarding ([Layer 4](#layer-4--onboarding-2360)), which rotates the web thread so the principal never opens on the Setup chat; the step shows the invitation link with wording to send (the Curia app) or says the assistant, by its first name, is saying hello and that it can take a few minutes to arrive (Signal, SMS, Slack). **Not right now** asks for confirmation first ("Skip onboarding for now?", with **Go back** and **Skip onboarding**), worded for who Setup is for ("It's required before Curia acts for them. … Curia won't contact them until you do"), then finishes Setup without starting onboarding: the thread is not rotated, and the dashboard shows an "Onboarding hasn't started" alert with a Start onboarding button until it has run. Either way the console then loads afresh | `POST /api/setup/complete` (marks Setup complete, nothing else); Start onboarding also `POST /api/onboarding/start` |
 
@@ -243,14 +243,14 @@ The setup agent as a help panel; it never drives Setup.
 
 ## Layer 3 — `setup-wizard` specialist agent (v0.2.0)
 
-A delegated specialist that owns the conversational first-experience after
-the form wizard exits, and that the coordinator re-invokes for any "help me
-set up X" request thereafter.
+A specialist that answers web chat as the setup guide while Setup runs (below),
+and that the coordinator delegates any "help me set up X" request to thereafter.
 
 ### Delegation model
 
-`setup-wizard` is a specialist — not a user-facing agent. The coordinator
-remains the only voice. The specialist's output is paraphrased and relayed
+`setup-wizard` is a specialist. Outside Setup it is not user-facing: the coordinator
+remains the only voice. The one exception is the Setup page, where web chat reaches it
+directly as the setup guide ([below](#the-setup-guide-2358)). The specialist's output is paraphrased and relayed
 by the coordinator, following the same pattern as `research-analyst`. The
 coordinator's `${available_specialists}` injection picks it up automatically
 from [agents/setup-wizard.yaml](../../agents/setup-wizard.yaml).
@@ -284,7 +284,7 @@ The v0.2.0 prompt replaces the fixed 4-turn interview script with an
 
 The catalog of setup tasks (`skills/setup/tools/setup-status/catalog.yaml`) is owned
 by the skill bundle. Since #2358 it lists the operator's Setup steps only: required
-steps (Who it's for, Curia's name, Email, Messaging, Voice, Email & calendar) and
+steps (Who it's for, Curia's name, Email, Messaging, Voice, Email & calendar, Google Workspace) and
 optional extras. `src/setup/checklist.ts` runs each task's check, and both the console
 (`GET /api/setup/checklist`) and `setup-status` read that one computation, including
 `setup_complete`: true when every required step is done, which unlocks the last step
@@ -439,8 +439,10 @@ Otherwise, under a transaction-scoped advisory lock (two presses serialize, and 
 sees `already_started`), Start:
 
 1. **Holds triage** (below).
-2. **Enables what onboarding needs:** the Email triage agent (`ceo-inbox`) and the `ceo-inbox`,
-   `learning` and `tasks` bundles. If the running process did not load any of them at boot
+2. **Enables what onboarding needs:** the Email triage agent (`ceo-inbox`), the `calendar` agent
+   (enabled here rather than when a mailbox connects, since agents load only at boot; until a
+   mailbox connects its tools say none is connected, #2885) and the `ceo-inbox`, `learning-jobs`,
+   `learning-digest` and `tasks` bundles. If the running process did not load any of them at boot
    (whether this start or an earlier one enabled it), Curia restarts after it replies, and the
    wakes below are set a minute ahead so they fire on the new process. The console waits for
    the restart as Apply & restart does.
@@ -506,7 +508,8 @@ settings:
 - **Idle nudge:** when the principal goes quiet for 4 hours with First conversation topics
   still open, one nudge per silence; open topics carry to the next session. No nudge while
   the next session is booked (a pending wake of the onboarding task set for later, or a
-  pending agenda it owns): a deferral or a session that ended is agreed quiet.
+  pending agenda it owns for a set time or a calendar event; the agenda parked at the greeting
+  does not count): a deferral or a session that ended is agreed quiet.
 - **Expired invitation:** an unredeemed invitation past its 48 hours is the operator notice
   `invitation_expired`.
 - **Held drafts news (#2862, #2887):** deep-dive drafts news the hand-off held (a live
@@ -557,7 +560,7 @@ confirmed in one line; a vague "later" gets two concrete times, once.
 
 | Tool | Does | Risk |
 |---|---|---|
-| `onboarding-progress` | `status` (open and done topics with their playbook text, mailbox connected, greeting sent, who Setup was for, the operator's name, the deep dive as `deepDive` (stage, minutes since it started, summary ready, pending: the documents handed off and not yet told; announced: true once their news was told or a message or email wake is on its way; read as not started if its state is unreadable), and up to five `suggestedPeople` from the history summary (two-way correspondents by volume, then recurring-meeting attendees; never Curia's or the principal's addresses or anyone already answered; empty if any of those cannot be read)); `open_session` (create a later session's topics; idempotent); `topic_done` (done or declined, with a note); `greeting_sent`; `people_answered` (the addresses the principal answered about, so they are not suggested again); `drafts_announced` (required `documents`: the docs whose news was given, by message, in the conversation or by email; records nothing before any drafts were delivered); `operator_notice`. Onboarding completes when the Ongoing rhythm topics exist and every topic subtask is closed, checked after each `topic_done` and on every `status`; completing with drafts ready but never announced logs a warning | low |
+| `onboarding-progress` | `status` (open and done topics with their playbook text, mailbox connected, greeting sent, who Setup was for, the operator's name, the deep dive as `deepDive` (stage, minutes since it started, summary ready, pending: the documents handed off and not yet told; announced: true once their news was told or a message or email wake is on its way; read as not started if its state is unreadable), `newAddressNudge` (true when the address Curia sends from is on a consumer domain or a different domain from the principal's mailbox, so the inbox topic and Curia's first email warn about spam), and up to five `suggestedPeople` from the history summary (two-way correspondents by volume, then recurring-meeting attendees; never Curia's or the principal's addresses or anyone already answered; empty if any of those cannot be read)); `open_session` (create a later session's topics; idempotent); `topic_done` (done or declined, with a note); `greeting_sent`; `people_answered` (the addresses the principal answered about, so they are not suggested again; only addresses Curia found or the principal offered, never ones it asked the principal for); `drafts_announced` (required `documents`: the docs whose news was given, by message, in the conversation or by email; records nothing before any drafts were delivered); `operator_notice`. Onboarding completes when the Ongoing rhythm topics exist and every topic subtask is closed, checked after each `topic_done` and on every `status`; completing with drafts ready but never announced logs a warning | low |
 | `office-tone-update` | Writes `tone.style` and/or `tone.verbosity` (0 to 100). No other agent writes tone | low |
 | `onboarding-triage-release` | Lifts the triage hold, live, then counts each mailbox's unread backlog before its start line ([backlog offer](#the-backlog-offer)). Refused until the inbox topic is done; a declined topic leaves triage held | low |
 | `onboarding-start` | A start the principal asked for | low |
@@ -570,8 +573,11 @@ limit.
 **Chat.** The coordinator runs the session in the principal's thread; a principal chat turn
 is already live, so principal-authorized writes apply without an approval prompt.
 
-**Voice.** Before a voice session the coordinator parks an agenda (`meeting-agenda-park`)
-from the open topics (at most 10; any more are taken in chat after the call), a short summary of
+**Voice.** The coordinator parks an agenda (`meeting-agenda-park`) with the greeting and each
+follow-up (no `scheduled_for`), and again from the research brief once it is written, so a call
+finds one ready. A booked session's agenda (a set time or a calendar event) is never replaced by
+one of these unbooked parks. `greeting_sent` warns when none is parked, and an ended onboarding
+task closes its agendas. The agenda is built from the open topics (at most 10; any more are taken in chat after the call), a short summary of
 each topic rather than its full playbook text and, for "Tell me about yourself", the research
 brief, within the tool's 6,000-character context, with the onboarding task as its owner. The call loads it (#2359). Choices made on the
 call are applied through `async-offramp` with a live-turn grant (#2495); the minutes
@@ -579,9 +585,9 @@ follow-up marks covered topics done.
 
 **Wakes from events** (`src/onboarding/subscribers.ts`), each a progress note plus a
 coordinator wake on the open onboarding task: the invitation redeemed (send the greeting in
-the app, unless already greeted); `principal_mailbox.connected` (say in one line that Curia will
-skim it in the background, then pick up the connect and inbox topics and Get to work in the
-conversation); a principal mailbox sign-in blocked (`admin_blocked`,
+the app, unless already greeted); `principal_mailbox.connected` (say what happens next as the
+connect-mailbox topic says: the contact database, then the three reference docs with
+timing; then pick up the connect and inbox topics and Get to work in the conversation); a principal mailbox sign-in blocked (`admin_blocked`,
 `org_internal`) is the operator notice `mailbox_signin_blocked`, with the Google client id to
 trust.
 
@@ -626,7 +632,7 @@ busy event on the principal's calendar with the principal the only attendee, or,
 calendar yet, a scheduler job. Either way the onboarding task's own wake time is also
 set to the agreed session time (`task-update` `wake_at`), which is what the idle-nudge check
 reads as "next session booked": a pending (or, mid-wake, deferred) wake of the parent task, or a
-pending agenda it owns.
+pending agenda it owns for a set time or a calendar event.
 
 **An agenda follows its event.** This is general to any calendar-tied agenda, not only
 onboarding's. `meeting-agenda-park` takes `calendar_event_id`, `calendar_id` and
@@ -667,7 +673,11 @@ Code in `src/onboarding/deep-dive/` (its README documents each heuristic); desig
 - **The scan.** Metadata only (participants, subjects, folders, event times), paced at one
   request a second with the Nylas backoff on a 429, and capped so it stays inside the free-tier
   limits: 90 days (the voice sample comes from older sent mail), 15,000 messages, 1,500
-  requests, and a bounded sample of sent bodies for voice (`limits.ts`). Hitting a cap ends that step as truncated, not failed; the coverage is
+  requests, and a bounded sample of sent bodies for voice (`limits.ts`). The voice sample (and
+  the calibration's replies) prefer Sent mail from before 30 November 2022 (`VOICE_PRE_AI_CUTOFF`,
+  the day ChatGPT was released), so the guide learns the principal's own writing; with none that
+  old, the oldest Sent mail is used (#2799). Only Sent-folder mail counts as the principal's, so a
+  spoofed From earns no correspondent standing (#2885). Hitting a cap ends that step as truncated, not failed; the coverage is
   recorded and the drafts say so.
 - **The history summary.** `/meetings/onboarding/deep-dive/history-summary.md`: correspondents,
   unopened mail, hand-offs, recurring meetings, where time went, each item with evidence ids. It
@@ -676,7 +686,12 @@ Code in `src/onboarding/deep-dive/` (its README documents each heuristic); desig
 - **Contacts backfill.** Two-way correspondents (at least three messages, one each way) and
   attendees of recurring meetings the principal organised or accepted, minus the principal's own
   addresses and automated or bulk senders. At most 150, highest volume first, created through
-  the email adapter's path so dedup and organisation routing apply.
+  the email adapter's path so dedup and organisation routing apply. Two-way correspondents start
+  `known` (the principal has written to them) with the summary's message counts seeded; a
+  recurring-meeting attendee the principal never wrote to stays `unknown`. With a knowledge
+  graph the backfill also writes principal → correspondent (`relates_to`), principal →
+  recurring co-attendee (`collaborates_with`) and person → organisation (`member_of`, non-webmail
+  domains) edges, existing contacts included (#2885).
 - **The drafts.** One powerful-tier call each, under `/meetings/onboarding/deep-dive/`:
   `working-rules.md`, `priorities.md` and `writing-voice.md`. They use what the principal has said so far and flag
   conflicts with what each would change (#2887: working rules against preferences and the rules documents,

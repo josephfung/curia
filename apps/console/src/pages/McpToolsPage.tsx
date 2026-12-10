@@ -5,6 +5,7 @@ import { Topbar } from '../components/Topbar.js';
 import { apiFetch } from '../api.js';
 import { useTheme } from '../hooks/useTheme.js';
 import { GoogleWorkspaceSignIn } from '../components/GoogleWorkspaceSignIn.js';
+import { SavedValueField } from '../components/SavedValueField.js';
 
 type McpState = 'uninstalled' | 'installed' | 'enabled';
 
@@ -13,6 +14,8 @@ interface McpSecretField {
   label: string;
   secret: boolean;
   configured: boolean;
+  /** Set for a non-secret. The server omits it for a secret. */
+  preview?: string;
 }
 
 interface McpEntry {
@@ -51,7 +54,7 @@ async function errorMessage(res: Response): Promise<string> {
   return `HTTP ${res.status}`;
 }
 
-// Credential row — identical to ChannelSettings.CredentialRow but uses the flat vault key directly.
+// Credential row — same saved-row field as Settings → Channels, stored under the flat vault key.
 function SecretRow({ field, onSaved }: { field: McpSecretField; onSaved: () => void | Promise<void> }) {
   const [value, setValue] = useState('');
   const [busy, setBusy] = useState(false);
@@ -79,31 +82,17 @@ function SecretRow({ field, onSaved }: { field: McpSecretField; onSaved: () => v
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <span className={`status-pill ${field.configured ? 'confirmed' : 'blocked'}`}>
-          {field.configured ? 'configured' : 'missing'}
-        </span>
-        <code style={{ fontSize: 13 }}>{field.label}</code>
-      </div>
-      <div style={{ display: 'flex', gap: 6 }}>
-        <input
-          type={field.secret ? 'password' : 'text'}
-          autoComplete="off"
-          value={value}
-          placeholder={field.configured ? 'Enter a new value to replace' : `Enter ${field.label}`}
-          aria-label={`Value for ${field.label}`}
-          onChange={e => setValue(e.target.value)}
-          style={{ flex: 1 }}
-        />
-        <button
-          type="button"
-          className="btn btn-secondary btn-sm"
-          disabled={busy || value.length === 0}
-          onClick={() => void save()}
-        >
-          Save
-        </button>
-      </div>
+      <SavedValueField
+        label={field.label}
+        saved={field.configured}
+        secret={field.secret}
+        preview={field.preview}
+        value={value}
+        placeholder={`Enter ${field.label}`}
+        onChange={(next) => { setValue(next); setErr(null); }}
+        onSave={() => void save()}
+        saving={busy}
+      />
       {err && <p className="autonomy-error" style={{ margin: 0 }}>{err}</p>}
     </div>
   );

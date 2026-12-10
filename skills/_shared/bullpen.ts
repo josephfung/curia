@@ -147,6 +147,40 @@ export function requiredString(ctx: ToolContext, field: string): string | ToolRe
 }
 
 /**
+ * Refusal for a thread id that is not a UUID (#2726). Same miss copy as a
+ * UUID-shaped miss, plus the fact that bullpen thread ids are full UUIDs, so
+ * the model can correct a truncated id instead of retrying it.
+ */
+function nonUuidThreadIdResult(threadId: string): ToolResult {
+  return {
+    success: false,
+    error: `No bullpen thread with ID ${threadId} exists. Bullpen thread ids are full UUIDs.`,
+  };
+}
+
+/**
+ * Read `thread_id` and reject anything that is not a UUID before a query.
+ * A non-UUID would otherwise hit the uuid column and come back as Postgres
+ * `invalid input syntax for type uuid` (#2726).
+ */
+export function requiredThreadId(ctx: ToolContext): string | ToolResult {
+  const threadId = requiredString(ctx, 'thread_id');
+  if (typeof threadId !== 'string') return threadId;
+  if (!isUuid(threadId)) return nonUuidThreadIdResult(threadId);
+  return threadId;
+}
+
+/** Postgres SQLSTATE 22P02: invalid_text_representation, including a bad uuid cast. */
+function isInvalidTextRepresentation(err: unknown): boolean {
+  return (
+    err !== null &&
+    typeof err === 'object' &&
+    'code' in err &&
+    (err as { code: unknown }).code === '22P02'
+  );
+}
+
+/**
  * Run a tool body, remapping a service-layer thread miss to the agent-facing copy
  * and logging anything else. Skills return errors, never throw.
  */
@@ -162,6 +196,17 @@ export async function runBullpenTool(
     const threadId = ctx.input['thread_id'];
     if (typeof threadId === 'string' && isBullpenThreadNotFoundMessage(message, threadId)) {
       return threadMissResult(ctx, threadId, tool);
+    }
+    // Backstop for a non-UUID that reached the uuid column (#2726). The driver
+    // message is an internal detail; return the same copy as requiredThreadId.
+    // This replaces the failure — it does not swallow a write whose outcome is unknown.
+    if (isInvalidTextRepresentation(err)) {
+      const id = typeof threadId === 'string' && threadId ? threadId : '(missing)';
+      ctx.log.warn(
+        { tool, agentId: ctx.agentId, threadId: id },
+        'bullpen: thread_id is not a UUID — database rejected it',
+      );
+      return nonUuidThreadIdResult(id);
     }
     ctx.log.error({ err, tool, agentId: ctx.agentId }, 'Bullpen skill error');
     return { success: false, error: message };

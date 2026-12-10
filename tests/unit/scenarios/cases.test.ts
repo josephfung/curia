@@ -353,7 +353,7 @@ describe('coordinator scenario cases', () => {
     for (const batch of ['ps-core', 'ps-ask', 'ps-prefs']) {
       const picked = ps.filter(c => c.tags.includes(batch));
       expect(picked.length, batch).toBeGreaterThan(0);
-      expect(new Set(picked.map(c => `${c.identity?.name}|${c.autonomy?.score}|${c.autonomy?.gating}`)).size, batch).toBe(1);
+      expect(new Set(picked.map(c => `${c.identity?.name}|${c.autonomy?.score}`)).size, batch).toBe(1);
     }
     expect(ps.every(c => ['ps-core', 'ps-ask', 'ps-prefs'].filter(t => c.tags.includes(t)).length === 1)).toBe(true);
   });
@@ -407,7 +407,7 @@ describe('coordinator scenario cases', () => {
         expect(c.throughGateway, prefix).toBe(true);
         // Those whose limit is enforced in code run on demand since the 2026-11-16 gate prune.
         expect(c.releaseGate, prefix).toBe(!['30ab', '30ac', '30ad', '30ae', '45e', '45f'].includes(prefix));
-        expect(c.autonomy, prefix).toEqual({ score: want.score, gating: 'band' });
+        expect(c.autonomy, prefix).toEqual({ score: want.score });
         // The loader holds the agent's pinned ceo_inbox/sending to this same level.
         expect(c.seed.principalMailbox?.sendLevel, prefix).toBe(want.level);
         expect(c.inbound.from, prefix).toBe('task-wake');

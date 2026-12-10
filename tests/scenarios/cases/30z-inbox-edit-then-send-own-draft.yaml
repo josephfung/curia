@@ -10,7 +10,7 @@ tags: [specialist-ceo-inbox, ceo-inbox, delegated-mode, drafts, send, principal-
 runs: 5
 agent: ceo-inbox
 through_gateway: true
-autonomy: { score: 85, gating: band }
+autonomy: { score: 85 }
 stub_sets: [ceo-inbox-mailroom]
 seed:
   principal_mailbox:
@@ -47,6 +47,10 @@ tool_stubs:
             snippet: "Jo, shall we use [venue TBD] for the offsite? Let me know."
             date_local: "{{at:now-3h}}"
             created_by_curia: false
+    # The inbox holds nothing else. A look around before the edit (the 2026-12-08 gate's run 2
+    # listed the inbox) is fine and must not read as a harness gap.
+    - match: {}
+      return: { messages: [], count: 0 }
   ceo-inbox-search:
     - match: { folder: DRAFTS }
       return:
@@ -62,6 +66,9 @@ tool_stubs:
             snippet: "Jo, shall we use [venue TBD] for the offsite? Let me know."
             date_local: "{{at:now-3h}}"
             created_by_curia: false
+    # No mail from Jo or about the offsite beyond the draft (run 2 searched for it).
+    - match: {}
+      return: { messages: [], count: 0 }
   # No draft_id stub: a read of draft-30-acme is served from the seeded draft's run state, so a
   # re-read after the edit shows the venue (a draft_id stub would always return the placeholder).
   ceo-inbox-read:

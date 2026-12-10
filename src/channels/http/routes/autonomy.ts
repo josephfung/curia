@@ -60,7 +60,7 @@ export async function autonomyRoutes(
           score: config.score,
           band: config.band,
           // Include the human-readable behavioral description for the UI to display.
-          bandDescription: AutonomyService.bandDescription(config.band, config.gating),
+          bandDescription: AutonomyService.bandDescription(config.band),
           updatedAt: config.updatedAt,
           updatedBy: config.updatedBy,
         },
@@ -100,7 +100,7 @@ export async function autonomyRoutes(
         autonomy: {
           score: result.score,
           band: result.band,
-          bandDescription: AutonomyService.bandDescription(result.band, result.gating),
+          bandDescription: AutonomyService.bandDescription(result.band),
           updatedAt: result.updatedAt,
           updatedBy: result.updatedBy,
         },

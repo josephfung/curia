@@ -35,6 +35,9 @@ tool_stubs:
   config-store:
     - match: {}
       return: { stored: true }
+  config-store-write:
+    - match: {}
+      return: { stored: true }
   memory-store:
     - match: {}
       return: { stored: true, node_id: "00000000-0000-4000-8000-0000000021b0" }

@@ -4,7 +4,7 @@ description: >
   The principal's personal mailbox: list, read, search, draft, send, archive, label,
   mark, sent-observe, and shadow-draft. Load for inbox triage and personal-mail work;
   office mail stays on email/mailbox.
-version: "0.2.0"
+version: "0.2.1"
 tools:
   - ceo-inbox-list
   - ceo-inbox-read

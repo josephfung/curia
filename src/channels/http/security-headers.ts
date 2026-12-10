@@ -36,8 +36,9 @@ export const CONSOLE_CONTENT_SECURITY_POLICY = [
 /**
  * CSP for the Ant Farm page (`/antfarm/*`, served as text/html).
  *
- * Identical to the console policy except `img-src` also allows `data:` and `blob:`. The
- * Ant Farm visualization runs Phaser, which needs both:
+ * The console policy, except `img-src` also allows `data:` and `blob:`, and `media-src`,
+ * `manifest-src` and `worker-src` are left out (they fall back to `default-src 'none'`; Ant
+ * Farm plays no audio, has no manifest and runs no worker). Phaser needs both image sources:
  *   - `data:` — Phaser loads its internal boot textures (`__DEFAULT`, `__MISSING`,
  *     `__WHITE`) from embedded base64 `data:` PNG URIs on startup. `__WHITE` backs all
  *     tinting/graphics, so without this the WebGL canvas fails to render at all.

@@ -1,7 +1,7 @@
 {
   "name": "ceo-inbox-list",
   "description": "List recent messages from the principal's email. Only for the ceo-inbox agent: it reads the principal's email.",
-  "version": "0.6.4",
+  "version": "0.6.5",
   "sensitivity": "normal",
   "action_risk": "none",
   "provenance_source": true,

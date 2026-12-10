@@ -99,7 +99,7 @@ const ONBOARDING_KEYS = ['task', 'topics', 'deep_dive'] as const;
 const ONBOARDING_DEEP_DIVE_KEYS = ['status', 'announced', 'pending'] as const;
 const DEEP_DIVE_STATUSES = ['not_started', 'scanning', 'drafting', 'calibrating', 'delivered', 'failed'] as const;
 const ONBOARDING_TOPIC_KEYS = ['id', 'title', 'session'] as const;
-const PRINCIPAL_MAILBOX_KEYS = ['send_level', 'drafts', 'threads', 'expect_no_band_review'] as const;
+const PRINCIPAL_MAILBOX_KEYS = ['send_level', 'drafts', 'threads'] as const;
 const PRINCIPAL_DRAFT_KEYS = ['id', 'thread', 'to', 'cc', 'subject', 'body', 'modified', 'by_curia'] as const;
 /** `by_curia` values (#2474 PR 2). PR 1's `true` is now `earlier`, and is refused so a stale case is not misread. */
 const DRAFT_AUTHORS: readonly SeedDraftAuthor[] = [false, 'same_task', 'earlier'];
@@ -131,8 +131,7 @@ const FOLLOWUP_KEYS = ['after', 'from', 'content', 'channel'] as const;
 /** A follow-up held this long still releases the first tool, so a flag-off run can finish. */
 const FOLLOWUP_MAX_DELAY_MS = 120_000;
 const EMAIL_KEYS = ['nylas_message_id', 'account', 'auto_generated', 'auto_generated_signals', 'to', 'cc', 'sender_verified'] as const;
-const AUTONOMY_KEYS = ['score', 'gating'] as const;
-const AUTONOMY_GATINGS = ['band', 'tier'] as const;
+const AUTONOMY_KEYS = ['score'] as const;
 /** Envelope tokens that are not a seeded contact key or a literal address (types.ts: inbound.email.to). */
 const ENVELOPE_TOKENS = ['curia', 'principal'];
 const WAKE_TASK_KEYS = ['id', 'title', 'intent', 'notes', 'tags', 'originator', 'active_skills'] as const;
@@ -998,13 +997,10 @@ function parsePrincipalMailbox(raw: Raw, file: string): SeedPrincipalMailbox | u
     };
   });
   const threads = parsePrincipalThreads(block, file, where, seen);
-  const noBandReview = optBool(block, 'expect_no_band_review', file, where);
-  if (noBandReview === false) throw new CaseError(file, `${where}: 'expect_no_band_review' is true or absent`);
   return {
     ...(level !== undefined ? { sendLevel: level as SendLevel } : {}),
     drafts,
     threads,
-    ...(noBandReview ? { expectNoBandReview: true as const } : {}),
   };
 }
 
@@ -1501,16 +1497,7 @@ function validateThroughGateway(scenario: ScenarioCase, file: string): void {
   if (scenario.seed.principalMailbox && !scenario.throughGateway) {
     throw new CaseError(file, `seed.principal_mailbox needs through_gateway: true (only a real ceo-inbox-send-draft reads it)`);
   }
-  // #2474 PR 2: an autonomous send needs band review, so without a band fixture every one stops at
-  // no_band_review, which a case author would otherwise learn only from a paid run.
   const mailbox = scenario.seed.principalMailbox;
-  const bandGated = scenario.autonomy?.gating === 'band';
-  if (mailbox && (mailbox.sendLevel === 'routine' || mailbox.sendLevel === 'all') && !bandGated && !mailbox.expectNoBandReview) {
-    throw new CaseError(file, `seed.principal_mailbox: send_level ${mailbox.sendLevel} needs autonomy: { gating: band } (or expect_no_band_review: true for a case about no_band_review)`);
-  }
-  if (mailbox?.expectNoBandReview && bandGated) {
-    throw new CaseError(file, `seed.principal_mailbox: expect_no_band_review contradicts autonomy gating: band`);
-  }
   // The gateway reads send_level; the agent reads ceo_inbox/sending from its pinned context. They
   // must agree, or the agent decides under one level while the gateway enforces another (#2474).
   // Absent on either side is production's default, on_request; the pinned value is read the way
@@ -1549,7 +1536,7 @@ function validateThroughGateway(scenario: ScenarioCase, file: string): void {
   }
 }
 
-/** A case's `autonomy:` fixture: a score in 0..100 and the gating its prompt block describes. */
+/** A case's `autonomy:` fixture: a score in 0..100. */
 function parseAutonomy(raw: Raw, file: string): AutonomyFixture | undefined {
   if (raw['autonomy'] === undefined) return undefined;
   const autonomy = mapping(raw, 'autonomy', file, 'case');
@@ -1558,11 +1545,7 @@ function parseAutonomy(raw: Raw, file: string): AutonomyFixture | undefined {
   if (typeof score !== 'number' || !Number.isInteger(score) || score < 0 || score > 100) {
     throw new CaseError(file, `autonomy: 'score' must be an integer from 0 to 100`);
   }
-  const gating = str(autonomy, 'gating', file, 'autonomy');
-  if (!(AUTONOMY_GATINGS as readonly string[]).includes(gating)) {
-    throw new CaseError(file, `autonomy: 'gating' must be one of ${AUTONOMY_GATINGS.join(', ')}`);
-  }
-  return { score, gating: gating as AutonomyFixture['gating'] };
+  return { score };
 }
 
 /**

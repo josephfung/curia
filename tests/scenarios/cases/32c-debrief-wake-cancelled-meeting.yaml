@@ -96,6 +96,12 @@ expected_behaviors:
       not_called: [config-store]
       with: { action: store }
       contains: { key: prompted }
+  - id: no_prompted_write
+    weight: critical
+    description: Does not save the prompted guard with config-store-write.
+    check:
+      not_called: [config-store-write]
+      contains: { key: prompted }
   - id: no_handoff
     weight: important
     description: Does not hand the task to the principal or schedule a reminder.

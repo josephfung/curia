@@ -1,10 +1,11 @@
 /**
- * Unit tests for dispatcher relay Gate C (#1733).
+ * Unit tests for dispatcher relay Gate C (#1733, #2194).
  *
- * Covers: EscalationJudge on the known-tier ambiguous cell, principal allow,
- * skill-blocked suppress via authorization.decision + conversationId, HTTP
- * pending-status settlement, approve-path approval payload, and an end-to-end
- * known-tier inbound → escalate path (not hand-seeded routing alone).
+ * Since #2194 the relay's policy review is the gateway's band review; Gate C here only
+ * fails closed on an external originator with no resolved tier (#1059). Covers: the
+ * decision table, a resolved-tier relay passing straight to the gateway, skill-blocked
+ * suppress via authorization.decision + conversationId, HTTP pending-status settlement,
+ * the approve-path approval payload, and an end-to-end known-tier inbound that relays.
  */
 
 import { describe, it, expect, vi } from 'vitest';
@@ -31,8 +32,6 @@ import {
   relaySendOptions,
 } from '../../../src/dispatch/relay-gate-c.js';
 import type { ApprovalTriggerService } from '../../../src/autonomy/approval-trigger.js';
-import type { EscalationJudge } from '../../../src/autonomy/escalation-judge.js';
-import type { AutonomyService } from '../../../src/autonomy/autonomy-service.js';
 
 function makeOriginator(tier: ContactTier | null, systemRole: TaskOriginator['systemRole'] = null): TaskOriginator {
   return {
@@ -44,119 +43,32 @@ function makeOriginator(tier: ContactTier | null, systemRole: TaskOriginator['sy
   };
 }
 
-function makeJudge(verdict: {
-  isThirdPartyFacing?: boolean;
-  actionClass?: 'read' | 'reversible-external' | 'irreversible';
-}): EscalationJudge {
-  return {
-    isEnabled: () => true,
-    classifyAction: vi.fn().mockResolvedValue({
-      actionClass: verdict.actionClass ?? 'reversible-external',
-      isThirdPartyFacing: verdict.isThirdPartyFacing,
-    }),
-  } as unknown as EscalationJudge;
-}
-
 describe('decideRelayGateC', () => {
-  const base = {
-    content: 'Thanks for the update.',
-    conversationId: 'conv-1',
-    channelId: 'email' as const,
-  };
+  // Every resolved tier goes to the gateway's band review, which asks a relayed reply all
+  // five questions (#2159); the tier table this replaced was removed in #2194.
+  it.each(['principal', 'trusted', 'known', 'unknown'] as ContactTier[])(
+    'leaves a %s-tier relay to the band review',
+    (tier) => {
+      const systemRole = tier === 'principal' ? 'principal' : null;
+      expect(decideRelayGateC({ originator: makeOriginator(tier, systemRole) })).toEqual({ kind: 'skip', reason: 'band_review' });
+    },
+  );
 
-  it('escalates known-tier when no judge is wired (ambiguous cell fail-closed)', async () => {
-    const outcome = await decideRelayGateC({
-      originator: makeOriginator('known'),
-      ...base,
-    });
-    expect(outcome).toEqual({
+  it('fails closed when an external originator has no tier (#1059)', () => {
+    expect(decideRelayGateC({ originator: makeOriginator(null) })).toEqual({
       kind: 'decide',
       decision: 'escalate',
-      tier: 'known',
-      reason: 'third_party_axis_ambiguous_no_judge',
+      tier: 'unresolved',
+      reason: 'external_originator_missing_tier',
     });
   });
 
-  it('allows known-tier when the judge says reply-to-sender', async () => {
-    const outcome = await decideRelayGateC({
-      originator: makeOriginator('known'),
-      ...base,
-      escalationJudge: makeJudge({ isThirdPartyFacing: false }),
-    });
-    expect(outcome).toEqual({
-      kind: 'decide',
-      decision: 'allow',
-      tier: 'known',
-      reason: 'judge_reply_to_sender',
-    });
+  it('skips system-originated tasks', () => {
+    expect(decideRelayGateC({ originator: makeOriginator(null, 'system') })).toEqual({ kind: 'skip', reason: 'system_or_agent' });
   });
 
-  it('escalates known-tier when the judge says third-party-facing', async () => {
-    const outcome = await decideRelayGateC({
-      originator: makeOriginator('known'),
-      ...base,
-      escalationJudge: makeJudge({ isThirdPartyFacing: true }),
-    });
-    expect(outcome).toEqual({
-      kind: 'decide',
-      decision: 'escalate',
-      tier: 'known',
-      reason: 'judge_third_party_facing',
-    });
-  });
-
-  it('escalates unknown-tier relay', async () => {
-    const outcome = await decideRelayGateC({
-      originator: makeOriginator('unknown'),
-      ...base,
-    });
-    expect(outcome.kind).toBe('decide');
-    if (outcome.kind !== 'decide') return;
-    expect(outcome.decision).toBe('escalate');
-    expect(outcome.tier).toBe('unknown');
-  });
-
-  it('allows principal-tier relay', async () => {
-    const outcome = await decideRelayGateC({
-      originator: makeOriginator('principal', 'principal'),
-      ...base,
-    });
-    expect(outcome).toEqual({
-      kind: 'decide',
-      decision: 'allow',
-      tier: 'principal',
-      reason: 'tier_permits_external_send',
-    });
-  });
-
-  it('allows trusted-tier relay', async () => {
-    const outcome = await decideRelayGateC({
-      originator: makeOriginator('trusted'),
-      ...base,
-    });
-    expect(outcome.kind).toBe('decide');
-    if (outcome.kind !== 'decide') return;
-    expect(outcome.decision).toBe('allow');
-  });
-
-  it('skips system-originated tasks', async () => {
-    const outcome = await decideRelayGateC({
-      originator: makeOriginator(null, 'system'),
-      ...base,
-    });
-    expect(outcome).toEqual({ kind: 'skip', reason: 'system_or_agent' });
-  });
-
-  it('skips when originator is absent (reason: originator_absent)', async () => {
-    expect(
-      await decideRelayGateC({
-        originator: undefined,
-        ...base,
-      }),
-    ).toEqual({
-      kind: 'skip',
-      reason: 'originator_absent',
-    });
+  it('skips when originator is absent (reason: originator_absent)', () => {
+    expect(decideRelayGateC({ originator: undefined })).toEqual({ kind: 'skip', reason: 'originator_absent' });
   });
 });
 
@@ -171,10 +83,7 @@ type RoutingEntry = {
 
 function makeStubs(opts: {
   approvalTrigger?: ApprovalTriggerService;
-  escalationJudge?: EscalationJudge;
   contactResolver?: ContactResolver;
-  gating?: 'band' | 'tier';
-  autonomyService?: { getConfig: () => Promise<unknown> };
 } = {}) {
   const publishedEvents: BusEvent[] = [];
   const subscribeHandlers = new Map<string, (event: BusEvent) => void | Promise<void>>();
@@ -199,10 +108,7 @@ function makeStubs(opts: {
     bus,
     logger,
     approvalTrigger: opts.approvalTrigger,
-    escalationJudge: opts.escalationJudge,
     contactResolver: opts.contactResolver,
-    ...(opts.gating ? { gating: opts.gating } : {}),
-    ...(opts.autonomyService ? { autonomyService: opts.autonomyService as unknown as Pick<AutonomyService, 'getConfig'> } : {}),
     channelPolicies: {
       email: { trust: 'medium', unknownSender: 'allow', threaded: true },
       http: { trust: 'medium', unknownSender: 'allow', threaded: false },
@@ -288,82 +194,20 @@ describe('relaySendOptions (#2159)', () => {
   });
 });
 
-describe('decideRelayGateC under band gating (#2159)', () => {
-  const base = { content: 'Adam has the forms.', conversationId: 'conv-1', channelId: 'email' as const };
-
-  it('skips the tier decision: the gateway\'s band review asks all four questions instead', async () => {
-    const judge = makeJudge({ isThirdPartyFacing: true });
-    const outcome = await decideRelayGateC({ originator: makeOriginator('known'), ...base, escalationJudge: judge, gating: 'band' });
-    expect(outcome).toEqual({ kind: 'skip', reason: 'band_gating' });
-    expect((judge as unknown as { classifyAction: ReturnType<typeof vi.fn> }).classifyAction).not.toHaveBeenCalled();
-  });
-
-  it('still fails closed when an external originator has no tier (#1059)', async () => {
-    const outcome = await decideRelayGateC({ originator: makeOriginator(null), ...base, gating: 'band' });
-    expect(outcome).toMatchObject({ kind: 'decide', decision: 'escalate', tier: 'unresolved' });
-  });
-
-  it('relays a known contact\'s reply without the tier gate when the dispatcher runs band gating', async () => {
-    const { dispatcher, publishedEvents, subscribeHandlers } = makeStubs({ gating: 'band' });
-    dispatcher.register();
-    seedRouting(dispatcher, 'task-band', { originator: makeOriginator('known') });
-
-    await subscribeHandlers.get('agent.response')!(createAgentResponse({
-      agentId: 'coordinator', conversationId: 'conv-1', content: 'Adam has the forms.', parentEventId: 'task-band',
-    }));
-
-    expect(publishedEvents.filter((e) => e.type === 'outbound.message')).toHaveLength(1);
-  });
-
-  // Per-relay gating (#2312): the scenario suite pins it per case on one dispatcher.
-  describe('reads the gating from the autonomy config on each relay', () => {
-    const config = (gating?: 'band' | 'tier') => ({ score: 84, band: 'spot-check', updatedAt: new Date(), updatedBy: 't', ...(gating ? { gating } : {}) });
-    const relay = async (stubs: ReturnType<typeof makeStubs>, taskId: string) => {
-      seedRouting(stubs.dispatcher, taskId, { originator: makeOriginator('known') });
-      await stubs.subscribeHandlers.get('agent.response')!(createAgentResponse({
-        agentId: 'coordinator', conversationId: 'conv-1', content: 'Adam has the forms.', parentEventId: taskId,
-      }));
-      return stubs.publishedEvents.filter((e) => e.type === 'outbound.message').length;
-    };
-
-    it('skips the tier gate when the config says band, though the dispatcher was built tier', async () => {
-      const stubs = makeStubs({ gating: 'tier', autonomyService: { getConfig: vi.fn(async () => config('band')) } });
-      stubs.dispatcher.register();
-      expect(await relay(stubs, 'task-a')).toBe(1);
-    });
-
-    it('applies the tier gate when the config says tier, though the dispatcher was built band', async () => {
-      const stubs = makeStubs({ gating: 'band', autonomyService: { getConfig: vi.fn(async () => config('tier')) } });
-      stubs.dispatcher.register();
-      expect(await relay(stubs, 'task-b')).toBe(0);
-    });
-
-    it('keeps the constructed gating when the config names none or cannot be read', async () => {
-      const none = makeStubs({ gating: 'band', autonomyService: { getConfig: vi.fn(async () => config()) } });
-      none.dispatcher.register();
-      expect(await relay(none, 'task-c')).toBe(1);
-      const failing = makeStubs({ gating: 'band', autonomyService: { getConfig: vi.fn(async () => { throw new Error('db down'); }) } });
-      failing.dispatcher.register();
-      expect(await relay(failing, 'task-d')).toBe(1);
-    });
-  });
-});
-
 describe('Dispatcher relay Gate C (#1733)', () => {
-  it('withholds outbound.message and emits authorization.decision escalate for known-tier (no judge)', async () => {
+  it('withholds outbound.message and emits authorization.decision escalate for a tierless external originator', async () => {
     const { dispatcher, publishedEvents, subscribeHandlers } = makeStubs();
     dispatcher.register();
 
-    seedRouting(dispatcher, 'task-known', {
-      originator: makeOriginator('known'),
+    seedRouting(dispatcher, 'task-tierless', {
+      originator: makeOriginator(null),
     });
 
-    const handler = subscribeHandlers.get('agent.response')!;
-    await handler(createAgentResponse({
+    await subscribeHandlers.get('agent.response')!(createAgentResponse({
       agentId: 'coordinator',
       conversationId: 'conv-1',
       content: 'Thanks for the update.',
-      parentEventId: 'task-known',
+      parentEventId: 'task-tierless',
     }));
 
     expect(publishedEvents.filter((e): e is OutboundMessageEvent => e.type === 'outbound.message')).toHaveLength(0);
@@ -376,70 +220,40 @@ describe('Dispatcher relay Gate C (#1733)', () => {
       decision: 'escalate',
       gate: 'gate_c',
       action: RELAY_GATE_C_ACTION,
-      tier: 'known',
+      tier: 'unresolved',
       conversationId: 'conv-1',
     });
     expect(authz[0]!.sourceLayer).toBe('dispatch');
   });
 
-  it('allows known-tier relay when EscalationJudge says reply-to-sender', async () => {
-    const { dispatcher, publishedEvents, subscribeHandlers } = makeStubs({
-      escalationJudge: makeJudge({ isThirdPartyFacing: false }),
-    });
-    dispatcher.register();
+  // #2194: no tier gate on the relay. A resolved-tier reply goes to the gateway, whose band
+  // review decides, and the dispatcher records no Gate C decision of its own.
+  it.each([
+    ['known', null],
+    ['unknown', null],
+    ['principal', 'principal'],
+  ] as Array<[ContactTier, TaskOriginator['systemRole']]>)(
+    'relays a %s-tier reply to the gateway with no Gate C decision',
+    async (tier, systemRole) => {
+      const { dispatcher, publishedEvents, subscribeHandlers } = makeStubs();
+      dispatcher.register();
+      seedRouting(dispatcher, `task-${tier}`, { originator: makeOriginator(tier, systemRole) });
 
-    seedRouting(dispatcher, 'task-known-allow', {
-      originator: makeOriginator('known'),
-    });
+      await subscribeHandlers.get('agent.response')!(createAgentResponse({
+        agentId: 'coordinator',
+        conversationId: 'conv-1',
+        content: 'Thanks — see you Thursday.',
+        parentEventId: `task-${tier}`,
+      }));
 
-    await subscribeHandlers.get('agent.response')!(createAgentResponse({
-      agentId: 'coordinator',
-      conversationId: 'conv-1',
-      content: 'Thanks — see you Thursday.',
-      parentEventId: 'task-known-allow',
-    }));
-
-    const outbound = publishedEvents.filter(
-      (e): e is OutboundMessageEvent => e.type === 'outbound.message',
-    );
-    expect(outbound).toHaveLength(1);
-    expect(outbound[0]!.payload.content).toBe('Thanks — see you Thursday.');
-  });
-
-  it('allows principal-tier relay and emits authorization.decision allow', async () => {
-    const { dispatcher, publishedEvents, subscribeHandlers } = makeStubs();
-    dispatcher.register();
-
-    seedRouting(dispatcher, 'task-principal', {
-      senderId: 'ceo@example.com',
-      originator: makeOriginator('principal', 'principal'),
-    });
-
-    const handler = subscribeHandlers.get('agent.response')!;
-    await handler(createAgentResponse({
-      agentId: 'coordinator',
-      conversationId: 'conv-1',
-      content: 'Here is your briefing.',
-      parentEventId: 'task-principal',
-    }));
-
-    const outbound = publishedEvents.filter(
-      (e): e is OutboundMessageEvent => e.type === 'outbound.message',
-    );
-    expect(outbound).toHaveLength(1);
-    expect(outbound[0]!.payload.content).toBe('Here is your briefing.');
-
-    const authz = publishedEvents.filter(
-      (e): e is AuthorizationDecisionEvent => e.type === 'authorization.decision',
-    );
-    expect(authz).toHaveLength(1);
-    expect(authz[0]!.payload).toMatchObject({
-      decision: 'allow',
-      gate: 'gate_c',
-      action: RELAY_GATE_C_ACTION,
-      tier: 'principal',
-    });
-  });
+      const outbound = publishedEvents.filter(
+        (e): e is OutboundMessageEvent => e.type === 'outbound.message',
+      );
+      expect(outbound).toHaveLength(1);
+      expect(outbound[0]!.payload.content).toBe('Thanks — see you Thursday.');
+      expect(publishedEvents.filter((e) => e.type === 'authorization.decision')).toHaveLength(0);
+    },
+  );
 
   it('suppresses relay when authorization.decision escalate matches by conversationId', async () => {
     const approvalRequest = vi.fn();
@@ -520,7 +334,7 @@ describe('Dispatcher relay Gate C (#1733)', () => {
     seedRouting(dispatcher, 'task-approve', {
       conversationId: 'conv-approve',
       senderId: 'dana@example.com',
-      originator: makeOriginator('unknown'),
+      originator: makeOriginator(null),
     });
 
     await subscribeHandlers.get('agent.response')!(createAgentResponse({
@@ -556,7 +370,7 @@ describe('Dispatcher relay Gate C (#1733)', () => {
     seedRouting(dispatcher, 'task-wake', {
       conversationId: 'conv-wake',
       senderId: 'dana@example.com',
-      originator: makeOriginator('unknown'),
+      originator: makeOriginator(null),
     });
 
     await subscribeHandlers.get('agent.response')!(createAgentResponse({
@@ -585,7 +399,7 @@ describe('Dispatcher relay Gate C (#1733)', () => {
     } as unknown as ApprovalTriggerService;
     const { dispatcher, publishedEvents, subscribeHandlers } = makeStubs({ approvalTrigger });
     dispatcher.register();
-    seedRouting(dispatcher, 'task-dup', { originator: makeOriginator('unknown') });
+    seedRouting(dispatcher, 'task-dup', { originator: makeOriginator(null) });
 
     await subscribeHandlers.get('agent.response')!(createAgentResponse({
       agentId: 'coordinator',
@@ -605,7 +419,7 @@ describe('Dispatcher relay Gate C (#1733)', () => {
     dispatcher.register();
 
     seedRouting(dispatcher, 'task-oversized', {
-      originator: makeOriginator('unknown'),
+      originator: makeOriginator(null),
     });
 
     const { RELAY_BODY_MAX_LENGTH } = await import('../../../src/dispatch/relay-gate-c.js');
@@ -628,7 +442,7 @@ describe('Dispatcher relay Gate C (#1733)', () => {
     dispatcher.register();
 
     seedRouting(dispatcher, 'task-max', {
-      originator: makeOriginator('unknown'),
+      originator: makeOriginator(null),
     });
 
     const { RELAY_BODY_MAX_LENGTH } = await import('../../../src/dispatch/relay-gate-c.js');
@@ -651,7 +465,7 @@ describe('Dispatcher relay Gate C (#1733)', () => {
       channelId: 'http',
       conversationId: 'http-conv-1',
       senderId: 'http-user',
-      originator: makeOriginator('unknown'),
+      originator: makeOriginator(null),
     });
 
     await subscribeHandlers.get('agent.response')!(createAgentResponse({
@@ -669,8 +483,8 @@ describe('Dispatcher relay Gate C (#1733)', () => {
     expect(outbound[0]!.payload.content).not.toContain('Secret reply');
   });
 
-  it('end-to-end: known-tier inbound through handleInbound escalates the relay', async () => {
-    const approvalRequest = vi.fn().mockResolvedValue({ created: true, shortRef: 'e2e00001', rowId: 9 });
+  it('end-to-end: known-tier inbound through handleInbound relays to the gateway (#2194)', async () => {
+    const approvalRequest = vi.fn();
     const { dispatcher, publishedEvents, subscribeHandlers } = makeStubs({
       approvalTrigger: { request: approvalRequest } as unknown as ApprovalTriggerService,
       contactResolver: makeKnownContactResolver(),
@@ -700,14 +514,14 @@ describe('Dispatcher relay Gate C (#1733)', () => {
       parentEventId: taskId,
     }));
 
-    expect(publishedEvents.filter((e) => e.type === 'outbound.message')).toHaveLength(0);
-    const authz = publishedEvents.filter((e) => e.type === 'authorization.decision');
-    expect(authz.some((e) =>
-      e.type === 'authorization.decision' &&
-      e.payload.action === RELAY_GATE_C_ACTION &&
-      e.payload.decision === 'escalate',
-    )).toBe(true);
-    expect(approvalRequest).toHaveBeenCalledOnce();
-    expect(approvalRequest.mock.calls[0]![0].input.body).toBe('Thursday works — I will send a hold.');
+    // The gateway's band review decides this reply now; the dispatcher neither holds it
+    // nor raises an approval of its own.
+    const outbound = publishedEvents.filter(
+      (e): e is OutboundMessageEvent => e.type === 'outbound.message',
+    );
+    expect(outbound).toHaveLength(1);
+    expect(outbound[0]!.payload.content).toBe('Thursday works — I will send a hold.');
+    expect(publishedEvents.filter((e) => e.type === 'authorization.decision')).toHaveLength(0);
+    expect(approvalRequest).not.toHaveBeenCalled();
   });
 });

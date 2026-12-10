@@ -11,13 +11,18 @@ import { ModelRegistry } from '../../../src/agents/llm/model-registry.js';
 import { smallCapModelSlots, smallCapThinkingViolations } from '../../../src/agents/llm/small-cap-models.js';
 import type { YamlConfig } from '../../../src/config.js';
 
-const commonSh = resolve(import.meta.dirname, '../../../scripts/setup-common.sh');
+// The repo root, used as bash's cwd so the sourced path is a fixed relative literal and no
+// absolute path is spliced into the shell command (CodeQL js/shell-command-injection-from-environment).
+const repoRoot = resolve(import.meta.dirname, '../../..');
 const registry = new ModelRegistry(pino({ level: 'silent' }));
 const registered = registry.getAllModels();
 
 /** Run `script` in bash after sourcing setup-common.sh; returns stdout. */
 function bash(script: string, ...args: string[]): string {
-  return execFileSync('bash', ['-c', `source "$0"; ${script}`, commonSh, ...args], { encoding: 'utf8' });
+  return execFileSync('bash', ['-c', `source ./scripts/setup-common.sh; ${script}`, 'bash', ...args], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+  });
 }
 
 interface Choice { provider: string; slot: string; model: string; label: string }

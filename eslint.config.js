@@ -10,7 +10,16 @@ export default [
   },
   {
     // Backend (Node). pino is the mandated logger here, so `no-console` is an error.
-    files: ['src/**/*.ts', 'tests/**/*.ts'],
+    // skills/ and scripts/ were outside every block until #2596, so `eslint` walked them
+    // with no rules and reported clean. Their globs list every script extension for the
+    // reason the apps block gives below: a `.js` helper would otherwise match ESLint's
+    // built-in default and pass with no rules.
+    files: [
+      'src/**/*.ts',
+      'tests/**/*.ts',
+      'skills/**/*.{ts,mts,cts,js,mjs,cjs}',
+      'scripts/**/*.{ts,mts,cts,js,mjs,cjs}',
+    ],
     languageOptions: {
       parser: tsparser,
       parserOptions: {
@@ -25,6 +34,16 @@ export default [
       'no-console': 'error',
       '@typescript-eslint/no-explicit-any': 'error',
       '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
+    },
+  },
+  {
+    // scripts/ are CLIs run by hand or by CI: their console output is the product (usage
+    // errors, reports, GitHub `::warning` annotation lines), which pino's JSON would break.
+    // Scripts that run inside the app's process model still use pino by choice.
+    files: ['scripts/**/*.{ts,mts,cts,js,mjs,cjs}'],
+    ignores: ['scripts/**/*.test.*'],
+    rules: {
+      'no-console': 'off',
     },
   },
   {

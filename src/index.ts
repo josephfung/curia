@@ -20,7 +20,7 @@
 import * as path from 'node:path';
 import { createRequire } from 'node:module';
 import { runner } from 'node-pg-migrate';
-import { loadConfig, loadYamlConfig, resolveTasksConfig, resolveHealthConfig, resolveLateDeliveryConfig, resolveApprovalExpiryConfig, resolveReportFallbackConfig, resolveIdentityGateMode, resolveAutonomyGating, resolveVerificationConfig, resolveRelayBudgetConfig, resolveTurnInjectionConfig, resolveOutboundJudgeConfig, resolveOutboundRedactionConfig, OutboundConfigError, type OutboundJudgeSettings, type OutboundRedactionSettings } from './config.js';
+import { loadConfig, loadYamlConfig, resolveTasksConfig, resolveHealthConfig, resolveLateDeliveryConfig, resolveApprovalExpiryConfig, resolveReportFallbackConfig, resolveIdentityGateMode, resolveVerificationConfig, resolveRelayBudgetConfig, resolveTurnInjectionConfig, resolveOutboundJudgeConfig, resolveOutboundRedactionConfig, OutboundConfigError, type OutboundJudgeSettings, type OutboundRedactionSettings } from './config.js';
 import { createVerificationRuntime } from './verification/index.js';
 import { createLogger } from './logger.js';
 import { RecipientContextAssembler } from './drafting/recipient-context.js';
@@ -150,7 +150,8 @@ import { deleteVoiceRoom, listVoiceRooms } from './channels/voice/livekit/token.
 import { liveKitJoinUrl } from './channels/voice/livekit/server-url.js';
 import { SignalCallBridge } from './channels/voice/signal/signal-call-bridge.js';
 import { AgendaEventSync, readAgendaEvent } from './meetings/agenda-event-sync.js';
-import { AgendaStore } from './meetings/agenda-store.js';
+import { AgendaStore, ownerTaskEndedVia } from './meetings/agenda-store.js';
+import { AgendaOwnerCloser } from './meetings/agenda-owner-closer.js';
 import { wakeAgendaOwner } from './meetings/owner-wake.js';
 import { MinutesPipeline } from './meetings/minutes-pipeline.js';
 import { MeetingPipelineRecovery } from './meetings/recovery.js';
@@ -211,7 +212,6 @@ import { IntentChecker } from './intent/intent-check.js';
 import { principalOrgDomainSet } from './contacts/non-org-domains.js';
 import { TaskOutreachService, taskLookupFrom } from './dispatch/task-outreach-capability.js';
 import { WorkingDocsRepo } from './db/working-docs-repo.js';
-import { migrateWritingStyleFromProfile } from './writing-style/migrate-profile.js';
 import { ApprovalTriggerService } from './autonomy/approval-trigger.js';
 import { ApprovalDelivery } from './autonomy/approval-delivery.js';
 import { ReactionApprovalMapper } from './autonomy/reaction-approval-mapper.js';
@@ -460,10 +460,7 @@ async function main(): Promise<void> {
 
   // Autonomy service — manages the global autonomy score (0–100).
   // Instantiated early (right after DB connect) so it's ready before agents start.
-  // Which policy decides when Curia asks first (#2159, ADR-049). Defaults to 'band' (#2192). Resolved here
-  // because the autonomy service stamps it on the config the prompt block reads.
-  const autonomyGating = resolveAutonomyGating(yamlConfig.autonomy);
-  const autonomyService = new AutonomyService(pool, logger, { gating: autonomyGating });
+  const autonomyService = new AutonomyService(pool, logger);
 
   // Run pending migrations so the schema is always current when the process starts.
   // Uses node-pg-migrate's programmatic runner with the same DATABASE_URL.
@@ -983,7 +980,7 @@ async function main(): Promise<void> {
   // bootstrap. The principal contact is created by the in-app onboarding wizard (#771);
   // this block only *resolves* it once at startup and derives the runtime identity values
   // used downstream:
-  //   - principalEmail        → outbound content filter allow-list, principal notifiers,
+  //   - principalEmail        → principal notifiers,
   //                             email adapter, approval notifications
   //   - principalIdentities   → runtime prompt injection + outbound recipient check,
   //                             Drive grants to the principal raised to writer, and the
@@ -999,9 +996,9 @@ async function main(): Promise<void> {
   // identity writes can hot-reload it in place (#1514) — OutboundGateway, ExecutionLayer,
   // AgentRuntime and the MCP tool handlers all hold a reference to this same array.
   //
-  // principalEmail is a mutable holder (never replaced) for the same reason: OutboundContentFilter,
-  // EmailAdapter, notifiers, and ApprovalTrigger read `.current` at use time so binding an
-  // email identity post-boot updates the allow-list / notification target without restart.
+  // principalEmail is a mutable holder (never replaced) for the same reason: EmailAdapter,
+  // notifiers, and ApprovalTrigger read `.current` at use time so binding an email identity
+  // post-boot updates the notification target without restart.
   let principalContact: Contact | null = null;
   const principalIdentities: ChannelIdentity[] = [];
   // Empty string when there is no principal or no verified email (fresh setup, Signal-only).
@@ -1909,16 +1906,8 @@ async function main(): Promise<void> {
     }
   });
 
-  // The EscalationJudge serves two gates, so it is built before the outbound filter that
-  // consumes it (#1870):
-  //  - #950 Gate C (action gate) decides deterministically when the tier × action_risk outcome
-  //    is obvious, and consults the judge only when the decision hinges on whether the action
-  //    is third-party-facing — a runtime property the manifest's action_risk cannot encode
-  //    (e.g. a `known` contact's reply to the sender is allowed, but emailing a third party
-  //    must escalate).
-  //  - #949 Stage 2.5 of the outbound filter classifies each send's disclosure class.
-  // The judge is fail-closed; a disabled/unconfigured judge makes Gate C escalate on ambiguous
-  // actions and leaves Stage 2.5 inactive.
+  // The EscalationJudge answers band gating's brief (#2159) for band Gate C in the execution
+  // layer and for the gateway's send review. A failed review never reads as a pass.
   let escalationJudge: EscalationJudge | undefined;
   try {
     escalationJudge = buildEscalationJudge({
@@ -1935,7 +1924,7 @@ async function main(): Promise<void> {
   }
 
   // Logged at boot so the live policy is visible; band with no working judge is logged at error.
-  checkBandGatingReady(autonomyGating, escalationJudge, logger);
+  checkBandGatingReady(escalationJudge, logger, yamlConfig.autonomy?.gating);
 
   let outboundFilter: OutboundContentFilter | undefined;
   if (coordinatorConfig) {
@@ -1970,15 +1959,6 @@ async function main(): Promise<void> {
       ),
       ...extractSkillBodyMarkers(skillTexts),
     ];
-    // The principal's email — used to allow their address in outbound content without
-    // triggering the contact-data-leak rule. Resolved from the principal contact (#1049),
-    // not from config. Must NOT be Curia's own Nylas address (the email account's): using
-    // Curia's address here was a bug that (a) treated the principal's email as a third-party
-    // leak and (b) routed blocked-content notifications to Curia's inbox instead of the principal's.
-    // Pass the mutable PrincipalEmailRef so post-boot identity binds update the allow-list (#1514).
-    if (!principalEmail.current) {
-      logger.warn('Outbound content filter initialized without principal email (no verified principal email on file) — contact-data-leak rule may produce false positives');
-    }
     // Canary: with markers now derived from the identity AND the coordinator prompt,
     // an empty list means extraction produced nothing — either the identity has no
     // name/constraints and the prompt is empty, or extraction broke. Either way the
@@ -2029,12 +2009,8 @@ async function main(): Promise<void> {
 
     outboundFilter = buildOutboundContentFilter({
       systemPromptMarkers,
-      ceoEmail: principalEmail,
-      ownEmails: resolvedEmailAccounts.map(a => a.selfEmail),
       judge: outboundJudge,
-      escalationJudge,
       logger,
-      gating: autonomyGating,
     });
   }
   // PII scrubbing for LLM-facing error strings — loads extra patterns from
@@ -2096,15 +2072,6 @@ async function main(): Promise<void> {
 
   // TaskRepo — used by task-create, task-list, task-update, task-complete skills.
   const workingDocsRepo = new WorkingDocsRepo(pool, logger);
-  // Convert the legacy executive profile's writing voice into the pinned writing-style document (#2837).
-  // A boot step, not a SQL migration: it writes through WorkingDocsRepo. Idempotent: any document
-  // at the path means it already ran. No service seeds the profile any more, so a fresh install has
-  // no profile row and this reports 'no-profile'.
-  // TODO(#2839): remove with the executive_profile tables
-  const writingStyleOutcome = await migrateWritingStyleFromProfile({ pool, docs: workingDocsRepo, logger });
-  logger.info({ outcome: writingStyleOutcome }, 'Writing-style conversion from executive profile');
-  // #2322: parked agendas and the post-call pipeline share this store.
-  const agendaStore = new AgendaStore(workingDocsRepo, logger);
   // Who Curia contacted for a task (#2312): tools write it, and a task's rows close when it ends.
   const taskOutreachRepo = new TaskOutreachRepo(pool);
   // The principal's own company is never an outreach org domain, on either side (#2312).
@@ -2122,6 +2089,9 @@ async function main(): Promise<void> {
       })
     : undefined;
   const taskRepo = new TaskRepo(pool, bus, logger, config.timezone, workingDocsRepo, taskOutreachRepo, outboundContextService);
+  // #2322: parked agendas and the post-call pipeline share this store. An agenda whose owner
+  // task has ended is not pending (#2918), so it never preloads onto a later, unrelated call.
+  const agendaStore = new AgendaStore(workingDocsRepo, logger, { ownerTaskEnded: ownerTaskEndedVia(taskRepo) });
   // The principal's yes or no on a personal-data ask, per thread (#2312): approve/deny write
   // it, band review reads it. A yes on a strongly linked thread learns the requester onto the outreach row.
   const disclosureDecisionsRepo = new DisclosureDecisionsRepo(pool);
@@ -2314,41 +2284,39 @@ async function main(): Promise<void> {
     principalBlock: () => formatWhoYouServeBlock(principalIdentities, principalPrimaryEmail.current, principalProfile.current),
     logger,
   });
-  const bandReview = autonomyGating === 'band'
-    ? new BandSendReview({
-      judge: escalationJudge,
-      // The principal's own domains never make a recipient a link's counterparty (#2312).
-      nonOrgDomains: outreachNonOrgDomains,
-      evidence: sendEvidence,
-      limiter: new FailOpenLimiter(),
-      // Once, when unreviewed sends pass the hourly cap: sends now hold until the reviewer
-      // answers again. Never throws — the review holds the send either way.
-      onLimiterTripped: async () => {
-        const to = principalEmail.current;
-        if (!outboundGateway || !to) {
-          logger.error('band review: fail-open cap tripped, and there is no gateway or principal email to tell — sends are holding');
-          return;
+  const bandReview = new BandSendReview({
+    judge: escalationJudge,
+    // The principal's own domains never make a recipient a link's counterparty (#2312).
+    nonOrgDomains: outreachNonOrgDomains,
+    evidence: sendEvidence,
+    limiter: new FailOpenLimiter(),
+    // Once, when unreviewed sends pass the hourly cap: sends now hold until the reviewer
+    // answers again. Never throws — the review holds the send either way.
+    onLimiterTripped: async () => {
+      const to = principalEmail.current;
+      if (!outboundGateway || !to) {
+        logger.error('band review: fail-open cap tripped, and there is no gateway or principal email to tell — sends are holding');
+        return;
+      }
+      try {
+        const result = await outboundGateway.send({
+          channel: 'email',
+          to,
+          subject: 'Curia: sends are waiting for review',
+          body: 'The message reviewer failed on more than 5 sends in the last hour, so Curia is holding sends for your approval until it recovers.',
+        }, { isSystemNotification: true, skipNotificationOnBlock: true });
+        if (!result.success) {
+          logger.error({ reason: result.blockedReason }, 'band review: could not tell the principal that sends are holding');
         }
-        try {
-          const result = await outboundGateway.send({
-            channel: 'email',
-            to,
-            subject: 'Curia: sends are waiting for review',
-            body: 'The message reviewer failed on more than 5 sends in the last hour, so Curia is holding sends for your approval until it recovers.',
-          }, { isSystemNotification: true, skipNotificationOnBlock: true });
-          if (!result.success) {
-            logger.error({ reason: result.blockedReason }, 'band review: could not tell the principal that sends are holding');
-          }
-        } catch (err) {
-          logger.error({ err }, 'band review: could not tell the principal that sends are holding');
-        }
-      },
-      // Current tier, for a trusted contact's authority to direct a disclosure (#2312). A
-      // missing contact is no authority; a throw is caught by the review and treated the same.
-      contactTier: async (contactId) => (await contactService.getContact(contactId))?.tier ?? null,
-      logger,
-    })
-    : undefined;
+      } catch (err) {
+        logger.error({ err }, 'band review: could not tell the principal that sends are holding');
+      }
+    },
+    // Current tier, for a trusted contact's authority to direct a disclosure (#2312). A
+    // missing contact is no authority; a throw is caught by the review and treated the same.
+    contactTier: async (contactId) => (await contactService.getContact(contactId))?.tier ?? null,
+    logger,
+  });
 
   if ((hasAnyOutboundClient || vapidSetup.configured) && outboundFilter && !setupRequiredAtBoot) {
     const outboundQueue = new OutboundQueueRepo(pool);
@@ -2407,9 +2375,8 @@ async function main(): Promise<void> {
       exportControlService,
       outboundQueue,
       outboundQueueReadiness,
-      gating: autonomyGating,
-      ...(bandReview ? { bandReview } : {}),
-      // The principal's directing message for the Stage 2 judge (scenario 34d), under either gating.
+      bandReview,
+      // The principal's directing message for the Stage 2 judge (scenario 34d).
       sendEvidence,
       // Caps immediate relays to the principal per outside contact (#1320).
       relayBudget: new RelayBudget({ perHour: resolveRelayBudgetConfig(yamlConfig.autonomy).perHour }),
@@ -3510,7 +3477,7 @@ async function main(): Promise<void> {
     });
     return evaluateChecklist(await setupCatalog, setupCheckDeps);
   };
-  const executionLayer =new ExecutionLayer(toolRegistry, logger, { triageServices, bus, agentRegistry, contactService, outboundGateway, schedulerService, entityMemory, agentPersona, calendarRouter, entityContextAssembler, agentContactId: agentIdentityContactId, autonomyService, secretsService, principalMailboxes, cardUseRepo, cardUseService, officeIdentityService, browserService, bullpenService, approvalTrigger, escalationJudge, gating: autonomyGating, sendEvidence, actionLogRepo, approvalDelivery, auditLogRepo, diagnosticsRepo, taskRepo, workingDocsRepo, voiceSessions: voiceSessionStore, setupChecklist, mailboxSignIn: mailboxSignInService, curiaEmailAddresses, confidencePipeline, tempFileStore, infraLlmService, outboundContextService, taskOutreach, disclosureDecisions, exportControlService, timezone: config.timezone, selfEmail: resolvedEmailAccounts[0]?.selfEmail, selfEmails: resolvedEmailAccounts.map(a => a.selfEmail), skillOutputMaxLength: yamlConfig.skillOutput?.maxLength, defaultDelegateTimeoutMs: yamlConfig.delegate?.defaultTimeoutMs, appOrigin: config.appOrigin, httpPort: config.httpPort, bypassLadder, resumableCeilings: resolveTasksConfig(yamlConfig.tasks).resumableCeilings, principalIdentities, sensitivityClassifier, skillRegistry, verification: verificationRuntime, turnActivity,       ...(lateDeliveryConfig.enabled ? { openDelegationLookup: {
+  const executionLayer =new ExecutionLayer(toolRegistry, logger, { triageServices, bus, agentRegistry, contactService, outboundGateway, schedulerService, entityMemory, agentPersona, calendarRouter, entityContextAssembler, agentContactId: agentIdentityContactId, autonomyService, secretsService, principalMailboxes, cardUseRepo, cardUseService, officeIdentityService, browserService, bullpenService, approvalTrigger, escalationJudge, sendEvidence, actionLogRepo, approvalDelivery, auditLogRepo, diagnosticsRepo, taskRepo, workingDocsRepo, voiceSessions: voiceSessionStore, setupChecklist, mailboxSignIn: mailboxSignInService, curiaEmailAddresses, confidencePipeline, tempFileStore, infraLlmService, outboundContextService, taskOutreach, disclosureDecisions, exportControlService, timezone: config.timezone, selfEmail: resolvedEmailAccounts[0]?.selfEmail, selfEmails: resolvedEmailAccounts.map(a => a.selfEmail), skillOutputMaxLength: yamlConfig.skillOutput?.maxLength, defaultDelegateTimeoutMs: yamlConfig.delegate?.defaultTimeoutMs, appOrigin: config.appOrigin, httpPort: config.httpPort, bypassLadder, resumableCeilings: resolveTasksConfig(yamlConfig.tasks).resumableCeilings, principalIdentities, sensitivityClassifier, skillRegistry, verification: verificationRuntime, turnActivity,       ...(lateDeliveryConfig.enabled ? { openDelegationLookup: {
     findInFlight: (targetAgent: string, originConversationId: string) =>
       findInFlightPendingDelegation(pool, { targetAgent, originConversationId }),
     acquireRunning: (params: Parameters<typeof acquireRunningDelegation>[1]) =>
@@ -3636,8 +3603,14 @@ async function main(): Promise<void> {
   );
 
   // Wire skill-declared key names into McpRegistryService so uninstall
-  // doesn't delete vault keys still needed by local skills.
-  skillDeclaredKeys = registryService.declaredSecretNames();
+  // doesn't delete vault keys still needed by local skills, and so its status never previews them.
+  // A tool's runtime `secrets` (read through ctx.secret()) count too, not only its install block.
+  skillDeclaredKeys = [
+    ...new Set([
+      ...registryService.declaredSecretNames(),
+      ...toolDiscovery.flatMap(d => d.manifest?.secrets ?? []),
+    ]),
+  ];
 
   // Secret-capture service (#971) — mints one-time tokens for agent-initiated secret
   // capture and redeems submitted values into the vault. Shared by the public HTTP routes
@@ -3722,6 +3695,12 @@ async function main(): Promise<void> {
     stateLock: onboardingStateLock,
     workingDocsRepo,
     officeAddresses,
+    primaryOutboundAddress: () => resolvedEmailAccounts[0]?.selfEmail,
+    // Where the reference-doc email goes: what the `principal` alias resolves to, not any connected mailbox.
+    principalRecipientAddresses: async () => {
+      const to = principalNotificationEmail();
+      return to ? [to] : principalMailboxes.addresses();
+    },
     principalName: async () => (await contactService.findContactBySystemRole('principal'))?.displayName ?? null,
     principalContactId: async () => (await contactService.findContactBySystemRole('principal'))?.id ?? null,
     principalHasIdentity: setupCheckDeps.principalHasIdentity,
@@ -4145,6 +4124,9 @@ async function main(): Promise<void> {
   });
   planFrontierSubscriber.start();
 
+  // A task that ends closes the agendas it owns (#2918).
+  new AgendaOwnerCloser({ bus, logger, store: agendaStore }).start();
+
   // The Google OAuth client id on the Nylas Google connector, read with the live key; undefined when
   // unknown. Shared by the onboarding blocked-sign-in notice and the sign-in resume subscriber.
   const googleOAuthClientId = async (): Promise<string | undefined> => {
@@ -4320,8 +4302,6 @@ async function main(): Promise<void> {
     selfEmail: resolvedEmailAccounts[0]?.selfEmail,
     outboundContextService,
     approvalTrigger,
-    escalationJudge,
-    gating: autonomyGating,
     bullpenService,
     principalIdentities,
     // Absent without a contact service (nothing to elevate). Without the principal's Nylas
@@ -4686,16 +4666,20 @@ async function main(): Promise<void> {
       boot: nylasBoot,
     },
     googleWorkspaceSignIn,
-    principalMailboxConsole: principalMailboxAdmin
-      ? {
-          mailboxes: principalMailboxes,
-          store: principalMailboxStore,
-          admin: principalMailboxAdmin,
-          lookupGrant: principalMailboxApiKey
-            ? (grantId: string) => new NylasClient(principalMailboxApiKey, grantId, logger, undefined, nylasApiUri(config.nylasRegion)).getGrant()
-            : undefined,
-        }
-      : undefined,
+    // The list is mounted even when Setup creates the principal after boot (#2909). Writes
+    // stay off until `admin` exists, which needs that principal at startup.
+    principalMailboxConsole: {
+      mailboxes: principalMailboxes,
+      store: principalMailboxStore,
+      ...(principalMailboxAdmin
+        ? {
+            admin: principalMailboxAdmin,
+            ...(principalMailboxApiKey
+              ? { lookupGrant: (grantId: string) => new NylasClient(principalMailboxApiKey, grantId, logger, undefined, nylasApiUri(config.nylasRegion)).getGrant() }
+              : {}),
+          }
+        : {}),
+    },
     principalFallbackActive: () => principalMailboxes.isFallbackActive(),
     livePrincipalMailboxIds: async () => (await principalMailboxStore.listLive()).map((m) => m.id),
     setupRequiredAtBoot,

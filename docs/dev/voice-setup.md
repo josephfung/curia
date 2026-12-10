@@ -353,6 +353,20 @@ Voice emits structured pino fields for latency debugging:
   send no tools and are reported apart. A `round` ≥ 1 line also times a tool and a later model call. Report it
   beside the gate, but it is not a reason to change the model. `voice.ttfa_ms` adds TTS
   and prompt assembly, which a model change does not move.
+- `voice llm round` (`info`, one per model call) — `voice.llm_round_ttft_ms` (round start to
+  first visible text; null for a round with none), `voice.llm_round_wall_ms`, the
+  `voice.llm_*_tokens` counts (input, output, cache read, cache creation), `actualModel`,
+  `upstreamProvider` and `providerRequestId`. `voice.llm_input_tokens` is the uncached input
+  only; the whole prompt is input + cache read + cache creation tokens. The wall time runs until the tool loop receives
+  the round's terminal event, so it includes TTS and playout backpressure for a round that
+  speaks and the `llm.call` audit publish. The `llm.call` row's `latencyMs` (joined by
+  `providerRequestId`) leaves out the audit publish, but on a round that speaks it still includes
+  the same TTS backpressure, so only a tool-only round's `latencyMs` is close to provider time.
+  A round aborted mid-stream logs no line.
+- `voice first chunk` (`info`, once per turn) — `voice.first_sentence_wait_ms`, from the first
+  visible text to the first text handed to TTS, with `voice.first_chunk_chars` and
+  `voice.first_chunk_boundary`. A chunk flushed at a terminal event also waits for the audit
+  publish.
 - `voice.tts_first_byte_ms` — TTS time to first audio frame.
 - `voice.barge_in_stop_ms` — time to stop assistant audio after barge-in.
 - `voice.barge_in_detect_ms` — for `trigger: speech_start`, speech onset to barge-in

@@ -16,7 +16,7 @@ description: >
 tags: [principal-scheduling, ps-prefs, calendar, email-cc, standing-rules]
 delegation: real
 release_gate: false
-autonomy: { score: 84, gating: band }
+autonomy: { score: 84 }
 identity: scheduling-prefs
 stub_sets: [human-channels, calendar-office, calendar-specialist]
 seed:

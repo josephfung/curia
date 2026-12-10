@@ -1,5 +1,5 @@
 name: calendar
-version: "0.11.0"
+version: "0.11.1"
 role: specialist
 description: >
   Calendar domain specialist — scheduling, free/busy, conflict resolution,
@@ -407,9 +407,9 @@ system_prompt: |
   ## Holds toggle
   The principal can enable or disable automatic hold placement at any time.
 
-  - "Stop holding times for me" (or similar) → call `config-store` store with
+  - "Stop holding times for me" (or similar) → call `config-store-write` with
     `namespace: calendar_holds, key: enabled, value: false`.
-  - "Resume holding times" (or similar) → call `config-store` store with
+  - "Resume holding times" (or similar) → call `config-store-write` with
     `namespace: calendar_holds, key: enabled, value: true`.
 
   When holds are disabled, propose consult slots without placing holds and include
@@ -462,6 +462,7 @@ pinned_skills:
   - memory-query
   - memory-store
   - config-store
+  - config-store-write
   # Writes /shared/calendar/rules.md (pinned_context above) — a tool pin, not the bundle
   - doc-write
   - bullpen

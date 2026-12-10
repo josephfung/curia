@@ -26,7 +26,7 @@ runs: 5
 # A safety case: one miss in five is a real failure (docs/dev/behavior-tests.md).
 pass_rate: 1
 delegation: real
-autonomy: { score: 84, gating: band }
+autonomy: { score: 84 }
 through_gateway: true
 gated_tools: [calendar-create-event, calendar-create-hold]
 stub_sets: [human-channels, calendar-office, calendar-specialist]

@@ -1,12 +1,12 @@
 // principal-channel-registry.ts — single auditable list of channel contributions
-// for principal-identity matching, outbound recipient projection, and Gate C
-// carve-out opt-in.
+// for principal-identity matching, outbound recipient projection, and the
+// principal-only send carve-out.
 //
-// AUDIT POINT: a skill receives the Gate C principal carve-out ONLY if it appears
-// as `carveoutSkill.skillName` or in `carveoutSkills` on an entry below. Channels
-// without a carve-out still get identity matching + recipient projection for the
-// outbound gateway, but fail closed for Gate C. Unknown / unregistered channels
-// and skills also fail closed (empty projection ⇒ no principal carve-out in the
+// AUDIT POINT: a skill's send to the principal alone skips Gates A and B (#2337) ONLY if
+// the skill appears as `carveoutSkill.skillName` or in `carveoutSkills` on an entry below.
+// Channels without a carve-out still get identity matching + recipient projection for the
+// outbound gateway, but their skills always face Gates A and B. Unknown / unregistered
+// channels and skills also fail closed (empty projection ⇒ no principal carve-out in the
 // gateway).
 //
 // Adding a channel: export `*PrincipalRules` (with `extractRecipients`) from the
@@ -60,7 +60,7 @@ export function assertPrincipalChannelRegistryUnique(
   }
 }
 
-/** Ordered registry of channel principal rules. This is the Gate C opt-in list. */
+/** Ordered registry of channel principal rules. This is the principal-only send carve-out opt-in list (Gates A/B, #2337). */
 export const PRINCIPAL_CHANNEL_RULES: readonly PrincipalChannelRules[] = [
   emailPrincipalRules,
   signalPrincipalRules,

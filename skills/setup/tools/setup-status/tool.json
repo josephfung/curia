@@ -1,7 +1,7 @@
 {
   "name": "setup-status",
   "description": "Return the Setup checklist: each step's live status (done / pending / deferred), a one-line detail for pending steps, and setup_complete. It is the same checklist the console's Setup page shows. Call this at the start of every setup session and after any change. Never guess at setup state \u2014 always call this.",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "sensitivity": "normal",
   "action_risk": "none",
   "inputs": {},

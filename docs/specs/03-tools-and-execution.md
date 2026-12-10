@@ -35,7 +35,7 @@ skills/
 }
 ```
 
-- `sensitivity`: `"normal"` or `"elevated"`. **`elevated` means the skill requires a *live principal turn*** — the current turn must have originated from a fresh principal inbound. The signal is a **distinct `liveTurn` field** on the `agent.task` payload (not a metadata-bag key, so it can never be swept into a persisted/wakeable row): the dispatcher stamps it on principal inbounds, and the `delegate` skill forwards it across a **synchronous** delegation, so "the CEO is live" spans the whole synchronous call tree — a delegated specialist acting inside the CEO's turn qualifies, but a wake, scheduler fire, or persisted task never does. It is the live-principal authority primitive: only the CEO, acting now (directly or through a synchronous delegate), may invoke it. System, agent, and woken/inherited principal-*lineage* contexts all fail, with zero per-skill exceptions — this closes the self-approval hole (a woken principal-lineage task cannot approve its own pending action). Enforced **solely** at the execution-layer gate (`isLivePrincipalTurn`); elevated skills carry no handler-level origination re-check (#1126). The elevated set is the CEO-authority primitives: the approval-queue + autonomy controls, the grant-recommendation decisions, the authorization-altering contact skills (`contact-set-tier`/`contact-set-role`/`contact-grant-permission`/`contact-revoke-permission`), and `system-secret-capture-request`. Consequential *mutations* that are not authority primitives are `normal` + `action_risk` instead, governed by the autonomy engine and inheriting the ADR-018 approval flow. See ADR-017.
+- `sensitivity`: `"normal"` or `"elevated"`. **`elevated` means the skill requires a *live principal turn*** — the current turn must have originated from a fresh principal inbound. The signal is a **distinct `liveTurn` field** on the `agent.task` payload (not a metadata-bag key, so it can never be swept into a persisted/wakeable row): the dispatcher stamps it only on principal inbounds whose channel authenticated the sender (Signal, Slack, the web console, the local CLI, email that passed SPF/DKIM/DMARC with SPF aligned to From, or a voice session that authenticated the caller — never SMS; GHSA-p49r-jqh2-v668, [spec 14](14-autonomy-engine.md)), and the `delegate` skill forwards it across a **synchronous** delegation, so "the CEO is live" spans the whole synchronous call tree — a delegated specialist acting inside the CEO's turn qualifies, but a wake, scheduler fire, or persisted task never does. It is the live-principal authority primitive: only the CEO, acting now (directly or through a synchronous delegate), may invoke it. System, agent, and woken/inherited principal-*lineage* contexts all fail, with zero per-skill exceptions — this closes the self-approval hole (a woken principal-lineage task cannot approve its own pending action). Enforced **solely** at the execution-layer gate (`isLivePrincipalTurn`); elevated skills carry no handler-level origination re-check (#1126). The elevated set is the CEO-authority primitives: the approval-queue + autonomy controls, the grant-recommendation decisions, the authorization-altering contact skills (`contact-set-tier`/`contact-set-role`/`contact-grant-permission`/`contact-revoke-permission`), and `system-secret-capture-request`. Consequential *mutations* that are not authority primitives are `normal` + `action_risk` instead, governed by the autonomy engine and inheriting the ADR-018 approval flow. See ADR-017.
 - `action_risk`: required on all manifests. Named labels — `none`, `low`, `medium`, `high`, `critical` — map to minimum autonomy score thresholds. Raw integers (0–100) are also accepted for precision. Enforced by the execution layer against the live autonomy score.
 - `secrets`: declares which vault secret keys the skill will request via `ctx.secret()` (vault-first, env fallback at bootstrap)
 - `permissions`: declared capabilities, validated at load time
@@ -92,26 +92,35 @@ The framework acts as an MCP client connecting to external MCP servers:
 
 ```yaml
 # config/skills.yaml
-mcp_servers:
+servers:
   - name: google-workspace
-    transport: sse
-    url: https://mcp-server.example.com/mcp
-    headers:
-      Authorization: "Bearer <token>"
+    transport: stdio
+    description: >                       # the skill-list line; ≤300 chars with a "Load when…" clause
+      Drive, Docs and Sheets for Curia's Google account. Load when a request involves a Google file.
+    command: scripts/workspace-mcp.sh
     action_risk: low
-    permissions: ["workspace:read", "workspace:write"]
     secrets:                             # optional — declares vault keys this server needs
       - key: google_oauth_client_id      # vault key name
-        label: "Google OAuth Client ID"
-        masked: false
+        label: "Google OAuth client ID"
+        required: true                   # blocks enable until the vault has a value
+        secret: false                    # masked input in the console when true
+        inject:
+          env: GOOGLE_OAUTH_CLIENT_ID    # or fixed_input: <tool argument> to pin an input
       - key: google_oauth_client_secret
-        label: "Google OAuth Client Secret"
-        masked: true
+        label: "Google OAuth client secret"
+        required: true
+        secret: true
+        inject:
+          env: GOOGLE_OAUTH_CLIENT_SECRET
 ```
+
+(Abridged from the shipped entry; an `sse` server takes `url` and `headers` instead of `command`.)
 
 Supported transports: `stdio` (local subprocess) and `sse` (a hosted endpoint). Despite its name, `sse` connects with StreamableHTTP — the current MCP SDK recommended transport; the deprecated SSE client is no longer used.
 
-**MCP credential management.** MCP servers may declare required secrets via a `secrets:` block (`McpSecretDeclaration[]` — `key`, `label`, `masked`). The web console's **Settings → MCP Skills** page presents credential fields for each declaration, writes values to the encrypted vault, and gates enable/disable on whether all required secrets resolve. This mirrors the Channels registry pattern. Internally, `McpRegistryService` (`mcp_server_registry` table, `reconcileMcpRegistry` bootstrap step) tracks install/enable state for each MCP server. `loadMcpServers` filters to enabled servers only.
+**MCP credential management.** MCP servers may declare required secrets via a `secrets:` block (`McpSecretDeclaration[]` — `key`, `label`, `required`, `secret`, `inject`). The web console's **Settings → MCP Skills** page presents credential fields for each declaration, writes values to the encrypted vault, and gates enable/disable on whether all required secrets resolve. This mirrors the Channels registry pattern. Internally, `McpRegistryService` (`mcp_server_registry` table, `reconcileMcpRegistry` bootstrap step) tracks install/enable state for each MCP server. `loadMcpServers` filters to enabled servers only.
+
+**Google Workspace sign-in (#2683).** The `google-workspace` server signs in as Curia's own Google account from the console (the Setup step and the server's drawer): Curia mints a single-use, 15-minute OAuth state with a PKCE verifier, and the public callback exchanges the code, refuses a different account (revoking that grant) or a grant missing Drive, Docs or Sheets (not revoked: Google would revoke Curia's whole grant, ending a sign-in that already works), writes the token where workspace-mcp reads it, enables the server and schedules a restart. No token is copied by hand. The Setup check refreshes the saved token against Google rather than checking for vault keys.
 
 At startup, the framework connects to each MCP server, discovers tools via `tools/list`, and registers them in the skill registry alongside local skills. Agents don't know or care whether a tool is local or MCP.
 
@@ -164,6 +173,13 @@ must call `skill-activate` (or rely on code pre-activation) before using member 
 Every agent with at least one listed skill receives `skill-activate`; `allow_discovery`
 gates `tool-registry` only. `principalReach` counts tools from tool pins **and** member
 tools of listed skills, so send tools inside skills do not silently cut reach.
+
+Because the description is all the model sees before it loads a skill, every `SKILL.md`
+description and every MCP server `description` in `config/skills.yaml` is at most 300
+characters and says when to load the skill ("Load when…"); `tests/unit/skills/skill-description-cap.test.ts`
+fails CI otherwise. Bodies leave the system prompt but not the exfiltration check: at boot the
+outbound filter's prompt-exfiltration markers are drawn from every non-synthetic `SKILL.md`
+body and text reference as well as the coordinator prompt.
 
 ### Discoverable tools & skills
 All registered tools and non-synthetic skills are searchable via the built-in `tool-registry`
@@ -287,7 +303,7 @@ Invocation flow:
 
 1. **Resolve** — look up skill in registry by name (local or MCP)
 2. **Normalize inputs** — convert timestamp inputs to UTC-offset ISO strings using the configured local timezone, then replace every tracked sign-in code in the input with `[sign-in code]` for every tool except `web-browser` (see *Sign-in code scrub* below)
-3. **Validate elevation** — if `sensitivity: elevated`, reject unless this is a **live principal turn** (`isLivePrincipalTurn`: the distinct `options.liveTurn` flag — forwarded from `agent.task.payload.liveTurn` — plus principal lineage on the effective metadata). System, agent, scheduled, and woken/inherited principal-lineage contexts all fail — a wake is never a live turn; a synchronous delegation inside a live turn is (#1126). A voice hand-off (`async-offramp`, `mode: "now"`) carries `liveTurn` bounded by a live-turn grant (`options.liveTurnGrantId`): invoke() clears `liveTurn` once the grant lapses, and an elevated call with principal lineage under a lapsed grant, outside a wake, files an approval request instead of failing (#2495, ADR-017 amendment). This is the sole enforcement point; no handler re-check duplicates it. (Distinct from the autonomy principal-bypass, which uses *lineage* via the ladder — see [14-autonomy-engine.md](14-autonomy-engine.md#effective-standing--the-bypass-ladder-wokenderived-tasks).)
+3. **Validate elevation** — if `sensitivity: elevated`, reject unless this is a **live principal turn** (`isLivePrincipalTurn`: the distinct `options.liveTurn` flag — forwarded from `agent.task.payload.liveTurn` — plus principal authority on the effective metadata: a principal originator stamped `authenticated: true`). System, agent, scheduled, and woken/inherited principal-lineage contexts all fail — a wake is never a live turn; a synchronous delegation inside a live turn is (#1126). A voice hand-off (`async-offramp`, `mode: "now"`) carries `liveTurn` bounded by a live-turn grant (`options.liveTurnGrantId`): invoke() clears `liveTurn` once the grant lapses, and an elevated call with principal lineage under a lapsed grant, outside a wake, files an approval request instead of failing (#2495, ADR-017 amendment). This is the sole enforcement point; no handler re-check duplicates it. (Distinct from the autonomy principal-bypass, which uses *lineage* via the ladder — see [14-autonomy-engine.md](14-autonomy-engine.md#effective-standing--the-bypass-ladder-wokenderived-tasks).)
 4. **Validate caller** — if `allowed_callers` is set on the manifest, reject unless the calling agent is in the list (CEO-approved re-executions bypass this gate)
 5. **Build context** — assemble `ToolContext` with scoped secrets, logger, and per-skill service grants
 6. **Execute** — call `handler.execute(ctx)` with a timeout wrapper (local), or `tools/call` (MCP)
@@ -369,7 +385,7 @@ The framework ships with these skills (in `skills/` as part of core):
 - `web-search` — web search via Tavily API (keyless by default; an optional `tavily_api_key` raises limits)
 - `scheduler-create` / `scheduler-list` / `scheduler-get` / `scheduler-cancel` — create and manage scheduled jobs
 - `email-send` / `email-reply` — outbound email via Nylas (multi-account aware)
-- `slack-send` — proactive outbound Slack DM/message with Gate C carve-out (#1526)
+- `slack-send` — proactive outbound Slack DM/message with a principal-only carve-out (#1526)
 - `sms-send` — outbound SMS via the Telnyx office DID
 - Calendar skills (`calendar-list-calendars`, `calendar-list-events`, `calendar-create-event`, etc.) — Nylas calendar CRUD
 - Contact skills (`contact-create`, `contact-lookup`, `contact-merge`, etc.) — contact management and KG linking
@@ -377,7 +393,7 @@ The framework ships with these skills (in `skills/` as part of core):
 - `entity-context` — assemble full context for a list of contacts/entities
 - `get-autonomy` / `set-autonomy` — read and write the global autonomy score (CEO only)
 - `bullpen` bundle — inter-agent discussion threads, one tool per action so each schema marks its own fields required (#2126): `bullpen-post`, `bullpen-reply` (optionally `close_after`), `bullpen-read`, `bullpen-close`. Post and reply persist the thread/message synchronously and fire-and-forget the `agent.discuss` publish so a slow subscriber can't push the handler past its timeout (see *Timeout safety* above)
-- `image-generate` — generate an image from a text prompt via DALL-E 3; returns a temporary CDN URL (~1hr TTL)
+- `image-generate` — generate an image from a text prompt via GPT Image (gpt-image-2); returns a file:// URL to the image in the temp file store
 - `setup-status` — read-only (`action_risk: none`); returns the setup catalog (`skills/setup/tools/setup-status/catalog.yaml`) with each task's live-derived status (`done` / `pending` / `deferred`) and `setup_complete`. The catalog is owned by the skill bundle; the checks run in `src/setup/checklist.ts`, reached through the `setupChecklist` capability, which the console's Setup page shares (#2358).
 - `setup-defer` — write (`action_risk: low`); persists or clears a setup task deferral in config-store (`setup_wizard/deferrals`). Pinned to `setup-wizard`.
 - `context-bridge-clear` — write (`action_risk: low`); bulk-releases active outbound-context entries matching a list of meeting subjects across the full active window (not just the injected slice). Pinned to coordinator, contacts, ceo-inbox, and meeting-debrief.

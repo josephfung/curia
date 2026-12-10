@@ -1,7 +1,7 @@
 {
   "name": "ceo-inbox-archive",
   "description": "Archive a message in the principal's email by removing it from the INBOX folder. Intended for use by the ceo-inbox agent — accesses the principal's email, do not call from other agents. During triage, a mailbox whose ceo_inbox/filing is leave_in_inbox is marked read instead and stays in the inbox.",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "sensitivity": "normal",
   "action_risk": "low",
   "inputs": {

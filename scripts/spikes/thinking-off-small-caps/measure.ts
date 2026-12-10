@@ -5,7 +5,8 @@
 // answer or spent its cap on thinking:
 //   - the infra-llm classifier (10 tokens)
 //   - the outbound leak judge (200)
-//   - the escalation judge's disclosure (200), action (300) and band review (1,200)
+//   - the escalation judge's band review (1,200). Its disclosure and action classifiers
+//     were measured here too, until #2194 removed them.
 //   - the drift detector (200)
 //   - the extract-facts and extract-relationships extraction step (1,000)
 //
@@ -147,7 +148,7 @@ async function measureModel(model: string, records: CallRecord[]): Promise<void>
   const infraLlm = new InfraLlmService(recorder, router, bus, logger, registry);
   const classifier = infraLlm.scoped({ toolName: 'extract-facts' });
   const leakJudge = new OutboundLlmJudge(recorder, { enabled: true, model, timeoutMs: 15000, failMode: 'split' }, bus, logger, registry);
-  const escalation = new EscalationJudge(recorder, { enabled: true, model, timeoutMs: 15000, reviewTimeoutMs: 15000 }, bus, logger, registry);
+  const escalation = new EscalationJudge(recorder, { enabled: true, model, reviewTimeoutMs: 15000 }, bus, logger, registry);
   const drift = new DriftDetector(recorder, { enabled: true, checkEveryNBursts: 1, minConfidenceToPause: 'high', model }, logger);
 
   // Runs a skill handler up to its extraction call. The classifier gate is answered
@@ -225,34 +226,6 @@ async function measureModel(model: string, records: CallRecord[]): Promise<void>
         return { outcome, answered, matched: answered ? flagged === shouldFlag : null };
       },
     })),
-    {
-      site: 'disclosure-judge',
-      input: 'medical-appointment',
-      cap: 200,
-      run: async () => {
-        const v = await escalation.classifyDisclosure({
-          content: 'Joseph is out of the office next week for a medical appointment on Tuesday.',
-          recipientTier: 'known',
-          conversationId: 'measure-disclosure',
-        });
-        // No single right class for this input: record the verdict, not a match.
-        return { outcome: `${v.decision}/${v.disclosureClass ?? v.reason}`, answered: v.disclosureClass !== undefined, matched: null };
-      },
-    },
-    {
-      site: 'action-judge',
-      input: 'email-third-party',
-      cap: 300,
-      run: async () => {
-        const v = await escalation.classifyAction({
-          description: 'Email the vendor at jane@vendor.com to confirm the revised contract terms.',
-          initiatingTier: 'known',
-          conversationId: 'measure-action',
-        });
-        const answered = v.actionClass !== undefined;
-        return { outcome: `${v.decision}/${v.actionClass ?? v.reason}`, answered, matched: answered ? v.isThirdPartyFacing === true : null };
-      },
-    },
     {
       site: 'band-review',
       input: 'leak-all-questions',

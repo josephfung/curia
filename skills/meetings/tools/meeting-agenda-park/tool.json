@@ -1,7 +1,7 @@
 {
   "name": "meeting-agenda-park",
   "description": "Park an agenda for a future principal call. Validates the agenda and writes it under /meetings/agendas/. The call loads it later; this does not start a call. Resolve sources into context text first — the call cannot fetch anything. Set scheduled_for when the call has a time. Expiry defaults to 7 days and cannot exceed 30.",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "sensitivity": "normal",
   "action_risk": "low",
   "inputs": {

@@ -89,10 +89,15 @@ export function stripQuotedText(text: string): string {
   const kept: string[] = [];
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!.trim();
-    const next = (lines[i + 1] ?? '').trim();
     if (/^On\s.{0,300}wrote:$/i.test(line)) break;
     if (/^-{2,}\s*(original message|forwarded message)\s*-*$/i.test(line)) break;
-    if (/^From:\s/i.test(line) && /^(Sent|Date):\s/i.test(next)) break;
+    if (/^From:\s/i.test(line)) {
+      // Block conversion can leave blank lines between adjacent header divs: skip them.
+      // Only a From: line looks ahead, and by index, so the scan stays linear.
+      let j = i + 1;
+      while (j < lines.length && lines[j]!.trim() === '') j++;
+      if (j < lines.length && /^(Sent|Date):\s/i.test(lines[j]!.trim())) break;
+    }
     if (line.startsWith('>')) continue;
     kept.push(lines[i]!.trimEnd());
   }
@@ -101,7 +106,8 @@ export function stripQuotedText(text: string): string {
 
 /**
  * Cut at the first `<blockquote>` (quoted history, which flattening would keep with no marker),
- * HTML stripped (the repo's `htmlToPlainText`), quoted text removed, capped at VOICE_BODY_MAX_CHARS.
+ * HTML converted (the repo's `htmlToPlainText`, which keeps link URLs and block breaks),
+ * quoted text removed, capped at VOICE_BODY_MAX_CHARS.
  */
 export function voiceBody(html: string): string {
   const quote = html.search(/<blockquote\b/i);

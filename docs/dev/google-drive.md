@@ -97,7 +97,10 @@ the console. The manual flow is kept as a fallback.
 
 **From the console (preferred).** In the Setup page's Google Workspace step, or Settings →
 the google-workspace MCP server's drawer, save Curia's Google address, the client ID and the
-secret. They go to the encrypted vault under the keys below.
+secret. They go to the encrypted vault under the keys below. When exactly one mailbox of
+Curia's is connected and the address is not saved yet, Setup fills the address in from that
+mailbox and says so (with several connected, it leaves the field blank). It is stored only
+when Save, Save and continue, or Sign in as Curia is used.
 
 **From the shell (fallback).**
 

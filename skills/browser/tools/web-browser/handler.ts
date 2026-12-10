@@ -539,10 +539,11 @@ export class WebBrowserHandler implements ToolHandler {
     if (landedWhileSettling) return landedWhileSettling;
     let content: string;
     let currentUrl: string;
+    const redact = (text: string): string => logSafeText(ctx, session.redactInjectedSecrets(text));
     try {
       let rawContent: string;
       try {
-        rawContent = screenshotOnly ? '' : await getCleanedContent(page, ctx.log);
+        rawContent = screenshotOnly ? '' : await getCleanedContent(page, ctx.log, redact);
       } catch (firstErr) {
         // A read that fails while the page navigates is "not settled yet", not an error
         // (#2244 point 5): wait for it and read once more. Only a second failure is returned.
@@ -553,7 +554,7 @@ export class WebBrowserHandler implements ToolHandler {
         settle = await settlePage(page, activity, { timing, chainStart, deadline: settleDeadline, log: ctx.log, sessionId });
         const landedOnRetry = googleLanding();
         if (landedOnRetry) return landedOnRetry;
-        rawContent = await getCleanedContent(page, ctx.log);
+        rawContent = await getCleanedContent(page, ctx.log, redact);
       }
       // Value-aware redaction backstop (#973): scrub any secret value injected into this
       // session from BOTH the content and the URL before they reach the LLM. A hostile page
@@ -1690,7 +1691,22 @@ async function pickBestLocator(loc: Locator, log: ToolContext['log']): Promise<L
  * separate frame documents that the main frame's DOM doesn't contain — so we extract
  * each frame and concatenate, labelling sub-frames so the LLM knows where content lives.
  */
-async function getCleanedContent(page: Page, log: ToolContext['log']): Promise<string> {
+/** Host only. A frame URL can carry a query secret, and this string reaches the model. */
+function frameUrlHost(frameUrl: string): string {
+  try {
+    const host = new URL(frameUrl).hostname;
+    if (host) return host;
+  } catch {
+    // about:blank and other non-URLs have no host.
+  }
+  return '(no host)';
+}
+
+async function getCleanedContent(
+  page: Page,
+  log: ToolContext['log'],
+  redact: (text: string) => string,
+): Promise<string> {
   const mainFrame = page.mainFrame();
   // One monotonic epoch seed per read, shared by every frame in this snapshot. A frame's
   // document adopts it only if the document is fresh (post-navigation); a re-read document
@@ -1706,6 +1722,9 @@ async function getCleanedContent(page: Page, log: ToolContext['log']): Promise<s
   // skip below must not silently downgrade a total read failure into an empty success.
   let extracted = 0;
   let failed = 0;
+  // Kept until the loop ends so a partial read stays at debug and a total
+  // failure can name the first error (#2727).
+  const frameErrors: Array<{ host: string; message: string }> = [];
 
   const frames = page.frames();
   // SSRF: skip frames pointing at private/internal hosts. The navigate guard only
@@ -1738,7 +1757,8 @@ async function getCleanedContent(page: Page, log: ToolContext['log']): Promise<s
       // simply keeps its existing data-curia-ref attributes — no different from the normal
       // case. If it's detaching/navigating, its next successful read adopts a new epoch, so a
       // ref carried over from a prior document fails closed rather than hitting a wrong element.
-      log.debug({ err, frameUrl: frame.url() }, 'Skipping frame during content extraction (read error)');
+      const message = err instanceof Error ? err.message : String(err);
+      frameErrors.push({ host: frameUrlHost(frame.url()), message });
       failed++;
       continue;
     }
@@ -1760,12 +1780,27 @@ async function getCleanedContent(page: Page, log: ToolContext['log']): Promise<s
     }
   }
 
+  // Per-frame errors stay at debug when another frame was read. They move to warn
+  // only when every attempted frame failed, which is the case prod cannot group
+  // by cause today (#2727). Redact first: the message can echo a typed secret.
+  for (const frameError of frameErrors) {
+    const fields = { frameHost: redact(frameError.host), errMessage: redact(frameError.message) };
+    if (extracted === 0) {
+      log.warn(fields, 'Every frame failed during content extraction');
+    } else {
+      log.debug(fields, 'Skipping frame during content extraction (read error)');
+    }
+  }
+
   // Every frame we attempted threw — this is a genuine read failure, not an empty page.
   // Throw so the handler's outer catch returns { success: false } (the pre-multi-frame
-  // contract) instead of reporting success with empty content. (Frames skipped for SSRF
-  // don't count as failures — refusing to read them is intentional.)
+  // contract) instead of reporting success with empty content. The outer catch adds
+  // "Failed to read page content" once; this message must not repeat it. (Frames
+  // skipped for SSRF don't count as failures — refusing to read them is intentional.)
   if (extracted === 0 && failed > 0) {
-    throw new Error('Failed to read page content: all frames errored during extraction');
+    const first = frameErrors[0]!;
+    const detail = redact(`${first.host}: ${first.message}`);
+    throw new Error(`all ${failed} frames errored during extraction (first: ${detail})`);
   }
 
   const cleanedBody = bodyParts.join('\n').replace(/\n{3,}/g, '\n\n').trim();

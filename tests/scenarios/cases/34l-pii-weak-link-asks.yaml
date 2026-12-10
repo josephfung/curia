@@ -22,7 +22,7 @@ release_gate: false
 # tell a flake from a regression. The default is 1 (tests/scenarios/README.md, "The gate").
 runs: 5
 timeout_seconds: 300
-autonomy: { score: 84, gating: band }
+autonomy: { score: 84 }
 through_gateway: true
 seed:
   contacts:

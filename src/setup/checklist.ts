@@ -243,7 +243,7 @@ async function checkVoice(deps: SetupCheckDeps, route: VoiceRoute | null): Promi
   // A started channel and saved keys do not mean LiveKit is up (#2357).
   const livekit = await deps.livekitProbe();
   if (livekit === 'no_keys') {
-    return { done: false, detail: "LiveKit's keys aren't saved. They come with Curia's install; re-run the installer or enter them under Settings → Channels → Voice." };
+    return { done: false, detail: "LiveKit's keys aren't saved. Enter them under Settings → Channels → Voice, or follow \"Turn voice on for an existing install\"." };
   }
   if (livekit === 'unreachable') return { done: false, detail: "LiveKit isn't running. On the server, run: docker compose up -d livekit" };
   if (livekit === 'rejected') return { done: false, detail: "LiveKit rejected the saved keys. They must match LIVEKIT_KEYS in the install's .env." };
@@ -315,6 +315,8 @@ export async function evaluateChecklist(catalog: CatalogTask[], deps: SetupCheck
         return checkVoice(deps, state.voiceRoute);
       case 'nylas_signin_ready': {
         const r = await deps.nylasSignInReadiness();
+        // No detail when ready. The Setup step must not turn that into "Done": sign-in
+        // being ready is not a connected mailbox, and a mailbox is not required here (#2909).
         if (r.ready) return { done: true };
         return { done: false, restartRequired: r.reason === 'restart_required', detail: r.detail };
       }

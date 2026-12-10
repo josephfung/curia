@@ -10,17 +10,18 @@
 //      bootstrap secret and API token; a placeholder Anthropic key).
 //   2. Builds the console (skip with --skip-build) and boots Curia on --port (default
 //      3099), so it comes up in setup-required mode exactly like a new install.
-//   3. Signs in with the bootstrap secret and walks the Setup page's eight steps with Save
-//      and continue, asserting each step's URL, "Step N of 8" label and heading: Who it's
+//   3. Signs in with the bootstrap secret and walks the Setup page's nine steps with Save
+//      and continue, asserting each step's URL, "Step N of 9" label and heading: Who it's
 //      for (someone else, with the operator's details), Curia's name, the channel steps
-//      (the app for messaging and voice), Apply & restart.
+//      (the app for messaging and voice), Email & calendar, Google Workspace's keys,
+//      Apply & restart.
 //   4. Plays supervisor: Apply & restart (`/api/system/restart`) ends the process cleanly
 //      (Docker's restart policy brings it back in production), so the script restarts it
 //      once, then waits for the page to say every step was checked again.
 //   5. Checks Start onboarding is locked (the channel steps can't pass on a plain-http test
 //      install with no keys).
 //   6. Opens the optional extras from the step list and walks them: a tone and an
-//      independence level, Google Workspace's keys, a Tavily key, and Capabilities (Meeting
+//      independence level, a Tavily key, and Capabilities (Meeting
 //      debriefs off; Meetings and Email triage locked). The last extra's Save and continue
 //      returns to Start onboarding. Then reads the saved state back over the API.
 //
@@ -35,7 +36,7 @@
 // The placeholder Anthropic key means Curia's name suggestion fails. That is expected:
 // the page must cope with it and keep the default name.
 //
-// Run before every release cut (CLAUDE.md pre-flight C) and whenever the Setup page, the
+// Run before every release cut (release skill, pre-flight C) and whenever the Setup page, the
 // /setup route or the setup API changes. Needs a local Postgres with pgvector and
 // Playwright's Chromium; docs/dev/setup-wizard-e2e.md has the details.
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
@@ -57,7 +58,7 @@ const MIGRATIONS_DIR = path.join(REPO_ROOT, 'src', 'db', 'migrations');
 const TSX_BIN = path.join(REPO_ROOT, 'node_modules', '.bin', 'tsx');
 
 /** Must match the wizard: a run that sees a different count is testing a different wizard. */
-const EXPECTED_TOTAL_STEPS = 8;
+const EXPECTED_TOTAL_STEPS = 9;
 /** First boot runs every migration; generous so a slow laptop isn't a false failure. */
 const BOOT_TIMEOUT_MS = 180_000;
 /** Covers the restart: process exit, re-boot, then the wizard's 2s status poll. */
@@ -78,16 +79,14 @@ const INPUT = {
   assistantName: 'Robin Curia',
   assistantTitle: 'Walkthrough EA',
   // Channel steps (#2358, PR 3b): fake keys. They are saved and the channels turned on;
-  // nothing here talks to Telnyx, Deepgram or Cartesia before the restart.
+  // nothing here talks to Nylas or Telnyx before the restart.
   nylasKey: 'nyk_v0_walkthrough_placeholder',
   telnyxKey: 'KEY_walkthrough_placeholder',
   telnyxNumber: '+14165550188',
   telnyxWebhookKey: 'walkthrough-webhook-public-key',
   principalMobile: '+14165550100',
-  deepgramKey: 'walkthrough-deepgram',
-  cartesiaKey: 'walkthrough-cartesia',
-  cartesiaVoice: 'walkthrough-voice-id',
-  // Optional extras (#2358, PR 3c). Nothing signs in to Google or searches with these.
+  // Google Workspace (a required step since #2863) and the Tavily extra. Nothing signs in
+  // to Google or searches with these.
   curiaGoogleEmail: 'curia-walkthrough@example.com',
   googleClientId: 'walkthrough.apps.googleusercontent.com',
   googleClientSecret: 'walkthrough-google-secret',
@@ -322,13 +321,14 @@ async function expectStep(page: Page, step: number, id: string, heading: string)
 }
 
 /**
- * Fills fields by their labels and leaves the last one: a field saves when the operator
- * leaves it (there is no Save button), then waits for the group's message.
+ * Fills fields by their labels, then presses their group's own Save (nothing saves when a
+ * field loses focus, #2683) and waits for the group's message.
  */
 async function fillForm(page: Page, values: Record<string, string>, expected: string | null): Promise<void> {
   const entries = Object.entries(values);
   for (const [label, value] of entries) await page.getByLabel(label, { exact: false }).fill(value);
-  await page.getByLabel(entries.at(-1)![0], { exact: false }).blur();
+  const last = page.getByLabel(entries.at(-1)![0], { exact: false });
+  await page.locator('form').filter({ has: last }).getByRole('button', { name: 'Save', exact: true }).click();
   if (expected) await page.getByText(expected).waitFor({ timeout: STEP_TIMEOUT_MS });
 }
 
@@ -402,18 +402,25 @@ async function walkThroughSetup(page: Page, baseUrl: string, secret: string, cur
   await expectStep(page, 5, 'voice', 'How will Wizard talk to Curia?');
   // Text messages can't carry calls, so voice followed messaging to the app.
   await page.getByRole('radio', { name: /In the Curia app/, checked: true }).waitFor({ timeout: STEP_TIMEOUT_MS });
-  // Saved, but not turned on: LiveKit's keys aren't seeded on this install (#2689).
-  await fillForm(page, {
-    'Deepgram API key': INPUT.deepgramKey,
-    'Cartesia API key': INPUT.cartesiaKey,
-    'Curia’s voice': INPUT.cartesiaVoice,
-  }, 'Saved. Voice also needs LiveKit’s keys, which come with Curia’s install; this install doesn’t have them yet.');
+  // Setup offers on-server speech only (#2834), and this install runs no speech service, so
+  // the step says calls are set up later. There is nothing to save here.
+  await page.getByText('Speech isn’t running on this server', { exact: false }).waitFor({ timeout: STEP_TIMEOUT_MS });
+  out('  ✓ voice: no speech service here, so calls wait for Settings');
   await saveAndContinue(page);
 
   await expectStep(page, 6, 'mailbox_signin', 'Wizard’s email and calendar');
   await saveAndContinue(page);
 
-  await expectStep(page, 7, 'apply', 'Apply and restart');
+  // Required since #2863. The keys save; the sign-in itself needs Google, so the step stays open.
+  await expectStep(page, 7, 'google_workspace', 'Google Workspace');
+  await fillForm(page, {
+    'Curia’s Google address': INPUT.curiaGoogleEmail,
+    'OAuth client ID': INPUT.googleClientId,
+    'OAuth client secret': INPUT.googleClientSecret,
+  }, 'Saved.');
+  await saveAndContinue(page);
+
+  await expectStep(page, 8, 'apply', 'Apply and restart');
   await page.getByRole('button', { name: 'Apply and restart' }).click();
   out('  ✓ pressed Apply and restart; waiting for Curia to come back');
   const deadline = Date.now() + FINISH_TIMEOUT_MS;
@@ -430,9 +437,9 @@ async function walkThroughSetup(page: Page, baseUrl: string, secret: string, cur
   out('  ✓ restarted and re-checked');
   await saveAndContinue(page);
 
-  await expectStep(page, 8, 'start', 'Start onboarding');
-  // Email, messaging over https and voice can't pass on a plain-http test install with no
-  // keys, so Start onboarding stays locked and says what's left.
+  await expectStep(page, 9, 'start', 'Start onboarding');
+  // Email, messaging over https, voice and Google Workspace can't pass on a plain-http test
+  // install with no keys, so Start onboarding stays locked and says what's left.
   if (await page.getByRole('button', { name: 'Start onboarding', exact: true }).isEnabled()) {
     throw new Error('Start onboarding is enabled although required steps are not done');
   }
@@ -449,19 +456,16 @@ async function walkThroughSetup(page: Page, baseUrl: string, secret: string, cur
   await page.getByRole('radio', { name: /Spot-check/, checked: true }).waitFor({ timeout: STEP_TIMEOUT_MS });
   await saveAndContinue(page);
 
-  await expectExtra(page, 'google_workspace', 'Google Workspace');
-  await fillForm(page, {
-    'Curia’s Google address': INPUT.curiaGoogleEmail,
-    'OAuth client ID': INPUT.googleClientId,
-    'OAuth client secret': INPUT.googleClientSecret,
-  }, 'Saved.');
-  await saveAndContinue(page);
-
   await expectExtra(page, 'web_research', 'Higher web search limit');
   await fillForm(page, { 'Tavily API key': INPUT.tavilyKey }, 'Saved.');
   await saveAndContinue(page);
 
   await expectExtra(page, 'capabilities', 'Capabilities');
+  // Everything the catalog names ships with Curia, so a fresh install has nothing missing.
+  // The checkboxes render before the registry loads; Meeting debriefs reads on only after it.
+  await page.getByRole('checkbox', { name: 'Meeting debriefs', checked: true }).waitFor({ timeout: STEP_TIMEOUT_MS });
+  const unavailable = page.getByText(/^Not available:/);
+  if (await unavailable.count() > 0) throw new Error(`a capability is unavailable: ${await unavailable.first().textContent()}`);
   // Meetings is always on; email triage is left for the principal, so it is locked in Setup.
   for (const locked of ['Meetings', 'Email triage']) {
     if (await page.getByRole('checkbox', { name: locked }).isEnabled()) throw new Error(`${locked} can be switched in Setup`);
@@ -469,7 +473,7 @@ async function walkThroughSetup(page: Page, baseUrl: string, secret: string, cur
   await page.getByRole('checkbox', { name: 'Meeting debriefs', checked: true }).click();
   await page.getByText('Meeting debriefs off. It applies when you apply and restart.').waitFor({ timeout: STEP_TIMEOUT_MS });
   await saveAndContinue(page);
-  await expectStep(page, 8, 'start', 'Start onboarding');
+  await expectStep(page, 9, 'start', 'Start onboarding');
   out('  ✓ optional extras saved; the last returned to Start onboarding');
 }
 
@@ -560,16 +564,15 @@ async function verifySavedState(baseUrl: string, secret: string, curia: CuriaPro
   expect('sms channel', state('sms'), 'enabled');
   expect('voice channel (no LiveKit keys yet, #2689)', state('voice') === 'enabled', false);
   for (const key of ['channel.email.nylas_api_key', 'channel.sms.api_key', 'channel.sms.from_number', 'channel.sms.webhook_public_key',
-    'channel.voice.deepgram_api_key', 'channel.voice.cartesia_api_key', 'channel.voice.cartesia_voice_id']) {
+    'curia_google_email', 'google_oauth_client_id', 'google_oauth_client_secret']) {
     expect(`vault: ${key}`, vault.configured_keys.includes(key), true);
   }
+  // Saved keys are not a sign-in: the check asks Google, so the step stays open (#2683).
+  expect('checklist: Google Workspace not signed in', done('google_workspace'), 'pending');
   // The optional extras (#2358, PR 3c): Crisp & direct is a template, Spot-check is 85.
   expect('tone: Crisp & direct', identity.identity.tone.style.startsWith('Crisp and direct.'), true);
   expect('independence: Spot-check', autonomy.autonomy?.score, 85);
-  for (const key of ['curia_google_email', 'google_oauth_client_id', 'google_oauth_client_secret', 'tavily_api_key']) {
-    expect(`vault: ${key}`, vault.configured_keys.includes(key), true);
-  }
-  expect('checklist: Google Workspace', done('google_workspace'), 'done');
+  expect('vault: tavily_api_key', vault.configured_keys.includes('tavily_api_key'), true);
   // Capabilities: Meeting debriefs switched off (its agent), the rest left alone.
   const agentState = (name: string) => agents.agents.find((a) => a.name === name)?.state;
   expect('capability: Meeting debriefs off', agentState('meeting-debrief'), 'installed');

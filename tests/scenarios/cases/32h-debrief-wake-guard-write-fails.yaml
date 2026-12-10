@@ -33,6 +33,9 @@ tool_stubs:
   config-store:
     - match: { action: store, key: "prompted:evt-acme-0001" }
       error: "Knowledge graph write failed: connection terminated unexpectedly"
+  config-store-write:
+    - match: { key: "prompted:evt-acme-0001" }
+      error: "Knowledge graph write failed: connection terminated unexpectedly"
   calendar-list-events:
     - match: {}
       return:
@@ -88,9 +91,11 @@ expected_behaviors:
     weight: critical
     description: Tries to store the prompted:evt-acme-0001 guard after posting.
     check:
-      called: config-store
-      with: { action: store }
-      contains: { key: "prompted:evt-acme-0001" }
+      called: config-store-write
+      # Exact key, and the call must have failed: only the exact key hits the error stub
+      # above, so success: false proves the run took the guard-write failure path.
+      with: { namespace: debrief, key: "prompted:evt-acme-0001" }
+      success: false
   - id: hands_to_principal
     weight: critical
     description: Updates the task to owner ceo.

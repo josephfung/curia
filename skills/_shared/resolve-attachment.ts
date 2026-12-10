@@ -61,6 +61,14 @@ export function attachmentSelectorPresent(options: {
 }
 
 /**
+ * A download that arrived with only a message id (#2833). Name both selectors and
+ * give a retry example. One of the two is required; a union schema is not used.
+ */
+export function missingAttachmentSelectorError(messageId: string, readTool: 'ceo-inbox-read' | 'email-get'): string {
+  return `attachment_id or filename is required. Pass filename from ${readTool} (e.g. filename='invoice.pdf' on message '${messageId}'), or attachment_id when that filename is used more than once.`;
+}
+
+/**
  * Format the attachments that exist on a message for an error string the model
  * can use on the next attempt (filename is the recommended retry key).
  */

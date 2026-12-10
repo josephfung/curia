@@ -215,18 +215,23 @@ describe('extractSkillBodyMarkers (#2764)', () => {
     }
 
     // On-disk SKILL.md with a non-empty body must be registered and walked.
-    const { readdirSync, readFileSync, statSync } = await import('node:fs');
+    const { readdirSync, readFileSync } = await import('node:fs');
     const { join } = await import('node:path');
     const { parseSkillMd } = await import('../../../src/skills/skill-md.js');
     const unregisteredBodies: string[] = [];
     for (const name of readdirSync(skillsDir)) {
       const path = join(skillsDir, name, 'SKILL.md');
+      // Read directly rather than stat-then-read (CodeQL js/file-system-race): a skills/
+      // entry with no SKILL.md, or a plain file, is skipped; any other read error fails.
+      let text: string;
       try {
-        if (!statSync(path).isFile()) continue;
-      } catch {
-        continue;
+        text = readFileSync(path, 'utf-8');
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code;
+        if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'EISDIR') continue;
+        throw err;
       }
-      const parsed = parseSkillMd(readFileSync(path, 'utf-8'), path);
+      const parsed = parseSkillMd(text, path);
       if (!parsed.instructions.trim()) continue;
       if (!registeredBodies.has(parsed.name)) unregisteredBodies.push(parsed.name);
     }

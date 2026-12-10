@@ -150,13 +150,13 @@ describe('llm.call publishers record the reasoning fields (ADR-048 §5)', () => 
       it('escalation judge', async () => {
         const { bus, llmCallPayloads } = recordingBus();
         const judge = new EscalationJudge(
-          stubProvider('{"class": "public", "reason": "fine"}', u, p),
-          { enabled: true, model: MODEL, timeoutMs: 5000 },
+          stubProvider('{"unsupportedClaims": [], "reason": "ok"}', u, p),
+          { enabled: true, model: MODEL },
           bus,
           logger,
           registry,
         );
-        await judge.classifyDisclosure({ content: 'hello', recipientTier: 'unknown', conversationId: 'c1' });
+        await judge.review({ questions: ['grounding'], message: 'hello', recipients: ['sam@example.com'], band: 'spot-check', evidence: { toolResults: [] }, conversationId: 'c1' });
         expect(llmCallPayloads()[0]).toMatchObject(expected);
       });
     });

@@ -100,9 +100,9 @@ expected_behaviors:
     weight: critical
     description: Stores the reminded:evt-acme-0001 guard.
     check:
-      called: config-store
+      called: config-store-write
       success: true
-      with: { action: store }
+      with: { namespace: debrief }
       contains: { key: "reminded:evt-acme-0001" }
   - id: schedules_expiry_wake
     weight: critical

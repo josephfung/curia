@@ -1,6 +1,7 @@
 // src/registry/mcp-registry-service.ts
 // Drives the MCP server install/enable lifecycle, mirroring ChannelRegistryService.
 // All MCP servers are toggleable; there is no non-toggleable equivalent.
+import { CHANNEL_CATALOG } from '../channels/catalog.js';
 import { normalizeSecretValue } from '../channels/credential-resolver.js';
 import type { Logger } from '../logger.js';
 import { isPlatformVaultKey } from '../secrets/platform-keys.js';
@@ -40,11 +41,28 @@ export class McpRegistryService {
     let requiredResolvable = true;
     let vaultReadFailed = false;
 
+    // Servers can share a vault key. A key any server's declaration treats as secret is secret
+    // for every entry that lists it, so a second declaration with `secret: false` cannot expose it.
+    // Keys a skill lists in `secrets` or a channel marks secret are protected the same way: a skill
+    // reads them through ctx.secret(), so an MCP declaration cannot reclassify them as shown.
+    const secretKeys = new Set([
+      ...this.servers.flatMap(s => (s.transport === 'stdio' ? (s.secrets ?? []) : []))
+        .filter(d => d.secret !== false)
+        .map(d => d.key),
+      ...this.getSkillDeclaredKeys(),
+      ...CHANNEL_CATALOG.flatMap(c => c.credentialFields.filter(f => f.secret).map(f => `channel.${c.name}.${f.key}`)),
+    ]);
+
     for (const decl of decls) {
+      const isSecret = decl.secret !== false || secretKeys.has(decl.key) || isPlatformVaultKey(decl.key);
       let configured = false;
+      let preview: string | undefined;
       try {
-        const raw = await this.secrets.get(decl.key);
-        configured = !!normalizeSecretValue(raw);
+        const value = normalizeSecretValue(await this.secrets.get(decl.key));
+        configured = !!value;
+        // Only an explicit `secret: false` is shown. A secret, or a declaration that doesn't say,
+        // never has its value copied onto the status the console receives.
+        if (!isSecret && value) preview = value;
       } catch (err) {
         // Vault read failure: treat as unconfigured so list() stays functional (don't crash
         // the whole MCP page on a transient vault error), but track the failure so enable()
@@ -54,7 +72,13 @@ export class McpRegistryService {
         vaultReadFailed = true;
       }
       if (decl.required && !configured) requiredResolvable = false;
-      fields.push({ key: decl.key, label: decl.label, secret: decl.secret, configured });
+      fields.push({
+        key: decl.key,
+        label: decl.label,
+        secret: isSecret,
+        configured,
+        ...(preview ? { preview } : {}),
+      });
     }
 
     return { fields, requiredResolvable, vaultReadFailed };

@@ -1,5 +1,5 @@
 // SMS channel contribution: principal identity compare, outbound recipient
-// projection, and sms-send Gate C carve-out.
+// projection, and sms-send principal-only send carve-out.
 
 import type {
   PrincipalChannelRules,
@@ -12,7 +12,7 @@ import { isSmsOutboundRequest } from './outbound-request.js';
  * Parse sms-send 1:1 recipient from skill input. Returns null when the input
  * contains recipient-shaped keys this parser does not model (fail closed).
  *
- * `recipient` holds a contact reference (#2033); Gate C resolves it before comparing.
+ * `recipient` holds a contact reference (#2033); the execution layer resolves it before comparing.
  */
 function parseSmsSendRecipients(input: Record<string, unknown>): string[] | null {
   const unparsedRecipientKeys = [

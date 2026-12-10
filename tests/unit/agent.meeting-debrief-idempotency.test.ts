@@ -66,10 +66,11 @@ describe('meeting-debrief idempotency guard (issue #724)', () => {
 
   it('instructs the agent to write the idempotency key to config-store after the post, not before', () => {
     // The store must come AFTER the bullpen post — writing before would create a phantom
-    // key that blocks all future posts if the bullpen call then fails.
-    expect(step6).toMatch(/action.*['"']store['"']|store.*prompted:|prompted:.*store/i);
+    // key that blocks all future posts if the bullpen call then fails. The write is
+    // config-store-write (#2833); the key is still prompted:<meetingKey>.
+    expect(step6).toMatch(/config-store-write[\s\S]*prompted:<meetingKey>/);
     const idxPost = step6.indexOf('`bullpen-post` with');
-    const idxStore = step6.search(/action.*['"']store['"']/);
+    const idxStore = step6.indexOf('config-store-write');
     expect(idxPost).toBeGreaterThan(-1);
     expect(idxStore).toBeGreaterThan(idxPost);
   });

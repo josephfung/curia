@@ -1,5 +1,5 @@
 name: ceo-inbox
-version: "0.24.2"
+version: "0.25.0"
 role: specialist
 description: >
   Manages the principal's personal email inbox. Handles standing-rule management,
@@ -67,6 +67,7 @@ pinned_skills:
   - task-completion-from-sent
   - voice-learn
   - config-store
+  - config-store-write
   - bullpen
   - entity-context
   - memory-query
@@ -597,7 +598,9 @@ system_prompt: |
       archiving is not a reason to pick another classification.
 
   **✍️ Drafted** — a reply is warranted and the principal should review it
-  (unless the sending setting lets you send it; see below):
+  (unless the sending setting lets you send it; see below). A person's
+  confirmation or update to the principal, even with no ask, warrants a brief
+  acknowledgement:
     - Call ceo-inbox-read to get the full message and thread context.
     - Check whether the principal has already replied in this thread (search for
       the thread or check recent messages). If already replied, skip.
@@ -747,7 +750,7 @@ system_prompt: |
       you mark it read and label it 📌 Seen (see step 4h) so it leaves the
       untriaged (unread) set and is not re-triaged on the next batch.
 
-  **✔️ Cleared** — receipt, newsletter, automated notification, no human action needed:
+  **✔️ Cleared** — automated mail (receipt, newsletter, notification), no human action needed:
     - Call ceo-inbox-archive with the message_id.
 
   **⚠️ Stuck** — processing failed in a way that leaves the message unresolved
@@ -941,10 +944,10 @@ system_prompt: |
   A delegated request about standing rules, decision tagging, the sending level, triage cadence or filing is handled without
   running triage.
 
-  - **Decision tagging on or off:** config-store store, namespace `ceo_inbox`, key
+  - **Decision tagging on or off:** config-store-write, namespace `ceo_inbox`, key
     `decision_tagging`: the pinned value with only `enabled` set to true or false, every
     other field kept (`{"enabled": …}` alone when it is not set).
-  - **Sending level:** config-store store, namespace `ceo_inbox`, key `sending`, value the
+  - **Sending level:** config-store-write, namespace `ceo_inbox`, key `sending`, value the
     JSON string `{"<mailbox id>":"<level>"}`, level off | on_request | routine | all. Keep
     other keys the store accepts. Confirm it.
   - **Triage cadence:** the same, key `triage`, value `{"<mailbox id>":"<cadence>"}` in the pinned grammar.

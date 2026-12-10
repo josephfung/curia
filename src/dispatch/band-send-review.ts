@@ -1,9 +1,9 @@
 // band-send-review.ts — the gateway's review of an outbound send under band gating (#2159).
 //
-// Runs after the content filter's integrity rules and Stage 2 pass, only when
-// `autonomy.gating: band`. It replaces Stage 2.5's tier × disclosure table: the escalation
-// judge answers the brief (judge-brief.ts) using what the drafting turn actually looked up,
-// and code decides what each answer does at the current band.
+// Runs after the content filter's integrity rules and Stage 2 pass. It replaced the contact
+// tier × disclosure table (removed in #2194): the escalation judge answers the brief
+// (judge-brief.ts) using what the drafting turn actually looked up, and code decides what
+// each answer does at the current band.
 //
 // Which questions are asked:
 //   principal-directed (a live principal turn)  → grounding
@@ -126,7 +126,7 @@ const STAKES_HOLD_LEAD: Record<SendStakes, string> = {
 const STAKES_REASON_MAX = 200;
 /** The most detected items the judge rules on in one call; past it, none are asked about (#2312). */
 const MAX_REVIEWED_ITEMS = 10;
-/** A placeholder the tier redactor writes. Under band gating it is a defect, never delivered. */
+/** A placeholder the PII redactor writes. In a send the review rules on, it is a defect, never delivered. */
 const REDACTION_TOKEN = /\[REDACTED: [A-Z0-9_]+\]/;
 const TOO_MANY_DETAIL = 'This message contains more personal details than can be reviewed at once. Send fewer, or split the message.';
 const TOKEN_DETAIL = 'This message contains a redaction placeholder. Rewrite it with the real content or without that part.';

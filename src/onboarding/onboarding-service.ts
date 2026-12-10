@@ -64,6 +64,7 @@ import { normaliseAddress } from './deep-dive/summary-util.js';
 import type { HistorySummary } from './deep-dive/history-summary.js';
 import { suggestPeople, type SuggestedPerson } from './suggested-people.js';
 import { isDraftsNewsOut, pendingDrafts, readyDrafts } from './drafts-announcement.js';
+import { needsNewAddressNudge } from './new-address-nudge.js';
 
 /** Signals that the install is already in use, so starting onboarding needs confirming. */
 export const WORKING_PRINCIPAL_SIGNALS = {
@@ -242,6 +243,10 @@ export interface OnboardingServiceDeps {
    * person. The same function the deep dive's backfill gets.
    */
   officeAddresses: () => Promise<string[]>;
+  /** The address Curia's emails go out from (the primary account), for the brand-new-address warning (#2887). */
+  primaryOutboundAddress?: () => string | undefined;
+  /** The address the principal's emails go to (#2887: the brand-new-address warning). Absent: none known. */
+  principalRecipientAddresses?: () => Promise<string[]>;
   principalName: () => Promise<string | null>;
   /** The principal's contact id, which the onboarding tasks wait on; null when there is none. */
   principalContactId: () => Promise<string | null>;
@@ -428,6 +433,24 @@ export class OnboardingService {
       // A standalone review task's wake names its documents in its own note (DRAFTS_NAMED_EMAIL_NOTE).
       pending: thisRun ? pendingDrafts(state) : [],
     };
+  }
+
+  /**
+   * Whether Curia's first email to the principal needs the brand-new-address warning (#2887):
+   * the address the email goes out from (the primary account) is on a consumer domain or a domain
+   * other than the principal's. Addresses that cannot be read give false, with a warning: status
+   * must not fail on it.
+   */
+  async newAddressNudge(): Promise<boolean> {
+    try {
+      const sender = this.deps.primaryOutboundAddress?.();
+      if (!sender) return false;
+      const principal = this.deps.principalRecipientAddresses ? await this.deps.principalRecipientAddresses() : [];
+      return needsNewAddressNudge([sender], principal);
+    } catch (err) {
+      this.deps.logger.warn({ err }, 'onboarding: could not read Curia\'s or the principal\'s addresses — no brand-new-address warning');
+      return false;
+    }
   }
 
   /**

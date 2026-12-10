@@ -208,17 +208,20 @@ Tagging stays `git tag -a` (annotated, **unsigned**) — releases are signed at 
 
 **8. Verify release artifacts (SBOM + signatures)**
 
-Publishing the release triggers `release.yml`, which generates an SPDX SBOM, a source tarball, and the operator install bundle (`install.sh` + `docker-compose.yml` + `docker-compose.tls.yml` + `env.example` + `Caddyfile` + `setup-common.sh` + `seccomp-chrome.json`), signs the SBOM, tarball, and a `SHA256SUMS` manifest with cosign (keyless, via GitHub OIDC), and attaches all **thirteen** files to the release. This step is **not optional and not silent** — the workflow fails loudly if anything is missing or a signature fails to verify (this is the fix for v0.34.0, which shipped with no SBOM because the old auto-attach skipped silently).
+Publishing the release triggers `release.yml`, which generates an SPDX SBOM, a source tarball, and the operator install bundle (`install.sh` + `docker-compose.yml` + `docker-compose.tls.yml` + `env.example` + `Caddyfile` + `setup-common.sh` + `seccomp-chrome.json` + LiveKit's `livekit.yaml` and `livekit.local.yaml`, since #2357), signs the SBOM, tarball, and a `SHA256SUMS` manifest with cosign (keyless, via GitHub OIDC), and attaches all **fifteen** files to the release. This step is **not optional and not silent** — the workflow fails loudly if anything is missing or a signature fails to verify (this is the fix for v0.34.0, which shipped with no SBOM because the old auto-attach skipped silently).
 
-Confirm the workflow succeeded and all thirteen assets are present:
+Confirm the workflow succeeded and all fifteen assets are present:
 
 ```bash
 gh run list --workflow=release.yml --limit 1   # must be green
 gh release view vX.Y.Z --json assets --jq '.assets[].name'
-# expect (13): sbom.spdx.json, sbom.spdx.json.sigstore, curia-vX.Y.Z.tar.gz,
+# expect (15): sbom.spdx.json, sbom.spdx.json.sigstore, curia-vX.Y.Z.tar.gz,
 #   curia-vX.Y.Z.tar.gz.sigstore, install.sh, docker-compose.yml,
 #   docker-compose.tls.yml, env.example, Caddyfile, setup-common.sh,
-#   seccomp-chrome.json, SHA256SUMS, SHA256SUMS.sigstore
+#   seccomp-chrome.json, livekit.yaml, livekit.local.yaml, SHA256SUMS,
+#   SHA256SUMS.sigstore
+# The workflow's own list is in release.yml (the attach and verify steps);
+# if the count here and there disagree, release.yml is right.
 ```
 
 If the run failed or assets are missing, re-run it (do **not** consider the release done until they are present):
@@ -255,6 +258,17 @@ gh api "users/<owner>/packages/container/curia/versions?per_page=10" \
 docker buildx imagetools inspect ghcr.io/<owner>/curia:vX.Y.Z
 # expect both linux/amd64 and linux/arm64 under Manifests
 ```
+
+The packages API needs a token with `read:packages` (`gh auth refresh -s read:packages`). Without it, compare digests instead: `vX.Y.Z`, `vX.Y` and `latest` must share one digest, and `edge` should not: a matching `edge` digest means it was retagged onto the release.
+
+```bash
+for t in vX.Y.Z vX.Y latest edge; do
+  printf "%-8s " "$t"
+  docker buildx imagetools inspect "ghcr.io/<owner>/curia:$t" | grep -m1 "^Digest:"
+done
+```
+
+`curia-browser` and `curia-speech` carry the app version too: check `docker buildx imagetools inspect ghcr.io/<owner>/curia-browser:vX.Y.Z` (and `curia-speech`) shows both platforms. `curia-postgres` keeps its own tags and has no `vX.Y.Z`.
 
 Then close out the release:
 

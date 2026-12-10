@@ -55,7 +55,7 @@ in the gateway — that is transport wiring, not principal tagging.
   `outbound-request.ts` + `extractRecipients` on `principal-rules.ts` and a
   registry append — **no** recipient-projection edit in
   `outbound-gateway.ts`.
-- Reviewers still audit Gate C opt-in and identity matching via the registry
+- Reviewers still audit the principal-only send carve-out opt-in (Gates A/B) and identity matching via the registry
   (ADR-034); recipient projection is co-located with those contributions.
 - Callers may import request types from the channel package or continue
   importing re-exports from `outbound-gateway.ts`.

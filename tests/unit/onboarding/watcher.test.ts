@@ -129,6 +129,8 @@ describe('OnboardingWatcher.tick', () => {
     expect(t.set).toHaveBeenCalledTimes(1);
     expect(t.enqueueTaskWake).toHaveBeenCalledTimes(1);
     expect((await readOnboardingState(t.configStore))?.followUpsSent).toBe(1);
+    // #2918: each follow-up carries a progress note (it tells the coordinator to re-park the agenda).
+    expect(t.taskRepo.updateTask).toHaveBeenCalledWith('t1', { progressNote: expect.any(String) });
   });
 
   it('skips the action when a reply lands between the reads', async () => {
@@ -326,8 +328,16 @@ describe('isNextSessionBooked', () => {
     expect(sql).toContain('GREATEST(COALESCE(next_run_at, run_at), deferred_wake_at) > $2');
   });
 
-  it('is booked by a pending agenda the task owns, and not by another task\'s', async () => {
-    expect(await isNextSessionBooked({ pool: pool(false), listPendingAgendas: async () => [{ ownerTaskId: 't1' }] }, 't1', now)).toBe(true);
-    expect(await isNextSessionBooked({ pool: pool(false), listPendingAgendas: async () => [{ ownerTaskId: 'other' }, { ownerTaskId: null }] }, 't1', now)).toBe(false);
+  const agenda = (ownerTaskId: string | null, scheduledFor: string | null, calendarEventId: string | null) =>
+    ({ ownerTaskId, scheduledFor, calendarEventId });
+
+  it('is booked by a pending agenda the task owns for a time or an event, and not by another task\'s', async () => {
+    const booked = (agendas: ReturnType<typeof agenda>[]) =>
+      isNextSessionBooked({ pool: pool(false), listPendingAgendas: async () => agendas }, 't1', now);
+    expect(await booked([agenda('t1', '2026-11-22T15:00:00.000Z', null)])).toBe(true);
+    expect(await booked([agenda('t1', null, 'evt-1')])).toBe(true);
+    expect(await booked([agenda('other', '2026-11-22T15:00:00.000Z', 'evt-1'), agenda(null, '2026-11-22T15:00:00.000Z', null)])).toBe(false);
+    // #2918: the agenda parked with the greeting waits for any call; it books nothing, so the idle nudge still goes.
+    expect(await booked([agenda('t1', null, null)])).toBe(false);
   });
 });

@@ -1,5 +1,5 @@
 name: diagnostics
-version: "0.4.2"
+version: "0.4.3"
 role: specialist
 description: >-
   Read-only forensic investigator for the PRINCIPAL. Diagnoses "what happened /

@@ -168,6 +168,36 @@ describe('NylasCalendarClient — recurrence plumbing', () => {
     expect(body.when).not.toHaveProperty('start_timezone');
     expect(out).not.toHaveProperty('recurrence');
     expect(out).not.toHaveProperty('masterEventId');
+    expect(body).not.toHaveProperty('visibility');
+    expect(out).not.toHaveProperty('visibility');
+  });
+
+  it('passes visibility through on create and update, and returns it from a listing (#2869)', async () => {
+    const create = vi.fn().mockResolvedValue({
+      data: { id: 'evt_p', visibility: 'private', when: { startTime: 1000, endTime: 2000 } },
+    });
+    const update = vi.fn().mockResolvedValue({
+      data: { id: 'evt_p', visibility: 'public', when: { startTime: 1000, endTime: 2000 } },
+    });
+    const list = vi.fn().mockResolvedValue({
+      data: [{ id: 'evt_p', visibility: 'private', when: { startTime: 1000, endTime: 2000 }, calendarId: 'cal_1' }],
+    });
+    const client = makeClientWith({ events: { create, update, list } as unknown as NylasCalendarLike['events'] });
+
+    const created = await client.createEvent('cal_1', {
+      title: 'Prep',
+      start: '2026-11-02T14:00:00Z',
+      end: '2026-11-02T14:15:00Z',
+      visibility: 'private',
+    });
+    expect(create.mock.calls[0]![0].requestBody.visibility).toBe('private');
+    expect(created.visibility).toBe('private');
+
+    await client.updateEvent('cal_1', 'evt_p', { visibility: 'public' });
+    expect(update.mock.calls[0]![0].requestBody.visibility).toBe('public');
+
+    const [listed] = await client.listEvents('cal_1', '2026-11-02T00:00:00Z', '2026-11-03T00:00:00Z');
+    expect(listed!.visibility).toBe('private');
   });
 
   it('surfaces masterEventId and originalStartTime on recurring instances', async () => {

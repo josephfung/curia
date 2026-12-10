@@ -548,9 +548,9 @@ describe('the run\'s principal mailbox (#2474)', () => {
       bus: new EventBus(logger),
       logger,
       principalIdentities: stack.principalIdentities as ChannelIdentity[],
-      autonomyService: { getConfig: async () => ({ score, band: 'act', updatedAt: new Date(0), updatedBy: 'x', gating: 'band' }) } as unknown as AutonomyService,
+      autonomyService: { getConfig: async () => ({ score, band: 'act', updatedAt: new Date(0), updatedBy: 'x' }) } as unknown as AutonomyService,
       principalMailbox: createRecordingPrincipalMailbox(recorder, () => 'avery@example.test'),
-      review: { contentFilter: new OutboundContentFilter({ systemPromptMarkers: [], ceoEmail: '' }), bandReview: { review }, gating: 'tier' },
+      review: { contentFilter: new OutboundContentFilter({ systemPromptMarkers: [] }), bandReview: { review } },
     });
     const task = scheduledJobTask('ceo-inbox', 'conv', 'triage');
     const result = await gateway.sendPrincipalDraft(draftId, { authority: { taskMetadata: task.payload.metadata }, taskEventId: task.id });

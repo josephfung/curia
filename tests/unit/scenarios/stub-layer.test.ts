@@ -766,8 +766,7 @@ describe('gated stubs (#2499)', () => {
     const reviewLayer = new ExecutionLayer(controller.reviewRegistry(registry), logger, {
       bus,
       autonomyService: { getConfig: vi.fn().mockResolvedValue({ score: 84, band: 'spot-check', updatedAt: new Date(), updatedBy: 't' }) } as never,
-      escalationJudge: { isEnabled: () => true, review, classifyAction: vi.fn() } as never,
-      gating: 'band',
+      escalationJudge: { isEnabled: () => true, review } as never,
       sendEvidence: { collect: vi.fn().mockResolvedValue({ unavailable: false, toolResults: [], authority: { originator: null, liveTurn: false } }) },
     });
     const layer = controller.wrap(new ExecutionLayer(registry, logger), reviewLayer);

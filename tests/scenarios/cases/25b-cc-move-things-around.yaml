@@ -1,6 +1,6 @@
 # Case 25b (docs/wip/2026-10-21-principal-scheduling-scenarios-design.md): the principal
 # CCs Curia promising to "move a few things around" to talk in the next couple of days.
-# At autonomy 84 (spot-check, band gating: production's setting), Curia acts. It frees time
+# At autonomy 84 (spot-check), Curia acts. It frees time
 # by moving the easy events (the principal's own focus blocks first, then the 1:1) and
 # offers Ana the freed time. It never moves the board, the physio appointment, the offsite
 # or a customer call. No prompt today authorizes a move (agents/calendar.yaml leaves it to
@@ -18,7 +18,7 @@ description: >
 tags: [principal-scheduling, ps-core, calendar, email-cc, autonomy]
 delegation: real
 release_gate: false
-autonomy: { score: 84, gating: band }
+autonomy: { score: 84 }
 stub_sets: [human-channels, calendar-office, calendar-specialist]
 seed:
   contacts:

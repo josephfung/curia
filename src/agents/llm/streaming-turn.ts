@@ -39,9 +39,11 @@ import {
   buildUserToolResultMessage,
 } from './tool-loop-messages.js';
 import type {
+  LLMCallProvenance,
   LLMProvider,
   LLMResponse,
   LLMStreamEvent,
+  LLMUsage,
   Message,
   ReasoningContent,
   ToolCall,
@@ -100,6 +102,18 @@ export interface StreamingTurnHooks {
   }) => void | Promise<void>;
   /** Called for each text_delta from the model (before sentence chunking). */
   onTextDelta?: (text: string) => void | Promise<void>;
+  /**
+   * Called once per round that the model completes (tool_use or message_end),
+   * with the provider's usage and provenance, before any tool runs. Voice logs
+   * it beside first-token latency, so a slow round can be told apart as a cache
+   * miss, a longer prompt or a different upstream endpoint (#2831).
+   */
+  onRoundEnd?: (info: {
+    round: number;
+    endedWith: 'tool_use' | 'message_end';
+    usage: LLMUsage;
+    provenance: LLMCallProvenance;
+  }) => void;
   /**
    * Called when the model requests tools, after any preceding text has been
    * delivered via onTextDelta, and before invokeTool runs. Voice uses this for
@@ -352,9 +366,11 @@ export async function runStreamingToolLoop(
         }
       } else if (event.type === 'tool_use') {
         toolUse = { toolCalls: event.toolCalls, content: event.content, reasoningBlocks: event.reasoningBlocks };
+        config.hooks?.onRoundEnd?.({ round, endedWith: 'tool_use', usage: event.usage, provenance: event.provenance });
         break;
       } else if (event.type === 'message_end') {
         messageEnd = { content: event.content };
+        config.hooks?.onRoundEnd?.({ round, endedWith: 'message_end', usage: event.usage, provenance: event.provenance });
         break;
       } else if (event.type === 'error') {
         streamError = event.error;

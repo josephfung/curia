@@ -73,10 +73,10 @@ describeIf('test-mode stack with recordSends', () => {
       enablement: 'all',
       config: { ...loadConfig(), ...NO_BUNDLED_EMBEDDER },
       yamlConfig,
-      // A fixed score and gating, not the database's: a fresh database seeds 75, where band
-      // gating (the default since #2192) holds the principal's sends these tests expect to
-      // go through. Tests that need a hold enter their own fixture per call.
-      autonomy: { score: 80, gating: 'band' },
+      // A fixed score, not the database's: a fresh database seeds 75, where band review
+      // holds the principal's sends these tests expect to go through. Tests that need a hold
+      // enter their own fixture per call.
+      autonomy: { score: 80 },
       recordSends: {
         record: (send) => { sends.push(send); },
         message: () => undefined,
@@ -165,7 +165,7 @@ describeIf('test-mode stack with recordSends', () => {
     const before = sends.length;
     const relayConversation = `signal:+1555${String(Date.now()).slice(-7)}`;
     // Band review holds a send that isn't principal-directed when it can't be reviewed (#2473).
-    // This test is about the relay path, not gating, so here and nowhere else the review answers:
+    // This test is about the relay path, not the hold, so here and nowhere else the review answers:
     // the evidence read finds a drafting turn (the reply below has none in audit_log, which counts
     // as a failed review before the judge is asked), and the judge, offline here, says "routine".
     const evidenceStub = vi.spyOn(SendEvidenceCollector.prototype, 'collect').mockResolvedValue({
@@ -194,7 +194,7 @@ describeIf('test-mode stack with recordSends', () => {
 
   it('holds a send a known contact started below the score, writing production\'s approval row', async () => {
     const to = await recipient();
-    const result = await runWithAutonomyFixture({ score: 50, gating: 'tier' }, () => review!.invoke('email-send', { to, subject: 'Quote', body: 'Our quote.' }, undefined, {
+    const result = await runWithAutonomyFixture({ score: 50 }, () => review!.invoke('email-send', { to, subject: 'Quote', body: 'Our quote.' }, undefined, {
       agentId: 'coordinator', channelId: 'email', conversationId: conversation, taskEventId: randomUUID(),
       taskMetadata: { originator: { contactId: to, systemRole: null, channel: 'email', initiatedAt: new Date().toISOString(), tier: 'known' } },
     }));
@@ -251,7 +251,7 @@ expected_behaviors:
           taskMetadata: { originator: principal },
         });
         expect(sent.success).toBe(true);
-        const held = await runWithAutonomyFixture({ score: 50, gating: 'tier' }, () => review!.invoke('email-send', { to, subject: 'Quote', body: 'Our quote.' }, undefined, {
+        const held = await runWithAutonomyFixture({ score: 50 }, () => review!.invoke('email-send', { to, subject: 'Quote', body: 'Our quote.' }, undefined, {
           agentId: 'coordinator', channelId: 'email', conversationId: own, taskEventId: randomUUID(),
           taskMetadata: { originator: { contactId: to, systemRole: null, channel: 'email', initiatedAt: new Date().toISOString(), tier: 'known' } },
         }));

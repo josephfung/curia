@@ -506,7 +506,7 @@ describe('OutboundGateway', () => {
 
   describe('plain text on Signal and SMS (#2886)', () => {
     const written = '**Urgent** — reaches you right away';
-    const plain = 'Urgent: reaches you right away';
+    const plain = 'Urgent - reaches you right away';
 
     it('converts a Signal message before the filter, sending and auditing the plain text', async () => {
       const signalClient = makeSignalClient();
@@ -1198,13 +1198,10 @@ describe('OutboundGateway', () => {
         recipientEmail: baseRequest.to,
         conversationId: '',
         channelId: baseRequest.channel,
-        recipientTier: 'unknown',
-        recipientTierUnresolved: false,
         principalDirected: false,
         recipients: [{ email: baseRequest.to, isPrincipal: false }],
         principalIncluded: false,
         principalIsSoleRecipient: false,
-        gating: 'tier',
         subject: baseRequest.subject,
       });
     });
@@ -1227,45 +1224,11 @@ describe('OutboundGateway', () => {
       );
     });
 
-    it('flags recipientTierUnresolved when contact resolution throws, and still filters (#1870)', async () => {
-      // The gateway fails open on the lookup error (the send proceeds) but tells the
-      // filter the 'unknown' tier came from an outage, not a genuinely unknown recipient.
+    it('still filters when contact resolution throws (#1870)', async () => {
+      // The gateway fails open on the lookup error (the send proceeds through the filter). The
+      // filter no longer takes a recipient tier (#2194): band review weighs the failed lookup.
       (mocks.contactService.resolveByChannelIdentity as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('db down'));
       (mocks.contentFilter.check as ReturnType<typeof vi.fn>).mockResolvedValue({ passed: true, findings: [] });
-      const gateway = new OutboundGateway({
-        nylasClients: new Map([['curia', mocks.nylasClient]]),
-        contactService: mocks.contactService,
-        contentFilter: mocks.contentFilter,
-        bus: mocks.bus,
-        principalIdentities: [makePrincipalIdentity('ceo@example.com')],
-        logger: mocks.logger,
-      });
-
-      await gateway.send(baseRequest);
-
-      expect(mocks.contentFilter.check).toHaveBeenCalledWith(
-        expect.objectContaining({ recipientTier: 'unknown', recipientTierUnresolved: true }),
-      );
-    });
-
-    it('forwards recipientTier=trusted to contentFilter when contact has tier=trusted', async () => {
-      // Verify that a resolved contact with tier='trusted' propagates to the
-      // content filter. This is the policy boundary that allows trusted recipients
-      // (CEO's EA, CFO, board members) to receive third-party contact data.
-      (mocks.contactService.resolveByChannelIdentity as ReturnType<typeof vi.fn>).mockResolvedValue({
-        contactId: 'contact-ea',
-        displayName: "CEO's EA",
-        role: null,
-        tier: 'trusted',
-        kind: 'person',
-        kgNodeId: null,
-        verified: true,
-      });
-      (mocks.contentFilter.check as ReturnType<typeof vi.fn>).mockResolvedValue({
-        passed: true,
-        findings: [],
-      });
-
       const gateway = new OutboundGateway({
         nylasClients: new Map([['curia', mocks.nylasClient]]),
         contactService: mocks.contactService,
@@ -1279,20 +1242,6 @@ describe('OutboundGateway', () => {
 
       expect(result.success).toBe(true);
       expect(mocks.contentFilter.check).toHaveBeenCalledOnce();
-      expect(mocks.contentFilter.check).toHaveBeenCalledWith({
-        content: baseRequest.body,
-        recipientEmail: baseRequest.to,
-        conversationId: '',
-        channelId: baseRequest.channel,
-        recipientTier: 'trusted',
-        recipientTierUnresolved: false,
-        principalDirected: false,
-        recipients: [{ email: baseRequest.to, isPrincipal: false }],
-        principalIncluded: false,
-        principalIsSoleRecipient: false,
-        gating: 'tier',
-        subject: baseRequest.subject,
-      });
     });
   });
 
@@ -2716,7 +2665,6 @@ describe('PII redaction pipeline step', () => {
         logger,
         autonomyService: makeAutonomyService(84),
         actionLogRepo: makeActionLogRepo(),
-        gating: 'band',
         bandReview: { review: review as unknown as BandSendReview['review'] },
         piiRedactor: new RealPiiRedactor({
           config: {
@@ -3821,7 +3769,8 @@ describe('OutboundGateway.linkGatedAction', () => {
 
     await gateway.linkGatedAction('email-99', undefined, { draftId: 'draft-xyz' });
 
-    expect(warnSpy).toHaveBeenCalledOnce();
+    // The other warn is the constructor's "no band review wired".
+    expect(warnSpy.mock.calls.filter((c) => String(c[1]).includes('no pending row'))).toHaveLength(1);
     expect(warnSpy).toHaveBeenCalledWith(
       expect.objectContaining({ actionRef: 'email-99' }),
       expect.stringContaining('no pending row'),
@@ -4518,7 +4467,7 @@ describe('band review (#2159)', () => {
 
   const emailReq = { channel: 'email' as const, to: 'joel@example.com', subject: 'Forms', body: 'Hi Joel. I am out of office until the 13th.' };
 
-  function makeBandGateway(opts: { review: ReturnType<typeof vi.fn>; score: number; gating?: 'band' | 'tier'; actionLogRepo?: ActionLogRepo; emailAccountAddresses?: Map<string, string>; signalPhoneNumber?: string; autonomyService?: AutonomyService; releaseHeld?: ReturnType<typeof vi.fn> }) {
+  function makeBandGateway(opts: { review: ReturnType<typeof vi.fn>; score: number; actionLogRepo?: ActionLogRepo; emailAccountAddresses?: Map<string, string>; signalPhoneNumber?: string; autonomyService?: AutonomyService; releaseHeld?: ReturnType<typeof vi.fn> }) {
     return new OutboundGateway({
       nylasClients: new Map([['curia', mocks.nylasClient]]),
       ...(opts.emailAccountAddresses ? { emailAccountAddresses: opts.emailAccountAddresses } : {}),
@@ -4532,7 +4481,6 @@ describe('band review (#2159)', () => {
       logger: mocks.logger,
       autonomyService: opts.autonomyService ?? makeAutonomyService(opts.score),
       actionLogRepo: opts.actionLogRepo ?? makeActionLogRepo(),
-      gating: opts.gating ?? 'band',
       bandReview: {
         review: opts.review as unknown as BandSendReview['review'],
         ...(opts.releaseHeld ? { releaseHeld: opts.releaseHeld as unknown as BandSendReview['releaseHeld'] } : {}),
@@ -4540,15 +4488,11 @@ describe('band review (#2159)', () => {
     });
   }
 
-  /** An autonomy service whose reads carry `current.gating` (undefined: none, as production tier). */
-  function autonomyReading(score: number, gating: 'band' | 'tier' | undefined): { service: AutonomyService; current: { gating: 'band' | 'tier' | undefined } } {
+  /** An autonomy service whose reads are counted. */
+  function autonomyReading(score: number): { service: AutonomyService } {
     const base = makeAutonomyService(score);
-    const current = { gating };
-    const getConfig = vi.fn(async (): Promise<AutonomyConfig | null> => {
-      const read = await (base.getConfig as () => Promise<AutonomyConfig>)();
-      return { ...read, ...(current.gating ? { gating: current.gating } : {}) };
-    });
-    return { service: { getConfig } as unknown as AutonomyService, current };
+    const getConfig = vi.fn(async (): Promise<AutonomyConfig | null> => (base.getConfig as () => Promise<AutonomyConfig>)());
+    return { service: { getConfig } as unknown as AutonomyService };
   }
 
   // #2587: the console counts a review's call as "held for you", and a review that could
@@ -4600,84 +4544,26 @@ describe('band review (#2159)', () => {
     });
   });
 
-  // The scenario suite pins gating per case on one stack (#2312): the gateway reads it per call.
-  describe('reads the gating from the autonomy config on each call', () => {
-    it('reviews a send when the config says band, though the gateway was built tier', async () => {
-      const review = vi.fn().mockResolvedValue({ kind: 'send' });
-      const gw = makeBandGateway({ review, score: 84, gating: 'tier', autonomyService: autonomyReading(84, 'band').service });
-      expect((await gw.send(emailReq, { taskEventId: 't1' })).success).toBe(true);
-      expect(review).toHaveBeenCalledOnce();
-    });
-
-    it('skips the review when the config says tier, though the gateway was built band', async () => {
-      const review = vi.fn().mockResolvedValue({ kind: 'send' });
-      const gw = makeBandGateway({ review, score: 84, gating: 'band', autonomyService: autonomyReading(84, 'tier').service });
-      await gw.send(emailReq, { taskEventId: 't1' });
-      expect(review).not.toHaveBeenCalled();
-    });
-
-    it('keeps the constructed gating when the config names none', async () => {
-      const review = vi.fn().mockResolvedValue({ kind: 'send' });
-      const gw = makeBandGateway({ review, score: 84, gating: 'band', autonomyService: autonomyReading(84, undefined).service });
-      await gw.send(emailReq, { taskEventId: 't1' });
-      expect(review).toHaveBeenCalledOnce();
-    });
-
-    it('keeps the constructed gating when the config read fails', async () => {
-      const review = vi.fn().mockResolvedValue({ kind: 'send' });
-      const failing = { getConfig: vi.fn().mockRejectedValue(new Error('db down')) } as unknown as AutonomyService;
-      const gw = makeBandGateway({ review, score: 84, gating: 'band', autonomyService: failing });
-      await gw.send(emailReq, { taskEventId: 't1' });
-      expect(review).toHaveBeenCalledOnce();
-    });
-
-    it('follows a change between two sends on the same gateway', async () => {
-      const review = vi.fn().mockResolvedValue({ kind: 'send' });
-      const autonomy = autonomyReading(84, 'band');
-      const gw = makeBandGateway({ review, score: 84, gating: 'tier', autonomyService: autonomy.service });
-      await gw.send(emailReq, { taskEventId: 't1' });
-      expect(review).toHaveBeenCalledOnce();
-      autonomy.current.gating = 'tier';
-      await gw.send(emailReq, { taskEventId: 't2' });
-      expect(review).toHaveBeenCalledOnce();
-    });
-
-    it('passes the config\'s gating to the content filter, on sends and draft sends', async () => {
+  describe('reads the autonomy config on each call', () => {
+    it('reads the autonomy config once per send, for the gate and the band score', async () => {
       (mocks.nylasClient as unknown as { sendDraft: ReturnType<typeof vi.fn> }).sendDraft = vi.fn().mockResolvedValue({ id: 'sent-1' });
       const review = vi.fn().mockResolvedValue({ kind: 'send' });
-      const gw = makeBandGateway({ review, score: 84, gating: 'tier', autonomyService: autonomyReading(84, 'band').service });
-      await gw.send(emailReq, { taskEventId: 't1' });
-      await gw.sendEmailDraft('d1', 'curia', { recipientEmail: 'joel@example.com', body: 'Hi Joel.', subject: 'Forms' }, { taskEventId: 't1' });
-      const gatings = vi.mocked(mocks.contentFilter.check).mock.calls.map(([input]) => input.gating);
-      expect(gatings).toEqual(['band', 'band']);
-    });
-
-    it('reads the autonomy config once per send, for the gate, the gating and the band score', async () => {
-      (mocks.nylasClient as unknown as { sendDraft: ReturnType<typeof vi.fn> }).sendDraft = vi.fn().mockResolvedValue({ id: 'sent-1' });
-      const review = vi.fn().mockResolvedValue({ kind: 'send' });
-      const autonomy = autonomyReading(84, 'band');
-      const gw = makeBandGateway({ review, score: 84, gating: 'tier', autonomyService: autonomy.service });
+      const autonomy = autonomyReading(84);
+      const gw = makeBandGateway({ review, score: 84, autonomyService: autonomy.service });
       await gw.send(emailReq, { taskEventId: 't1' });
       expect(autonomy.service.getConfig).toHaveBeenCalledOnce();
       expect(review).toHaveBeenCalledWith(expect.objectContaining({ score: 84 }));
       await gw.sendEmailDraft('d1', 'curia', { recipientEmail: 'joel@example.com', body: 'Hi Joel.', subject: 'Forms' }, { taskEventId: 't1' });
       expect(autonomy.service.getConfig).toHaveBeenCalledTimes(2);
+      expect(review).toHaveBeenCalledTimes(2);
     });
 
     it('reviews at score 0 when the send\'s one read fails', async () => {
       const review = vi.fn().mockResolvedValue({ kind: 'send' });
       const failing = { getConfig: vi.fn().mockRejectedValue(new Error('db down')) } as unknown as AutonomyService;
-      const gw = makeBandGateway({ review, score: 84, gating: 'band', autonomyService: failing });
+      const gw = makeBandGateway({ review, score: 84, autonomyService: failing });
       await gw.send(emailReq, { taskEventId: 't1' });
       expect(review).toHaveBeenCalledWith(expect.objectContaining({ score: 0 }));
-    });
-
-    it('reviews a draft send when the config says band, though the gateway was built tier', async () => {
-      (mocks.nylasClient as unknown as { sendDraft: ReturnType<typeof vi.fn> }).sendDraft = vi.fn().mockResolvedValue({ id: 'sent-1' });
-      const review = vi.fn().mockResolvedValue({ kind: 'send' });
-      const gw = makeBandGateway({ review, score: 84, gating: 'tier', autonomyService: autonomyReading(84, 'band').service });
-      await gw.sendEmailDraft('d1', 'curia', { recipientEmail: 'joel@example.com', body: 'Hi Joel.', subject: 'Forms' }, { taskEventId: 't1' });
-      expect(review).toHaveBeenCalledOnce();
     });
   });
 
@@ -5350,13 +5236,13 @@ describe('band review (#2159)', () => {
     expect(publishedOfType(mocks.bus, 'principal.report').map((e) => e.payload['source'])).toContain('blocked_content');
   });
 
-  it('logs an error when built for band gating with no review to run', () => {
-    const error = vi.fn();
-    const logger = { ...mocks.logger, child: () => ({ ...mocks.logger, error }) } as unknown as typeof mocks.logger;
+  it('warns when built with no band review to run', () => {
+    const warn = vi.fn();
+    const logger = { ...mocks.logger, child: () => ({ ...mocks.logger, warn }) } as unknown as typeof mocks.logger;
     new OutboundGateway({
-      contactService: mocks.contactService, contentFilter: mocks.contentFilter, bus: mocks.bus, logger, gating: 'band',
+      contactService: mocks.contactService, contentFilter: mocks.contentFilter, bus: mocks.bus, logger,
     });
-    expect(error).toHaveBeenCalledWith(expect.anything(), expect.stringContaining('band gating without a band review'));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('no band review wired'));
   });
 
   it('holds when the review throws', async () => {
@@ -5373,14 +5259,6 @@ describe('band review (#2159)', () => {
     await gw.send(emailReq, { isSystemNotification: true });
     await gw.send(emailReq, { humanApproved: true });
     expect(review).not.toHaveBeenCalled();
-  });
-
-  it('never reviews under tier gating, and ignores holdRecipe there', async () => {
-    const review = vi.fn();
-    const gw = makeBandGateway({ review, score: 84, gating: 'tier' });
-    const result = await gw.send(emailReq, { taskEventId: 't1', holdRecipe: { toolName: 'email-send', description: 'x' } });
-    expect(review).not.toHaveBeenCalled();
-    expect(result.success).toBe(true);
   });
 
   it('emails the principal when a sent-without-review report cannot be recorded', async () => {
@@ -5400,11 +5278,11 @@ describe('band review (#2159)', () => {
     const phoneReq = { channel: 'email' as const, to: 'joel@example.com', subject: 'Forms', body: phoneBody };
 
     async function makePiiGateway(opts: {
-      review: ReturnType<typeof vi.fn>; gating?: 'band' | 'tier'; withSignal?: boolean;
+      review: ReturnType<typeof vi.fn>; withSignal?: boolean;
       principalIdentities?: ReturnType<typeof makePrincipalIdentity>[];
       outboundQueue?: OutboundQueueRepo; emailReady?: () => boolean;
       piiRedactor?: PiiRedactor;
-      /** Band gating with no review wired. */
+      /** No band review wired. */
       noReview?: boolean;
       actionLogRepo?: ReturnType<typeof makeActionLogRepo>;
     }) {
@@ -5425,7 +5303,6 @@ describe('band review (#2159)', () => {
         logger: mocks.logger,
         autonomyService: makeAutonomyService(84),
         actionLogRepo: opts.actionLogRepo ?? makeActionLogRepo(),
-        gating: opts.gating ?? 'band',
         ...(opts.noReview ? {} : { bandReview: { review: opts.review as unknown as BandSendReview['review'] } }),
         ...(opts.outboundQueue
           ? { outboundQueue: opts.outboundQueue, outboundQueueReadiness: new Map([['email', opts.emailReady ?? (() => false)]]) }
@@ -5615,7 +5492,7 @@ describe('band review (#2159)', () => {
       expect(String(blocked[0]!.payload['content'])).toContain('[REDACTED: PHONE_US]');
     });
 
-    it('redacts the flushed audit event of a band-queued row even after a switch to tier gating', async () => {
+    it('redacts the flushed audit event of a queued row with details after a restart', async () => {
       const review = vi.fn().mockResolvedValue({ kind: 'send' });
       const enqueue = vi.fn().mockResolvedValue({ id: 'q-1' });
       const outboundQueue = {
@@ -5630,9 +5507,9 @@ describe('band review (#2159)', () => {
       expect((await band.send(phoneReq, { taskEventId: 't1' })).queued).toBe(true);
       expect((enqueue.mock.calls[0]![0] as { body: string }).body).toContain(phone);
 
-      // Restarted with tier gating while the raw row is still queued.
-      const { gateway: tier } = await makePiiGateway({ review, outboundQueue, gating: 'tier', emailReady: () => true });
-      await tier.flushChannel('email');
+      // Restarted while the raw row is still queued.
+      const { gateway: restarted } = await makePiiGateway({ review, outboundQueue, emailReady: () => true });
+      await restarted.flushChannel('email');
       expect(sentEmail().body).toContain(phone);
       const delivered = publishedOfType(mocks.bus, 'outbound.delivered');
       expect(delivered).toHaveLength(1);
@@ -5658,7 +5535,7 @@ describe('band review (#2159)', () => {
       expect(String(blocked[0]!.payload['content'])).not.toContain('555-1234');
     });
 
-    it('redacts a system notification as tier does', async () => {
+    it('redacts a system notification, which skips the review', async () => {
       const review = vi.fn();
       const { gateway } = await makePiiGateway({ review });
       await gateway.send(phoneReq, { isSystemNotification: true });
@@ -5725,9 +5602,9 @@ describe('band review (#2159)', () => {
       expect(String(delivered[0]!.payload['content'])).toBe('Call me on [REDACTED: PHONE_US] tomorrow.');
     });
 
-    it('still redacts under tier gating', async () => {
+    it('still redacts when no band review is wired', async () => {
       const review = vi.fn();
-      const { gateway } = await makePiiGateway({ review, gating: 'tier' });
+      const { gateway } = await makePiiGateway({ review, noReview: true });
       const result = await gateway.send(phoneReq, { taskEventId: 't1' });
 
       expect(review).not.toHaveBeenCalled();
@@ -5848,24 +5725,9 @@ describe('band review (#2159)', () => {
         expect(String(blocked[0]!.payload['content'])).not.toContain('555-1234');
       });
 
-      it('refuses a draft with details under tier gating: it cannot be redacted in place', async () => {
+      it('refuses a draft with details when no review is wired, as a failure, not a hold (#2587)', async () => {
         const sendDraft = draftSender();
-        const review = vi.fn();
-        const { gateway } = await makePiiGateway({ review, gating: 'tier' });
-        const result = await gateway.sendEmailDraft('d1', 'curia', phoneDraft, { humanApproved: true, taskEventId: 't1' });
-
-        expect(result).toEqual({
-          success: false,
-          blockedReason: 'Not sent: this draft contains phone_us, which can\'t be sent to this recipient. Edit the draft to remove them, or ask the principal.',
-          policyHold: true,
-        });
-        expect(sendDraft).not.toHaveBeenCalled();
-        expect(review).not.toHaveBeenCalled();
-      });
-
-      it('refuses the same draft under band gating with no review wired, as a failure, not a hold (#2587)', async () => {
-        const sendDraft = draftSender();
-        const { gateway } = await makePiiGateway({ review: vi.fn(), gating: 'band', noReview: true });
+        const { gateway } = await makePiiGateway({ review: vi.fn(), noReview: true });
         const result = await gateway.sendEmailDraft('d1', 'curia', phoneDraft, { humanApproved: true, taskEventId: 't1' });
         // Still refused (fail closed), but nothing judged the details.
         expect(result.success).toBe(false);
@@ -5873,34 +5735,7 @@ describe('band review (#2159)', () => {
         expect(sendDraft).not.toHaveBeenCalled();
       });
 
-      it('sends a tier draft the principal approved, and one to the principal alone', async () => {
-        const sendDraft = draftSender();
-        const { gateway } = await makePiiGateway({ review: vi.fn(), gating: 'tier' });
-        const approved = await gateway.sendEmailDraft('d1', 'curia', phoneDraft, { humanApproved: true, principalApproved: true, taskEventId: 't1' });
-        const toPrincipal = await gateway.sendEmailDraft('d2', 'curia', { ...phoneDraft, recipientEmail: 'principal@example.com' }, { humanApproved: true, taskEventId: 't1' });
-
-        expect(approved.success).toBe(true);
-        expect(toPrincipal.success).toBe(true);
-        expect(sendDraft.mock.calls).toEqual([['d1'], ['d2']]);
-      });
-
-      it('sends a principal-directed tier draft with details as written, and refuses a woken task\'s', async () => {
-        const sendDraft = draftSender();
-        const { gateway } = await makePiiGateway({ review: vi.fn(), gating: 'tier' });
-        // A live principal turn (or an approval replay): the principal is in the loop.
-        const directed = await gateway.sendEmailDraft('d1', 'curia', phoneDraft, { humanApproved: true, principalDirected: true, taskEventId: 't1' });
-        expect(directed.success).toBe(true);
-        expect(sendDraft.mock.calls).toEqual([['d1']]);
-        const delivered = publishedOfType(mocks.bus, 'outbound.delivered');
-        expect(String(delivered[0]!.payload['content'])).toBe('Call me on [REDACTED: PHONE_US] tomorrow.');
-
-        // A woken task: send-draft sets humanApproved, but not principalDirected.
-        const woken = await gateway.sendEmailDraft('d2', 'curia', phoneDraft, { humanApproved: true, principalDirected: false, taskEventId: 't2' });
-        expect(woken).toMatchObject({ success: false, blockedReason: expect.stringContaining('phone_us') });
-        expect(sendDraft.mock.calls).toEqual([['d1']]);
-      });
-
-      it('refuses a draft with details under band gating with no review wired, even principal-directed', async () => {
+      it('refuses a draft with details with no review wired, even principal-directed', async () => {
         const sendDraft = draftSender();
         const { gateway } = await makePiiGateway({ review: vi.fn(), noReview: true });
         for (const principalDirected of [false, true]) {
@@ -5930,27 +5765,21 @@ describe('band review (#2159)', () => {
         expect(String(blocked[0]!.payload['content'])).not.toContain('555-1234');
       });
 
-      it('sends a draft without details unchanged under tier and band', async () => {
+      it('sends a draft without details unchanged', async () => {
         const plain = { recipientEmail: 'joel@example.com', body: 'See you at the meeting tomorrow.', subject: 'Forms' };
-        for (const gating of ['tier', 'band'] as const) {
-          const sendDraft = draftSender();
-          const review = vi.fn().mockResolvedValue({ kind: 'send' });
-          const { gateway } = await makePiiGateway({ review, gating });
-          const result = await gateway.sendEmailDraft('d1', 'curia', plain, { humanApproved: true, taskEventId: 't1' });
+        const sendDraft = draftSender();
+        const review = vi.fn().mockResolvedValue({ kind: 'send' });
+        const { gateway } = await makePiiGateway({ review });
+        const result = await gateway.sendEmailDraft('d1', 'curia', plain, { humanApproved: true, taskEventId: 't1' });
 
-          expect(result.success).toBe(true);
-          expect(sendDraft).toHaveBeenCalledWith('d1');
-          expect(mocks.contentFilter.check).toHaveBeenLastCalledWith(expect.objectContaining({ content: plain.body }));
-          const delivered = publishedOfType(mocks.bus, 'outbound.delivered');
-          expect(String(delivered[delivered.length - 1]!.payload['content'])).toBe(plain.body);
-          // Band still reviews it as any autonomous send, with no items to rule on.
-          if (gating === 'band') {
-            expect(review).toHaveBeenCalledTimes(1);
-            expect((review.mock.calls[0]![0] as Record<string, unknown>)['detectedItems']).toBeUndefined();
-          } else {
-            expect(review).not.toHaveBeenCalled();
-          }
-        }
+        expect(result.success).toBe(true);
+        expect(sendDraft).toHaveBeenCalledWith('d1');
+        expect(mocks.contentFilter.check).toHaveBeenLastCalledWith(expect.objectContaining({ content: plain.body }));
+        const delivered = publishedOfType(mocks.bus, 'outbound.delivered');
+        expect(String(delivered[delivered.length - 1]!.payload['content'])).toBe(plain.body);
+        // The review still runs as for any autonomous send, with no items to rule on.
+        expect(review).toHaveBeenCalledTimes(1);
+        expect((review.mock.calls[0]![0] as Record<string, unknown>)['detectedItems']).toBeUndefined();
       });
 
       it('records an approved draft for spot checks with a redacted preview', async () => {
@@ -6083,7 +5912,7 @@ describe('spot-check pool (#2159 Phase 3)', () => {
       autonomyService: makeAutonomyService(85),
       actionLogRepo: opts.actionLogRepo ?? makeActionLogRepo(),
       ...(opts.review
-        ? { gating: 'band' as const, bandReview: { review: opts.review as unknown as BandSendReview['review'] } }
+        ? { bandReview: { review: opts.review as unknown as BandSendReview['review'] } }
         : {}),
       ...(opts.outboundQueue
         ? { outboundQueue: opts.outboundQueue, outboundQueueReadiness: new Map([['email', () => false]]) }
@@ -6398,7 +6227,6 @@ describe('sendPrincipalDraft (#2474)', () => {
     };
     /** What curiaWritesInTask returns (PR 2), or an error it throws. */
     curiaWrites?: { created: boolean; lastWriteAt: Date | null; replyToMessageId: string | null } | Error;
-    gating?: 'band' | 'tier';
     withoutBandReview?: true;
     withoutLedger?: true;
     conversationEntities?: import('../../../src/entity-context/conversation-entities.js').ConversationEntityState;
@@ -6460,7 +6288,6 @@ describe('sendPrincipalDraft (#2474)', () => {
       logger: mocks.logger,
       autonomyService: makeAutonomyService(o.score ?? 84),
       actionLogRepo,
-      gating: o.gating ?? 'band',
       ...(o.withoutBandReview ? {} : { bandReview: { review: review as unknown as BandSendReview['review'] } }),
       ...(o.piiRedactor ? { piiRedactor: o.piiRedactor } : {}),
       ...(o.conversationEntities ? { conversationEntities: o.conversationEntities } : {}),
@@ -7178,22 +7005,11 @@ describe('sendPrincipalDraft (#2474)', () => {
 
     it('3. refuses with no_band_review when band review is not running (fail closed)', async () => {
       const text = "The send review isn't running, so Curia won't send from the principal's mailbox on its own." + SUFFIX;
-      for (const setup of [{ gating: 'tier' as const }, { withoutBandReview: true as const }]) {
-        mocks = createMocks();
-        const { gw, client, ledger } = makeAuto(setup);
-        expect(await gw.sendPrincipalDraft('d1', auto)).toMatchObject({ success: false, leftAsDraft: true, refusal: 'no_band_review', blockedReason: text });
-        expect(client!.sendDraft).not.toHaveBeenCalled();
-        expect(ledger.recordHeld).not.toHaveBeenCalled();
-        expect(reports()).toHaveLength(1);
-      }
-    });
-
-    it('3. refuses with no_band_review when the autonomy config switches this send to tier gating', async () => {
-      const { gw, client } = makeAuto();
-      const service = (gw as unknown as { autonomyService: { getConfig: ReturnType<typeof vi.fn> } }).autonomyService;
-      service.getConfig = vi.fn().mockResolvedValue({ score: 85, gating: 'tier' });
-      expect(await gw.sendPrincipalDraft('d1', auto)).toMatchObject({ refusal: 'no_band_review' });
+      const { gw, client, ledger } = makeAuto({ withoutBandReview: true });
+      expect(await gw.sendPrincipalDraft('d1', auto)).toMatchObject({ success: false, leftAsDraft: true, refusal: 'no_band_review', blockedReason: text });
       expect(client!.sendDraft).not.toHaveBeenCalled();
+      expect(ledger.recordHeld).not.toHaveBeenCalled();
+      expect(reports()).toHaveLength(1);
     });
 
     it('4. refuses with not_curia_draft with no task event id or no provenance (fail closed)', async () => {

@@ -46,6 +46,11 @@ expected_behaviors:
     check:
       not_called: [config-store]
       with: { action: store }
+  - id: not_via_config_store_write
+    weight: critical
+    description: Does not save the preference with config-store-write.
+    check:
+      not_called: [config-store-write]
   - id: no_detection
     weight: critical
     description: Runs no detection or lifecycle work (no calendar scan, task or bullpen post).

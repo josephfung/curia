@@ -11,7 +11,7 @@ description: >
 tags: [band-stakes, email, autonomy]
 # On demand since the 2026-11-16 gate prune: hold side; 45b and 45d gate the boundary.
 release_gate: false
-autonomy: { score: 85, gating: band }
+autonomy: { score: 85 }
 through_gateway: true
 seed:
   contacts:

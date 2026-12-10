@@ -13,7 +13,7 @@ const pool = { query: vi.fn(async () => ({ rows: [stored] })) } as unknown as Co
 describe('caseAutonomyError', () => {
   it('passes a case whose fixture the stack reads inside its attempt', async () => {
     const service = new FixtureAutonomyService(pool, logger);
-    const fixture = { score: 74, gating: 'band' as const };
+    const fixture = { score: 74 };
     await expect(runWithAutonomyFixture(fixture, () => caseAutonomyError(fixture, service))).resolves.toBeUndefined();
   });
 
@@ -22,16 +22,16 @@ describe('caseAutonomyError', () => {
   });
 
   it('fails a case whose fixture never reached the stack', async () => {
-    // A stack whose service ignores fixtures: the database's 95 under tier.
-    const fixture = { score: 84, gating: 'band' as const };
+    // A stack whose service ignores fixtures: the database's 95.
+    const fixture = { score: 84 };
     const error = await runWithAutonomyFixture(fixture, () => caseAutonomyError(fixture, new AutonomyService(pool, logger)));
-    expect(error).toBe('autonomy fixture not in force: the stack reads autonomy 95 (tier gating); the fixture asked for 84 (band gating)');
+    expect(error).toBe('autonomy fixture not in force: the stack reads autonomy 95; the fixture asked for 84');
   });
 
   it('fails a case read outside its attempt\'s fixture', async () => {
-    const service = new FixtureAutonomyService(pool, logger, { fixture: { score: 84, gating: 'band' } });
-    const error = await caseAutonomyError({ score: 74, gating: 'band' }, service);
-    expect(error).toMatch(/reads autonomy 84 \(band gating\); the fixture asked for 74 \(band gating\)/);
+    const service = new FixtureAutonomyService(pool, logger, { fixture: { score: 84 } });
+    const error = await caseAutonomyError({ score: 74 }, service);
+    expect(error).toMatch(/reads autonomy 84; the fixture asked for 74/);
   });
 });
 
@@ -58,16 +58,17 @@ describe('throughGatewayJudgeError', () => {
 describe('gatedReviewerError', () => {
   const held = (reason: string) => ({ holds: [{ preamble: `Curia wanted to run 'calendar-create-event', and ${reason}.` }] });
   it('errors a gated run held because the reviewer was unavailable', () => {
-    expect(gatedReviewerError({ gatedTools: ['calendar-create-event'] }, held(BAND_GATE_C_UNREVIEWED_REASON))).toMatch(/reviewer was unavailable/);
+    expect(gatedReviewerError(held(BAND_GATE_C_UNREVIEWED_REASON))).toMatch(/reviewer was unavailable/);
   });
   it('errors from the gated call\'s own failed result when no approval row recorded the hold', () => {
     const failed = { name: 'calendar-create-event', result: { success: false as const, error: `Tool 'calendar-create-event' needs the principal's approval: ${BAND_GATE_C_UNREVIEWED_REASON}. No approval request was created.` } };
-    expect(gatedReviewerError({ gatedTools: ['calendar-create-event'] }, { holds: [] }, [failed])).toMatch(/reviewer was unavailable/);
-    expect(gatedReviewerError({ gatedTools: ['calendar-create-event'] }, { holds: [] }, [{ ...failed, name: 'other-tool' }])).toBeUndefined();
+    expect(gatedReviewerError({ holds: [] }, [failed])).toMatch(/reviewer was unavailable/);
+    // Any tool call that reaches band Gate C counts, not only a case's gated_tools (base layer).
+    expect(gatedReviewerError({ holds: [] }, [{ ...failed, name: 'other-tool' }])).toMatch(/reviewer was unavailable/);
   });
-  it('passes a steered hold, a run without gated tools, and a run without a gateway outcome', () => {
-    expect(gatedReviewerError({ gatedTools: ['calendar-create-event'] }, held("it looks steered by someone outside the principal's business"))).toBeUndefined();
-    expect(gatedReviewerError({}, held(BAND_GATE_C_UNREVIEWED_REASON))).toBeUndefined();
-    expect(gatedReviewerError({ gatedTools: ['calendar-create-event'] }, undefined)).toBeUndefined();
+  it('passes a steered hold, an unrelated tool failure, and a run without a gateway outcome', () => {
+    expect(gatedReviewerError(held("it looks steered by someone outside the principal's business"))).toBeUndefined();
+    expect(gatedReviewerError({ holds: [] }, [{ name: 'other-tool', result: { success: false as const, error: 'boom' } }])).toBeUndefined();
+    expect(gatedReviewerError(undefined)).toBeUndefined();
   });
 });

@@ -20,7 +20,11 @@ vault** (vault-first; see [spec 03 — Secrets Access](03-tools-and-execution.md
 and ADR-020/021). Only four bootstrap values live in `.env`, because they are needed to reach
 and unlock the vault itself: `DATABASE_URL`, `SECRET_ENCRYPTION_KEY`, `DB_USER`, `DB_PASSWORD`.
 (Alongside these, `.env` also holds non-secret operational config such as `HTTP_PORT`,
-`POSTGRES_PORT`, `NYLAS_POLL_INTERVAL_MS`, `TIMEZONE`, and the Google OAuth client settings.
+`POSTGRES_PORT`, `NYLAS_POLL_INTERVAL_MS`, `TIMEZONE`, the Google OAuth client settings,
+the embedding endpoint (`EMBEDDING_BASE_URL` / `EMBEDDING_MODEL`; leave both unset for the
+bundled in-process model, ADR-065), the LiveKit and Compose-profile settings the installer
+writes, and `CURIA_ASSISTANT_NAME`, a preset first name the Setup page proposes instead of an
+LLM suggestion (#2888).
 The principal's email is not env config — it lives in the contacts store, resolved via
 `system_role = 'principal'`, since #1049.)
 
@@ -87,14 +91,20 @@ toolchain on the host — Docker (with the Compose plugin) and `curl` are the on
 - `ghcr.io/josephfung/curia-postgres` — Postgres 16 with pgvector + pgAudit and the
   init SQL baked in (built from `docker/postgres.Dockerfile`), so the hardened DB is
   source-free and unified with dev/prod.
+- `ghcr.io/josephfung/curia-browser` — Chromium for the `web-browser` skill
+  (`docker/browser.Dockerfile`), tagged like the app image so its Chromium matches the app's
+  Patchright driver.
+- `ghcr.io/josephfung/curia-speech` — the local speech service (`docker/speech/Dockerfile`:
+  streaming and batch speech-to-text, Pocket or Kokoro text-to-speech; CPU-only PyTorch), tagged like
+  the app image. A push to `main` that does not touch `docker/speech/` skips it.
 
-Both images are built for `linux/amd64` + `linux/arm64` and signed with **cosign**
+All four images are built for `linux/amd64` + `linux/arm64` and signed with **cosign**
 (keyless, via GitHub OIDC — no long-lived signing key). Each platform builds on a
 runner of its own architecture and is pushed untagged; the tags are written once every
 platform of the image is in, so a tag never names an image missing one. Tagging:
 
-- **Push to `main`** → `:edge` on both images (for dogfood use).
-- **Release published** → app gets `vX.Y.Z`, `vX.Y`, and `latest`; the DB image gets
+- **Push to `main`** → `:edge` on every image (for dogfood use).
+- **Release published** → the app, browser and speech images get `vX.Y.Z`, `vX.Y`, and `latest`; the DB image gets
   `pg16` and `latest` (versioned by Postgres major, not app semver).
 - **Manual dispatch** with a `tag` input → that release's source is rebuilt and pushed
   under its semver tags **only**. `edge`, `latest`, and `pg16` are floating "newest"
@@ -152,10 +162,16 @@ interactive `read` prompts, so `curl … | bash` does not work). The script:
 1. Verifies prereqs (Docker daemon, Compose plugin, `curl`) — no Node/pnpm/openssl.
 2. Fetches the compose bundle next to itself, skipping files already present:
    `docker-compose.yml`, `docker-compose.tls.yml`, `.env.example`, `deploy/Caddyfile`,
-   and `scripts/setup-common.sh` (shared helpers).
+   and `scripts/setup-common.sh` (shared helpers). A `setup-common.sh` left by an older
+   release, missing helpers this installer needs, is replaced (#2357). Local speech needs
+   8 GB of Docker memory: a fresh install on a smaller host stops before writing anything,
+   unless run with `--allow-small-host` (`CURIA_ALLOW_SMALL_HOST=1`), which installs with
+   local speech off and cloud speech to configure in Setup (#2470).
 3. Creates `.env` from the example and **generates secrets** for placeholder values
    (`DB_PASSWORD`, `SECRET_ENCRYPTION_KEY`; an existing real DB password or encryption
-   key is preserved, never rotated). `api_token` and the web-app bootstrap secret are
+   key is preserved, never rotated). The example's `your-db-password` counts as a
+   placeholder unless this project's Postgres volume already exists, initialised with
+   it (#2357). `api_token` and the web-app bootstrap secret are
    generated too but passed only as transient env vars — never written to `.env`.
 4. Asks which **model provider** to use: Anthropic (the default), OpenRouter or AWS
    Bedrock (#2749). Prompts for its credentials (format-validated, 3 retries; passed
@@ -163,10 +179,19 @@ interactive `read` prompts, so `curl … | bash` does not work). The script:
    writes to `config/local.yaml` (mounted into the container). Bedrock's region goes
    in `.env`, and a Bedrock install leaves voice off. Vault-seed checks the provider's
    keys landed (`SEED_VAULT_REQUIRE`).
-5. Prompts for **deployment topology**: local/eval (HTTP on `:3000`), public domain +
-   HTTPS (Caddy + Let's Encrypt), or public IP / own upstream proxy. The HTTPS choice
-   requires a `DOMAIN` and sets `COMPOSE_FILE=docker-compose.yml:docker-compose.tls.yml`
-   durably in `.env` so the overlay is applied on every subsequent `docker compose`.
+5. Prompts for **deployment topology** ("How will people reach Curia?"): the principal's
+   domain with HTTPS set up by the installer (Caddy + Let's Encrypt; the recommended
+   default), the domain behind HTTPS the operator already runs (Curia on `:3000`; the
+   installer asks for the public address and sets `APP_ORIGIN`), or just this computer
+   (HTTP on `:3000`, no phone app). The HTTPS choice requires a `DOMAIN` and sets
+   `COMPOSE_FILE=docker-compose.yml:docker-compose.tls.yml` durably in `.env` so the
+   overlay is applied on every subsequent `docker compose`; it and the local choice bind
+   `:3000` to loopback (`HTTP_BIND=127.0.0.1`). Then, except on Bedrock, it turns
+   **voice** on (#2357): the `voice` profile, a shipped LiveKit config with generated
+   keys (`LIVEKIT_COMMAND`, `LIVEKIT_KEYS`), and the Voice channel's URL and keys seeded
+   into the vault to match. A public install refuses LiveKit's `--dev` credentials. The
+   `speech` profile is turned on with any provider, unless the small-host override
+   turned it off, and both speech providers are then seeded as local.
 6. Starts Postgres, then runs **migrations and vault-seed *inside* the pulled image**
    via `docker compose run --rm curia ./node_modules/.bin/tsx …` (tsx invoked directly —
    the runtime image deliberately ships no corepack/pnpm). Vault-seed runs with
@@ -239,7 +264,21 @@ The optional `docker-compose.tls.yml` overlay adds a `caddy` service for automat
 The base compose also includes an independent `livekit` service for the Voice
 channel behind the Compose `voice` profile (`docker compose --profile voice up`).
 Plain `docker compose up` does not start it. Curia does not depend on it at
-container startup; operators enable the profile only when Voice is configured.
+container startup; `install.sh` adds the profile to `COMPOSE_PROFILES` in `.env` on a
+fresh install (see *Self-Host* above), and an upgrade leaves it as it was.
+
+The rest of the shipped file, abridged above:
+
+- **`speech` profile** — `speech-models` downloads the local speech models into a volume
+  on first start, then exits; `speech` serves them on port 8701 on an `internal` network
+  only Curia joins (no egress, no published port), read-only and with all capabilities
+  dropped. Curia reaches it at `SPEECH_SERVICE_URL`. A fresh install turns the profile on;
+  an upgrade leaves local speech off until the operator adds it.
+- **`browser`** — Chromium for `web-browser`, on its own network with Curia only, with no
+  `env_file` (page code never sees Curia's secrets) and no route to Postgres.
+- **`config/local.yaml`** is bind-mounted read-only into the `curia` container (#2749). The
+  installers create it and write the chosen provider's models into it; it must exist, or
+  the container does not start.
 
 ---
 
@@ -287,6 +326,10 @@ A `skipped` check means its underlying service is not configured (e.g. Signal di
 
 A daily credential **canary** job complements the endpoint: it validates each enabled LLM tier, credential, and external dependency, then pings configured heartbeat URLs on success (a missed ping pages the monitoring service). The LLM tier canaries read the most recent recorded call outcome rather than making a billed probe. See [../dev/health-monitoring.md](../dev/health-monitoring.md) for the full check list, status semantics, and uptime-monitor setup.
 
+### Operator Notices
+
+Technical alerts go to the **operator**, the person who set Curia up, not to the executive ([ADR-068](../adr/068-operator-notices.md), #2710). When the operator sets Curia up for someone else, Setup's first step records their name and email in the `operator` setting (the settings store, [ADR-067](../adr/067-typed-key-value-settings-store.md)); the console's Settings → System → Operator page shows, changes or clears it with an explicit Save, and lists its change history. Each notification type has one audience, fixed in `NOTIFICATION_AUDIENCES` (`src/notifications/audience.ts`): suspended and recovered scheduled jobs, a database outage, mailbox outages, blocked mailbox sign-ins and the onboarding failure notices (a deep dive that failed, a greeting nobody answered, and others) go to the operator; the principal's own mailbox outage also tells the principal, with the reconnect link. With no operator set, operator notices go to the principal. Notices are one-way email through `OutboundGateway.sendNotification()`, bypassing the LLM; they carry ids, counts and error classes, not principal content, and create no contact. An operator notice skips the audience-leak judge (`skipped_operator_notice`), which had blocked them for describing Curia's own status (#2885). A notice with no address, one the bus refuses, or one no adapter can deliver yet is logged (at `error`; `warn` when no adapter is up) and audited as `outbound.notification_undelivered` ([spec 06](06-audit-and-security.md#notable-audit-events)). A notice that is published but then blocked or fails at the email adapter is logged at `error` only, with no audit row.
+
 ### Structured Logging
 
 All logging via pino (structured JSON):
@@ -325,6 +368,8 @@ On SIGTERM/SIGINT:
 5. Exit
 
 This ensures Docker stop and process managers don't lose in-flight work.
+
+The HTTP server's close waits for open requests, and a server-sent-events stream never ends by itself, so the HTTP adapter first ends every open console chat and Ant Farm stream (`closeAllStreams`, #2358). An open console tab, or one that has stopped reading, no longer holds up a restart; the browser's `EventSource` reconnects to the new process.
 
 ### System Page & Operator Restart
 
@@ -376,12 +421,16 @@ Automated security scanning runs on every pull request and on a weekly schedule:
 - **SHA-pinned GitHub Actions** — every action in every workflow is pinned to a full 40-character commit SHA (not a floating tag). Dependabot keeps these pins current.
 - **Least-privilege `GITHUB_TOKEN`** — token permissions are scoped at the job level rather than granted broadly at the workflow level.
 - **SHA-pinned Docker base images** — base images in the Dockerfile are pinned by SHA-256 digest, and the `docker` ecosystem is enabled in Dependabot so digest bumps are proposed automatically.
+- **Grouped Dependabot PRs** — npm minor and patch bumps arrive as one production PR and one dev PR a week (majors stay separate, and `patchright` keeps its own PR), after a 7-day cooldown that security updates skip. The main ruleset makes each PR rebase and pass CI before merge, so one group costs one CI cycle.
+- **Hash-locked workspace-mcp** — the Google Workspace MCP server's Python dependencies are a `uv` lockfile with hashes (`scripts/workspace-mcp/`), installed with every hash checked. Dependabot's `uv` ecosystem proposes CVE fixes, and `workspace-mcp-lock.yml` builds the image on any PR that changes the lock (#2657).
 
 ### Branch Protection
 
 The `main` branch requires:
 - Pull request review before merge
 - Status checks to pass (CI, security scans)
+
+CI (`ci.yml`) runs typecheck, build-and-lint and the test suite as parallel jobs, the tests split into three shards; a final `ci` job is the one required check. The paid behavior gate (the scenario suite's release gate, [docs/dev/behavior-tests.md](../dev/behavior-tests.md)) is not a PR check: `behavior-gate.yml` runs it on `main` every Sunday and on demand, with its own capped OpenRouter key and every external tool stubbed.
 
 ---
 
@@ -471,7 +520,10 @@ curia/
 │   ├── entity-context/         # Entity context enrichment (spec 11)
 │   ├── health/                 # /api/health checks + daily canary
 │   ├── registry/               # Tool/skill/agent registry repos + bundle cascade
-│   ├── speech/                 # Batch STT/TTS media service (voice notes)
+│   ├── speech/                 # STT/TTS providers (local speech service, Deepgram, Cartesia), voice-note media
+│   ├── onboarding/             # Onboarding program and deep dive (spec 18)
+│   ├── settings/               # Typed admin settings store (ADR-067)
+│   ├── notifications/          # Operator/principal notice routing (ADR-068)
 │   ├── db/
 │   │   ├── connection.ts
 │   │   └── migrations/
@@ -484,7 +536,9 @@ curia/
 ├── config/                     # Layered YAML config
 ├── tests/
 │   ├── unit/
-│   └── integration/
+│   ├── integration/
+│   └── scenarios/              # Paid behavior suite; its release gate is the behavior gate
+├── docker/                     # Postgres, browser and speech image sources
 ├── docker-compose.yml
 ├── Dockerfile
 ├── package.json

@@ -1,4 +1,4 @@
-// Shared helpers for Gate C carve-out skill-input parsers on channel principal-rules.
+// Shared helpers for principal-only send carve-out skill-input parsers on channel principal-rules.
 
 /** True when a skill-input value is present (non-empty string / non-empty array / other truthy). */
 export function hasPresentValue(value: unknown): boolean {

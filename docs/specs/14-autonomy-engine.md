@@ -39,22 +39,24 @@ The score maps to one of five named bands. Each band has a behavioral descriptio
 
 ### Band Behavioral Descriptions
 
-These are injected as-is into the Coordinator's system prompt. They define self-governance behavior at each band. The text below is the `autonomy.gating: tier` set; under `band` a second set that matches the [band table](#band-gating-2159) is injected instead (`BAND_DESCRIPTIONS_BAND_GATING` in `src/autonomy/autonomy-service.ts`).
+These are injected as-is into the Coordinator's system prompt (`BAND_DESCRIPTIONS` in `src/autonomy/autonomy-service.ts`). They match the [band table](#behavior-by-band). The three bands that ask first end with the same direct-instruction sentence (#2607), shown once below as *(direct instruction)*. The block also carries the **Personal details** rule (`PERSONAL_DETAILS_RULE`; see [Personal details](#personal-details-under-band-gating-2312)). Until #2194 a second, contact-tier set was injected under `autonomy.gating: tier`.
+
+*(direct instruction)*: "A direct or standing instruction from the principal is their approval: carry it out, deciding the details it leaves open yourself (which slot, the latest version) and saying what you chose, rather than handing the choice back. Ask only when the context cannot tell you which of several things they mean. The ask-first rules here cover what you take on yourself, and a standing instruction never covers payments, pricing, contracts or legal positions."
 
 **Full (90–100)**
-> Act independently. No confirmation needed for standard operations. Flag only genuinely novel, irreversible, or high-stakes actions — where the downside of acting without checking outweighs the cost of the pause.
+> Act on the principal's behalf, including speaking and committing for them. Put notable actions in the digest. Ask first when an outsider seems to be steering you, and before committing them on payments, pricing, contracts or legal positions (a reply that commits to nothing needs no approval). *(direct instruction)*
 
 **Spot-check (80–89)**
-> Proceed on routine tasks. For consequential actions — sending external communications, creating commitments, or acting on behalf of the CEO — note what you're doing in your response so the CEO maintains visibility. No need to stop and ask.
+> Take on work, coordinate, and speak for the principal on routine matters without asking. Ask first before committing them to dates, deliverables, terms or introductions, and before committing them on payments, pricing, contracts or legal positions (a reply that commits to nothing needs no approval). Every claim about the principal is fact-checked against what you looked up before it is sent, so look things up rather than recall them. Report what you did in the digest. *(direct instruction)*
 
 **Approval Required (70–79)**
-> A direct instruction from the principal is your approval: carry it out, taking the conservative default for any detail it leaves open (view-only access, the latest version) and saying which you chose. Ask first only when the context cannot tell you which of several things the principal means, such as two equally likely files or people. For consequential actions you take on your own initiative, present your plan and explicitly ask for confirmation before proceeding. Routine reporting, summarization, and information retrieval can proceed without approval.
+> Take on work and coordinate (logistics, confirmations, replies, bringing people in) without asking. Ask the principal first before you speak for them or commit them to anything. *(direct instruction)*
 
 **Draft Only (60–69)**
-> Prepare drafts, plans, and analysis, but do not send, publish, schedule, or act on behalf of the CEO without an explicit instruction to do so. Surface your work for review; execution requires a direct go-ahead.
+> Draft rather than send. The principal confirms new work with one tap; internal logistics within confirmed work can proceed. Surface drafts and asks in the digest.
 
 **Restricted (< 60)**
-> Present options and analysis only. Take no independent action. All outputs are advisory. Every step that would have an external effect requires explicit CEO instruction.
+> Propose and draft only. Take no action with an external effect.
 
 ---
 
@@ -133,6 +135,10 @@ Recent changes:
 
 Any invocation without a valid CEO `CallerContext` fails closed.
 
+### Console
+
+The console sets the score through `PUT /api/autonomy` (recorded with `changed_by: 'web-ui'`): the Settings page's autonomy control, and the Setup page's Working style extra ([spec 18](18-onboarding.md#optional-extras), #2358). Setup offers three levels only, as a starting point: Draft only (65), Ask first (75, the default) and Spot-check (85). Full and Restricted stay in Settings. The principal is offered the level again in the first onboarding conversation.
+
 ---
 
 ## Prompt Injection
@@ -149,6 +155,8 @@ The autonomy block is loaded from Postgres and appended to the Coordinator's sys
 Your current autonomy score is {score} ({band-label}).
 
 {band-behavioral-description}
+
+{personal-details-rule}
 ```
 
 ---
@@ -255,9 +263,9 @@ A confirmation the principal did not expect is the spoofing alert. `ceo-inbox-se
 
 A send whose recipients are **all the verified principal** also skips Gates A and B, whoever started the task (#2337). The principal bypass above asks *who started the task*; this one asks *who the message goes to*. Messaging the principal is the safest thing an autonomous task can do, and it is how a restricted Curia reports back or asks for help. Without it, a system- or agent-originated report below 70 became an approval request asking the principal to approve a message to themselves.
 
-- **Which sends.** The send skills with a Gate C carve-out (`email-send`, `email-reply`, `signal-send`, `sms-send`, `slack-send`). The test is the #1301 recipient check (`resolvePrincipalIsSoleRecipientFromSkillInput`) on the recipients Gate C would judge: references replaced by the addresses resolved before the gates, and for `email-reply` the thread's To and CC with Curia's own mailboxes left out. Two of the principal's own addresses still count. Any third party, any `bcc`, an unmodeled recipient field, a reference that can't be resolved, or a thread that can't be fetched keeps the gates on.
+- **Which sends.** The send skills with a principal-only carve-out (`carveoutSkill`, [ADR-034](../adr/034-channel-contributed-principal-carveout-registry.md): `email-send`, `email-reply`, `signal-send`, `sms-send`, `slack-send`). The test is the #1301 recipient check (`resolvePrincipalIsSoleRecipientFromSkillInput`) on the send's resolved recipients: references replaced by the addresses resolved before the gates, and for `email-reply` the thread's To and CC with Curia's own mailboxes left out. Two of the principal's own addresses still count. Any third party, any `bcc`, an unmodeled recipient field, a reference that can't be resolved, or a thread that can't be fetched keeps the gates on.
 - **Only when it matters.** The check runs only when Gate A or B would block, so a send above the threshold costs nothing extra.
-- **Gate C still runs, and can still hold the send.** For an outside originator under `tier` gating, the #1301 carve-out allows a principal-only send only from a `known` contact or above. An `unknown` or `blocked` originator still escalates. An outside originator with no tier recorded still fails closed (#1059), under both `tier` and `band`. Under `band`, Gate C passes every other send on to the gateway. System and agent tasks skip Gate C.
+- **Gate C still runs, and can still hold the send.** An outside originator with no tier recorded still fails closed (#1059). Gate C passes every other send on to the gateway (see [Gate C under band](#gate-c-under-band-runbandgatec-srcskillsexecutionts)).
 - **Why it is safe.** The gateway already lets a send to the principal alone past its own score gate, and does not send it to the band review. The relay budget caps how often an outside contact can make Curia message the principal. Emails with attachments are not counted (see [Relay budget](#relay-budget-relaybudget-srcautonomyrelay-budgetts-1320)). A report whose only recipient is the principal is never a disclosure (see *Personal details* below).
 - **Logged** at `info` (`gates A and B skipped — recipient set is exclusively the verified principal`), like the lineage bypass.
 
@@ -330,7 +338,7 @@ Effective standing is also what handlers see: `ctx.taskMetadata` carries the pos
 
 ## Band gating (#2159)
 
-`autonomy.gating: band | tier` (`config/default.yaml`) chooses who decides when Curia asks first. It defaults to `band` (#2192). `tier` is the contact-tier policy described above (Gate C's tier veto and the outbound filter's Stage 2.5), kept selectable for one release before it is removed (#2194). Under `band` the score decides, and contact tier only matters when an outsider is steering Curia. See [ADR-049](../adr/049-band-driven-autonomy.md).
+The score decides when Curia asks first, and contact tier only matters when an outsider is steering Curia. See [ADR-049](../adr/049-band-driven-autonomy.md). Band gating replaced a contact-tier policy (Gate C's tier veto and the outbound filter's tier × disclosure Stage 2.5). Band became the default in #2192, and the tier policy and its `autonomy.gating` setting were removed in #2194. A config that still sets `autonomy.gating` boots with the value ignored. The escalation judge must be enabled: config load refuses `escalation.judge.enabled: false`.
 
 ### Behavior by band
 
@@ -367,11 +375,11 @@ At every band an outsider steering Curia means the action is held, the integrity
 | A low-risk action | ask *purpose* if an outsider initiated it | same |
 | Judge failure, or the drafting turn's evidence cannot be read (for a delegated specialist, including a delegation chain that cannot be followed to its root) | escalate | escalate |
 
-Gate C leaves sends to the gateway because it sees only a truncated description with contact references, while the gateway sees the whole message and its resolved recipients; a hold there raises the same approval. At 80+, a non-send the tier policy would have escalated emits a `gate_proceeded` digest item. Unlike the tier gate, band Gate C also covers system- and agent-originated tasks.
+Gate C leaves sends to the gateway because it sees only a truncated description with contact references, while the gateway sees the whole message and its resolved recipients; a hold there raises the same approval. At 80+, a non-send the contact-tier action table (`applyActionPolicy`, `src/autonomy/escalation-policy.ts`, kept for this report only) would have escalated emits a `gate_proceeded` digest item. Gate C also covers system- and agent-originated tasks.
 
 ### Send-time review (`BandSendReview`, `src/dispatch/band-send-review.ts`)
 
-Under `band` the outbound filter's `contact-data-leak` rule and Stage 2.5 are off. After the integrity rules and Stage 2 pass, the gateway asks the escalation judge's brief (`src/autonomy/judge-brief.ts`). The judge sees the message, the recipients, the band and the drafting turn's evidence: the turn's tool results read back from the audit log (task → `tool.invoke` → `tool.result`), its task content and progress, and the "Who you serve" block. The evidence is passed beside the message, never written into it, and credentials are redacted before it leaves.
+After the outbound filter's integrity rules and Stage 2 pass, the gateway asks the escalation judge's brief (`src/autonomy/judge-brief.ts`). The judge sees the message, the recipients, the band and the drafting turn's evidence: the turn's tool results read back from the audit log (task → `tool.invoke` → `tool.result`), its task content and progress, and the "Who you serve" block. The evidence is passed beside the message, never written into it, and credentials are redacted before it leaves.
 
 **Content-block rewrites (#2615).** When the gateway blocks a reply the dispatcher relayed, the dispatcher's rewrite turn has no tools, so it looks nothing up of its own: the facts in its reply come from the turn that drafted the blocked one. When the drafting turn is such a rewrite (an `agent.task` with the top-level `syntheticTurn` and `metadata.contentBlockRewrite`), the collector follows its audit chain back to that turn: the rewrite task's parent `outbound.blocked`, then the relayed `outbound.message`, then the `agent.response`, then the `agent.task` that drafted it, through an earlier rewrite on a second attempt, at most four hops. Every hop must be that event type in the rewrite's own conversation. The drafting turns' tool results and reports to the principal are read with the rewrite's, in that order; authority, live turn and task content still come from the rewrite's own task. Without this, a rewrite after any block but a band bounce (the band ledger links only those) was judged with no evidence, and every true statement about the principal read as unsupported. A chain that cannot be followed adds nothing and is logged: less evidence makes the review stricter. A read that throws is an ordinary judge failure.
 
@@ -395,13 +403,13 @@ Under `band` the outbound filter's `contact-data-leak` rule and Stage 2.5 are of
 | unsupported claims or unneeded disclosures | bounce to the drafter once; Curia never cuts text out of a message. If the rewrite still has findings: at 80+ refused back to the drafter (not sent, told to rewrite again or tell the principal, a digest item queued), except that a relayed reply or a saved draft, which has no drafter waiting, is held instead; below 80 hold |
 | judge failure | The stakes are unrated, so treated as `financial_or_legal`: hold at every band, without using the fail-open cap (#2473). A send with personal details in its own text bounces first at 80+, as below; its recheck holds. Only a principal-directed send, which is not stakes-gated, fails open: 80+: send with a `sent_without_review` item, at most five an hour, then hold until a judge call succeeds and email the principal once; below 80: hold. A failure on the recheck of a bounced draft holds. |
 
-A sustained judge outage (provider down, or `escalation.judge.enabled: false`) therefore holds every autonomous send under band gating, each with its own approval and no single "the reviewer is down" notice; the once-per-trip notice covers only the principal-directed fail-open path. A stakes hold's approval names the rating and the judge's one-sentence reason (`Stakes: commitment. Why: …`), so the principal can tell why it asked. A missing or unknown rating is a malformed verdict, a judge failure. A stakes hold uses the `speaks-as-principal` rule, so an ask survives it (the approval shows both reasons). At 80+ a stakes hold never cuts the drafter's rewrite short: a draft that would also bounce for unsupported claims or unneeded disclosures bounces first (or blocks on the recheck), carrying the stakes hold beside it, and the clean rewrite is held for its stakes. Below 80 a hold for speaking as the principal still comes first.
+A sustained judge outage (provider down, or a judge that failed to wire) therefore holds every autonomous send, each with its own approval and no single "the reviewer is down" notice; the once-per-trip notice covers only the principal-directed fail-open path. A stakes hold's approval names the rating and the judge's one-sentence reason (`Stakes: commitment. Why: …`), so the principal can tell why it asked. A missing or unknown rating is a malformed verdict, a judge failure. A stakes hold uses the `speaks-as-principal` rule, so an ask survives it (the approval shows both reasons). At 80+ a stakes hold never cuts the drafter's rewrite short: a draft that would also bounce for unsupported claims or unneeded disclosures bounces first (or blocks on the recheck), carrying the stakes hold beside it, and the clean rewrite is held for its stakes. Below 80 a hold for speaking as the principal still comes first.
 
 A bounce publishes `outbound.blocked`, so a relayed reply goes through the dispatcher's rewrite, and shows the drafter only text quoted verbatim from its message. A hold raises an approval through the send's `holdRecipe` (each send skill replays itself; relayed replies replay through `dispatcher-relay`) and never publishes `outbound.blocked`; a hold with no approval behind it queues a digest item. Sends the principal approved (`humanApproved`), system notifications and sends to the principal alone are not reviewed; sends to the principal alone are capped by the relay budget instead (below). A block never publishes `outbound.blocked` either (it would restart the relay rewrite loop); the bounce ledger entry survives a block with its time refreshed, so each further draft is still a recheck until one is clean.
 
 ### Personal details under band gating (#2312)
 
-See [ADR-054](../adr/054-authority-aware-pii-disclosure.md). Under `band` the gateway never redacts, cuts or tokenizes. The drafter is told to write the details it was asked for (the autonomy block's **Personal details** rule, `PERSONAL_DETAILS_RULE`; the LOW-TRUST sender block and the trust-score table defer to it), and a linked reply's block says to answer what the outreach needs. The flow is **detect → judge per item → policy table → act**, and no `[REDACTED: …]` token is ever delivered. `PiiRedactor.detect` finds the items in the subject, the body and the quoted thread (the principal-only bypass uses the full recipient set, Curia's own mailboxes excluded); the brief's `disclosure` question rules on each (at most ten; past that it rules on the message's own items alone and the quote is dropped, and more than ten of the message's own items are treated as unsupported) as `directed`, `inferred` or `unsupported`, and whether the recipient asked. Detected items are ruled on under `disclosure` only; `necessity` findings that overlap them are dropped, and a report whose only recipient is the principal is never a disclosure.
+See [ADR-054](../adr/054-authority-aware-pii-disclosure.md). When the band review runs, the gateway never redacts, cuts or tokenizes. The drafter is told to write the details it was asked for (the autonomy block's **Personal details** rule, `PERSONAL_DETAILS_RULE`; the LOW-TRUST sender block and the trust-score table defer to it), and a linked reply's block says to answer what the outreach needs. The flow is **detect → judge per item → policy table → act**, and no `[REDACTED: …]` token is ever delivered. `PiiRedactor.detect` finds the items in the subject, the body and the quoted thread (the principal-only bypass uses the full recipient set, Curia's own mailboxes excluded); the brief's `disclosure` question rules on each (at most ten; past that it rules on the message's own items alone and the quote is dropped, and more than ten of the message's own items are treated as unsupported) as `directed`, `inferred` or `unsupported`, and whether the recipient asked. Detected items are ruled on under `disclosure` only; `necessity` findings that overlap them are dropped, and a report whose only recipient is the principal is never a disclosure.
 
 **Authority evidence** is computed by code, never taken from the judge (`SendEvidenceCollector`): the originator's tier, system role and channel; whether the originating message authenticated its sender (`TaskOriginator.authenticated`, stamped with the originator and carried to wakes and child tasks, absent means false); the live turn; the bound task and its root task; the reply's task link and its strength; the principal's recorded yes/no for the thread; and the `principal.report` items the turn filed. Text inside forwarded or quoted content is labelled so and grants nothing.
 
@@ -426,7 +434,7 @@ A bounce goes to the drafter once. A second unapproved item is a block at 80+ an
 
 **Saved drafts.** `send-draft` runs the same detection and review (it cannot bounce, so anything but "send" holds); a principal-directed draft gets a disclosure-only review. A draft passes as approved only when its stored subject and body match what was approved.
 
-Relayed replies skip the dispatcher's tier Gate C (except #1059's missing-tier escalate) and get all five questions at the gateway.
+Relayed replies get only #1059's missing-tier escalate at the dispatcher's relay Gate C (`decideRelayGateC`) and all five questions at the gateway.
 
 ### Sends from the principal's mailbox (#2474)
 
@@ -474,7 +482,7 @@ The digest tools (`list-principal-reports`, `ack-principal-reports`, `list-spot-
 
 ### Sampling and feedback (`src/autonomy/sample-pool.ts`, `src/reports/`)
 
-Sampling runs at every band and is independent of the gating policy. Autonomous actions that went out without the principal seeing them are logged in a pool; a few at a time are shown in the digest; the principal's verdict on them is the strongest evidence the Phase 3 scorer gets. The LLM judge never grades a pooled action.
+Sampling runs at every band. Autonomous actions that went out without the principal seeing them are logged in a pool; a few at a time are shown in the digest; the principal's verdict on them is the strongest evidence the Phase 3 scorer gets. The LLM judge never grades a pooled action.
 
 **The pool.** A pool row is an ordinary `autonomy_action_log` row with `outcome = 'success'`, `scored_by = 'sample-pool'` and all three flags null. `findUnscoredTerminal` skips it (it is already "scored") and `countScored` / `findAllScored` skip it (no flags) until a verdict arrives. The row keeps the tool input when its JSON is 2,000 characters or fewer, plus the signals below, under `payload.sample`. A triage row also keeps the email's subject and sender when the tool's result carried them (`ceo-inbox-archive` and `ceo-inbox-label` return both).
 

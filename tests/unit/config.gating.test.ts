@@ -1,13 +1,14 @@
-// config.gating.test.ts — autonomy.gating resolution and validation (#2159).
+// config.gating.test.ts — retired gating keys and the escalation judge switch (#2159, #2194).
 //
-// A typo in autonomy.gating must fail at boot rather than silently keep the tier gates
-// (or, worse, silently switch the operator to a policy they did not choose).
+// Band gating is the only policy since #2194. `autonomy.gating` and
+// `escalation.judge.timeout_ms` are accepted and ignored so an older config still boots;
+// switching the judge off is refused, because every send review would then fail.
 
 import { describe, it, expect, afterAll } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { loadYamlConfig, resolveAutonomyGating } from '../../src/config.js';
+import { loadYamlConfig } from '../../src/config.js';
 
 const tempDirs: string[] = [];
 
@@ -24,32 +25,33 @@ function writeConfig(defaultYaml: string): string {
   return dir;
 }
 
-describe('resolveAutonomyGating (#2159)', () => {
-  it('defaults to band (#2192)', () => {
-    expect(resolveAutonomyGating(undefined)).toBe('band');
-    expect(resolveAutonomyGating({})).toBe('band');
-  });
-
-  it('accepts band', () => {
-    expect(resolveAutonomyGating({ gating: 'band' })).toBe('band');
+describe('loadYamlConfig — retired autonomy.gating (#2194)', () => {
+  // Any value, including the old `tier` and a value the old validator rejected.
+  it.each(['band', 'tier', 'score'])('boots with autonomy.gating: %s and ignores it', (value) => {
+    const config = loadYamlConfig(writeConfig(`autonomy:\n  gating: ${value}\n`));
+    expect(config).toBeDefined();
   });
 });
 
-describe('loadYamlConfig — autonomy.gating validation (#2159)', () => {
-  it('accepts band and tier', () => {
-    expect(resolveAutonomyGating(loadYamlConfig(writeConfig('autonomy:\n  gating: band\n')).autonomy)).toBe('band');
-    expect(resolveAutonomyGating(loadYamlConfig(writeConfig('autonomy:\n  gating: tier\n')).autonomy)).toBe('tier');
+describe('loadYamlConfig — escalation judge (#2194)', () => {
+  it('refuses escalation.judge.enabled: false', () => {
+    // Every band review would be a judge failure: autonomous sends hold, principal-directed ones go unreviewed at 80+.
+    expect(() => loadYamlConfig(writeConfig('escalation:\n  judge:\n    enabled: false\n')))
+      .toThrow(/escalation.judge.enabled: false is not supported/);
   });
 
-  it('refuses band gating with the escalation judge switched off', () => {
-    // Every band review would be a judge failure: unreviewed sends at 80+, holds below.
-    expect(() => loadYamlConfig(writeConfig('autonomy:\n  gating: band\nescalation:\n  judge:\n    enabled: false\n')))
-      .toThrow(/autonomy.gating: band needs the escalation judge/);
-    expect(resolveAutonomyGating(loadYamlConfig(writeConfig('autonomy:\n  gating: tier\nescalation:\n  judge:\n    enabled: false\n')).autonomy)).toBe('tier');
+  it.each(['0', '"false"', 'null', '[]'])('refuses a non-boolean escalation.judge.enabled: %s', (value) => {
+    // A falsy non-boolean would otherwise disable the judge without tripping the `=== false` guard.
+    expect(() => loadYamlConfig(writeConfig(`escalation:\n  judge:\n    enabled: ${value}\n`)))
+      .toThrow(/escalation.judge.enabled must be a boolean/);
   });
 
-  it('rejects anything else at load time', () => {
-    expect(() => loadYamlConfig(writeConfig('autonomy:\n  gating: score\n')))
-      .toThrow(/autonomy.gating must be one of band, tier/);
+  it('refuses it even with the retired autonomy.gating: tier alongside', () => {
+    expect(() => loadYamlConfig(writeConfig('autonomy:\n  gating: tier\nescalation:\n  judge:\n    enabled: false\n')))
+      .toThrow(/escalation.judge.enabled: false is not supported/);
+  });
+
+  it('accepts and ignores the retired escalation.judge.timeout_ms', () => {
+    expect(() => loadYamlConfig(writeConfig('escalation:\n  judge:\n    enabled: true\n    timeout_ms: 3000\n'))).not.toThrow();
   });
 });

@@ -88,7 +88,9 @@ Two patterns that pass local checks but fail CI regularly:
 
 ### Logging
 - pino for all logging (structured JSON)
-- No `console.log` in backend code (`src/`, `tests/`) — enforced by the `no-console` lint rule
+- No `console.log` in backend code (`src/`, `tests/`, `skills/`) — enforced by the `no-console` lint rule
+- Non-test files under `scripts/` are CLIs whose console output is the product, so `no-console`
+  is off there (`scripts/**/*.test.*` keeps it on); every other backend rule applies
 - The browser apps under `apps/` are exempt: pino is a Node logger, so `no-console` is
   deliberately not set on their `eslint.config.js` block. Antfarm has `clientWarn`
   (`apps/antfarm/src/client-log.ts`); the console app uses `console.error` directly
@@ -137,7 +139,7 @@ When you need to pin a transitive dependency (e.g. to clear a CVE), add it to th
 ### New Channel Adapter
 1. Create `src/channels/<name>/` implementing the `Channel` interface from `src/channels/channel.ts` (`name`, `isToggleable`, `start()`, `stop()`)
 2. Add a `ChannelDescriptor` to `src/channels/catalog.ts` (credential fields + required secret keys)
-3. Add `src/channels/<name>/outbound-request.ts` (the channel's `OutboundSendRequest` variant) and export `principal-rules.ts` with `PrincipalChannelRules`: identity comparator, `extractRecipients` (principal-eligible vs never-principal ids — group/conversation ids must be never-principal), and optional Gate C `carveoutSkill`. Append the contribution to `src/contacts/principal-channel-registry.ts` — omit `carveoutSkill` to fail closed for Gate C (ADR-034, ADR-035). Recipient projection for principal tagging needs **no** edit to `src/skills/outbound-gateway.ts`.
+3. Add `src/channels/<name>/outbound-request.ts` (the channel's `OutboundSendRequest` variant) and export `principal-rules.ts` with `PrincipalChannelRules`: identity comparator, `extractRecipients` (principal-eligible vs never-principal ids — group/conversation ids must be never-principal), and optional `carveoutSkill` (the principal-only send carve-out from Gates A/B, #2337). Append the contribution to `src/contacts/principal-channel-registry.ts` — omit `carveoutSkill` and the skill never counts as a send to the principal alone (ADR-034, ADR-035). Recipient projection for principal tagging needs **no** edit to `src/skills/outbound-gateway.ts`.
 4. Re-export the new request variant into the `OutboundSendRequest` union in `outbound-gateway.ts` and add delivery dispatch (`OutboundGatewayConfig` client + `dispatch<Channel>()` + `send()` branch) when the channel sends externally
 5. Register as `layer: "channel"` with the bus
 6. Add config section to `config/default.yaml`

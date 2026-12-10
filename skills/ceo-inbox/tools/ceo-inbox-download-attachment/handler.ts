@@ -14,6 +14,7 @@ import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skill
 import { locateInMailbox, mailboxFields } from '../../../_shared/principal-mailbox-client.js';
 import {
   attachmentSelectorPresent,
+  missingAttachmentSelectorError,
   resolveAttachment,
 } from '../../../_shared/resolve-attachment.js';
 import { nylasMessageFailure, validateNylasMessageId } from '../../../../src/channels/email/nylas-message-id.js';
@@ -36,7 +37,7 @@ export class CeoInboxDownloadAttachmentHandler implements ToolHandler {
     if (!attachmentSelectorPresent({ attachmentId, filename })) {
       return {
         success: false,
-        error: 'attachment_id or filename is required',
+        error: missingAttachmentSelectorError(messageId, 'ceo-inbox-read'),
       };
     }
 

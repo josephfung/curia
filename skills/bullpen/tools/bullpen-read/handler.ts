@@ -2,7 +2,7 @@
 
 import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skills/types.js';
 import {
-  isToolResult, requireBullpenContext, requiredString, runBullpenTool, threadMissResult,
+  isToolResult, requireBullpenContext, requiredThreadId, runBullpenTool, threadMissResult,
 } from '../../../_shared/bullpen.js';
 
 export class BullpenReadHandler implements ToolHandler {
@@ -11,7 +11,7 @@ export class BullpenReadHandler implements ToolHandler {
     if (isToolResult(bp)) return bp;
 
     return runBullpenTool(ctx, 'bullpen-read', async () => {
-      const threadId = requiredString(ctx, 'thread_id');
+      const threadId = requiredThreadId(ctx);
       if (typeof threadId !== 'string') return threadId;
 
       const result = await bp.service.getThread(threadId);

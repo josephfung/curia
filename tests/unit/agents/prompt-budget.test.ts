@@ -145,8 +145,10 @@ const AGENT_BUDGETS: AgentBudget[] = [
   // #2765: the scheduling skill's description names each kind of request it covers, since the
   // coordinator now loads it itself (no trigger pre-load): skill list 956, 983 with the line above.
   { agent: 'coordinator', alwaysOnPromptTokens: 2_100, localToolDefinitionBytes: 10_000, skillListTokens: 1_010, allowMcpPins: true, rosterTokens: 500 },
-  // calendar: prompt 5,652; tools 29,136 B / 20; skill list 85.
-  { agent: 'calendar', alwaysOnPromptTokens: 5_850, localToolDefinitionBytes: 30_100, skillListTokens: 115, allowMcpPins: false },
+  // calendar: prompt 5,652; tools 30,207 B / 21; skill list 85.
+  // Tools raised for #2833: config-store-write (396 B) enforces the write's required fields
+  // in its schema, the top rung of ADR-046, and calendar needs it for the holds toggle.
+  { agent: 'calendar', alwaysOnPromptTokens: 5_850, localToolDefinitionBytes: 31_100, skillListTokens: 115, allowMcpPins: false },
   // ceo-inbox: prompt 12,964; tools 34,821 B / 29; skill list 244.
   { agent: 'ceo-inbox', alwaysOnPromptTokens: 13_400, localToolDefinitionBytes: 35_900, skillListTokens: 280, allowMcpPins: false },
   // contacts: prompt 2,926; tools 16,930 B / 16; skill list 289.

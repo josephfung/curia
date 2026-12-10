@@ -1,7 +1,7 @@
 {
   "name": "calendar-list-events",
   "description": "Fetch events within a date range. Pass contactId to look up all calendars registered to that contact (in scheduled runs, use the principal's contact ID as given in your system prompt). Pass calendarId only when targeting a specific calendar by Nylas ID. Supports filtering by text query (title/description) and attendee email.",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "sensitivity": "normal",
   "action_risk": "none",
   "inputs": {
@@ -15,7 +15,7 @@
     "mailbox": "string? (mailbox id; required for an unregistered calendar or \"primary\" when several are connected)"
   },
   "outputs": {
-    "events": "array (a meeting on calendars of two accounts is listed once, with calendars: [{ calendarId, mailbox, mailbox_label, eventId }]; meetingKey is the same for a meeting on every calendar)",
+    "events": "array (each event includes visibility when the calendar reports it: default, private, or public. A meeting on calendars of two accounts is listed once, with calendars: [{ calendarId, mailbox, mailbox_label, eventId }]; meetingKey is the same for a meeting on every calendar)",
     "count": "number",
     "warnings": "string[]? (calendars or accounts that could not be read)",
     "partial": "boolean? (true: not every calendar was read; a missing meeting may be on an unread one)",

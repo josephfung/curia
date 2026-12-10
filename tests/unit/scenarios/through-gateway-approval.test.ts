@@ -105,11 +105,11 @@ describe('a held send approved on a later principal turn (inbound.then)', () => 
       bus,
       logger,
       principalIdentities: [],
-      review: { contentFilter: new OutboundContentFilter({ systemPromptMarkers: [], ceoEmail: '' }), actionLogRepo: actionLog },
+      review: { contentFilter: new OutboundContentFilter({ systemPromptMarkers: [] }), actionLogRepo: actionLog },
     });
 
     // A score below 60: Gate A holds every non-read tool a non-principal started.
-    const autonomy = { getConfig: async () => ({ score: 50, band: 'restricted', updatedAt: new Date(), updatedBy: 'test', gating: 'tier' }) } as unknown as AutonomyService;
+    const autonomy = { getConfig: async () => ({ score: 50, band: 'restricted', updatedAt: new Date(), updatedBy: 'test' }) } as unknown as AutonomyService;
     const registry = new ToolRegistry();
     registry.register(manifestFrom('approve-action'), new ApproveActionHandler());
     const sendManifest: ToolManifest = {

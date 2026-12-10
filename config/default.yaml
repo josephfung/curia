@@ -377,8 +377,9 @@ filter:
   #   off     — do not inspect the text
   identityGate: enforce
 
-# Escalation-line policy judge — classifies outbound disclosures and proposed actions,
-# maps tier × class → allow/escalate. Fail-closed by construction: timeout/error → escalate.
+# Escalation judge — answers band gating's brief (#2159) for band Gate C and the outbound
+# gateway's send review. A failed review never reads as a pass; what a failure does depends
+# on the band (spec 14). It must stay enabled: config load refuses `enabled: false`.
 # There is no failMode key — local.yaml overrides are deep-merged but not schema-checked,
 # so an operator-added failMode is silently ignored (see EscalationJudgeConfig).
 # Recommended: use a different model family than the coordinator (model diversity).
@@ -387,8 +388,8 @@ escalation:
   judge:
     enabled: true
     model: claude-haiku-5-5
-    timeout_ms: 5000
-    # The band brief (#2159) reads the drafting turn's evidence; it needs longer than a one-word classification.
+    # The band brief (#2159) reads the drafting turn's evidence. (`timeout_ms`, which timed the
+    # contact-tier classifiers, was retired in #2194: still accepted, ignored.)
     review_timeout_ms: 15000
 
 # Audit log hardening (spec 10 / #1383).
@@ -645,13 +646,10 @@ tasks:
 #   >= derived_child   : same-task wake AND derived child keep lineage standing
 # See docs/specs/14-autonomy-engine.md (Effective standing / bypass ladder).
 autonomy:
-  # Which policy decides when Curia asks first (#2159, ADR-049).
-  #   tier — contact tier gates consequential actions (Gate C) and disclosures (Stage 2.5).
-  #   band — the autonomy band decides; the escalation judge reviews sends for an
-  #          outsider steering Curia, claims in the principal's voice, and grounding.
-  # Defaults to band since #2192. To keep the contact-tier gates, set `gating: tier` in
-  # local.yaml; tier is removed in a later release (#2194).
-  gating: band
+  # The autonomy band decides when Curia asks first (#2159, ADR-049); the escalation judge
+  # reviews sends for an outsider steering Curia, claims in the principal's voice, and
+  # grounding. `gating`, which chose between this and the contact-tier gates, was retired in
+  # #2194: a config that still sets it boots, and the value is ignored.
 
   bypass_ladder:
     same_task: 70      # posture B floor — must not drop below 60

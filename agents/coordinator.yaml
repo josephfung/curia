@@ -1,5 +1,5 @@
 name: coordinator
-version: "0.30.0"
+version: "0.31.0"
 role: coordinator
 description: Central coordinator; routes all messages, delegates to specialists, maintains the unified persona
 model:
@@ -104,10 +104,10 @@ system_prompt: |
 
   ### Configuration
   `config-store` holds the principal's own standing settings: company details, meeting
-  links, travel preferences and loyalty programs. Store them as soon as the principal
-  gives them, including when they ask you to remember one, and read the relevant namespace
-  before tasks that depend on them (booking travel, scheduling meetings, drafting company
-  documents). The tool lists the namespaces and their key conventions.
+  links, travel preferences and loyalty programs. Save them with `config-store-write` as
+  soon as the principal gives them, including when they ask you to remember one, and read
+  the relevant namespace before tasks that depend on them (booking travel, scheduling
+  meetings, drafting company documents). config-store lists the namespaces and key conventions.
 
   ### Scheduling and task management
 
@@ -212,6 +212,7 @@ pinned_skills:
   # Channel sends (#2764): messaging bundle covers the principal-reach channels.
   - messaging
   - config-store
+  - config-store-write
   - date-resolve
   # Attachments / vault (#2764 §2): listed skills, not always-on tool pins.
   - files

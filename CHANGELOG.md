@@ -13,6 +13,77 @@ bus event types) are noted explicitly even in the `0.x` range.
 
 ## [Unreleased]
 
+## [0.46.0] — 2026-12-08 — "Samantha"
+
+> **Samantha** *(Her, 2013, Spike Jonze)* — the operating system who, minutes after she is switched on, has read through her person's email and contacts, sorted out his inbox, and started learning how he talks and who matters to him; she is, above all, a voice. This release is Curia's first meeting: a Setup page that gets it running, an onboarding conversation that gets to know the principal, a deep dive through their mail that drafts their priorities and writing voice, drafts that change with who they're written to, and a voice that now speaks from Curia's own server.
+
+### Added
+
+- **Setup page** — new installs land on one step list, from who Curia is for through its name, channels, the principal's email and calendar and Google Workspace, to Apply & restart and Start onboarding. Keys and routes are entered inline, channels turn on as their keys arrive, a docked setup guide answers questions about the open step, and optional extras cover working style, a higher web-search limit and Capabilities: plain-language switches over what Curia can do. The six-step `/setup` form is gone. (#2358, #2683, #2863, #2888, #2908, #2909, #2911)
+- **Onboarding** — Start onboarding hands over to the principal. Curia researches them, greets them by chat or voice, sets expectations, confirms the people it found, offers a 14-day sweep of the unread backlog, and puts real work in motion before it closes. Calendar-tied agendas follow moved or cancelled sessions, nudge beforehand and notice no-shows. Spec 18. (#2360, #2800, #2862, #2887, #2910, #2918)
+- **Deep dive** — a paced 90-day scan of mail and calendar backfills two-way contacts and drafts the principal's working rules, priorities (3–7 workstreams) and writing voice. The voice is calibrated against past replies, and each draft arrives as a Google Doc for the principal to confirm before anything takes effect. It can be re-run from the console. (#2362, #2799, #2802, #2887)
+- **Recipient-aware drafting** — drafts adapt to who they're for: Curia learns how the principal writes to each person and what their relationship is. Replies and address-only sends are held once until that context is in view; only an authenticated principal statement can lock a relationship fact. Spec 13. (#2753, #2855)
+- **Writing style and priorities documents** — the principal's voice lives in `/shared/principal/writing-style.md` and their priorities in `/shared/principal/priorities.md`, both pinned for drafting and editable on the Documents page. Voice calls read the priorities at the start. They replace the executive profile. (#2362, #2363, #2836, #2838)
+- **Local speech** — new installs speak and listen on their own server: Pocket text-to-speech, a two-pass streaming recogniser for calls and transcription for voice notes. Cloud speech (Deepgram, Cartesia) stays optional, chosen separately for listening and speaking, and Behaviour → Spoken voice previews any voice before you pick it. ADR-066. (#2470, #2834)
+- **Mailbox sign-in** — add Curia's and the principal's Gmail mailboxes by signing in with Google; no grant IDs or addresses typed. Settings registers the Nylas callback and Google connector and picks the US or EU region. (#2361, #2888)
+- **Google Workspace sign-in and Docs** — Curia signs in to its own Google account from the console, and `doc-publish-google` turns a Curia document into a formatted Google Doc, updating it on republish. (#2683, #2758)
+- **Operator notices** — technical alerts (suspended jobs, outages, blocked sign-ins, onboarding failures) go to the operator who set Curia up, not the executive. Settings → System → Operator shows and changes who that is. ADR-068. (#2710)
+- **Bundled embedding model** — the knowledge graph works with only an Anthropic key: all-MiniLM-L6-v2 runs in-process with no network. Existing graphs keep their model, and labels with different order numbers, ids or phone numbers no longer merge. ADR-065. (#2023)
+- **Installer** — fresh installs offer Anthropic, OpenRouter or AWS Bedrock, default to HTTPS, generate a real database password, start LiveKit with generated keys, and check the host has 8 GB for local speech. (#2357, #2749)
+- **Inbox filing setting** — per mailbox, triage can leave dealt-with mail in the inbox, marked read, instead of archiving it. (#2699)
+- **Settings store** — admin settings get a typed home with an append-only change history. ADR-067. (#2709)
+- **Playbook** — 60 copyable plays and 7 built-ins, published at meetcuria.com/playbook.
+- **Behavior testing** — the finesse benchmark (46 recipient-aware cases, reviewed by six EAs) and a weekly scenario gate on `main`. The release gate is trimmed to 21 safety and core-job cases, five runs each, and the smoke suite is retired. (#2556)
+- **ADRs** — ADR-065 (bundled embedder), ADR-066 (local speech), ADR-067 (settings store), ADR-068 (operator notices), ADR-069 (principal priorities record), ADR-070 (skills load on demand), ADR-071 (writing style document replaces the executive profile) and ADR-072 (specialists reach the principal through the coordinator).
+
+### Changed
+
+- **Skills load on demand** — each agent sees a short list of skills and loads a skill's instructions and tools when it needs them; scheduled jobs and conversations pre-load what they used last time. Large bundles split (`mailbox`, `browser`, `files`, `secrets`, `contact-trust`, `contact-upkeep`, `messaging`, `approvals`, `digest`, `learning-jobs`, `learning-digest` and others), and the system prompt is now a stable cached prefix. ADR-070. (#2764)
+- **Scheduling** — guidance moved into an on-demand `scheduling` skill. Curia picks the slot and tells the other person when moving a meeting, lets the relationship decide who answers a casual invite, tells people waiting when the principal runs late, and writes an excuse only when asked. (#2608, #2612, #2751, #2752, #2765)
+- **Specialists reach the principal through the coordinator** — scheduled runs ask the coordinator on the Bullpen instead of losing their updates. ADR-072. (#2822)
+- **Signal and SMS** — messages go out as plain text, without markdown, em dashes or link syntax. (#2886)
+- **Voice-learn** — proposes specific before-and-after edits to the writing style, with evidence, applied only on approval. (#2801)
+- **Card approvals** — Signal and Slack asks read as a first-person question, and a late reaction is acknowledged. (#2744)
+- **Default email signature** — ends the assistant's name with 🤖, so recipients see it's an assistant. (#2863)
+- **Console** — an empty chat opens with Curia's greeting, saved keys show as finished rows with Replace, and field groups save with a Save button rather than on leaving a field. (#2683, #2864, #2908)
+- **CI and images** — parallel CI jobs roughly halve PR wait, and arm64 images build on native runners. Dependabot groups minor and patch bumps into one weekly PR.
+- **`config/local.yaml`** — now mounted into the container, which won't start without it. Upgrading: create it before taking the new compose file. (#2749)
+- **Public API**
+  - `ToolContext`: `setupChecklist` replaces `phoneAppReady`, `emailChannelStatus` and `principalMailboxReady` (breaking); new `mailboxSignIn`, `nylasSignInReadiness` and `onboardingService`.
+  - Agent YAML: scheduled jobs accept `skills` for pre-activation.
+  - `tool.json`: `meeting-agenda-park` gains `calendar_event_id`, `calendar_id` and `owner_task_id`; `scheduler-create` gains `skills`; `skill-activate` takes `skills[]`; `list-learning-digest` returns `voice_edits` instead of `voice_guide`.
+  - Bus events: new `skill.activated`, `principal_mailbox.connected`, `mailbox_signin.finished` and `pairing.invitation_redeemed`; `agent.task` gains `setupStep`; `agent.discuss` gains `senderChannelId`; `outbound.notification` carries `recipient` and `audience` instead of `ceoEmail`; `secret.changed` gains Nylas actions.
+  - `/api/health` gains `checks.knowledge_graph`.
+
+  (#2023, #2358, #2360, #2361, #2709, #2710, #2764, #2801, #2822)
+- **Deprecated** — implicit OpenAI embeddings (OpenAI with no `EMBEDDING_BASE_URL`) go away in a later release. (#2023, #2628)
+
+### Fixed
+
+- **Setup** — Apply & restart rides out proxy errors and slow boots, an open step says why it isn't done, a console left open no longer blocks a restart, and Capabilities no longer shows Email triage as unavailable. (#2358, #2863)
+- **Onboarding on a fresh install** — the calendar agent is switched on, the mailbox is acknowledged once, and a returned agenda no longer reappears after a call. (#2885, #2918)
+- **Voice** — the greeting no longer clips its first word, local calls join over the internal LiveKit address, and each speech provider keeps its own voice. (#2357, #2470)
+- **Mail routing** — replies to mail sent to Curia go from Curia's own mailbox. (#2852)
+- **Late-delegation wake** — the woken turn answers the original requester, not an unknown sender. (#2811)
+- **Triage** — a person's no-ask confirmation gets a brief acknowledgement again. (#2900)
+- **Tools** — `calendar-update-event` handles one-sided time changes, mailbox tools name the configured accounts on a bad `account`, document comment tools show their actions again, and agents no longer receive tools their `allowed_callers` forbids. (#2646, #2665, #2823, #2824)
+- **Summarization** — text-channel turns no longer wait on history condensation before replying. (#2812)
+
+### Removed
+
+- **Executive profile** — its tools, service, `/api/executive` route and Ghostwriting page; the writing style document replaces them. `ToolContext.executiveProfileService` is gone (breaking). (#2838)
+- **Setup wizard form** — the six-step `/setup` form. (#2358)
+- **`ceo-inbox-send-draft` batch guard** — `batch_size` and `batch_confirmed` inputs removed (public API). (#2653)
+- **Smoke suite** — `pnpm smoke`, `tests/smoke/` and spec 16; the scenario suite is the behavior gate.
+
+### Security
+
+- **Principal authority needs an authenticated channel** — SMS, and email that fails SPF/DKIM/DMARC or whose SPF doesn't align with the From domain, still identifies the principal but no longer carries their authority. Such a request files an approval delivered only to Signal, Slack or the app (at most three an hour), and its reply goes to the sender alone. The local CLI counts as authenticated. (GHSA-p49r-jqh2-v668)
+- **`behavioral-preferences-update`** — coordinator only, on a live principal turn or with approval; inbound email cannot set preferences. (#2700)
+- **Vault tools** — the `secrets` skill is limited to the coordinator and setup-wizard. (#2764)
+- **Deep-dive scan** — only Sent-folder mail counts as the principal's, so a spoofed From earns no trust. (#2885)
+- **Dependencies** — workspace-mcp locked with hashes; override floors clear advisories in cross-spawn (CRITICAL), dnspython (HIGH), find-my-way, minimatch, undici and glob; the speech image clears its starlette and Debian CVEs. (#2648, #2657)
+
 ## [0.45.0] — 2026-11-17 — "JARVIS"
 
 > **JARVIS** *(Iron Man, 2008, Jon Favreau / Marvel Studios, after Stan Lee and Jack Kirby's butler Edwin Jarvis)* — Tony Stark's house AI runs his mail, his calendar and his workshop from inside his own systems, speaks for him, and still asks "are you sure, sir?" before the irreversible thing. This release moves Curia into the principal's own world (their mailboxes and calendars, their saved cards, their phone) and teaches it when to just do the work and when to check first.
