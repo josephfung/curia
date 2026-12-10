@@ -50,6 +50,12 @@ describe('SendRecipientResolver', () => {
     expect(await r.recipientsFor('contact-lookup', { to: SAM }, {})).toEqual([]);
   });
 
+  it('reports one contact past the block cap, so a larger message is seen as larger (#2881)', async () => {
+    const ids = Array.from({ length: 9 }, (_, i) => `00000000-0000-4000-8000-00000000000${i}`);
+    const r = resolver();
+    expect(await r.recipientsFor('email-send', { to: ids[0], cc: ids.slice(1).join(',') }, {})).toEqual(ids.slice(0, 7));
+  });
+
   it('maps raw addresses to contacts, never Curia or the principal', async () => {
     const ids = await resolver().recipientsFor('ceo-inbox-draft-compose', {
       to_addresses: ['sam@example.test', 'curia@example.test', 'avery@example.test', 'stranger@example.test'],

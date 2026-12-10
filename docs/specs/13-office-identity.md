@@ -525,7 +525,7 @@ sender (unless it is the principal) and the recipient fields of tool calls (`to`
 `bcc`, `recipient`, `add_to`, `add_cc`; To before Cc). A UUID in free text, a resolved-entity
 block or an ordinary tool-result field is not a recipient, since that markup could be forged.
 A delegate's `resolvedContactIds` is not a recipient either: it is shown as context only and
-never held on (next paragraph). The principal is left out. A later tool call that names a
+never held on (see "Contacts the writer looked up", below). The principal is left out. A later tool call that names a
 recipient refreshes the block before the next model call, from stored facts only.
 
 **Contacts the writer looked up are shown before it writes (#2881).** So the first send is not

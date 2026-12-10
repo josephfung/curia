@@ -673,7 +673,7 @@ describe('recipient context injection (#2753)', () => {
           if (calls > 2) return text('Sent.');
           return {
             type: 'tool_use' as const,
-            toolCalls: [{ id: `call-${calls}`, name: 'email-send', input: { to, subject: 'Late', body: 'Two minutes late.' } }],
+            toolCalls: [{ id: `call-${calls}`, name: 'email-send', input: { to: to[0], cc: to.slice(1).join(','), subject: 'Late', body: 'Two minutes late.' } }],
             usage: USAGE,
             provenance: PROVENANCE,
           };

@@ -1934,6 +1934,7 @@ describe('AgentRuntime tool-use loop', () => {
     const bus = new EventBus(logger);
     const PRIYA = 'f3f31d23-fb7f-45ae-b0cf-384b1c087aa6';
     const OTHER = '040d940c-e35a-48de-b493-db74dcca87cc';
+    const PRINCIPAL = '9b6f2c1e-3a47-4d58-8e0b-5c1d7a2f4e90';
     let chatCallCount = 0;
     const provider: LLMProvider = {
       id: 'mock',
@@ -1960,7 +1961,7 @@ describe('AgentRuntime tool-use loop', () => {
     };
     const mockExecution = {
       invoke: vi.fn().mockImplementation(async (name: string) => (name === 'contact-lookup'
-        ? { success: true, data: { contacts: [{ contact_id: PRIYA, display_name: 'Priya' }], count: 1 } }
+        ? { success: true, data: { contacts: [{ contact_id: PRINCIPAL, display_name: 'Avery' }, { contact_id: PRIYA, display_name: 'Priya' }], count: 2 } }
         : { success: true, data: { events: [{ id: 'evt-1', contact_id: OTHER }] } })),
     } as unknown as ExecutionLayer;
     const responses: AgentResponseEvent[] = [];
@@ -1982,6 +1983,19 @@ describe('AgentRuntime tool-use loop', () => {
       executionLayer: mockExecution,
       skillToolDefs: [toolDef('contact-lookup'), toolDef('calendar-list-events')],
       errorBudget: { maxTurns: 10, maxConsecutiveErrors: 5 },
+      principalIdentities: [{
+        id: 'id-p',
+        contactId: PRINCIPAL,
+        channel: 'email',
+        channelIdentifier: 'avery@example.com',
+        label: null,
+        verified: true,
+        verifiedAt: new Date(),
+        status: 'active',
+        source: 'ceo_stated',
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      }],
     });
     agent.register();
 
