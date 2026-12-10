@@ -16,7 +16,15 @@
 
 import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skills/types.js';
 import { ConfigStore } from '../../../../src/memory/config-store.js';
-import { buildHoldMetadata } from '../../../../src/channels/calendar/holds.js';
+import {
+  buildHoldDescription,
+  buildHoldMetadata,
+  HOLD_MAX_AGE_DAYS,
+  HOLD_MAX_LEAD_DAYS,
+} from '../../../../src/channels/calendar/holds.js';
+import { formatCurrentDate } from '../../../../src/time/time-context.js';
+import { isValidTimezone } from '../../../../src/time/timezone-normalize.js';
+import { isUuid } from '../../../../src/util/uuid.js';
 import { toLocalIso, formatDisplayTimezone } from '../../../../src/time/timestamp.js';
 import { PRIMARY_CALENDAR_ALIAS, type RoutedCalendar } from '../../../../src/channels/calendar/calendar-router.js';
 import { grantSafeErrorFields } from '../../../../src/principal-mailboxes/error-fields.js';
@@ -118,6 +126,23 @@ export class CalendarCreateHoldHandler implements ToolHandler {
       }
     }
 
+    // The sweep looks HOLD_MAX_LEAD_DAYS ahead, so a hold placed further out would sit unseen
+    // past its age limit (#2871). Non-fatal like any hold failure: the offer still goes out.
+    const createdAt = new Date();
+    if (new Date(start).getTime() > createdAt.getTime() + HOLD_MAX_LEAD_DAYS * 86_400_000) {
+      ctx.log.info({ leadLimitDays: HOLD_MAX_LEAD_DAYS }, 'calendar-create-hold: slot beyond the hold lead limit, not held');
+      return {
+        success: true,
+        data: {
+          held: false,
+          holdEventId: null,
+          display,
+          displayTimezone: tzLabel,
+          reason: `slot is more than ${HOLD_MAX_LEAD_DAYS} days out; holds are placed only up to ${HOLD_MAX_LEAD_DAYS} days ahead`,
+        },
+      };
+    }
+
     if (!holdsEnabled) {
       // Toggle is off -- return early without placing a hold.
       ctx.log.info('calendar-create-hold: holds disabled by toggle');
@@ -136,7 +161,7 @@ export class CalendarCreateHoldHandler implements ToolHandler {
     // -- Place the hold --
     // Build metadata tagging this event as a Curia hold.
     const metadata = buildHoldMetadata({
-      createdAtIso: new Date().toISOString(),
+      createdAtIso: createdAt.toISOString(),
       sourceRef,
       threadRef,
       subject,
@@ -187,6 +212,9 @@ export class CalendarCreateHoldHandler implements ToolHandler {
         end,
         busy: true,
         status: 'tentative',
+        description: await this.describeHold(ctx, createdAt, { subject, sourceRef, threadRef, contactId }),
+        // The description names the contact and carries internal refs: hide it from readers of a shared calendar.
+        visibility: 'private',
         // Explicitly no attendees -- this prevents Nylas from sending invitations.
         // A hold is internal only; the invitee will get a real invite if the slot is accepted.
         metadata,
@@ -224,5 +252,28 @@ export class CalendarCreateHoldHandler implements ToolHandler {
         },
       };
     }
+  }
+
+  /**
+   * The hold's readable description (#2871): who it is for, the subject, when it goes on its
+   * own, and the refs. Best-effort: an unreadable contact name leaves the name out.
+   */
+  private async describeHold(
+    ctx: ToolContext,
+    createdAt: Date,
+    opts: { subject?: string; sourceRef?: string; threadRef?: string; contactId?: string },
+  ): Promise<string> {
+    let contactName: string | undefined;
+    if (opts.contactId && isUuid(opts.contactId) && ctx.contactService) {
+      try {
+        contactName = (await ctx.contactService.getContact(opts.contactId))?.displayName || undefined;
+      } catch (err) {
+        ctx.log.warn({ ...grantSafeErrorFields(err) }, 'calendar-create-hold: could not read the contact name for the hold description');
+      }
+    }
+    const zone = ctx.timezone && isValidTimezone(ctx.timezone) ? ctx.timezone : 'UTC';
+    // The sweep deletes a hold older than the age limit, at its next run: one day past it at most.
+    const releaseDate = formatCurrentDate(new Date(createdAt.getTime() + (HOLD_MAX_AGE_DAYS + 1) * 86_400_000), zone);
+    return buildHoldDescription({ ...opts, contactName, releaseDate });
   }
 }

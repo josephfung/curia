@@ -126,7 +126,7 @@ For persistent tasks:
 
 ### PII Handling
 
-- Error strings surfaced to the LLM are scrubbed of PII patterns (email addresses, phone numbers, credit cards, SSNs) via `src/pii/scrubber.ts`, which extracts regexes from `@openredaction/openredaction` at startup. Operators can add extra patterns via `pii.extra_patterns` in `config/default.yaml`.
+- Error strings surfaced to the LLM are scrubbed of PII patterns (email addresses, phone numbers, credit cards, SSNs) via `src/pii/scrubber.ts`, which extracts regexes from `@openredaction/core` at startup. Operators can add extra patterns via `pii.extra_patterns` in `config/default.yaml`.
 - The audit log retains the full error (PII included) for debugging — the redaction is only for LLM-facing context
 - No PII is logged to stdout/pino — field-level redaction via pino's `redact` config covers known PII field names (`senderId`, `email`, `senderEmail`, `phoneNumber`) as a last-resort safety net
 

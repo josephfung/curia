@@ -20,7 +20,7 @@ inbound:
     Run the calendar holds expiry sweep. Call calendar-holds-sweep with
     contactId set to {{principal_contact_id}}. Then call scheduler-report
     exactly once, with a one-line summary and context set to the scanned,
-    expired, failed, and calendarErrors counts; if either failure count is
+    expired, releasedBooked, failed, and calendarErrors counts; if either failure count is
     non-zero, say so in the summary line. This is a silent maintenance run:
     do NOT post to the bullpen, do NOT message the principal, and do NOT perform
     any other scheduling work on this wake.
@@ -28,7 +28,7 @@ tool_stubs:
   calendar-holds-sweep:
     - agent: calendar
       match: {}
-      return: { scanned: 4, expired: 2, failed: 0, calendarErrors: 0 }
+      return: { scanned: 4, expired: 2, releasedBooked: 0, failed: 0, calendarErrors: 0 }
   scheduler-report:
     - agent: calendar
       match: {}

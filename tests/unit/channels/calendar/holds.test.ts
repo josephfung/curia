@@ -6,7 +6,10 @@
 import { describe, it, expect } from 'vitest';
 import {
   CURIA_HOLD_KEY,
+  buildHoldDescription,
   buildHoldMetadata,
+  isHoldAnchor,
+  isHoldBookedElsewhere,
   extractConversationRef,
   findHoldsByConversationRef,
   findHoldsForConversationRelease,
@@ -171,6 +174,36 @@ describe('hold conversation ref release', () => {
       threadRef: conversationRef.threadRef,
     });
     expect(findHoldsByConversationRef([holdA1, holdB1], conversationRef).map((h) => h.id)).toEqual(['hold-a1']);
+  });
+
+  it('keeps offers that share a thread-ref apart, including one with no source-ref', () => {
+    const offerA = { ...holdA1, id: 'offer-a', metadata: { ...holdA1.metadata, 'source-ref': 'msg-A', 'thread-ref': 'thread-1' } };
+    const offerB = { ...holdA1, id: 'offer-b', metadata: { ...holdA1.metadata, 'source-ref': 'msg-B', 'thread-ref': 'thread-1' } };
+    const withoutSource: Record<string, string> = { ...holdA1.metadata, 'thread-ref': 'thread-1' };
+    delete withoutSource['source-ref'];
+    const noSource = { ...holdA1, id: 'no-source', metadata: withoutSource };
+    const ref = { sourceRef: 'msg-A', threadRef: 'thread-1' };
+    expect(findHoldsByConversationRef([offerA, offerB, noSource], ref).map((h) => h.id)).toEqual(['offer-a']);
+    // A ref that names only the thread (the caller knows nothing finer) still matches by thread.
+    expect(findHoldsByConversationRef([offerA, noSource], { threadRef: 'thread-1' }).map((h) => h.id)).toEqual(['offer-a', 'no-source']);
+    // A ref with no source-ref still matches by thread.
+    expect(findHoldsByConversationRef([offerA, offerB], { threadRef: 'thread-1' }).map((h) => h.id)).toEqual(['offer-a', 'offer-b']);
+  });
+
+  it('a ref read from a hold with no source-ref leaves holds that have their own source-ref alone', () => {
+    const offerB = { ...holdA1, id: 'offer-b', metadata: { ...holdA1.metadata, 'source-ref': 'msg-B', 'thread-ref': 'thread-1' } };
+    const withoutSource: Record<string, string> = { ...holdA1.metadata, 'thread-ref': 'thread-1' };
+    delete withoutSource['source-ref'];
+    const noSourceA1 = { ...holdA1, id: 'a-1', metadata: withoutSource };
+    const noSourceA2 = { ...holdA1, id: 'a-2', metadata: withoutSource };
+    const ref = extractConversationRef(noSourceA1)!;
+    expect(findHoldsByConversationRef([noSourceA1, noSourceA2, offerB], ref).map((h) => h.id)).toEqual(['a-1', 'a-2']);
+    // The overlap anchor in recoverConversationRef takes the same path.
+    const recovered = recoverConversationRef([noSourceA1, offerB], {
+      startTime: noSourceA1.startTime,
+      endTime: noSourceA1.endTime,
+    })!;
+    expect(findHoldsByConversationRef([noSourceA1, noSourceA2, offerB], recovered).map((h) => h.id)).toEqual(['a-1', 'a-2']);
   });
 });
 
@@ -391,5 +424,83 @@ describe('isHoldStale', () => {
       metadata: null,
     };
     expect(isHoldStale(event, NOW_UNIX, MAX_AGE_MS)).toBe(true);
+  });
+});
+
+describe('buildHoldDescription (#2871)', () => {
+  it('leaves out the name, subject and refs it was not given', () => {
+    expect(buildHoldDescription({ releaseDate: 'Monday, June 1, 2026' })).toBe([
+      'Tentative hold placed by Curia while offering times.',
+      'Released automatically when one of the offered times is booked, or on Monday, June 1, 2026 if none is.',
+    ].join('\n'));
+  });
+
+  it('shows a thread ref alone', () => {
+    expect(buildHoldDescription({ releaseDate: 'D', threadRef: 't-1' })).toContain('Curia ref: thread t-1');
+  });
+});
+
+describe('isHoldBookedElsewhere (#2871)', () => {
+  const hold = {
+    startTime: 1000,
+    endTime: 2000,
+    metadata: { [CURIA_HOLD_KEY]: 'true', 'contact-id': 'c-1', 'contact-domain': 'counterpart.example' },
+  };
+  const meeting = (email: string, opts: { status?: string; start?: number; end?: number; hold?: boolean } = {}) => ({
+    startTime: opts.start ?? 1500,
+    endTime: opts.end ?? 2500,
+    metadata: opts.hold ? { [CURIA_HOLD_KEY]: 'true' } : null,
+    participants: [{ email, status: opts.status ?? 'yes' }],
+  });
+  const emails = new Set(['pat@counterpart.example']);
+
+  it.each([
+    ['the contact\'s address on an overlapping meeting', [meeting('Pat@Counterpart.example')], emails, true],
+    ['another address at the contact\'s domain, when the contact has addresses', [meeting('lee@counterpart.example')], emails, false],
+    ['an address at the contact\'s domain, when the contact has none', [meeting('lee@counterpart.example')], new Set<string>(), true],
+    ['the contact declined', [meeting('pat@counterpart.example', { status: 'no' })], emails, false],
+    ['the meeting only touches the hold\'s end', [meeting('pat@counterpart.example', { start: 2000, end: 3000 })], emails, false],
+    ['the overlapping event is another hold', [meeting('pat@counterpart.example', { hold: true })], emails, false],
+    ['the overlapping event was cancelled', [{ ...meeting('pat@counterpart.example'), status: 'cancelled' }], emails, false],
+  ])('%s → %s', (_label, events, contactEmails, expected) => {
+    expect(isHoldBookedElsewhere(hold, events, contactEmails)).toBe(expected);
+  });
+
+  it('counts only a meeting the principal organised or accepted, not an unanswered invite (#2871)', () => {
+    const own = new Set(['ceo@example.test']);
+    const invite = (status: string, organizerEmail?: string) => ({
+      ...meeting('pat@counterpart.example'),
+      organizerEmail,
+      participants: [{ email: 'pat@counterpart.example', status: 'yes' }, { email: 'ceo@example.test', status }],
+    });
+    expect(isHoldBookedElsewhere(hold, [invite('noreply', 'stranger@other.example')], emails, own)).toBe(false);
+    expect(isHoldBookedElsewhere(hold, [invite('yes', 'stranger@other.example')], emails, own)).toBe(true);
+    expect(isHoldBookedElsewhere(hold, [invite('noreply', 'ceo@example.test')], emails, own)).toBe(true);
+  });
+
+  it('matches a counterpart listed only as the organizer of an accepted invite', () => {
+    const own = new Set(['ceo@example.test']);
+    const invite = (status: string) => ({
+      ...meeting('ceo@example.test', { status }),
+      organizerEmail: 'pat@counterpart.example',
+    });
+    expect(isHoldBookedElsewhere(hold, [invite('yes')], emails, own)).toBe(true);
+    expect(isHoldBookedElsewhere(hold, [invite('noreply')], emails, own)).toBe(false);
+  });
+
+  it('never matches a webmail domain by domain alone (#2871)', () => {
+    const webmail = { ...hold, metadata: { [CURIA_HOLD_KEY]: 'true', 'contact-domain': 'gmail.com' } };
+    expect(isHoldBookedElsewhere(webmail, [meeting('friend@gmail.com')], new Set())).toBe(false);
+    expect(isHoldAnchor(webmail, 'friend@gmail.com', new Set(), (d) => d === 'gmail.com')).toBe(false);
+  });
+
+  it('never takes one of the principal\'s own addresses for the contact', () => {
+    const own = new Set(['ceo@counterpart.example']);
+    expect(isHoldBookedElsewhere(hold, [meeting('ceo@counterpart.example')], new Set(), own)).toBe(false);
+  });
+
+  it('matches nothing when the hold names neither a contact address nor a domain', () => {
+    const bare = { ...hold, metadata: { [CURIA_HOLD_KEY]: 'true' } };
+    expect(isHoldBookedElsewhere(bare, [meeting('pat@counterpart.example')], new Set())).toBe(false);
   });
 });

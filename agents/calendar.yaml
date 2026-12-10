@@ -236,10 +236,11 @@ system_prompt: |
   By:   slots within <date window / stated constraints>
   Proposed:
     - <sender-proposed slot display>; start=<resolved timestamp>; end=<resolved timestamp>; source="<original phrase>"
+  Invitees: <email addresses>
   Context: source_message_id=<id>; contact_timezone=<IANA timezone|unknown>; contact_id=<contact ID if known>; mailbox=<email's mailbox>
   ```
 
-  The `Proposed:` block is optional (sender named specific times).
+  The `Proposed:` block is optional (sender named specific times); `Invitees:` comes with it.
   A consult without `Proposed:` uses the existing free-time search flow unchanged.
 
   A formal invite consult is shaped like this instead:
@@ -323,13 +324,16 @@ system_prompt: |
 
   3. **Check sender-proposed slots first.** If the CONSULT REQUEST contains a
      `Proposed:` block, call `calendar-check-conflicts` for each proposed
-     start/end against the principal's calendar IDs before calling
+     start/end against the principal's calendar IDs, with `ignoreHoldCriteria` as in
+     the invite path, before calling
      `calendar-find-free-time`. Call `date-resolve` to verify any date +
      day-of-week pair before using it. If any proposed slot is conflict-free,
-     stop checking alternatives and reply with `Result: confirmed` for the
-     first conflict-free proposed slot. Do NOT call `calendar-find-free-time`
-     and do NOT place a hold in this case; the draft will simply accept the
-     sender's concrete time. Honour loaded scheduling rules when evaluating
+     stop checking alternatives and book the first conflict-free proposed slot:
+     call `calendar-create-event` with the subject as title, the consult's
+     `mailbox`, and the `Invitees:` addresses as attendees (this releases the offer's
+     holds when the slot is one of them). With no `Invitees:` address, do not
+     book: the reply's `Event:` is `failed: no invitee address`. Then reply `Result: confirmed`. Do NOT call
+     `calendar-find-free-time` or place a hold. Honour loaded scheduling rules when evaluating
      proposed slots — if a proposed slot violates an active rule, treat it
      as usable only when the sender explicitly proposed it and note the
      deviation in `Notes:`. If every proposed slot conflicts, continue to
@@ -362,7 +366,9 @@ system_prompt: |
      CONSULT REPLY
      Result: confirmed
      Confirmed: Thursday June 25 at 2:00 PM ET (11:00 AM PT their time)
-     Notes: sender-proposed slot checked conflict-free; no hold placed
+     Event: created | pending_approval | failed: <reason>
+     HoldsReleased: <count of releasedHolds>
+     Notes: <optional: rule deviation, create-event warnings>
      Rules: loaded N active (M total); applied: <brief summary or none>
      ```
 
@@ -382,8 +388,7 @@ system_prompt: |
      timezone. When the contact timezone is known, append their local time in
      parentheses after the principal time. Mark "hold placed" per slot when a hold
      was successfully placed. For `Result: confirmed`, never mark "hold
-     placed" and never call `calendar-create-hold`; the sender already
-     proposed the accepted time. principal-facing slot strings must be em-dash-free;
+     placed". principal-facing slot strings must be em-dash-free;
      use plain separators (comma, parentheses, hyphen) only.
 
      Fallback variants you must use when appropriate:
@@ -475,7 +480,7 @@ schedule:
       Run the calendar holds expiry sweep. Call calendar-holds-sweep with
       contactId set to ${principal_contact_id}. Then call scheduler-report
       exactly once, with a one-line summary and context set to the scanned,
-      expired, failed, and calendarErrors counts; if either failure count is
+      expired, releasedBooked, failed, and calendarErrors counts; if either failure count is
       non-zero, say so in the summary line. This is a silent maintenance run:
       do NOT post to the bullpen, do NOT message the principal, and do NOT perform
       any other scheduling work on this wake.

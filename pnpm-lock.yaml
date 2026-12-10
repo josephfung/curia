@@ -74,6 +74,9 @@ importers:
       '@modelcontextprotocol/sdk':
         specifier: ^1.32.2
         version: 1.32.2(@cfworker/json-schema@4.1.1)(zod@4.6.7)
+      '@openredaction/core':
+        specifier: ^2.0.2
+        version: 2.0.2(pdf-parse@2.4.5)
       '@slack/socket-mode':
         specifier: ^3.2.0
         version: 3.2.0(undici@8.14.1)
@@ -149,9 +152,6 @@ importers:
       openai:
         specifier: ^7.68.0
         version: 7.68.0(@aws-sdk/credential-provider-node@3.972.101)(@smithy/hash-node@4.5.2)(@smithy/signature-v4@5.7.6)(google-auth-library@11.4.0)(undici@8.14.1)(ws@8.23.1)(zod@4.6.7)
-      openredaction:
-        specifier: ^1.1.5
-        version: 1.1.5(express@5.3.0)(pdf-parse@2.4.5)(react@19.3.1)
       patchright:
         specifier: 1.64.3
         version: 1.64.3
@@ -1610,36 +1610,29 @@ packages:
   '@opencode-ai/sdk@1.19.6':
     resolution: {integrity: sha512-jYV7s+Tlc5jDILOyWFIgISkPlfk7z3ByqeC8/T9aESZBgSZosQR784U2UoM3ZrJ8S0LJ2cB+IA9xZN7Jj8tnhQ==}
 
-  '@openredaction/core@1.1.5':
-    resolution: {integrity: sha512-SpQTBhVV4p3rmge818NH6iJiL/fvwFlDvhGaejoL0wbzY7jRHIhU5vEf3KzNARsIZmpCJV1eHdiavIjQyN1hXQ==}
+  '@openredaction/core@2.0.2':
+    resolution: {integrity: sha512-oNBTjjhnhUvBpRWw1hxTVejAIW4BDJaoRaP3hcnX3j0p4ItMsxuwsMlgOvab5DxUb07ImqcH5jnfj283VVuUyA==}
     engines: {node: '>=20.0.0'}
     peerDependencies:
+      better-sqlite3: '>=11.0.0'
+      compromise: ^14.0.0
       mammoth: ^1.6.0
       pdf-parse: ^1.1.1
-      tesseract.js: ^5.0.0
+      tesseract.js: ^5.0.0 || ^6.0.0 || ^7.0.0
+      xlsx: ^0.18.0
     peerDependenciesMeta:
+      better-sqlite3:
+        optional: true
+      compromise:
+        optional: true
       mammoth:
         optional: true
       pdf-parse:
         optional: true
       tesseract.js:
         optional: true
-
-  '@openredaction/express@1.1.5':
-    resolution: {integrity: sha512-DxKNqcB0/PJfG0tcQhFA9VRbpOl9JDY47lQE8qcjLjL49lqLbZkXqditfyzOb3UzX9mSy7bD/TOhmgc3P0rbXQ==}
-    engines: {node: '>=20.0.0'}
-    peerDependencies:
-      express: ^4.18.0 || ^5.0.0
-
-  '@openredaction/react@1.1.5':
-    resolution: {integrity: sha512-QPPvXZSHXIZ8nvLwX8r784GE43Iz+ukfvhFkbZNQDSdCSCU/fEgjyH8KryQd9aQEiFSkK2o2WVqToV+/MUeLwQ==}
-    engines: {node: '>=20.0.0'}
-    peerDependencies:
-      react: ^18.0.0 || ^19.0.0
-
-  '@openredaction/server@1.1.5':
-    resolution: {integrity: sha512-eR9jwj6G/meKdaYU7KttJ83QQ4jgfvBEbFtL2RERHQsksbKkbHGJQJCskH0mIMa7TV9ZggSOtmalAHNQXH7u0Q==}
-    engines: {node: '>=20.0.0'}
+      xlsx:
+        optional: true
 
   '@opentelemetry/api@1.10.0':
     resolution: {integrity: sha512-lMkyes8iHrG+mk6WH7X70MdCLI2RS0FwNBY1PyQ8UemaijE2m5mv5A0Niy3HtbYTFrgkUEQjFMXmSAk2hQDuPQ==}
@@ -2079,10 +2072,6 @@ packages:
 
   '@smithy/config-resolver@4.7.2':
     resolution: {integrity: sha512-Y1XfSefHIOub9762qm3ShafdlEE/Va8h3kLUeMq765fNeWeNLcOP2YUPr86H1SlyGwZTOqQ67RlBZPZ3k9Djgg==}
-    engines: {node: '>=18.0.0'}
-
-  '@smithy/core@3.41.1':
-    resolution: {integrity: sha512-24LyiHSY0R/MLcbTylurWXU6Uy4lzI6KJgsdzxkNnjT9/OLWc2zGPb/3k5AM1f0vcgCGrExanUG339t+TBiIrA==}
     engines: {node: '>=18.0.0'}
 
   '@smithy/core@3.42.0':
@@ -3552,10 +3541,6 @@ packages:
     resolution: {integrity: sha512-O9Ayh2q7xUkvanXvKfR8E1b1wb9wWTLygHCbzcowF8qtZhrB41GJ2CVr8gM95TJ2QAhjvZc3q6SfBisA8GKQdQ==}
     engines: {node: '>=22'}
 
-  gcp-metadata@9.2.3:
-    resolution: {integrity: sha512-d2OI/dJJ3IIaeOz3c9jvr5j5G5beI5fQzbgilNiWhDKGwvJN9o10Qub70NkbF6PNJSUoNKZ77JKYGz0Fs4+9Lg==}
-    engines: {node: '>=22'}
-
   gcp-metadata@9.3.0:
     resolution: {integrity: sha512-yhdCX17vSQOSwHPsKgTeY/4D/FnD1xgA2tUJ+tvyIlmQUd09xd/2Mt9uot2/QTWc8qlahH0Gjm79nrj1at25AQ==}
     engines: {node: '>=22'}
@@ -4591,24 +4576,6 @@ packages:
   opener@1.5.2:
     resolution: {integrity: sha512-ur5UIdyw5Y7yEj9wLzhqXiy6GZ3Mwx0yGI+5sMn2r0N0v3cKJvUmFH5yPP+WXh9e0xfyzyJX95D8l088DNFj7A==}
     hasBin: true
-
-  openredaction@1.1.5:
-    resolution: {integrity: sha512-psU9tGBmX7+W4Du8WhZVlYQCPNZYJGRoKkwNnbx1zSGRgZUmXyWS4z2YQj+lQlEu3zcJPXlBVzaQGOMiHhcmWw==}
-    engines: {node: '>=20.0.0'}
-    peerDependencies:
-      mammoth: ^1.6.0
-      pdf-parse: ^1.1.1
-      react: ^18.0.0 || ^19.0.0
-      tesseract.js: ^5.0.0
-    peerDependenciesMeta:
-      mammoth:
-        optional: true
-      pdf-parse:
-        optional: true
-      react:
-        optional: true
-      tesseract.js:
-        optional: true
 
   optionator@0.9.4:
     resolution: {integrity: sha512-6IpQ7mKUxRcZNLIObR0hz7lxsapSSIYNZJwXPGeF0mTVqGKFIXj1DQcMoT22S3ROcLyY/rz0PWaWZ9ayWmad9g==}
@@ -7411,35 +7378,9 @@ snapshots:
       cross-spawn: 7.1.2
     optional: true
 
-  '@openredaction/core@1.1.5(pdf-parse@2.4.5)':
+  '@openredaction/core@2.0.2(pdf-parse@2.4.5)':
     optionalDependencies:
       pdf-parse: 2.4.5
-
-  '@openredaction/express@1.1.5(express@5.3.0)(pdf-parse@2.4.5)':
-    dependencies:
-      '@openredaction/core': 1.1.5(pdf-parse@2.4.5)
-      express: 5.3.0
-    transitivePeerDependencies:
-      - mammoth
-      - pdf-parse
-      - tesseract.js
-
-  '@openredaction/react@1.1.5(pdf-parse@2.4.5)(react@19.3.1)':
-    dependencies:
-      '@openredaction/core': 1.1.5(pdf-parse@2.4.5)
-      react: 19.3.1
-    transitivePeerDependencies:
-      - mammoth
-      - pdf-parse
-      - tesseract.js
-
-  '@openredaction/server@1.1.5(pdf-parse@2.4.5)':
-    dependencies:
-      '@openredaction/core': 1.1.5(pdf-parse@2.4.5)
-    transitivePeerDependencies:
-      - mammoth
-      - pdf-parse
-      - tesseract.js
 
   '@opentelemetry/api@1.10.0': {}
 
@@ -7762,12 +7703,6 @@ snapshots:
       tslib: 2.9.1
     optional: true
 
-  '@smithy/core@3.41.1':
-    dependencies:
-      '@smithy/types': 4.20.0
-      tslib: 2.9.1
-    optional: true
-
   '@smithy/core@3.42.0':
     dependencies:
       '@smithy/types': 4.21.0
@@ -7787,7 +7722,7 @@ snapshots:
 
   '@smithy/hash-node@4.5.2':
     dependencies:
-      '@smithy/core': 3.41.1
+      '@smithy/core': 3.42.0
       tslib: 2.9.1
     optional: true
 
@@ -9262,15 +9197,6 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  gcp-metadata@9.2.3:
-    dependencies:
-      gaxios: 8.3.3
-      google-logging-utils: 2.2.0
-      json-bigint: 1.0.0
-    transitivePeerDependencies:
-      - supports-color
-    optional: true
-
   gcp-metadata@9.3.0:
     dependencies:
       gaxios: 8.4.0
@@ -9372,9 +9298,9 @@ snapshots:
     dependencies:
       base64-js: 1.5.1
       ecdsa-sig-formatter: 1.0.11
-      gaxios: 8.3.3
-      gcp-metadata: 9.2.3
-      google-logging-utils: 2.2.0
+      gaxios: 8.4.0
+      gcp-metadata: 9.3.0
+      google-logging-utils: 2.4.0
       jws: 4.0.1
     transitivePeerDependencies:
       - supports-color
@@ -10184,7 +10110,7 @@ snapshots:
 
   minimatch@3.1.5:
     dependencies:
-      brace-expansion: 5.1.2
+      brace-expansion: 5.1.4
     optional: true
 
   minimist@1.2.8: {}
@@ -10452,18 +10378,6 @@ snapshots:
       zod: 4.6.7
 
   opener@1.5.2: {}
-
-  openredaction@1.1.5(express@5.3.0)(pdf-parse@2.4.5)(react@19.3.1):
-    dependencies:
-      '@openredaction/core': 1.1.5(pdf-parse@2.4.5)
-      '@openredaction/express': 1.1.5(express@5.3.0)(pdf-parse@2.4.5)
-      '@openredaction/react': 1.1.5(pdf-parse@2.4.5)(react@19.3.1)
-      '@openredaction/server': 1.1.5(pdf-parse@2.4.5)
-    optionalDependencies:
-      pdf-parse: 2.4.5
-      react: 19.3.1
-    transitivePeerDependencies:
-      - express
 
   optionator@0.9.4:
     dependencies:

@@ -166,6 +166,7 @@ system_prompt: |
      attendees are the principal's own alternate calendar identities (e.g. a personal
      calendar synced to work). Use the principal's known email addresses (resolved in
      Entity Resolution) for this check.
+  5. **Holds** — `metadata["curia-hold"]` is `"true"` and it has no attendees: a tentative Curia hold, not a meeting. A tagged event with attendees was converted into a real meeting; keep it.
 
   ## Step 3: Enrich candidates
 

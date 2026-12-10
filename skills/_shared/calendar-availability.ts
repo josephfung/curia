@@ -23,7 +23,7 @@ import type { ToolContext } from '../../src/skills/types.js';
 import { CalendarRouteError, NO_MAILBOX_MESSAGE, PRIMARY_CALENDAR_ALIAS, type RoutedCalendar } from '../../src/channels/calendar/calendar-router.js';
 import { LIST_EVENTS_MAX_TOTAL, type NylasCalendarEvent } from '../../src/channels/calendar/nylas-calendar-client.js';
 import { sameMeetingKey } from '../../src/channels/calendar/event-identity.js';
-import { eventsOverlap, findMatchingHolds, type HoldMatchCriteria } from '../../src/channels/calendar/holds.js';
+import { eventsOverlap, findMatchingHolds, holdHasAttendees, type HoldMatchCriteria } from '../../src/channels/calendar/holds.js';
 import { domainMatches, leadingMailbox } from '../../src/principal-mailboxes/evidence.js';
 import { grantSafeErrorFields } from '../../src/principal-mailboxes/error-fields.js';
 import type { PrincipalMailboxView } from '../../src/principal-mailboxes/service.js';
@@ -359,7 +359,7 @@ async function readPrincipalCalendars(
     anyRead = true;
     const { routed, label } = r.t;
     const holdIds = req.ignoreHolds
-      ? new Set(findMatchingHolds(r.events, { ...req.ignoreHolds, startTime: rangeStart, endTime: rangeEnd }).map((m) => m.hold.id))
+      ? new Set(findMatchingHolds(r.events, { ...req.ignoreHolds, startTime: rangeStart, endTime: rangeEnd }).filter((m) => !holdHasAttendees(m.hold)).map((m) => m.hold.id))
       : new Set<string>();
     // A listing that may be incomplete (it hit its cap, or a recurring series came back as its
     // master instead of its occurrences) can miss a busy time that free/busy merged with a
@@ -697,8 +697,9 @@ async function holdWindowsOnOthers(
     const r = routed[i]!;
     try {
       const events = await r.client.listEvents(r.calendarId, req.timeMin, req.timeMax);
+      // A tagged event with attendees was turned into a meeting: it blocks like one.
       const windows = findMatchingHolds(events, { ...req.ignoreHolds, startTime: rangeStart, endTime: rangeEnd })
-        .filter((m) => m.hold.startTime !== null && m.hold.endTime !== null)
+        .filter((m) => !holdHasAttendees(m.hold) && m.hold.startTime !== null && m.hold.endTime !== null)
         .map((m) => ({ start: m.hold.startTime!, end: m.hold.endTime! }));
       if (windows.length > 0) out.set(id, windows);
     } catch (err) {

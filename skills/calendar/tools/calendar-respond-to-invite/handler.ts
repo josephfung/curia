@@ -6,12 +6,8 @@
 
 import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skills/types.js';
 import type { NylasCalendarEvent, NylasRsvpStatus } from '../../../../src/channels/calendar/nylas-calendar-client.js';
-import {
-  findHoldsByConversationRef,
-  recoverConversationRef,
-  holdHasAttendees,
-  type HoldMatchCriteria,
-} from '../../../../src/channels/calendar/holds.js';
+import type { HoldMatchCriteria } from '../../../../src/channels/calendar/holds.js';
+import { releaseConversationHolds } from '../../../_shared/hold-release.js';
 import { formatDisplayTimezone } from '../../../../src/time/timestamp.js';
 import { localizeEventTimes } from '../../../../src/channels/calendar/event-display.js';
 import { CalendarRouteError, PRIMARY_CALENDAR_ALIAS, type RoutedCalendar } from '../../../../src/channels/calendar/calendar-router.js';
@@ -365,59 +361,11 @@ export class CalendarRespondToInviteHandler implements ToolHandler {
 
     // With several mailboxes the conversation's holds may be on another account's home
     // calendar (D7): every live home calendar is searched. With one mailbox: this calendar only.
-    const { targets, warnings: releaseWarnings } = await holdReleaseTargets(ctx, TOOL, routed, searchHomes);
-    const matchCriteria = enrichCriteriaWithEventWindow(criteria, event);
-    const releasedHolds: string[] = [];
-    let matched = 0;
-    // Every calendar is listed first, and one conversation ref is recovered from all of them:
-    // a ref recovered per calendar could anchor on a different overlapping hold on each, and
-    // release holds of more than one conversation.
-    const listed: Array<{ target: (typeof targets)[number]; events: NylasCalendarEvent[] }> = [];
-    for (const target of targets) {
-      try {
-        listed.push({ target, events: await target.client.listEvents(target.calendarId, window.start, window.end) });
-      } catch (err) {
-        // The upstream reason stays in the warning (R78); the log is grant-safe.
-        const message = err instanceof Error ? err.message : String(err);
-        ctx.log.warn({ ...grantSafeErrorFields(err), mailboxId: target.mailboxId }, 'calendar-respond-to-invite: failed to list holds for cleanup');
-        releaseWarnings.push(`Failed to list holds for cleanup: ${message}`);
-      }
-    }
-    const ref = recoverConversationRef(listed.flatMap((l) => l.events), matchCriteria);
-    for (const { target, events } of listed) {
-      const { client, calendarId } = target;
-      const matches = ref ? findHoldsByConversationRef(events, ref) : [];
-      matched += matches.length;
-      for (const hold of matches) {
-        if (holdHasAttendees(hold)) {
-          // Deleting would email its attendees a cancellation; leave it for a person.
-          releaseWarnings.push(`Hold ${hold.id} has attendees, so it was left in place to avoid emailing them a cancellation.`);
-          ctx.log.warn({ mailboxId: target.mailboxId, holdId: hold.id }, 'calendar-respond-to-invite: matching hold has attendees, not releasing');
-          continue;
-        }
-        try {
-          // No notify flag: no attendees to email, and Microsoft rejects false.
-          await client.deleteEvent(calendarId, hold.id);
-          releasedHolds.push(hold.id);
-          ctx.log.info(
-            { mailboxId: target.mailboxId, holdId: hold.id },
-            'calendar-respond-to-invite: released conversation hold',
-          );
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          releaseWarnings.push(`Failed to release hold ${hold.id}: ${message}`);
-          ctx.log.warn({ ...grantSafeErrorFields(err), mailboxId: target.mailboxId, holdId: hold.id }, 'calendar-respond-to-invite: failed to release matching hold');
-        }
-      }
-    }
-    if (matched === 0) {
-      ctx.log.info(
-        { mailboxId: routed.mailboxId, calendarCount: targets.length, criteria, eventWindow: window },
-        'calendar-respond-to-invite: no holds matched conversation ref for release; orphans left to sweep',
-      );
-    }
-
-    return { releasedHolds, releaseWarnings };
+    const { targets, warnings } = await holdReleaseTargets(ctx, TOOL, routed, searchHomes);
+    const released = await releaseConversationHolds(ctx, TOOL, targets, window, {
+      criteria: enrichCriteriaWithEventWindow(criteria, event),
+    });
+    return { releasedHolds: released.releasedHolds, releaseWarnings: [...warnings, ...released.releaseWarnings] };
   }
 }
 
