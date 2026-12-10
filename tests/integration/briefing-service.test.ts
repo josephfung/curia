@@ -605,7 +605,7 @@ describeIf('briefing service against Postgres', () => {
         logger,
       });
 
-      // One job per case, an hour apart, newest last. Each call is a visible describer.
+      // One job per case, half an hour apart, newest last, all before `now`. Each call is a visible describer.
       let minute = 0;
       const at = () => new Date(now.getTime() - 5 * 3_600_000 + (minute++) * 60_000);
       const archived = { outcome: 'success', result: { success: true, data: {} } };
@@ -617,7 +617,7 @@ describeIf('briefing service against Postgres', () => {
           const invoke = await seedAudit(client, { timestamp: at(), eventType: 'tool.invoke', parentEventId: root, payload: { toolName: call.tool, input: {} } });
           await seedAudit(client, { timestamp: at(), eventType: 'tool.result', parentEventId: invoke, outcome: call.outcome, payload: { result: call.result } });
         }
-        minute += 60;
+        minute += 30;
         return root;
       };
       const holdOnly = await job('ceo-inbox', [{ tool: 'email-send', ...held }]);
@@ -633,9 +633,10 @@ describeIf('briefing service against Postgres', () => {
       const histogram = await service.histogram(now);
       const today = histogram.days.find((day) => day.key === localDayKey(now, 'UTC'));
       // Only the two jobs with a real failure are hiccups; the holds are successes. The
-      // cross-turn-hold-only job has nothing to show, so it is not a bar at all.
-      expect(today).toMatchObject({ total: 5, hiccups: 2 });
-      expect(today?.byOutcome).toEqual({ success: 3, partial: 1, failed: 1 });
+      // cross-turn-hold-only job has nothing to show but still counts as a success, and
+      // the held-then-retry job counts as a success on its retry.
+      expect(today).toMatchObject({ total: 6, hiccups: 2 });
+      expect(today?.byOutcome).toEqual({ success: 4, partial: 1, failed: 1 });
       expect(stats.hiccups.current).toBe(2);
       // Still visible: both jobs with a hold count as held for you.
       expect(stats.held.current).toBe(2);
