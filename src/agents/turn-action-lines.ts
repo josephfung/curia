@@ -11,6 +11,7 @@
  */
 
 import { sanitizeActionText } from '../memory/turn-actions.js';
+import { createSecretPatterns } from '../security/secret-patterns.js';
 
 type Fields = Record<string, unknown>;
 
@@ -47,7 +48,10 @@ function idOf(value: unknown): string | undefined {
 
 function text(value: unknown, maxChars: number): string | undefined {
   if (typeof value !== 'string') return undefined;
-  const clean = sanitizeActionText(value, maxChars);
+  // Credentials are redacted before the cut, so a key pasted into a title cannot reach later prompts.
+  let redacted = value;
+  for (const pattern of createSecretPatterns()) redacted = redacted.replace(pattern, '[REDACTED]');
+  const clean = sanitizeActionText(redacted, maxChars);
   return clean.length > 0 ? clean : undefined;
 }
 
@@ -96,6 +100,25 @@ function sendTo(input: Fields): string | undefined {
   return ids.length > 0 ? `to ${ids.slice(0, 3).join(', ')}` : undefined;
 }
 
+const WEB_SEND_CHANNELS: Record<string, { past: string; base: string } | undefined> = {
+  web: { past: 'sent an app message', base: 'send an app message' },
+  signal: { past: 'sent a Signal message', base: 'send a Signal message' },
+  sms: { past: 'sent an SMS', base: 'send an SMS' },
+  slack: { past: 'sent a Slack message', base: 'send a Slack message' },
+  email: { past: 'sent an email', base: 'send an email' },
+};
+
+/** A draft saved in the principal's mailbox; an existing draft is reported, not created. */
+const draftSaved: Describer = (_input, data) => ({
+  past: data?.['already_exists'] === true ? 'found existing email draft' : 'saved email draft',
+  base: 'save email draft',
+  id: idOf(data?.['draft_id']),
+  // The compose tool succeeds without saving when it needs the mailbox chosen first.
+  ...(data?.['needs_mailbox'] === true && { outcome: 'failed' as const }),
+});
+
+const draftSent: Describer = (input) => ({ past: 'sent email draft', base: 'send email draft', id: idOf(input['draft_id']) });
+
 const DESCRIBERS: Record<string, Describer> = {
   'task-create': (input, data) => ({
     past: 'created task',
@@ -140,7 +163,11 @@ const DESCRIBERS: Record<string, Describer> = {
   }),
   'signal-send': (input) => ({ past: 'sent a Signal message', base: 'send a Signal message', detail: recipient(input) }),
   'slack-send': (input) => ({ past: 'sent a Slack message', base: 'send a Slack message', detail: recipient(input) }),
-  'web-send': (input) => ({ past: 'sent an app message', base: 'send an app message', detail: recipient(input) }),
+  'web-send': (input, data) => {
+    // The phone send falls back to another channel; the record names the one that took it.
+    const via = typeof data?.['channel'] === 'string' ? WEB_SEND_CHANNELS[data['channel']] : undefined;
+    return { past: via?.past ?? 'sent an app message', base: via?.base ?? 'send an app message', detail: recipient(input) };
+  },
   'sms-send': (input) => ({ past: 'sent an SMS', base: 'send an SMS', detail: recipient(input) }),
   'email-send': (input) => ({ past: 'sent an email', base: 'send an email', detail: sendTo(input) }),
   'email-reply': (input) => ({
@@ -154,8 +181,10 @@ const DESCRIBERS: Record<string, Describer> = {
     id: idOf(data?.['draft_id']),
     detail: sendTo(input),
   }),
-  'send-draft': (input) => ({ past: 'sent email draft', base: 'send email draft', id: idOf(input['draft_id']) }),
-  'ceo-inbox-send-draft': (input) => ({ past: 'sent email draft', base: 'send email draft', id: idOf(input['draft_id']) }),
+  'send-draft': draftSent,
+  'ceo-inbox-send-draft': draftSent,
+  'ceo-inbox-draft-compose': draftSaved,
+  'ceo-inbox-draft-reply': draftSaved,
   'calendar-create-event': (input, data) => ({
     past: 'created calendar event',
     base: 'create calendar event',
@@ -201,7 +230,13 @@ const DESCRIBERS: Record<string, Describer> = {
     // A failed call has no data, so it names no fields.
     detail: fieldNames(data?.['updated_fields']),
   }),
-  'doc-write': (input) => ({ past: 'wrote document', base: 'write document', detail: quoted(input['path'], 100) }),
+  'doc-write': (input, data) => ({
+    past: 'wrote document',
+    base: 'write document',
+    detail: quoted(input['path'], 100),
+    // A version mismatch succeeds without writing anything.
+    ...(data?.['conflict'] === true && { outcome: 'failed' as const }),
+  }),
   'behavioral-preferences-update': (input) => ({
     past: 'updated standing preferences',
     base: 'update standing preferences',
@@ -283,8 +318,7 @@ export function turnActionLine(
   const phrase = describe(fields, data);
   if (!phrase) return null;
 
-  // The describer can override: a timeout fails softly but may still finish
-  // (pending), and some tools succeed without doing the work (failed).
+  // The describer can override (some tools succeed without doing the work: failed).
   // A call that timed out may still have taken effect: unknown, not failed.
   const timedOut = !result.success && typeof result.error === 'string' && /timed out after \d+ms/.test(result.error);
   const outcome: ActionOutcome = phrase.outcome

@@ -70,6 +70,33 @@ describe('turnActionLine (#2914)', () => {
       .toBe('sent an app message to principal');
   });
 
+  it('does not record a doc-write version conflict, or a compose that needs a mailbox, as done', () => {
+    expect(turnActionLine('doc-write', { path: 'notes/a.md' }, { success: true, data: { conflict: true, path: 'notes/a.md' } }))
+      .toBe('FAILED, not done: write document "notes/a.md"');
+    expect(turnActionLine('ceo-inbox-draft-compose', { subject: 's' }, { success: true, data: { needs_mailbox: true } }))
+      .toBe('FAILED, not done: save email draft');
+  });
+
+  it('records principal-mailbox drafts by draft id, an existing one as found', () => {
+    expect(turnActionLine('ceo-inbox-draft-compose', {}, { success: true, data: { draft_id: 'draft-9' } }))
+      .toBe('saved email draft draft-9');
+    expect(turnActionLine('ceo-inbox-draft-reply', {}, { success: true, data: { draft_id: 'draft-9', already_exists: true } }))
+      .toBe('found existing email draft draft-9');
+  });
+
+  it('names the channel a web-send fell back to', () => {
+    expect(turnActionLine('web-send', { recipient: 'principal', message: 'x' }, { success: true, data: { channel: 'email' } }))
+      .toBe('sent an email to principal');
+  });
+
+  it('redacts a credential in a quoted field', () => {
+    const line = turnActionLine('task-create', { title: 'Set up with key sk-ant-api03-abcdefghijklmnopqrstuvwxyz012345' }, { success: true, data: {} });
+    expect(line).not.toContain('abcdefghijklmnop');
+    expect(line).toContain('[REDACTED]');
+    const delegated = turnActionLine('delegate', { agent: 'setup', task: 'use key sk-ant-api03-abcdefghijklmnopqrstuvwxyz012345' }, { success: true, data: {} });
+    expect(delegated).not.toContain('abcdefghijklmnop');
+  });
+
   it('records a task update\'s changes, not the note text', () => {
     expect(turnActionLine(
       'task-update',
