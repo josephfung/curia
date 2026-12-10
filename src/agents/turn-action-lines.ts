@@ -1,0 +1,287 @@
+/**
+ * One line per side-effecting tool call, for the turn's action record (#2914).
+ *
+ * Lines are built here, in code, from the call's input. From the result only
+ * a validated id and a done/not-done flag are read: tool-result text and
+ * outsider content (message bodies, email subjects someone else wrote, page
+ * text) never go into a line, so the record cannot become a path for injected
+ * instructions into later turns. Read-only tools have no describer and
+ * produce no line.
+ */
+
+import { sanitizeActionText } from '../memory/turn-actions.js';
+
+type Fields = Record<string, unknown>;
+
+/** How the call ended, as far as the record is concerned. */
+type ActionOutcome = 'done' | 'failed' | 'partial' | 'pending';
+
+interface ActionPhrase {
+  /** Past tense, for a call that did its work: "created task". */
+  past: string;
+  /** Base form, for a call that did not: "create task". */
+  base: string;
+  /** Id of the thing acted on, when known. */
+  id?: string;
+  /** Key parameters, already formatted. */
+  detail?: string;
+  /** Overrides the outcome read from the result (e.g. a hold that was not placed). */
+  outcome?: ActionOutcome;
+  /** Trailing note appended after the detail. */
+  suffix?: string;
+}
+
+type Describer = (input: Fields, data: Fields | undefined) => ActionPhrase | null;
+
+const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,79}$/;
+
+function asFields(value: unknown): Fields | undefined {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Fields : undefined;
+}
+
+/** An id is shown only when it looks like one, so free text in an id field cannot ride along. */
+function idOf(value: unknown): string | undefined {
+  return typeof value === 'string' && ID_PATTERN.test(value) ? value : undefined;
+}
+
+function text(value: unknown, maxChars: number): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const clean = sanitizeActionText(value, maxChars);
+  return clean.length > 0 ? clean : undefined;
+}
+
+function quoted(value: unknown, maxChars = 80): string | undefined {
+  const clean = text(value, maxChars);
+  return clean === undefined ? undefined : `"${clean.replace(/"/g, "'")}"`;
+}
+
+function field(label: string, value: unknown, maxChars = 40): string | undefined {
+  const clean = text(value, maxChars);
+  return clean === undefined ? undefined : `${label} ${clean}`;
+}
+
+function join(...parts: Array<string | undefined | false>): string | undefined {
+  const kept = parts.filter((part): part is string => typeof part === 'string' && part.length > 0);
+  return kept.length > 0 ? kept.join(', ') : undefined;
+}
+
+function recipient(input: Fields): string | undefined {
+  if (input['group_id'] !== undefined) return 'to a group';
+  return field('to', input['recipient']);
+}
+
+/** Field names only: values written to a contact can be anything. */
+function fieldNames(value: unknown): string | undefined {
+  const fields = asFields(value);
+  if (!fields) return undefined;
+  const names = Object.keys(fields).filter(name => /^[A-Za-z0-9_-]{1,40}$/.test(name)).slice(0, 6);
+  return names.length > 0 ? `fields ${names.join(', ')}` : undefined;
+}
+
+function sendTo(input: Fields): string | undefined {
+  const to = input['to'];
+  if (typeof to === 'string') return field('to', to);
+  if (Array.isArray(to)) return field('to', to.filter(v => typeof v === 'string').slice(0, 3).join(', '));
+  return undefined;
+}
+
+const DESCRIBERS: Record<string, Describer> = {
+  'task-create': (input, data) => ({
+    past: 'created task',
+    base: 'create task',
+    id: idOf(data?.['task_id']),
+    detail: join(quoted(input['title']), field('wake', input['wake_at']), field('due', input['due_at'])),
+  }),
+  'task-update': (input) => ({
+    past: 'updated task',
+    base: 'update task',
+    id: idOf(input['task_id']),
+    detail: join(
+      field('status', input['status']),
+      field('wake', input['wake_at']),
+      field('due', input['due_at']),
+      field('owner', input['owner']),
+      typeof input['progress_note'] === 'string' && 'added a note',
+    ),
+  }),
+  'task-complete': (input) => ({ past: 'completed task', base: 'complete task', id: idOf(input['task_id']) }),
+  'scheduler-create': (input, data) => ({
+    past: 'scheduled job',
+    base: 'schedule job',
+    id: idOf(data?.['jobId']),
+    detail: join(
+      field('for', input['agent_id']),
+      field('at', input['run_at']),
+      field('cron', input['cron_expr']),
+      quoted(input['task'], 60),
+    ),
+  }),
+  'scheduler-update': (input) => ({
+    past: 'updated scheduled job',
+    base: 'update scheduled job',
+    id: idOf(input['job_id']),
+    detail: join(field('action', input['action']), field('at', input['run_at']), field('cron', input['cron_expr'])),
+  }),
+  'scheduler-cancel': (input) => ({
+    past: 'cancelled scheduled job',
+    base: 'cancel scheduled job',
+    id: idOf(input['job_id']),
+  }),
+  'signal-send': (input) => ({ past: 'sent a Signal message', base: 'send a Signal message', detail: recipient(input) }),
+  'sms-send': (input) => ({ past: 'sent an SMS', base: 'send an SMS', detail: recipient(input) }),
+  'email-send': (input) => ({ past: 'sent an email', base: 'send an email', detail: sendTo(input) }),
+  'email-reply': (input) => ({
+    past: 'replied to email',
+    base: 'reply to email',
+    id: idOf(input['reply_to_message_id']),
+  }),
+  'email-draft-save': (input, data) => ({
+    past: 'saved email draft',
+    base: 'save email draft',
+    id: idOf(data?.['draft_id']),
+    detail: sendTo(input),
+  }),
+  'calendar-create-event': (input, data) => ({
+    past: 'created calendar event',
+    base: 'create calendar event',
+    id: idOf(asFields(data?.['event'])?.['id']),
+    detail: join(quoted(input['title']), field('start', input['start'])),
+  }),
+  'calendar-update-event': (input) => ({
+    past: 'updated calendar event',
+    base: 'update calendar event',
+    id: idOf(input['eventId']),
+    detail: join(quoted(input['title']), field('start', input['start'])),
+  }),
+  'calendar-delete-event': (input) => ({
+    past: 'deleted calendar event',
+    base: 'delete calendar event',
+    id: idOf(input['eventId']),
+  }),
+  'calendar-create-hold': (input, data) => ({
+    past: 'placed calendar hold',
+    base: 'place calendar hold',
+    id: idOf(data?.['holdEventId']),
+    detail: join(quoted(input['subject']), field('start', input['start'])),
+    // The tool succeeds without placing a hold when holds are off or the slot is too far out.
+    ...(data?.['held'] === false && { outcome: 'failed' as const }),
+  }),
+  'memory-store': (input) => ({
+    past: 'stored a fact',
+    base: 'store a fact',
+    detail: join(quoted(input['entity'], 60) && `about ${quoted(input['entity'], 60)}`, field('field', input['field'])),
+  }),
+  'contact-create': (input, data) => ({
+    past: 'created contact',
+    base: 'create contact',
+    id: idOf(data?.['contact_id']),
+    detail: quoted(input['name'], 60),
+  }),
+  'contact-update': (input) => ({
+    past: 'updated contact',
+    base: 'update contact',
+    id: idOf(input['contact_id']),
+    detail: fieldNames(input['fields']),
+  }),
+  'doc-write': (input) => ({ past: 'wrote document', base: 'write document', detail: quoted(input['path'], 100) }),
+  'behavioral-preferences-update': (input) => ({
+    past: 'updated standing preferences',
+    base: 'update standing preferences',
+    detail: field('operation', input['operation']),
+  }),
+  'delegate': (input, data) => {
+    const agent = text(input['agent'], 40) ?? 'a specialist';
+    const notes: string[] = [];
+    let outcome: ActionOutcome | undefined;
+    if (data?.['in_progress'] === true || data?.['possibly_succeeded'] === true) {
+      outcome = 'pending';
+      notes.push('still running, result not yet known');
+    } else if (data?.['in_flight'] === true && data['queued'] === true) {
+      // Refused only because a run was under way: the brief is queued for a later wake.
+      outcome = 'pending';
+      notes.push('queued behind a run already under way');
+    } else if (data?.['paused'] === true) {
+      outcome = 'pending';
+      notes.push('paused partway, will continue');
+    } else if (data?.['needs_clarification'] === true) {
+      outcome = 'pending';
+      notes.push('waiting on a clarification');
+    } else if (data?.['in_flight'] === true || data?.['blocked'] === true || data?.['declined'] === true) {
+      // Refused or declined: the specialist did not do the work.
+      outcome = 'failed';
+    }
+    const specialist = specialistActions(data?.['actions']);
+    if (specialist) {
+      notes.push(`${agent} did: ${specialist}`);
+      // A failed run that did some work: not done, and not safe to redo whole.
+      if (outcome === undefined && data?.['failed'] === true) outcome = 'partial';
+    }
+    return {
+      past: `delegated to ${agent}`,
+      base: `delegate to ${agent}`,
+      detail: quoted(input['task'], 80),
+      ...(outcome !== undefined && { outcome }),
+      ...(notes.length > 0 && { suffix: notes.join('; ') }),
+    };
+  },
+};
+
+/** Most of a specialist's own action lines folded into the delegate line. */
+const SPECIALIST_ACTIONS_MAX = 3;
+
+/**
+ * The specialist's action record, from the delegate result (`actions`). Its
+ * runtime built those lines with this module, so they are code-built too; they
+ * are re-sanitized and capped here all the same.
+ */
+function specialistActions(value: unknown): string | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const lines = value
+    .filter((line): line is string => typeof line === 'string')
+    .map(line => sanitizeActionText(line, 120))
+    .filter(line => line.length > 0);
+  if (lines.length === 0) return undefined;
+  const shown = lines.slice(0, SPECIALIST_ACTIONS_MAX).join('; ');
+  const more = lines.length - SPECIALIST_ACTIONS_MAX;
+  return more > 0 ? `${shown}; and ${more} more` : shown;
+}
+
+/** Whether this tool's calls go into the action record. */
+export function recordsTurnAction(toolName: string): boolean {
+  return Object.hasOwn(DESCRIBERS, toolName);
+}
+
+/**
+ * The action line for one tool call, or null for a tool that is not recorded
+ * (read-only tools, and anything not listed above).
+ *
+ * A failed call, or a soft failure (`success: true` with `data.failed`), is
+ * written as failed so a later turn does not take it as done.
+ */
+export function turnActionLine(
+  toolName: string,
+  input: unknown,
+  result: { success: boolean; data?: unknown },
+): string | null {
+  if (!recordsTurnAction(toolName)) return null;
+  const describe = DESCRIBERS[toolName]!;
+  const fields = asFields(input) ?? {};
+  const data = result.success ? asFields(result.data) : undefined;
+  const phrase = describe(fields, data);
+  if (!phrase) return null;
+
+  // The describer can override: a timeout fails softly but may still finish
+  // (pending), and some tools succeed without doing the work (failed).
+  const outcome: ActionOutcome = phrase.outcome
+    ?? (result.success && data?.['failed'] !== true ? 'done' : 'failed');
+
+  const verb = outcome === 'done' ? phrase.past : phrase.base;
+  const body = [verb, phrase.id, phrase.detail].filter(Boolean).join(' ');
+  const tail = phrase.suffix ? ` (${phrase.suffix})` : '';
+  const prefix = outcome === 'failed'
+    ? 'FAILED, not done: '
+    : outcome === 'partial'
+      ? 'FAILED partway, some of it done: '
+      : outcome === 'pending' ? 'started: ' : '';
+  return sanitizeActionText(`${prefix}${body}${tail}`);
+}
