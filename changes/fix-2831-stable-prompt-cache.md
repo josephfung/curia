@@ -1,3 +1,7 @@
+### Changed
+
+- **LLM provider** — optional `options.toolChoice` and `Message.cacheSegment` fields added. (#2831)
+
 ### Fixed
 
 - **Voice prompt cache** — clock, agenda and greeting text no longer re-write the cached system prompt on Anthropic. (#2831)

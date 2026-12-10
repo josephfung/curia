@@ -44,7 +44,8 @@ function turnMessages(opts: {
   const prompt = buildVoiceSystemPromptParts({
     identityBlock: 'You are Vera, Chief of Staff.',
     specialistRoster: "- @calendar: Manages the principal's calendar",
-    outboundContextBlock: null,
+    // Carries its own age, so it differs from turn to turn like the real block.
+    outboundContextBlock: opts.greeting ? null : `## Outbound context\nPlaced ${opts.at.toISOString()}.`,
     timeContextBlock: formatTimeContextBlock(TIMEZONE, opts.at),
     prioritiesBlock: opts.greeting ? null : PRIORITIES,
     agendaBlock: formatAgendaPromptBlock(
@@ -118,7 +119,9 @@ describe('voice prompt cache prefix (#2831)', () => {
     expect(tail[0]!.cache_control).toBeUndefined();
     expect(tail[0]!.text).toContain('## Current Date & Time');
     expect(tail[0]!.text).toContain(formatAgendaPromptBlock({ loaded: [], index: [], notes: { recap: true } }, TIMEZONE)!);
+    expect(tail[0]!.text).toContain('## Outbound context');
     expect(prefix).not.toContain('Current Date & Time');
+    expect(prefix).not.toContain('Outbound context');
     // Breakpoints: base and extended system blocks only (the tool list adds one more).
     expect(system.filter(b => b.cache_control !== undefined)).toHaveLength(2);
   });
