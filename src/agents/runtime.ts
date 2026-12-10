@@ -391,6 +391,9 @@ export interface AgentConfig {
    *  Injected into all agents — specialists need this too.
    *  See #786, #1950. */
   principalIdentities?: ChannelIdentity[];
+  /** The principal contact's canonical id. Unlike `principalIdentities` (verified, active
+   *  identities only, so possibly empty) it is set whenever a principal contact exists. */
+  principalContactId?: string;
   /**
    * `contacts.primary_email` for the principal. Read per turn so a post-boot
    * update is visible without restart. Null or omitted leaves the list unmarked.
@@ -598,6 +601,12 @@ export class AgentRuntime {
    * Drop this task's hold. Idempotent, and a no-op when the flag is off or this
    * task does not hold the lane (including a waiter that fail-opened).
    */
+  /** The principal contact's id: the configured canonical one, else the id on a loaded
+   *  verified identity (the list is empty when none is verified, so it cannot be the only source). */
+  private principalContactId(): string | undefined {
+    return this.config.principalContactId ?? this.config.principalIdentities?.[0]?.contactId;
+  }
+
   private releaseLane(taskEventId: string): void {
     const lanes = this.config.turnLanes;
     if (!lanes?.enabled) return;
@@ -1074,7 +1083,7 @@ export class AgentRuntime {
   ): Promise<{ key: string; block: string; contactIds: string[] } | null> {
     const source = this.config.recipientContext;
     if (!source || !WRITING_AGENT_IDS.has(this.config.agentId)) return null;
-    const principalContactId = this.config.principalIdentities?.[0]?.contactId;
+    const principalContactId = this.principalContactId();
     const ids = collectRecipientContactIds({ principalContactId, senderContactId, sendTargetIds, toolInputs, contextIds });
     // A background fill that finished since the last build changes the facts, not the ids.
     const key = `${ids.join(',')}${source.revision ? `@${source.revision()}` : ''}`;
@@ -2246,7 +2255,7 @@ export class AgentRuntime {
           logger.warn({ err, agentId, tool: toolName }, 'Recipient lookup for a send failed — holding only on the recipients its input names');
         }
       }
-      const principal = this.config.principalIdentities?.[0]?.contactId?.toLowerCase();
+      const principal = this.principalContactId()?.toLowerCase();
       // Only held ids the block can show: one the next block would drop is not held, so the
       // call does not wait for a block that will not carry it.
       const capacity = MAX_RECIPIENTS - (senderContactId ? 1 : 0); // the block's cap, less the sender
@@ -3460,7 +3469,7 @@ export class AgentRuntime {
             const resolvedIds = collectResolvedContactIds(result.data);
             // The principal's id is opt-in for the coordinator (spec 09): a specialist's lookup of
             // the principal must not hand it over in a delegate result, so it is dropped here.
-            const principalId = this.config.principalIdentities?.[0]?.contactId?.toLowerCase();
+            const principalId = this.principalContactId()?.toLowerCase();
             const looked = contactIdsInToolResult(toolCall.name, result.data)
               .filter((id) => id.toLowerCase() !== principalId);
             for (const id of looked) {

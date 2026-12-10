@@ -513,6 +513,9 @@ export function assembleAgent(agentConfig: AgentYamlConfig, ctx: AgentAssemblyCo
     // agentId, systemPrompt, and every field buildBaseSystemPrompt() reads — including
     // the coordinator-only gating. Decided in one place; see resolveSystemPromptSources.
     ...resolveSystemPromptSources(agentConfig, systemPrompt, ctx, reachToolNames),
+    // The principal contact's canonical id, which holds even when no verified identity is
+    // loaded (principalIdentities can be empty). Not a prompt input.
+    principalContactId: ctx.principalContactId,
     provider: binding.provider,
     resolvedModel: binding.resolvedModel,
     tier: binding.tier,

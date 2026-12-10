@@ -56,6 +56,24 @@ describe('SendRecipientResolver', () => {
     expect(await r.recipientsFor('email-send', { to: ids[0], cc: ids.slice(1).join(',') }, {})).toEqual(ids.slice(0, 7));
   });
 
+  it('reports one contact past the block cap on the address path too (#2881)', async () => {
+    const owners = Array.from({ length: 9 }, (_, i) => `00000000-0000-4000-8000-00000000010${i}`);
+    const byAddress = new Map(owners.map((id, i) => [`p${i}@example.test`, id]));
+    const r = resolver({
+      contactService: {
+        getIdentitiesForContact: async (id: string) =>
+          [...byAddress].filter(([, owner]) => owner === id).map(([address]) => ({
+            channel: 'email', channelIdentifier: address, status: 'active',
+          }) as Awaited<ReturnType<SendRecipientDeps['contactService']['getIdentitiesForContact']>>[number]),
+        getContact: async (id: string) => ({ id, kind: 'person' } as Contact),
+        resolveByChannelIdentity: async (_channel: string, address: string) =>
+          byAddress.has(address) ? ({ contactId: byAddress.get(address), verified: true } as Awaited<ReturnType<SendRecipientDeps['contactService']['resolveByChannelIdentity']>>) : null,
+      },
+    });
+    const ids = await r.recipientsFor('ceo-inbox-draft-compose', { to_addresses: [...byAddress.keys()] }, {});
+    expect(ids).toEqual(owners.slice(0, 7));
+  });
+
   it('maps raw addresses to contacts, never Curia or the principal', async () => {
     const ids = await resolver().recipientsFor('ceo-inbox-draft-compose', {
       to_addresses: ['sam@example.test', 'curia@example.test', 'avery@example.test', 'stranger@example.test'],
