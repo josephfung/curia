@@ -630,6 +630,11 @@ export interface YamlConfig {
        */
       turn_hold_ms?: number;
       /**
+       * Words a reply's first chunk needs before it goes to TTS at a clause
+       * boundary rather than a sentence end (#2831). Absent → VoiceRuntime's default; 0 → off.
+       */
+      first_clause_min_words?: number;
+      /**
        * Barge in on the STT's speech-onset event, before any words (#2401).
        * Absent → true.
        */
@@ -1337,6 +1342,12 @@ export function loadYamlConfig(configDir: string): YamlConfig {
   const turnHoldMs: unknown = config.channels?.voice?.turn_hold_ms;
   if (turnHoldMs !== undefined && (!Number.isInteger(turnHoldMs) || (turnHoldMs as number) < 0 || (turnHoldMs as number) > 5_000)) {
     throw new Error(`channels.voice.turn_hold_ms must be an integer from 0 to 5000, got: ${String(turnHoldMs)}`);
+  }
+  // Same local.yaml path (#2831). A string or fraction would never match a word count.
+  const firstClauseMinWords: unknown = config.channels?.voice?.first_clause_min_words;
+  if (firstClauseMinWords !== undefined
+    && (!Number.isInteger(firstClauseMinWords) || (firstClauseMinWords as number) < 0 || (firstClauseMinWords as number) > 50)) {
+    throw new Error(`channels.voice.first_clause_min_words must be an integer from 0 to 50, got: ${String(firstClauseMinWords)}`);
   }
   // Same local.yaml path (#2401). A string "false" would read as enabled.
   const bargeInOnSpeechStart: unknown = config.channels?.voice?.barge_in_on_speech_start;

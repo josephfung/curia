@@ -619,6 +619,29 @@ describe('VoiceTurnRunner latency telemetry (#2831)', () => {
     });
   });
 
+  it('hands the first clause to TTS early, with the configured minimum, and logs it as a clause', async () => {
+    const reply = 'Good morning, your first meeting is at nine, then lunch.';
+    const run = async (firstClauseMinWords?: number): Promise<{ spoken: string[]; first: Record<string, unknown> }> => {
+      const { info, logger: spyLogger } = spy();
+      const provider = new FakeStreamProvider([
+        [textDelta('Good morning, your first meeting is at nine, '), textDelta('then lunch.'), { type: 'message_end', content: reply, usage, provenance }],
+      ]);
+      const spoken: string[] = [];
+      const runner = new VoiceTurnRunner({
+        provider, model: 'm', logger: spyLogger, firstClauseMinWords, onSpeechText: async (t) => { spoken.push(t); },
+      });
+      await runner.runTurn({ messages: [{ role: 'user', content: 'hi' }], signal: new AbortController().signal });
+      return { spoken, first: logged(info, 'voice first chunk')[0]! };
+    };
+
+    // Default minimum: "Good morning" (2 words) is too short, so the clause runs to the second comma.
+    const byDefault = await run();
+    expect(byDefault.spoken).toEqual(['Good morning, your first meeting is at nine,', 'then lunch.']);
+    expect(byDefault.first).toMatchObject({ 'voice.first_chunk_boundary': 'clause' });
+    expect((await run(2)).spoken).toEqual(['Good morning,', 'your first meeting is at nine, then lunch.']);
+    expect((await run(0)).spoken).toEqual([reply]);
+  });
+
   it('names a first chunk that never reached a sentence boundary by what flushed it', async () => {
     const { info, logger: spyLogger } = spy();
     const provider = new FakeStreamProvider([

@@ -366,7 +366,9 @@ Voice emits structured pino fields for latency debugging:
 - `voice first chunk` (`info`, once per turn) — `voice.first_sentence_wait_ms`, from the first
   visible text to the first text handed to TTS, with `voice.first_chunk_chars` and
   `voice.first_chunk_boundary`. A chunk flushed at a terminal event also waits for the audit
-  publish.
+  publish. The first chunk goes to TTS at the first comma, semicolon, colon or dash once the
+  clause has `channels.voice.first_clause_min_words` words (default 4; 0 waits for the whole
+  sentence), and logs `boundary: clause`. Later chunks end at sentences.
 - `voice.tts_first_byte_ms` — TTS time to first audio frame.
 - `voice.barge_in_stop_ms` — time to stop assistant audio after barge-in.
 - `voice.barge_in_detect_ms` — for `trigger: speech_start`, speech onset to barge-in

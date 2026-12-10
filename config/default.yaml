@@ -44,6 +44,10 @@ channels:
     # Deepgram's 400 ms endpointing. Speech inside it joins the same turn (#2240).
     # Unset = the runtime default (350). Raise it if callers get cut off mid-thought.
     # turn_hold_ms: 350
+    # Start speaking a reply at its first comma, colon or dash once that clause has
+    # this many words, instead of waiting for the whole first sentence (#2831).
+    # Unset = the runtime default (4). 0 = wait for the sentence.
+    # first_clause_min_words: 4
     # Interrupt Curia as soon as Deepgram hears the caller start speaking, before
     # any words are transcribed (#2401). Guarded by the caller's level: Curia's own
     # echo sits well below it. Raise the threshold (toward 0) if echo or noise cuts
