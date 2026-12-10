@@ -80,6 +80,7 @@ import {
   collectRecipientContactIds,
   contactIdsInToolResult,
   RECIPIENT_CONTEXT_TIER,
+  RECIPIENT_ID_CANDIDATE_CAP,
   recipientIdsInToolInput,
   uuidsInBrief,
   WRITING_AGENT_IDS,
@@ -1605,6 +1606,10 @@ export class AgentRuntime {
     // An allowed_callers refusal is not: it is static config no go-ahead changes.
     // Distinct names, capped, so a looping specialist cannot grow the response.
     const gateRefusals: string[] = [];
+    // Contacts this task's contact tools returned (#2881). Reported on agent.response so a
+    // delegating writer's recipient block shows them before it writes. Capped like the
+    // block's candidate list.
+    const lookedUpContactIds: string[] = [];
     // Skills that returned success:false — surfaced to the scheduler as
     // last_run_context.failedSkills without flipping job health (#1830).
     // Cap to distinct skill names so a flailing DB/API loop cannot bloat the
@@ -3447,11 +3452,13 @@ export class AgentRuntime {
             // still carries <resolved_entities>) so the next turn can refresh
             // them. The in-turn registry is updated before the model can send.
             const resolvedIds = collectResolvedContactIds(result.data);
-            if (!recipientContextDropped && WRITING_AGENT_IDS.has(agentId)) {
-              const looked = contactIdsInToolResult(toolCall.name, result.data);
-              if (looked.length > 0) {
-                recipientContextIds = [...new Set([...looked, ...recipientContextIds])];
-              }
+            const looked = contactIdsInToolResult(toolCall.name, result.data);
+            for (const id of looked) {
+              if (lookedUpContactIds.length >= RECIPIENT_ID_CANDIDATE_CAP) break;
+              if (!lookedUpContactIds.includes(id)) lookedUpContactIds.push(id);
+            }
+            if (looked.length > 0 && !recipientContextDropped && WRITING_AGENT_IDS.has(agentId)) {
+              recipientContextIds = [...new Set([...looked, ...recipientContextIds])];
             }
             if (this.config.conversationEntities) {
               if (resolvedIds.length > 0) {
@@ -4239,6 +4246,7 @@ export class AgentRuntime {
       skillsCalled,
       ...(!isResponseError && { sends }),
       ...(!isResponseError && gateRefusals.length > 0 && { gateRefusals }),
+      ...(!isResponseError && lookedUpContactIds.length > 0 && { lookedUpContactIds: [...lookedUpContactIds] }),
       channelId: turnChannelId,
       ...(principalNote !== undefined && { principalNote }),
       ...failedSkillsPayload(),

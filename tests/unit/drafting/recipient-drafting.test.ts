@@ -310,6 +310,7 @@ describe('collectRecipientContactIds', () => {
 describe('contactIdsInToolResult (#2881)', () => {
   it.each([
     ['delegate', { response: `See ${ROBIN}.`, resolvedContactIds: [SAM.toUpperCase(), 'not-an-id'] }, [SAM]],
+    ['delegate', { response: 'Done.', lookedUpContactIds: [ROBIN] }, [ROBIN]],
     ['contact-lookup', { contacts: [{ contact_id: SAM, kg_node_id: ROBIN }], count: 1 }, [SAM]],
     ['contact-create', { contact_id: SAM, display_name: 'Sam' }, [SAM]],
     ['entity-context', { entities: [{ entityId: ROBIN, contact: { contactId: SAM } }], nodeless: [{ inputId: ROBIN, contactId: ROBIN }], unresolved: [] }, [SAM, ROBIN]],

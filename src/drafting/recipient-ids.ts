@@ -9,8 +9,9 @@
 // Context ids (#2881) are contacts the writer looked up this turn, so the block
 // reaches it before its first writing call instead of through a held send. They
 // are shown, never held on, and rank last. Sources are named: a contact tool's
-// result fields, a delegate's `resolvedContactIds`, and the ids in a delegated
-// brief, which the delegating agent wrote. A mail body or inbound text never is.
+// result fields, a delegate's `resolvedContactIds` and `lookedUpContactIds` (the
+// specialist's own contact-tool results), and the ids in a delegated brief, which
+// the delegating agent wrote. A mail body or inbound text never is.
 
 import { isUuid, UUID_PATTERN } from '../util/uuid.js';
 
@@ -82,7 +83,7 @@ export function contactIdsInToolResult(toolName: string, data: unknown): string[
   const raw: unknown[] = [];
   switch (toolName) {
     case 'delegate':
-      raw.push(...arrayField(record, 'resolvedContactIds'));
+      raw.push(...arrayField(record, 'resolvedContactIds'), ...arrayField(record, 'lookedUpContactIds'));
       break;
     case 'contact-lookup':
       raw.push(...arrayField(record, 'contacts').map((c) => objectField(c, 'contact_id')));
