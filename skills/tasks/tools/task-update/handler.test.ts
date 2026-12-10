@@ -611,3 +611,32 @@ describe('TaskUpdateHandler — the system inbox drain (SEC-L2)', () => {
     expect(taskRepo.getTask).not.toHaveBeenCalled();
   });
 });
+
+describe('TaskUpdateHandler email refs (#2920)', () => {
+  it('links a thread without changing any other field', async () => {
+    const addRefs = vi.fn().mockResolvedValue(true);
+    const taskRepo = makeTaskRepo({ addRefs, getTask: vi.fn().mockResolvedValue(makeTaskRow()) });
+    const result = await new TaskUpdateHandler().execute(makeCtx({ input: { task_id: VALID_UUID, thread_id: 't-1' }, taskRepo }));
+
+    expect(result.success).toBe(true);
+    expect(addRefs).toHaveBeenCalledWith(VALID_UUID, [{ kind: 'thread', id: 't-1' }]);
+    expect(taskRepo.updateTask).not.toHaveBeenCalled();
+  });
+
+  it('links the refs before a field update', async () => {
+    const addRefs = vi.fn().mockResolvedValue(true);
+    const taskRepo = makeTaskRepo({ addRefs });
+    await new TaskUpdateHandler().execute(makeCtx({ input: { task_id: VALID_UUID, message_id: 'm-1', priority: 70 }, taskRepo }));
+
+    expect(addRefs).toHaveBeenCalledWith(VALID_UUID, [{ kind: 'message', id: 'm-1' }]);
+    expect(taskRepo.updateTask).toHaveBeenCalledWith(VALID_UUID, expect.objectContaining({ priority: 70 }), 'coordinator');
+    expect(addRefs.mock.invocationCallOrder[0]!).toBeLessThan((taskRepo.updateTask as ReturnType<typeof vi.fn>).mock.invocationCallOrder[0]!);
+  });
+
+  it('reports a missing task when the link finds none', async () => {
+    const taskRepo = makeTaskRepo({ addRefs: vi.fn().mockResolvedValue(false) });
+    const result = await new TaskUpdateHandler().execute(makeCtx({ input: { task_id: VALID_UUID, thread_id: 't-1' }, taskRepo }));
+    expect(result).toEqual({ success: false, error: `Task not found: ${VALID_UUID}` });
+  });
+});
+

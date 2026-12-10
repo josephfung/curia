@@ -18,6 +18,7 @@ import {
 } from '../../../_shared/ceo-nylas-client.js';
 import { markdownToHtml } from '../../../../src/format/markdown-to-html.js';
 import { captureDraftSnapshot } from '../../../_shared/voice-learning-capture.js';
+import { linkDraftToTask, readDraftTaskId, type DraftLinkHint } from '../../../_shared/draft-task-link.js';
 import { parseRecipientReference } from '../../../../src/skills/_shared/recipient-reference.js';
 import {
   MAX_DRAFT_RECIPIENTS,
@@ -288,6 +289,14 @@ async function editRecipients(
  */
 export class CeoInboxDraftEditHandler implements ToolHandler {
   async execute(ctx: ToolContext): Promise<ToolResult> {
+    // Checked before any write, so a malformed task_id saves no draft (#2920).
+    const link = readDraftTaskId(ctx.input);
+    if ('error' in link) return { success: false, error: link.error };
+    const hint: DraftLinkHint = {};
+    return linkDraftToTask(ctx, await this.run(ctx, hint), link.taskId, hint);
+  }
+
+  private async run(ctx: ToolContext, hint: DraftLinkHint): Promise<ToolResult> {
     const input =
       ctx.input && typeof ctx.input === 'object' ? (ctx.input as Record<string, unknown>) : {};
 
@@ -380,7 +389,7 @@ export class CeoInboxDraftEditHandler implements ToolHandler {
     const client = picked.at.client;
 
     if (moveTarget !== undefined) {
-      return this.moveDraft(ctx, { source: picked.at, targetId: moveTarget, draftId, updates, lists, hasRecipients, markdownBody: hasBody ? String(input.body).trim() : undefined });
+      return this.moveDraft(ctx, { source: picked.at, targetId: moveTarget, draftId, updates, lists, hasRecipients, markdownBody: hasBody ? String(input.body).trim() : undefined, hint });
     }
 
     if (hasRecipients) {
@@ -423,6 +432,7 @@ export class CeoInboxDraftEditHandler implements ToolHandler {
         hasBody && typeof input.body === 'string' && input.body.trim()
           ? input.body.trim()
           : htmlToPlainText(draft.body);
+      hint.threadId = draft.threadId || undefined;
 
       // Best-effort voice-learning snapshot — fire-and-forget so it never adds latency to
       // the edit (#1421). captureDraftSnapshot logs its own failures and never rejects;
@@ -478,6 +488,8 @@ export class CeoInboxDraftEditHandler implements ToolHandler {
       lists: Record<RecipientField, string[]>;
       hasRecipients: boolean;
       markdownBody: string | undefined;
+      /** Receives the new draft's thread, for the task link (#2920). */
+      hint: DraftLinkHint;
     },
   ): Promise<ToolResult> {
     const { source, draftId, updates, lists } = args;
@@ -559,6 +571,7 @@ export class CeoInboxDraftEditHandler implements ToolHandler {
       return { success: false, error: `Failed to create the draft in the ${target.mailbox.label} mailbox. ${created} The original draft is unchanged in ${source.mailbox.label}.` };
     }
 
+    args.hint.threadId = created.threadId || undefined;
     // Best-effort voice-learning snapshot of the new draft, as for any edit.
     void captureDraftSnapshot(ctx, {
       draftId: created.id,

@@ -44,6 +44,7 @@ import { type ResumableCircuitState } from '../agents/resumable-circuit-breaker.
 import { isPgUniqueViolation } from '../agents/resumable-continuation.js';
 import type { PlanAdaptiveState } from '../agents/plan-adaptive-replan.js';
 import type { TaskEscalation } from '../agents/task-escalation.js';
+import { MAX_TASK_REFS, normalizeTaskRef, parseTaskRefs, taskRefContainment, type TaskRef } from './task-refs.js';
 
 // All SELECT / RETURNING clauses use this column list. Centralised so a schema
 // change only needs updating in one place.
@@ -121,6 +122,8 @@ export interface CreateTaskParams {
    * the turn needs before the model can activate anything.
    */
   activeSkills?: string[];
+  /** Drafts, threads and messages the task waits on (#2920). Invalid entries are dropped. */
+  refs?: TaskRef[];
 }
 
 /**
@@ -167,6 +170,8 @@ export interface ListTasksFilters {
   statuses?: string[];
   owner?: string;
   tag?: string;
+  /** Only tasks whose refs include this kind + id (#2920). */
+  ref?: TaskRef;
   parentTaskId?: string;
   dueBefore?: Date;
   /** Only rows last updated strictly after this instant. For a terminal task that is
@@ -223,6 +228,23 @@ export interface TaskListRow extends TaskRow {
    *  for a person. A running wake that has not deferred a next wake has a null nextWakeAt,
    *  so without this a mid-run task reads as stalled. */
   wakeState: TaskWakeState | null;
+  /** Drafts, threads and messages the task waits on (#2920). */
+  refs: TaskRef[];
+}
+
+/** Valid, de-duplicated refs within MAX_TASK_REFS, for a write. */
+function refsForWrite(refs: readonly TaskRef[] | undefined): TaskRef[] {
+  const out: TaskRef[] = [];
+  const seen = new Set<string>();
+  for (const r of refs ?? []) {
+    const ref = normalizeTaskRef(r);
+    if (!ref) continue;
+    const key = `${ref.kind}:${ref.id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(ref);
+  }
+  return out.slice(0, MAX_TASK_REFS);
 }
 
 // Terminal statuses: no transitions out of these.
@@ -313,6 +335,7 @@ export class TaskRepo {
       escalation,
       wakePayload,
       activeSkills,
+      refs,
     } = params;
 
     const resolvedCreatedBy = createdBy ?? agentId;
@@ -340,10 +363,10 @@ export class TaskRepo {
       INSERT INTO tasks (
         agent_id, title, intent_anchor, description, status, progress, error_budget,
         owner, parent_task_id, blocked_by_task_id, priority, due_at, tags,
-        waiting_on_contact_id, waiting_on_text, source, source_agent_id, created_by, originator
+        waiting_on_contact_id, waiting_on_text, source, source_agent_id, created_by, originator, refs
       )
       VALUES ($1, $2, $3, $4, $19, $18::jsonb, $17::jsonb,
-              $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::jsonb)
+              $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::jsonb, $20::jsonb)
       RETURNING ${TASK_COLUMNS}
     `;
     const taskParams: unknown[] = [
@@ -366,6 +389,7 @@ export class TaskRepo {
       errorBudgetJson,
       progressJson, // $18 — seeded progress (notes + optional escalation block)
       status,       // $19 — initial status
+      JSON.stringify(refsForWrite(refs)), // $20 — artifact refs (#2920)
     ];
 
     let row: DbTaskRow;
@@ -387,26 +411,26 @@ export class TaskRepo {
           INSERT INTO tasks (
             agent_id, title, intent_anchor, description, status, progress, error_budget,
             owner, parent_task_id, blocked_by_task_id, priority, due_at, tags,
-            waiting_on_contact_id, waiting_on_text, source, source_agent_id, created_by, originator
+            waiting_on_contact_id, waiting_on_text, source, source_agent_id, created_by, originator, refs
           )
           VALUES ($1, $2, $3, $4, $19, $18::jsonb, $17::jsonb,
-                  $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::jsonb)
+                  $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::jsonb, $20::jsonb)
           RETURNING ${TASK_COLUMNS}
         ),
         _wake_job AS (
           INSERT INTO scheduled_jobs (agent_id, run_at, task_payload, status, next_run_at, created_by, timezone, task_id, originator)
-          SELECT $20, $21, $24::jsonb, 'pending', $21, $22, $23, new_task.id, new_task.originator
+          SELECT $21, $22, $25::jsonb, 'pending', $22, $23, $24, new_task.id, new_task.originator
           FROM new_task
         )
         SELECT * FROM new_task
       `;
       const { rows } = await this.pool.query(cteSql, [
-        ...taskParams,     // $1–$19 (taskParams[17] = $18 = seeded progress, $19 = status)
-        agentId,           // $20 — scheduled_jobs.agent_id
-        wakeAt,            // $21 — run_at / next_run_at
-        resolvedCreatedBy, // $22 — created_by
-        this.timezone,     // $23 — timezone
-        // $24 — default envelope, or a delegation-retry envelope (#1893).
+        ...taskParams,     // $1–$20 (taskParams[17] = $18 = seeded progress, $19 = status, $20 = refs)
+        agentId,           // $21 — scheduled_jobs.agent_id
+        wakeAt,            // $22 — run_at / next_run_at
+        resolvedCreatedBy, // $23 — created_by
+        this.timezone,     // $24 — timezone
+        // $25 — default envelope, or a delegation-retry envelope (#1893).
         JSON.stringify(wakePayload ?? { type: 'task-wake' }),
       ]);
       row = rows[0] as DbTaskRow | undefined
@@ -437,6 +461,37 @@ export class TaskRepo {
 
     this.logger.info({ taskId: task.id, title: task.title }, 'task-repo: created task');
     return task;
+  }
+
+  /**
+   * Add artifact refs to a task (#2920), keeping the ones it has. Duplicates (same kind and
+   * id) are dropped, and the stored list keeps the newest MAX_TASK_REFS. Refs only record
+   * what a task waits on, so this does not move updated_at. Returns false when no task has
+   * the id.
+   */
+  async addRefs(taskId: string, refs: readonly TaskRef[]): Promise<boolean> {
+    // One statement, so two concurrent adds both land: the second re-reads the row the
+    // first wrote. A ref already stored keeps its place; new ones follow. Past the cap the
+    // oldest go, since a task's latest drafts and threads are the ones still in play.
+    const result = await this.pool.query(
+      `UPDATE tasks
+          SET refs = COALESCE((
+                SELECT jsonb_agg(c.r ORDER BY c.ord)
+                  FROM (
+                    SELECT d.r, d.ord
+                      FROM (
+                        SELECT DISTINCT ON (e.r ->> 'kind', e.r ->> 'id') e.r, e.ord
+                          FROM jsonb_array_elements(tasks.refs || $2::jsonb) WITH ORDINALITY AS e(r, ord)
+                         ORDER BY e.r ->> 'kind', e.r ->> 'id', e.ord
+                      ) d
+                     ORDER BY d.ord DESC
+                     LIMIT $3
+                  ) c
+              ), '[]'::jsonb)
+        WHERE id = $1`,
+      [taskId, JSON.stringify(refsForWrite(refs)), MAX_TASK_REFS],
+    );
+    return (result.rowCount ?? 0) > 0;
   }
 
   /**
@@ -477,7 +532,7 @@ export class TaskRepo {
    * Joins with scheduled_jobs to include the next pending wake-up time.
    */
   async listTasks(filters: ListTasksFilters = {}): Promise<TaskListRow[]> {
-    const { statuses, owner, tag, parentTaskId, dueBefore, updatedAfter, createdBy, cursor, limit = 25 } = filters;
+    const { statuses, owner, tag, ref, parentTaskId, dueBefore, updatedAfter, createdBy, cursor, limit = 25 } = filters;
 
     const conditions: string[] = [];
     const queryParams: unknown[] = [];
@@ -494,6 +549,11 @@ export class TaskRepo {
     if (tag) {
       conditions.push(`$${idx++} = ANY(t.tags)`);
       queryParams.push(tag);
+    }
+    if (ref) {
+      // Containment on kind + id only: the mailbox label is informational (#2920).
+      conditions.push(`t.refs @> $${idx++}::jsonb`);
+      queryParams.push(taskRefContainment(ref));
     }
     if (parentTaskId) {
       conditions.push(`t.parent_task_id = $${idx++}`);
@@ -546,6 +606,7 @@ export class TaskRepo {
         t.error_budget, t.conversation_id, t.created_at, t.updated_at, t.owner,
         t.waiting_on_contact_id, t.waiting_on_text, t.parent_task_id, t.blocked_by_task_id,
         t.priority, t.due_at, t.source, t.source_agent_id, t.created_by, t.tags, t.originator,
+        t.refs,
         (
           SELECT COALESCE(sj.deferred_wake_at, sj.run_at)
             FROM scheduled_jobs sj
@@ -579,10 +640,11 @@ export class TaskRepo {
     `;
 
     const { rows } = await this.pool.query(sql, queryParams);
-    return (rows as Array<DbTaskRow & { next_wake_at: string | null; wake_state: TaskWakeState | null }>).map(r => ({
+    return (rows as Array<DbTaskRow & { next_wake_at: string | null; wake_state: TaskWakeState | null; refs: unknown }>).map(r => ({
       ...mapTaskRow(r),
       nextWakeAt: r.next_wake_at,
       wakeState: r.wake_state ?? null,
+      refs: parseTaskRefs(r.refs),
     }));
   }
 

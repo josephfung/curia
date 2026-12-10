@@ -13,7 +13,8 @@
     "cc_addresses": "string[]? (CC addresses of people who are not contacts, same rule as to_addresses)",
     "attachments": "object[]? (file attachments — array of {file_url: string, filename: string, content_type: string}. file_url must be a file:// URL from ceo-inbox-download-attachment or similar. Max 10 attachments, 20 MB total.)",
     "topic_matches_account": "boolean? (true if the topic plainly belongs to that account)",
-    "mailbox": "string? (Mailbox id. Required once there are several accounts; choose per the description.)"
+    "mailbox": "string? (Mailbox id. Required once there are several accounts; choose per the description.)",
+    "task_id": "string? (UUID of the task this draft serves, from your brief or task wake; links the draft to it)"
   },
   "outputs": {
     "draft_id": "string (Nylas draft ID)",
@@ -28,5 +29,5 @@
   "permissions": [],
   "secrets": [],
   "timeout": 30000,
-  "capabilities": ["workingDocs", "principalMailboxes"]
+  "capabilities": ["workingDocs", "principalMailboxes", "taskRepo"]
 }

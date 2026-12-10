@@ -7,6 +7,7 @@ import { markdownToHtml } from '../../../../src/format/markdown-to-html.js';
 import { parseAttachmentInputs } from '../../../_shared/parse-attachments.js';
 import { readAttachmentFiles, MAX_ATTACHMENT_BYTES } from '../../../../src/skills/_shared/read-attachments.js';
 import { captureDraftSnapshot } from '../../../_shared/voice-learning-capture.js';
+import { linkDraftToTask, readDraftTaskId, type DraftLinkHint } from '../../../_shared/draft-task-link.js';
 import { isSpamOrTrash } from '../../../_shared/mail-folders.js';
 import type { NylasMessage } from '../../../../src/channels/email/nylas-client.js';
 import { firstMessageId } from '../../../_shared/triage-listing.js';
@@ -185,6 +186,14 @@ async function earlierDraftOnOtherCopy(
 
 export class CeoInboxDraftReplyHandler implements ToolHandler {
   async execute(ctx: ToolContext): Promise<ToolResult> {
+    // Checked before any write, so a malformed task_id saves no draft (#2920).
+    const link = readDraftTaskId(ctx.input);
+    if ('error' in link) return { success: false, error: link.error };
+    const hint: DraftLinkHint = {};
+    return linkDraftToTask(ctx, await this.run(ctx, hint), link.taskId, hint);
+  }
+
+  private async run(ctx: ToolContext, hint: DraftLinkHint): Promise<ToolResult> {
     const input =
       ctx.input && typeof ctx.input === 'object' ? (ctx.input as Record<string, unknown>) : {};
 
@@ -246,6 +255,7 @@ export class CeoInboxDraftReplyHandler implements ToolHandler {
       // Fetch the original message to compute reply-all recipients.
       // Reply-all: original sender → to, original to + cc (minus self) → cc.
       let original = await client.getMessage(replyToMessageId);
+      hint.threadId = original.threadId || undefined;
 
       // Guard: without a sender we have no valid To address — fail rather than
       // silently creating a draft addressed to the placeholder 'unknown'.
@@ -320,6 +330,7 @@ export class CeoInboxDraftReplyHandler implements ToolHandler {
           mbx = mailboxFields(redirect.at.mailbox);
           selfEmail = redirect.at.mailbox.address.toLowerCase();
           original = redirect.original;
+          hint.threadId = original.threadId || undefined;
           replyId = redirect.original.id;
         } else if (redirect.kind === 'fallback') {
           mbx = { ...mbx, reply_mailbox_fallback: true, reply_mailbox_note: redirect.reason };

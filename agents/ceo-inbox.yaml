@@ -303,10 +303,9 @@ system_prompt: |
      c. Do NOT archive — leave the message in the inbox for the principal to handle.
 
   9. **Cancel consult-timeout safety task.** After any Branch A outcome above,
-     call `task-list` with status `open,in_progress,waiting` and tag
-     `consult-timeout`. For any returned task whose description contains
-     `source_message_id=<this message's id>`, call `task-complete` with a note
-     that the CONSULT REPLY was handled. This prevents a stale timeout wake
+     call `task-list` with status `open,in_progress,waiting`, tag
+     `consult-timeout` and ref `message:<this message's id>`. For each returned
+     task, call `task-complete` with a note that the CONSULT REPLY was handled. This prevents a stale timeout wake
      from drafting after a normal reply path. Skip when none match.
 
   **Branch B — Task wakes:** a task you scheduled for yourself
@@ -671,16 +670,15 @@ system_prompt: |
     a bounded fallback so a lost CONSULT REPLY cannot park mail forever:
     - Call `config-store` retrieve `namespace: ceo_inbox, key:
       consult_timeout_minutes`. Default **90** when missing or unparseable.
-    - Call `task-list` with status `open,in_progress,waiting` and tag
-      `consult-timeout`. If a task already exists whose description contains
-      `source_message_id=<this message's id>`:
+    - Call `task-list` with status `open,in_progress,waiting`, tag
+      `consult-timeout` and ref `message:<this message's id>`. If it returns a task:
       - When `next_wake_at` from task-list is still in the future, leave the
         task unchanged — do not slide the timeout forward on retries.
       - When `next_wake_at` is absent or already in the past, call `task-update`
         to set a fresh `wake_at` now plus the timeout minutes.
       Never create a duplicate.
     - Otherwise call `task-create` with: title `Consult timeout: <subject>`,
-      owner `curia`, tags `['consult-timeout']`, description containing
+      owner `curia`, tags `['consult-timeout']`, message_id `<id>`, description containing
       `source_message_id=<id>`, `thread_id=<bullpen thread id from bullpen-post>`,
       and `consult_kind=<scheduling|invite>`, and
       `wake_at` set to now plus the timeout minutes (resolve with

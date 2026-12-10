@@ -94,6 +94,7 @@ Each ADR follows the [Nygard format](https://adr.github.io/):
 | [070](070-skills-load-on-demand.md) | Skills load on demand — skill pins list name + description; body and member tools load on activation; append-only delivery; `skill_loading` switch removed; updates ADR-031/032 Tier 0 and ADR-046's budget (#2764) | Accepted |
 | [071](071-retire-executive-profile-for-writing-style-document.md) | Retire the executive profile — the principal's voice lives in the pinned, agent-writable `/shared/principal/writing-style.md`; boot migration converts profiles; `ToolContext.executiveProfileService` removed; supersedes ADR-029 in part (#2838) | Accepted |
 | [072](072-specialists-reach-the-principal-through-the-coordinator.md) | Specialists reach the principal through the coordinator — a `bullpen-post` asking it to send, not a pinned send skill; scheduled runs and refusals name that route (#2822) | Accepted |
+| [073](073-tasks-carry-structured-artifact-refs.md) | Tasks carry structured artifact refs — a `refs` JSONB column of drafts, threads and messages, written by code from tool results; one open task per email thread (#2920) | Accepted |
 
 ## Adding new ADRs
 

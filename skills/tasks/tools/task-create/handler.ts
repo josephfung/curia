@@ -23,6 +23,7 @@ import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skill
 import type { TaskOriginator } from '../../../../src/contacts/types.js';
 import type { TaskEscalation } from '../../../../src/agents/task-escalation.js';
 import { toLocalIso, formatDisplayTimezone } from '../../../../src/time/timestamp.js';
+import { ACTIVE_TASK_STATUSES, emailRefsFromInput } from '../../../../src/db/task-refs.js';
 import {
   BLOCKED_BY_TASK_ID_ERROR,
   PARENT_TASK_ID_ERROR,
@@ -74,6 +75,8 @@ export class TaskCreateHandler implements ToolHandler {
       resumable?: boolean;
       progress_note?: string;
       escalation_json?: string;
+      thread_id?: string;
+      message_id?: string;
     };
 
     if (!input.title || typeof input.title !== 'string' || !input.title.trim()) {
@@ -118,6 +121,8 @@ export class TaskCreateHandler implements ToolHandler {
       WAITING_ON_CONTACT_ID_ERROR,
     );
     if (!waitingRef.ok) return { success: false, error: waitingRef.error };
+    const refs = emailRefsFromInput(input);
+    if (!Array.isArray(refs)) return { success: false, error: refs.error };
 
     // Optional structured escalation block (#1267) — seeded onto progress.escalation. Carried
     // as a JSON string to keep the input schema primitive. Malformed JSON is non-fatal: the
@@ -240,6 +245,45 @@ export class TaskCreateHandler implements ToolHandler {
         return { success: false, error: contactNotFoundError(waitingRef.id) };
       }
 
+      const tz = ctx.timezone;
+      const displayTimezone = tz ? formatDisplayTimezone(tz, new Date()) : 'UTC';
+
+      // One open task per email thread (#2920): a reply on a thread another agent already
+      // tracks updates that task rather than filing a second one. The message ref is still
+      // added, so the existing task records this message too.
+      const threadRef = refs.find((r) => r.kind === 'thread');
+      if (threadRef) {
+        const [existing] = await ctx.taskRepo.listTasks({
+          statuses: [...ACTIVE_TASK_STATUSES],
+          ref: threadRef,
+          limit: 1,
+        });
+        if (existing) {
+          await ctx.taskRepo.addRefs(existing.id, refs);
+          ctx.log.info(
+            { taskId: existing.id, threadId: threadRef.id, title: input.title },
+            'task-create: an open task already tracks this thread — returning it',
+          );
+          return {
+            success: true,
+            data: {
+              task_id: existing.id,
+              title: existing.title,
+              status: existing.status,
+              owner: existing.owner,
+              priority: existing.priority,
+              due_at: existing.dueAt
+                ? toLocalIso(Math.floor(new Date(existing.dueAt).getTime() / 1000), tz)
+                : null,
+              tags: existing.tags,
+              existing: true,
+              note: 'An open task already tracks this email thread, so none was created. Update this task (task-update) instead.',
+              displayTimezone,
+            },
+          };
+        }
+      }
+
       ctx.log.info(
         { title: input.title, owner: input.owner ?? 'curia', owningAgentId, creatorAgentId },
         'Creating task',
@@ -277,9 +321,9 @@ export class TaskCreateHandler implements ToolHandler {
         // last_progress_note is non-empty and the digest renders real content.
         progressNote: seededProgressNote,
         escalation,
+        refs,
       });
 
-      const tz = ctx.timezone;
       const dueAtDisplay = task.dueAt
         ? toLocalIso(Math.floor(new Date(task.dueAt).getTime() / 1000), tz)
         : null;
@@ -299,7 +343,7 @@ export class TaskCreateHandler implements ToolHandler {
           due_at: dueAtDisplay,
           tags: task.tags,
           created_at: createdAtDisplay,
-          displayTimezone: tz ? formatDisplayTimezone(tz, new Date()) : 'UTC',
+          displayTimezone,
         },
       };
     } catch (err) {

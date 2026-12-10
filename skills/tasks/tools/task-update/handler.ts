@@ -10,6 +10,7 @@ import type { TaskRow } from '../../../../src/db/queries/tasks.js';
 import { hasSystemLineage } from '../../../../src/contacts/principal.js';
 import { toLocalIso, formatDisplayTimezone } from '../../../../src/time/timestamp.js';
 import { isUuid } from '../../../../src/util/uuid.js';
+import { emailRefsFromInput } from '../../../../src/db/task-refs.js';
 import { dedupReviewRoute, dedupRouteTag, routeFromTags } from '../../../../src/contacts/dedup-routing.js';
 import { pairKeyFromDedupTask } from '../../../../src/contacts/dedup-pair-key.js';
 import { SPECIALIST_DECLINE_TAG } from '../../../../src/agents/specialist-decline.js';
@@ -87,6 +88,8 @@ export class TaskUpdateHandler implements ToolHandler {
       tags?: string[];
       progress_note?: string;
       blocked_by_task_id?: string | null;
+      thread_id?: string;
+      message_id?: string;
     };
 
     if (!input.task_id || typeof input.task_id !== 'string') {
@@ -147,10 +150,14 @@ export class TaskUpdateHandler implements ToolHandler {
     }
 
     // Require at least one field to update.
-    const hasUpdate = input.status !== undefined || input.priority !== undefined
+    const refs = emailRefsFromInput(input);
+    if (!Array.isArray(refs)) return { success: false, error: refs.error };
+
+    const hasFieldUpdate = input.status !== undefined || input.priority !== undefined
       || input.owner !== undefined || input.due_at !== undefined
       || input.wake_at !== undefined || input.tags !== undefined
       || input.progress_note !== undefined || blockerUpdate.present;
+    const hasUpdate = hasFieldUpdate || refs.length > 0;
 
     if (!hasUpdate) {
       return { success: false, error: 'At least one field to update must be provided' };
@@ -262,11 +269,14 @@ export class TaskUpdateHandler implements ToolHandler {
       };
       if (blockerUpdate.present) updates.blockedByTaskId = blockerUpdate.id;
 
-      const updated = await ctx.taskRepo.updateTask(
-        input.task_id,
-        updates,
-        ctx.agentId,
-      );
+      // Refs first (#2920): they record what the task waits on, and a later field update
+      // that fails (a terminal status, say) must not leave the link unrecorded.
+      if (refs.length > 0 && !(await ctx.taskRepo.addRefs(input.task_id, refs))) {
+        return { success: false, error: `Task not found: ${input.task_id}` };
+      }
+      const updated = hasFieldUpdate
+        ? await ctx.taskRepo.updateTask(input.task_id, updates, ctx.agentId)
+        : await ctx.taskRepo.getTask(input.task_id);
 
       if (!updated) {
         return { success: false, error: `Task not found: ${input.task_id}` };

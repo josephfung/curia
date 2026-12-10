@@ -1,6 +1,6 @@
 {
   "name": "task-list",
-  "description": "List tasks from the backlog. Filter by status (comma-separated: open,in_progress,blocked,waiting,done,cancelled), owner (curia/ceo/external), tag, parent task, or due-before date. Returns up to 25 tasks by default, sorted by priority then due date. Each result has next_wake_at and wake_state (wake job status). Before promising a follow-up or later action in a send, make sure a task backs it: reuse an open one, else activate tasks and task-create.",
+  "description": "List backlog tasks. Filter by status (comma-separated: open,in_progress,blocked,waiting,done,cancelled), owner (curia/ceo/external), tag, email ref (thread:, draft: or message:<id>), parent task, or due-before date. Returns up to 25 by default, by priority then due date. Each result has next_wake_at, wake_state and last_progress_note with its age (may be stale). Before promising a follow-up or later action in a send, make sure a task backs it: reuse an open one, else activate tasks and task-create.",
   "version": "0.2.1",
   "sensitivity": "normal",
   "action_risk": "none",
@@ -10,6 +10,7 @@
     "tag": "string?",
     "parent_task_id": "string?",
     "due_before": "timestamp?",
+    "ref": "string?",
     "limit": "number?"
   },
   "outputs": {

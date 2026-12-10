@@ -14,7 +14,8 @@
     "subject": "string? (new subject line)",
     "body": "string? (new email body; markdown supported, converted to HTML automatically)",
     "move_to_mailbox": "string? (Mailbox id to move the draft to when it is in the wrong account. Not with attachments.)",
-    "mailbox": "string? (Mailbox id. Omit unless the principal named an account; Curia finds the right one.)"
+    "mailbox": "string? (Mailbox id. Omit unless the principal named an account; Curia finds the right one.)",
+    "task_id": "string? (UUID of the task this draft serves, from your brief or task wake; links the draft to it)"
   },
   "outputs": {
     "draft_id": "string (Nylas draft ID)",
@@ -31,5 +32,5 @@
   "permissions": [],
   "secrets": [],
   "timeout": 20000,
-  "capabilities": ["workingDocs", "principalMailboxes"]
+  "capabilities": ["workingDocs", "principalMailboxes", "taskRepo"]
 }

@@ -8,6 +8,7 @@ import { markdownToHtml } from '../../../../src/format/markdown-to-html.js';
 import { parseAttachmentInputs } from '../../../_shared/parse-attachments.js';
 import { readAttachmentFiles, MAX_ATTACHMENT_BYTES } from '../../../../src/skills/_shared/read-attachments.js';
 import { captureDraftSnapshot } from '../../../_shared/voice-learning-capture.js';
+import { linkDraftToTask, readDraftTaskId, type DraftLinkHint } from '../../../_shared/draft-task-link.js';
 import { PRINCIPAL_RECIPIENT_ALIAS, parseRecipientReference } from '../../../../src/skills/_shared/recipient-reference.js';
 import {
   MAX_DRAFT_RECIPIENTS,
@@ -118,6 +119,14 @@ export class CeoInboxDraftComposeHandler implements ToolHandler {
   }
 
   async execute(ctx: ToolContext): Promise<ToolResult> {
+    // Checked before any write, so a malformed task_id saves no draft (#2920).
+    const link = readDraftTaskId(ctx.input);
+    if ('error' in link) return { success: false, error: link.error };
+    const hint: DraftLinkHint = {};
+    return linkDraftToTask(ctx, await this.run(ctx, hint), link.taskId, hint);
+  }
+
+  private async run(ctx: ToolContext, hint: DraftLinkHint): Promise<ToolResult> {
     // With more than one live mailbox a new message must say which account it leaves from:
     // no `mailbox` returns the evidence for the model to choose with (D5), after the
     // recipients are resolved. With one mailbox: no evidence, and the result names the account.
@@ -253,6 +262,7 @@ export class CeoInboxDraftComposeHandler implements ToolHandler {
         { draftId: draft.id, subject: draft.subject },
         'ceo-inbox-draft-compose: draft created',
       );
+      hint.threadId = draft.threadId || undefined;
 
       // Best-effort voice-learning snapshot — fire-and-forget so working-document I/O
       // never adds latency to draft creation (#1421). captureDraftSnapshot logs its own

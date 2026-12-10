@@ -1,6 +1,6 @@
 {
   "name": "task-create",
-  "description": "Create a new task in the backlog. Provide a title and optionally description, owner (ceo when the principal must act, curia when it is yours to advance, external when waiting on someone else), priority (0-100), source (ceo/agent/scheduler/coordinator), due date, tags, parent task, blocked-by task, waiting-on contact, and an intent anchor. source is the kind of origin, not which agent or job created the task — the calling agent is recorded automatically as source_agent_id. Do not pass an agent name, job id, or agent:... identifier; omit source to let the runtime derive it. When wake_at is set, schedules a one-shot wake-up for this task at that time. Set target_agent_id to assign the task (and its wake-up) to another agent — e.g. the coordinator scheduling a debrief task for the meeting-debrief specialist. Set progress_note to seed the task's first progress note (it becomes the row's last progress note, surfaced in the digest).",
+  "description": "Create a new task in the backlog. Provide a title and optionally description, owner (ceo when the principal must act, curia when it is yours to advance, external when waiting on someone else), priority (0-100), source (ceo/agent/scheduler/coordinator), due date, tags, parent task, blocked-by task, waiting-on contact, and an intent anchor. source is the kind of origin, not which agent or job created the task — the calling agent is recorded automatically as source_agent_id. Do not pass an agent name, job id, or agent:... identifier; omit source to let the runtime derive it. When wake_at is set, schedules a one-shot wake-up for this task at that time. Set target_agent_id to assign the task (and its wake-up) to another agent — e.g. the coordinator scheduling a debrief task for the meeting-debrief specialist. Set progress_note to seed the task's first progress note (it becomes the row's last progress note, surfaced in the digest). For an email, pass thread_id and message_id: an open task on that thread is returned (existing: true), not duplicated.",
   "version": "0.4.4",
   "sensitivity": "normal",
   "action_risk": "low",
@@ -17,11 +17,13 @@
     "waiting_on_contact_id": "string? (contact UUID; omit if none)",
     "waiting_on_text": "string?",
     "intent_anchor": "string?",
-    "source": "string? (one of: ceo, agent, scheduler, coordinator — the kind of origin, not which agent. The calling agent is recorded automatically as source_agent_id. Do not pass an agent name, job id, or agent:... identifier. Omit to let the runtime derive it.)",
+    "source": "string? (one of: ceo, agent, scheduler, coordinator — not which agent; that is recorded as source_agent_id. Omit to derive it.)",
     "target_agent_id": "string?",
     "resumable": "boolean?",
     "progress_note": "string?",
-    "escalation_json": "string?"
+    "escalation_json": "string?",
+    "thread_id": "string?",
+    "message_id": "string?"
   },
   "outputs": {
     "task_id": "string",
@@ -31,7 +33,9 @@
     "priority": "number",
     "due_at": "string?",
     "tags": "string[]",
-    "created_at": "string",
+    "created_at": "string?",
+    "existing": "boolean?",
+    "note": "string?",
     "displayTimezone": "string"
   },
   "permissions": [],
