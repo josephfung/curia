@@ -122,8 +122,10 @@ const AUTO_REPLY_PLACEHOLDER = new RegExp(`^${TASK_WAKE_REPLY_PLACEHOLDER_PREFIX
  * status claim of its own: it raises only an entry that is the newest on its subject and task
  * (a newer entry sharing either key is the current state, even when only the older one asked),
  * waits on a real expected answer (not the auto-generated routing placeholder), has no message
- * back from a recipient (only a non-principal's message is recorded on an entry, so this does
- * not show the principal answered: the block says "you asked", never "still waiting"), and is under GREETING_OPEN_QUESTION_MAX_AGE_HOURS old.
+ * back from a recipient, and is under GREETING_OPEN_QUESTION_MAX_AGE_HOURS old.
+ *
+ * Only a non-principal's message is recorded on an entry, so "no reply" does not show the
+ * principal answered: the block says "you asked", never "still waiting".
  */
 export function selectGreetingOpenQuestions(
   entries: readonly OutboundContextRow[],
