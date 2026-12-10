@@ -80,6 +80,7 @@ describeIf('working memory action records (Postgres, #2914)', () => {
     expect(history[1]).toEqual({
       role: 'system',
       content: `${SUMMARY_ACTIONS_HEADER}\n- created task t1 "Follow up", wake 16:00`,
+      actionRecord: true,
     });
   });
 });

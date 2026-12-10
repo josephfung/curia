@@ -135,6 +135,7 @@ const DESCRIBERS: Record<string, Describer> = {
     id: idOf(input['job_id']),
   }),
   'signal-send': (input) => ({ past: 'sent a Signal message', base: 'send a Signal message', detail: recipient(input) }),
+  'slack-send': (input) => ({ past: 'sent a Slack message', base: 'send a Slack message', detail: recipient(input) }),
   'sms-send': (input) => ({ past: 'sent an SMS', base: 'send an SMS', detail: recipient(input) }),
   'email-send': (input) => ({ past: 'sent an email', base: 'send an email', detail: sendTo(input) }),
   'email-reply': (input) => ({
@@ -173,9 +174,11 @@ const DESCRIBERS: Record<string, Describer> = {
     // The tool succeeds without placing a hold when holds are off or the slot is too far out.
     ...(data?.['held'] === false && { outcome: 'failed' as const }),
   }),
-  'memory-store': (input) => ({
+  'memory-store': (input, data) => ({
     past: 'stored a fact',
     base: 'store a fact',
+    // A rate-limited call succeeds without storing anything.
+    ...(data?.['stored'] === false && { outcome: 'failed' as const }),
     detail: join(quoted(input['entity'], 60) && `about ${quoted(input['entity'], 60)}`, field('field', input['field'], WORD)),
   }),
   'contact-create': (input, data) => ({
@@ -253,11 +256,6 @@ function specialistActions(value: unknown): string | undefined {
   return more > 0 ? `${shown}; and ${more} more` : shown;
 }
 
-/** Whether this tool's calls go into the action record. */
-export function recordsTurnAction(toolName: string): boolean {
-  return Object.hasOwn(DESCRIBERS, toolName);
-}
-
 /**
  * The action line for one tool call, or null for a tool that is not recorded
  * (read-only tools, and anything not listed above).
@@ -268,9 +266,9 @@ export function recordsTurnAction(toolName: string): boolean {
 export function turnActionLine(
   toolName: string,
   input: unknown,
-  result: { success: boolean; data?: unknown },
+  result: { success: boolean; data?: unknown; error?: string },
 ): string | null {
-  if (!recordsTurnAction(toolName)) return null;
+  if (!Object.hasOwn(DESCRIBERS, toolName)) return null;
   const describe = DESCRIBERS[toolName]!;
   const fields = asFields(input) ?? {};
   const data = result.success ? asFields(result.data) : undefined;
@@ -279,8 +277,10 @@ export function turnActionLine(
 
   // The describer can override: a timeout fails softly but may still finish
   // (pending), and some tools succeed without doing the work (failed).
+  // A call that timed out may still have taken effect: unknown, not failed.
+  const timedOut = !result.success && typeof result.error === 'string' && /timed out after \d+ms/.test(result.error);
   const outcome: ActionOutcome = phrase.outcome
-    ?? (result.success && data?.['failed'] !== true ? 'done' : 'failed');
+    ?? (timedOut ? 'pending' : result.success && data?.['failed'] !== true ? 'done' : 'failed');
 
   const verb = outcome === 'done' ? phrase.past : phrase.base;
   const body = [verb, phrase.id, phrase.detail].filter(Boolean).join(' ');

@@ -56,6 +56,18 @@ describe('turnActionLine (#2914)', () => {
     )).toBe('FAILED, not done: place calendar hold "Coffee", start 2026-12-10T10:00');
   });
 
+  it('does not record a rate-limited memory-store as stored, and a timed-out write as unknown, not failed', () => {
+    expect(turnActionLine('memory-store', { entity: 'Avery', field: 'role' }, { success: true, data: { stored: false, action: 'rate_limited' } }))
+      .toBe('FAILED, not done: store a fact about "Avery", field role');
+    expect(turnActionLine('slack-send', { recipient: 'principal', message: 'x' }, { success: false, error: "Tool 'slack-send' timed out after 30000ms" }))
+      .toBe('started: send a Slack message to principal');
+  });
+
+  it('records a Slack send by recipient, never its text', () => {
+    expect(turnActionLine('slack-send', { recipient: 'principal', message: 'secret body' }, { success: true, data: {} }))
+      .toBe('sent a Slack message to principal');
+  });
+
   it('records a task update\'s changes, not the note text', () => {
     expect(turnActionLine(
       'task-update',

@@ -54,6 +54,8 @@ export interface ConversationTurn {
    * reach a channel. `getHistory` shows them as a system row after the turn.
    */
   actions?: readonly string[];
+  /** True on the system row `getHistory` adds to show a turn's actions; never stored (#2914). */
+  actionRecord?: true;
 }
 
 /**

@@ -241,9 +241,10 @@ interface AgentResponsePayload {
   activatedSkills?: string[];
   /**
    * The task's action record (#2914): one code-built line per side-effecting tool call,
-   * capped, the same lines stored on its working-memory turn. Set on responses that end
-   * the tool-use loop without an error, only when there was one. The delegate skill hands
-   * them to the coordinator so its own record of the delegation says what the specialist did.
+   * capped, the same lines stored on its working-memory turn. Set on any response of a task
+   * that made such calls, error and pause responses included, and only when there was one.
+   * The delegate skill hands them to the coordinator so its own record of the delegation says
+   * what the specialist did.
    */
   actions?: string[];
   /**

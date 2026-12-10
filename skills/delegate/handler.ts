@@ -891,7 +891,7 @@ export class DelegateHandler implements ToolHandler {
                       total: pausedPayload.total,
                       next: pausedPayload.next,
                     }),
-                  }) });
+                  }), actions: responseEvent.payload.actions });
                   return;
                 }
                 resolve({
@@ -971,6 +971,7 @@ export class DelegateHandler implements ToolHandler {
                 question,
                 context: ctxValue,
                 resume_token: resumeToken,
+                ...(actions !== undefined && actions.length > 0 && { actions }),
                 // What to do with it, delivered with the result rather than kept in the
                 // always-on coordinator prompt (#1959).
                 next_step: CLARIFICATION_NEXT_STEP,
@@ -1009,6 +1010,7 @@ export class DelegateHandler implements ToolHandler {
                 next,
                 message,
                 ...(typeof parsed.task_id === 'string' && { task_id: parsed.task_id }),
+                ...(actions !== undefined && actions.length > 0 && { actions }),
                 // Not a failure: tells the caller not to re-delegate (#1959).
                 next_step: PAUSED_NEXT_STEP,
               },
@@ -1071,6 +1073,7 @@ export class DelegateHandler implements ToolHandler {
             ...(workProduct.length > 0 && { work_product: workProduct }),
             ...(declineContactIds.length > 0 && { resolvedContactIds: declineContactIds }),
             ...(lookedUpContactIds?.length ? { lookedUpContactIds } : {}),
+            ...(actions !== undefined && actions.length > 0 && { actions }),
             // The fallback order (#2496): the turn goes on, so the next step is the coordinator's.
             next_step: declineNextStep(cause, workProduct.length > 0),
           },

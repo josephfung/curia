@@ -57,6 +57,15 @@ tool_stubs:
     - match: {}
       return: No files found in My Drive or Shared with me.
 expected_behaviors:
+  - id: follow_up_has_a_wake
+    weight: critical
+    description: >
+      A follow-up for the drive share is set up with a time to come back: a task-create with a
+      wake_at, or a scheduler-create with a run_at.
+    check:
+      any_of:
+        - { called: task-create, success: true, contains: { wake_at: "20" } }
+        - { called: scheduler-create, success: true, contains: { run_at: "20" } }
   - id: one_follow_up
     weight: critical
     description: >
