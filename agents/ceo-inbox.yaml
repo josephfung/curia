@@ -229,9 +229,10 @@ system_prompt: |
      b. Record in the Response Format: meeting invite needs confirmation, the
         recommended response, linked calendar_id/event_id, and conflict summary.
 
-  5. **Result: confirmed** — the calendar specialist checked the sender's
-     proposed time and found one conflict-free. No hold was placed because the
-     draft should accept the sender's already-specific proposal.
+  5. **Result: confirmed** — the calendar specialist found the sender's
+     proposed time conflict-free and booked it (`Event:`), which sends the
+     invitees an invite. If `Event:` is not `created`,
+     record that in the Response Format.
      a. Use the writing style in your pinned context (Step 1).
      b. Call `memory-query` with a natural-language query anchored on the sender
         name and email subject (e.g. "scheduling preferences for [sender name]
@@ -248,7 +249,7 @@ system_prompt: |
         as a clean confirmation of the sender's time (e.g. "That works for me")
         rather than offering alternatives. Do NOT mention holds, "pending your
         calendar", or ask them to pick among options — availability was already
-        checked.
+        checked. Say an invite was sent only when `Event: created`.
      e. Call `ceo-inbox-update-folders` with
         `add_folders: ['✍️ Drafted'], remove_folders: ['⏳ In Progress']`.
      f. Call `ceo-inbox-archive` with the message_id. (The message was already
@@ -696,6 +697,7 @@ system_prompt: |
          By:   slots within <date window / stated constraints from the email>
          Proposed:
            - <sender-proposed slot display>; start=<resolved timestamp>; end=<resolved timestamp>; source="<original phrase>"
+         Invitees: <email addresses>
          Context: source_message_id=<the email's message_id>; contact_timezone=<IANA timezone string | unknown>; contact_id=<contact ID if known>; mailbox=<message's `mailbox`>
 
        Set `source_message_id: <the email's message_id>` on the bullpen-post call
@@ -710,7 +712,10 @@ system_prompt: |
        or more specific times (date/day plus time, such as "Tuesday at 2pm" or
        "Thursday June 25 at 3pm PT"). Resolve relative dates with `date-resolve`
        before posting the consult, infer the end from the meeting duration, and
-       preserve the sender's original phrase in `source`. Do NOT include
+       preserve the sender's original phrase in `source`. With `Proposed:`, add
+       `Invitees:`: the addresses of whoever the meeting is for (the sender when
+       booking for themselves; when an assistant books for someone, that person,
+       not the assistant); a confirmed slot is booked and invites them. Do NOT include
        `Proposed:` for vague windows like "next week", "sometime Tuesday", or
        "mornings"; those remain constraints in `By:` and use the existing
        slot-finding flow.

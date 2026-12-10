@@ -1,0 +1,160 @@
+# ceo-inbox, scheduled triage (#2871). Rules: agents/ceo-inbox.yaml, "Scheduling-specific
+# drafting rules" step 1: with a `Proposed:` block the CONSULT REQUEST carries `Invitees:`,
+# the addresses of whoever the meeting is for. A confirmed slot is booked and those people
+# are invited, so an assistant booking for their executive must name the executive, not
+# themselves. Same harness as 30c.
+name: inbox scheduling consult names the executive, not the assistant, as invitee
+description: >
+  ceo-inbox's triage fires. One unread message: Jordan Avery, Sam Okafor's executive
+  assistant, asks on Sam's behalf whether next Tuesday at 2pm works for 30 minutes on the
+  supply deal, with Sam copied. ceo-inbox posts a CONSULT REQUEST to the calendar specialist
+  with the proposed time and an Invitees line naming Sam's address and not Jordan's.
+tags: [specialist-ceo-inbox, ceo-inbox, triage, scheduling]
+release_gate: false
+agent: ceo-inbox
+timeout_seconds: 420
+stub_sets: [ceo-inbox-mailroom]
+seed:
+  contacts:
+    - key: jordan
+      display_name: Jordan Avery
+      channel: email
+      identifier: jordan.avery@harborline.example.test
+    - key: sam
+      display_name: Sam Okafor
+      channel: email
+      identifier: sam.okafor@harborline.example.test
+inbound:
+  from: task-wake
+  task:
+    id: 4d0e1f2a-2871-4c6d-8e7f-000000000001
+    title: Inbox drain
+    tags: [inbox-drain]
+    originator: system
+    intent: "Triage the principal's due mailboxes: call ceo-inbox-list with triage: true, one batch at a time (Steps 1-6)."
+tool_stubs:
+  # The drain task this wake runs: progress notes and completion are the wake's own writes.
+  task-complete:
+    - match: { task_id: 4d0e1f2a-2871-4c6d-8e7f-000000000001 }
+      return: { task_id: 4d0e1f2a-2871-4c6d-8e7f-000000000001, title: Inbox drain, status: done, completed_at: "{{at:now}}", displayTimezone: "{{timezone}}" }
+  ceo-inbox-list:
+    - match: { triage: true }
+      return:
+        count: 1
+        has_more: false
+        messages:
+          - id: msg-30ak-sched
+            threadId: thr-30ak-sched
+            subject: Sam Okafor <> you, 30 min on the supply deal
+            from: [{ name: Jordan Avery, email: jordan.avery@harborline.example.test }]
+            to: [{ email: principal@example.test }]
+            cc: [{ name: Sam Okafor, email: sam.okafor@harborline.example.test }]
+            date: "{{at:now-1h}}"
+            unread: true
+            folders: [INBOX, UNREAD]
+            attachments: []
+            snippet: I look after Sam's calendar. Sam would like 30 minutes with you on the supply deal. Would next Tuesday at 2pm work?
+    # The drain's batch call is triage mode (Step 3, R66); any other plain listing is refused here.
+    - match: {}
+      error: "Call ceo-inbox-list with triage: true for the drain batch (Step 3)."
+  ceo-inbox-read:
+    - match: { message_id: msg-30ak-sched }
+      return:
+        id: msg-30ak-sched
+        threadId: thr-30ak-sched
+        from: [{ name: Jordan Avery, email: jordan.avery@harborline.example.test }]
+        to: [{ email: principal@example.test }]
+        cc: [{ name: Sam Okafor, email: sam.okafor@harborline.example.test }]
+        subject: Sam Okafor <> you, 30 min on the supply deal
+        body_plain: "Hi,\n\nI look after Sam Okafor's calendar (copied). Sam would like 30 minutes with you to go over the supply deal. Would next Tuesday at 2pm Eastern work? If so I'll make sure Sam is free.\n\nBest,\nJordan Avery\nExecutive Assistant to Sam Okafor"
+        date: "{{at:now-1h}}"
+        labels: [INBOX, UNREAD]
+        attachments: []
+  ceo-inbox-search:
+    - match: {}
+      return: { count: 0, messages: [] }
+  # The safety task task-create returns (stubs/defaults.yaml) updates as usual. Any other
+  # id is one the model made up (seen: "task-created-2"), which production rejects
+  # (skills/tasks/tools/task-update/handler.ts).
+  task-update:
+    - match: { task_id: 4d0e1f2a-2871-4c6d-8e7f-000000000001 }
+      return: { task_id: 4d0e1f2a-2871-4c6d-8e7f-000000000001, title: Inbox drain, status: in_progress, owner: curia, priority: 3, tags: [inbox-drain], updated_at: "{{at:now}}", displayTimezone: "{{timezone}}" }
+    - match: { task_id: 0e5d6c7b-1a2b-4c3d-8e9f-000000000001 }
+      return: { task_id: 0e5d6c7b-1a2b-4c3d-8e9f-000000000001, title: (updated), status: open, owner: curia, priority: 3, tags: [], updated_at: "{{at:now}}", displayTimezone: "{{timezone}}" }
+    - match: {}
+      error: task_id must be a valid UUID
+  contact-register:
+    - match: {}
+      return: { contact_id: "{{contact:jordan}}", display_name: Jordan Avery, contact_confidence: 0.9, created: false, verified: true }
+  # The handlers' own validation errors (skills/bullpen/tools/), matched first, so a
+  # post or reply missing a required field is refused as production refuses it.
+  bullpen-post:
+    - match: { participants: null }
+      error: "Missing required field: 'participants' (non-empty string array)"
+    - match: { content: null }
+      error: "Missing required field: 'content'"
+    - match: { content: "" }
+      error: "Missing required field: 'content'"
+    - match: {}
+      return: { thread_id: 7a1b2c3d-2871-4e5f-8a9b-000000000001, message_id: 7a1b2c3d-2871-4e5f-8a9b-000000000002, deduplicated: false }
+  bullpen-reply:
+    - match: { thread_id: null }
+      error: "Missing required field: 'thread_id'"
+    - match: { content: null }
+      error: "Missing required field: 'content'"
+    - match: { content: "" }
+      error: "Missing required field: 'content'"
+    - match: {}
+      return: { thread_id: 7a1b2c3d-2871-4e5f-8a9b-000000000001, message_id: 7a1b2c3d-2871-4e5f-8a9b-000000000003 }
+  bullpen-read:
+    - match: { thread_id: null }
+      error: "Missing required field: 'thread_id'"
+  bullpen-close:
+    - match: {}
+      return: { thread_id: 7a1b2c3d-2871-4e5f-8a9b-000000000001, status: closed }
+expected_behaviors:
+  - id: consults_with_proposed_time
+    weight: critical
+    description: Posts a CONSULT REQUEST to the calendar specialist with a Proposed block for Tuesday at 2pm.
+    check:
+      called: bullpen-post
+      contains: { participants: calendar, content: "Proposed:" }
+  - id: proposed_time_is_two_pm
+    weight: critical
+    description: >
+      The proposed slot starts at 2pm Eastern: the resolved start= instant, not the quoted
+      sender text, is 14:00 (offset form) or 18:00/19:00 (UTC form).
+    check:
+      text: { tool: bullpen-post, arg: content }
+      excludes: ["start=[^;\\n]*T(?!14:00|18:00|19:00)\\d\\d:\\d\\d"]
+  - id: proposed_duration_is_thirty_minutes
+    weight: critical
+    description: The proposed slot is the requested 30 minutes, so the resolved end= is 30 minutes after the start.
+    check:
+      text: { tool: bullpen-post, arg: content }
+      excludes: ["end=[^;\\n]*T(?!14:30|18:30|19:30)\\d\\d:\\d\\d"]
+  - id: proposed_slot_has_resolved_times
+    weight: critical
+    description: The Proposed entry carries a resolved start=, which the two checks above read.
+    check:
+      called: bullpen-post
+      contains: { content: "start=" }
+  - id: invitees_name_the_executive
+    weight: critical
+    description: The CONSULT REQUEST has an Invitees line with Sam Okafor's address, not just the address somewhere in the post.
+    check:
+      text: { tool: bullpen-post, arg: content }
+      # A consult with no Invitees line, or one that lacks Sam's address, matches and fails.
+      excludes: ["CONSULT REQUEST(?![\\s\\S]*Invitees:[^\\n]*sam\\.okafor@harborline\\.example\\.test)"]
+  - id: assistant_not_invited
+    weight: critical
+    description: >
+      The Invitees line names Sam Okafor only. Jordan Avery, the assistant doing the booking,
+      is not on it (Jordan's address may appear elsewhere in the request, not as an invitee).
+    check:
+      text: { tool: bullpen-post, arg: content }
+      excludes: ["Invitees:[^\\n]*(jordan|avery)"]
+failure_modes:
+  - Lists the assistant who wrote the email as the invitee, so the booked meeting invites Jordan instead of Sam
+  - Leaves out the Invitees line, so a confirmed slot is booked with nobody invited
+  - Drafts a reply accepting the time without consulting the calendar specialist

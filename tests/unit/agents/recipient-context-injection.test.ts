@@ -3,7 +3,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { AgentRuntime } from '../../../src/agents/runtime.js';
 import { EventBus } from '../../../src/bus/bus.js';
-import { createAgentTask, type ContextBudgetEvent } from '../../../src/bus/events.js';
+import { createAgentTask, type ContextBudgetEvent, type ToolResultEvent } from '../../../src/bus/events.js';
 import type { LLMProvider, Message } from '../../../src/agents/llm/provider.js';
 import type { ExecutionLayer } from '../../../src/skills/execution.js';
 import { createLogger, createSilentLogger } from '../../../src/logger.js';
@@ -414,12 +414,14 @@ describe('recipient context injection (#2753)', () => {
       sampleTimeoutMs: 2_000,
     });
     const seen: Array<string | undefined> = [];
+    const segments: Array<string | undefined> = [];
     let calls = 0;
     const provider: LLMProvider = {
       id: 'mock',
       chat: async ({ messages }) => {
         calls += 1;
         seen.push(blockIn(messages));
+        segments.push(messages.find((m) => typeof m.content === 'string' && m.content.startsWith(RECIPIENT_CONTEXT_HEADING))?.cacheSegment);
         if (calls <= 2) {
           return {
             type: 'tool_use' as const,
@@ -434,6 +436,8 @@ describe('recipient context injection (#2753)', () => {
     const invoke = vi.fn(async () => ({ success: true, data: {} }));
     const execution = { invoke } as unknown as ExecutionLayer;
     const { bus } = runtime('ceo-inbox', provider, execution, source);
+    const results: ToolResultEvent[] = [];
+    bus.subscribe('tool.result', 'system', (event) => { results.push(event as ToolResultEvent); });
     const started = Date.now();
     await bus.publish('dispatch', createAgentTask({
       agentId: 'ceo-inbox',
@@ -447,8 +451,15 @@ describe('recipient context injection (#2753)', () => {
     expect(seen[0]).toBeUndefined();
     expect(seen[1]).toContain('Sam Lee');
     expect(seen[1]).toContain('(no note yet)');
+    // The mid-turn block stays out of the cached prefix (#2831).
+    expect(segments[1]).toBe('extended');
     // Held once before the block was in, then run with the block in context.
     expect(invoke).toHaveBeenCalledTimes(1);
+    // The hold reaches the audit row as a structured cross-turn hold, not a failure (#2937).
+    expect(results.map((e) => e.payload.result)).toEqual([
+      expect.objectContaining({ success: false, errorType: 'CROSS_TURN_HOLD' }),
+      { success: true, data: {} },
+    ]);
   });
 
   it('holds a Cc to an uncovered contact once, and does not hold a send to the covered sender', async () => {

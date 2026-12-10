@@ -5,7 +5,7 @@ import type { OutboundContextRow } from '../../../../src/dispatch/outbound-conte
 import { OutboundContextService } from '../../../../src/dispatch/outbound-context.js';
 import { createSilentLogger, type Logger } from '../../../../src/logger.js';
 import { DEFAULT_PINNED_CONTEXT_WARN_CHARS } from '../../../../src/agents/pinned-context.js';
-import type { LLMProvider, LLMResponse, LLMStreamEvent, Message } from '../../../../src/agents/llm/provider.js';
+import type { LLMProvider, LLMResponse, LLMStreamEvent, Message, ToolDefinition } from '../../../../src/agents/llm/provider.js';
 import { ABORTED_TOOL_RESULT } from '../../../../src/agents/llm/streaming-turn.js';
 import { DATE_RESOLVE_GUARDRAIL } from '../../../../src/agents/prompts/date-resolve-guardrail.js';
 import { VOICE_ASYNC_OFFRAMP_GUIDANCE } from '../../../../src/agents/prompts/voice-async-offramp.js';
@@ -117,6 +117,14 @@ function endedTurnStats(events: BusEvent[]): unknown {
   return (ended[0] as { payload: { turnStats?: unknown } }).payload.turnStats;
 }
 
+/** Every system message of one request joined, as the model reads it (#2831 splits it). */
+function systemTextOf(messages: Message[]): string {
+  return messages
+    .filter(m => m.role === 'system' && typeof m.content === 'string')
+    .map(m => m.content as string)
+    .join('\n\n');
+}
+
 /** Contents of the inbound.message events — one per user turn run. */
 function inboundContents(events: BusEvent[]): string[] {
   return events
@@ -137,6 +145,9 @@ class FakeStreamProvider implements LLMProvider {
   readonly id = 'fake-stream';
   /** Messages passed to each stream() call, for context-assembly assertions. */
   readonly seenMessages: Message[][] = [];
+  /** Tools and request options passed to each stream() call. */
+  readonly seenTools: Array<ToolDefinition[] | undefined> = [];
+  readonly seenOptions: Array<Record<string, unknown> | undefined> = [];
   /** Date.now() at the start of each stream() call. */
   readonly streamStartedAt: number[] = [];
   constructor(
@@ -147,9 +158,11 @@ class FakeStreamProvider implements LLMProvider {
   async chat(): Promise<LLMResponse> {
     return { type: 'text', content: '', usage, provenance };
   }
-  async *stream(params: { messages?: Message[]; options?: Record<string, unknown> }): AsyncIterable<LLMStreamEvent> {
+  async *stream(params: { messages?: Message[]; tools?: ToolDefinition[]; options?: Record<string, unknown> }): AsyncIterable<LLMStreamEvent> {
     this.streamStartedAt.push(Date.now());
     this.seenMessages.push(params.messages ?? []);
+    this.seenTools.push(params.tools);
+    this.seenOptions.push(params.options);
     const script = this.scripts[this.call] ?? [];
     this.call += 1;
     const signal = params.options?.signal as AbortSignal | undefined;
@@ -1277,9 +1290,8 @@ describe('VoiceRuntime brain/context parity (#1551)', () => {
     await runtime.awaitIdle('sp1');
 
     const messages = llm.seenMessages[0]!;
-    const system = messages[0]!;
-    expect(system.role).toBe('system');
-    const systemText = typeof system.content === 'string' ? system.content : '';
+    expect(messages[0]!.role).toBe('system');
+    const systemText = systemTextOf(messages);
     // Persona/identity parity with the coordinator preamble.
     expect(systemText).toContain('You are Vera, Chief of Staff.');
     // Spoken brevity policy still applies with fuller context enabled.
@@ -1477,8 +1489,7 @@ describe('VoiceRuntime brain/context parity (#1551)', () => {
     stt.emit({ text: 'are you still there', isFinal: true, speechFinal: true });
     await runtime.awaitIdle('sp4');
 
-    const system = llm.seenMessages[0]![0]!;
-    const systemText = typeof system.content === 'string' ? system.content : '';
+    const systemText = systemTextOf(llm.seenMessages[0]!);
     // Healthy blocks still apply; the failing ones are omitted, not fatal.
     expect(systemText).toContain(VOICE_SYSTEM_ADDENDUM);
     expect(systemText).toContain('You are Vera, Chief of Staff.');
@@ -1618,9 +1629,9 @@ describe('VoiceRuntime brain/context parity (#1551)', () => {
     await runtime.awaitIdle('cal1');
 
     // The turn had time grounding for "tomorrow" and the roster to know delegation exists.
-    const system = llm.seenMessages[0]![0]!;
-    expect(system.content).toContain('## Current Date & Time');
-    expect(system.content).toContain("- @calendar: Manages the principal's calendar");
+    const systemText = systemTextOf(llm.seenMessages[0]!);
+    expect(systemText).toContain('## Current Date & Time');
+    expect(systemText).toContain("- @calendar: Manages the principal's calendar");
 
     // The delegate tool was invoked against the calendar specialist.
     expect(invokeTool).toHaveBeenCalledOnce();
@@ -1804,8 +1815,7 @@ describe('VoiceRuntime outbound-context bridge (#1594)', () => {
     stt.emit({ text: 'did you message me', isFinal: true, speechFinal: true });
     await runtime.awaitIdle('oc1');
 
-    const system = llm.seenMessages[0]![0]!;
-    const systemText = typeof system.content === 'string' ? system.content : '';
+    const systemText = systemTextOf(llm.seenMessages[0]!);
     expect(systemText).toContain('[ACTIVE OUTBOUND CONTEXT');
     expect(systemText).toContain('entry_id (for delegate\'s outbound_entry_id or context-bridge-release: NOT a Nylas/email message id): entry-signal-alert');
     expect(systemText).toContain('via signal');
@@ -1840,8 +1850,8 @@ describe('VoiceRuntime outbound-context bridge (#1594)', () => {
     await runtime.awaitIdle('oc-nonprincipal');
 
     expect(getActive).not.toHaveBeenCalled();
-    const system = llm.seenMessages[0]![0]!;
-    const systemText = typeof system.content === 'string' ? system.content : '';
+    // Every system message, so an outbound block in the uncached one fails this too (#2831).
+    const systemText = systemTextOf(llm.seenMessages[0]!);
     expect(systemText).not.toContain('[ACTIVE OUTBOUND CONTEXT');
     expect(systemText).toContain('You are speaking to Alex Partner');
     expect(systemText).not.toContain('You are speaking to the principal');
@@ -1871,7 +1881,7 @@ describe('VoiceRuntime outbound-context bridge (#1594)', () => {
     expect(getActive).toHaveBeenCalledOnce();
     const system = llm.seenMessages[0]![0]!;
     expect(system.content).toBe(SLIM_VOICE_PROMPT);
-    expect(system.content).not.toContain('[ACTIVE OUTBOUND CONTEXT');
+    expect(systemTextOf(llm.seenMessages[0]!)).not.toContain('[ACTIVE OUTBOUND CONTEXT');
   });
 
   it('still completes the turn when getActive throws', async () => {
@@ -1900,6 +1910,7 @@ describe('VoiceRuntime outbound-context bridge (#1594)', () => {
 
     const system = llm.seenMessages[0]![0]!;
     expect(system.content).toBe(SLIM_VOICE_PROMPT);
+    expect(systemTextOf(llm.seenMessages[0]!)).not.toContain('[ACTIVE OUTBOUND CONTEXT');
     expect(transport.publishedFrames.length).toBeGreaterThan(0);
   });
 
@@ -1929,7 +1940,7 @@ describe('VoiceRuntime outbound-context bridge (#1594)', () => {
 
     const system = llm.seenMessages[0]![0]!;
     expect(system.content).toBe(SLIM_VOICE_PROMPT);
-    expect(system.content).not.toContain('[ACTIVE OUTBOUND CONTEXT');
+    expect(systemTextOf(llm.seenMessages[0]!)).not.toContain('[ACTIVE OUTBOUND CONTEXT');
     expect(transport.publishedFrames.length).toBeGreaterThan(0);
   });
 });
@@ -2415,12 +2426,56 @@ describe('VoiceRuntime opening greeting (#1596)', () => {
 
     expect(llm.seenMessages).toHaveLength(1);
     const messages = llm.seenMessages[0]!;
-    const system = messages[0]!;
-    expect(system.role).toBe('system');
-    expect(system.content).toContain(VOICE_GREETING_INSTRUCTION);
-    expect(system.content).toContain('## Current Date & Time');
+    expect(messages[0]!.role).toBe('system');
+    expect(systemTextOf(messages)).toContain(VOICE_GREETING_INSTRUCTION);
+    expect(systemTextOf(messages)).toContain('## Current Date & Time');
     const user = messages[messages.length - 1]!;
     expect(user).toEqual({ role: 'user', content: VOICE_GREETING_USER_MESSAGE });
+  });
+
+  it('the greeting and the next turn share the cached prefix: same tools and base message; per-turn text is uncached (#2831)', async () => {
+    const llm = new FakeStreamProvider([
+      replyScript('Good morning — what can I help with?'),
+      replyScript('Sure.'),
+    ]);
+    const lookup: ToolDefinition = { name: 'contact-lookup', description: 'Find a contact.', input_schema: { type: 'object', properties: {} } };
+    const { runtime, stt } = makeRuntime({
+      llm,
+      tts: new SlowTtsProvider(3, 1),
+      timezone: 'America/Toronto',
+      bridge: { resolveVoiceTools: () => [lookup], invokeTool: vi.fn() },
+    });
+
+    await runtime.startSession({
+      sessionId: 'g-cache',
+      conversationId: 'voice:g-cache',
+      roomName: 'voice-g-cache',
+      agentToken: 'tok',
+      caller: principalCaller(),
+      openingGreeting: true,
+    });
+    await runtime.awaitIdle('g-cache');
+    stt.emit({ text: 'what is next', isFinal: true, speechFinal: true });
+    await runtime.awaitIdle('g-cache');
+
+    expect(llm.seenMessages).toHaveLength(2);
+    // Anthropic caches tools ahead of the system prompt: the greeting lists the
+    // same tools, with calls forbidden.
+    expect(llm.seenTools[0]).toEqual([lookup]);
+    expect(llm.seenTools[1]).toEqual([lookup]);
+    expect(llm.seenOptions[0]?.toolChoice).toBe('none');
+    expect(llm.seenOptions[1]?.toolChoice).toBeUndefined();
+    const [greeting, turn] = llm.seenMessages as [Message[], Message[]];
+    expect(greeting[0]!.cacheSegment).toBeUndefined();
+    expect(turn[0]).toEqual(greeting[0]);
+    const uncached = (messages: Message[]) =>
+      messages.filter(m => m.role === 'system' && m.cacheSegment === 'uncached');
+    expect(uncached(greeting)).toHaveLength(1);
+    expect(uncached(greeting)[0]!.content).toContain('## Current Date & Time');
+    expect(uncached(greeting)[0]!.content).toContain(VOICE_GREETING_INSTRUCTION);
+    expect(uncached(turn)).toHaveLength(1);
+    expect(uncached(turn)[0]!.content).toContain('## Current Date & Time');
+    expect(uncached(turn)[0]!.content).not.toContain(VOICE_GREETING_INSTRUCTION);
   });
 
   it('greeting for a non-principal caller has no principal framing (#1874)', async () => {
@@ -2444,9 +2499,8 @@ describe('VoiceRuntime opening greeting (#1596)', () => {
     await runtime.awaitIdle('g-nonprincipal');
 
     expect(llm.seenMessages).toHaveLength(1);
-    const system = llm.seenMessages[0]![0]!;
-    expect(system.role).toBe('system');
-    const content = typeof system.content === 'string' ? system.content : '';
+    expect(llm.seenMessages[0]![0]!.role).toBe('system');
+    const content = systemTextOf(llm.seenMessages[0]!);
     expect(content).toContain('<caller_display_name_json>');
     expect(content).toContain(JSON.stringify('Alex Partner'));
     expect(content).toContain('They are not the principal');
@@ -2491,8 +2545,7 @@ describe('VoiceRuntime opening greeting (#1596)', () => {
         openingGreeting: true,
       });
       await runtime.awaitIdle(sessionId);
-      const system = llm.seenMessages[0]![0]!;
-      return typeof system.content === 'string' ? system.content : '';
+      return systemTextOf(llm.seenMessages[0]!);
     }
 
     it('lists a recent open question with its age, not the full outbound block', async () => {
@@ -4859,10 +4912,7 @@ describe('VoiceRuntime principal turn callback (#2862)', () => {
 describe('VoiceRuntime principal priorities (#2363)', () => {
   const PRIORITIES_DOC = '---\ntitle: Priorities\nas_of: 2026-11-20\n---\n\n## Close the Series A\nRunway.\n';
 
-  function systemText(messages: Message[]): string {
-    const system = messages[0]!;
-    return typeof system.content === 'string' ? system.content : '';
-  }
+  const systemText = systemTextOf;
 
   function warnLogger() {
     const warn = vi.fn();

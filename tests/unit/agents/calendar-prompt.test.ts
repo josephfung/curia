@@ -67,7 +67,7 @@ describe('calendar consult prompt — proposed-time conflict checks', () => {
     expect(findPos).toBeGreaterThan(checkPos);
   });
 
-  it('confirms the first conflict-free proposed slot without holds or alternatives', () => {
+  it('books the first conflict-free proposed slot, without holds or alternatives (#2871)', () => {
     const prompt = loadCalendarPrompt();
     const consultSection = extractCalendarConsultSection(prompt);
     const proposedStepStart = posIn(consultSection, '3. **Check sender-proposed slots first');
@@ -77,8 +77,10 @@ describe('calendar consult prompt — proposed-time conflict checks', () => {
 
     const proposedStep = consultSection.slice(proposedStepStart, findStepStart);
     expect(proposedStep).toContain('Result: confirmed');
-    expect(proposedStep).toContain('Do NOT call `calendar-find-free-time`');
-    expect(proposedStep).toContain('do NOT place a hold');
+    // Booking is what releases the offer's holds; without it the confirmed call lived only in email.
+    expect(proposedStep).toContain('`calendar-create-event`');
+    expect(proposedStep).toContain('`Invitees:`');
+    expect(proposedStep).toMatch(/Do NOT call\s+`calendar-find-free-time` or place a hold/);
   });
 
   it('falls back to alternatives when all proposed slots conflict', () => {
@@ -106,7 +108,7 @@ describe('calendar consult prompt — proposed-time conflict checks', () => {
     expect(confirmedFieldPos).toBeGreaterThan(confirmedPos);
     expect(okPos).toBeGreaterThan(confirmedFieldPos);
     expect(consultSection).toContain('For `Result: confirmed`, never mark "hold');
-    expect(consultSection).toContain('never call `calendar-create-hold`');
+    expect(consultSection).toContain('Event: created | pending_approval | failed');
   });
 });
 

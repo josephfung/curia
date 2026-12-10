@@ -12,7 +12,7 @@
     "end": "timestamp? (new event end time)",
     "description": "string?",
     "location": "string?",
-    "attendees": "object[]? (full guest-list replacement: each { email, name? }. Cannot set RSVP status. Replaces membership; RSVP preservation on retained guests is unverified — re-read after writing.)",
+    "attendees": "object[]? (full guest-list replacement: each { email, name? }. Cannot set RSVP status. Replaces membership; RSVP preservation on retained guests is unverified — re-read after writing. Refused on a Curia hold with no guests; book the slot with calendar-create-event.)",
     "conferencing": "object? (new link: { provider: Google Meet/Microsoft Teams, autocreate: true }. Zoom/other existing link: { provider, details: { url } })",
     "recurrence": "string[]? (the series' new RRULE line only; cancel one occurrence with calendar-delete-event)",
     "visibility": "string? (default | private | public. Omit to leave it unchanged. Applies to a whole series. private shows people the calendar is shared with only \"busy\"; attendees and anyone who can edit the calendar still see the details. default is Google only; Microsoft and EWS reject it.)",

@@ -1,6 +1,6 @@
 {
   "name": "calendar-create-hold",
-  "description": "Place a tentative HOLD (TBC) on a calendar slot while an offer is outstanding, so the same time is not re-offered to another contact. The hold is a busy/tentative Nylas event with no attendees (no invitations sent), tagged with curia-hold metadata including optional subject/domain/thread context for later invite matching; it auto-releases when a real event books over it and expires via the holds sweep. Honours the calendar_holds toggle (default on) -- returns held:false when disabled. Returns a timezone-labelled display string for the slot.",
+  "description": "Place a tentative HOLD (TBC) on a calendar slot while an offer is outstanding, so the same time is not re-offered to another contact. The hold is a busy/tentative Nylas event with no attendees (no invitations sent), tagged with curia-hold metadata including optional subject/domain/thread context for later invite matching; booking any slot of the offer releases all its holds, and the holds sweep expires the rest. Slots over 60 days out are not held. Honours the calendar_holds toggle (default on) -- returns held:false when disabled. Returns a timezone-labelled display string for the slot.",
   "version": "0.3.0",
   "sensitivity": "normal",
   "action_risk": "medium",
@@ -20,7 +20,7 @@
     "held": "boolean (true if a hold was placed)",
     "display": "string (ISO local start/end range with timezone label, e.g. \"2026-06-25T10:30:00-04:00 -- 2026-06-25T11:30:00-04:00 (EDT (UTC-04:00))\")",
     "displayTimezone": "string (timezone label for the hold slot, e.g. \"EDT (UTC-04:00)\")",
-    "reason": "string? (why no hold was placed: \"holds disabled\" or an error summary)",
+    "reason": "string? (why no hold was placed: \"holds disabled\", the slot is beyond the 60-day hold limit, or an error summary)",
     "mailbox": "string? (the account whose home calendar holds it, when several are connected)",
     "calendarId": "string? (the calendar the hold is on, when several are connected)"
   },

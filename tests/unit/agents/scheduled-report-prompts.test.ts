@@ -43,7 +43,7 @@ describe('scheduled-task prompts name scheduler-report (#1831)', () => {
     expect(task).toMatch(/scheduler-report/);
     expect(task).toMatch(/exactly once/);
     expect(task).toMatch(/context set to/);
-    expect(task).toMatch(/scanned, expired, failed, and calendarErrors/);
+    expect(task).toMatch(/scanned, expired, releasedBooked, failed, and calendarErrors/);
     expect(task).toMatch(/do NOT post to the bullpen/);
     expect(task).toMatch(/do NOT message the principal/);
     expect(task).toMatch(/silent maintenance run/);

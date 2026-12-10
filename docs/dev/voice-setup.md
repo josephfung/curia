@@ -350,7 +350,7 @@ Voice emits structured pino fields for latency debugging:
   at `info` as `voice llm first token`, with `model`, `turnKind` (`greeting` or `user`)
   and `round` (the round that produced the text). ADR-038's first-speech budget is on
   **`turnKind: user`, `round: 0` lines only**, the span its spike measured. Greetings
-  send no tools and are reported apart. A `round` ≥ 1 line also times a tool and a later model call. Report it
+  list the tools with calls disabled (`tool_choice` none) and are reported apart. A `round` ≥ 1 line also times a tool and a later model call. Report it
   beside the gate, but it is not a reason to change the model. `voice.ttfa_ms` adds TTS
   and prompt assembly, which a model change does not move.
 - `voice llm round` (`info`, one per model call) — `voice.llm_round_ttft_ms` (round start to

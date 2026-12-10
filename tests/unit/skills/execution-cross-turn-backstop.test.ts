@@ -171,6 +171,8 @@ describe('ExecutionLayer cross-turn backstop (#2588)', () => {
     expect(held.error).toContain('contact-message on "Alice Example" at ');
     expect(held.error).toContain('call it again unchanged');
     expect(held).not.toHaveProperty('gate');
+    // Structured, so the tool.result audit row reads as a hold, not a failure (#2937).
+    expect(held.errorType).toBe('CROSS_TURN_HOLD');
     expect(handler.execute).toHaveBeenCalledTimes(1);
 
     const retried = await layer.invoke('contact-message', { contact_id: ALICE, text: 'hi' }, undefined, opts('task-b'));

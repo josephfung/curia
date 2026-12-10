@@ -125,6 +125,11 @@ export interface VoiceTurnRunnerConfig {
   /** Optional tools available for this turn. */
   tools?: ToolDefinition[];
   /**
+   * `'none'` lists `tools` without letting the model call them: the greeting,
+   * so its cached prefix (tools, then system) matches later turns (#2831).
+   */
+  toolChoice?: 'none';
+  /**
    * Invoke a tool and return result text; used when the stream yields tool_use.
    * The second argument is the mutable working transcript (text path splices
    * skill-activate blocks there). Voice forwards it and races the call against
@@ -237,7 +242,10 @@ export class VoiceTurnRunner {
         : undefined,
       missingInvokeToolResult: MISSING_INVOKE_TOOL_RESULT,
       // Time to first token is the budget; voice never reasons (ADR-048 §3).
-      requestOptions: { reasoning: NO_REASONING },
+      requestOptions: {
+        reasoning: NO_REASONING,
+        ...(this.config.toolChoice ? { toolChoice: this.config.toolChoice } : {}),
+      },
       logger: this.log,
       hooks: {
         beforeRound: ({ round }) => {
