@@ -579,7 +579,7 @@ describeIf('briefing service against Postgres', () => {
     }
   });
 
-  it('keeps policy holds out of the hiccups and counts them as held for you (#2587)', async () => {
+  it('keeps policy holds out of the hiccups and counts them as held for you, and cross-turn holds out of both (#2587, #2937)', async () => {
     const client = await pool.connect();
     try {
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ');
@@ -624,13 +624,18 @@ describeIf('briefing service against Postgres', () => {
       const failureOnly = await job('ceo-inbox', [{ tool: 'email-send', ...broke }]);
       const holdAndSuccess = await job('ceo-inbox', [{ tool: 'email-archive', ...archived }, { tool: 'email-send', ...held }]);
       const failureAndSuccess = await job('ceo-inbox', [{ tool: 'email-archive', ...archived }, { tool: 'email-send', ...broke }]);
+      // A cross-turn hold (#2937) is the agent loop's own step: neither a hiccup nor held for you.
+      const crossHeld = { outcome: 'failure', result: { success: false, error: 'Not run: recipient context…', errorType: 'CROSS_TURN_HOLD' } };
+      const crossHoldOnly = await job('ceo-inbox', [{ tool: 'email-send', ...crossHeld }]);
+      const crossHoldThenRetry = await job('ceo-inbox', [{ tool: 'email-send', ...crossHeld }, { tool: 'email-send', ...archived }]);
 
       const stats = await service.stats(now);
       const histogram = await service.histogram(now);
       const today = histogram.days.find((day) => day.key === localDayKey(now, 'UTC'));
-      // Only the two jobs with a real failure are hiccups; the holds are successes.
-      expect(today).toMatchObject({ total: 4, hiccups: 2 });
-      expect(today?.byOutcome).toEqual({ success: 2, partial: 1, failed: 1 });
+      // Only the two jobs with a real failure are hiccups; the holds are successes. The
+      // cross-turn-hold-only job has nothing to show, so it is not a bar at all.
+      expect(today).toMatchObject({ total: 5, hiccups: 2 });
+      expect(today?.byOutcome).toEqual({ success: 3, partial: 1, failed: 1 });
       expect(stats.hiccups.current).toBe(2);
       // Still visible: both jobs with a hold count as held for you.
       expect(stats.held.current).toBe(2);
@@ -646,6 +651,13 @@ describeIf('briefing service against Postgres', () => {
       expect(byId.get(holdOnly)?.headline).toMatch(/^didn't email .*: held for you$/);
       expect(byId.get(holdAndSuccess)?.outcome).toBe('success');
       expect(byId.get(holdAndSuccess)?.details.some((line) => line.endsWith(': held for you'))).toBe(true);
+
+      // A cross-turn hold renders no line: the retry alone shows, and a hold-only job has nothing to show.
+      const crossFeed = await activity.listByIds([crossHoldOnly, crossHoldThenRetry], now);
+      expect(crossFeed.map((item) => item.id)).toEqual([crossHoldThenRetry]);
+      expect(crossFeed[0]!.outcome).toBe('success');
+      expect(crossFeed[0]!.details).toEqual([]);
+      expect(crossFeed[0]!.headline).not.toMatch(/couldn't|didn't|held/);
     } finally {
       await client.query('ROLLBACK');
       client.release();

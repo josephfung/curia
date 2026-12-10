@@ -169,18 +169,15 @@ export function renderGenericBackstopHold(): string {
 }
 
 /**
- * Held results, by identity. A hold returns `success: false` so the model re-issues rather
- * than assuming the work ran, but it is not a tool error: the runtime checks this before
- * counting a failure against the turn's consecutive-error budget. A marker set rather than a
- * field, so the public ToolResult type is unchanged.
+ * A held result. A hold returns `success: false` so the model re-issues rather than assuming
+ * the work ran, but it is not a tool error: the runtime checks this before counting a failure
+ * against the turn's consecutive-error budget. A structured errorType rather than an in-memory
+ * marker, so it reaches the tool.result audit row and the activity feed can skip it (#2937).
  */
-const crossTurnHolds = new WeakSet<object>();
-
-export function markCrossTurnHold(result: ToolResult): ToolResult {
-  crossTurnHolds.add(result);
-  return result;
+export function markCrossTurnHold(result: { success: false; error: string }): ToolResult {
+  return { ...result, errorType: 'CROSS_TURN_HOLD' };
 }
 
 export function isCrossTurnHold(result: ToolResult): boolean {
-  return crossTurnHolds.has(result);
+  return !result.success && result.errorType === 'CROSS_TURN_HOLD';
 }

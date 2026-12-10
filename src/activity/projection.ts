@@ -117,6 +117,15 @@ function readCallHeld(row: AuditLogRow): boolean {
   return rec(row.payload.result)?.errorType === 'POLICY_HOLD';
 }
 
+/**
+ * A call the runtime paused for the agent's own loop (#2937): a recipient-context hold or a
+ * cross-turn backstop hold, which the agent re-issues. Not an outcome, so the job reads as if
+ * the call never happened. Same rule as the briefing histogram.
+ */
+function readCrossTurnHold(row: AuditLogRow): boolean {
+  return rec(row.payload.result)?.errorType === 'CROSS_TURN_HOLD';
+}
+
 /** Group the rows into jobs keyed by root agent.task id, roots newest first. */
 function buildJobs(rows: ActivityRows): Job[] {
   const jobs = new Map<string, Job>();
@@ -182,6 +191,7 @@ function buildJobs(rows: ActivityRows): Job[] {
     // No result yet: the call is still running (or its result was lost). It
     // has no outcome to report either way.
     if (!result) continue;
+    if (readCrossTurnHold(result)) continue;
     const toolName = readAuditToolName(invoke.payload, {
       action: invoke.action,
       targetType: invoke.targetType,
