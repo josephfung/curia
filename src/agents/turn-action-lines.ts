@@ -10,7 +10,7 @@
  * says quoted text is data. Read-only tools have no describer and produce no line.
  */
 
-import { sanitizeActionText } from '../memory/turn-actions.js';
+import { isOverflowLine, sanitizeActionText } from '../memory/turn-actions.js';
 import { createSecretPatterns } from '../security/secret-patterns.js';
 
 type Fields = Record<string, unknown>;
@@ -276,8 +276,11 @@ const DESCRIBERS: Record<string, Describer> = {
       notes.push(`${agent} did: ${specialist}`);
       // A failed or declined run that did some work: not done, and not safe to redo whole.
       // Only specialist lines that report something done count; an all-FAILED record stays failed.
-      if ((outcome === undefined && data?.['failed'] === true) || (outcome === 'failed' && didSomething(data?.['actions']))) {
-        outcome = 'partial';
+      // The specialist's own record is capped: an "and N more" line may hide completed work, so
+      // with no completed line shown the result is unknown (started), not a certain failure.
+      if ((outcome === undefined && data?.['failed'] === true) || outcome === 'failed') {
+        if (didSomething(data?.['actions'])) outcome = 'partial';
+        else if (hasOmittedActions(data?.['actions'])) outcome = 'pending';
       }
     }
     return {
@@ -293,7 +296,12 @@ const DESCRIBERS: Record<string, Describer> = {
 /** True when a specialist's record has a line that reports completed work (not FAILED, not started). */
 function didSomething(value: unknown): boolean {
   return Array.isArray(value)
-    && value.some(line => typeof line === 'string' && line.trim().length > 0 && !/^(FAILED|started:)/.test(line.trim()));
+    && value.some(line => typeof line === 'string' && line.trim().length > 0 && !/^(FAILED|started:)/.test(line.trim()) && !isOverflowLine(line.trim()));
+}
+
+/** True when the specialist's record was capped: an "and N more action(s) not listed" line. */
+function hasOmittedActions(value: unknown): boolean {
+  return Array.isArray(value) && value.some(line => typeof line === 'string' && isOverflowLine(line.trim()));
 }
 
 /** Most of a specialist's own action lines folded into the delegate line. */

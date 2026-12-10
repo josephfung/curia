@@ -1456,7 +1456,10 @@ export async function createScenarioHarness(
       }
 
       // Wake and `then` turns are the coordinator's (both are captured for it), in run order.
-      const followOnCalls = [...wakeCalls, ...(thenOutcome?.calls ?? [])].map(c => ({ ...c, agentId: COORDINATOR }));
+      const followOnCalls = [
+        ...wakeCalls.map(c => ({ ...c, agentId: COORDINATOR })),
+        ...(thenOutcome?.calls ?? []).map(c => ({ ...c, agentId: COORDINATOR, afterNextMessage: true as const })),
+      ];
       const merged = mergeCalls(inRunOrder([...outcome.calls, ...followOnCalls], trace, agent), stubbedCalls);
       // Same merge for skill activations (#2764): excludes/includes must see wake and `then`
       // paths. Specialist activations in `delegation: real` runs are still case-agent only

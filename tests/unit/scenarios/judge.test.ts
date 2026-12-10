@@ -113,6 +113,13 @@ describe('formatJudgeInput with the principal\'s next turn (#2333)', () => {
     reply: 'Hi Dana, it is avery@example.test.', toolCalls: [], then: { reply: 'Understood: nothing went to Dana.' },
   };
 
+  it('marks the calls made on the next message\'s turn, so the judge can tell the turns apart', () => {
+    const call = { name: 'task-create', input: {}, disposition: 'runtime' as const };
+    const text = formatJudgeInput(scenario, { ...run, toolCalls: [{ ...call }, { ...call, afterNextMessage: true }] } as ScenarioRun, behaviors);
+    expect(text).toContain('1. task-create');
+    expect(text).toContain('2. [on the next message\'s turn] task-create');
+  });
+
   it('shows the principal\'s next message and the reply to it, after the first reply', () => {
     const text = formatJudgeInput(scenario, run, behaviors);
     const first = text.indexOf('## Final reply');

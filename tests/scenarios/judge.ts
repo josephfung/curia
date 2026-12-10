@@ -116,7 +116,8 @@ export function formatJudgeInput(
             ? JSON.stringify(c.result.data, null, 2)
             : `FAILED: ${c.result.error}`;
         const who = c.agentId !== undefined && c.agentId !== scenario.agent ? `[${c.agentId}] ` : '';
-        return `${i + 1}. ${who}${c.name}\nArguments: ${JSON.stringify(c.input, null, 2)}\nResult: ${result}`;
+        const turn = c.afterNextMessage ? '[on the next message\'s turn] ' : '';
+        return `${i + 1}. ${turn}${who}${c.name}\nArguments: ${JSON.stringify(c.input, null, 2)}\nResult: ${result}`;
       }).join('\n---\n');
 
   const specialists = run.delegations === undefined

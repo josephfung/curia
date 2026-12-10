@@ -169,6 +169,12 @@ describe('turnActionLine (#2914)', () => {
       { agent: 'calendar', task: 'x' },
       { success: true, data: { declined: true, failed: true, actions: ['FAILED, not done: create calendar event "Coffee"'] } },
     )).toMatch(/^FAILED, not done: delegate to calendar/);
+    // A capped specialist record: the omitted lines may hold completed work, so the outcome is unknown.
+    const capped = [...Array(5).fill('FAILED, not done: create calendar event "Coffee"'), 'and 1 more action(s) not listed'];
+    for (const flags of [{ declined: true, failed: true }, { failed: true }]) {
+      expect(turnActionLine('delegate', { agent: 'calendar', task: 'x' }, { success: true, data: { ...flags, actions: capped } }))
+        .toMatch(/^started: delegate to calendar/);
+    }
   });
 
   it('records a send the relay budget held for the digest as not delivered, on every send tool', () => {
