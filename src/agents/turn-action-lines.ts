@@ -136,6 +136,7 @@ const DESCRIBERS: Record<string, Describer> = {
   }),
   'signal-send': (input) => ({ past: 'sent a Signal message', base: 'send a Signal message', detail: recipient(input) }),
   'slack-send': (input) => ({ past: 'sent a Slack message', base: 'send a Slack message', detail: recipient(input) }),
+  'web-send': (input) => ({ past: 'sent an app message', base: 'send an app message', detail: recipient(input) }),
   'sms-send': (input) => ({ past: 'sent an SMS', base: 'send an SMS', detail: recipient(input) }),
   'email-send': (input) => ({ past: 'sent an email', base: 'send an email', detail: sendTo(input) }),
   'email-reply': (input) => ({
