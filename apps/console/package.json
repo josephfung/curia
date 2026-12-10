@@ -21,8 +21,8 @@
     "vite": "^8.4.1"
   },
   "dependencies": {
-    "cronstrue": "^3.43.0",
-    "livekit-client": "^2.25.0",
+    "cronstrue": "^3.54.0",
+    "livekit-client": "^2.26.2",
     "qrcode": "^1.5.4"
   }
 }
