@@ -387,6 +387,44 @@ describe('CalendarCreateEventHandler -- self-release holds', () => {
     }
   });
 
+  it('ends cleanup at 25 s after the tool started, not 12 s after a slow createEvent (#2871)', async () => {
+    vi.useFakeTimers();
+    try {
+      const deleteEvent = vi.fn().mockResolvedValue(undefined);
+      const contactId = '11111111-1111-4111-8111-111111111111';
+      const createEvent = vi.fn().mockImplementation(
+        () => new Promise((resolve) => setTimeout(() => resolve(CREATED_EVENT), 20_000)),
+      );
+      const ctx = makeCtx({
+        createEvent,
+        listEvents: vi.fn().mockResolvedValue([
+          offerHold('hold-booked', 0, { 'source-ref': 'msg-1', 'contact-id': contactId }),
+          offerHold('hold-other-slot', 2, { 'source-ref': 'msg-1', 'contact-id': contactId }),
+        ]),
+        deleteEvent,
+      });
+      (ctx as unknown as { contactService: unknown }).contactService = {
+        getIdentitiesForContact: vi.fn().mockReturnValue(new Promise(() => undefined)),
+        resolveCalendar: vi.fn().mockResolvedValue(null),
+      };
+      Object.assign(ctx.input, { attendees: [{ email: 'sam@counterpart.example' }] });
+
+      let settled = false;
+      const pending = handler.execute(ctx).finally(() => { settled = true; });
+      await vi.advanceTimersByTimeAsync(20_000);
+      // Cleanup has had 0 s of its own 12 s, but only 5 s of the tool's 25 s remain.
+      await vi.advanceTimersByTimeAsync(5_500);
+      expect(settled).toBe(true);
+      const result = await pending;
+
+      expect(result.success).toBe(true);
+      if (result.success) expect((result.data as { warnings?: string[] }).warnings?.join(' ')).toContain('ran out of time');
+      expect(deleteEvent).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('asks for a full listing and warns when it came back incomplete (#2871)', async () => {
     const listEvents = vi.fn().mockImplementation(async (_c: string, _s: string, _e: string, opts?: { onIncomplete?: () => void }) => {
       opts?.onIncomplete?.();

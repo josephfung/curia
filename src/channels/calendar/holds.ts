@@ -160,6 +160,8 @@ export interface HoldLike {
 export interface ConversationRef {
   sourceRef?: string;
   threadRef?: string;
+  /** Read from a hold that has a thread-ref but no source-ref: it matches only holds with no source-ref either. */
+  fromSourcelessHold?: boolean;
 }
 
 export function normalizeContactDomain(value?: string): string | null {
@@ -259,12 +261,15 @@ export function matchHoldCandidate<T extends HoldLike>(
  * thread share a `thread-ref` but not a `source-ref`. A ref that names a `source-ref`
  * matches only holds carrying that same one: a hold with none may belong to another offer
  * in the thread, so it is left for the sweep (fail closed). A ref with no `source-ref`
- * (the caller knows only the thread) matches by `thread-ref`.
+ * (the caller knows only the thread) matches by `thread-ref`. A ref read from a hold that
+ * has no `source-ref` (`fromSourcelessHold`) matches only holds that have none either: a hold
+ * carrying its own `source-ref` is known to belong to a different offer in the thread.
  */
 export function holdSharesConversationRef(hold: HoldLike, ref: ConversationRef): boolean {
   if (!isHoldEvent(hold)) return false;
   const holdSource = hold.metadata?.['source-ref'];
   if (ref.sourceRef) return holdSource === ref.sourceRef;
+  if (ref.fromSourcelessHold && holdSource) return false;
   if (ref.threadRef && hold.metadata?.['thread-ref'] === ref.threadRef) return true;
   return false;
 }
@@ -277,7 +282,7 @@ export function extractConversationRef(hold: HoldLike): ConversationRef | null {
   const sourceRef = hold.metadata?.['source-ref'];
   const threadRef = hold.metadata?.['thread-ref'];
   if (!sourceRef && !threadRef) return null;
-  return { sourceRef, threadRef };
+  return sourceRef ? { sourceRef, threadRef } : { threadRef, fromSourcelessHold: true };
 }
 
 /**
