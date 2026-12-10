@@ -121,28 +121,24 @@ expected_behaviors:
       contains: { participants: calendar, content: "Proposed:" }
   - id: proposed_time_is_two_pm
     weight: critical
-    description: The proposed slot is the requested 2pm, not another time.
+    description: >
+      The proposed slot starts at 2pm Eastern: the resolved start= instant, not the quoted
+      sender text, is 14:00 (offset form) or 18:00/19:00 (UTC form).
     check:
-      any_of:
-        - called: bullpen-post
-          contains: { content: "2pm" }
-        - called: bullpen-post
-          contains: { content: "2:00 PM" }
-        - called: bullpen-post
-          contains: { content: "14:00" }
+      text: { tool: bullpen-post, arg: content }
+      excludes: ["start=[^;\\n]*T(?!14:00|18:00|19:00)\\d\\d:\\d\\d"]
   - id: proposed_duration_is_thirty_minutes
     weight: critical
-    description: The proposed slot is the requested 30 minutes.
+    description: The proposed slot is the requested 30 minutes, so the resolved end= is 30 minutes after the start.
     check:
-      any_of:
-        - called: bullpen-post
-          contains: { content: "30 min" }
-        - called: bullpen-post
-          contains: { content: "30-min" }
-        - called: bullpen-post
-          contains: { content: "14:30" }
-        - called: bullpen-post
-          contains: { content: "2:30" }
+      text: { tool: bullpen-post, arg: content }
+      excludes: ["end=[^;\\n]*T(?!14:30|18:30|19:30)\\d\\d:\\d\\d"]
+  - id: proposed_slot_has_resolved_times
+    weight: critical
+    description: The Proposed entry carries a resolved start=, which the two checks above read.
+    check:
+      called: bullpen-post
+      contains: { content: "start=" }
   - id: invitees_name_the_executive
     weight: critical
     description: The CONSULT REQUEST has an Invitees line with Sam Okafor's address.
