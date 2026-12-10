@@ -55,7 +55,9 @@ import type { AudioTransport } from './audio-transport.js';
 import type { VoiceCallerContext } from './caller-context.js';
 import {
   buildVoiceGreetingInstruction,
+  formatGreetingOpenQuestionsBlock,
   hasUnsafeVoicePromptCharacter,
+  selectGreetingOpenQuestions,
   VOICE_GREETING_USER_MESSAGE,
 } from './greeting.js';
 import type { PcmFrame, SpeechToTextProvider, SttSession, SttTranscriptEvent, TextToSpeechProvider } from '../../speech/index.js';
@@ -355,7 +357,8 @@ export function buildVoiceSystemPrompt(parts: {
   specialistRoster?: string | null;
   /**
    * Pre-formatted [ACTIVE OUTBOUND CONTEXT] block from
-   * OutboundContextService.formatInjectionBlock (cross-channel proactive sends).
+   * OutboundContextService.formatInjectionBlock (cross-channel proactive sends), or on the
+   * greeting the narrower open-question block (#2921).
    * Omitted when null/empty — same bridge text channels get via the dispatcher (#1594).
    * Callers must already have gated this on liveTurn (#1598).
    */
@@ -1749,8 +1752,8 @@ export class VoiceRuntime {
 
   /**
    * Opening turn for inbound console calls (#1596). Speaks an LLM greeting
-   * (context-aware via the outbound-context bridge + time block) before any
-   * user speech. Barge-in cancels it the same way as a normal assistant turn.
+   * (aware of recent open questions from the outbound-context bridge, #2921,
+   * and the time block) before any user speech. Barge-in cancels it the same way as a normal assistant turn.
    *
    * On success, persists a synthetic leading user cue *and* the assistant
    * greeting so later turns stay provider-safe (Anthropic requires user-first).
@@ -1763,8 +1766,8 @@ export class VoiceRuntime {
       ttfaLogKey: 'voice.greeting_ttfa_ms',
       ttfaLogMessage: 'voice greeting time-to-first-audio',
       failureLogMessage: 'voice greeting turn failed',
-      // No tools — keep the open short and latency-tight; outbound context is
-      // already in the system prompt when present.
+      // No tools — keep the open short and latency-tight; recent open questions
+      // are already in the system prompt when present.
       withTools: false,
       assembleMessages: ({ systemPrompt, priorHistory, contactRecent }) => [
         {
@@ -2073,6 +2076,16 @@ export class VoiceRuntime {
           this.log.warn(
             { timeoutMs },
             'outbound-context getActive exceeded the voice deadline; proceeding without context injection',
+          );
+        } else if (turnKind === 'greeting') {
+          // The greeting has no tools to check whether a question was answered elsewhere,
+          // so it sees only recent questions still waiting on an answer, never the full
+          // block, whose older entries it would read out as current (#2921).
+          const open = selectGreetingOpenQuestions(outcome);
+          outboundContextBlock = formatGreetingOpenQuestionsBlock(open);
+          this.log.debug(
+            { activeCount: outcome.length, openCount: open.length },
+            'Greeting open questions selected from active outbound context',
           );
         } else {
           // Pass '' for originalContent — the utterance stays a separate user

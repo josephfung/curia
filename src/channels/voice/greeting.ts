@@ -1,3 +1,15 @@
+import { timeAgo, type OutboundContextRow } from '../../dispatch/outbound-context.js';
+import { TASK_WAKE_TASK_ID_KEY } from '../../dispatch/task-wake-reply.js';
+
+/** Heading of the greeting's open-question block; the principal instruction names it. */
+export const GREETING_OPEN_QUESTIONS_HEADING = '[OPEN QUESTIONS YOU ASKED]';
+
+/**
+ * Oldest open question the greeting may raise (#2921). Past this, the first real turn,
+ * which has tools to check whether it was answered elsewhere, brings it up instead.
+ */
+export const GREETING_OPEN_QUESTION_MAX_AGE_HOURS = 3;
+
 /**
  * Synthetic user message that triggers the opening turn.
  *
@@ -45,12 +57,17 @@ export function buildVoiceGreetingInstruction(audience: {
   displayName?: string | null;
 }): string {
   if (audience.liveTurn) {
-    // Exact wording for the principal (console) path — do not change casually.
+    // Exact wording for the principal (console) path — do not change casually. The greeting
+    // has no tools and no current state: its only status sources are Curia's own earlier
+    // messages, which go stale, so it makes no status claim of its own (#2921). The first
+    // real turn has tools and brings up open items.
     return (
       'The principal just called and joined the line. Open the conversation naturally ' +
-      'and briefly — a short spoken greeting appropriate to the time of day. If active ' +
-      'outbound context is present, acknowledge it in one breath. Do not wait for them ' +
-      'to speak first. One or two short sentences only.'
+      'and briefly — a short spoken greeting appropriate to the time of day. Do not wait for them ' +
+      'to speak first. One or two short sentences only. Make no claim about pending work, ' +
+      'drafts, messages or tasks: this greeting has no current state. The one exception is a ' +
+      `question listed under ${GREETING_OPEN_QUESTIONS_HEADING}, which you may mention in one ` +
+      'breath as something you asked earlier.'
     );
   }
   const name = audience.displayName?.trim();
@@ -80,4 +97,59 @@ export const VOICE_GREETING_INSTRUCTION = buildVoiceGreetingInstruction({ liveTu
 /** True when content is the synthetic voice opening cue (hide from console history). */
 export function isVoiceGreetingCueContent(content: string): boolean {
   return content === VOICE_GREETING_USER_MESSAGE;
+}
+
+/**
+ * What an entry is about, so a newer entry supersedes an older one on the same subject:
+ * the metadata `subject`, else the task it names. An entry with neither is its own subject.
+ */
+function entrySubjectKey(entry: OutboundContextRow): string {
+  const subject = entry.metadata?.subject;
+  if (typeof subject === 'string' && subject.trim() !== '') return `subject:${subject.trim().toLowerCase()}`;
+  const taskId = entry.metadata?.[TASK_WAKE_TASK_ID_KEY];
+  if (typeof taskId === 'string' && taskId !== '') return `task:${taskId.toLowerCase()}`;
+  return `entry:${entry.id}`;
+}
+
+/**
+ * The active outbound entries the voice greeting may raise (#2921), newest first: the newest
+ * entry on each subject, kept only while it still waits on an answer (it has an expected reply
+ * and no recipient has written back on it) and is under
+ * GREETING_OPEN_QUESTION_MAX_AGE_HOURS old. An older entry superseded by a newer one on the
+ * same subject is dropped even when only the older one asked something: the newer message is
+ * the current state.
+ */
+export function selectGreetingOpenQuestions(
+  entries: readonly OutboundContextRow[],
+  now: Date = new Date(),
+): OutboundContextRow[] {
+  const newest = new Map<string, OutboundContextRow>();
+  for (const entry of entries) {
+    const key = entrySubjectKey(entry);
+    const current = newest.get(key);
+    if (!current || entry.createdAt.getTime() > current.createdAt.getTime()) newest.set(key, entry);
+  }
+  const maxAgeMs = GREETING_OPEN_QUESTION_MAX_AGE_HOURS * 3_600_000;
+  return [...newest.values()]
+    .filter(e =>
+      e.expectedReply !== null && e.expectedReply.trim() !== ''
+      && e.recipientMessages.length === 0
+      && now.getTime() - e.createdAt.getTime() < maxAgeMs)
+    .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+}
+
+/**
+ * The greeting's open-question block (#2921), or null when there is none. Each line carries
+ * the entry's age. Message and expected reply are JSON strings: the preview can quote what
+ * someone else wrote.
+ */
+export function formatGreetingOpenQuestionsBlock(
+  entries: readonly OutboundContextRow[],
+  now: Date = new Date(),
+): string | null {
+  if (entries.length === 0) return null;
+  const lines = entries.map(e =>
+    `- sent ${timeAgo(e.createdAt, now.getTime())} via ${e.channelId}: ` +
+    `${JSON.stringify(e.contentPreview.replace(/\n/g, ' '))}; still waiting for: ${JSON.stringify(e.expectedReply)}`);
+  return [GREETING_OPEN_QUESTIONS_HEADING, ...lines].join('\n');
 }

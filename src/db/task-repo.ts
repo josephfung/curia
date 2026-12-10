@@ -251,17 +251,18 @@ export class TaskRepo {
      */
     private readonly outreach?: Pick<TaskOutreachRepo, 'closeForTask' | 'reopenForTask'>,
     /**
-     * Releases an ended task's task-wake reply bindings in outbound_context (#2592). Injected
-     * for the same reason as `outreach`; absent, a binding stays active until its TTL
-     * (7 days), and recordTaskWakeReply releases it when a reply arrives.
+     * Releases the outbound_context entries an ended task's metadata names: its task-wake
+     * reply bindings (#2592) and other sends tied to it (#2921). Injected for the same reason
+     * as `outreach`; absent, an entry stays active until its TTL, and recordTaskWakeReply
+     * releases a binding when a reply arrives.
      */
-    private readonly taskWakeBindings?: Pick<OutboundContextService, 'releaseTaskWakeBindingsForTask'>,
+    private readonly taskEntries?: Pick<OutboundContextService, 'releaseEntriesForTask'>,
   ) {}
 
   /**
    * Stop waiting on replies for tasks that just ended: close their outreach rows and release
-   * their task-wake bindings. After the commit and best-effort: the task is already done, and
-   * an open row or binding only expires later (30 days / 7 days).
+   * their outbound-context entries. After the commit and best-effort: the task is already
+   * done, and an open row or entry only expires later (30 days / its TTL).
    */
   private async closeOutreach(taskIds: readonly string[]): Promise<void> {
     for (const taskId of taskIds) {
@@ -272,11 +273,11 @@ export class TaskRepo {
           this.logger.warn({ err, taskId }, 'task-repo: failed to close task outreach — rows stay open until they expire');
         }
       }
-      if (this.taskWakeBindings) {
+      if (this.taskEntries) {
         try {
-          await this.taskWakeBindings.releaseTaskWakeBindingsForTask(taskId);
+          await this.taskEntries.releaseEntriesForTask(taskId);
         } catch (err) {
-          this.logger.warn({ err, taskId }, 'task-repo: failed to release task-wake bindings — they stay active until they expire');
+          this.logger.warn({ err, taskId }, 'task-repo: failed to release the task\'s outbound-context entries — they stay active until they expire');
         }
       }
     }

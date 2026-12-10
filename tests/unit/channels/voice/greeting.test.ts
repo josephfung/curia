@@ -1,12 +1,16 @@
 import { describe, it, expect } from 'vitest';
 import {
+  GREETING_OPEN_QUESTIONS_HEADING,
   VOICE_GREETING_USER_MESSAGE,
   VOICE_GREETING_INSTRUCTION,
   buildVoiceGreetingInstruction,
   encodeCallerDisplayNameForPrompt,
+  formatGreetingOpenQuestionsBlock,
   hasUnsafeVoicePromptCharacter,
   isVoiceGreetingCueContent,
+  selectGreetingOpenQuestions,
 } from '../../../../src/channels/voice/greeting.js';
+import type { OutboundContextRow } from '../../../../src/dispatch/outbound-context.js';
 
 describe('voice greeting cue (#1596)', () => {
   it('identifies the synthetic opening cue for console history filtering', () => {
@@ -21,7 +25,10 @@ describe('buildVoiceGreetingInstruction (#1874)', () => {
     const instruction = buildVoiceGreetingInstruction({ liveTurn: true });
     expect(instruction).toBe(VOICE_GREETING_INSTRUCTION);
     expect(instruction).toContain('The principal just called and joined the line');
-    expect(instruction).toContain('If active outbound context is present');
+    // #2921: no status claims of its own, beyond a listed open question.
+    expect(instruction).toContain('Make no claim about pending work');
+    expect(instruction).toContain(GREETING_OPEN_QUESTIONS_HEADING);
+    expect(instruction).not.toContain('outbound context');
   });
 
   it('encodes named-caller displayName as opaque delimited data when liveTurn is false', () => {
@@ -67,5 +74,74 @@ describe('buildVoiceGreetingInstruction (#1874)', () => {
     expect(instruction).toContain('A caller just joined the line');
     expect(instruction).not.toContain('principal');
     expect(instruction).not.toContain('outbound context');
+  });
+});
+
+describe('greeting open questions (#2921)', () => {
+  const NOW = new Date('2026-12-08T04:30:00Z');
+  const hoursAgo = (h: number) => new Date(NOW.getTime() - h * 3_600_000);
+  const entry = (overrides: Partial<OutboundContextRow> & { id: string }): OutboundContextRow => ({
+    conversationId: 'signal:ceo',
+    channelId: 'signal',
+    agentId: 'coordinator',
+    contentPreview: 'Which slot should I book?',
+    expectedReply: 'which slot to book',
+    delegationHint: null,
+    metadata: null,
+    createdAt: hoursAgo(1),
+    expiresAt: new Date(NOW.getTime() + 24 * 3_600_000),
+    released: false,
+    recipientContactIds: null,
+    recipientMessages: [],
+    ...overrides,
+  });
+
+  it('keeps a recent entry that still waits on its expected reply', () => {
+    const open = entry({ id: 'open' });
+    expect(selectGreetingOpenQuestions([open], NOW)).toEqual([open]);
+  });
+
+  it.each([
+    ['older than the age limit', entry({ id: 'old', createdAt: hoursAgo(6) })],
+    ['without an expected reply', entry({ id: 'fyi', expectedReply: null })],
+    ['with a message back from its recipient', entry({
+      id: 'answered',
+      recipientMessages: [{ at: hoursAgo(0.5), from: 'Principal', contactId: null, preview: 'the 3pm one', riskScore: 0 }],
+    })],
+  ])('drops an entry %s', (_label, e) => {
+    expect(selectGreetingOpenQuestions([e], NOW)).toEqual([]);
+  });
+
+  // The incident: the older entry asked, the newer one on the same subject reported the
+  // outcome without asking. The newer one is the current state, so nothing is raised.
+  it.each([
+    ['subject', { subject: 'Provider call' }, { subject: 'provider call' }],
+    ['task', { task_id: 'TASK-1' }, { task_id: 'task-1' }],
+  ])('drops an entry superseded by a newer one on the same %s', (_label, olderMeta, newerMeta) => {
+    const older = entry({ id: 'older', metadata: olderMeta, createdAt: hoursAgo(2) });
+    const newer = entry({ id: 'newer', metadata: newerMeta, createdAt: hoursAgo(1), expectedReply: null });
+    expect(selectGreetingOpenQuestions([newer, older], NOW)).toEqual([]);
+  });
+
+  it('keeps entries on different subjects, newest first', () => {
+    const a = entry({ id: 'a', metadata: { subject: 'call' }, createdAt: hoursAgo(2) });
+    const b = entry({ id: 'b', metadata: { subject: 'invoice' }, createdAt: hoursAgo(1) });
+    const c = entry({ id: 'c', createdAt: hoursAgo(0.5) });
+    expect(selectGreetingOpenQuestions([a, b, c], NOW).map(e => e.id)).toEqual(['c', 'b', 'a']);
+  });
+
+  it('formats each open question with its age and JSON-encoded text', () => {
+    const block = formatGreetingOpenQuestionsBlock(
+      [entry({ id: 'open', createdAt: hoursAgo(2), contentPreview: 'Book "the" call?\nThanks' })],
+      NOW,
+    );
+    expect(block).toBe([
+      GREETING_OPEN_QUESTIONS_HEADING,
+      '- sent 2 hours ago via signal: "Book \\"the\\" call? Thanks"; still waiting for: "which slot to book"',
+    ].join('\n'));
+  });
+
+  it('formats nothing when no question is open', () => {
+    expect(formatGreetingOpenQuestionsBlock([], NOW)).toBeNull();
   });
 });

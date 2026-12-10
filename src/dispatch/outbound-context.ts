@@ -11,7 +11,7 @@ import type { DbPool } from '../db/connection.js';
 import type { Logger } from '../logger.js';
 import { attributeOutboundEntry, type DelegationHintRoster } from './delegation-hint.js';
 import { isUuid } from '../util/uuid.js';
-import { ENDED_TASK_STATUSES, TASK_WAKE_BIND_REPLY_KEY, TASK_WAKE_TASK_ID_KEY, isTaskWakeReplyBinding } from './task-wake-reply.js';
+import { ENDED_TASK_STATUSES, TASK_WAKE_TASK_ID_KEY, isTaskWakeReplyBinding } from './task-wake-reply.js';
 
 const MAX_PREVIEW_LENGTH = 300;
 // Metadata carries structured delegation context (e.g. resume_tokens for
@@ -216,9 +216,9 @@ function serializeMetadata(metadata: Record<string, unknown> | undefined): strin
   return json;
 }
 
-/** Format a relative time-ago string for the injection block. */
-function timeAgo(date: Date): string {
-  const diffMs = Date.now() - date.getTime();
+/** Format a relative time-ago string for the injection block and the voice greeting (#2921). */
+export function timeAgo(date: Date, now: number = Date.now()): string {
+  const diffMs = now - date.getTime();
   const minutes = Math.floor(diffMs / 60_000);
   if (minutes < 1) return 'just now';
   if (minutes < 60) return `${minutes} minute${minutes === 1 ? '' : 's'} ago`;
@@ -520,26 +520,27 @@ export class OutboundContextService {
   }
 
   /**
-   * Release every active task-wake binding for a task that just ended (#2592). An ended
-   * task cannot take the reply, so an active binding only catches later, unrelated replies.
-   * Returns how many were released.
+   * Release every active entry whose metadata names a task that just ended: its task-wake
+   * bindings (#2592), and any other send an agent tied to the task through its context
+   * bridge (#2921). An ended task cannot take the reply, and the question it asked is no
+   * longer open: an active entry would only catch later, unrelated replies, and the voice
+   * greeting would read it out as still waiting. Returns how many were released.
    *
    * Not undone if the task is reopened: cleanupExpired deletes released rows at startup and
    * daily, so there is usually nothing left to restore. A reopened task that still needs
    * the answer has to ask again.
    */
-  async releaseTaskWakeBindingsForTask(taskId: string): Promise<number> {
+  async releaseEntriesForTask(taskId: string): Promise<number> {
     const result = await this.pool.query(
       `UPDATE outbound_context
           SET released = true
         WHERE released = false AND expires_at > now()
-          AND metadata ->> $1::text = 'true'
-          AND metadata ->> $2::text = $3::text`,
-      [TASK_WAKE_BIND_REPLY_KEY, TASK_WAKE_TASK_ID_KEY, taskId],
+          AND metadata ->> $1::text = $2::text`,
+      [TASK_WAKE_TASK_ID_KEY, taskId],
     );
     const released = result.rowCount ?? 0;
     if (released > 0) {
-      this.logger.info({ taskId, released }, 'outbound-context: released task-wake bindings of an ended task');
+      this.logger.info({ taskId, released }, 'outbound-context: released the entries of an ended task');
     }
     return released;
   }
