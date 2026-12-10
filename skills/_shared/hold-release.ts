@@ -100,6 +100,8 @@ async function principalAddresses(ctx: ToolContext, tool: string): Promise<strin
  *
  * @param opts.criteria         Refs and/or the booked slot's start/end (Unix seconds) to recover the ref from
  * @param opts.releaseOverlapping  Also delete holds overlapping criteria's slot that carry no ref
+ * @param opts.deadlineMs       Epoch ms after which no listing is awaited and no hold is deleted
+ *                              (a warning says so), keeping the cleanup inside the tool's timeout
  * @param opts.anchorAttendees  When set, a hold overlapping the slot gives the conversation ref
  *                              only if its contact is among these addresses: a meeting booked
  *                              over another offer's hold releases that hold, not the offer
@@ -109,7 +111,7 @@ export async function releaseConversationHolds(
   tool: string,
   targets: RoutedCalendar[],
   window: { start: string; end: string },
-  opts: { criteria: HoldMatchCriteria; releaseOverlapping?: boolean; anchorAttendees?: readonly string[] },
+  opts: { criteria: HoldMatchCriteria; releaseOverlapping?: boolean; anchorAttendees?: readonly string[]; deadlineMs?: number },
 ): Promise<ConversationHoldRelease> {
   const releasedHolds: string[] = [];
   const releaseWarnings: string[] = [];
@@ -118,22 +120,40 @@ export async function releaseConversationHolds(
   // Every calendar is listed first, and one conversation ref is recovered from all of them:
   // a ref recovered per calendar could anchor on a different overlapping hold on each, and
   // release holds of more than one conversation.
-  const listed: Array<{ target: RoutedCalendar; events: NylasCalendarEvent[] }> = [];
-  for (const target of targets) {
+  // The calendars are listed in parallel, each raced against the deadline (when one is set).
+  const deadline = opts.deadlineMs;
+  const timeLeft = (): number => (deadline === undefined ? Infinity : deadline - Date.now());
+  const outcomes = await Promise.all(targets.map(async (target) => {
     try {
-      const { events, complete } = await listForHolds(target, window);
-      if (!complete) {
-        ctx.log.warn({ mailboxId: target.mailboxId, count: events.length }, `${tool}: hold listing incomplete`);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const pending = listForHolds(target, window);
+      const result = Number.isFinite(timeLeft())
+        ? await Promise.race([
+            pending,
+            new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), Math.max(0, timeLeft())); }),
+          ]).finally(() => clearTimeout(timer))
+        : await pending;
+      if (result === null) {
+        // The listing keeps running unobserved; swallow its late rejection.
+        pending.catch(() => undefined);
+        ctx.log.warn({ mailboxId: target.mailboxId }, `${tool}: hold listing ran out of time`);
+        releaseWarnings.push(`Listing calendar ${target.calendarId} ran out of time, so holds from this offer may still be on it.`);
+        return null;
+      }
+      if (!result.complete) {
+        ctx.log.warn({ mailboxId: target.mailboxId, count: result.events.length }, `${tool}: hold listing incomplete`);
         releaseWarnings.push(`Not every event on calendar ${target.calendarId} could be listed, so some holds from this offer may still be on it.`);
       }
-      listed.push({ target, events });
+      return { target, events: result.events };
     } catch (err) {
       // The upstream reason stays in the warning, as in calendar-respond-to-invite (R78); the log is grant-safe.
       const message = err instanceof Error ? err.message : String(err);
       ctx.log.warn({ ...grantSafeErrorFields(err), mailboxId: target.mailboxId }, `${tool}: failed to list holds for cleanup`);
       releaseWarnings.push(`Failed to list holds for cleanup: ${message}`);
+      return null;
     }
-  }
+  }));
+  const listed: Array<{ target: RoutedCalendar; events: NylasCalendarEvent[] }> = outcomes.filter((o) => o !== null);
 
   const allEvents = listed.flatMap((l) => l.events);
   const overlapsSlot = (hold: NylasCalendarEvent): boolean =>
@@ -169,6 +189,10 @@ export async function releaseConversationHolds(
         // Deleting would email its attendees a cancellation; leave it for a person.
         releaseWarnings.push(`Hold ${hold.id} has attendees, so it was left in place to avoid emailing them a cancellation.`);
         ctx.log.warn({ mailboxId: target.mailboxId, holdId: hold.id }, `${tool}: matching hold has attendees, not releasing`);
+        continue;
+      }
+      if (timeLeft() <= 0) {
+        releaseWarnings.push(`Hold ${hold.id} was not released: cleanup ran out of time. The sweep will remove it.`);
         continue;
       }
       try {

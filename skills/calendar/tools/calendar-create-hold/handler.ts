@@ -130,7 +130,7 @@ export class CalendarCreateHoldHandler implements ToolHandler {
     // past its age limit (#2871). Non-fatal like any hold failure: the offer still goes out.
     const createdAt = new Date();
     if (new Date(start).getTime() > createdAt.getTime() + HOLD_MAX_LEAD_DAYS * 86_400_000) {
-      ctx.log.info({ subject }, 'calendar-create-hold: slot beyond the hold lead limit, not held');
+      ctx.log.info({ leadLimitDays: HOLD_MAX_LEAD_DAYS }, 'calendar-create-hold: slot beyond the hold lead limit, not held');
       return {
         success: true,
         data: {
@@ -272,7 +272,8 @@ export class CalendarCreateHoldHandler implements ToolHandler {
       }
     }
     const zone = ctx.timezone && isValidTimezone(ctx.timezone) ? ctx.timezone : 'UTC';
-    const releaseDate = formatCurrentDate(new Date(createdAt.getTime() + HOLD_MAX_AGE_DAYS * 86_400_000), zone);
+    // The sweep deletes a hold older than the age limit, at its next run: one day past it at most.
+    const releaseDate = formatCurrentDate(new Date(createdAt.getTime() + (HOLD_MAX_AGE_DAYS + 1) * 86_400_000), zone);
     return buildHoldDescription({ ...opts, contactName, releaseDate });
   }
 }

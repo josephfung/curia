@@ -384,7 +384,7 @@ describe('CalendarCreateHoldHandler -- description and lead limit (#2871)', () =
       const description = (createEvent.mock.calls[0] as [string, { description: string }])[1].description;
       expect(description).toBe([
         'Tentative hold placed by Curia while offering times to Pat Example for "Coffee".',
-        'Released automatically when one of the offered times is booked, or on Saturday, June 27, 2026 if none is.',
+        'Released automatically when one of the offered times is booked, or on Sunday, June 28, 2026 if none is.',
         'Curia ref: msg-1 · thread thr-1',
       ].join('\n'));
     } finally {
