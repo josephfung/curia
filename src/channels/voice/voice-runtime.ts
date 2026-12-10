@@ -531,6 +531,12 @@ export interface VoiceRuntimeConfig {
    */
   turnHoldMs?: number;
   /**
+   * Words a reply's first chunk needs before it goes to TTS at a clause boundary
+   * instead of a sentence end (#2831). 0 turns it off. Default
+   * DEFAULT_FIRST_CLAUSE_MIN_WORDS (sentence-chunker.ts).
+   */
+  firstClauseMinWords?: number;
+  /**
    * How long a caller-mic mute (the installed app in the background) may last
    * before the call ends. Default two minutes. A disconnect still ends immediately.
    */
@@ -1729,6 +1735,7 @@ export class VoiceRuntime {
         ...(opts.tools === 'listed' ? { toolChoice: 'none' as const } : {}),
         invokeTool,
         onFiller,
+        firstClauseMinWords: this.config.firstClauseMinWords,
         onSpeechText,
       });
 

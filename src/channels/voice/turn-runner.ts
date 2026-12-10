@@ -31,7 +31,7 @@ import {
   type StreamingTurnInvokeTool,
 } from '../../agents/llm/streaming-turn.js';
 import { NO_REASONING } from '../../agents/llm/sampling-options.js';
-import { SentenceChunker } from './sentence-chunker.js';
+import { SentenceChunker, type ChunkBoundary } from './sentence-chunker.js';
 
 export { StreamUnsupportedError, DEFAULT_STREAMING_MAX_ROUNDS };
 
@@ -107,10 +107,10 @@ function invokeToolUntilAbort(
 }
 
 /**
- * What ended the turn's first spoken chunk: a sentence boundary, the flush before
- * a tool call, or the end of the stream (#2831).
+ * What ended the turn's first spoken chunk: a sentence or early clause boundary,
+ * the flush before a tool call, or the end of the stream (#2831).
  */
-type FirstChunkBoundary = 'sentence' | 'before_tools' | 'turn_end';
+type FirstChunkBoundary = ChunkBoundary | 'before_tools' | 'turn_end';
 
 export interface VoiceTurnRunnerConfig {
   /** LLM provider — must implement stream(). */
@@ -143,6 +143,12 @@ export interface VoiceTurnRunnerConfig {
   maxRounds?: number;
   /** Spoken filler emitted before long tool work. */
   onFiller?: (text: string) => Promise<void>;
+  /**
+   * Words the turn's first chunk needs before it may go to TTS at a clause
+   * boundary rather than a sentence end (#2831). 0 turns it off. Default
+   * DEFAULT_FIRST_CLAUSE_MIN_WORDS.
+   */
+  firstClauseMinWords?: number;
   /** Sentence chunks ready for TTS. */
   onSpeechText: (text: string, meta: { streamId: string }) => Promise<void>;
 }
@@ -190,7 +196,7 @@ export class VoiceTurnRunner {
    */
   async runTurn({ messages, signal }: { messages: Message[]; signal: AbortSignal }): Promise<VoiceTurnResult> {
     const streamId = randomUUID();
-    const chunker = new SentenceChunker();
+    const chunker = new SentenceChunker({ firstClauseMinWords: this.config.firstClauseMinWords });
     const turnStartedAt = Date.now();
     let ttftLogged = false;
     // When the turn's first token arrived, for the first-chunk wait (#2831).
@@ -212,8 +218,8 @@ export class VoiceTurnRunner {
     let spokenText = '';
     const speak = async (text: string, boundary: FirstChunkBoundary): Promise<void> => {
       // The silence between the first token and the first TTS request is the
-      // chunker waiting for a whole sentence (#2831). The exhaustion fallback has
-      // no first token, so it is not counted.
+      // chunker waiting for a whole first sentence or clause (#2831). The
+      // exhaustion fallback has no first token, so it is not counted.
       if (!firstChunkLogged && firstTokenAt !== null) {
         firstChunkLogged = true;
         this.log.info(
@@ -302,9 +308,9 @@ export class VoiceTurnRunner {
               'voice llm first token',
             );
           }
-          for (const sentence of chunker.push(text)) {
+          for (const chunk of chunker.push(text)) {
             if (signal.aborted) break;
-            await speak(sentence, 'sentence');
+            await speak(chunk.text, chunk.boundary);
           }
         },
         onBeforeTools: async () => {

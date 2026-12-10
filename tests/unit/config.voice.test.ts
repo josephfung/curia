@@ -26,6 +26,19 @@ describe('loadYamlConfig: channels.voice.turn_hold_ms', () => {
   });
 });
 
+// The first chunk's clause flush (#2831), set the same way.
+describe('loadYamlConfig: channels.voice.first_clause_min_words', () => {
+  it.each([0, 4, 50])('accepts %s', (value) => {
+    const dir = writeTempConfig(`channels:\n  voice:\n    first_clause_min_words: ${value}\n`);
+    expect(loadYamlConfig(dir).channels?.voice?.first_clause_min_words).toBe(value);
+  });
+
+  it.each(['-1', '2.5', '51', '"4"'])('rejects %s', (value) => {
+    const dir = writeTempConfig(`channels:\n  voice:\n    first_clause_min_words: ${value}\n`);
+    expect(() => loadYamlConfig(dir)).toThrow('channels.voice.first_clause_min_words');
+  });
+});
+
 // Onset barge-in knobs (#2401), set the same way.
 describe('loadYamlConfig: channels.voice barge-in on speech start', () => {
   it.each(['true', 'false'])('accepts barge_in_on_speech_start: %s', (value) => {
