@@ -1663,7 +1663,6 @@ export class VoiceRuntime {
         ? this.toolBridge.resolveVoiceTools()
         : (this.config.resolveVoiceTools ? this.config.resolveVoiceTools() : this.config.tools);
       if (opts.tools === 'callable') {
-
         const turnDateResolveTracker = new TurnDateResolveTracker();
         invokeTool = this.toolBridge
           ? async (call: ToolCall) => {
@@ -1818,7 +1817,9 @@ export class VoiceRuntime {
       failureLogMessage: 'voice greeting turn failed',
       // Tools listed, never called: keep the open short and latency-tight
       // (outbound context is already in the system prompt when present), while
-      // the request keeps the later turns' cached prefix.
+      // the request keeps the later turns' cached prefix. This relies on the
+      // provider honoring toolChoice 'none': with no invokeTool, a stray
+      // tool_use would get the turn runner's "not wired" stub result.
       tools: 'listed',
       assembleMessages: ({ systemPrompt, priorHistory, contactRecent }) => [
         ...voiceSystemMessages(systemPrompt, contactRecent, buildVoiceGreetingInstruction({
