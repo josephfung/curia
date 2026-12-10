@@ -1,7 +1,7 @@
 // Which contacts a drafting turn is writing to (#2753).
 //
 // Ids come from structure the platform produced: the inbound sender and recipient
-// fields on tool calls. Text is never parsed: a `<resolved_entities>` block in a
+// fields on tool calls. Text is never parsed for recipients: a `<resolved_entities>` block in a
 // message or tool result could be forged, so it is not a recipient. Nor are the
 // conversation's re-injected contacts: they come from that same markup. The
 // assembler drops any id that is not a contact.

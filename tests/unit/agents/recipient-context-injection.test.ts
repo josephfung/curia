@@ -694,6 +694,51 @@ describe('recipient context injection (#2753)', () => {
     }
   });
 
+  it('counts the inbound sender once against the block when a reply-all resolves it too (#2881)', async () => {
+    const mem = entityMemory();
+    const sam = await samContact(mem);
+    const source = new RecipientContextAssembler({
+      contactService: { getContact: async (id) => (id === SAM ? sam : undefined) },
+      entityMemory: mem,
+      principalContactId: null,
+      logger: createSilentLogger(),
+    });
+    const others = Array.from({ length: 6 }, (_, i) => `00000000-0000-4000-8000-00000000001${i}`);
+    // Sender + 5 others = 6 fit: held once. Sender + 6 others = 7 do not: not held.
+    for (const resolvedOthers of [others.slice(0, 5), others]) {
+      let calls = 0;
+      const provider: LLMProvider = {
+        id: 'mock',
+        chat: async () => {
+          calls += 1;
+          if (calls > 2) return text('Replied.');
+          return {
+            type: 'tool_use' as const,
+            toolCalls: [{ id: `call-${calls}`, name: 'email-reply', input: { reply_to_message_id: 'msg-from-sam', body: `Thanks ${calls}` } }],
+            usage: USAGE,
+            provenance: PROVENANCE,
+          };
+        },
+      };
+      const recipientsFor = vi.fn(async () => [SAM, ...resolvedOthers]);
+      const invoke = vi.fn(async () => ({ success: true, data: {} }));
+      const { bus } = runtime(
+        'coordinator', provider, { invoke } as unknown as ExecutionLayer, source, undefined, { recipientsFor }, ['email-reply'],
+      );
+      await bus.publish('dispatch', createAgentTask({
+        agentId: 'coordinator',
+        conversationId: `conv-reply-all-${resolvedOthers.length}`,
+        channelId: 'signal',
+        senderId: '+15555550123',
+        content: 'Reply to all.',
+        senderContext: SAM_SENDER,
+        metadata: { nylasMessageId: 'msg-from-sam' },
+        parentEventId: 'parent-1',
+      }));
+      expect(invoke).toHaveBeenCalledTimes(resolvedOthers.length > 5 ? 2 : 1);
+    }
+  });
+
   it('holds every call in the round that first names an uncovered recipient, then runs them all the next round', async () => {
     const ROBIN = '33333333-3333-4333-8333-333333333333';
     const mem = entityMemory();
