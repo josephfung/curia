@@ -163,18 +163,38 @@ export async function releaseConversationHolds(
 
   let anchorPool = allEvents;
   if (opts.anchorAttendees) {
-    const cache = new Map<string, Set<string> | null>();
-    anchorPool = [];
-    const own = await principalAddresses(ctx, tool);
-    // The principal's own domain and webmail providers name no one organisation. When the
-    // principal's mailboxes cannot be read, no domain anchors (fail closed).
-    const sharedDomain = (d: string): boolean => own === null || isNonOrgDomain(d) || own.some((a) => normalizeContactDomain(a) === d);
-    const attendees = opts.anchorAttendees.filter((a) => !own?.includes(a.trim().toLowerCase()));
-    for (const e of allEvents) {
-      if (!isHoldEvent(e) || !overlapsSlot(e)) continue;
-      const emails = await holdContactEmails(ctx, tool, e, cache);
-      if (emails !== null && attendees.some((a) => isHoldAnchor(e, a, emails, sharedDomain))) anchorPool.push(e);
+    const anchorAttendees = opts.anchorAttendees;
+    const anchored: NylasCalendarEvent[] = [];
+    const findAnchors = async (): Promise<void> => {
+      const cache = new Map<string, Set<string> | null>();
+      const own = await principalAddresses(ctx, tool);
+      // The principal's own domain and webmail providers name no one organisation. When the
+      // principal's mailboxes cannot be read, no domain anchors (fail closed).
+      const sharedDomain = (d: string): boolean => own === null || isNonOrgDomain(d) || own.some((a) => normalizeContactDomain(a) === d);
+      const attendees = anchorAttendees.filter((a) => !own?.includes(a.trim().toLowerCase()));
+      for (const e of allEvents) {
+        if (!isHoldEvent(e) || !overlapsSlot(e)) continue;
+        const emails = await holdContactEmails(ctx, tool, e, cache);
+        if (emails !== null && attendees.some((a) => isHoldAnchor(e, a, emails, sharedDomain))) anchored.push(e);
+      }
+    };
+    // The mailbox and contact reads have no deadline of their own: raced against the cleanup
+    // deadline so a stalled database cannot outlast the tool's timeout after the booking succeeded.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const pending = findAnchors();
+    const finished = Number.isFinite(timeLeft())
+      ? await Promise.race([
+          pending.then(() => true),
+          new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), Math.max(0, timeLeft())); }),
+        ]).finally(() => clearTimeout(timer))
+      : await pending.then(() => true);
+    if (!finished) {
+      pending.catch(() => undefined);
+      ctx.log.warn({}, `${tool}: hold anchor lookup ran out of time`);
+      releaseWarnings.push('Looking up the offer\'s holds ran out of time, so holds from this offer may still be on the calendar. The sweep will remove them.');
     }
+    // After a timeout the late lookup may still push; take a snapshot now.
+    anchorPool = finished ? anchored : [...anchored];
   }
   const ref = recoverConversationRef(anchorPool, criteria);
 

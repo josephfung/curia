@@ -498,6 +498,28 @@ describe('CalendarHoldsSweepHandler — offers to colleagues (#2871)', () => {
     await new CalendarHoldsSweepHandler().execute(ctx);
     expect(deleteEvent).not.toHaveBeenCalled();
   });
+
+  it('skips booked-offer detection when the principal\'s addresses cannot be read, and still expires by age', async () => {
+    const e = makeEvent({ id: 'hold-fresh', slotOffset: 24 });
+    const fresh = { ...e, metadata: { ...e.metadata!, 'contact-domain': 'counterpart.example' }, participants: [] };
+    const old = { ...makeEvent({ id: 'hold-old', slotOffset: 24, createdDaysAgo: 30 }), participants: [] };
+    // The principal declined; a counterpart colleague accepted. With the principal's address unknown
+    // the meeting would look like the contact's.
+    const invite = {
+      ...makeEvent({ id: 'evt-invite', slotOffset: 24, isHold: false }),
+      participants: [{ email: 'ceo@example.test', name: 'CEO', status: 'no' }, { email: 'pat@counterpart.example', name: 'Pat', status: 'yes' }],
+    };
+    const deleteEvent = vi.fn().mockResolvedValue(undefined);
+    const ctx = makeCtx({
+      contactService: {
+        getCalendarsForContact: vi.fn().mockResolvedValue([{ nylasCalendarId: 'cal-work' }]),
+        getIdentitiesForContact: vi.fn().mockRejectedValue(new Error('db down')),
+      } as unknown as ToolContext['contactService'],
+      calendarRouter: singleMailboxRouter({ listEvents: vi.fn().mockResolvedValue([fresh, old, invite]), deleteEvent }),
+    });
+    await new CalendarHoldsSweepHandler().execute(ctx);
+    expect(deleteEvent.mock.calls.map((c: unknown[]) => c[1])).toEqual(['hold-old']);
+  });
 });
 
 describe('CalendarHoldsSweepHandler — far-out holds (#2871)', () => {
