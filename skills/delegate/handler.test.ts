@@ -6,6 +6,7 @@ import type { ToolContext } from '../../src/skills/types.js';
 import type { EventBus } from '../../src/bus/bus.js';
 import type { BusEvent, AgentTaskEvent } from '../../src/bus/events.js';
 import { createAgentResponse } from '../../src/bus/events.js';
+import { turnActionLine } from '../../src/agents/turn-action-lines.js';
 import { encodeResumeToken } from '../../src/agents/resume-token.js';
 import { DelegationGuard, delegationKey } from '../../src/agents/delegation-guard.js';
 import { AgentRegistry } from '../../src/agents/agent-registry.js';
@@ -109,6 +110,47 @@ describe('DelegateHandler unknown target (#2885)', () => {
       agentRegistry: registryWith(['contacts'], ['calendar']),
     }));
     expect(result).toEqual({ success: false, error: "Agent 'calender' not found. Available specialists: contacts" });
+  });
+});
+
+describe('DelegateHandler specialist failure without a structured reason (#2914)', () => {
+  /** Bus whose specialist answers with isError and no reason/retryable (e.g. empty text after tool use). */
+  function makeErrorBus(actions?: string[]) {
+    const handlers: Array<(e: BusEvent) => unknown> = [];
+    return {
+      subscribe(type: string, _layer: string, handler: (e: BusEvent) => unknown) {
+        if (type === 'agent.response') handlers.push(handler);
+      },
+      async publish(_layer: string, event: BusEvent) {
+        if (event.type !== 'agent.task') return;
+        const task = event as AgentTaskEvent;
+        const resp = createAgentResponse({
+          agentId: task.payload.agentId,
+          conversationId: task.payload.conversationId,
+          content: 'generic failure',
+          isError: true,
+          ...(actions && { actions }),
+          parentEventId: task.id,
+        });
+        for (const h of handlers) await h(resp);
+      },
+    } as unknown as EventBus;
+  }
+
+  it('keeps what the specialist did before failing, as a failed result carrying its actions', async () => {
+    const actions = ['created task t1 "X"'];
+    const result = await new DelegateHandler().execute(makeCtx(makeErrorBus(actions)));
+    expect(result.success).toBe(true);
+    const data = (result as { data: { agent: string; failed: boolean; message: string; actions: string[] } }).data;
+    expect(data.failed).toBe(true);
+    expect(data.agent).toBe('research-analyst');
+    expect(data.actions).toEqual(actions);
+    expect(turnActionLine('delegate', { agent: 'research-analyst', task: 'x' }, result)).toMatch(/^FAILED partway/);
+  });
+
+  it('still returns success: false when the failed specialist did nothing', async () => {
+    const result = await new DelegateHandler().execute(makeCtx(makeErrorBus()));
+    expect(result.success).toBe(false);
   });
 });
 

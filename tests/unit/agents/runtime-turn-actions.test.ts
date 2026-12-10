@@ -160,4 +160,65 @@ describe('runtime turn action record (#2914)', () => {
     // The record is stored before the reply is published, so a queued follow-up sees it.
     expect(historyAtPublish.at(-1)).toContain(line);
   });
+
+  it('keeps the record when the turn throws after a side effect, through the outer error boundary', async () => {
+    const logger = createLogger('error');
+    const bus = new EventBus(logger);
+    const memory = WorkingMemory.createInMemory();
+    // The side effect succeeds, then storing the turn's final reply throws once.
+    const realAddTurn = memory.addTurn.bind(memory);
+    let rejected = false;
+    vi.spyOn(memory, 'addTurn').mockImplementation(async (...args: Parameters<typeof realAddTurn>) => {
+      const turn = args[2];
+      if (!rejected && turn.role === 'assistant' && turn.content.includes('All set')) {
+        rejected = true;
+        throw new Error('memory write failed');
+      }
+      return realAddTurn(...args);
+    });
+    let round = 0;
+    const provider: LLMProvider = {
+      id: 'mock',
+      chat: async () => (round++ === 0
+        ? { type: 'tool_use' as const, toolCalls: [{ id: 'call-1', name: 'task-create', input: { title: 'Follow up', wake_at: WAKE } }], usage: USAGE, provenance: MOCK_PROVENANCE }
+        : { type: 'text' as const, content: 'All set.', usage: USAGE, provenance: MOCK_PROVENANCE }),
+    };
+    const executionLayer = {
+      invoke: vi.fn(async () => ({ success: true, data: { task_id: TASK_ID } })),
+    } as unknown as ExecutionLayer;
+    new AgentRuntime({
+      agentId: 'coordinator',
+      systemPrompt: 'You are an assistant.',
+      provider,
+      resolvedModel: 'mock-model',
+      bus,
+      logger,
+      executionLayer,
+      memory,
+      pinnedTools: ['task-create'],
+      skillToolDefs: [toolDef('task-create')],
+    }).register();
+    const responses: AgentResponseEvent[] = [];
+    bus.subscribe('agent.response', 'dispatch', (event) => {
+      responses.push(event as AgentResponseEvent);
+    });
+
+    await bus.publish('dispatch', createAgentTask({
+      agentId: 'coordinator',
+      conversationId: 'conv-throw',
+      channelId: 'signal',
+      senderId: 'user',
+      content: 'Remind me this afternoon.',
+      parentEventId: 'inbound-1',
+    }));
+
+    const line = `created task ${TASK_ID} "Follow up", wake ${WAKE}`;
+    expect(rejected).toBe(true);
+    expect(responses).toHaveLength(1);
+    expect(responses[0]!.payload.isError).toBe(true);
+    expect(responses[0]!.payload.actions).toEqual([line]);
+    const history = await memory.getHistory('conv-throw', 'coordinator');
+    expect(history.at(-1)!.role).toBe('system');
+    expect(history.at(-1)!.content).toContain(line);
+  });
 });
