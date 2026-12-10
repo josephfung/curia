@@ -189,6 +189,22 @@ describe('hold conversation ref release', () => {
     // A ref with no source-ref still matches by thread.
     expect(findHoldsByConversationRef([offerA, offerB], { threadRef: 'thread-1' }).map((h) => h.id)).toEqual(['offer-a', 'offer-b']);
   });
+
+  it('a ref read from a hold with no source-ref leaves holds that have their own source-ref alone', () => {
+    const offerB = { ...holdA1, id: 'offer-b', metadata: { ...holdA1.metadata, 'source-ref': 'msg-B', 'thread-ref': 'thread-1' } };
+    const withoutSource: Record<string, string> = { ...holdA1.metadata, 'thread-ref': 'thread-1' };
+    delete withoutSource['source-ref'];
+    const noSourceA1 = { ...holdA1, id: 'a-1', metadata: withoutSource };
+    const noSourceA2 = { ...holdA1, id: 'a-2', metadata: withoutSource };
+    const ref = extractConversationRef(noSourceA1)!;
+    expect(findHoldsByConversationRef([noSourceA1, noSourceA2, offerB], ref).map((h) => h.id)).toEqual(['a-1', 'a-2']);
+    // The overlap anchor in recoverConversationRef takes the same path.
+    const recovered = recoverConversationRef([noSourceA1, offerB], {
+      startTime: noSourceA1.startTime,
+      endTime: noSourceA1.endTime,
+    })!;
+    expect(findHoldsByConversationRef([noSourceA1, noSourceA2, offerB], recovered).map((h) => h.id)).toEqual(['a-1', 'a-2']);
+  });
 });
 
 describe('hold invite matching helpers', () => {
