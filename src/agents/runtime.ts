@@ -2319,7 +2319,7 @@ export class AgentRuntime {
     // provider never sees an orphaned prompt; the current user is appended below.
     const history = historyForLlm(rawHistory);
 
-    // The summary row is marked `extended`, so a new summary leaves the base prompt cached (#2831).
+    // Cache segments of the summary row: see historyCacheSegments (#2831).
     const budgetedHistory = ctxBudget.allocateHistory(
       historyCacheSegments(history.map(t => ({ role: t.role, content: t.content }) as Message)),
     );

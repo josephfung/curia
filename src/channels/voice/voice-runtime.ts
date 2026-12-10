@@ -151,8 +151,8 @@ function isHardTtsFailure(err: unknown): boolean {
  * Collapse consecutive same-role turns and drop a trailing unpaired `user`
  * turn so the next utterance (or greeting cue) is appended onto a
  * provider-safe prefix (#1767 / #1776). String-only: voice history never
- * stores content-block arrays. The working-memory summary row is marked
- * `extended`, so a new summary leaves the base prompt cached (#2831).
+ * stores content-block arrays. The summary row's cache segment is set by
+ * historyCacheSegments (#2831).
  */
 function spokenHistoryForLlm(turns: Array<{ role: Message['role']; content: string }>): Message[] {
   return historyCacheSegments(historyForLlm(turns));
