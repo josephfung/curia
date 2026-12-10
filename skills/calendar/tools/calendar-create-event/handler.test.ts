@@ -356,6 +356,37 @@ describe('CalendarCreateEventHandler -- self-release holds', () => {
     expect(deleteEvent.mock.calls.map((c: unknown[]) => c[1]).sort()).toEqual(['hold-booked', 'hold-other-slot']);
   });
 
+  it('a stalled anchor lookup still returns the booking, warns, and deletes nothing (#2871)', async () => {
+    vi.useFakeTimers();
+    try {
+      const deleteEvent = vi.fn().mockResolvedValue(undefined);
+      const contactId = '11111111-1111-4111-8111-111111111111';
+      const ctx = makeCtx({
+        listEvents: vi.fn().mockResolvedValue([
+          offerHold('hold-booked', 0, { 'source-ref': 'msg-1', 'contact-id': contactId }),
+          offerHold('hold-other-slot', 2, { 'source-ref': 'msg-1', 'contact-id': contactId }),
+        ]),
+        deleteEvent,
+      });
+      // The contact read never settles, as a stalled database would.
+      (ctx as unknown as { contactService: unknown }).contactService = {
+        getIdentitiesForContact: vi.fn().mockReturnValue(new Promise(() => undefined)),
+        resolveCalendar: vi.fn().mockResolvedValue(null),
+      };
+      Object.assign(ctx.input, { attendees: [{ email: 'sam@counterpart.example' }] });
+
+      const pending = handler.execute(ctx);
+      await vi.advanceTimersByTimeAsync(13_000);
+      const result = await pending;
+
+      expect(result.success).toBe(true);
+      if (result.success) expect((result.data as { warnings?: string[] }).warnings?.join(' ')).toContain('ran out of time');
+      expect(deleteEvent).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('asks for a full listing and warns when it came back incomplete (#2871)', async () => {
     const listEvents = vi.fn().mockImplementation(async (_c: string, _s: string, _e: string, opts?: { onIncomplete?: () => void }) => {
       opts?.onIncomplete?.();
