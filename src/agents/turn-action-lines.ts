@@ -307,21 +307,60 @@ function hasOmittedActions(value: unknown): boolean {
 /** Most of a specialist's own action lines folded into the delegate line. */
 const SPECIALIST_ACTIONS_MAX = 3;
 
+/** Most characters the specialist's lines take in the delegate line, so the whole line fits uncut. */
+const SPECIALIST_ACTIONS_CHARS = 110;
+
+/** A whole action line's cap: sanitizeActionText's default in memory/turn-actions.ts. */
+const MAX_ACTION_LINE_CHARS = 240;
+
+/** Shortest a quoted text is cut to when a line must make room. */
+const QUOTE_MIN_CHARS = 12;
+
+/**
+ * Cuts a line to `maxChars`, shortening its quoted text first (longest quote
+ * first), so the ids and timestamps outside the quotes survive. Only a line
+ * still too long with every quote at its minimum is cut at the end.
+ */
+function fitLine(line: string, maxChars: number): string {
+  let fitted = sanitizeActionText(line, Number.MAX_SAFE_INTEGER);
+  while (fitted.length > maxChars) {
+    let longest: RegExpExecArray | undefined;
+    for (const match of fitted.matchAll(/"([^"]*)"/g)) {
+      if (match[1]!.length > QUOTE_MIN_CHARS && (longest === undefined || match[1]!.length > longest[1]!.length)) {
+        longest = match;
+      }
+    }
+    if (longest === undefined) break;
+    const inner = longest[1]!;
+    const keep = Math.max(QUOTE_MIN_CHARS, inner.length - (fitted.length - maxChars));
+    const start = longest.index;
+    fitted = `${fitted.slice(0, start)}"${sanitizeActionText(inner, keep)}"${fitted.slice(start + longest[0].length)}`;
+  }
+  return sanitizeActionText(fitted, maxChars);
+}
+
 /**
  * The specialist's action record, from the delegate result (`actions`). Its
  * runtime built those lines with this module, so they are code-built too; they
- * are re-sanitized and capped here all the same.
+ * are re-sanitized and capped here all the same. A line that does not fit whole
+ * is counted in "and N more" rather than cut through its id or time.
  */
 function specialistActions(value: unknown): string | undefined {
   if (!Array.isArray(value)) return undefined;
   const lines = value
     .filter((line): line is string => typeof line === 'string')
-    .map(line => sanitizeActionText(line, 120))
+    // A line cut inside a quote ends with an open one: close it so fitLine pairs quotes right.
+    .map(line => (line.split('"').length % 2 === 0 ? `${line}"` : line))
+    .map(line => fitLine(line, SPECIALIST_ACTIONS_CHARS))
     .filter(line => line.length > 0);
   if (lines.length === 0) return undefined;
-  const shown = lines.slice(0, SPECIALIST_ACTIONS_MAX).join('; ');
-  const more = lines.length - SPECIALIST_ACTIONS_MAX;
-  return more > 0 ? `${shown}; and ${more} more` : shown;
+  const shown = [lines[0]!];
+  for (const line of lines.slice(1, SPECIALIST_ACTIONS_MAX)) {
+    if ([...shown, line].join('; ').length > SPECIALIST_ACTIONS_CHARS) break;
+    shown.push(line);
+  }
+  const more = lines.length - shown.length;
+  return more > 0 ? `${shown.join('; ')}; and ${more} more` : shown.join('; ');
 }
 
 /**
@@ -357,5 +396,5 @@ export function turnActionLine(
     : outcome === 'partial'
       ? 'FAILED partway, some of it done: '
       : outcome === 'pending' ? 'started: ' : '';
-  return sanitizeActionText(`${prefix}${body}${tail}`);
+  return fitLine(`${prefix}${body}${tail}`, MAX_ACTION_LINE_CHARS);
 }

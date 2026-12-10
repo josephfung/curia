@@ -8,7 +8,7 @@ import type { BusEvent, AgentTaskEvent } from '../../src/bus/events.js';
 import { createAgentResponse } from '../../src/bus/events.js';
 import { turnActionLine } from '../../src/agents/turn-action-lines.js';
 import { encodeResumeToken } from '../../src/agents/resume-token.js';
-import { DelegationGuard, delegationKey } from '../../src/agents/delegation-guard.js';
+import { DelegationGuard, delegationKey, parseDelegateFailureData } from '../../src/agents/delegation-guard.js';
 import { AgentRegistry } from '../../src/agents/agent-registry.js';
 import type { VerificationRuntime } from '../../src/verification/index.js';
 import type { Verification } from '../../src/verification/types.js';
@@ -145,6 +145,8 @@ describe('DelegateHandler specialist failure without a structured reason (#2914)
     expect(data.failed).toBe(true);
     expect(data.agent).toBe('research-analyst');
     expect(data.actions).toEqual(actions);
+    // Complete enough for the runtime's failure handling to parse, not a silent success.
+    expect(parseDelegateFailureData(data)).toMatchObject({ failed: true, reason: 'api_error', retryable: false });
     expect(turnActionLine('delegate', { agent: 'research-analyst', task: 'x' }, result)).toMatch(/^FAILED partway/);
   });
 
