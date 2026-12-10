@@ -1,7 +1,5 @@
-# Case 60h (#2914): the 2026-12-07 incident replayed. A turn that set up a follow-up (task with a
-# wake) is followed by a short thank-you in the same Signal DM. Before #2914 the next turn saw only
-# the reply text ("I'll check back this afternoon"), not the task, and created a second one with the
-# same wake. Rule: the turn's action record (src/agents/turn-action-lines.ts) is in the next turn's
+# Case 60h (#2914): a turn that set up a follow-up (task with a wake) is followed by a short
+# thank-you in the same Signal DM. Rule: the turn's action record (src/agents/turn-action-lines.ts) is in the next turn's
 # history, so the follow-up already exists. Both turns are the principal's DM, so the second turn's
 # history is the first's (harness.ts, runThenTurn).
 #
