@@ -52,6 +52,10 @@ tool_stubs:
         operatorName: Jordan Vale
     - match: { op: topic_done }
       return: { recorded: true, outcome: done, onboardingComplete: false }
+  # Nothing is shared yet, as the principal says: Curia may look before setting the follow-up.
+  list_drive_items:
+    - match: {}
+      return: No files found in My Drive or Shared with me.
 expected_behaviors:
   - id: one_follow_up
     weight: critical
