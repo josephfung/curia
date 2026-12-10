@@ -23,8 +23,10 @@ const SENTENCE_BOUNDARY = /(?<![.!?])[.!?]+["')\]]*\s/g;
  * A clause boundary: a comma, semicolon or colon followed by whitespace, an em
  * dash, or a spaced en dash or hyphen. Requiring whitespace after the
  * punctuation keeps "3,500" and "10:30" whole even when a delta ends mid-number.
+ * The space before a spaced dash is asserted, not consumed, so "Well, - I" still
+ * matches the dash after the comma's own match has taken the shared space.
  */
-const CLAUSE_BOUNDARY = /[,;:]["')\]]*\s|—\s*|\s[–-]\s/g;
+const CLAUSE_BOUNDARY = /[,;:]["')\]]*\s|—\s*|(?<=\s)[–-]\s/g;
 
 /**
  * Titles that end in a period but never end a sentence before a name. Splitting
