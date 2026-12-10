@@ -337,7 +337,8 @@ describe('CalendarCreateEventHandler -- self-release holds', () => {
     const contactId = '11111111-1111-4111-8111-111111111111';
     const hold = (id: string, dayOffset: number) => {
       const h = offerHold(id, dayOffset, { 'source-ref': 'msg-1', 'contact-id': contactId });
-      const { 'contact-domain': _omit, ...metadata } = h.metadata!;
+      const metadata = { ...h.metadata! };
+      delete metadata['contact-domain'];
       return { ...h, metadata };
     };
     const ctx = makeCtx({
