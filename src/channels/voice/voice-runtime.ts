@@ -2078,9 +2078,7 @@ export class VoiceRuntime {
             'outbound-context getActive exceeded the voice deadline; proceeding without context injection',
           );
         } else if (turnKind === 'greeting') {
-          // The greeting has no tools to check whether a question was answered elsewhere,
-          // so it sees only recent questions still waiting on an answer, never the full
-          // block, whose older entries it would read out as current (#2921).
+          // Only recent open questions, never the full block (#2921; see selectGreetingOpenQuestions).
           const open = selectGreetingOpenQuestions(outcome);
           outboundContextBlock = formatGreetingOpenQuestionsBlock(open);
           this.log.debug(
