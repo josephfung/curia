@@ -119,6 +119,13 @@ describe('startup validator — default config', () => {
     await expect(runWith({ config: path.join(F, 'config/valid') })).resolves.toBeUndefined();
   });
 
+  // #2831: channels.voice rejects unknown keys, so the documented setting needs a schema entry.
+  it('passes for channels.voice.first_clause_min_words (0 turns the flush off)', async () => {
+    await expect(
+      runWith({ config: path.join(F, 'config/voice-first-clause') }),
+    ).resolves.toBeUndefined();
+  });
+
   it('throws when trust_score_floor is out of range (1.5)', async () => {
     await expect(
       runWith({ config: path.join(F, 'config/invalid-trust-floor') }),

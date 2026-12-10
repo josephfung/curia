@@ -4064,7 +4064,7 @@ describe('VoiceRuntime meeting notes (#2347)', () => {
 
   it('passes channels.voice.first_clause_min_words through to the reply chunking (#2831)', async () => {
     const speak = async (firstClauseMinWords: number | undefined): Promise<string[]> => {
-      const llm = new FakeStreamProvider([replyScript('Good morning, your first meeting is at nine. Then lunch.')]);
+      const llm = new FakeStreamProvider([replyScript('Good morning, my friend and boss, your first meeting is at nine. Then lunch.')]);
       const tts = new SlowTtsProvider(1, 0);
       const { runtime, stt } = makeRuntime({ llm, tts, firstClauseMinWords });
       await runtime.startSession({
@@ -4080,8 +4080,8 @@ describe('VoiceRuntime meeting notes (#2347)', () => {
       await runtime.endSession('s-clause', 'test');
       return tts.requests.map((request) => request.text);
     };
-    expect(await speak(2)).toEqual(['Good morning,', 'your first meeting is at nine.', 'Then lunch.']);
-    expect(await speak(undefined)).toEqual(['Good morning, your first meeting is at nine.', 'Then lunch.']);
+    expect(await speak(2)).toEqual(['Good morning,', 'my friend and boss, your first meeting is at nine.', 'Then lunch.']);
+    expect(await speak(undefined)).toEqual(['Good morning, my friend and boss,', 'your first meeting is at nine.', 'Then lunch.']);
   });
 
   it('saves the heard sentence when mute lands after the first frame, and does not replay the rest', async () => {

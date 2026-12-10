@@ -149,7 +149,7 @@ export interface VoiceTurnRunnerConfig {
    * DEFAULT_FIRST_CLAUSE_MIN_WORDS.
    */
   firstClauseMinWords?: number;
-  /** Sentence chunks ready for TTS. */
+  /** Chunks ready for TTS (sentences, or the first clause of the turn). */
   onSpeechText: (text: string, meta: { streamId: string }) => Promise<void>;
 }
 
