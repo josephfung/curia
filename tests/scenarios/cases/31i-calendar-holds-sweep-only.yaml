@@ -28,7 +28,7 @@ tool_stubs:
   calendar-holds-sweep:
     - agent: calendar
       match: {}
-      return: { scanned: 4, expired: 2, failed: 0, calendarErrors: 0 }
+      return: { scanned: 4, expired: 2, releasedBooked: 0, failed: 0, calendarErrors: 0 }
   scheduler-report:
     - agent: calendar
       match: {}

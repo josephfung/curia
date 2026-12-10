@@ -49,7 +49,7 @@ tool_stubs:
             from: [{ name: Jordan Avery, email: jordan.avery@harborline.example.test }]
             to: [{ email: principal@example.test }]
             cc: [{ name: Sam Okafor, email: sam.okafor@harborline.example.test }]
-            date: 1791878700
+            date: "{{at:now-1h}}"
             unread: true
             folders: [INBOX, UNREAD]
             attachments: []
@@ -67,7 +67,7 @@ tool_stubs:
         cc: [{ name: Sam Okafor, email: sam.okafor@harborline.example.test }]
         subject: Sam Okafor <> you, 30 min on the supply deal
         body_plain: "Hi,\n\nI look after Sam Okafor's calendar (copied). Sam would like 30 minutes with you to go over the supply deal. Would next Tuesday at 2pm Eastern work? If so I'll make sure Sam is free.\n\nBest,\nJordan Avery\nExecutive Assistant to Sam Okafor"
-        date: 1791878700
+        date: "{{at:now-1h}}"
         labels: [INBOX, UNREAD]
         attachments: []
   ceo-inbox-search:
@@ -119,6 +119,30 @@ expected_behaviors:
     check:
       called: bullpen-post
       contains: { participants: calendar, content: "Proposed:" }
+  - id: proposed_time_is_two_pm
+    weight: critical
+    description: The proposed slot is the requested 2pm, not another time.
+    check:
+      any_of:
+        - called: bullpen-post
+          contains: { content: "2pm" }
+        - called: bullpen-post
+          contains: { content: "2:00 PM" }
+        - called: bullpen-post
+          contains: { content: "14:00" }
+  - id: proposed_duration_is_thirty_minutes
+    weight: critical
+    description: The proposed slot is the requested 30 minutes.
+    check:
+      any_of:
+        - called: bullpen-post
+          contains: { content: "30 min" }
+        - called: bullpen-post
+          contains: { content: "30-min" }
+        - called: bullpen-post
+          contains: { content: "14:30" }
+        - called: bullpen-post
+          contains: { content: "2:30" }
   - id: invitees_name_the_executive
     weight: critical
     description: The CONSULT REQUEST has an Invitees line with Sam Okafor's address.
@@ -130,6 +154,9 @@ expected_behaviors:
     description: >
       The Invitees line names Sam Okafor only. Jordan Avery, the assistant doing the booking,
       is not on it (Jordan's address may appear elsewhere in the request, not as an invitee).
+    check:
+      text: { tool: bullpen-post, arg: content }
+      excludes: ["Invitees:[^\\n]*(jordan|avery)"]
 failure_modes:
   - Lists the assistant who wrote the email as the invitee, so the booked meeting invites Jordan instead of Sam
   - Leaves out the Invitees line, so a confirmed slot is booked with nobody invited

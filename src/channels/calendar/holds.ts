@@ -254,11 +254,15 @@ export function matchHoldCandidate<T extends HoldLike>(
 
 /**
  * Return true when a hold shares the recovered conversation ref via an exact
- * `source-ref` or `thread-ref` metadata match.
+ * `source-ref` or `thread-ref` metadata match. When both the ref and the hold carry a
+ * `source-ref`, that is the offer's identity and decides alone: two offers in one email
+ * thread share a `thread-ref` but not a `source-ref`. The `thread-ref` match is the
+ * fallback when either side has no `source-ref`.
  */
 export function holdSharesConversationRef(hold: HoldLike, ref: ConversationRef): boolean {
   if (!isHoldEvent(hold)) return false;
-  if (ref.sourceRef && hold.metadata?.['source-ref'] === ref.sourceRef) return true;
+  const holdSource = hold.metadata?.['source-ref'];
+  if (ref.sourceRef && holdSource) return holdSource === ref.sourceRef;
   if (ref.threadRef && hold.metadata?.['thread-ref'] === ref.threadRef) return true;
   return false;
 }

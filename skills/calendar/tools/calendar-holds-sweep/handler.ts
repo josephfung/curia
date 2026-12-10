@@ -253,15 +253,21 @@ export class CalendarHoldsSweepHandler implements ToolHandler {
     const contactEmails = new Map<string, Set<string> | null>();
     // The principal's own addresses never count as the contact (an offer to a colleague has the
     // principal's domain). Read once, on the first open hold.
-    let own: Set<string> | undefined;
-    const ownAddresses = async (): Promise<Set<string>> => (own ??= await this.ownAddresses(ctx, contactId));
+    let own: Set<string> | null | undefined;
+    const ownAddresses = async (): Promise<Set<string> | null> => {
+      if (own === undefined) own = await this.ownAddresses(ctx, contactId);
+      return own;
+    };
     const bookedRefs: ConversationRef[] = [];
     const bookedIds = new Set<string>();
     for (const hold of allEvents) {
       if (!isOpenHold(hold)) continue;
       const emails = await holdContactEmails(ctx, 'calendar-holds-sweep', hold, contactEmails);
       if (emails === null) continue;
-      if (!isHoldBookedElsewhere(hold, allEvents, emails, await ownAddresses())) continue;
+      const ownSet = await ownAddresses();
+      // The principal's identity is unknown: skip booked-offer detection (age expiry still applies).
+      if (ownSet === null) break;
+      if (!isHoldBookedElsewhere(hold, allEvents, emails, ownSet)) continue;
       bookedIds.add(hold.id);
       const ref = extractConversationRef(hold);
       if (ref) bookedRefs.push(ref);
@@ -313,17 +319,19 @@ export class CalendarHoldsSweepHandler implements ToolHandler {
 
   /**
    * The principal's addresses: the swept contact's email identities and every live mailbox.
-   * Best-effort: an unreadable source is logged and left out, since the cost is only a
-   * colleague's offer released early by a meeting that overlaps it.
+   * Null when a source cannot be read (logged): an incomplete set would count the principal
+   * as the contact and release a fresh offer's holds, which a later sweep cannot restore.
    */
-  private async ownAddresses(ctx: ToolContext, contactId: string): Promise<Set<string>> {
+  private async ownAddresses(ctx: ToolContext, contactId: string): Promise<Set<string> | null> {
     const own = new Set<string>();
+    let complete = true;
     try {
       for (const i of await ctx.contactService!.getIdentitiesForContact(contactId)) {
         if (i.channel === 'email') own.add(i.channelIdentifier.trim().toLowerCase());
       }
     } catch (err) {
       ctx.log.warn({ ...grantSafeErrorFields(err) }, 'calendar-holds-sweep: could not read the principal\'s addresses');
+      complete = false;
     }
     try {
       for (const m of await ctx.calendarRouter!.liveMailboxes()) {
@@ -331,7 +339,8 @@ export class CalendarHoldsSweepHandler implements ToolHandler {
       }
     } catch (err) {
       ctx.log.warn({ ...grantSafeErrorFields(err) }, 'calendar-holds-sweep: could not list the mailboxes for the principal\'s addresses');
+      complete = false;
     }
-    return own;
+    return complete ? own : null;
   }
 }
