@@ -207,6 +207,13 @@ interface AgentResponsePayload {
    */
   gateRefusals?: string[];
   /**
+   * Contact ids the task's own contact tools returned (`contactIdsInToolResult`, #2881), in
+   * first-seen order, capped. Set beside `sends`, only when there was one. The delegate skill
+   * passes them to the delegating agent as `lookedUpContactIds`, so its recipient block can
+   * show them before it writes. Read from tool results, never from the reply text.
+   */
+  lookedUpContactIds?: string[];
+  /**
    * The channel of the agent.task this answers. Set on responses that carry reply text:
    * the end of the tool-use loop and the delegation-failure reply, not the structured
    * clarification pause. The dispatcher reads it to tell a scheduler turn, whose reply

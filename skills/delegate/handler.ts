@@ -84,6 +84,8 @@ interface SpecialistReply {
   sends?: string[];
   /** Calls an access gate refused in the specialist's task (`agent.response.gateRefusals`, #2494). */
   gateRefusals?: string[];
+  /** Contacts the specialist's contact tools returned (`agent.response.lookedUpContactIds`, #2881). */
+  lookedUpContactIds?: string[];
 }
 
 /** Rejected when a queued follow-up ends the wait (#2018). Not a specialist failure:
@@ -891,6 +893,7 @@ export class DelegateHandler implements ToolHandler {
                   content: responseEvent.payload.content,
                   sends: responseEvent.payload.sends,
                   gateRefusals: responseEvent.payload.gateRefusals,
+                  lookedUpContactIds: responseEvent.payload.lookedUpContactIds,
                 });
               }
             }
@@ -920,7 +923,7 @@ export class DelegateHandler implements ToolHandler {
       // catch. Both leave the specialist running. A specialist that reports
       // reason 'timeout' does not, and retaining the claim would block the
       // conversation until the sweep re-delivered the answer.
-      const [{ content: response, sends, gateRefusals }] = await Promise.all([
+      const [{ content: response, sends, gateRefusals, lookedUpContactIds }] = await Promise.all([
         responsePromise,
         ctx.bus.publish('dispatch', taskEvent),
       ]);
@@ -1061,6 +1064,7 @@ export class DelegateHandler implements ToolHandler {
             ...(sends !== undefined && { sent: sends }),
             ...(workProduct.length > 0 && { work_product: workProduct }),
             ...(declineContactIds.length > 0 && { resolvedContactIds: declineContactIds }),
+            ...(lookedUpContactIds?.length ? { lookedUpContactIds } : {}),
             // The fallback order (#2496): the turn goes on, so the next step is the coordinator's.
             next_step: declineNextStep(cause, workProduct.length > 0),
           },
@@ -1091,6 +1095,9 @@ export class DelegateHandler implements ToolHandler {
           ...answer,
           agent,
           ...(resolvedContactIds.length > 0 ? { resolvedContactIds } : {}),
+          // From the specialist's contact-tool results, not its text (#2881): the delegating
+          // writer's recipient block shows these contacts before it writes.
+          ...(lookedUpContactIds?.length ? { lookedUpContactIds } : {}),
         },
       };
     } catch (err) {

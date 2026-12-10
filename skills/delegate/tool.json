@@ -17,6 +17,7 @@
     "draft_emails": "object[]? ({ subject?, body } — email the specialist composed and did not send)",
     "agent": "string",
     "resolvedContactIds": "string[]?",
+    "lookedUpContactIds": "string[]? (contacts the specialist's contact tools returned)",
     "needs_clarification": "boolean?",
     "question": "string?",
     "context": "string?",

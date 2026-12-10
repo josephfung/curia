@@ -1925,6 +1925,77 @@ describe('AgentRuntime tool-use loop', () => {
     expect(payload.sends).toEqual(['calendar-create-event']);
     // No access gate refused anything, so the field is left off.
     expect(payload).not.toHaveProperty('gateRefusals');
+    // No contact tool ran either.
+    expect(payload).not.toHaveProperty('lookedUpContactIds');
+  });
+
+  it('reports the contacts its contact tools returned, not ids in other results (#2881)', async () => {
+    const logger = createLogger('error');
+    const bus = new EventBus(logger);
+    const PRIYA = 'f3f31d23-fb7f-45ae-b0cf-384b1c087aa6';
+    const OTHER = '040d940c-e35a-48de-b493-db74dcca87cc';
+    let chatCallCount = 0;
+    const provider: LLMProvider = {
+      id: 'mock',
+      chat: vi.fn(async () => {
+        chatCallCount++;
+        if (chatCallCount === 1) {
+          return {
+            type: 'tool_use' as const,
+            toolCalls: [
+              { id: 'call-lookup', name: 'contact-lookup', input: { query: 'email:priya@example.com', by: 'channel' } },
+              { id: 'call-events', name: 'calendar-list-events', input: {} },
+            ],
+            usage: { inputTokens: 50, outputTokens: 20, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 },
+            provenance: MOCK_PROVENANCE,
+          };
+        }
+        return {
+          type: 'text' as const,
+          content: 'Priya is on the stand-up.',
+          usage: { inputTokens: 100, outputTokens: 30, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 },
+          provenance: MOCK_PROVENANCE,
+        };
+      }),
+    };
+    const mockExecution = {
+      invoke: vi.fn().mockImplementation(async (name: string) => (name === 'contact-lookup'
+        ? { success: true, data: { contacts: [{ contact_id: PRIYA, display_name: 'Priya' }], count: 1 } }
+        : { success: true, data: { events: [{ id: 'evt-1', contact_id: OTHER }] } })),
+    } as unknown as ExecutionLayer;
+    const responses: AgentResponseEvent[] = [];
+    bus.subscribe('agent.response', 'dispatch', (event) => {
+      responses.push(event as AgentResponseEvent);
+    });
+    const toolDef = (name: string) => ({
+      name,
+      description: name,
+      input_schema: { type: 'object' as const, properties: {}, required: [] as string[] },
+    });
+    const agent = new AgentRuntime({
+      agentId: 'calendar',
+      systemPrompt: 'You are the calendar specialist.',
+      provider,
+      resolvedModel: 'mock-model',
+      bus,
+      logger,
+      executionLayer: mockExecution,
+      skillToolDefs: [toolDef('contact-lookup'), toolDef('calendar-list-events')],
+      errorBudget: { maxTurns: 10, maxConsecutiveErrors: 5 },
+    });
+    agent.register();
+
+    await bus.publish('dispatch', createAgentTask({
+      agentId: 'calendar',
+      conversationId: 'conv-looked-up',
+      channelId: 'internal',
+      senderId: 'coordinator',
+      content: 'Who is on the stand-up?',
+      parentEventId: 'parent-looked-up',
+    }));
+
+    expect(responses).toHaveLength(1);
+    expect(responses[0]!.payload.lookedUpContactIds).toEqual([PRIYA]);
   });
 
   it('reports calls an access gate refused, so a decline can say permission rather than capability (#2494)', async () => {

@@ -867,6 +867,19 @@ describe('DelegateHandler', () => {
       });
     });
 
+    it('passes on the contacts the specialist\'s contact tools returned (#2881)', async () => {
+      const id = '3f1c2a9e-4b7d-4e3a-9c51-2d8e7f0a1b34';
+      const answered = await delegateTo('calendar', { content: 'The stand-up is at 9:42 with Priya.', lookedUpContactIds: [id] });
+      expect((answered as { data: { lookedUpContactIds?: string[] } }).data.lookedUpContactIds).toEqual([id]);
+      const declined = await delegateTo('contacts', {
+        content: '<specialist_decline reason="no_block">Block not applied.</specialist_decline>',
+        lookedUpContactIds: [id],
+      });
+      expect((declined as { data: { lookedUpContactIds?: string[] } }).data.lookedUpContactIds).toEqual([id]);
+      const none = await delegateTo('calendar', { content: 'Nothing on today.' });
+      expect((none as { data: object }).data).not.toHaveProperty('lookedUpContactIds');
+    });
+
     // A timeout may have gone through, and a non-retryable failure cannot be retried:
     // each is escalated and narrated instead (#1860).
 

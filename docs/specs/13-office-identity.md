@@ -530,9 +530,13 @@ recipient refreshes the block before the next model call, from stored facts only
 **Contacts the writer looked up are shown before it writes (#2881).** So the first send is not
 held, the block also shows, ranked after every recipient, the contacts this turn resolved:
 `contact_id` from `contact-lookup` and `contact-create`, an `entity-context` entity's
-`contact.contactId` or `nodeless[].contactId`, a `delegate` result's `resolvedContactIds`, and on a delegated turn
-(`delegationOrigin` set) the UUIDs in the brief, which the delegating agent wrote. Nothing
-else in a tool result and nothing in inbound text is read. These ids are shown, never held on.
+`contact.contactId` or `nodeless[].contactId`, a `delegate` result's `resolvedContactIds` and
+`lookedUpContactIds`, and on a delegated turn (`delegationOrigin` set) the UUIDs in the brief,
+which the delegating agent wrote. `lookedUpContactIds` are the ids the specialist's own contact
+tools returned: every agent's runtime records them from those same fields and reports them on
+`agent.response`, so a calendar specialist that resolves attendees by lookup covers them even
+when its reply names them only in text. Nothing else in a tool result and nothing in inbound
+text is read. These ids are shown, never held on.
 
 **A send waits for its recipient's block (#2855).** A tool call that writes to a contact the
 block does not yet cover is held once, not run: the next model call has that recipient's
