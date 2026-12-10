@@ -11,11 +11,11 @@ export interface TaskRef {
   kind: TaskRefKind;
   /** Provider id (Nylas thread, draft or message id). */
   id: string;
-  /** Mailbox label the id belongs to, when the writer knows it. Not used for matching. */
+  /** Id of the principal mailbox the id belongs to, when the writer knows it. Not used for matching. */
   mailbox?: string;
 }
 
-/** Longest id or mailbox label stored. Provider ids are far shorter; this bounds bad input. */
+/** Longest id or mailbox id stored. Provider ids are far shorter; this bounds bad input. */
 const MAX_REF_FIELD_LENGTH = 256;
 
 /** Most refs a task keeps. A task touches a handful of drafts and threads, not hundreds. */
@@ -62,7 +62,7 @@ export function parseTaskRefFilter(value: string): TaskRef | { error: string } {
   return ref ?? { error: `ref must be kind:id with kind one of ${TASK_REF_KINDS.join(', ')}` };
 }
 
-/** The containment value that matches a ref regardless of its mailbox label. */
+/** The containment value that matches a ref regardless of its mailbox. */
 export function taskRefContainment(ref: TaskRef): string {
   return JSON.stringify([{ kind: ref.kind, id: ref.id }]);
 }

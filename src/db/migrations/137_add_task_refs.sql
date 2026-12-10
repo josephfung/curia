@@ -3,7 +3,7 @@
 -- #2920: a task names the drafts, threads and messages it waits on only in prose (its
 -- description or progress notes), so a send, a deleted draft or a reply on that thread
 -- cannot find it. `refs` holds them as structured data, written by code from tool results:
---   [{ "kind": "thread" | "draft" | "message", "id": "<provider id>", "mailbox": "<label>"? }]
+--   [{ "kind": "thread" | "draft" | "message", "id": "<provider id>", "mailbox": "<mailbox id>"? }]
 -- The GIN index (jsonb_path_ops) serves containment lookups such as
 --   refs @> '[{"kind":"thread","id":"..."}]'.
 

@@ -551,7 +551,7 @@ export class TaskRepo {
       queryParams.push(tag);
     }
     if (ref) {
-      // Containment on kind + id only: the mailbox label is informational (#2920).
+      // Containment on kind + id only: the mailbox is informational (#2920).
       conditions.push(`t.refs @> $${idx++}::jsonb`);
       queryParams.push(taskRefContainment(ref));
     }

@@ -249,8 +249,9 @@ export class TaskCreateHandler implements ToolHandler {
       const displayTimezone = tz ? formatDisplayTimezone(tz, new Date()) : 'UTC';
 
       // One open task per email thread (#2920): a reply on a thread another agent already
-      // tracks updates that task rather than filing a second one. The message ref is still
-      // added, so the existing task records this message too.
+      // tracks updates that task rather than filing a second one. The note and wake the caller
+      // asked for still land on it, or a promise backed by this call would have nothing to chase
+      // it; the rest of the request is named as not applied.
       const threadRef = refs.find((r) => r.kind === 'thread');
       if (threadRef) {
         const [existing] = await ctx.taskRepo.listTasks({
@@ -260,24 +261,43 @@ export class TaskCreateHandler implements ToolHandler {
         });
         if (existing) {
           await ctx.taskRepo.addRefs(existing.id, refs);
+          // The heartbeat's inbox drain takes notes and wakes only from its own system turn
+          // (task-update's SEC-L2 guard), so nothing is written to it here.
+          const drain = existing.tags.includes('inbox-drain') || existing.createdBy === 'heartbeat';
+          const note = drain ? undefined : input.progress_note?.trim() || undefined;
+          // Never push an existing wake later: set the caller's only when it is sooner or none.
+          const wake = !drain && wakeAt && (!existing.nextWakeAt || new Date(existing.nextWakeAt) > wakeAt)
+            ? wakeAt
+            : undefined;
+          const current = note || wake
+            ? await ctx.taskRepo.updateTask(existing.id, { progressNote: note, wakeAt: wake }, ctx.agentId) ?? existing
+            : existing;
+          const notApplied = [
+            ...(input.progress_note && !note ? ['progress_note'] : []),
+            ...(input.wake_at && !wake ? ['wake_at (the task already wakes sooner)'] : []),
+            ...(['description', 'owner', 'tags', 'priority', 'due_at', 'target_agent_id', 'waiting_on_contact_id', 'waiting_on_text'] as const)
+              .filter((f) => input[f] !== undefined && input[f] !== null && input[f] !== ''),
+          ];
           ctx.log.info(
-            { taskId: existing.id, threadId: threadRef.id, title: input.title },
-            'task-create: an open task already tracks this thread — returning it',
+            { taskId: existing.id, threadId: threadRef.id, title: input.title, noteApplied: !!note, wakeApplied: !!wake, notApplied },
+            'task-create: an open task already tracks this thread — updated it instead of creating one',
           );
           return {
             success: true,
             data: {
-              task_id: existing.id,
-              title: existing.title,
-              status: existing.status,
-              owner: existing.owner,
-              priority: existing.priority,
-              due_at: existing.dueAt
-                ? toLocalIso(Math.floor(new Date(existing.dueAt).getTime() / 1000), tz)
+              task_id: current.id,
+              title: current.title,
+              status: current.status,
+              owner: current.owner,
+              priority: current.priority,
+              due_at: current.dueAt
+                ? toLocalIso(Math.floor(new Date(current.dueAt).getTime() / 1000), tz)
                 : null,
-              tags: existing.tags,
+              tags: current.tags,
               existing: true,
-              note: 'An open task already tracks this email thread, so none was created. Update this task (task-update) instead.',
+              note: 'An open task already tracks this email thread, so none was created.'
+                + (note || wake ? ` Added to it: ${[note && 'your progress_note', wake && 'your wake_at'].filter(Boolean).join(' and ')}.` : '')
+                + (notApplied.length > 0 ? ` NOT applied: ${notApplied.join(', ')}. Use task-update on this task for any of those.` : ''),
               displayTimezone,
             },
           };

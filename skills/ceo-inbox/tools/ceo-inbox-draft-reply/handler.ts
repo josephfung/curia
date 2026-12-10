@@ -293,6 +293,8 @@ export class CeoInboxDraftReplyHandler implements ToolHandler {
           if (elsewhere) {
             ctx.log.info({ draftId: elsewhere.draft.id, mailboxId: elsewhere.mailbox.id }, 'ceo-inbox-draft-reply: another mailbox already has a draft for this message');
             const d = elsewhere.draft;
+            // The other mailbox's own thread: a thread id is per mailbox (#2920).
+            hint.threadId = d.threadId || undefined;
             return {
               success: true,
               data: {
