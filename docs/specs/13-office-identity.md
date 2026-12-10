@@ -530,7 +530,7 @@ recipient refreshes the block before the next model call, from stored facts only
 **Contacts the writer looked up are shown before it writes (#2881).** So the first send is not
 held, the block also shows, ranked after every recipient, the contacts this turn resolved:
 `contact_id` from `contact-lookup` and `contact-create`, an `entity-context` entity's
-`contact.contactId`, a `delegate` result's `resolvedContactIds`, and on a delegated turn
+`contact.contactId` or `nodeless[].contactId`, a `delegate` result's `resolvedContactIds`, and on a delegated turn
 (`delegationOrigin` set) the UUIDs in the brief, which the delegating agent wrote. Nothing
 else in a tool result and nothing in inbound text is read. These ids are shown, never held on.
 

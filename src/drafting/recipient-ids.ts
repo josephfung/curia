@@ -92,6 +92,8 @@ export function contactIdsInToolResult(toolName: string, data: unknown): string[
       break;
     case 'entity-context':
       raw.push(...arrayField(record, 'entities').map((e) => objectField(objectField(e, 'contact'), 'contactId')));
+      // A contact with no graph node is still a contact the block can show.
+      raw.push(...arrayField(record, 'nodeless').map((n) => objectField(n, 'contactId')));
       break;
     default:
       return [];
