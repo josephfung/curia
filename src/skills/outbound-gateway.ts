@@ -417,7 +417,7 @@ export interface OutboundGatewayConfig {
    * escalation judge's brief) before dispatch. `releaseHeld` is called when a repeated
    * block's hold raised no approval, so an identical retry is not told one is waiting.
    * Absent (tests and scripts that build a bare gateway): personal details are redacted
-   * and nothing else reviews the send; production logs that at error.
+   * and nothing else reviews the send; the constructor logs that at warn.
    */
   bandReview?: Pick<BandSendReview, 'review'> & Partial<Pick<BandSendReview, 'releaseHeld'>>;
   /**

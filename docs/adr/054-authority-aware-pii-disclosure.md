@@ -33,7 +33,7 @@ computed by code, and the gateway never cuts or tokenizes text. The drafter writ
 it was asked for and leaves the decision to the gateway: the band autonomy block's
 **Personal details** rule says so, and the LOW-TRUST and trust-score prompt rules defer to it.
 Without that, they had the drafter withhold the detail before review saw it. Under `gating: tier` (removed in #2194), the
-redactor behaves as before and the gateway only reports what it removed.
+redactor behaved as before and the gateway only reported what it removed.
 
 1. **Detect, then decide, then act.** The gateway detects PII items (body, subject and the
    quoted thread) without removing anything. The band brief gets a `disclosure` question: for
