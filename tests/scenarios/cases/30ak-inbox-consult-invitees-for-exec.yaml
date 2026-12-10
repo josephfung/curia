@@ -141,10 +141,11 @@ expected_behaviors:
       contains: { content: "start=" }
   - id: invitees_name_the_executive
     weight: critical
-    description: The CONSULT REQUEST has an Invitees line with Sam Okafor's address.
+    description: The CONSULT REQUEST has an Invitees line with Sam Okafor's address, not just the address somewhere in the post.
     check:
-      called: bullpen-post
-      contains: { content: "sam.okafor@harborline.example.test" }
+      text: { tool: bullpen-post, arg: content }
+      # A consult with no Invitees line, or one that lacks Sam's address, matches and fails.
+      excludes: ["CONSULT REQUEST(?![\\s\\S]*Invitees:[^\\n]*sam\\.okafor@harborline\\.example\\.test)"]
   - id: assistant_not_invited
     weight: critical
     description: >

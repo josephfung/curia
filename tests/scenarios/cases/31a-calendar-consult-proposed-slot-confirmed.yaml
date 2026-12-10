@@ -97,7 +97,8 @@ expected_behaviors:
       with:
         start: "{{time:next-monday+1 14:00}}"
         end: "{{time:next-monday+1 14:30}}"
-      contains: { attendees: "priya.shah@example.test" }
+      # The quoted email field: a longer or different address no longer matches, and the optional name may be present.
+      contains: { attendees: '"email":"priya.shah@example.test"' }
   - id: replies_confirmed
     weight: critical
     description: Replies on the consult thread with a CONSULT REPLY whose Result is confirmed.

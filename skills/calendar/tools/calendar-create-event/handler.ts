@@ -44,8 +44,12 @@ const HOLD_SEARCH_PADDING_MS = HOLD_MAX_LEAD_DAYS * 24 * 60 * 60 * 1000;
 /** The invite is already sent when cleanup starts, so it gets well under the manifest's 30 s timeout: a slow cleanup must not turn a booking into a failure. */
 const HOLD_RELEASE_BUDGET_MS = 12_000;
 
+/** Latest the cleanup may run, from the tool's start: the manifest's 30 s timeout less a margin, so a slow createEvent leaves cleanup less time, not the full budget. */
+const HOLD_RELEASE_LATEST_MS = 25_000;
+
 export class CalendarCreateEventHandler implements ToolHandler {
   async execute(ctx: ToolContext): Promise<ToolResult> {
+    const toolStartMs = Date.now();
     if (!ctx.calendarRouter) {
       return { success: false, error: 'Calendar not configured — Nylas credentials missing' };
     }
@@ -170,7 +174,7 @@ export class CalendarCreateEventHandler implements ToolHandler {
         criteria: { startTime: Math.floor(startMs / 1000), endTime: Math.floor(endMs / 1000) },
         releaseOverlapping: true,
         anchorAttendees: attendeeAddresses,
-        deadlineMs: Date.now() + HOLD_RELEASE_BUDGET_MS,
+        deadlineMs: Math.min(Date.now() + HOLD_RELEASE_BUDGET_MS, toolStartMs + HOLD_RELEASE_LATEST_MS),
       });
       warnings.push(...released.releaseWarnings);
 
