@@ -91,23 +91,6 @@ describeIf('outbound-context keep-open and conditional release (#1972)', () => {
     expect(await released(plain)).toBe(false);
   });
 
-  it('releasing an ended task also releases the older entries its recap superseded on a subject (#2921)', async () => {
-    const subject = `call-${randomUUID()}`;
-    const taskId = randomUUID();
-    const question = await register({ subject: ` ${subject.toUpperCase()} ` });
-    const sibling = await register({ subject }); // older than the recap, a second one on the subject
-    const recap = await register({ subject, task_id: taskId });
-    const newer = await register({ subject }); // newer than the recap: not superseded by it
-    const other = await register({ subject: `other-${subject}` });
-
-    expect(await service.releaseEntriesForTask(taskId)).toBe(3);
-    expect(await released(recap)).toBe(true);
-    expect(await released(question)).toBe(true);
-    expect(await released(sibling)).toBe(true);
-    expect(await released(newer)).toBe(false);
-    expect(await released(other)).toBe(false);
-  });
-
   it('reports not_active for an entry already released, and refuses to mark it', async () => {
     const id = await register();
     await service.releaseEntry(id);

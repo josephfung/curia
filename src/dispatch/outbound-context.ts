@@ -524,43 +524,25 @@ export class OutboundContextService {
    * bindings (#2592), and any other send an agent tied to the task through its context
    * bridge (#2921). An ended task cannot take the reply, and the question it asked is no
    * longer open: an active entry would only catch later, unrelated replies, and the voice
-   * greeting would read it out as still waiting. Also releases older entries on the same
-   * subject as a released one, which it had superseded. Returns how many were released.
+   * greeting would read it out as still waiting. Returns how many were released.
    *
    * Not undone if the task is reopened: cleanupExpired deletes released rows at startup and
    * daily, so there is usually nothing left to restore. A reopened task that still needs
    * the answer has to ask again. Case-insensitive: an agent can write the id itself.
    */
   async releaseEntriesForTask(taskId: string): Promise<number> {
-    const result = await this.pool.query<{ subject: string | null; created_at: Date }>(
+    const result = await this.pool.query(
       `UPDATE outbound_context
           SET released = true
         WHERE released = false AND expires_at > now()
-          AND lower(metadata ->> $1::text) = lower($2::text)
-        RETURNING lower(btrim(metadata ->> 'subject')) AS subject, created_at`,
+          AND lower(metadata ->> $1::text) = lower($2::text)`,
       [TASK_WAKE_TASK_ID_KEY, taskId],
     );
     const released = result.rowCount ?? 0;
-    // An older entry on the same subject was superseded by one just released (the greeting's
-    // supersession rule, #2921). Left active it would read as current once its superseder is
-    // gone, so it goes too.
-    let superseded = 0;
-    for (const row of result.rows) {
-      if (!row.subject) continue;
-      const older = await this.pool.query(
-        `UPDATE outbound_context
-            SET released = true
-          WHERE released = false AND expires_at > now()
-            AND lower(btrim(metadata ->> 'subject')) = $1::text
-            AND created_at < $2::timestamptz`,
-        [row.subject, row.created_at],
-      );
-      superseded += older.rowCount ?? 0;
-    }
     if (released > 0) {
-      this.logger.info({ taskId, released, superseded }, 'outbound-context: released the entries of an ended task');
+      this.logger.info({ taskId, released }, 'outbound-context: released the entries of an ended task');
     }
-    return released + superseded;
+    return released;
   }
 
   /**
