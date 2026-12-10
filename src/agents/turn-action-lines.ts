@@ -55,9 +55,16 @@ function quoted(value: unknown, maxChars = 80): string | undefined {
   return clean === undefined ? undefined : `"${clean.replace(/"/g, "'")}"`;
 }
 
-function field(label: string, value: unknown, maxChars = 40): string | undefined {
-  const clean = text(value, maxChars);
-  return clean === undefined ? undefined : `${label} ${clean}`;
+/**
+ * Formats for unquoted values. Each one is a timestamp, a word or a cron expression: a
+ * value outside its format is left out of the line rather than shown as free text.
+ */
+const TIME = /^[0-9][0-9T:+\-.Z ]{1,39}$/;
+const WORD = /^[A-Za-z0-9_-]{1,40}$/;
+const CRON = /^[0-9A-Z*/,?#-]{1,20}( [0-9A-Z*/,?#-]{1,20}){4,6}$/;
+
+function field(label: string, value: unknown, format: RegExp): string | undefined {
+  return typeof value === 'string' && format.test(value) ? `${label} ${value}` : undefined;
 }
 
 function join(...parts: Array<string | undefined | false>): string | undefined {
@@ -67,7 +74,8 @@ function join(...parts: Array<string | undefined | false>): string | undefined {
 
 function recipient(input: Fields): string | undefined {
   if (input['group_id'] !== undefined) return 'to a group';
-  return field('to', input['recipient']);
+  const to = idOf(input['recipient']);
+  return to === undefined ? undefined : `to ${to}`;
 }
 
 /** Field names only: values written to a contact can be anything. */
@@ -80,9 +88,8 @@ function fieldNames(value: unknown): string | undefined {
 
 function sendTo(input: Fields): string | undefined {
   const to = input['to'];
-  if (typeof to === 'string') return field('to', to);
-  if (Array.isArray(to)) return field('to', to.filter(v => typeof v === 'string').slice(0, 3).join(', '));
-  return undefined;
+  const ids = (Array.isArray(to) ? to : [to]).map(idOf).filter((id): id is string => id !== undefined);
+  return ids.length > 0 ? `to ${ids.slice(0, 3).join(', ')}` : undefined;
 }
 
 const DESCRIBERS: Record<string, Describer> = {
@@ -90,17 +97,17 @@ const DESCRIBERS: Record<string, Describer> = {
     past: 'created task',
     base: 'create task',
     id: idOf(data?.['task_id']),
-    detail: join(quoted(input['title']), field('wake', input['wake_at']), field('due', input['due_at'])),
+    detail: join(quoted(input['title']), field('wake', input['wake_at'], TIME), field('due', input['due_at'], TIME)),
   }),
   'task-update': (input) => ({
     past: 'updated task',
     base: 'update task',
     id: idOf(input['task_id']),
     detail: join(
-      field('status', input['status']),
-      field('wake', input['wake_at']),
-      field('due', input['due_at']),
-      field('owner', input['owner']),
+      field('status', input['status'], WORD),
+      field('wake', input['wake_at'], TIME),
+      field('due', input['due_at'], TIME),
+      field('owner', input['owner'], WORD),
       typeof input['progress_note'] === 'string' && 'added a note',
     ),
   }),
@@ -110,9 +117,9 @@ const DESCRIBERS: Record<string, Describer> = {
     base: 'schedule job',
     id: idOf(data?.['jobId']),
     detail: join(
-      field('for', input['agent_id']),
-      field('at', input['run_at']),
-      field('cron', input['cron_expr']),
+      field('for', input['agent_id'], WORD),
+      field('at', input['run_at'], TIME),
+      field('cron', input['cron_expr'], CRON),
       quoted(input['task'], 60),
     ),
   }),
@@ -120,7 +127,7 @@ const DESCRIBERS: Record<string, Describer> = {
     past: 'updated scheduled job',
     base: 'update scheduled job',
     id: idOf(input['job_id']),
-    detail: join(field('action', input['action']), field('at', input['run_at']), field('cron', input['cron_expr'])),
+    detail: join(field('action', input['action'], WORD), field('at', input['run_at'], TIME), field('cron', input['cron_expr'], CRON)),
   }),
   'scheduler-cancel': (input) => ({
     past: 'cancelled scheduled job',
@@ -145,13 +152,13 @@ const DESCRIBERS: Record<string, Describer> = {
     past: 'created calendar event',
     base: 'create calendar event',
     id: idOf(asFields(data?.['event'])?.['id']),
-    detail: join(quoted(input['title']), field('start', input['start'])),
+    detail: join(quoted(input['title']), field('start', input['start'], TIME)),
   }),
   'calendar-update-event': (input) => ({
     past: 'updated calendar event',
     base: 'update calendar event',
     id: idOf(input['eventId']),
-    detail: join(quoted(input['title']), field('start', input['start'])),
+    detail: join(quoted(input['title']), field('start', input['start'], TIME)),
   }),
   'calendar-delete-event': (input) => ({
     past: 'deleted calendar event',
@@ -162,14 +169,14 @@ const DESCRIBERS: Record<string, Describer> = {
     past: 'placed calendar hold',
     base: 'place calendar hold',
     id: idOf(data?.['holdEventId']),
-    detail: join(quoted(input['subject']), field('start', input['start'])),
+    detail: join(quoted(input['subject']), field('start', input['start'], TIME)),
     // The tool succeeds without placing a hold when holds are off or the slot is too far out.
     ...(data?.['held'] === false && { outcome: 'failed' as const }),
   }),
   'memory-store': (input) => ({
     past: 'stored a fact',
     base: 'store a fact',
-    detail: join(quoted(input['entity'], 60) && `about ${quoted(input['entity'], 60)}`, field('field', input['field'])),
+    detail: join(quoted(input['entity'], 60) && `about ${quoted(input['entity'], 60)}`, field('field', input['field'], WORD)),
   }),
   'contact-create': (input, data) => ({
     past: 'created contact',
@@ -187,10 +194,10 @@ const DESCRIBERS: Record<string, Describer> = {
   'behavioral-preferences-update': (input) => ({
     past: 'updated standing preferences',
     base: 'update standing preferences',
-    detail: field('operation', input['operation']),
+    detail: field('operation', input['operation'], WORD),
   }),
   'delegate': (input, data) => {
-    const agent = text(input['agent'], 40) ?? 'a specialist';
+    const agent = typeof input['agent'] === 'string' && WORD.test(input['agent']) ? input['agent'] : 'a specialist';
     const notes: string[] = [];
     let outcome: ActionOutcome | undefined;
     if (data?.['in_progress'] === true || data?.['possibly_succeeded'] === true) {
