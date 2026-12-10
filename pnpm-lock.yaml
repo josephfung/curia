@@ -150,8 +150,8 @@ importers:
         specifier: ^7.68.0
         version: 7.68.0(@aws-sdk/credential-provider-node@3.972.101)(@smithy/hash-node@4.5.2)(@smithy/signature-v4@5.7.6)(google-auth-library@11.4.0)(undici@8.14.1)(ws@8.23.1)(zod@4.6.7)
       openredaction:
-        specifier: ^1.1.5
-        version: 1.1.5(express@5.3.0)(pdf-parse@2.4.5)(react@19.3.1)
+        specifier: ^2.0.2
+        version: 2.0.2(express@5.3.0)(pdf-parse@2.4.5)(react@19.3.1)
       patchright:
         specifier: 1.64.3
         version: 1.64.3
@@ -1610,35 +1610,44 @@ packages:
   '@opencode-ai/sdk@1.19.6':
     resolution: {integrity: sha512-jYV7s+Tlc5jDILOyWFIgISkPlfk7z3ByqeC8/T9aESZBgSZosQR784U2UoM3ZrJ8S0LJ2cB+IA9xZN7Jj8tnhQ==}
 
-  '@openredaction/core@1.1.5':
-    resolution: {integrity: sha512-SpQTBhVV4p3rmge818NH6iJiL/fvwFlDvhGaejoL0wbzY7jRHIhU5vEf3KzNARsIZmpCJV1eHdiavIjQyN1hXQ==}
+  '@openredaction/core@2.0.2':
+    resolution: {integrity: sha512-oNBTjjhnhUvBpRWw1hxTVejAIW4BDJaoRaP3hcnX3j0p4ItMsxuwsMlgOvab5DxUb07ImqcH5jnfj283VVuUyA==}
     engines: {node: '>=20.0.0'}
     peerDependencies:
+      better-sqlite3: '>=11.0.0'
+      compromise: ^14.0.0
       mammoth: ^1.6.0
       pdf-parse: ^1.1.1
-      tesseract.js: ^5.0.0
+      tesseract.js: ^5.0.0 || ^6.0.0 || ^7.0.0
+      xlsx: ^0.18.0
     peerDependenciesMeta:
+      better-sqlite3:
+        optional: true
+      compromise:
+        optional: true
       mammoth:
         optional: true
       pdf-parse:
         optional: true
       tesseract.js:
         optional: true
+      xlsx:
+        optional: true
 
-  '@openredaction/express@1.1.5':
-    resolution: {integrity: sha512-DxKNqcB0/PJfG0tcQhFA9VRbpOl9JDY47lQE8qcjLjL49lqLbZkXqditfyzOb3UzX9mSy7bD/TOhmgc3P0rbXQ==}
+  '@openredaction/express@2.0.2':
+    resolution: {integrity: sha512-h6CAlFUrmKMQNKfSBc8+juZ7i67lUld9Pk+k0V4CNCPwkN3aGTwKIXhOPjW/MmDla3zyE/mMn8jh2XJwcoTvKw==}
     engines: {node: '>=20.0.0'}
     peerDependencies:
       express: ^4.18.0 || ^5.0.0
 
-  '@openredaction/react@1.1.5':
-    resolution: {integrity: sha512-QPPvXZSHXIZ8nvLwX8r784GE43Iz+ukfvhFkbZNQDSdCSCU/fEgjyH8KryQd9aQEiFSkK2o2WVqToV+/MUeLwQ==}
+  '@openredaction/react@2.0.2':
+    resolution: {integrity: sha512-zzMpbdAdgtO3KujNO+aYM5GtJ4hjpjrbLnqiSdwxpb3BYuanxKc0ntp+9t7xzwFlOSaBvCe/MRIVX6nLqQe/5w==}
     engines: {node: '>=20.0.0'}
     peerDependencies:
       react: ^18.0.0 || ^19.0.0
 
-  '@openredaction/server@1.1.5':
-    resolution: {integrity: sha512-eR9jwj6G/meKdaYU7KttJ83QQ4jgfvBEbFtL2RERHQsksbKkbHGJQJCskH0mIMa7TV9ZggSOtmalAHNQXH7u0Q==}
+  '@openredaction/server@2.0.2':
+    resolution: {integrity: sha512-u9CPQV6BhvJkkPRe3FVp6RulPGmsi6q5DFjM5I9j7eW31iR+kwsDM7+y8voaDHienSr3YuOCNXO03p9bPzzAHA==}
     engines: {node: '>=20.0.0'}
 
   '@opentelemetry/api@1.10.0':
@@ -4592,8 +4601,8 @@ packages:
     resolution: {integrity: sha512-ur5UIdyw5Y7yEj9wLzhqXiy6GZ3Mwx0yGI+5sMn2r0N0v3cKJvUmFH5yPP+WXh9e0xfyzyJX95D8l088DNFj7A==}
     hasBin: true
 
-  openredaction@1.1.5:
-    resolution: {integrity: sha512-psU9tGBmX7+W4Du8WhZVlYQCPNZYJGRoKkwNnbx1zSGRgZUmXyWS4z2YQj+lQlEu3zcJPXlBVzaQGOMiHhcmWw==}
+  openredaction@2.0.2:
+    resolution: {integrity: sha512-fR1ifXA2umjIkYsyjQtVfSSRcd6UMVqOzle4Ls04Gy2kKbSmHmFhPq/Goe0v2N4l+0/RB5Z67sy5qIv3xua3DQ==}
     engines: {node: '>=20.0.0'}
     peerDependencies:
       mammoth: ^1.6.0
@@ -7411,35 +7420,44 @@ snapshots:
       cross-spawn: 7.1.2
     optional: true
 
-  '@openredaction/core@1.1.5(pdf-parse@2.4.5)':
+  '@openredaction/core@2.0.2(pdf-parse@2.4.5)':
     optionalDependencies:
       pdf-parse: 2.4.5
 
-  '@openredaction/express@1.1.5(express@5.3.0)(pdf-parse@2.4.5)':
+  '@openredaction/express@2.0.2(express@5.3.0)(pdf-parse@2.4.5)':
     dependencies:
-      '@openredaction/core': 1.1.5(pdf-parse@2.4.5)
+      '@openredaction/core': 2.0.2(pdf-parse@2.4.5)
       express: 5.3.0
     transitivePeerDependencies:
+      - better-sqlite3
+      - compromise
       - mammoth
       - pdf-parse
       - tesseract.js
+      - xlsx
 
-  '@openredaction/react@1.1.5(pdf-parse@2.4.5)(react@19.3.1)':
+  '@openredaction/react@2.0.2(pdf-parse@2.4.5)(react@19.3.1)':
     dependencies:
-      '@openredaction/core': 1.1.5(pdf-parse@2.4.5)
+      '@openredaction/core': 2.0.2(pdf-parse@2.4.5)
       react: 19.3.1
     transitivePeerDependencies:
+      - better-sqlite3
+      - compromise
       - mammoth
       - pdf-parse
       - tesseract.js
+      - xlsx
 
-  '@openredaction/server@1.1.5(pdf-parse@2.4.5)':
+  '@openredaction/server@2.0.2(pdf-parse@2.4.5)':
     dependencies:
-      '@openredaction/core': 1.1.5(pdf-parse@2.4.5)
+      '@openredaction/core': 2.0.2(pdf-parse@2.4.5)
     transitivePeerDependencies:
+      - better-sqlite3
+      - compromise
       - mammoth
       - pdf-parse
       - tesseract.js
+      - xlsx
 
   '@opentelemetry/api@1.10.0': {}
 
@@ -10453,17 +10471,20 @@ snapshots:
 
   opener@1.5.2: {}
 
-  openredaction@1.1.5(express@5.3.0)(pdf-parse@2.4.5)(react@19.3.1):
+  openredaction@2.0.2(express@5.3.0)(pdf-parse@2.4.5)(react@19.3.1):
     dependencies:
-      '@openredaction/core': 1.1.5(pdf-parse@2.4.5)
-      '@openredaction/express': 1.1.5(express@5.3.0)(pdf-parse@2.4.5)
-      '@openredaction/react': 1.1.5(pdf-parse@2.4.5)(react@19.3.1)
-      '@openredaction/server': 1.1.5(pdf-parse@2.4.5)
+      '@openredaction/core': 2.0.2(pdf-parse@2.4.5)
+      '@openredaction/express': 2.0.2(express@5.3.0)(pdf-parse@2.4.5)
+      '@openredaction/react': 2.0.2(pdf-parse@2.4.5)(react@19.3.1)
+      '@openredaction/server': 2.0.2(pdf-parse@2.4.5)
     optionalDependencies:
       pdf-parse: 2.4.5
       react: 19.3.1
     transitivePeerDependencies:
+      - better-sqlite3
+      - compromise
       - express
+      - xlsx
 
   optionator@0.9.4:
     dependencies:
