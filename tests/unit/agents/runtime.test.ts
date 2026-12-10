@@ -1929,7 +1929,10 @@ describe('AgentRuntime tool-use loop', () => {
     expect(payload).not.toHaveProperty('lookedUpContactIds');
   });
 
-  it('reports the contacts its contact tools returned, not ids in other results (#2881)', async () => {
+  it.each([
+    ['a verified identity', true],
+    ['the configured principal contact id alone, with no verified identity', false],
+  ])('reports the contacts its contact tools returned, not ids in other results, principal known by %s (#2881)', async (_name, withIdentity) => {
     const logger = createLogger('error');
     const bus = new EventBus(logger);
     const PRIYA = 'f3f31d23-fb7f-45ae-b0cf-384b1c087aa6';
@@ -1983,7 +1986,8 @@ describe('AgentRuntime tool-use loop', () => {
       executionLayer: mockExecution,
       skillToolDefs: [toolDef('contact-lookup'), toolDef('calendar-list-events')],
       errorBudget: { maxTurns: 10, maxConsecutiveErrors: 5 },
-      principalIdentities: [{
+      ...(withIdentity ? {} : { principalContactId: PRINCIPAL }),
+      principalIdentities: withIdentity ? [{
         id: 'id-p',
         contactId: PRINCIPAL,
         channel: 'email',
@@ -1995,7 +1999,7 @@ describe('AgentRuntime tool-use loop', () => {
         source: 'ceo_stated',
         createdAt: new Date(),
         updatedAt: new Date(),
-      }],
+      }] : [],
     });
     agent.register();
 
