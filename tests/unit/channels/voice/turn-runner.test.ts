@@ -623,14 +623,27 @@ describe('VoiceTurnRunner latency telemetry (#2831)', () => {
     const reply = 'Good morning, your first meeting is at nine, then lunch.';
     const run = async (firstClauseMinWords?: number): Promise<{ spoken: string[]; first: Record<string, unknown> }> => {
       const { info, logger: spyLogger } = spy();
-      const provider = new FakeStreamProvider([
+      const spoken: string[] = [];
+      let spokenBeforeSecondDelta: string[] = [];
+      class SnapshotProvider extends FakeStreamProvider {
+        override async *stream(params: { options?: Record<string, unknown> }): AsyncIterable<LLMStreamEvent> {
+          for await (const event of super.stream(params)) {
+            // The second delta is yielded only after the first clause was handed to TTS.
+            if (event.type === 'text_delta' && event.text === 'then lunch.') spokenBeforeSecondDelta = [...spoken];
+            yield event;
+          }
+        }
+      }
+      const provider = new SnapshotProvider([
         [textDelta('Good morning, your first meeting is at nine, '), textDelta('then lunch.'), { type: 'message_end', content: reply, usage, provenance }],
       ]);
-      const spoken: string[] = [];
       const runner = new VoiceTurnRunner({
         provider, model: 'm', logger: spyLogger, firstClauseMinWords, onSpeechText: async (t) => { spoken.push(t); },
       });
       await runner.runTurn({ messages: [{ role: 'user', content: 'hi' }], signal: new AbortController().signal });
+      if (firstClauseMinWords !== 0) {
+        expect(spokenBeforeSecondDelta.length).toBeGreaterThan(0);
+      }
       return { spoken, first: logged(info, 'voice first chunk')[0]! };
     };
 
