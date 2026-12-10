@@ -312,14 +312,23 @@ describe('projectActivity', () => {
       expect(projectActivity(rows([root], children), named)).toEqual([]);
     });
 
-    it('says a scheduled job with only a held call needed no action, not that it failed', () => {
+    it('drops a scheduled job whose only call was held, instead of "no action needed"', () => {
       const jobId = '0b8f2f8e-1f7a-4c3e-9a51-3f0e2a1d4c56';
       const root = task('t1', { agentId: 'ceo-inbox', channelId: 'scheduler' }, { conversationId: `scheduler:${jobId}:run-1` });
       const children = toolCall('t1', 'ceo-inbox-draft-reply', DRAFT_INPUT, HELD);
-      const item = projectActivity(rows([root], children), ctx({ ...named, jobLabel: () => 'Inbox triage' }))[0]!;
-      expect(item.headline).toBe('Inbox triage: no action needed');
-      expect(item.details).toEqual([]);
-      expect(item.outcome).toBe('success');
+      expect(projectActivity(rows([root], children), ctx({ ...named, jobLabel: () => 'Inbox triage' }))).toEqual([]);
+    });
+
+    it('keeps a scheduled job that was held and then failed genuinely as a failure', () => {
+      const jobId = '0b8f2f8e-1f7a-4c3e-9a51-3f0e2a1d4c56';
+      const root = task('t1', { agentId: 'ceo-inbox', channelId: 'scheduler' }, { conversationId: `scheduler:${jobId}:run-1` });
+      const children = [
+        ...toolCall('t1', 'ceo-inbox-draft-reply', DRAFT_INPUT, HELD),
+        ...toolCall('t1', 'ceo-inbox-draft-reply', DRAFT_INPUT, { success: false, error: HELD.error }),
+      ];
+      const items = projectActivity(rows([root], children), ctx({ ...named, jobLabel: () => 'Inbox triage' }));
+      expect(items).toHaveLength(1);
+      expect(items[0]!.outcome).toBe('failed');
     });
 
     it('still shows a genuine failure of the same tool as a failure', () => {

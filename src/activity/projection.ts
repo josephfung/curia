@@ -81,6 +81,9 @@ interface Job {
   calls: Call[];
   rootResponse: AuditLogRow | null;
   summary: string | null;
+  // A cross-turn hold was skipped (#2937): the job may have nothing else to show, and must
+  // then have no item rather than read as "no action needed".
+  crossTurnHeld: boolean;
   endTs: Date;
 }
 
@@ -139,6 +142,7 @@ function buildJobs(rows: ActivityRows): Job[] {
       calls: [],
       rootResponse: null,
       summary: null,
+      crossTurnHeld: false,
       endTs: root.timestamp,
     });
     rootOfTask.set(root.id, root.id);
@@ -191,7 +195,10 @@ function buildJobs(rows: ActivityRows): Job[] {
     // No result yet: the call is still running (or its result was lost). It
     // has no outcome to report either way.
     if (!result) continue;
-    if (readCrossTurnHold(result)) continue;
+    if (readCrossTurnHold(result)) {
+      jobs.get(rootId)!.crossTurnHeld = true;
+      continue;
+    }
     const toolName = readAuditToolName(invoke.payload, {
       action: invoke.action,
       targetType: invoke.targetType,
@@ -418,6 +425,8 @@ function projectJob(job: Job, ctx: ProjectionContext): ActivityItem | null {
     // Scheduled job: its name plus what it did, every action folded into counts.
     const label = ctx.jobLabel(jobId);
     const done = tallyPhrase([...lines, ...counts]) || research || job.summary || null;
+    // Only a skipped hold and nothing else: no item, rather than "no action needed".
+    if (!done && job.crossTurnHeld && failureTexts.length === 0 && !responseFailed) return null;
     const outcomeText = done ?? (failureTexts.length > 0 || responseFailed ? null : 'no action needed');
     headline = label
       ? (outcomeText ? `${label}: ${outcomeText}` : label)
