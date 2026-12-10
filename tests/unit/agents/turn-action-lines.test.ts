@@ -78,6 +78,21 @@ describe('turnActionLine (#2914)', () => {
     )).toBe(`updated task ${TASK_ID} wake 2026-12-08T09:00, added a note`);
   });
 
+  it('records a draft send by its draft id, on both send paths', () => {
+    for (const tool of ['send-draft', 'ceo-inbox-send-draft']) {
+      expect(turnActionLine(tool, { draft_id: 'draft-123' }, { success: true, data: {} })).toBe('sent email draft draft-123');
+      expect(turnActionLine(tool, { draft_id: 'draft-123' }, { success: false, error: 'nope' })).toBe('FAILED, not done: send email draft draft-123');
+    }
+  });
+
+  it('names contact fields from the handler\'s result, never from input keys', () => {
+    const input = { contact_id: TASK_ID, fields: { '482913': 'x', title: 'VP' } };
+    expect(turnActionLine('contact-update', input, { success: true, data: { updated_fields: ['title'] } }))
+      .toBe(`updated contact ${TASK_ID} fields title`);
+    expect(turnActionLine('contact-update', input, { success: false, error: 'Unknown field' }))
+      .toBe(`FAILED, not done: update contact ${TASK_ID}`);
+  });
+
   it('names who a message went to, not what it said', () => {
     const line = turnActionLine('signal-send', { recipient: 'principal', message: 'secret body' }, { success: true, data: {} });
     expect(line).toBe('sent a Signal message to principal');

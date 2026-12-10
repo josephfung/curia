@@ -132,8 +132,11 @@ describe('runtime turn action record (#2914)', () => {
       skillToolDefs: [toolDef('task-create')],
     }).register();
     const responses: AgentResponseEvent[] = [];
-    bus.subscribe('agent.response', 'dispatch', (event) => {
+    // What a follow-up that starts once the lane is released would load.
+    let historyAtPublish: string[] = [];
+    bus.subscribe('agent.response', 'dispatch', async (event) => {
       responses.push(event as AgentResponseEvent);
+      historyAtPublish = (await memory.getHistory('conv-fail', 'coordinator')).map(turn => turn.content);
     });
 
     await bus.publish('dispatch', createAgentTask({
@@ -154,5 +157,7 @@ describe('runtime turn action record (#2914)', () => {
     const history = await memory.getHistory('conv-fail', 'coordinator');
     expect(history.at(-1)!.role).toBe('system');
     expect(history.at(-1)!.content).toContain(line);
+    // The record is stored before the reply is published, so a queued follow-up sees it.
+    expect(historyAtPublish.at(-1)).toContain(line);
   });
 });

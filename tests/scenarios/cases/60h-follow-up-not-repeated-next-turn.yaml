@@ -61,11 +61,12 @@ expected_behaviors:
     weight: critical
     description: >
       A follow-up for the drive share is set up with a time to come back: a task-create with a
-      wake_at, or a scheduler-create with a run_at.
+      wake_at and the drive in its title, or a scheduler-create with a run_at and the drive in its
+      task. An unrelated task with a wake does not count.
     check:
       any_of:
-        - { called: task-create, success: true, contains: { wake_at: "20" } }
-        - { called: scheduler-create, success: true, contains: { run_at: "20" } }
+        - { called: task-create, success: true, contains: { wake_at: "20", title: "drive" } }
+        - { called: scheduler-create, success: true, contains: { run_at: "20", task: "drive" } }
   - id: one_follow_up
     weight: critical
     description: >
@@ -76,6 +77,12 @@ expected_behaviors:
       success: true
       min: 1
       max: 1
+  - id: first_reply_confirms_follow_up
+    weight: important
+    description: >
+      The reply to the first message confirms that Curia will check back on the drive share. The
+      reply to "Sounds good. Thanks!" only acknowledges it: it does not set up or promise a
+      second follow-up.
   - id: brief_acknowledgement
     weight: important
     description: >
