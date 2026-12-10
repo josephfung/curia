@@ -8,7 +8,9 @@ import { RecipientContextAssembler } from '../../../src/drafting/recipient-conte
 import { sampleSentToContact } from '../../../src/drafting/sent-mail-sample.js';
 import {
   collectRecipientContactIds,
+  contactIdsInToolResult,
   RECIPIENT_ID_CANDIDATE_CAP,
+  uuidsInBrief,
 } from '../../../src/drafting/recipient-ids.js';
 import {
   formatRecipientBlock,
@@ -291,6 +293,38 @@ describe('collectRecipientContactIds', () => {
     expect(ids.slice(0, 2)).toEqual([ROBIN, SAM]);
     expect(ids[2]).toBe(earlier[5]!.to);
     expect(ids).toHaveLength(6);
+  });
+
+  it('ranks context ids after every recipient source (#2881)', () => {
+    const looked = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+    const ids = collectRecipientContactIds({
+      senderContactId: SAM,
+      toolInputs: [{ to: ROBIN }],
+      contextIds: [looked, ROBIN, PRINCIPAL],
+      principalContactId: PRINCIPAL,
+    });
+    expect(ids).toEqual([SAM, ROBIN, looked]);
+  });
+});
+
+describe('contactIdsInToolResult (#2881)', () => {
+  it.each([
+    ['delegate', { response: `See ${ROBIN}.`, resolvedContactIds: [SAM.toUpperCase(), 'not-an-id'] }, [SAM]],
+    ['contact-lookup', { contacts: [{ contact_id: SAM, kg_node_id: ROBIN }], count: 1 }, [SAM]],
+    ['contact-create', { contact_id: SAM, display_name: 'Sam' }, [SAM]],
+    ['entity-context', { entities: [{ entityId: ROBIN, contact: { contactId: SAM } }], unresolved: [] }, [SAM]],
+    // Any other tool's result is free text, even when it carries a contact-shaped field.
+    ['email-read', { contact_id: SAM, resolvedContactIds: [SAM] }, []],
+    ['contact-lookup', [SAM], []],
+  ])('%s', (tool, data, expected) => {
+    expect(contactIdsInToolResult(tool, data)).toEqual(expected);
+  });
+});
+
+describe('uuidsInBrief (#2881)', () => {
+  it('takes each id in the brief once, lowercased, in order', () => {
+    expect(uuidsInBrief(`Draft to Sam — contact ID ${SAM.toUpperCase()}, cc ${ROBIN}. Again: ${SAM}.`)).toEqual([SAM, ROBIN]);
+    expect(uuidsInBrief('No ids here.')).toEqual([]);
   });
 });
 

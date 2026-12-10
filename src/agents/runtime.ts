@@ -78,8 +78,10 @@ import { MAX_RECIPIENTS, type RecipientContextSource } from '../drafting/recipie
 import { SEND_TOOL_NAMES, type SendRecipientSource } from '../drafting/send-recipients.js';
 import {
   collectRecipientContactIds,
+  contactIdsInToolResult,
   RECIPIENT_CONTEXT_TIER,
   recipientIdsInToolInput,
+  uuidsInBrief,
   WRITING_AGENT_IDS,
 } from '../drafting/recipient-ids.js';
 import { RECIPIENT_CONTEXT_HEADING } from '../drafting/recipient-block.js';
@@ -1067,11 +1069,12 @@ export class AgentRuntime {
     toolInputs: readonly Record<string, unknown>[],
     fill: 'await' | 'background',
     sendTargetIds: readonly string[] = [],
+    contextIds: readonly string[] = [],
   ): Promise<{ key: string; block: string; contactIds: string[] } | null> {
     const source = this.config.recipientContext;
     if (!source || !WRITING_AGENT_IDS.has(this.config.agentId)) return null;
     const principalContactId = this.config.principalIdentities?.[0]?.contactId;
-    const ids = collectRecipientContactIds({ principalContactId, senderContactId, sendTargetIds, toolInputs });
+    const ids = collectRecipientContactIds({ principalContactId, senderContactId, sendTargetIds, toolInputs, contextIds });
     // A background fill that finished since the last build changes the facts, not the ids.
     const key = `${ids.join(',')}${source.revision ? `@${source.revision()}` : ''}`;
     if (ids.length === 0 || key === alreadyKey) return null;
@@ -2176,6 +2179,11 @@ export class AgentRuntime {
     // the current round are never dropped, and only earlier rounds' ids make room.
     let sendTargetIds: string[] = [];
     const sendTargetRounds = new Map<string, number>();
+    // Contacts this turn looked up, newest first (#2881): shown in the block before the first
+    // writing call so it is not held. A delegated brief's ids seed it; contact tool results add to it.
+    let recipientContextIds: string[] = WRITING_AGENT_IDS.has(agentId) && isDelegatedSpecialistTask(taskEvent.payload.metadata)
+      ? uuidsInBrief(taskEvent.payload.content)
+      : [];
     const inboundMessageId = typeof taskEvent.payload.metadata?.['nylasMessageId'] === 'string'
       ? taskEvent.payload.metadata['nylasMessageId'] as string
       : undefined;
@@ -2192,6 +2200,7 @@ export class AgentRuntime {
         toolUseInputs(target),
         'background',
         sendTargetIds,
+        recipientContextIds,
       );
       if (!built) return;
       recipientIdsKey = built.key;
@@ -2281,6 +2290,8 @@ export class AgentRuntime {
       senderContactId,
       toolUseInputs(perTurnSystemMessages),
       'await',
+      [],
+      recipientContextIds,
     );
     if (turnStartBlock) {
       const message: Message = { role: 'system', content: turnStartBlock.block };
@@ -3436,6 +3447,12 @@ export class AgentRuntime {
             // still carries <resolved_entities>) so the next turn can refresh
             // them. The in-turn registry is updated before the model can send.
             const resolvedIds = collectResolvedContactIds(result.data);
+            if (!recipientContextDropped && WRITING_AGENT_IDS.has(agentId)) {
+              const looked = contactIdsInToolResult(toolCall.name, result.data);
+              if (looked.length > 0) {
+                recipientContextIds = [...new Set([...looked, ...recipientContextIds])];
+              }
+            }
             if (this.config.conversationEntities) {
               if (resolvedIds.length > 0) {
                 try {

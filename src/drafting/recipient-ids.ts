@@ -3,10 +3,16 @@
 // Ids come from structure the platform produced: the inbound sender and recipient
 // fields on tool calls. Text is never parsed: a `<resolved_entities>` block in a
 // message or tool result could be forged, so it is not a recipient. Nor are the
-// conversation's re-injected contacts, or a delegate's `resolvedContactIds`: both
-// come from that same markup. The assembler drops any id that is not a contact.
+// conversation's re-injected contacts: they come from that same markup. The
+// assembler drops any id that is not a contact.
+//
+// Context ids (#2881) are contacts the writer looked up this turn, so the block
+// reaches it before its first writing call instead of through a held send. They
+// are shown, never held on, and rank last. Sources are named: a contact tool's
+// result fields, a delegate's `resolvedContactIds`, and the ids in a delegated
+// brief, which the delegating agent wrote. A mail body or inbound text never is.
 
-import { isUuid } from '../util/uuid.js';
+import { isUuid, UUID_PATTERN } from '../util/uuid.js';
 
 /** Agents that compose messages to contacts. The block is injected only for these. */
 export const WRITING_AGENT_IDS: ReadonlySet<string> = new Set(['coordinator', 'ceo-inbox']);
@@ -31,14 +37,16 @@ export interface RecipientIdOptions {
   sendTargetIds?: readonly string[];
   /** `tool_use` inputs, in the order the model called them. */
   toolInputs?: readonly Record<string, unknown>[];
+  /** Contacts the writer looked up this turn, newest first (#2881). They rank last. */
+  contextIds?: readonly string[];
   limit?: number;
 }
 
 /**
  * Contact ids a writing turn might draft to, in collection order: the inbound
  * sender, then recipients of held sends, then recipient contact ids from tool
- * calls (latest call first, To before Cc within a call). The principal's own id
- * is left out.
+ * calls (latest call first, To before Cc within a call), then context ids. The
+ * principal's own id is left out.
  */
 export function collectRecipientContactIds(options: RecipientIdOptions = {}): string[] {
   const limit = options.limit ?? RECIPIENT_ID_CANDIDATE_CAP;
@@ -60,7 +68,53 @@ export function collectRecipientContactIds(options: RecipientIdOptions = {}): st
   for (let i = toolInputs.length - 1; i >= 0; i--) {
     for (const id of recipientIdsInToolInput(toolInputs[i]!)) add(id);
   }
+  for (const id of options.contextIds ?? []) add(id);
   return ordered.slice(0, limit);
+}
+
+/**
+ * Contact ids a successful tool result resolved, from the fields that tool fills from the
+ * contact table (#2881). Empty for any other tool: free text in a result is never read.
+ */
+export function contactIdsInToolResult(toolName: string, data: unknown): string[] {
+  if (typeof data !== 'object' || data === null || Array.isArray(data)) return [];
+  const record = data as Record<string, unknown>;
+  const raw: unknown[] = [];
+  switch (toolName) {
+    case 'delegate':
+      raw.push(...arrayField(record, 'resolvedContactIds'));
+      break;
+    case 'contact-lookup':
+      raw.push(...arrayField(record, 'contacts').map((c) => objectField(c, 'contact_id')));
+      break;
+    case 'contact-create':
+      raw.push(record['contact_id']);
+      break;
+    case 'entity-context':
+      raw.push(...arrayField(record, 'entities').map((e) => objectField(objectField(e, 'contact'), 'contactId')));
+      break;
+    default:
+      return [];
+  }
+  return raw.filter(isUuid).map((id) => id.toLowerCase());
+}
+
+const UUID_IN_TEXT = new RegExp(UUID_PATTERN, 'g');
+
+/** Every UUID in a delegated brief, in order, lowercased (#2881). The assembler drops non-contacts. */
+export function uuidsInBrief(text: string): string[] {
+  return [...new Set((text.match(UUID_IN_TEXT) ?? []).map((id) => id.toLowerCase()))];
+}
+
+function arrayField(record: Record<string, unknown>, key: string): unknown[] {
+  const value = record[key];
+  return Array.isArray(value) ? value : [];
+}
+
+function objectField(value: unknown, key: string): unknown {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)[key]
+    : undefined;
 }
 
 /** Contact ids in one tool call's recipient fields, To before Cc, labels stripped. */
