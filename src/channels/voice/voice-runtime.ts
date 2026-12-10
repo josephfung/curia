@@ -55,7 +55,9 @@ import type { AudioTransport } from './audio-transport.js';
 import type { VoiceCallerContext } from './caller-context.js';
 import {
   buildVoiceGreetingInstruction,
+  formatGreetingOpenQuestionsBlock,
   hasUnsafeVoicePromptCharacter,
+  selectGreetingOpenQuestions,
   VOICE_GREETING_USER_MESSAGE,
 } from './greeting.js';
 import type { PcmFrame, SpeechToTextProvider, SttSession, SttTranscriptEvent, TextToSpeechProvider } from '../../speech/index.js';
@@ -354,7 +356,8 @@ export interface VoiceSystemPromptInput {
   specialistRoster?: string | null;
   /**
    * Pre-formatted [ACTIVE OUTBOUND CONTEXT] block from
-   * OutboundContextService.formatInjectionBlock (cross-channel proactive sends).
+   * OutboundContextService.formatInjectionBlock (cross-channel proactive sends), or on the
+   * greeting the narrower open-question block (#2921).
    * Omitted when null/empty — same bridge text channels get via the dispatcher (#1594).
    * Callers must already have gated this on liveTurn (#1598).
    */
@@ -1801,8 +1804,8 @@ export class VoiceRuntime {
 
   /**
    * Opening turn for inbound console calls (#1596). Speaks an LLM greeting
-   * (context-aware via the outbound-context bridge + time block) before any
-   * user speech. Barge-in cancels it the same way as a normal assistant turn.
+   * (aware of recent open questions from the outbound-context bridge, #2921,
+   * and the time block) before any user speech. Barge-in cancels it the same way as a normal assistant turn.
    *
    * On success, persists a synthetic leading user cue *and* the assistant
    * greeting so later turns stay provider-safe (Anthropic requires user-first).
@@ -1816,8 +1819,8 @@ export class VoiceRuntime {
       ttfaLogMessage: 'voice greeting time-to-first-audio',
       failureLogMessage: 'voice greeting turn failed',
       // Tools listed, never called: keep the open short and latency-tight
-      // (outbound context is already in the system prompt when present), while
-      // the request keeps the later turns' cached prefix. This relies on the
+      // (recent open questions are already in the system prompt when present),
+      // while the request keeps the later turns' cached prefix. This relies on the
       // provider honoring toolChoice 'none': with no invokeTool, a stray
       // tool_use would get the turn runner's "not wired" stub result.
       tools: 'listed',
@@ -2124,6 +2127,14 @@ export class VoiceRuntime {
           this.log.warn(
             { timeoutMs },
             'outbound-context getActive exceeded the voice deadline; proceeding without context injection',
+          );
+        } else if (turnKind === 'greeting') {
+          // Only recent open questions, never the full block (#2921; see selectGreetingOpenQuestions).
+          const open = selectGreetingOpenQuestions(outcome);
+          outboundContextBlock = formatGreetingOpenQuestionsBlock(open);
+          this.log.debug(
+            { activeCount: outcome.length, openCount: open.length },
+            'Greeting open questions selected from active outbound context',
           );
         } else {
           // Pass '' for originalContent — the utterance stays a separate user

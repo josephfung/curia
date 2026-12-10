@@ -2509,51 +2509,88 @@ describe('VoiceRuntime opening greeting (#1596)', () => {
     expect(content).not.toContain(VOICE_GREETING_INSTRUCTION);
   });
 
-  it('includes outbound-context in the greeting system prompt when active', async () => {
-    const llm = new FakeStreamProvider([
-      replyScript('Hey — is this about that Google alert?'),
-    ]);
-    const signalAlertEntry: OutboundContextRow = {
-      id: 'entry-signal-alert',
+  // #2921: the greeting sees only recent questions still waiting on an answer, with their age.
+  describe('greeting open questions (#2921)', () => {
+    const entry = (overrides: Partial<OutboundContextRow> & { id: string }): OutboundContextRow => ({
       conversationId: 'signal:ceo',
       channelId: 'signal',
       agentId: 'coordinator',
-      contentPreview: 'Google security alert: new sign-in on your account.',
-      expectedReply: null,
+      contentPreview: 'Which slot should I book for the call?',
+      expectedReply: 'which slot to book',
       delegationHint: null,
-      metadata: { subject: 'security-alert' },
-      createdAt: new Date(Date.now() - 2 * 60 * 1000),
-      expiresAt: new Date(Date.now() + 6 * 60 * 60 * 1000),
+      metadata: null,
+      createdAt: new Date(Date.now() - 20 * 60 * 1000),
+      expiresAt: new Date(Date.now() + 96 * 60 * 60 * 1000),
       released: false,
       recipientContactIds: null,
       recipientMessages: [],
-    };
-    const real = new OutboundContextService(
-      { query: async () => ({ rows: [] }) } as never,
-      logger,
-    );
-    real.getActive = async () => [signalAlertEntry];
-
-    const { runtime } = makeRuntime({
-      llm,
-      tts: new SlowTtsProvider(2, 1),
-      outboundContextService: real,
+      ...overrides,
     });
 
-    await runtime.startSession({
-      sessionId: 'g2',
-      conversationId: 'voice:g2',
-      roomName: 'voice-g2',
-      agentToken: 'tok',
-      caller: principalCaller(),
-      openingGreeting: true,
-    });
-    await runtime.awaitIdle('g2');
+    async function greetingSystemText(sessionId: string, entries: OutboundContextRow[]): Promise<string> {
+      const llm = new FakeStreamProvider([replyScript('Good evening.')]);
+      const outbound = new OutboundContextService({ query: async () => ({ rows: [] }) } as never, logger);
+      outbound.getActive = async () => entries;
+      const { runtime } = makeRuntime({
+        llm,
+        tts: new SlowTtsProvider(2, 1),
+        outboundContextService: outbound,
+      });
+      await runtime.startSession({
+        sessionId,
+        conversationId: `voice:${sessionId}`,
+        roomName: `voice-${sessionId}`,
+        agentToken: 'tok',
+        caller: principalCaller(),
+        openingGreeting: true,
+      });
+      await runtime.awaitIdle(sessionId);
+      return systemTextOf(llm.seenMessages[0]!);
+    }
 
-    const systemText = systemTextOf(llm.seenMessages[0]!);
-    expect(systemText).toContain('[ACTIVE OUTBOUND CONTEXT');
-    expect(systemText).toContain(VOICE_GREETING_INSTRUCTION);
-    expect(systemText).toContain('Google security alert');
+    it('lists a recent open question with its age, not the full outbound block', async () => {
+      const text = await greetingSystemText('g2', [entry({ id: 'entry-open' })]);
+      expect(text).toContain(VOICE_GREETING_INSTRUCTION);
+      expect(text).toMatch(/^\[OPEN QUESTIONS YOU ASKED\]$/m);
+      expect(text).toContain('- sent 20 minutes ago via signal: "Which slot should I book for the call?"');
+      expect(text).not.toContain('[ACTIVE OUTBOUND CONTEXT');
+      expect(text).not.toContain('entry-open');
+    });
+
+    it('makes no status claim when only stale or answered entries are active', async () => {
+      const text = await greetingSystemText('g3', [
+        // The incident's shape: a question superseded by a newer recap on the same task.
+        // Both are inside the age limit, so only the supersede rule drops the question.
+        entry({
+          id: 'entry-stale',
+          contentPreview: 'The payment drafts are sitting unsent.',
+          metadata: { task_id: 'task-call' },
+          createdAt: new Date(Date.now() - 2 * 60 * 60 * 1000),
+        }),
+        entry({
+          id: 'entry-recap',
+          contentPreview: 'Recap: the reply is out.',
+          expectedReply: null,
+          metadata: { task_id: 'task-call' },
+          createdAt: new Date(Date.now() - 60 * 60 * 1000),
+        }),
+        entry({
+          id: 'entry-old',
+          contentPreview: 'Which invoice should I pay first?',
+          createdAt: new Date(Date.now() - 6 * 60 * 60 * 1000),
+        }),
+        entry({ id: 'entry-fyi', contentPreview: 'Google security alert.', expectedReply: null }),
+      ]);
+      expect(text).toContain(VOICE_GREETING_INSTRUCTION);
+      expect(text).toContain('Make no claim about pending work');
+      // The instruction names the heading; the block itself is absent.
+      expect(text).not.toMatch(/^\[OPEN QUESTIONS YOU ASKED\]$/m);
+      expect(text).not.toContain('[ACTIVE OUTBOUND CONTEXT');
+      expect(text).not.toContain('unsent');
+      expect(text).not.toContain('reply is out');
+      expect(text).not.toContain('security alert');
+      expect(text).not.toContain('invoice');
+    });
   });
 
   it('barge-in cancels an in-flight greeting so the user turn can proceed', async () => {

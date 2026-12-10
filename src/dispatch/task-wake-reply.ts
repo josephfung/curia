@@ -9,6 +9,9 @@ import { TaskTerminalStateError, type TaskRepo } from '../db/task-repo.js';
 import type { OutboundContextCapability, OutboundContextRow } from './outbound-context.js';
 import type { ContextBridgeInput } from './context-bridge-parse.js';
 
+/** Opening of the auto-generated expected_reply; the voice greeting recognises it by this. */
+export const TASK_WAKE_REPLY_PLACEHOLDER_PREFIX = "principal's reply to";
+
 /** Metadata flag: inbound replies to this outbound entry must be persisted to a task. */
 export const TASK_WAKE_BIND_REPLY_KEY = 'bind_reply';
 
@@ -38,8 +41,8 @@ export function buildTaskWakeAutoBridge(opts: {
   return {
     agent_id: opts.agentId,
     expected_reply: preview.length > 0
-      ? `principal's reply to: ${preview}`
-      : "principal's reply to the task question",
+      ? `${TASK_WAKE_REPLY_PLACEHOLDER_PREFIX}: ${preview}`
+      : `${TASK_WAKE_REPLY_PLACEHOLDER_PREFIX} the task question`,
     metadata: {
       [TASK_WAKE_BIND_REPLY_KEY]: true,
       [TASK_WAKE_TASK_ID_KEY]: opts.taskId,

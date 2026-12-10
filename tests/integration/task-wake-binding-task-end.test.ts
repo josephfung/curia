@@ -5,6 +5,7 @@
 // failed with "failed to persist task-wake reply" without releasing it. Now:
 //   - a reply to a binding whose task is done releases it and succeeds (reply not attached);
 //   - completing or cancelling a task releases its bindings, and no other task's;
+//   - it also releases any other entry whose metadata names the task (#2921);
 //   - a send after the task ended (or for a task that does not exist) registers no binding.
 
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
@@ -141,6 +142,30 @@ describeIf('task-wake bindings of finished tasks (#2592)', () => {
     for (const id of [a, b]) {
       expect((await entryState(id)).released).toBe(true);
     }
+    expect((await entryState(other)).released).toBe(false);
+  });
+
+  // #2921: a send an agent tied to a task through its own context_bridge (task_id, no
+  // bind_reply) stayed active after the task closed, and the voice greeting read it out.
+  it('completing a task also releases entries that name it without a reply binding', async () => {
+    const taskId = await insertTask('in_progress');
+    const otherTaskId = await insertTask('waiting');
+    const tagged = (id: string) => outboundContext.register({
+      conversationId: convId,
+      channelId: 'signal',
+      agentId: 'coordinator',
+      content: 'Which slot should I book?',
+      expectedReply: 'which slot to book',
+      metadata: { [TASK_WAKE_TASK_ID_KEY]: id },
+      expiresInHours: 96,
+    });
+    // Written by the agent, so its case is not guaranteed.
+    const entryId = await tagged(taskId.toUpperCase());
+    const other = await tagged(otherTaskId);
+
+    await taskRepo.completeTask(taskId, 'Booked');
+
+    expect((await entryState(entryId)).released).toBe(true);
     expect((await entryState(other)).released).toBe(false);
   });
 

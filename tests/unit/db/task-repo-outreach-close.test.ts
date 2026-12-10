@@ -90,18 +90,19 @@ describe('TaskRepo closes task outreach when a task ends', () => {
     expect(outreach.closeForTask).not.toHaveBeenCalled();
   });
 
-  // #2592: a task-wake ask bound to a finished task must stop matching later principal replies.
-  describe('task-wake reply bindings', () => {
+  // #2592, #2921: entries tied to a finished task must stop matching later principal replies,
+  // and stop reading as open questions.
+  describe('outbound-context entries of an ended task', () => {
     const outreach = () => ({ closeForTask: vi.fn(async () => 0), reopenForTask: vi.fn(async () => 0) });
-    const bindings = () => ({ releaseTaskWakeBindingsForTask: vi.fn(async () => 1) });
+    const bindings = () => ({ releaseEntriesForTask: vi.fn(async () => 1) });
 
     it('completeTask releases the bindings of the task and its reconciled children', async () => {
       const { pool } = makePool('done', [CHILD_ID]);
       const b = bindings();
       const repo = new TaskRepo(pool, bus, logger, 'UTC', undefined, outreach(), b);
       await repo.completeTask(TASK_ID, 'Booked');
-      expect(b.releaseTaskWakeBindingsForTask).toHaveBeenCalledWith(TASK_ID);
-      expect(b.releaseTaskWakeBindingsForTask).toHaveBeenCalledWith(CHILD_ID);
+      expect(b.releaseEntriesForTask).toHaveBeenCalledWith(TASK_ID);
+      expect(b.releaseEntriesForTask).toHaveBeenCalledWith(CHILD_ID);
     });
 
     it("updateTask to 'cancelled' releases the task's bindings", async () => {
@@ -109,7 +110,7 @@ describe('TaskRepo closes task outreach when a task ends', () => {
       const b = bindings();
       const repo = new TaskRepo(pool, bus, logger, 'UTC', undefined, outreach(), b);
       await repo.updateTask(TASK_ID, { status: 'cancelled' });
-      expect(b.releaseTaskWakeBindingsForTask).toHaveBeenCalledWith(TASK_ID);
+      expect(b.releaseEntriesForTask).toHaveBeenCalledWith(TASK_ID);
     });
 
     it('releases bindings even when no outreach repo is wired', async () => {
@@ -117,7 +118,7 @@ describe('TaskRepo closes task outreach when a task ends', () => {
       const b = bindings();
       const repo = new TaskRepo(pool, bus, logger, 'UTC', undefined, undefined, b);
       await repo.completeTask(TASK_ID);
-      expect(b.releaseTaskWakeBindingsForTask).toHaveBeenCalledWith(TASK_ID);
+      expect(b.releaseEntriesForTask).toHaveBeenCalledWith(TASK_ID);
     });
 
     it('a non-terminal update releases nothing', async () => {
@@ -125,13 +126,13 @@ describe('TaskRepo closes task outreach when a task ends', () => {
       const b = bindings();
       const repo = new TaskRepo(pool, bus, logger, 'UTC', undefined, outreach(), b);
       await repo.updateTask(TASK_ID, { status: 'waiting' });
-      expect(b.releaseTaskWakeBindingsForTask).not.toHaveBeenCalled();
+      expect(b.releaseEntriesForTask).not.toHaveBeenCalled();
     });
 
     it('a failed release does not fail the completion', async () => {
       const { pool } = makePool('done');
       const b = bindings();
-      b.releaseTaskWakeBindingsForTask.mockRejectedValue(new Error('db down'));
+      b.releaseEntriesForTask.mockRejectedValue(new Error('db down'));
       const repo = new TaskRepo(pool, bus, logger, 'UTC', undefined, outreach(), b);
       await expect(repo.completeTask(TASK_ID)).resolves.toMatchObject({ id: TASK_ID, status: 'done' });
     });
@@ -141,8 +142,8 @@ describe('TaskRepo closes task outreach when a task ends', () => {
       const b = bindings();
       const repo = new TaskRepo(pool, bus, logger, 'UTC', undefined, outreach(), b);
       await repo.failResumableTask(TASK_ID, { progressNote: 'circuit open', circuitState: {} as never, tags: [] });
-      expect(b.releaseTaskWakeBindingsForTask).toHaveBeenCalledWith(TASK_ID);
-      expect(b.releaseTaskWakeBindingsForTask).toHaveBeenCalledWith(CHILD_ID);
+      expect(b.releaseEntriesForTask).toHaveBeenCalledWith(TASK_ID);
+      expect(b.releaseEntriesForTask).toHaveBeenCalledWith(CHILD_ID);
     });
   });
 
