@@ -160,23 +160,39 @@ export class CalendarCreateEventHandler implements ToolHandler {
       // new event gives the conversation ref (see releaseConversationHolds). Best-effort: the
       // event is already created, so a failure is a warning, never a failed booking.
       const warnings: string[] = [];
-      // With several mailboxes a hold for this slot may sit on another account's home calendar
-      // (D7): every live home calendar is searched. With one mailbox, only this calendar, as before.
-      const release = await holdReleaseTargets(ctx, TOOL, gate.routed, gate.multi && gate.principal);
-      warnings.push(...release.warnings);
       const startMs = new Date(start).getTime();
       const endMs = new Date(end).getTime();
-      const released = await releaseConversationHolds(ctx, TOOL, release.targets, {
-        // The other slots of the same offer sit around this one, up to the hold horizon.
-        start: new Date(startMs - HOLD_SEARCH_PADDING_MS).toISOString(),
-        end: new Date(endMs + HOLD_SEARCH_PADDING_MS).toISOString(),
-      }, {
-        criteria: { startTime: Math.floor(startMs / 1000), endTime: Math.floor(endMs / 1000) },
-        releaseOverlapping: true,
-        anchorAttendees: attendeeAddresses,
-        deadlineMs: Math.min(Date.now() + HOLD_RELEASE_BUDGET_MS, toolStartMs + HOLD_RELEASE_LATEST_MS),
-      });
-      warnings.push(...released.releaseWarnings);
+      const cleanup = (async () => {
+        // With several mailboxes a hold for this slot may sit on another account's home calendar
+        // (D7): every live home calendar is searched. With one mailbox, only this calendar, as before.
+        const release = await holdReleaseTargets(ctx, TOOL, gate.routed, gate.multi && gate.principal);
+        const released = await releaseConversationHolds(ctx, TOOL, release.targets, {
+          // The other slots of the same offer sit around this one, up to the hold horizon.
+          start: new Date(startMs - HOLD_SEARCH_PADDING_MS).toISOString(),
+          end: new Date(endMs + HOLD_SEARCH_PADDING_MS).toISOString(),
+        }, {
+          criteria: { startTime: Math.floor(startMs / 1000), endTime: Math.floor(endMs / 1000) },
+          releaseOverlapping: true,
+          anchorAttendees: attendeeAddresses,
+        });
+        return { releasedHolds: released.releasedHolds, warnings: [...release.warnings, ...released.releaseWarnings] };
+      })();
+      // The calendar listings and contact reads have no deadline of their own: a stalled one must
+      // not run the tool past its timeout and turn a booking that sent its invite into a failure.
+      const timeLeftMs = Math.max(0, Math.min(HOLD_RELEASE_BUDGET_MS, toolStartMs + HOLD_RELEASE_LATEST_MS - Date.now()));
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const released = await Promise.race([
+        cleanup,
+        new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), timeLeftMs); }),
+      ]).finally(() => clearTimeout(timer));
+      if (released === null) {
+        // The cleanup keeps running unobserved; swallow its late rejection.
+        cleanup.catch(() => undefined);
+        ctx.log.warn({ eventId: event.id }, `${TOOL}: hold cleanup ran out of time`);
+        warnings.push('Releasing this offer\'s other holds ran out of time, so some may still be on the calendar. The sweep will remove them.');
+      } else {
+        warnings.push(...released.warnings);
+      }
 
       // With several mailboxes the result names the account and how the attendee evidence
       // bears on it (D5), so the agent can tell an obvious choice from one worth mentioning.
@@ -199,7 +215,7 @@ export class CalendarCreateEventHandler implements ToolHandler {
         data: {
           event: localizeEventTimes(event, tz),
           displayTimezone: tz ? formatDisplayTimezone(tz, new Date()) : null,
-          releasedHolds: released.releasedHolds,
+          releasedHolds: released?.releasedHolds ?? [],
           ...account,
           ...(warnings.length > 0 ? { warnings } : {}),
         },
