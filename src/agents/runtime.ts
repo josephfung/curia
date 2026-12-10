@@ -2250,6 +2250,10 @@ export class AgentRuntime {
       // Only held ids the block can show: one the next block would drop is not held, so the
       // call does not wait for a block that will not carry it.
       const capacity = MAX_RECIPIENTS - (senderContactId ? 1 : 0); // the block's cap, less the sender
+      // A message to more people than the block can show is not held (#2881): no block covers
+      // them all, so a hold only swaps which of them it shows.
+      const recipients = new Set([...named, ...resolved].filter((id) => id !== principal));
+      if (recipients.size > capacity) return [];
       const thisRound = new Set(sendTargetIds.filter((id) => sendTargetRounds.get(id) === recipientRound));
       const held: string[] = [];
       // Named ids held this round (by earlier calls or this one) keep their place: resolved
