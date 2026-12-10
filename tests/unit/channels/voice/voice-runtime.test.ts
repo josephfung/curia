@@ -1850,8 +1850,8 @@ describe('VoiceRuntime outbound-context bridge (#1594)', () => {
     await runtime.awaitIdle('oc-nonprincipal');
 
     expect(getActive).not.toHaveBeenCalled();
-    const system = llm.seenMessages[0]![0]!;
-    const systemText = typeof system.content === 'string' ? system.content : '';
+    // Every system message, so an outbound block in the uncached one fails this too (#2831).
+    const systemText = systemTextOf(llm.seenMessages[0]!);
     expect(systemText).not.toContain('[ACTIVE OUTBOUND CONTEXT');
     expect(systemText).toContain('You are speaking to Alex Partner');
     expect(systemText).not.toContain('You are speaking to the principal');
@@ -1881,7 +1881,7 @@ describe('VoiceRuntime outbound-context bridge (#1594)', () => {
     expect(getActive).toHaveBeenCalledOnce();
     const system = llm.seenMessages[0]![0]!;
     expect(system.content).toBe(SLIM_VOICE_PROMPT);
-    expect(system.content).not.toContain('[ACTIVE OUTBOUND CONTEXT');
+    expect(systemTextOf(llm.seenMessages[0]!)).not.toContain('[ACTIVE OUTBOUND CONTEXT');
   });
 
   it('still completes the turn when getActive throws', async () => {
@@ -1910,6 +1910,7 @@ describe('VoiceRuntime outbound-context bridge (#1594)', () => {
 
     const system = llm.seenMessages[0]![0]!;
     expect(system.content).toBe(SLIM_VOICE_PROMPT);
+    expect(systemTextOf(llm.seenMessages[0]!)).not.toContain('[ACTIVE OUTBOUND CONTEXT');
     expect(transport.publishedFrames.length).toBeGreaterThan(0);
   });
 
@@ -1939,7 +1940,7 @@ describe('VoiceRuntime outbound-context bridge (#1594)', () => {
 
     const system = llm.seenMessages[0]![0]!;
     expect(system.content).toBe(SLIM_VOICE_PROMPT);
-    expect(system.content).not.toContain('[ACTIVE OUTBOUND CONTEXT');
+    expect(systemTextOf(llm.seenMessages[0]!)).not.toContain('[ACTIVE OUTBOUND CONTEXT');
     expect(transport.publishedFrames.length).toBeGreaterThan(0);
   });
 });
