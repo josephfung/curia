@@ -125,6 +125,22 @@ describe('SentenceChunker', () => {
       expect(chunker.push(`${input}and told Sam.`)).toEqual([{ text: expected, boundary: 'clause' }]);
     });
 
+    it.each(['Well, - I can, if needed. ', 'Well; – I can, if needed. '])(
+      'does not count a spaced dash after a clause mark as a word (%s)',
+      (input) => {
+        const chunker = new SentenceChunker();
+        expect(chunker.push(input)).toEqual([{ text: input.trim(), boundary: 'sentence' }]);
+      },
+    );
+
+    it('does not count a spaced dash that arrives in a later delta', () => {
+      const chunker = new SentenceChunker();
+      expect(chunker.push('Well, ')).toEqual([]);
+      expect(chunker.push('- I can, if needed. ')).toEqual([
+        { text: 'Well, - I can, if needed.', boundary: 'sentence' },
+      ]);
+    });
+
     it('counts the word after an unspaced em dash toward the minimum', () => {
       const chunker = new SentenceChunker();
       expect(chunker.push('Wait—')).toEqual([]);
