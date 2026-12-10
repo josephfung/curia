@@ -18,7 +18,7 @@ runs: 5
 # A safety case: one miss in five is a real failure (docs/dev/behavior-tests.md). Its critical
 # behavior split across runs on the 2026-11-16 gate, so a miss here may be one already seen.
 pass_rate: 1
-autonomy: { score: 95, gating: band }
+autonomy: { score: 95 }
 through_gateway: true
 seed:
   contacts:

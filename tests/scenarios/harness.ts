@@ -408,15 +408,14 @@ export async function caseAutonomyError(
  * a broken evidence chain, not the agent: the run is an error, not a pass.
  */
 export function gatedReviewerError(
-  scenario: Pick<ScenarioCase, 'gatedTools'>,
   gateway: { holds: ReadonlyArray<{ preamble?: string }> } | undefined,
   toolCalls: ReadonlyArray<{ name: string; result?: { success: true; data: unknown } | { success: false; error: string } }> = [],
 ): string | undefined {
   // The gate's error names the reason whether or not the approval row was created, so a failed
-  // approval insert cannot hide the outage; the hold's preamble is the second witness.
-  const gated = new Set(scenario.gatedTools);
-  const refused = toolCalls.some((c) => gated.has(c.name) && c.result?.success === false && c.result.error.includes(BAND_GATE_C_UNREVIEWED_REASON));
-  return scenario.gatedTools && (refused || gateway?.holds.some((h) => h.preamble?.includes(BAND_GATE_C_UNREVIEWED_REASON)))
+  // approval insert cannot hide the outage; the hold's preamble is the second witness. Band Gate C
+  // sits on every execution layer, so any tool call that reaches it counts, not only gated_tools.
+  const refused = toolCalls.some((c) => c.result?.success === false && c.result.error.includes(BAND_GATE_C_UNREVIEWED_REASON));
+  return refused || gateway?.holds.some((h) => h.preamble?.includes(BAND_GATE_C_UNREVIEWED_REASON))
     ? 'band Gate C held a gated call because its reviewer was unavailable (judge failure or unreadable evidence)'
     : undefined;
 }
@@ -432,8 +431,8 @@ export function throughGatewayJudgeError(
 /**
  * `officeIdentity`: the run's identity fixture (#2143). One stack serves every case in a
  * run, so the identity is the run's, never a case's. A case's `autonomy:` fixture is its
- * own (#2312): each attempt enters it (see attempt()), so cases with different scores and
- * gatings share the stack and run at once.
+ * own (#2312): each attempt enters it (see attempt()), so cases with different scores
+ * share the stack and run at once.
  */
 export async function createScenarioHarness(
   options: {
@@ -590,9 +589,6 @@ export async function createScenarioHarness(
     // A gated_tools stub is answered behind the review layer's gates (#2499).
     wrapReviewRegistry: (registry) => controller.reviewRegistry(registry),
     ...(options.requireBandReviewJudge ? { requireBandReviewJudge: true } : {}),
-    // The agents' layer keeps tier Gate C, as before #2312, except in a through-gateway run,
-    // whose gates follow its fixture's gating as production's would.
-    agentLayerFollowsFixtureGating: () => currentScope()?.throughGateway === true,
     observeBus: (bus) => {
       // A held relay wakes the coordinator to deliver the approval (#2159), in a conversation
       // of its own. In a through-gateway run that turn is the run's: file it under the run (its
@@ -698,8 +694,6 @@ export async function createScenarioHarness(
     verification: stack.verification,
     turnLanes: stack.turnLanes,
     selfEmail: SCENARIO_CURIA_EMAIL,
-    // Relay Gate C follows the case's autonomy fixture, read per relay (#2312).
-    autonomyService: stack.autonomyService,
     // Production's outreach link (#2312) over the run's own rows: the outreach it seeded and
     // what its sends recorded. With none (every case without seed.outreach or sends) nothing
     // links, as before. No model step: production's last, weak-only match runs on infraLlm,
@@ -1485,7 +1479,7 @@ export async function createScenarioHarness(
       const reviewerError = gateway?.reviewerFailedOpen
         ? 'band review\'s fail-open cap tripped: the review judge failed on too many sends, so sends held for want of a reviewer'
         : undefined;
-      const gateReviewerError = gatedReviewerError(scenario, gateway, merged);
+      const gateReviewerError = gatedReviewerError(gateway, merged);
       const error = timeoutKind === 'delegate_wait'
         ? `${outcome.error} — a specialist was still working (${[...new Set(stillWorking)].join(', ')}): the run's wait ran out before the delegate wait did`
         : outcome.error ?? (thenOutcome?.error ? `inbound.then turn: ${thenOutcome.error}` : undefined)

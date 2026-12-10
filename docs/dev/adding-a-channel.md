@@ -14,7 +14,7 @@ For a channel that both receives and sends (like Slack or Signal):
 
 1. **Adapter** — create `src/channels/<name>/<name>-adapter.ts` implementing the `Channel` interface (`name`, `isToggleable`, `start()`, `stop()`).
 2. **Catalog** — add a `ChannelDescriptor` to `src/channels/catalog.ts` (credential fields + required secret keys).
-3. **Outbound request + principal rules** — add `src/channels/<name>/outbound-request.ts` (the channel's `OutboundSendRequest` variant + type guard) and `src/channels/<name>/principal-rules.ts` (`PrincipalChannelRules`: `identifiersEqual`, `extractRecipients`, optional Gate C `carveoutSkill`). Append the rules to `src/contacts/principal-channel-registry.ts`.
+3. **Outbound request + principal rules** — add `src/channels/<name>/outbound-request.ts` (the channel's `OutboundSendRequest` variant + type guard) and `src/channels/<name>/principal-rules.ts` (`PrincipalChannelRules`: `identifiersEqual`, `extractRecipients`, optional principal-only send `carveoutSkill`). Append the rules to `src/contacts/principal-channel-registry.ts`.
 4. **Gateway wiring** — re-export the request variant into the `OutboundSendRequest` union in `src/skills/outbound-gateway.ts`, add the channel client to `OutboundGatewayConfig`, and add a `dispatch<Channel>()` method + a branch in `send()`.
 5. **Trust & policy** — add a `channels.<name>` block to `config/channel-trust.yaml` (`trust`, `unknown_sender`, `threaded`) and any channel-specific settings to `config/default.yaml`.
 6. **Bootstrap** — construct the client and adapter in `src/index.ts`, gated on the channel registry, and start it.
@@ -188,16 +188,16 @@ export const myChannelPrincipalRules: PrincipalChannelRules = {
     return [{ identifier: request.userId, principalEligible: true }];
   },
 
-  // carveoutSkill omitted ⇒ no Gate C principal carve-out (the conservative default).
+  // carveoutSkill omitted ⇒ no principal-only send carve-out (the conservative default).
 };
 ```
 
 Two fail-closed rules to internalize:
 
 - **Group / conversation ids are never principal-eligible.** In `extractRecipients`, mark a shared conversation id (a Slack `C…`/`D…`, a Signal group id) with `principalEligible: false`. Only a per-human identifier (a Slack `U…`, a phone number, an email address) may be principal-eligible. Getting this wrong could let a group thread be treated as a private principal channel.
-- **Omit `carveoutSkill` unless a send skill needs the Gate C principal-only carve-out.** Absent ⇒ the channel still gets identity matching for the outbound gateway, but fails closed for Gate C. When you do add `carveoutSkill`, its `parseRecipients` must fully model the skill's recipient-shaped input and return `null` on any unmodeled key. Recipient inputs hold contact references, not addresses; Gate C resolves them before the carve-out compares identities. List any retired raw-address key (e.g. `recipient_number`, `recipient_user_id`) among the unparsed keys so a call that still sends one fails closed (#2041). A second skill on the same channel (e.g. `email-reply`) goes in `carveoutSkills`. If recipients are not literal inputs, set `resolveRecipients` so Gate C can fetch them before deciding; return `null` (or throw) on failure so the gate escalates.
+- **Omit `carveoutSkill` unless a send skill needs the principal-only carve-out.** The carve-out lets a send to the principal alone skip the autonomy score gates (Gates A/B, #2337) and the cross-turn backstop, and marks the sends the band review treats as principal-only. Absent ⇒ the channel still gets identity matching for the outbound gateway, but its send skill never counts as principal-only. When you do add `carveoutSkill`, its `parseRecipients` must fully model the skill's recipient-shaped input and return `null` on any unmodeled key. Recipient inputs hold contact references, not addresses; the execution layer resolves them before the carve-out compares identities. List any retired raw-address key (e.g. `recipient_number`, `recipient_user_id`) among the unparsed keys so a call that still sends one fails closed (#2041). A second skill on the same channel (e.g. `email-reply`) goes in `carveoutSkills`. If recipients are not literal inputs, set `resolveRecipients` so the execution layer can fetch them before deciding; return `null` (or throw) on failure so the send is not treated as principal-only.
 
-The registry asserts channel ids and carve-out skill names are unique at load (`assertPrincipalChannelRegistryUnique`) — a duplicate is a hard startup failure, not a silent shadow. Reviewers audit the entire Gate C opt-in surface by reading this one file; that is the point of centralizing it. See `docs/adr/034-channel-contributed-principal-carveout-registry.md` and `docs/adr/035-channel-owned-outbound-recipient-projection.md`.
+The registry asserts channel ids and carve-out skill names are unique at load (`assertPrincipalChannelRegistryUnique`) — a duplicate is a hard startup failure, not a silent shadow. Reviewers audit the entire principal-only carve-out surface by reading this one file; that is the point of centralizing it. See `docs/adr/034-channel-contributed-principal-carveout-registry.md` and `docs/adr/035-channel-owned-outbound-recipient-projection.md`.
 
 ---
 
@@ -271,7 +271,7 @@ Integration tests should run through a real bus instance so events flow the full
 - [ ] Senders auto-create via `ensureChannelContact` (best-effort, non-fatal); `<channel>_participant` added to `IdentitySource` (+ `AUTO_VERIFIED_SOURCES` only if the id is a strong identity signal)
 - [ ] Outbound routes through `OutboundGateway` (not a direct platform call), filtered by `channelId`
 - [ ] `outbound-request.ts` variant + type guard; re-exported into the `OutboundSendRequest` union; client added to `OutboundGatewayConfig`; `dispatch<Channel>()` + `send()` branch added
-- [ ] `principal-rules.ts` contributes `identifiersEqual` + `extractRecipients` (group/conversation ids `principalEligible: false`); appended to `principal-channel-registry.ts`; `carveoutSkill` omitted unless a send skill needs Gate C (`carveoutSkills` + `resolveRecipients` when recipients are not literal inputs)
+- [ ] `principal-rules.ts` contributes `identifiersEqual` + `extractRecipients` (group/conversation ids `principalEligible: false`); appended to `principal-channel-registry.ts`; `carveoutSkill` omitted unless a send skill needs the principal-only carve-out (`carveoutSkills` + `resolveRecipients` when recipients are not literal inputs)
 - [ ] `channels.<name>` block in `config/channel-trust.yaml` (`trust`, `unknown_sender`, `threaded`); channel-specific settings in `config/default.yaml`
 - [ ] Bootstrap wiring in `src/index.ts` (client + adapter, gated on `channelShouldStart`, adapter constructed after the gateway)
 - [ ] If the channel is something a new user would set up, a matching entry exists in `skills/setup/tools/setup-status/catalog.yaml` with a `docs_url`, and a setup guide exists in the `curia-docs` repo

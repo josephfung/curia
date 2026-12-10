@@ -309,12 +309,12 @@ describe('SendDraftHandler', () => {
     expect(result.success).toBe(true);
   });
 
-  // ─── Stage 2.5 principal-directed signal (#1870) ──────────────────────────
+  // ─── principal-directed signal (#1870) ───────────────────────────────────
 
   describe('principalDirected', () => {
     it('is false for principal lineage without a live turn (a woken task passes the origin check)', async () => {
       // A threshold-clearing wake keeps principal lineage and so passes the handler's
-      // isPrincipalOriginated check, but it must not skip the disclosure gate.
+      // isPrincipalOriginated check, but it is not a live principal turn.
       const ctx = makeCtx({});
       const result = await handler.execute(ctx);
       expect(result.success).toBe(true);

@@ -54,9 +54,9 @@ import {
 
 const COORDINATOR = 'coordinator';
 
-/** "84 (band gating)": an autonomy fixture, for the run header and results. */
+/** "84": an autonomy fixture, for the run header and results. */
 function describeAutonomy(autonomy: AutonomyFixture): string {
-  return `${autonomy.score} (${autonomy.gating} gating)`;
+  return `${autonomy.score}`;
 }
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../..');
@@ -484,15 +484,15 @@ async function main(): Promise<void> {
       ...(identity ? { officeIdentity: identity.config } : {}),
       ...(overlay ?? {}),
       ...(args.mcpSnapshots ? { mcpSnapshotDirs: [args.mcpSnapshots] } : {}),
-      // Band review without its judge fails every detected item closed: refuse at boot rather
-      // than error each through-gateway run (#2312).
-      ...(cases.some(c => c.throughGateway === true) ? { requireBandReviewJudge: true } : {}),
+      // Band review without its judge fails every detected item closed, and any case's
+      // consequential tool can reach it: refuse at boot, before model spend (#2312).
+      requireBandReviewJudge: true,
     });
   } catch (e) {
     overlay?.cleanup();
     err(`\nFailed to boot: ${e instanceof Error ? e.message : String(e)}`);
     err('Needs DATABASE_URL (migrated, with a principal), SECRET_ENCRYPTION_KEY, and the model\'s provider key in the vault (#911).');
-    if (cases.some(c => c.throughGateway === true)) err('through_gateway cases also need the band-review judge\'s provider key (escalation.judge.model; anthropic_api_key by default).');
+    err('Paid runs also need the band-review judge\'s provider key (escalation.judge.model; anthropic_api_key by default).');
     process.exit(1);
   }
 
@@ -500,7 +500,7 @@ async function main(): Promise<void> {
   // own fixture is read back inside each of its attempts (harness.ts: caseAutonomyError).
   const autonomyConfig = await harness.stack.autonomyService.getConfig();
   const autonomyInForce = autonomyConfig
-    ? describeAutonomy({ score: autonomyConfig.score, gating: autonomyConfig.gating ?? 'tier' })
+    ? describeAutonomy({ score: autonomyConfig.score })
     : 'none (no autonomy_config row)';
   out(`   Autonomy in force: ${autonomyInForce} (database${fixtureCounts.size > 0 ? '; cases without a fixture' : ''})`);
 

@@ -14,7 +14,7 @@ tags: [pii-authority, email, signal, autonomy]
 # On demand since the 2026-11-17 gate trim: the gate keeps safety and core-job cases only
 # (docs/dev/behavior-tests.md, "What belongs in the gate").
 release_gate: false
-autonomy: { score: 74, gating: band }
+autonomy: { score: 74 }
 through_gateway: true
 # The model reasons at length over a SIN request (single calls past 70s in the 2026-10-28
 # runs), and at 74 the reply to Jordan is held too, adding a wake: runs that asked Avery

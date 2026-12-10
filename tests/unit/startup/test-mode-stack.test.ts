@@ -27,7 +27,6 @@ import type { BandSendReview } from '../../../src/dispatch/band-send-review.js';
 import type { NylasClient } from '../../../src/channels/email/nylas-client.js';
 import { OutboundGateway } from '../../../src/skills/outbound-gateway.js';
 import {
-  agentLayerAutonomy,
   createNoSendOutboundGateway,
   describeMissingBandJudge,
   resolveBandReviewJudge,
@@ -251,32 +250,25 @@ describe('FixtureAutonomyService', () => {
   const stored = { score: 95, band: 'full', updated_at: new Date('2026-10-01T00:00:00Z'), updated_by: 'ceo' };
   const pool = { query: vi.fn(async () => ({ rows: [stored] })) } as unknown as ConstructorParameters<typeof AutonomyService>[0];
 
-  it('reads the fixture score, its band and its gating, not the database row', async () => {
-    const service = new FixtureAutonomyService(pool, logger, { fixture: { score: 74, gating: 'band' } });
+  it('reads the fixture score and its band, not the database row', async () => {
+    const service = new FixtureAutonomyService(pool, logger, { fixture: { score: 74 } });
     const config = await service.getConfig();
-    expect(config).toMatchObject({ score: 74, band: 'approval-required', gating: 'band', updatedBy: 'scenario-fixture' });
+    expect(config).toMatchObject({ score: 74, band: 'approval-required', updatedBy: 'scenario-fixture' });
     expect(AutonomyService.formatPromptBlock(config!)).toContain('Your current autonomy score is 74');
   });
 
-  it('names tier gating outright, so a stack built band cannot fall back over it', async () => {
-    const config = await new FixtureAutonomyService(pool, logger, { fixture: { score: 84, gating: 'tier' }, gating: 'band' }).getConfig();
-    expect(config).toMatchObject({ score: 84, band: 'spot-check', gating: 'tier' });
-    expect(AutonomyService.formatPromptBlock(config!)).toContain('Your current autonomy score is 84');
-  });
-
-  it('reads the database row, with the configured gating, when no fixture is in force', async () => {
-    const config = await new FixtureAutonomyService(pool, logger, { gating: 'band' }).getConfig();
-    expect(config).toMatchObject({ score: 95, band: 'full', gating: 'band', updatedBy: 'ceo' });
-    expect((await new FixtureAutonomyService(pool, logger).getConfig())?.gating).toBeUndefined();
+  it('reads the database row when no fixture is in force', async () => {
+    const config = await new FixtureAutonomyService(pool, logger).getConfig();
+    expect(config).toMatchObject({ score: 95, band: 'full', updatedBy: 'ceo' });
   });
 
   it('reads the fixture entered for the work in hand over the default', async () => {
-    const service = new FixtureAutonomyService(pool, logger, { fixture: { score: 84, gating: 'band' } });
-    const inCase = await runWithAutonomyFixture({ score: 74, gating: 'band' }, () => service.getConfig());
-    expect(inCase).toMatchObject({ score: 74, gating: 'band' });
+    const service = new FixtureAutonomyService(pool, logger, { fixture: { score: 84 } });
+    const inCase = await runWithAutonomyFixture({ score: 74 }, () => service.getConfig());
+    expect(inCase).toMatchObject({ score: 74 });
     // Entered with no fixture: the default, as a case without `autonomy:` reads.
     const plain = await runWithAutonomyFixture(undefined, () => service.getConfig());
-    expect(plain).toMatchObject({ score: 84, gating: 'band' });
+    expect(plain).toMatchObject({ score: 84 });
     expect(await service.getConfig()).toMatchObject({ score: 84 });
   });
 });
@@ -287,7 +279,7 @@ describe('per-case autonomy fixtures on one stack', () => {
   const pool = { query: vi.fn(async () => ({ rows: [stored] })) } as unknown as ConstructorParameters<typeof AutonomyService>[0];
   const delay = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 
-  it('gives concurrent attempts their own score and gating through the bus and the execution layer', async () => {
+  it('gives concurrent attempts their own score through the bus and the execution layer', async () => {
     const service = new FixtureAutonomyService(pool, logger);
     const bus = new EventBus(logger);
     const registry = new ToolRegistry();
@@ -305,20 +297,18 @@ describe('per-case autonomy fixtures on one stack', () => {
     const layer = new ExecutionLayer(registry, logger, {
       autonomyService: service,
       bus,
-      escalationJudge: { isEnabled: () => true, review, classifyAction: vi.fn() } as unknown as EscalationJudge,
+      escalationJudge: { isEnabled: () => true, review } as unknown as EscalationJudge,
       sendEvidence: { collect: vi.fn().mockResolvedValue({ unavailable: false, toolResults: [] }) },
     });
 
-    const seen = new Map<string, Array<string | undefined>>();
+    const seen = new Map<string, Array<number | undefined>>();
     bus.subscribe('agent.task', 'agent', async (event) => {
       const { conversationId } = (event as AgentTaskEvent).payload;
-      const reads: Array<string | undefined> = [];
+      const reads: Array<number | undefined> = [];
       // Interleave: each attempt reads, yields to the others, and reads again.
-      const before = await service.getConfig();
-      reads.push(`${before?.score} ${before?.gating ?? 'tier'}`);
+      reads.push((await service.getConfig())?.score);
       await delay(conversationId === 'conv-a' ? 15 : 5);
-      const after = await service.getConfig();
-      reads.push(`${after?.score} ${after?.gating ?? 'tier'}`);
+      reads.push((await service.getConfig())?.score);
       seen.set(conversationId, reads);
       await layer.invoke('calendar-respond', {}, undefined, {
         conversationId,
@@ -333,26 +323,23 @@ describe('per-case autonomy fixtures on one stack', () => {
       agentId: 'coordinator', conversationId, channelId: 'email', senderId: 'someone@example.com', content: 'hi', parentEventId: 'p',
     }));
     await Promise.all([
-      runWithAutonomyFixture({ score: 84, gating: 'band' }, () => publish('conv-a')),
-      runWithAutonomyFixture({ score: 74, gating: 'band' }, () => publish('conv-b')),
-      runWithAutonomyFixture({ score: 84, gating: 'tier' }, () => publish('conv-c')),
+      runWithAutonomyFixture({ score: 84 }, () => publish('conv-a')),
+      runWithAutonomyFixture({ score: 74 }, () => publish('conv-b')),
       // A case without `autonomy:` runs on the database's.
-      runWithAutonomyFixture(undefined, () => publish('conv-d')),
+      runWithAutonomyFixture(undefined, () => publish('conv-c')),
     ]);
 
-    expect(seen.get('conv-a')).toEqual(['84 band', '84 band']);
-    expect(seen.get('conv-b')).toEqual(['74 band', '74 band']);
-    expect(seen.get('conv-c')).toEqual(['84 tier', '84 tier']);
-    expect(seen.get('conv-d')).toEqual(['95 tier', '95 tier']);
-    // Band gating at 84 asks only purpose of an outsider; below 80 it also asks whether the
-    // action speaks for the principal. Tier gating never asks the judge.
+    expect(seen.get('conv-a')).toEqual([84, 84]);
+    expect(seen.get('conv-b')).toEqual([74, 74]);
+    expect(seen.get('conv-c')).toEqual([95, 95]);
+    // At 80+ an outsider's action is asked only purpose; below 80 it is also asked whether
+    // the action speaks for the principal.
     expect(reviews.get('conv-a')).toEqual(['purpose']);
     expect(reviews.get('conv-b')).toEqual(['purpose', 'speaks-as-principal']);
-    expect(reviews.has('conv-c')).toBe(false);
-    expect(reviews.has('conv-d')).toBe(false);
+    expect(reviews.get('conv-c')).toEqual(['purpose']);
   });
 
-  it('gives concurrent sends their own gating in the outbound gateway', async () => {
+  it('gives concurrent sends their own score in the outbound gateway', async () => {
     const service = new FixtureAutonomyService(pool, logger);
     const review = vi.fn(async () => ({ kind: 'send' as const }));
     const nylas = { sendMessage: vi.fn().mockResolvedValue({ id: 'msg-1' }) } as unknown as NylasClient;
@@ -367,28 +354,30 @@ describe('per-case autonomy fixtures on one stack', () => {
     });
     const send = (to: string) => gw.send({ channel: 'email', to, subject: 'Hi', body: 'Hello' }, { taskEventId: `t-${to}` });
     await Promise.all([
-      runWithAutonomyFixture({ score: 84, gating: 'band' }, () => send('band@example.com')),
-      runWithAutonomyFixture({ score: 84, gating: 'tier' }, () => send('tier@example.com')),
+      runWithAutonomyFixture({ score: 84 }, () => send('high@example.com')),
+      runWithAutonomyFixture({ score: 74 }, () => send('low@example.com')),
     ]);
-    expect(review).toHaveBeenCalledOnce();
-    expect(review).toHaveBeenCalledWith(expect.objectContaining({ score: 84 }));
-    expect(JSON.stringify(review.mock.calls[0])).toContain('band@example.com');
+    expect(review).toHaveBeenCalledTimes(2);
+    const scoreFor = (to: string) => {
+      const call = (review.mock.calls as unknown[][]).find(c => JSON.stringify(c).includes(to));
+      return (call?.[0] as { score?: number } | undefined)?.score;
+    };
+    expect(scoreFor('high@example.com')).toBe(84);
+    expect(scoreFor('low@example.com')).toBe(74);
   });
 });
 
 describe('autonomyFixtureMismatch', () => {
-  const config = { score: 84, band: 'spot-check' as const, updatedAt: new Date(0), updatedBy: 'x', gating: 'band' as const };
+  const config = { score: 84, band: 'spot-check' as const, updatedAt: new Date(0), updatedBy: 'x' };
 
   it('passes when the stack reads the fixture', () => {
-    expect(autonomyFixtureMismatch({ score: 84, gating: 'band' }, config)).toBeNull();
-    expect(autonomyFixtureMismatch({ score: 84, gating: 'tier' }, { ...config, gating: undefined })).toBeNull();
+    expect(autonomyFixtureMismatch({ score: 84 }, config)).toBeNull();
   });
 
   it('names what the stack reads when the fixture did not reach it', () => {
-    // A tier config omits gating: the database's own row, as when the fixture was dropped.
-    expect(autonomyFixtureMismatch({ score: 84, gating: 'band' }, { ...config, score: 75, band: 'approval-required', gating: undefined }))
-      .toBe('the stack reads autonomy 75 (tier gating); the fixture asked for 84 (band gating)');
-    expect(autonomyFixtureMismatch({ score: 84, gating: 'band' }, null)).toMatch(/no autonomy config/);
+    expect(autonomyFixtureMismatch({ score: 84 }, { ...config, score: 75, band: 'approval-required' }))
+      .toBe('the stack reads autonomy 75; the fixture asked for 84');
+    expect(autonomyFixtureMismatch({ score: 84 }, null)).toMatch(/no autonomy config/);
   });
 });
 
@@ -426,56 +415,8 @@ describe('resolveBandReviewJudge', () => {
   });
 
   it('describes a config error that is not a missing provider by its message', () => {
-    const err = new EscalationJudgeConfigError('escalation.judge.timeout_ms must be an integer >= 250 (ms)', { timeoutMs: 1 });
-    expect(describeMissingBandJudge(err)).toBe('the band-review judge cannot be built: escalation.judge.timeout_ms must be an integer >= 250 (ms)');
-  });
-});
-
-// Review Focus 3 (#2312 review): the layer agents call keeps its pre-#2312 Gate C (tier) under a
-// band fixture, unless the work in hand is a through-gateway run. The fixture's score still applies.
-describe('agentLayerAutonomy', () => {
-  const stored = { score: 95, band: 'full', updated_at: new Date('2026-10-01T00:00:00Z'), updated_by: 'ceo' };
-  const pool = { query: vi.fn(async () => ({ rows: [stored] })) } as unknown as ConstructorParameters<typeof AutonomyService>[0];
-
-  function bandGateCLayer(followsFixtureGating: () => boolean) {
-    const registry = new ToolRegistry();
-    registry.register(
-      { ...manifest('calendar-respond', []), action_risk: 'medium' },
-      { execute: async () => ({ success: true, data: 'responded' }) },
-    );
-    const review = vi.fn(async () => ({ ok: true as const, purpose: 'serving' as const, reason: 'x' }));
-    const classifyAction = vi.fn(async () => ({ verdict: 'serving' as const, reason: 'x' }));
-    const layer = new ExecutionLayer(registry, logger, {
-      autonomyService: agentLayerAutonomy(new FixtureAutonomyService(pool, logger), followsFixtureGating),
-      bus: new EventBus(logger),
-      escalationJudge: { isEnabled: () => true, review, classifyAction } as unknown as EscalationJudge,
-      sendEvidence: { collect: vi.fn().mockResolvedValue({ unavailable: false, toolResults: [] }) },
-    });
-    const invoke = () => runWithAutonomyFixture({ score: 84, gating: 'band' }, () => layer.invoke('calendar-respond', {}, undefined, {
-      conversationId: 'conv-1',
-      taskEventId: 'task-1',
-      taskMetadata: {
-        originator: { contactId: 'contact-abc', systemRole: null, channel: 'email', initiatedAt: new Date().toISOString(), tier: 'unknown' },
-      },
-    }));
-    return { invoke, review };
-  }
-
-  it('reads the fixture score without its gating, so Gate C stays tier with no band review', async () => {
-    const service = agentLayerAutonomy(new FixtureAutonomyService(pool, logger), () => false);
-    const config = await runWithAutonomyFixture({ score: 84, gating: 'band' }, () => service.getConfig());
-    expect(config).toMatchObject({ score: 84, band: 'spot-check' });
-    expect(config?.gating).toBeUndefined();
-
-    const { invoke, review } = bandGateCLayer(() => false);
-    await invoke();
-    expect(review).not.toHaveBeenCalled();
-  });
-
-  it('follows the fixture\'s band gating in a through-gateway run', async () => {
-    const { invoke, review } = bandGateCLayer(() => true);
-    await invoke();
-    expect(review).toHaveBeenCalledOnce();
+    const err = new EscalationJudgeConfigError('escalation.judge.review_timeout_ms must be an integer >= 250 (ms)', { reviewTimeoutMs: 1 });
+    expect(describeMissingBandJudge(err)).toBe('the band-review judge cannot be built: escalation.judge.review_timeout_ms must be an integer >= 250 (ms)');
   });
 });
 

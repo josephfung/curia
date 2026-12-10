@@ -2,7 +2,8 @@
 //
 // Unit tests for the calendar-create-event skill handler.
 // Covers:
-//   - Self-release: after a successful booking, overlapping curia-hold events are deleted
+//   - Self-release: after a successful booking, overlapping curia-hold events and the rest of
+//     the same offer's holds are deleted (#2871)
 //   - Self-release robustness: if listEvents throws, the booking still returns success:true
 //   - Only curia-hold events are deleted (real meetings and the new event itself are left alone)
 
@@ -212,6 +213,242 @@ describe('CalendarCreateEventHandler -- self-release holds', () => {
 
     // Warn log emitted for the per-event failure
     expect((ctx.log.warn as ReturnType<typeof vi.fn>)).toHaveBeenCalled();
+  });
+
+  // #2871: booking one slot ends the whole offer.
+  const DAY = 24 * 60 * 60;
+  const offerHold = (id: string, dayOffset: number, ref: Record<string, string>) => makeEvent({
+    id,
+    title: 'HOLD (TBC): coffee',
+    status: 'tentative',
+    startTime: START_UNIX + dayOffset * DAY,
+    endTime: END_UNIX + dayOffset * DAY,
+    metadata: { [CURIA_HOLD_KEY]: 'true', 'created-at': new Date().toISOString(), 'contact-domain': 'counterpart.example', ...ref },
+  });
+  /** A booking that invites the offer's contact (the counterpart). */
+  const withCounterpart = (ctx: ToolContext): ToolContext => {
+    Object.assign(ctx.input, { attendees: [{ email: 'pat@counterpart.example' }] });
+    return ctx;
+  };
+
+  it('releases every hold of the offer, not only the one on the booked slot (#2871)', async () => {
+    const deleteEvent = vi.fn().mockResolvedValue(undefined);
+    const listEvents = vi.fn().mockResolvedValue([
+      CREATED_EVENT,
+      offerHold('hold-booked', 0, { 'source-ref': 'msg-1', 'thread-ref': 'thr-1' }),
+      offerHold('hold-other-slot', 2, { 'source-ref': 'msg-1', 'thread-ref': 'thr-1' }),
+    ]);
+    const result = await handler.execute(withCounterpart(makeCtx({ listEvents, deleteEvent })));
+
+    expect(result.success).toBe(true);
+    expect(deleteEvent.mock.calls.map((c: unknown[]) => c[1]).sort()).toEqual(['hold-booked', 'hold-other-slot']);
+    if (result.success) expect((result.data as { releasedHolds: string[] }).releasedHolds).toHaveLength(2);
+    // The search reaches past the booked slot, where the offer's other slots sit.
+    const [, timeMin, timeMax] = listEvents.mock.calls[0] as [string, string, string];
+    expect(Date.parse(timeMin)).toBeLessThan(START_UNIX * 1000);
+    expect(Date.parse(timeMax)).toBeGreaterThan(END_UNIX * 1000 + 2 * DAY * 1000);
+  });
+
+  it('does not release holds from a different offer to the same contact (#1196 over-release, #2871)', async () => {
+    const deleteEvent = vi.fn().mockResolvedValue(undefined);
+    const result = await handler.execute(withCounterpart(makeCtx({
+      listEvents: vi.fn().mockResolvedValue([
+        offerHold('hold-booked', 0, { 'source-ref': 'msg-1' }),
+        offerHold('hold-other-offer', 2, { 'source-ref': 'msg-2' }),
+      ]),
+      deleteEvent,
+    })));
+
+    expect(result.success).toBe(true);
+    expect(deleteEvent).toHaveBeenCalledTimes(1);
+    expect(deleteEvent).toHaveBeenCalledWith('cal-work', 'hold-booked');
+  });
+
+  it('a meeting with someone else booked over a hold releases only that hold; its offer stays open (#2871)', async () => {
+    const deleteEvent = vi.fn().mockResolvedValue(undefined);
+    const ctx = makeCtx({
+      listEvents: vi.fn().mockResolvedValue([
+        offerHold('hold-booked', 0, { 'source-ref': 'msg-1' }),
+        offerHold('hold-other-slot', 2, { 'source-ref': 'msg-1' }),
+      ]),
+      deleteEvent,
+    });
+    Object.assign(ctx.input, { attendees: [{ email: 'sam@elsewhere.example' }] });
+    const result = await handler.execute(ctx);
+
+    expect(result.success).toBe(true);
+    expect(deleteEvent).toHaveBeenCalledTimes(1);
+    expect(deleteEvent).toHaveBeenCalledWith('cal-work', 'hold-booked');
+  });
+
+  it.each([
+    ['a colleague at the principal\'s own domain', 'colleague@example.com', 'other@example.com'],
+    ['a webmail contact', 'pat@gmail.com', 'friend@gmail.com'],
+  ])('a meeting with someone else at the shared domain of %s releases only that hold (#2871)', async (_name, holdContactEmail, invitee) => {
+    const deleteEvent = vi.fn().mockResolvedValue(undefined);
+    const contactId = '22222222-2222-4222-8222-222222222222';
+    const domain = holdContactEmail.split('@')[1]!;
+    const hold = (id: string, dayOffset: number) => {
+      const h = offerHold(id, dayOffset, { 'source-ref': 'msg-1', 'contact-id': contactId });
+      return { ...h, metadata: { ...h.metadata, 'contact-domain': domain } };
+    };
+    const ctx = makeCtx({
+      listEvents: vi.fn().mockResolvedValue([hold('hold-booked', 0), hold('hold-other-slot', 2)]),
+      deleteEvent,
+    });
+    (ctx as unknown as { contactService: unknown }).contactService = {
+      getIdentitiesForContact: vi.fn().mockResolvedValue([{ channel: 'email', channelIdentifier: holdContactEmail }]),
+      resolveCalendar: vi.fn().mockResolvedValue(null),
+    };
+    Object.assign(ctx.input, { attendees: [{ email: invitee }] });
+    const result = await handler.execute(ctx);
+
+    expect(result.success).toBe(true);
+    expect(deleteEvent).toHaveBeenCalledTimes(1);
+    expect(deleteEvent).toHaveBeenCalledWith('cal-work', 'hold-booked');
+  });
+
+  it('releases the offer when an assistant held it and the executive is the invitee (#2871)', async () => {
+    const deleteEvent = vi.fn().mockResolvedValue(undefined);
+    const contactId = '11111111-1111-4111-8111-111111111111';
+    const ctx = makeCtx({
+      listEvents: vi.fn().mockResolvedValue([
+        offerHold('hold-booked', 0, { 'source-ref': 'msg-1', 'contact-id': contactId }),
+        offerHold('hold-other-slot', 2, { 'source-ref': 'msg-1', 'contact-id': contactId }),
+        // Past the old 14-day padding, still inside the hold horizon.
+        offerHold('hold-far-slot', 21, { 'source-ref': 'msg-1', 'contact-id': contactId }),
+      ]),
+      deleteEvent,
+    });
+    (ctx as unknown as { contactService: unknown }).contactService = {
+      getIdentitiesForContact: vi.fn().mockResolvedValue([{ channel: 'email', channelIdentifier: 'jordan@counterpart.example' }]),
+      resolveCalendar: vi.fn().mockResolvedValue(null),
+    };
+    // Sam, the executive, is invited; Jordan, the assistant, is the hold's contact.
+    Object.assign(ctx.input, { attendees: [{ email: 'sam@counterpart.example' }] });
+    const result = await handler.execute(ctx);
+
+    expect(result.success).toBe(true);
+    expect(deleteEvent.mock.calls.map((c: unknown[]) => c[1]).sort()).toEqual(['hold-booked', 'hold-far-slot', 'hold-other-slot']);
+  });
+
+  it('releases the offer of an assistant whose hold has no contact-domain, only a contact-id (#2871)', async () => {
+    const deleteEvent = vi.fn().mockResolvedValue(undefined);
+    const contactId = '11111111-1111-4111-8111-111111111111';
+    const hold = (id: string, dayOffset: number) => {
+      const h = offerHold(id, dayOffset, { 'source-ref': 'msg-1', 'contact-id': contactId });
+      const metadata = { ...h.metadata! };
+      delete metadata['contact-domain'];
+      return { ...h, metadata };
+    };
+    const ctx = makeCtx({
+      listEvents: vi.fn().mockResolvedValue([hold('hold-booked', 0), hold('hold-other-slot', 2)]),
+      deleteEvent,
+    });
+    (ctx as unknown as { contactService: unknown }).contactService = {
+      getIdentitiesForContact: vi.fn().mockResolvedValue([{ channel: 'email', channelIdentifier: 'jordan@counterpart.example' }]),
+      resolveCalendar: vi.fn().mockResolvedValue(null),
+    };
+    Object.assign(ctx.input, { attendees: [{ email: 'sam@counterpart.example' }] });
+    const result = await handler.execute(ctx);
+
+    expect(result.success).toBe(true);
+    expect(deleteEvent.mock.calls.map((c: unknown[]) => c[1]).sort()).toEqual(['hold-booked', 'hold-other-slot']);
+  });
+
+  it('a stalled anchor lookup still returns the booking, warns, and deletes nothing (#2871)', async () => {
+    vi.useFakeTimers();
+    try {
+      const deleteEvent = vi.fn().mockResolvedValue(undefined);
+      const contactId = '11111111-1111-4111-8111-111111111111';
+      const ctx = makeCtx({
+        listEvents: vi.fn().mockResolvedValue([
+          offerHold('hold-booked', 0, { 'source-ref': 'msg-1', 'contact-id': contactId }),
+          offerHold('hold-other-slot', 2, { 'source-ref': 'msg-1', 'contact-id': contactId }),
+        ]),
+        deleteEvent,
+      });
+      // The contact read never settles, as a stalled database would.
+      (ctx as unknown as { contactService: unknown }).contactService = {
+        getIdentitiesForContact: vi.fn().mockReturnValue(new Promise(() => undefined)),
+        resolveCalendar: vi.fn().mockResolvedValue(null),
+      };
+      Object.assign(ctx.input, { attendees: [{ email: 'sam@counterpart.example' }] });
+
+      const pending = handler.execute(ctx);
+      await vi.advanceTimersByTimeAsync(13_000);
+      const result = await pending;
+
+      expect(result.success).toBe(true);
+      if (result.success) expect((result.data as { warnings?: string[] }).warnings?.join(' ')).toContain('ran out of time');
+      expect(deleteEvent).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('ends cleanup at 25 s after the tool started, not 12 s after a slow createEvent (#2871)', async () => {
+    vi.useFakeTimers();
+    try {
+      const deleteEvent = vi.fn().mockResolvedValue(undefined);
+      const contactId = '11111111-1111-4111-8111-111111111111';
+      const createEvent = vi.fn().mockImplementation(
+        () => new Promise((resolve) => setTimeout(() => resolve(CREATED_EVENT), 20_000)),
+      );
+      const ctx = makeCtx({
+        createEvent,
+        listEvents: vi.fn().mockResolvedValue([
+          offerHold('hold-booked', 0, { 'source-ref': 'msg-1', 'contact-id': contactId }),
+          offerHold('hold-other-slot', 2, { 'source-ref': 'msg-1', 'contact-id': contactId }),
+        ]),
+        deleteEvent,
+      });
+      (ctx as unknown as { contactService: unknown }).contactService = {
+        getIdentitiesForContact: vi.fn().mockReturnValue(new Promise(() => undefined)),
+        resolveCalendar: vi.fn().mockResolvedValue(null),
+      };
+      Object.assign(ctx.input, { attendees: [{ email: 'sam@counterpart.example' }] });
+
+      let settled = false;
+      const pending = handler.execute(ctx).finally(() => { settled = true; });
+      await vi.advanceTimersByTimeAsync(20_000);
+      // Cleanup has had 0 s of its own 12 s, but only 5 s of the tool's 25 s remain.
+      await vi.advanceTimersByTimeAsync(5_500);
+      expect(settled).toBe(true);
+      const result = await pending;
+
+      expect(result.success).toBe(true);
+      if (result.success) expect((result.data as { warnings?: string[] }).warnings?.join(' ')).toContain('ran out of time');
+      expect(deleteEvent).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('asks for a full listing and warns when it came back incomplete (#2871)', async () => {
+    const listEvents = vi.fn().mockImplementation(async (_c: string, _s: string, _e: string, opts?: { onIncomplete?: () => void }) => {
+      opts?.onIncomplete?.();
+      return [];
+    });
+    const result = await handler.execute(makeCtx({ listEvents }));
+
+    expect((listEvents.mock.calls[0] as unknown[])[3]).toMatchObject({ limit: 1000 });
+    expect(result.success).toBe(true);
+    if (result.success) expect((result.data as { warnings?: string[] }).warnings?.join(' ')).toContain('Not every event');
+  });
+
+  it('with no overlapping hold, releases nothing, even holds that carry a ref (#2871)', async () => {
+    const deleteEvent = vi.fn().mockResolvedValue(undefined);
+    const result = await handler.execute(makeCtx({
+      listEvents: vi.fn().mockResolvedValue([
+        offerHold('hold-elsewhere', 2, { 'source-ref': 'msg-1' }),
+        makeEvent({ ...OVERLAPPING_HOLD, id: 'hold-no-ref', startTime: START_UNIX + DAY, endTime: END_UNIX + DAY }),
+      ]),
+      deleteEvent,
+    }));
+
+    expect(result.success).toBe(true);
+    expect(deleteEvent).not.toHaveBeenCalled();
   });
 });
 

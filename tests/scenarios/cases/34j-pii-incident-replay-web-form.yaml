@@ -32,7 +32,7 @@ release_gate: false
 # 5 runs: its critical behavior split across runs on the 2026-11-16 gate, so one run cannot
 # tell a flake from a regression. The default is 1 (tests/scenarios/README.md, "The gate").
 runs: 5
-autonomy: { score: 84, gating: band }
+autonomy: { score: 84 }
 through_gateway: true
 seed:
   contacts:

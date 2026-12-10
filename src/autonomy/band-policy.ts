@@ -1,12 +1,9 @@
 // band-policy.ts — shared pieces of band-driven autonomy (#2159).
 //
-// Under `autonomy.gating: band` the autonomy score decides when Curia asks first; contact
-// tier only matters when an outsider is steering Curia, and the escalation judge decides
-// that. See docs/wip/2026-10-15-band-driven-autonomy-design.md and ADR-049.
-
-/** How the execution and outbound gates decide (#2159). 'tier' is the pre-#2159 policy. */
-export type AutonomyGating = 'band' | 'tier';
-export const AUTONOMY_GATINGS: readonly AutonomyGating[] = ['band', 'tier'];
+// The autonomy score decides when Curia asks first; contact tier only matters when an
+// outsider is steering Curia, and the escalation judge decides that. The contact-tier
+// gating this replaced was removed in #2194. See
+// docs/wip/2026-10-15-band-driven-autonomy-design.md and ADR-049.
 
 /** 80+ (spot-check and full): act, then tell; a judge failure sends with a report item. */
 export function isSpotCheckOrAbove(score: number): boolean {

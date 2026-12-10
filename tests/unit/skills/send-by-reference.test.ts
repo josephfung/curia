@@ -17,7 +17,6 @@ import type { ToolContext, ToolHandler, ToolManifest } from '../../../src/skills
 import { sourceKeyFor, sourceKeysInText } from '../../../src/contacts/identifier-provenance.js';
 import { ExecutionLayer } from '../../../src/skills/execution.js';
 import { ToolRegistry } from '../../../src/skills/registry.js';
-import type { EscalationJudge } from '../../../src/autonomy/escalation-judge.js';
 import { EmailSendHandler } from '../../../skills/email/tools/email-send/handler.js';
 import { EmailReplyHandler } from '../../../skills/email/tools/email-reply/handler.js';
 import { SignalSendHandler } from '../../../skills/messaging/tools/signal-send/handler.js';
@@ -517,7 +516,7 @@ describe('label hint (#2047)', () => {
     if (result.success) expect(result.data).toMatchObject({ cc_identities: ['personal', 'work'] });
   });
 
-  it('the skill, Gate C and the approval display resolve the same hinted identity', async () => {
+  it('the skill, the gates and the approval display resolve the same hinted identity', async () => {
     const h = await harness();
     const pat = await labelledPerson(h);
     const reference = `${pat.id}#personal`;
@@ -552,27 +551,19 @@ describe('label hint (#2047)', () => {
         },
       },
     };
-    const classifyAction = vi.fn().mockResolvedValue({
-      decision: 'escalate',
-      actionClass: 'reversible-external',
-      isThirdPartyFacing: true,
-      reason: 'stub',
-    });
     const gateRegistry = new ToolRegistry();
     const gateHandler = { execute: vi.fn().mockResolvedValue({ success: true, data: {} }) };
     gateRegistry.register(manifest, gateHandler);
     const gate = new ExecutionLayer(gateRegistry, logger, {
       autonomyService: { getConfig: vi.fn().mockResolvedValue({ score: 100 }) } as never,
       bus: { publish: vi.fn().mockResolvedValue(undefined), subscribe: vi.fn() } as never,
-      escalationJudge: { classifyAction, isEnabled: () => true } as unknown as EscalationJudge,
       contactService: h.contacts,
     });
+    // The pre-gate reference check resolves the hinted identity; Gate C leaves the send to
+    // the gateway's band review, which sees the resolved recipients there.
     const gated = await gate.invoke('email-send', input, undefined, origin);
     expect(gated.success).toBe(true);
     expect(gateHandler.execute).toHaveBeenCalledOnce();
-    const description = (classifyAction.mock.calls[0]![0] as { description: string }).description;
-    expect(description).toContain(`Resolved recipients: ${JSON.stringify([PERSONAL.email])}`);
-    expect(description).not.toContain(WORK.email);
 
     const request = vi.fn().mockResolvedValue({ created: true, shortRef: 'e-1' });
     const approvalRegistry = new ToolRegistry();
@@ -728,18 +719,6 @@ describe('email-reply cc by reference (#2131)', () => {
       .map(([, event]) => event as { type: string; payload: { gate?: string; decision?: string } })
       .find((event) => event.type === 'authorization.decision' && event.payload.gate === 'gate_c');
     expect(decision?.payload.decision).toBe('allow');
-  });
-
-  it('Gate C holds a known sender\'s reply that copies the principal, as for any third party', async () => {
-    const h = await harness();
-    const result = await layer(h, 100).invoke(
-      'email-reply',
-      { reply_to_message_id: 'thread-msg-1', body: 'Yes.', cc: 'principal' },
-      undefined,
-      origin,
-    );
-    expect(result.success).toBe(false);
-    expect(h.nylasSend).not.toHaveBeenCalled();
   });
 
   it('an approval shows the resolved address, stores the alias, and re-resolves it on approve', async () => {

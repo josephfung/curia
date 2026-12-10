@@ -126,7 +126,7 @@ describe('ReportFallbackDigest.tick', () => {
       batches: [{ items: [item(1, 'One.'), item(2, 'Blocked send to dana@example.com.')], cursor: 'c1', hasMore: false }],
     });
     send
-      .mockResolvedValueOnce({ success: false, blockedReason: 'held', blockedRules: ['contact-data-leak'] })
+      .mockResolvedValueOnce({ success: false, blockedReason: 'held', blockedRules: ['secret-pattern'] })
       .mockResolvedValueOnce({ success: true, messageId: 'm2' });
 
     await expect(digest.tick()).resolves.toEqual({ sent: false, items: 2, noticeSent: true });
@@ -135,14 +135,14 @@ describe('ReportFallbackDigest.tick', () => {
     const [notice, noticeOpts] = send.mock.calls[1]!;
     expect(notice).toMatchObject({ channel: 'email', to: 'principal@example.com', subject: 'Curia: weekly summary' });
     expect(notice.body).toContain('2 items');
-    expect(notice.body).toContain('contact-data-leak');
+    expect(notice.body).toContain('secret-pattern');
     // No item text, so the notice cannot trip the rule that held the summary.
     expect(notice.body).not.toContain('One.');
     expect(notice.body).not.toContain('dana@example.com');
     expect(noticeOpts).toEqual({ isSystemNotification: true, skipNotificationOnBlock: true });
     // Not acknowledged: the items stay queued until a digest or the principal reads them.
     expect(queue.ack).not.toHaveBeenCalled();
-    expect(logger.error).toHaveBeenCalledWith(expect.objectContaining({ blockedRules: ['contact-data-leak'] }), expect.any(String));
+    expect(logger.error).toHaveBeenCalledWith(expect.objectContaining({ blockedRules: ['secret-pattern'] }), expect.any(String));
   });
 
   it('logs at error when the item-free notice is also not delivered', async () => {

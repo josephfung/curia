@@ -561,6 +561,8 @@ function outcomeTotal(days: HistogramModel['days'], outcomes: readonly JobOutcom
  * held or refused it by design. It never makes a job partial or failed, and
  * `held_by_day` counts, per day, the jobs with at least one, whatever their
  * outcome, for the tile's "held for you" line.
+ * A call whose result carries errorType CROSS_TURN_HOLD (#2937) is left out entirely:
+ * the runtime paused it for the agent's own loop and the agent re-issued it.
  *
  * Minutes are not a column here. A visible call carries its input and result data,
  * minus the fields describers never read (message bodies, and a document's body),
@@ -657,6 +659,7 @@ calls AS (
     FROM audit_log res
     WHERE res.parent_event_id = i.id::text
       AND res.event_type = ANY(ARRAY['tool.result', 'skill.result']::text[])
+      AND (res.payload->'result'->>'errorType') IS DISTINCT FROM 'CROSS_TURN_HOLD'
     OFFSET 0
   ) r
 ),

@@ -1,12 +1,13 @@
 // principal-recipient.ts — structural principal recipient checks.
 //
 // Determines whether an outbound recipient matches the principal's verified channel
-// identities. Used by the outbound content filter, outbound gateway, and Gate C
-// (issue #1301). Never uses display name, role, or unverified identifiers.
+// identities. Used by the outbound content filter, the outbound gateway, and the
+// execution layer's principal-only send carve-out (issues #1301, #2337). Never uses
+// display name, role, or unverified identifiers.
 //
 // Channel-specific compare/parse/carve-out opt-in lives on each channel's
 // `principal-rules.ts` and is listed in `principal-channel-registry.ts` (the
-// single auditable Gate C opt-in surface). This file stays channel-agnostic.
+// single auditable carve-out opt-in surface). This file stays channel-agnostic.
 
 import type { ChannelIdentity } from './types.js';
 import {
@@ -50,28 +51,6 @@ export function isPrincipalIdentity(
  */
 export function computePrincipalIsSoleRecipient(recipients: readonly TaggedRecipient[]): boolean {
   return recipients.length > 0 && recipients.every((r) => r.isPrincipal);
-}
-
-/**
- * After deduplicating by `identifiersEqual`, true only when every remaining
- * recipient matches one of `initiatingIdentifiers`. Empty sets fail closed.
- */
-export function isSolelyInitiatingSender(
-  recipients: readonly string[],
-  initiatingIdentifiers: readonly string[],
-  identifiersEqual: (a: string, b: string) => boolean,
-): boolean {
-  if (recipients.length === 0 || initiatingIdentifiers.length === 0) return false;
-
-  const unique: string[] = [];
-  for (const recipient of recipients) {
-    if (!unique.some((existing) => identifiersEqual(existing, recipient))) {
-      unique.push(recipient);
-    }
-  }
-  return unique.every((recipient) =>
-    initiatingIdentifiers.some((id) => identifiersEqual(recipient, id)),
-  );
 }
 
 /**

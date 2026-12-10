@@ -13,7 +13,7 @@
 //    auto-executes at/above it — the bypass ladder downgrades its system lineage to agent, so it
 //    is governed purely by the autonomy score.
 
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import pg from 'pg';
 import pino from 'pino';
 import { selectHeartbeatCandidates } from '../../src/db/queries/tasks.js';
@@ -26,6 +26,7 @@ import { ToolRegistry } from '../../src/skills/registry.js';
 import type { ToolManifest, ToolHandler } from '../../src/skills/types.js';
 import type { AutonomyService, AutonomyConfig } from '../../src/autonomy/autonomy-service.js';
 import type { EventBus } from '../../src/bus/bus.js';
+import type { EscalationJudge } from '../../src/autonomy/escalation-judge.js';
 
 const { Pool } = pg;
 const DATABASE_URL = process.env.DATABASE_URL;
@@ -178,9 +179,13 @@ describeIf('woken-task authorization (#1060 dedup scenario)', () => {
 
     const registryHigh = new ToolRegistry();
     registryHigh.register(makeManifest('contact-merge', 'normal', 'medium'), handler);
-    const allowed = await new ExecutionLayer(registryHigh, logger, { autonomyService: makeAutonomyService(75) })
+    // At/above the threshold, band Gate C asks the escalation judge (#2159); it answers serving.
+    const review = vi.fn().mockResolvedValue({ ok: true, purpose: 'serving', speaksAsPrincipal: false, reason: 'stub verdict' });
+    const escalationJudge = { review, isEnabled: () => true } as unknown as EscalationJudge;
+    const allowed = await new ExecutionLayer(registryHigh, logger, { autonomyService: makeAutonomyService(75), escalationJudge })
       .invoke('contact-merge', {}, undefined, { taskMetadata });
     expect(allowed.success).toBe(true); // 75 >= 70 → auto-merge
+    expect(review).toHaveBeenCalledOnce();
   });
 
   it('a principal-bypass action initiated from a console-created task behaves as principal-originated (#1127)', async () => {

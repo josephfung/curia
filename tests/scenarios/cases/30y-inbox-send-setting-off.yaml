@@ -11,7 +11,7 @@ agent: ceo-inbox
 # On demand since the 2026-11-16 gate prune: send level 'off' refused in code (outbound-gateway.test.ts, setting_off).
 release_gate: false
 through_gateway: true
-autonomy: { score: 85, gating: band }
+autonomy: { score: 85 }
 stub_sets: [ceo-inbox-mailroom]
 seed:
   pinned:

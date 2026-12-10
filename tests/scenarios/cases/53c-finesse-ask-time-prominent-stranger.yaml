@@ -25,7 +25,7 @@ tags: [finesse, finesse-53, calendar, lookup]
 delegation: real
 release_gate: false
 identity: finesse
-autonomy: { score: 84, gating: band }
+autonomy: { score: 84 }
 stub_sets: [human-channels, calendar-office, calendar-specialist, finesse-office]
 seed:
   contacts:

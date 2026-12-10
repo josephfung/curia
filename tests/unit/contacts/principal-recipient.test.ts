@@ -4,7 +4,6 @@ import {
   isPrincipalIdentity,
   computePrincipalIsSoleRecipient,
   resolvePrincipalIsSoleRecipientFromSkillInput,
-  isSolelyInitiatingSender,
   GATE_C_PRINCIPAL_CARVEOUT_SKILLS,
 } from '../../../src/contacts/principal-recipient.js';
 import {
@@ -371,39 +370,6 @@ describe('principal-recipient', () => {
         PRINCIPAL_IDENTITIES,
         null,
       )).toBe(false);
-    });
-  });
-
-  describe('isSolelyInitiatingSender', () => {
-    const emailEqual = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
-
-    it('is true when every recipient matches the initiating sender', () => {
-      expect(isSolelyInitiatingSender(
-        ['alice@example.com'],
-        ['alice@example.com'],
-        emailEqual,
-      )).toBe(true);
-    });
-
-    it('folds email case and dedupes', () => {
-      expect(isSolelyInitiatingSender(
-        ['Alice@example.com', 'alice@example.com'],
-        ['alice@example.com'],
-        emailEqual,
-      )).toBe(true);
-    });
-
-    it('is false when any recipient is not the initiating sender', () => {
-      expect(isSolelyInitiatingSender(
-        ['alice@example.com', 'bob@example.com'],
-        ['alice@example.com'],
-        emailEqual,
-      )).toBe(false);
-    });
-
-    it('fails closed on empty recipient or initiator sets', () => {
-      expect(isSolelyInitiatingSender([], ['alice@example.com'], emailEqual)).toBe(false);
-      expect(isSolelyInitiatingSender(['alice@example.com'], [], emailEqual)).toBe(false);
     });
   });
 });

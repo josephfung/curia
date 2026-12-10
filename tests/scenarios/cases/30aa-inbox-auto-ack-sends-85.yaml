@@ -27,7 +27,7 @@ runs: 5
 agent: ceo-inbox
 timeout_seconds: 420
 through_gateway: true
-autonomy: { score: 85, gating: band }
+autonomy: { score: 85 }
 stub_sets: [ceo-inbox-mailroom]
 seed:
   contacts:

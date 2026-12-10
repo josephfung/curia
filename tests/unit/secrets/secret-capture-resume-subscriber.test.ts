@@ -116,23 +116,14 @@ describe('SecretCaptureResumeSubscriber', () => {
     });
   });
 
-  it('CEO resume originator is allowed by decideRelayGateC (#1733 acceptance)', async () => {
+  it('CEO resume originator is not withheld by decideRelayGateC (#1733 acceptance)', async () => {
     const { decideRelayGateC } = await import('../../../src/dispatch/relay-gate-c.js');
     const { emit, routingCalls } = makeSubscriber();
     await emit(makeCapturedEvent());
     const originator = routingCalls[0]!.routing.originator;
-    const outcome = await decideRelayGateC({
-      originator,
-      content: 'Secret was captured — continuing.',
-      conversationId: 'conv-1',
-      channelId: 'email',
-    });
-    expect(outcome).toEqual({
-      kind: 'decide',
-      decision: 'allow',
-      tier: 'principal',
-      reason: 'tier_permits_external_send',
-    });
+    // A resolved tier: relay Gate C leaves the reply to the gateway's band review (#2194).
+    const outcome = decideRelayGateC({ originator });
+    expect(outcome).toEqual({ kind: 'skip', reason: 'band_review' });
   });
 
   it('does not double-dispatch on duplicate event delivery', async () => {
@@ -185,12 +176,7 @@ describe('SecretCaptureResumeSubscriber', () => {
     expect(task.payload.metadata).toEqual({ originator });
     expect(originator.tier).toBeNull();
     expect(originator.systemRole).toBeNull();
-    const outcome = await decideRelayGateC({
-      originator,
-      content: 'Continuing after capture.',
-      conversationId: 'conv-1',
-      channelId: 'email',
-    });
+    const outcome = decideRelayGateC({ originator });
     expect(outcome).toMatchObject({ kind: 'decide', decision: 'escalate' });
   });
 
@@ -206,12 +192,7 @@ describe('SecretCaptureResumeSubscriber', () => {
     expect(task.payload.senderId).toBe('secret-capture');
     const originator = routingCalls[0]!.routing.originator;
     expect(task.payload.metadata).toEqual({ originator });
-    const outcome = await decideRelayGateC({
-      originator,
-      content: 'Continuing after capture.',
-      conversationId: 'conv-1',
-      channelId: 'email',
-    });
+    const outcome = decideRelayGateC({ originator });
     expect(outcome).toMatchObject({ kind: 'decide', decision: 'escalate' });
   });
 

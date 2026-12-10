@@ -62,7 +62,6 @@ function harness(opts: {
   match?: (msg: InboundForMatch) => Promise<OutreachLink | null>;
   updateTask?: TaskRepo['updateTask'];
   recipientEntries?: OutboundContextRow[];
-  gating?: 'band' | 'tier';
 } = {}) {
   const bus = new EventBus(createLogger('error'));
   const tasks: AgentTaskEvent[] = [];
@@ -83,7 +82,6 @@ function harness(opts: {
     contactResolver: resolver(opts.sender ?? 'unresolved'),
     outreachMatcher: { match },
     taskProgress: { updateTask },
-    ...(opts.gating ? { gating: opts.gating } : {}),
     ...(outboundContextService ? { outboundContextService } : {}),
   });
   dispatcher.register();
@@ -204,7 +202,7 @@ describe('Dispatcher outreach link (#2312)', () => {
   });
 
   it('a bounced reply\'s rewrite task keeps the link and the originator, so its review weighs the same authority (#2192)', async () => {
-    const h = harness({ sender: 'contact', gating: 'band' });
+    const h = harness({ sender: 'contact' });
     const relays: OutboundMessageEvent[] = [];
     h.bus.subscribe('outbound.message', 'channel', (e) => { relays.push(e as OutboundMessageEvent); });
     await sendEmail(h);

@@ -98,8 +98,9 @@ Migrate the copy if the dev database is behind `main`. The refusal prints the sa
   - `openrouter_api_key`, for the judge (`openai/gpt-4o` through OpenRouter) and for
     OpenRouter models such as the production standard tier;
   - `anthropic_api_key`, if you run an Anthropic model;
-  - for `through_gateway` cases, the key of the band-review judge's provider
-    (`escalation.judge.model`: `claude-haiku-5-5`, so `anthropic_api_key`, by default).
+  - the key of the escalation judge's provider (`escalation.judge.model`: `claude-haiku-5-5`,
+    so `anthropic_api_key`, by default). The agent-facing stack's Gate C calls the judge on
+    non-send tool calls too, so every case needs it, not only `through_gateway` ones.
     Band review without its judge holds every detected item, so the CLI refuses to start
     when a selected case is `through_gateway` and that key is missing, and a stack booted
     without the check errors each such run instead of scoring it;
@@ -397,7 +398,7 @@ known_failure: { issue: "#1234", reason: … }   # optional; reported, not gated
 stub_sets: [human-channels]               # optional; `defaults` always applies
 live_search: true                         # optional; web-search runs for real (Tavily credits)
 identity: style-brief-dry                 # optional; run-level office identity, see Style cases
-autonomy: { score: 84, gating: band }     # optional; this case's autonomy, see Per-case fixtures
+autonomy: { score: 84 }                   # optional; this case's autonomy, see Per-case fixtures
 through_gateway: true                     # optional; sends run production's review, see Sends through the gateway
 gated_tools: [calendar-create-event]      # optional, through_gateway only; these stubs answer only after the gates, see Gated stubs
 approval_channels: [email]                # optional, through_gateway only; the channels approvals may use, see Approval channels
@@ -749,7 +750,7 @@ All of them run under the `finesse` identity fixture (the principal's standing p
 a neutral tone that does not coach the behavior under test), so they run as a group, like the
 style cases. They delegate for real by default (decided on #2556): the coordinator then learns
 who someone is the way production does, and a draft a specialist writes in the principal's
-voice can be scored. Every case pins `autonomy: { score: 84, gating: band }` so an "ask first"
+voice can be scored. Every case pins `autonomy: { score: 84 }` so an "ask first"
 answer is not an artefact of the autonomy setting, and is `release_gate: false`.
 
 **Information levels.** Each case puts what Curia knows about the recipient at one level, so
@@ -847,27 +848,26 @@ merged stubs, `defaults` included, so an edit to a shared stub set refuses every
 
 ## Per-case fixtures: autonomy
 
-`autonomy: { score, gating }` runs a case at that autonomy score and gating (`tier`, or
-`band` as production's deployment runs, #2159): the band descriptions in the prompt, the
-ExecutionLayer's score-keyed gates, the content filter's tier-keyed rules and the
-Dispatcher's relay Gate C all follow it. The OutboundGateway's band review follows it too,
-for the sends that reach it: a `through_gateway` case's (see [Sends through the gateway](#sends-through-the-gateway)).
-Every other case stubs its sends. The stack lays it
-over the database's autonomy config in memory (`FixtureAutonomyService`,
+`autonomy: { score }` runs a case at that autonomy score: the band description in the
+prompt, the ExecutionLayer's score-keyed gates (A, B and band Gate C) and the OutboundGateway's
+band review, for the sends that reach it (a `through_gateway` case's; see [Sends through the
+gateway](#sends-through-the-gateway)), all follow it. Every other case stubs its sends. The
+stack lays it over the database's autonomy config in memory (`FixtureAutonomyService`,
 `src/startup/test-mode-stack.ts`). Nothing is written.
+
+Band gating is the only policy (#2194; the `gating` key this fixture once took is gone, and the
+loader refuses it). Both execution layers get the escalation judge, as production's does, so
+band Gate C asks it about a consequential non-send an outsider started, and about every
+medium-risk-or-higher non-send below 80. Stubbed tools still answer before Gate A (below), so
+those judge calls come from the case's real tools. Before #2194 the layer agents call ran the
+contact-tier Gate C instead, with no judge call, so results from before then are not
+comparable gate for gate (the setup hash changed for every case that pinned `gating`).
 
 Unlike `identity:`, it is the case's own (#2312). Each attempt enters its case's fixture
 (`runWithAutonomyFixture`, an `AsyncLocalStorage`) around everything it does: the bus
 delivers an event by awaiting every subscriber in the publisher's call chain, so the
-dispatcher, the turns and their tool calls all read it. The gateway, the content filter
-(through the gateway), the Dispatcher and the review ExecutionLayer read the gating from the
-autonomy config on each call, not at construction.
-
-The ExecutionLayer agents call reads the fixture's score but keeps its Gate C on tier gating,
-as before #2312, unless the case is `through_gateway` (`agentLayerAutonomy`,
-`src/startup/test-mode-stack.ts`). So a band fixture case that stubs its sends (25a–25n)
-runs tier Gate C, with no escalation-judge call, exactly as on `main`; only a through-gateway
-case's gates follow its fixture's band gating. So:
+dispatcher, the turns and their tool calls all read it. The gateway and both ExecutionLayers
+read the score from the autonomy config on each call, not at construction. So:
 
 - cases under different fixtures, and cases without one, run in the same suite run, at
   `--concurrency` beside each other;
@@ -876,14 +876,12 @@ case's gates follow its fixture's band gating. So:
 Inside each attempt the harness reads the autonomy config back before seeding. If the
 case's fixture is not what the stack reads, the run fails with "autonomy fixture not in
 force" (an errored run fails the gate). The header counts the fixture cases by fixture, the
-summary marks each one ("autonomy 74 (band gating)"), and the results record them under
+summary marks each one ("autonomy 74"), and the results record them under
 `caseAutonomy`.
 
-Without a fixture, a case reads the database's score and takes gating from
-`autonomy.gating` (so a curia-deploy `--overlay` gets band descriptions and band gates).
-The CLI reads that back after boot and prints it ("Autonomy in force"). Stubbed tools still
-answer before Gate A, so a case scores what the model chooses at that score, not
-production's refusal.
+Without a fixture, a case reads the database's score. The CLI reads that back after boot and
+prints it ("Autonomy in force"). Stubbed tools still answer before Gate A, so a case scores
+what the model chooses at that score, not production's refusal.
 
 ### Principal-involved scheduling (25a–25n)
 
@@ -1002,10 +1000,8 @@ principal's address as `from` and is a delivery like any other. It holds:
   dated by the run clock, the same instant `{{at:…}}` dates resolve against.
 
 **Autonomous sends** (#2474 PR 2). At `send_level: routine` or `all`, a send nobody asked for
-(the ceo-inbox triage agent's own) runs production's autonomous checks: band review, so the case
-needs `autonomy: { gating: band }` (the gateway reads it per send from the fixture; under tier
-it refuses with `no_band_review`, and the loader rejects the level without the fixture unless
-`principal_mailbox.expect_no_band_review: true` says that refusal is what the case tests); a draft Curia created in this task; the thread's
+(the ceo-inbox triage agent's own) runs production's autonomous checks: band review; a draft
+Curia created in this task; the thread's
 participants, List-Id and attachments; the thread's 24-hour cooldown. The fake mailbox serves
 `listMessages({ threadId })` from `threads` (below) plus the drafts on that thread, which carry
 the `DRAFT` folder the gateway drops. A message from the principal is filed in SENT, any other
@@ -1196,7 +1192,7 @@ principal's (`principal_org_domains`), so it never links by domain. The principa
 identities stay under `example.test`.
 
 **Cost.** Each through-gateway send calls the review's judges as production does: the
-escalation judge (Stage 2.5, or band review under band gating) and the content filter's
+escalation judge (band review) and the content filter's
 Stage 2 judge. Budget a few judge calls per send on top of the agents' own.
 
 ## A deployment's own agents

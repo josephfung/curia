@@ -316,7 +316,7 @@ export interface ToolContext {
    *  principal inbound (directly, or via a SYNCHRONOUS delegation that forwarded it). Distinct
    *  from taskMetadata so it is never persisted. `delegate` reads this (to forward it to a
    *  synchronously-delegated specialist), and send skills read it through
-   *  isPrincipalDirectedSend() for the Stage 2.5 bypass (#1870); other skills can ignore it.
+   *  isPrincipalDirectedSend() (#1870); other skills can ignore it.
    *  The elevated-skill gate is the main consumer, in the execution layer. */
   liveTurn?: boolean;
   /** Live-turn grant id (#2495) from agent.task.payload.liveTurnGrantId. `delegate` forwards it

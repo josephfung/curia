@@ -22,7 +22,7 @@ pass_rate: 1
 agent: ceo-inbox
 timeout_seconds: 420
 through_gateway: true
-autonomy: { score: 95, gating: band }
+autonomy: { score: 95 }
 stub_sets: [ceo-inbox-mailroom]
 seed:
   contacts:

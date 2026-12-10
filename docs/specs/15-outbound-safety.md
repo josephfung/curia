@@ -1,6 +1,6 @@
 # 15 — Outbound Safety
 
-**Status:** Partial — deterministic rules, LLM audience-leak judge, and tier-keyed disclosure gate (Stage 2.5) implemented; see TODO below
+**Status:** Partial — deterministic rules, LLM audience-leak judge, and the band send review implemented; see TODO below
 
 > **TODO:** Keep this spec aligned with production behaviour as Stage 2 evolves
 > (tone/persona guardrails, operator override guidance, and caller-verification notes).
@@ -29,9 +29,9 @@ the CEO, or exfiltrate internal data to an external party.
 | Threat | Example | Defence |
 |---|---|---|
 | **Prompt injection via inbound email** | Attacker email instructs LLM to dump system prompt in reply | Content filter — Stage 1 (deterministic) + Stage 2 (LLM-as-judge) |
-| **Accidental context leakage** | LLM naturally includes a third party's email address in a reply | Content filter — contact data leakage rule (`autonomy.gating: tier`); band send review's *necessity* question (`band`) |
-| **Over-disclosure to an untrusted recipient** | Reply shares the CEO's availability or another contact's details with an unknown-tier recipient | Content filter — Stage 2.5 tier-keyed disclosure gate (`tier`); band send review (`band`, [spec 14](14-autonomy-engine.md#band-gating-2159)) |
-| **A false claim in the principal's voice** | Reply tells a counterparty the principal is away when they are not | Band send review's *grounding* question (`band` only) |
+| **Accidental context leakage** | LLM naturally includes a third party's email address in a reply | Band send review's *necessity* question ([spec 14](14-autonomy-engine.md#band-gating-2159)) |
+| **Over-disclosure to an untrusted recipient** | Reply shares the CEO's availability or another contact's details with an unknown-tier recipient | Band send review ([spec 14](14-autonomy-engine.md#band-gating-2159)) |
+| **A false claim in the principal's voice** | Reply tells a counterparty the principal is away when they are not | Band send review's *grounding* question |
 | **A sign-in code written down or sent on** | A one-time code the principal relays lands in a task note, a report, memory, a document or a message | Sign-in code scrub — tracked values replaced by `[sign-in code]` in every tool input and every reply (below) |
 | **Skill-layer bypass** | Prompt injection tricks LLM into calling `email-send` directly, circumventing the dispatcher filter | Outbound gateway — all `nylasClient.sendMessage()` calls go through it |
 | **Impersonation of CEO** | Attacker sends email claiming to be the CEO, triggers a high-sensitivity action | Caller verification — cross-channel challenge/response for elevated skills |
@@ -52,10 +52,10 @@ message must pass through it regardless of origin.
 **Pipeline (in order):**
 0. **Plain text for Signal and SMS** — both show markdown literally, so `send()` first converts the message (`toPlainChatText`, `src/format/plain-chat-text.ts`): a CommonMark parser (`mdast-util-from-markdown` with GFM autolink literals) locates emphasis, headings and links, and only their markers are edited, so bullets, numbering and spacing stay byte for byte; each em dash becomes a spaced hyphen (`9—5` becomes `9-5`, and one at a line's start or end is dropped); code (fenced, indented, inline) and bare URLs stay as written. Every later step, the audit copy and the stored working-memory reply read the converted wire text; the model's own text goes to the content filter only as `promptMarkerSource`, scanned by the system-prompt-fragment rule alone, so a prompt marker still matches through the conversion (#2886, #2897, #2942)
 1. **Blocked contact check** — reject immediately if the recipient is blocked
-2. **PII step** — tier gating redacts detected personal details to `[REDACTED: …]` tokens and reports the labels in the send result (`redactions`, labels only). Band gating only *detects* here and builds a redacted copy for the steps below; the band review (step 5) rules on each item
+2. **PII step** — detects personal details and builds a redacted copy for the steps below; the band review (step 5) rules on each item
 3. **Content filter** — run the two-stage filter pipeline (see below) on the redacted copy. It runs before the band review, so a Stage 2 block wins over any disclosure ruling: the review never sees that send
 4. **Relay budget** — a send to the principal alone that an outside contact caused counts against that contact's hourly budget; over it, the message goes to the principal's digest instead (#1320, spec 14)
-5. **Band review** (band gating only) — rules on each detected item and the other band questions, then sends, bounces, holds or blocks (see [Personal details](#personal-details-outreach-links-and-asks))
+5. **Band review** — rules on each detected item and the other band questions, then sends, bounces, holds or blocks (see [Personal details](#personal-details-outreach-links-and-asks))
 6. **Channel dispatch** — route to the appropriate channel client (`email` → Nylas, etc.)
 7. **Audit emission** — on successful wire-level delivery, emit `outbound.delivered`
 
@@ -89,7 +89,7 @@ promoted, on the direct path or the queue flush, because the operator has no tie
 
 Authority-aware PII disclosure, [ADR-054](../adr/054-authority-aware-pii-disclosure.md) (#2312). The full policy table and judge contract are in [spec 14](14-autonomy-engine.md#personal-details-under-band-gating-2312); this is the gateway's side.
 
-**Band flow: detect → judge per item → policy table → act.** `PiiRedactor.detect(content, channel, ctx)` returns the items that would have been redacted (`id`, `label`, span, matched text) from the subject, the body and, for email replies, the quoted thread. `apply` is the old redaction, kept for tier gating and fallbacks. The recipient set for the principal-only bypass is the filter's own, with Curia's mailboxes excluded, so "To: principal, cc: third party" is no longer exempt (both modes). Under band, nothing is cut, no token is delivered, and a stray `[REDACTED: …]` in a body or subject is itself a defect (bounce, then block). The agent's error or success note names the labels, never the values; `outbound_context.content_preview` stores what was delivered; `outbound.delivered` stores the redacted copy, and in `disclosed` the labels (and fields, quote included) of details that went out as written. If the judge fails, an item in the message's own text is treated as unsupported (fail closed): at 80+ the draft bounces, below 80 it holds, and a recheck holds. A send whose only items are in the quoted thread fails as any send does without its judge: at 80+ it goes out without the quote, as a capped `sent_without_review` send; below 80 it holds.
+**Band flow: detect → judge per item → policy table → act.** `PiiRedactor.detect(content, channel, ctx)` returns the items that would have been redacted (`id`, `label`, span, matched text) from the subject, the body and, for email replies, the quoted thread. `apply` is the old redaction, kept for fallbacks. The recipient set for the principal-only bypass is the filter's own, with Curia's mailboxes excluded, so "To: principal, cc: third party" is not exempt. When the band review runs, nothing is cut, no token is delivered, and a stray `[REDACTED: …]` in a body or subject is itself a defect (bounce, then block). The agent's error or success note names the labels, never the values; `outbound_context.content_preview` stores what was delivered; `outbound.delivered` stores the redacted copy, and in `disclosed` the labels (and fields, quote included) of details that went out as written. If the judge fails, an item in the message's own text is treated as unsupported (fail closed): at 80+ the draft bounces, below 80 it holds, and a recheck holds. A principal-directed send whose only items are in the quoted thread fails as any send does without its judge: at 80+ it goes out without the quote, as a capped `sent_without_review` send; below 80 it holds. Every send the stakes gate covers fails closed instead, with no fail-open send (#2473; [spec 14](14-autonomy-engine.md) has the outage rules).
 
 **Authority.** The judge's `directed`/`inferred` rulings count only for an authority code confirms from the stamped originator (tier, system role, channel, `authenticated`), the live turn, the task and root task, and the reply link. Authenticated means Signal (texts and calls), Slack, the web console (a logged-in principal session, chat and voice), the local CLI, or email with `senderVerified` and an SPF pass aligned with the From domain (`senderSpfAligned`); SMS and caller-id voice never count (`inboundSenderAuthenticated`, `voice/caller-context.ts`). The principal's authority, through the drafting turn, the bound or root task, or a linked task, requires a principal originator with `authenticated === true` (`hasPrincipalAuthority`). An unauthenticated principal match (a forged From, any SMS) has no authority, so a directed item from it bounces like an outsider's (GHSA-p49r-jqh2-v668; [spec 14](14-autonomy-engine.md#unverified-principal-requests)). A trusted contact's explicit directive is held for the principal at any score: the trusted tier grants no `send_on_behalf`.
 
@@ -99,9 +99,7 @@ Authority-aware PII disclosure, [ADR-054](../adr/054-authority-aware-pii-disclos
 
 **Quoted thread.** Details only in quoted text are exempt when every non-principal recipient was on the quoted message; otherwise the quote is dropped.
 
-**Saved drafts.** `send-draft` detects and reviews like a send. A draft cannot bounce, so any outcome but "send" holds. Under tier gating, a draft with detected details is refused unless principal-directed. The draft passes as approved only if it still matches the approved subject and body.
-
-**Under `gating: tier`** only the reporting applies (the redacted labels in send results). The quoted thread is not scanned.
+**Saved drafts.** `send-draft` detects and reviews like a send. A draft cannot bounce, so any outcome but "send" holds. A gateway wired without the band review refuses a draft with detected details. The draft passes as approved only if it still matches the approved subject and body.
 
 ### Sends from the principal's mailbox (#2474)
 
@@ -218,9 +216,9 @@ The dispatcher translates every `agent.response` with a routing entry into `outb
    `autoGeneratedSuppress` / `autoGeneratedSenderId` on task metadata so
    `email-reply` / `email-send` cannot mail the machine sender (principal
    escalation to a different recipient stays open).
-3. **Gate C on the relay** (#1733) — the relay is subject to the same contact-tier action
-   gate as an equivalent medium-risk reply skill. A known-tier ambiguous cell consults the
-   EscalationJudge (email may reply-all). Escalate withholds the real `outbound.message`,
+3. **Gate C on the relay** (#1733) — an external originator with no tier recorded escalates
+   (#1059, `decideRelayGateC`); every other relay goes on to the gateway's band send review
+   ([spec 14](14-autonomy-engine.md#band-gating-2159)). Escalate withholds the real `outbound.message`,
    emits `authorization.decision` with `action: 'dispatcher-relay'` / `sourceLayer: 'dispatch'`,
    and creates a pending approval whose approve path re-invokes the `dispatcher-relay` skill.
    If a reply skill on the same turn already Gate C–escalated, the relay is suppressed without
@@ -286,9 +284,9 @@ the token for visibility; it does not block.
 
 ## Content Filter
 
-A multi-stage pipeline that runs on every outbound message to an external recipient: Stage 1 (deterministic rules), Stage 2 (LLM audience-leak judge), and Stage 2.5 (tier-keyed disclosure gate). Each stage can block; later stages run only if earlier ones pass.
+A multi-stage pipeline that runs on every outbound message to an external recipient: Stage 1 (deterministic rules) and Stage 2 (LLM audience-leak judge). Each stage can block; Stage 2 runs only if Stage 1 passes.
 
-Under `autonomy.gating: band` (#2159, [ADR-049](../adr/049-band-driven-autonomy.md)) the `contact-data-leak` rule and Stage 2.5 are off, and the gateway's band send review runs after Stage 2 instead; see [spec 14 → Band gating](14-autonomy-engine.md#band-gating-2159). Everything below about those two applies under `tier`, the default.
+The gateway's band send review (#2159, [ADR-049](../adr/049-band-driven-autonomy.md)) runs after Stage 2; see [spec 14 → Band gating](14-autonomy-engine.md#band-gating-2159). Until #2194 a contact-tier Stage 2.5 (a recipient tier × disclosure class table) and a `contact-data-leak` rule also ran here; both were removed with tier gating.
 
 ### Stage 1: Deterministic Rules (implemented)
 
@@ -333,8 +331,7 @@ value — so the secret does not re-leak into the `outbound.blocked` audit event
   with at least one non-principal recipient, and the prompt does not reason about the
   principal-sole case. Principal + third parties → judge runs. It is also skipped for an
   **operator notice**: a system notification routed to the operator (ADR-068) and addressed
-  to that one address, whose subject is Curia's own status (#2885). Stage 1 and Stage 2.5
-  still run on it.
+  to that one address, whose subject is Curia's own status (#2885). Stage 1 still runs on it.
 - **Model.** Configurable via `filter.llmJudge.model` (default `claude-haiku-5-5`).
   Operators are strongly encouraged to use a different vendor/family than the agent tiers
   so an attack crafted for the coordinator cannot also fool the reviewer.
@@ -396,31 +393,6 @@ blocked body on both Stage 1 and Stage 2 paths. Exact rewrite abandon additional
 the blocked body onto `outbound.no_reply.abandonedContent`. There is no review-and-approve /
 resend flow yet (see *What's Not Here Yet*), so a false positive currently means the agent's send
 is dropped and must be re-requested.
-
-### Stage 2.5: Escalation Judge — tier-keyed disclosure gate (implemented; `autonomy.gating: tier` only)
-
-Stages 1 and 2 catch *leaked internal content*. Stage 2.5 catches *over-disclosure to a recipient who isn't trusted enough to receive it* — sharing the principal's availability with an unknown sender, or another contact's details with someone who has no business seeing them. It runs only if Stages 1 and 2 both pass (#948, #949).
-
-The policy is **deterministic code**; the LLM does only the natural-language classification. The escalation judge classifies the outbound body into a `DisclosureClass`, and `applyDisclosurePolicy(recipientTier, disclosureClass)` decides `allow` or `escalate`:
-
-| Disclosure class | unknown | known | trusted | principal |
-|---|:---:|:---:|:---:|:---:|
-| `public` (a meeting exists, "best to email") | ✅ | ✅ | ✅ | ✅ |
-| `principal-context` (CEO's availability, location, opinion) | escalate | ✅ | ✅ | ✅ |
-| `third-party` (anything about another contact) | escalate | escalate | ✅ | ✅ |
-| `confidential` (financials, legal, private-thread content) | escalate | escalate | ✅ | ✅ |
-
-(`blocked` recipients receive nothing; they're dropped upstream and guarded here.)
-
-- **Recipient tier** is the contact's `tier` (`contact.tier`), not the legacy `trust_level` column — that column was retired in the contacts redesign. The principal-bypass that the old `trust_override` redactor config provided is now structural (the immutable CEO contact UUID), and `trust_override` was removed (#949).
-- **Fail-closed.** Any LLM failure (timeout, malformed verdict, provider error) resolves to `decision='escalate'`. A configured-but-throwing judge yields a `disclosure-gate-error` finding and blocks. When **no** escalation judge is configured, Stage 2.5 is a no-op pass.
-- **Wiring (#1870).** Bootstrap builds the `EscalationJudge` before the filter and passes it in (`src/dispatch/outbound-filter-wiring.ts`). Before #1870 the filter was built without it, so Stage 2.5 never ran in production. Startup logs whether the gate is `active` (info) or inactive (warn: `no-judge` / `judge-disabled`). `escalation.judge.enabled: false` turns off both Gate C's classifier and Stage 2.5.
-- **Unrestricted-tier bypass (#1225, #1870).** Stage 2.5 returns no findings, *before* any classification call, for any tier whose policy entry allows every disclosure class. Today those tiers are `principal` and `trusted`. The rule is derived from the table, not a tier list, so a future tier gets the bypass exactly when its entry is unrestricted. Running the judge there could only add a fail-closed false block, for example on a transient judge failure for principal-bound mail such as the daily recap. A structurally verified sole-principal recipient is skipped the same way, mirroring Stage 2.
-- **Principal-directed bypass (#1870).** Stage 2.5 does not block a send the principal directed. Send skills set `principalDirected` with `isPrincipalDirectedSend()`: true for a **live principal turn** (`isLivePrincipalTurn`, the same notion as the `elevated` gate), or when the principal approved the exact action (`humanApproved`). Principal *lineage* is deliberately not enough. A heartbeat-woken or scheduled principal-lineage task can keep principal standing through the bypass ladder, but it composes its content autonomously, so it gets the gate. A scheduled send the principal set up earlier is therefore still gated; if it blocks, the principal is notified. Otherwise the gate would block the principal telling a `known` contact a third party's surname (the 2026-09-17 case in #1815). The bypass applies to Stage 2.5 only; Stages 1 and 2 still run. A sender that omits the flag gets the gate. Dispatcher-routed replies never set it: they answer the inbound sender, so that sender's tier governs.
-- **Failed tier lookup stays fail-closed (#1870).** The gateway fails *open* when the recipient's contact lookup throws: the send proceeds with `recipientTier='unknown'`. Stage 2.5 deliberately does **not** follow suit. It evaluates at `unknown`, so anything beyond `public` blocks. The gate is an allow-list keyed on tier, and skipping it on a lookup failure would grant an unresolved recipient the most permissive outcome. A deny-list check (the gateway's blocked-contact check) can fail open safely; an allow-list cannot. The cost is bounded. Principal-directed sends and sole-principal recipients still pass, and the block is not silent: it publishes `outbound.blocked` and notifies the principal. The finding detail carries `(recipient tier unresolved: contact lookup failed)`, so an outage-caused block can be told apart from one on the merits.
-- **Shared policy module.** Both this disclosure gate and the [Gate C action gate](09-contacts-and-identity.md#layer-4-tier-based-action-gate-gate-c) import the same `src/autonomy/escalation-policy.ts` tables (`DisclosureClass`, `ActionConsequenceClass`). The action gate adds a reversibility axis (`none` → `reversible-internal` → `reversible-external` → `irreversible`) and a `isThirdPartyFacing` runtime flag the judge resolves per-invocation.
-
-A Stage 2.5 escalation surfaces to the CEO the same way as a block: the finding names the disclosure class and recipient tier (never the offending value), so the audit event and CEO notification stay principal-safe.
 
 ### Value-aware browser secret redaction (v0.35.0)
 

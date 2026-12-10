@@ -360,3 +360,51 @@ describe('CalendarCreateHoldHandler -- input validation', () => {
     expect(result.success).toBe(false);
   });
 });
+
+// ---------------------------------------------------------------------------
+// #2871: readable description, and no hold beyond the sweep's reach
+// ---------------------------------------------------------------------------
+
+describe('CalendarCreateHoldHandler -- description and lead limit (#2871)', () => {
+  const CONTACT_ID = '11111111-2222-4333-8444-555555555555';
+
+  it('describes who the hold is for, the subject, the release date and the refs', async () => {
+    vi.useFakeTimers({ now: new Date('2026-06-20T16:00:00Z'), toFake: ['Date'] });
+    try {
+      const createEvent = vi.fn().mockResolvedValue(makeCreatedEvent());
+      const ctx = makeCtx({ toggleValue: null, createEvent, subject: 'Coffee', sourceRef: 'msg-1' });
+      Object.assign(ctx.input, { threadRef: 'thr-1', contactId: CONTACT_ID });
+      Object.assign(ctx, {
+        contactService: { getContact: vi.fn().mockResolvedValue({ displayName: 'Pat Example' }) },
+        timezone: 'America/Toronto',
+      });
+
+      await new CalendarCreateHoldHandler().execute(ctx);
+
+      const description = (createEvent.mock.calls[0] as [string, { description: string }])[1].description;
+      expect(description).toBe([
+        'Tentative hold placed by Curia while offering times to Pat Example for "Coffee".',
+        'Released automatically when one of the offered times is booked, or on Sunday, June 28, 2026 if none is.',
+        'Curia ref: msg-1 · thread thr-1',
+      ].join('\n'));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('places no hold more than 60 days out, without failing the offer', async () => {
+    const createEvent = vi.fn();
+    const ctx = makeCtx({ toggleValue: null, createEvent });
+    const start = Date.now() + 61 * 86_400_000;
+    Object.assign(ctx.input, { start: new Date(start).toISOString(), end: new Date(start + 3_600_000).toISOString() });
+
+    const result = await new CalendarCreateHoldHandler().execute(ctx);
+
+    expect(result.success).toBe(true);
+    expect(createEvent).not.toHaveBeenCalled();
+    if (result.success) {
+      expect(result.data).toMatchObject({ held: false, holdEventId: null });
+      expect((result.data as { reason: string }).reason).toContain('60 days');
+    }
+  });
+});

@@ -8,9 +8,20 @@
 // from the DB or Nylas layers. It operates only on plain values so it can be
 // tested without mocks and imported by any layer that needs to identify holds.
 
+import { isNonOrgDomain } from '../../contacts/non-org-domains.js';
+
 // The metadata key that marks a Nylas event as a Curia hold.
 // Stored as a string 'true' because Nylas metadata values must be strings.
 export const CURIA_HOLD_KEY = 'curia-hold';
+
+/** Days an unbooked hold stays before the sweep releases it (its default `maxAgeDays`). */
+export const HOLD_MAX_AGE_DAYS = 7;
+
+/**
+ * How far ahead a hold may be placed. The sweep lists this far forward, so every hold
+ * Curia places is in its window and the age limit applies however far out the slot is.
+ */
+export const HOLD_MAX_LEAD_DAYS = 60;
 
 const HOLD_TITLE_PREFIX_RE = /^hold\s*\(tbc\)\s*:\s*/i;
 const REPLY_PREFIX_RE = /^(re|fw|fwd)\s*:\s*/i;
@@ -63,6 +74,34 @@ export function buildHoldMetadata(opts: {
     base['contact-domain'] = contactDomain;
   }
   return base;
+}
+
+/**
+ * The readable description put on a hold, so the principal (and an agent reading
+ * calendar-list-events) can see why it exists and when it goes. Release logic never
+ * reads it: matching uses metadata only (#1196).
+ *
+ * @param opts.releaseDate  The automatic release date, already formatted as the principal's local date
+ */
+export function buildHoldDescription(opts: {
+  contactName?: string;
+  subject?: string;
+  releaseDate: string;
+  sourceRef?: string;
+  threadRef?: string;
+}): string {
+  const to = opts.contactName ? ` to ${opts.contactName}` : '';
+  const about = opts.subject ? ` for "${opts.subject}"` : '';
+  const lines = [
+    `Tentative hold placed by Curia while offering times${to}${about}.`,
+    `Released automatically when one of the offered times is booked, or on ${opts.releaseDate} if none is.`,
+  ];
+  const refs = [
+    opts.sourceRef ? opts.sourceRef : null,
+    opts.threadRef ? `thread ${opts.threadRef}` : null,
+  ].filter((r): r is string => r !== null);
+  if (refs.length > 0) lines.push(`Curia ref: ${refs.join(' · ')}`);
+  return lines.join('\n');
 }
 
 // ---------------------------------------------------------------------------
@@ -121,6 +160,8 @@ export interface HoldLike {
 export interface ConversationRef {
   sourceRef?: string;
   threadRef?: string;
+  /** Read from a hold that has a thread-ref but no source-ref: it matches only holds with no source-ref either. */
+  fromSourcelessHold?: boolean;
 }
 
 export function normalizeContactDomain(value?: string): string | null {
@@ -215,11 +256,20 @@ export function matchHoldCandidate<T extends HoldLike>(
 
 /**
  * Return true when a hold shares the recovered conversation ref via an exact
- * `source-ref` or `thread-ref` metadata match.
+ * `source-ref` or `thread-ref` metadata match. When both the ref and the hold carry a
+ * `source-ref`, that is the offer's identity and decides alone: two offers in one email
+ * thread share a `thread-ref` but not a `source-ref`. A ref that names a `source-ref`
+ * matches only holds carrying that same one: a hold with none may belong to another offer
+ * in the thread, so it is left for the sweep (fail closed). A ref with no `source-ref`
+ * (the caller knows only the thread) matches by `thread-ref`. A ref read from a hold that
+ * has no `source-ref` (`fromSourcelessHold`) matches only holds that have none either: a hold
+ * carrying its own `source-ref` is known to belong to a different offer in the thread.
  */
 export function holdSharesConversationRef(hold: HoldLike, ref: ConversationRef): boolean {
   if (!isHoldEvent(hold)) return false;
-  if (ref.sourceRef && hold.metadata?.['source-ref'] === ref.sourceRef) return true;
+  const holdSource = hold.metadata?.['source-ref'];
+  if (ref.sourceRef) return holdSource === ref.sourceRef;
+  if (ref.fromSourcelessHold && holdSource) return false;
   if (ref.threadRef && hold.metadata?.['thread-ref'] === ref.threadRef) return true;
   return false;
 }
@@ -232,7 +282,7 @@ export function extractConversationRef(hold: HoldLike): ConversationRef | null {
   const sourceRef = hold.metadata?.['source-ref'];
   const threadRef = hold.metadata?.['thread-ref'];
   if (!sourceRef && !threadRef) return null;
-  return { sourceRef, threadRef };
+  return sourceRef ? { sourceRef, threadRef } : { threadRef, fromSourcelessHold: true };
 }
 
 /**
@@ -301,6 +351,96 @@ export function findHoldsForConversationRelease<T extends HoldLike>(
   const ref = recoverConversationRef(events, criteria);
   if (!ref) return [];
   return findHoldsByConversationRef(events, ref);
+}
+
+export interface ParticipantLike {
+  email?: string | null;
+  status?: string | null;
+}
+
+/**
+ * Return true when the offer this hold belongs to was booked some other way: a
+ * non-hold event overlaps the hold and has the hold's contact among its attendees.
+ * Covers a counterpart's invite accepted outside Curia and a meeting booked by hand.
+ *
+ * The contact is matched by `contactEmails` (the addresses of the hold's `contact-id`)
+ * when there are any, else by the hold's `contact-domain`. With neither, nothing
+ * matches. An attendee who declined does not count, nor does one of `ownAddresses` (the
+ * principal's): for an offer to a colleague the domain is the principal's own, and the
+ * principal attends nearly every event on their calendar.
+ *
+ * Only a meeting the principal is committed to counts: one of `ownAddresses` organised it
+ * or accepted it, or it names neither an organizer nor the principal (their own entry), as
+ * calendar-list-events judges attendance. An unanswered invite from outside, naming the
+ * contact, does not release the offer.
+ */
+export function isHoldBookedElsewhere(
+  hold: HoldLike,
+  events: ReadonlyArray<HoldLike & { organizerEmail?: string | null; status?: string | null; participants?: readonly ParticipantLike[] | null }>,
+  contactEmails: ReadonlySet<string>,
+  ownAddresses: ReadonlySet<string> = new Set(),
+): boolean {
+  if (!isHoldEvent(hold) || hold.startTime === null || hold.endTime === null) return false;
+  return events.some((e) => {
+    if (isHoldEvent(e) || e.status === 'cancelled' || e.startTime === null || e.endTime === null) return false;
+    if (!eventsOverlap(hold.startTime!, hold.endTime!, e.startTime, e.endTime)) return false;
+    const organizer = e.organizerEmail?.trim().toLowerCase();
+    const own = (e.participants ?? []).filter((p) => ownAddresses.has(p.email?.trim().toLowerCase() ?? ''));
+    const committed = (organizer !== undefined && organizer !== '' && ownAddresses.has(organizer))
+      || own.some((p) => p.status === 'yes')
+      || (!organizer && own.length === 0);
+    if (!committed) return false;
+    // The counterpart may be listed only as the organizer (providers normalise it apart from
+    // the participants), so the organizer is matched like an attendee who has not declined.
+    const counterparts = [
+      ...(organizer ? [{ email: organizer, status: null as string | null | undefined }] : []),
+      ...(e.participants ?? []),
+    ];
+    return counterparts.some((p) => {
+      const email = p.email?.trim().toLowerCase();
+      return Boolean(email) && p.status !== 'no' && !ownAddresses.has(email!) && isHoldContact(hold, email!, contactEmails);
+    });
+  });
+}
+
+/**
+ * Return true when `email` is the hold's contact: one of `contactEmails` (the addresses of
+ * the hold's `contact-id`) when there are any, else an address at the hold's
+ * `contact-domain`. With neither, nothing is.
+ */
+export function isHoldContact(
+  hold: HoldLike,
+  email: string,
+  contactEmails: ReadonlySet<string>,
+  sharedDomain: (domain: string) => boolean = isNonOrgDomain,
+): boolean {
+  const address = email.trim().toLowerCase();
+  if (contactEmails.size > 0) return contactEmails.has(address);
+  // A domain-only hold matches by organisation, so a webmail or otherwise shared domain
+  // (which names no one organisation) never matches.
+  const domain = normalizeContactDomain(hold.metadata?.['contact-domain']);
+  return domain !== null && !sharedDomain(domain) && normalizeContactDomain(address) === domain;
+}
+
+/**
+ * Return true when `email` anchors the hold's conversation to a booked meeting: the hold's
+ * contact, or someone at the contact's organisation (an assistant's offer is held for the
+ * assistant, while the executive they book for is the invitee). The organisation is the
+ * hold's `contact-domain` and the domains of the contact's own addresses. A domain for which
+ * `sharedDomain` is true (the principal's own, a webmail provider) names no one organisation,
+ * so it never anchors.
+ */
+export function isHoldAnchor(
+  hold: HoldLike,
+  email: string,
+  contactEmails: ReadonlySet<string>,
+  sharedDomain: (domain: string) => boolean,
+): boolean {
+  if (isHoldContact(hold, email, contactEmails, sharedDomain)) return true;
+  const domain = normalizeContactDomain(email);
+  if (domain === null || sharedDomain(domain)) return false;
+  const holdDomains = [hold.metadata?.['contact-domain'], ...contactEmails].map((v) => normalizeContactDomain(v));
+  return holdDomains.includes(domain);
 }
 
 export function findMatchingHolds<T extends HoldLike>(
