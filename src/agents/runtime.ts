@@ -2198,7 +2198,8 @@ export class AgentRuntime {
       const idx = target.findIndex(
         (m) => m.role === 'system' && typeof m.content === 'string' && m.content.startsWith(RECIPIENT_CONTEXT_HEADING),
       );
-      const message: Message = { role: 'system', content: built.block };
+      // After history, like the turn-start block: `extended`, not the cached prefix (#2831).
+      const message: Message = { role: 'system', content: built.block, cacheSegment: 'extended' };
       if (idx >= 0) target[idx] = message;
       else target.push(message);
     };
@@ -2367,7 +2368,10 @@ export class AgentRuntime {
         ? bullpenIdxInPerTurn
         : perTurnSystemMessages.length
     );
-    messages.push(...perTurnSystemMessages);
+    // `extended` cache segment (#2831): on Anthropic, which lifts every system
+    // row into one cached block, a change in these rows would otherwise re-write
+    // the stable prefix too.
+    messages.push(...perTurnSystemMessages.map((m): Message => ({ ...m, cacheSegment: 'extended' })));
     messages.push({ role: 'user', content: userMessageContent });
 
     const maybeAppendCheckpointBudgetNudge = (target: Message[] = messages): void => {
@@ -4342,7 +4346,7 @@ export class AgentRuntime {
         // the top of a now-much-longer messages array. Only fall back to
         // bullpenInsertAt on the initial injection (no prior message existed).
         const insertAt = existingIdx !== -1 ? existingIdx : bullpenInsertAt;
-        messages.splice(insertAt, 0, { role: 'system', content: newBlock });
+        messages.splice(insertAt, 0, { role: 'system', content: newBlock, cacheSegment: 'extended' });
       }
     } catch (err) {
       // A Bullpen refresh failure must not abort the task. Log and continue —

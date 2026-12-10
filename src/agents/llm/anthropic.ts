@@ -25,7 +25,7 @@ import type {
   ToolUseBlock,
   UserMessageParam,
 } from '@anthropic-ai/sdk/resources/messages/messages.js';
-import type { LLMProvider, LLMReasoning, LLMResponse, LLMStreamEvent, LLMUsage, LLMCallProvenance, Message, ReasoningContent, ToolCall, ToolDefinition, ToolResult } from './provider.js';
+import type { LLMProvider, LLMReasoning, LLMResponse, LLMStreamEvent, LLMUsage, LLMCallProvenance, Message, ReasoningContent, SystemCacheSegment, ToolCall, ToolDefinition, ToolResult } from './provider.js';
 import type { Logger } from '../../logger.js';
 import { classifyError } from '../../errors/classify.js';
 import type { ModelRegistry } from './model-registry.js';
@@ -141,9 +141,11 @@ export class AnthropicProvider implements LLMProvider {
     //
     // The runtime injects multiple role:'system' entries into the messages array
     // (main system prompt, sender context block, bullpen context block). We
-    // concatenate them all here so none are silently dropped.
-    const systemContent = messages
-      .filter((m) => m.role === 'system')
+    // concatenate them all here so none are silently dropped, one block per
+    // cache segment (#2831). Unmarked messages are all `base`, giving the single
+    // block this always sent.
+    const systemText = (segment: SystemCacheSegment): string => messages
+      .filter((m) => m.role === 'system' && (m.cacheSegment ?? 'base') === segment)
       .map((m) => {
         if (typeof m.content !== 'string') {
           // System messages must be plain strings. ContentBlock[] in a system role
@@ -159,6 +161,17 @@ export class AnthropicProvider implements LLMProvider {
       })
       .filter(Boolean)
       .join('\n\n');
+    // `base` and `extended` each end in a cache_control breakpoint; `uncached`
+    // follows both with none, so a change there never invalidates them. With
+    // the tool-list breakpoint that is at most three of Anthropic's four.
+    const systemBlocks: TextBlockParam[] = [];
+    for (const segment of ['base', 'extended', 'uncached'] as const) {
+      const text = systemText(segment);
+      if (!text) continue;
+      systemBlocks.push(segment === 'uncached'
+        ? { type: 'text' as const, text }
+        : { type: 'text' as const, text, cache_control: { type: 'ephemeral' as const } });
+    }
 
     // Prefer the explicit model param; fall back to options.model for backward compatibility.
     // No default: the runtime always provides model via resolvedModel, so a missing model
@@ -243,13 +256,9 @@ export class AnthropicProvider implements LLMProvider {
     const createParams: Anthropic.Messages.MessageCreateParamsNonStreaming = {
       model,
       max_tokens: callerMaxTokens !== undefined ? Math.min(callerMaxTokens, modelMaxTokens) : modelMaxTokens,
-      // Wrap the concatenated system string in a TextBlockParam array with a
-      // cache_control breakpoint. This tells Anthropic to cache everything up
-      // to this block, saving ~5K tokens of system prompt cost on repeat calls.
-      // Omit the key entirely when there is no system content (same as before).
-      system: systemContent
-        ? [{ type: 'text' as const, text: systemContent, cache_control: { type: 'ephemeral' as const } } satisfies TextBlockParam]
-        : undefined,
+      // The system blocks built above, cached up to their last breakpoint.
+      // Omit the key entirely when there is no system content.
+      system: systemBlocks.length > 0 ? systemBlocks : undefined,
       messages: conversationMessages,
     };
 
@@ -334,6 +343,10 @@ export class AnthropicProvider implements LLMProvider {
       // the inferred type and makes required fields optional, breaking assignability.
       mappedTools[mappedTools.length - 1]!.cache_control = { type: 'ephemeral' as const };
       createParams.tools = mappedTools;
+      // Tools listed but not callable (see the provider interface's options).
+      // A tool_choice change keeps the tools and system caches, so such a call
+      // still shares its cached prefix with calls that may use the tools (#2831).
+      if (options?.toolChoice === 'none') createParams.tool_choice = { type: 'none' };
     }
 
     // Prefix guard (ADR-048 §1). On a model whose thinking is bound to the

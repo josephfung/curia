@@ -84,10 +84,28 @@ export interface ReasoningContent {
 
 export type ContentBlock = TextContent | ToolUseContent | ToolResultContent | ImageContent | ReasoningContent;
 
+/**
+ * Where a system message sits relative to the prompt-cache breakpoints (#2831).
+ * A provider with block-level breakpoints (Anthropic) reuses a cache entry only
+ * when everything up to a breakpoint is byte-identical, so content that changes
+ * between requests must sit after the breakpoints:
+ * - `base` (default): fixed for the conversation. Joined into the first system
+ *   block, which carries a breakpoint.
+ * - `extended`: fixed most of the time, but may appear, drop out or change
+ *   between requests (e.g. context read fresh each turn). Its own block with its
+ *   own breakpoint, so a change re-writes only this block, not `base`.
+ * - `uncached`: changes between requests (the clock, per-turn state). Sent after
+ *   every breakpoint and never cached.
+ * Providers without breakpoints ignore it.
+ */
+export type SystemCacheSegment = 'base' | 'extended' | 'uncached';
+
 export interface Message {
   role: 'system' | 'user' | 'assistant';
   /** Plain string for simple messages, or an array of content blocks for tool-use turns */
   content: string | ContentBlock[];
+  /** System messages only: see SystemCacheSegment. Omitted means `base`. */
+  cacheSegment?: SystemCacheSegment;
 }
 
 export interface LLMUsage {
@@ -248,6 +266,9 @@ export interface LLMProvider {
   // temperature, etc.) that don't belong in the common interface.
   // `tools` lists available tools the LLM may call; `toolResults` carries
   // results back to the LLM after the caller has executed a tool_use response.
+  // `options.toolChoice: 'none'` sends `tools` but forbids calling them, so a
+  // call keeps the cached tools prefix of calls that do use them (#2831).
+  // Anthropic and OpenRouter honor it; Bedrock ignores it.
   chat(params: {
     messages: Message[];
     tools?: ToolDefinition[];

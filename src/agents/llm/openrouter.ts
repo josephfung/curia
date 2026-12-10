@@ -658,6 +658,8 @@ export class OpenRouterProvider implements LLMProvider {
           parameters: t.input_schema as OpenAI.FunctionParameters,
         },
       }));
+      // Tools listed but not callable (see the provider interface's options, #2831).
+      if (options?.toolChoice === 'none') createParams.tool_choice = 'none';
     }
 
     // Honor an optional AbortSignal passed via options.signal so callers can

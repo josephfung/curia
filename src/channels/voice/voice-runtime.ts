@@ -327,11 +327,10 @@ export function formatPrioritiesPromptBlock(content: string): string | null {
 }
 
 /**
- * Assemble the per-turn system prompt for a spoken turn. Static sections come
- * first and the (per-minute changing) time block last, so provider prompt
- * caching keeps a stable prefix across turns. Pure — callers resolve/guard the
- * dynamic parts (identity compile, roster lookup, outbound context, time
- * formatting) themselves.
+ * Inputs to the per-turn system prompt for a spoken turn (see
+ * buildVoiceSystemPromptParts for how they are cached). The builders are pure:
+ * callers resolve/guard the dynamic parts (identity compile, roster lookup,
+ * outbound context, time formatting) themselves.
  *
  * Shared guardrails (ADR-038) are composed from `src/agents/prompts/` — do not
  * copy-paste coordinator YAML lines here.
@@ -348,7 +347,7 @@ export function formatPrioritiesPromptBlock(content: string): string | null {
  * non-principal audience. The principal's priorities document is likewise
  * principal-only, read once per call (#2363). See ADR-037 Consequences and ADR-038.
  */
-export function buildVoiceSystemPrompt(parts: {
+export interface VoiceSystemPromptInput {
   /** Compiled office identity/persona block; omitted when null/empty. */
   identityBlock?: string | null;
   /** Specialist roster body ("- @name: description" lines); enables delegation guidance. */
@@ -364,14 +363,14 @@ export function buildVoiceSystemPrompt(parts: {
   timeContextBlock?: string | null;
   /**
    * The principal's priorities (#2363), read once per session. Fixed for the
-   * call, so it sits ahead of the per-turn blocks. Callers must already have
-   * gated this on liveTurn, and leave it out of the greeting.
+   * call, so it is cached, in its own segment because the greeting leaves it
+   * out. Callers must already have gated this on liveTurn.
    */
   prioritiesBlock?: string | null;
   /**
    * Loaded and queued agendas for this call (#2322). Omitted or null keeps the
-   * prompt byte-identical to a call with no agendas. Sits immediately before
-   * the time block so the static prefix stays cacheable.
+   * prompt byte-identical to a call with no agendas. Per-turn: notes and agenda
+   * state change during the call.
    */
   agendaBlock?: string | null;
   /**
@@ -379,7 +378,24 @@ export function buildVoiceSystemPrompt(parts: {
    * cannot silently default to principal framing (#1598).
    */
   audience: { liveTurn: boolean; displayName?: string | null };
-}): string {
+}
+
+/**
+ * The voice system prompt split by prompt-cache segment (#2831, see
+ * SystemCacheSegment). One joined block cached it badly on Anthropic: the clock
+ * changes every minute, and outbound-context ages and the agenda change during
+ * the call, so the first turn after any change re-wrote ~10k cached tokens.
+ */
+export interface VoiceSystemPromptParts {
+  /** Fixed for the call, and the same in the greeting as in later turns. */
+  base: string;
+  /** Read once per call, but absent from the greeting (the priorities). */
+  extended: string | null;
+  /** Changes between turns: outbound context, agenda and notes, the clock. */
+  uncached: string | null;
+}
+
+export function buildVoiceSystemPromptParts(parts: VoiceSystemPromptInput): VoiceSystemPromptParts {
   const sections: string[] = [];
   if (parts.identityBlock) sections.push(parts.identityBlock);
   sections.push(buildVoiceSystemAddendum(parts.audience));
@@ -396,13 +412,44 @@ export function buildVoiceSystemPrompt(parts: {
       VOICE_DELEGATION_GUIDANCE + '\n\n## Available Specialists\n' + parts.specialistRoster,
     );
   }
-  if (parts.prioritiesBlock) sections.push(parts.prioritiesBlock);
-  // Dynamic suffix: outbound context then time. Time stays last so the static
-  // prefix (+ identity/roster) remains provider-cacheable across turns.
-  if (parts.outboundContextBlock) sections.push(parts.outboundContextBlock);
-  if (parts.agendaBlock) sections.push(parts.agendaBlock);
-  if (parts.timeContextBlock) sections.push(parts.timeContextBlock);
-  return sections.join('\n\n');
+  // Per-turn suffix: outbound context, agenda, then time. Kept in this order,
+  // after everything cached, so a provider that caches any matching prefix
+  // (OpenRouter models) still reuses the start.
+  const perTurn: string[] = [];
+  if (parts.outboundContextBlock) perTurn.push(parts.outboundContextBlock);
+  if (parts.agendaBlock) perTurn.push(parts.agendaBlock);
+  if (parts.timeContextBlock) perTurn.push(parts.timeContextBlock);
+  return {
+    base: sections.join('\n\n'),
+    extended: parts.prioritiesBlock || null,
+    uncached: perTurn.length > 0 ? perTurn.join('\n\n') : null,
+  };
+}
+
+/** The whole voice system prompt as one string, in the order a turn sends it. */
+export function buildVoiceSystemPrompt(parts: VoiceSystemPromptInput): string {
+  const { base, extended, uncached } = buildVoiceSystemPromptParts(parts);
+  return [base, extended, uncached].filter(Boolean).join('\n\n');
+}
+
+/**
+ * The system messages of a voice turn, each in its cache segment. The recent
+ * history with this contact is re-read every turn and dropped on a timeout, so
+ * it joins the priorities in `extended`, where a change re-writes only that
+ * block. `turnInstruction` (the greeting's) is per-turn, so the greeting and
+ * the next turn share the cached `base` block.
+ */
+export function voiceSystemMessages(
+  prompt: VoiceSystemPromptParts,
+  contactRecent: string | null,
+  turnInstruction?: string,
+): Message[] {
+  const uncached = [prompt.uncached, turnInstruction].filter(Boolean).join('\n\n');
+  const messages: Message[] = [{ role: 'system', content: prompt.base }];
+  if (contactRecent) messages.push({ role: 'system', content: contactRecent, cacheSegment: 'extended' });
+  if (prompt.extended) messages.push({ role: 'system', content: prompt.extended, cacheSegment: 'extended' });
+  if (uncached) messages.push({ role: 'system', content: uncached, cacheSegment: 'uncached' });
+  return messages;
 }
 
 /** Transport optionally advertises its negotiated sample rates for STT/TTS. */
@@ -1491,12 +1538,17 @@ export class VoiceRuntime {
       /** Cross-conversation recall block. Omitted when the caller loaded history itself and passed null. */
       contactRecent?: string | null;
       assembleMessages: (ctx: {
-        systemPrompt: string;
+        systemPrompt: VoiceSystemPromptParts;
         priorHistory: Message[];
         contactRecent: string | null;
       }) => Message[];
-      /** Wire coordinator tools + filler (user turns). Greeting passes false. */
-      withTools: boolean;
+      /**
+       * `callable` wires the coordinator tools and filler (user turns). `listed`
+       * sends the same tool list but forbids calls (the greeting): Anthropic
+       * caches tools ahead of the system prompt, so a greeting without them could
+       * never share its cached prefix with the turns after it (#2831).
+       */
+      tools: 'callable' | 'listed';
       /** The user turn's inbound.message id, passed to the tool bridge for audit (#1968). */
       turnEventId?: string;
       /**
@@ -1607,10 +1659,10 @@ export class VoiceRuntime {
       let invokeTool: ((call: ToolCall) => Promise<{ content: string; is_error?: boolean }>) | undefined;
       let onFiller: ((text: string) => Promise<void>) | undefined;
 
-      if (opts.withTools) {
-        tools = this.toolBridge
-          ? this.toolBridge.resolveVoiceTools()
-          : (this.config.resolveVoiceTools ? this.config.resolveVoiceTools() : this.config.tools);
+      tools = this.toolBridge
+        ? this.toolBridge.resolveVoiceTools()
+        : (this.config.resolveVoiceTools ? this.config.resolveVoiceTools() : this.config.tools);
+      if (opts.tools === 'callable') {
 
         const turnDateResolveTracker = new TurnDateResolveTracker();
         invokeTool = this.toolBridge
@@ -1670,6 +1722,7 @@ export class VoiceRuntime {
         logger: this.log,
         turnKind: opts.turnKind,
         tools,
+        ...(opts.tools === 'listed' ? { toolChoice: 'none' as const } : {}),
         invokeTool,
         onFiller,
         onSpeechText,
@@ -1763,18 +1816,15 @@ export class VoiceRuntime {
       ttfaLogKey: 'voice.greeting_ttfa_ms',
       ttfaLogMessage: 'voice greeting time-to-first-audio',
       failureLogMessage: 'voice greeting turn failed',
-      // No tools — keep the open short and latency-tight; outbound context is
-      // already in the system prompt when present.
-      withTools: false,
+      // Tools listed, never called: keep the open short and latency-tight
+      // (outbound context is already in the system prompt when present), while
+      // the request keeps the later turns' cached prefix.
+      tools: 'listed',
       assembleMessages: ({ systemPrompt, priorHistory, contactRecent }) => [
-        {
-          role: 'system',
-          content: `${systemPrompt}\n\n${buildVoiceGreetingInstruction({
-            liveTurn: session.caller.liveTurn,
-            displayName: session.caller.displayName,
-          })}`,
-        },
-        ...(contactRecent ? [{ role: 'system' as const, content: contactRecent }] : []),
+        ...voiceSystemMessages(systemPrompt, contactRecent, buildVoiceGreetingInstruction({
+          liveTurn: session.caller.liveTurn,
+          displayName: session.caller.displayName,
+        })),
         ...priorHistory,
         { role: 'user', content: VOICE_GREETING_USER_MESSAGE },
       ],
@@ -2020,7 +2070,7 @@ export class VoiceRuntime {
    * never abort the spoken turn) and assemble the per-turn system prompt.
    * Mirrors AgentRuntime.processTask's guard-and-omit pattern for the same blocks.
    */
-  private async buildTurnSystemPrompt(session: ActiveSession, turnKind: 'greeting' | 'user'): Promise<string> {
+  private async buildTurnSystemPrompt(session: ActiveSession, turnKind: 'greeting' | 'user'): Promise<VoiceSystemPromptParts> {
     let identityBlock: string | null = null;
     if (this.toolBridge?.identityBlock) {
       try {
@@ -2112,7 +2162,7 @@ export class VoiceRuntime {
       }
     }
 
-    return buildVoiceSystemPrompt({
+    return buildVoiceSystemPromptParts({
       identityBlock,
       specialistRoster,
       outboundContextBlock,
@@ -2476,7 +2526,7 @@ export class VoiceRuntime {
       failureLogMessage: 'voice turn failed',
       priorHistory: turnContext.history,
       contactRecent: turnContext.contactRecent,
-      withTools: true,
+      tools: 'callable',
       turnEventId,
       turnGap,
       controller,
@@ -2515,8 +2565,7 @@ export class VoiceRuntime {
         });
       },
       assembleMessages: ({ systemPrompt, priorHistory: prior, contactRecent }) => [
-        { role: 'system', content: systemPrompt },
-        ...(contactRecent ? [{ role: 'system' as const, content: contactRecent }] : []),
+        ...voiceSystemMessages(systemPrompt, contactRecent),
         ...prior,
         userMessage,
       ],
