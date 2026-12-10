@@ -963,6 +963,12 @@ export class AgentRuntime {
     }
   }
 
+  /**
+   * Each running task's action record (#2914), shared with the outer error boundary: a throw
+   * after a side effect (a failed final INSERT) must still report what the turn already did.
+   */
+  private readonly turnActionLinesByTask = new Map<string, string[]>();
+
   private recordTaskEnded(taskEventId: string): void {
     const registry = this.config.turnActivity;
     if (!registry) return;
@@ -1026,11 +1032,17 @@ export class AgentRuntime {
         this.config.logger.error({ err: publishErr }, 'Failed to publish agent.error');
       }
       try {
-        await this.sendErrorResponse(taskEvent, agentErr);
+        const actionLines = this.turnActionLinesByTask.get(taskEvent.id);
+        await this.sendErrorResponse(
+          taskEvent,
+          agentErr,
+          actionLines && { failedSkills: [], failedSkillsOmittedRef: { count: 0 }, actionLines },
+        );
       } catch (publishErr) {
         this.config.logger.error({ err: publishErr }, 'Failed to publish error response');
       }
     } finally {
+      this.turnActionLinesByTask.delete(taskEvent.id);
       this.recordTaskEnded(taskEvent.id);
       // Backstop. Every response path releases before it publishes; a throw
       // before that still has to drop the hold or the next message waits out
@@ -1647,6 +1659,7 @@ export class AgentRuntime {
     // stored with the reply so the next turn sees what this one already did. On the
     // handoff too: a turn that ends in an error has still done its work.
     const turnActionLines: string[] = [];
+    this.turnActionLinesByTask.set(taskEvent.id, turnActionLines);
     const budgetHandoff = {
       conversationId,
       actionLines: turnActionLines,

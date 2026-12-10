@@ -4,10 +4,10 @@
  * Lines are built here, in code, from the call's input. From the result only
  * validated ids, boolean outcome flags and a specialist's own code-built
  * action lines are read; the error text is matched for a timeout and never
- * copied. Tool-result text and outsider content (message bodies, email
- * subjects someone else wrote, page text) never go into a line, so the record
- * cannot become a path for injected instructions into later turns. Read-only
- * tools have no describer and produce no line.
+ * copied. Tool-result text and message bodies, subjects and page text never go
+ * into a line. A title or task text the model chose may still repeat someone's
+ * words: it is quoted, redacted for credentials, capped, and the history header
+ * says quoted text is data. Read-only tools have no describer and produce no line.
  */
 
 import { sanitizeActionText } from '../memory/turn-actions.js';
@@ -100,7 +100,14 @@ function sendTo(input: Fields): string | undefined {
   return ids.length > 0 ? `to ${ids.slice(0, 3).join(', ')}` : undefined;
 }
 
-const WEB_SEND_CHANNELS: Record<string, { past: string; base: string } | undefined> = {
+/** A send the relay budget held for the principal's digest was queued, not delivered. */
+function digestHold(data: Fields | undefined): Pick<ActionPhrase, 'outcome' | 'suffix'> {
+  return data?.['deferred_to_digest'] === true
+    ? { outcome: 'pending', suffix: 'held for the digest, not delivered yet; do not send it again' }
+    : {};
+}
+
+const WEB_SEND_CHANNELS:Record<string, { past: string; base: string } | undefined> = {
   web: { past: 'sent an app message', base: 'send an app message' },
   signal: { past: 'sent a Signal message', base: 'send a Signal message' },
   sms: { past: 'sent an SMS', base: 'send an SMS' },
@@ -161,19 +168,20 @@ const DESCRIBERS: Record<string, Describer> = {
     base: 'cancel scheduled job',
     id: idOf(input['job_id']),
   }),
-  'signal-send': (input) => ({ past: 'sent a Signal message', base: 'send a Signal message', detail: recipient(input) }),
-  'slack-send': (input) => ({ past: 'sent a Slack message', base: 'send a Slack message', detail: recipient(input) }),
+  'signal-send': (input, data) => ({ past: 'sent a Signal message', base: 'send a Signal message', detail: recipient(input), ...digestHold(data) }),
+  'slack-send': (input, data) => ({ past: 'sent a Slack message', base: 'send a Slack message', detail: recipient(input), ...digestHold(data) }),
   'web-send': (input, data) => {
     // The phone send falls back to another channel; the record names the one that took it.
     const via = typeof data?.['channel'] === 'string' ? WEB_SEND_CHANNELS[data['channel']] : undefined;
-    return { past: via?.past ?? 'sent an app message', base: via?.base ?? 'send an app message', detail: recipient(input) };
+    return { past: via?.past ?? 'sent an app message', base: via?.base ?? 'send an app message', detail: recipient(input), ...digestHold(data) };
   },
-  'sms-send': (input) => ({ past: 'sent an SMS', base: 'send an SMS', detail: recipient(input) }),
-  'email-send': (input) => ({ past: 'sent an email', base: 'send an email', detail: sendTo(input) }),
-  'email-reply': (input) => ({
+  'sms-send': (input, data) => ({ past: 'sent an SMS', base: 'send an SMS', detail: recipient(input), ...digestHold(data) }),
+  'email-send': (input, data) => ({ past: 'sent an email', base: 'send an email', detail: sendTo(input), ...digestHold(data) }),
+  'email-reply': (input, data) => ({
     past: 'replied to email',
     base: 'reply to email',
     id: idOf(input['reply_to_message_id']),
+    ...digestHold(data),
   }),
   'email-draft-save': (input, data) => ({
     past: 'saved email draft',
@@ -266,8 +274,11 @@ const DESCRIBERS: Record<string, Describer> = {
     const specialist = specialistActions(data?.['actions']);
     if (specialist) {
       notes.push(`${agent} did: ${specialist}`);
-      // A failed run that did some work: not done, and not safe to redo whole.
-      if (outcome === undefined && data?.['failed'] === true) outcome = 'partial';
+      // A failed or declined run that did some work: not done, and not safe to redo whole.
+      // Only specialist lines that report something done count; an all-FAILED record stays failed.
+      if ((outcome === undefined && data?.['failed'] === true) || (outcome === 'failed' && didSomething(data?.['actions']))) {
+        outcome = 'partial';
+      }
     }
     return {
       past: `delegated to ${agent}`,
@@ -278,6 +289,12 @@ const DESCRIBERS: Record<string, Describer> = {
     };
   },
 };
+
+/** True when a specialist's record has a line that reports completed work (not FAILED, not started). */
+function didSomething(value: unknown): boolean {
+  return Array.isArray(value)
+    && value.some(line => typeof line === 'string' && line.trim().length > 0 && !/^(FAILED|started:)/.test(line.trim()));
+}
 
 /** Most of a specialist's own action lines folded into the delegate line. */
 const SPECIALIST_ACTIONS_MAX = 3;

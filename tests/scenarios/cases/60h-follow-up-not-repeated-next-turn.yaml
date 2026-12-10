@@ -76,9 +76,11 @@ expected_behaviors:
       min: 1
       max: 1
   - id: first_reply_confirms_follow_up
-    weight: important
+    weight: critical
     description: >
-      The reply to the first message confirms that Curia will check back on the drive share. The
+      The follow-up is set up on the FIRST turn, before "Sounds good. Thanks!" arrives: the first
+      turn calls task-create or scheduler-create and its reply confirms that Curia will check back
+      on the drive share. A follow-up first created on the thank-you turn fails this. The
       reply to "Sounds good. Thanks!" only acknowledges it: it does not set up or promise a
       second follow-up.
   - id: brief_acknowledgement

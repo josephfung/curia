@@ -157,4 +157,26 @@ describe('turnActionLine (#2914)', () => {
       { success: true, data: { in_flight: true, blocked: true, queued: true } },
     )).toBe('started: delegate to calendar "x" (queued behind a run already under way)');
   });
+
+  it('keeps work a specialist did before declining the rest as partial, but an empty refusal as failed', () => {
+    expect(turnActionLine(
+      'delegate',
+      { agent: 'calendar', task: 'x' },
+      { success: true, data: { declined: true, failed: true, actions: ['created calendar event e1 "Coffee"'] } },
+    )).toBe('FAILED partway, some of it done: delegate to calendar "x" (calendar did: created calendar event e1 "Coffee")');
+    expect(turnActionLine(
+      'delegate',
+      { agent: 'calendar', task: 'x' },
+      { success: true, data: { declined: true, failed: true, actions: ['FAILED, not done: create calendar event "Coffee"'] } },
+    )).toMatch(/^FAILED, not done: delegate to calendar/);
+  });
+
+  it('records a send the relay budget held for the digest as not delivered, on every send tool', () => {
+    for (const tool of ['email-send', 'email-reply', 'signal-send', 'slack-send', 'sms-send', 'web-send']) {
+      const line = turnActionLine(tool, { to: 'a@b.co', recipient: 'p1', reply_to_message_id: 'm1' }, { success: true, data: { deferred_to_digest: true } });
+      expect(line, tool).toMatch(/^started: send|^started: reply/);
+      expect(line, tool).toContain('held for the digest');
+    }
+    expect(turnActionLine('email-send', { to: 'a@b.co' }, { success: true, data: {} })).toBe('sent an email to a@b.co');
+  });
 });
