@@ -85,10 +85,15 @@ export function rewriteLlmFailureTurns<T extends { role: string; content: string
  * 3. Drops trailing `user` turns that have no assistant reply yet, including
  *    a trailing injected group. The runtime appends the current user separately.
  */
-export function historyForLlm<T extends { role: string; content: string; injected?: true }>(turns: T[]): T[] {
+export function historyForLlm<T extends { role: string; content: string; injected?: true; actionRecord?: true }>(turns: T[]): T[] {
   const out: T[] = [];
   for (const turn of rewriteLlmFailureTurns(turns)) {
+    // Action-record rows (#2914) are not turns: the collapse looks past them to the row they
+    // follow, and they stay in place, so the record of an action survives a collapsed turn.
+    const held: T[] = [];
     if (turn.role !== 'system') {
+      while (out.length > 0 && out[out.length - 1]!.actionRecord === true) held.push(out.pop()!);
+      held.reverse();
       const last = out[out.length - 1];
       if (last && last.role === turn.role) {
         // An injected user row joins the preceding user row. It does not
@@ -110,7 +115,7 @@ export function historyForLlm<T extends { role: string; content: string; injecte
         }
       }
     }
-    out.push(turn);
+    out.push(...held, turn);
   }
   while (out.length > 0 && out[out.length - 1]!.role === 'user') {
     out.pop();

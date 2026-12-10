@@ -3398,7 +3398,14 @@ export class AgentRuntime {
           }
 
           bullpenToolTouches.push(toBullpenToolTouch(toolCall.name, skillInput, result));
-          const actionLine = turnActionLine(toolCall.name, skillInput, result);
+          // The execution layer scrubbed its own copy of the input (#2017); this one still
+          // holds whatever the model typed, so scrub it before it is written into a record.
+          const verificationTracker = this.config.verification?.tracker;
+          const actionLine = turnActionLine(
+            toolCall.name,
+            verificationTracker ? verificationTracker.scrubDeep(skillInput) : skillInput,
+            result,
+          );
           if (actionLine) turnActionLines.push(actionLine);
 
           // Publish tool.result for audit trail

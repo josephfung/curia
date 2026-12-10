@@ -18,6 +18,15 @@ describe('turn action records (#2914)', () => {
     expect(long.endsWith('…')).toBe(true);
   });
 
+  it('cuts on a code-point boundary and replaces a lone surrogate', () => {
+    // The emoji straddles the cap: it is dropped whole, never split into a lone surrogate.
+    expect(sanitizeActionText(`${'a'.repeat(9)}😀bbb`, 11)).toBe(`${'a'.repeat(9)}😀…`);
+    const split = sanitizeActionText(`${'a'.repeat(10)}😀bbb`, 11);
+    expect(split).toBe(`${'a'.repeat(10)}…`);
+    expect(sanitizeActionText('x\ud83dy')).toBe('x�y');
+    expect(JSON.stringify(split)).not.toMatch(/\\ud[89ab]/i);
+  });
+
   it('keeps a turn at or under the cap as is', () => {
     const lines = Array.from({ length: TURN_ACTIONS_MAX_LINES }, (_, i) => `action ${i}`);
     expect(capTurnActionLines(lines)).toEqual(lines);
