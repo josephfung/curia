@@ -2933,11 +2933,12 @@ export class AgentRuntime {
                 resume_token: resumeToken,
               });
 
+              const clarificationActions = capTurnActionLines(turnActionLines);
               if (memory) {
                 await memory.addTurn(conversationId, agentId, {
                   role: 'assistant',
                   content: clarificationContent,
-                  actions: capTurnActionLines(turnActionLines),
+                  actions: clarificationActions,
                 }, {
                   channelId: turnChannelId,
                   summarize: TURN_SUMMARIZE,
@@ -2948,6 +2949,7 @@ export class AgentRuntime {
                 agentId,
                 conversationId,
                 content: clarificationContent,
+                ...(clarificationActions.length > 0 && { actions: clarificationActions }),
                 skillsCalled,
                 sends,
                 ...failedSkillsPayload(),
@@ -3000,11 +3002,12 @@ export class AgentRuntime {
                 await this.recordPrincipalNote(esc, composed.principalNote, composed.via, taskEvent, conversationId);
               }
 
+              const escalationActions = capTurnActionLines(turnActionLines);
               if (memory) {
                 await memory.addTurn(conversationId, agentId, {
                   role: 'assistant',
                   content: plainTextForChannel(turnChannelId, escalationContent),
-                  actions: capTurnActionLines(turnActionLines),
+                  actions: escalationActions,
                 }, {
                   channelId: turnChannelId,
                   summarize: TURN_SUMMARIZE,
@@ -3015,6 +3018,7 @@ export class AgentRuntime {
                 agentId,
                 conversationId,
                 content: escalationContent,
+                ...(escalationActions.length > 0 && { actions: escalationActions }),
                 skillsCalled,
                 sends,
                 // Ordinary reply text, so a scheduler turn's copy is audited when dropped (#2091).
@@ -5299,12 +5303,14 @@ export class AgentRuntime {
       ...failedSkillsFields,
       parentEventId: taskEvent.id,
     });
-    await this.publishAgentResponse(taskEvent, responseEvent);
-    // Marker only affects the next turn's history, so it must not delay the user's
-    // error reply — maybeSummarize inside addTurn can issue an LLM call (#1767).
+    // Stored before the lane is released: a follow-up already queued on this conversation
+    // loads its history as soon as the lane frees, and must see this turn's actions and
+    // the pairing it checks against (#2914). Summarization runs in the background
+    // (TURN_SUMMARIZE), so the reply waits only for the memory write (#1767).
     // Must not throw: a memory failure here would re-enter handleTask's catch
     // and double-publish.
     await this.persistLlmFailureTurn(conversationId, taskEvent.payload.content, taskEvent.payload.channelId, content, actions);
+    await this.publishAgentResponse(taskEvent, responseEvent);
   }
 
   /**

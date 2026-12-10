@@ -2,11 +2,12 @@
  * One line per side-effecting tool call, for the turn's action record (#2914).
  *
  * Lines are built here, in code, from the call's input. From the result only
- * a validated id and a done/not-done flag are read: tool-result text and
- * outsider content (message bodies, email subjects someone else wrote, page
- * text) never go into a line, so the record cannot become a path for injected
- * instructions into later turns. Read-only tools have no describer and
- * produce no line.
+ * validated ids, boolean outcome flags and a specialist's own code-built
+ * action lines are read; the error text is matched for a timeout and never
+ * copied. Tool-result text and outsider content (message bodies, email
+ * subjects someone else wrote, page text) never go into a line, so the record
+ * cannot become a path for injected instructions into later turns. Read-only
+ * tools have no describer and produce no line.
  */
 
 import { sanitizeActionText } from '../memory/turn-actions.js';
@@ -78,11 +79,14 @@ function recipient(input: Fields): string | undefined {
   return to === undefined ? undefined : `to ${to}`;
 }
 
-/** Field names only: values written to a contact can be anything. */
+/**
+ * Field names the handler reports as written, never the model's input keys: an
+ * input key is free text (a sign-in code could sit in one), and the handler
+ * refuses unknown fields, so `updated_fields` holds canonical names only.
+ */
 function fieldNames(value: unknown): string | undefined {
-  const fields = asFields(value);
-  if (!fields) return undefined;
-  const names = Object.keys(fields).filter(name => /^[A-Za-z0-9_-]{1,40}$/.test(name)).slice(0, 6);
+  if (!Array.isArray(value)) return undefined;
+  const names = value.filter((name): name is string => typeof name === 'string' && WORD.test(name)).slice(0, 6);
   return names.length > 0 ? `fields ${names.join(', ')}` : undefined;
 }
 
@@ -150,6 +154,8 @@ const DESCRIBERS: Record<string, Describer> = {
     id: idOf(data?.['draft_id']),
     detail: sendTo(input),
   }),
+  'send-draft': (input) => ({ past: 'sent email draft', base: 'send email draft', id: idOf(input['draft_id']) }),
+  'ceo-inbox-send-draft': (input) => ({ past: 'sent email draft', base: 'send email draft', id: idOf(input['draft_id']) }),
   'calendar-create-event': (input, data) => ({
     past: 'created calendar event',
     base: 'create calendar event',
@@ -188,11 +194,12 @@ const DESCRIBERS: Record<string, Describer> = {
     id: idOf(data?.['contact_id']),
     detail: quoted(input['name'], 60),
   }),
-  'contact-update': (input) => ({
+  'contact-update': (input, data) => ({
     past: 'updated contact',
     base: 'update contact',
     id: idOf(input['contact_id']),
-    detail: fieldNames(input['fields']),
+    // A failed call has no data, so it names no fields.
+    detail: fieldNames(data?.['updated_fields']),
   }),
   'doc-write': (input) => ({ past: 'wrote document', base: 'write document', detail: quoted(input['path'], 100) }),
   'behavioral-preferences-update': (input) => ({
