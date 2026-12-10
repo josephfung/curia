@@ -81,6 +81,16 @@ describe('SentenceChunker', () => {
       expect(texts(chunker.push('Smith at noon. Then Mr. Lee. '))).toEqual(['You meet Dr. Smith at noon.', 'Then Mr. Lee.']);
     });
 
+    it('keeps a title with its name after an unspaced em dash', () => {
+      // "Actually—" is below the clause minimum, so only the title rule can keep "Dr." from being cut.
+      const chunker = new SentenceChunker();
+      expect(chunker.push('Actually—Dr. ')).toEqual([]);
+      expect(texts(chunker.push('Smith can see you at nine. Or—Mr. Lee can. '))).toEqual([
+        'Actually—Dr. Smith can see you at nine.',
+        'Or—Mr. Lee can.',
+      ]);
+    });
+
     it('still ends a chunk on an ellipsis after a title', () => {
       const chunker = new SentenceChunker();
       expect(texts(chunker.push('The invitation just says Dr... '))).toEqual(['The invitation just says Dr...']);
