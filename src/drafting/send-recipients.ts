@@ -42,15 +42,18 @@ export const SEND_TOOL_NAMES: ReadonlySet<string> = new Set([
 
 const ADDRESS_FIELDS = ['to_addresses', 'cc_addresses', 'add_to_addresses', 'add_cc_addresses'] as const;
 
-/** At most this many recipients are resolved per call, matching the block's own cap. */
-const MAX_SEND_RECIPIENTS = MAX_RECIPIENTS;
+/**
+ * At most this many recipients are resolved per call: the block's own cap plus one, so a message
+ * to more people than the block can show is still seen as one (the caller does not hold it, #2881).
+ */
+const MAX_SEND_RECIPIENTS = MAX_RECIPIENTS + 1;
 
 /**
  * At most this many distinct addresses are looked up per call. A long thread or a pasted
  * list must not turn one send into hundreds of contact queries; many addresses resolve to
  * no contact, so the id cap alone does not bound the work.
  */
-const MAX_ADDRESS_LOOKUPS = MAX_SEND_RECIPIENTS * 2;
+const MAX_ADDRESS_LOOKUPS = MAX_RECIPIENTS * 2;
 
 /** One deadline for the whole recipient lookup (log query, mailbox read, contact lookups). */
 export const SEND_LOOKUP_TIMEOUT_MS = 4_000;

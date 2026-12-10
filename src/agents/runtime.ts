@@ -3458,7 +3458,11 @@ export class AgentRuntime {
             // still carries <resolved_entities>) so the next turn can refresh
             // them. The in-turn registry is updated before the model can send.
             const resolvedIds = collectResolvedContactIds(result.data);
-            const looked = contactIdsInToolResult(toolCall.name, result.data);
+            // The principal's id is opt-in for the coordinator (spec 09): a specialist's lookup of
+            // the principal must not hand it over in a delegate result, so it is dropped here.
+            const principalId = this.config.principalIdentities?.[0]?.contactId?.toLowerCase();
+            const looked = contactIdsInToolResult(toolCall.name, result.data)
+              .filter((id) => id.toLowerCase() !== principalId);
             for (const id of looked) {
               if (lookedUpContactIds.length >= RECIPIENT_ID_CANDIDATE_CAP) break;
               if (!lookedUpContactIds.includes(id)) lookedUpContactIds.push(id);
