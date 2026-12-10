@@ -65,7 +65,7 @@
     "@fastify/cookie": "^11.1.5",
     "@fastify/cors": "^11.4.3",
     "@fastify/rate-limit": "^11.3.0",
-    "@fastify/static": "^10.1.12",
+    "@fastify/static": "^11.0.0",
     "@ghostery/adblocker-playwright": "^2.20.3",
     "@huggingface/tokenizers": "^0.2.0",
     "@livekit/rtc-node": "^1.2.3",
