@@ -3,7 +3,7 @@
 //
 // The voice cascade needs to start speaking before the LLM has finished its
 // whole reply, otherwise time-to-first-audio tracks the full generation
-// latency. We buffer incoming deltas and flush a chunk whenever a sentence
+// latency. We buffer incoming deltas and normally flush a chunk whenever a sentence
 // terminator (`.`, `!`, `?`) is followed by whitespace or the end of input.
 // The remainder is flushed by flush() when the stream ends.
 //
@@ -137,7 +137,8 @@ export class SentenceChunker {
     for (let m = SENTENCE_BOUNDARY.exec(this.buffer); m; m = SENTENCE_BOUNDARY.exec(this.buffer)) {
       // "Dr. Smith": the period belongs to the title, not the end of a sentence.
       // Only the few characters before the period can make a title.
-      if (TITLE_ABBREVIATION.test(this.buffer.slice(Math.max(0, m.index - TITLE_WINDOW), m.index + 1))) {
+      // A lone period only: "Dr... " is an ellipsis and still ends the chunk.
+      if (/^\.["')\]]*\s$/.test(m[0]) && TITLE_ABBREVIATION.test(this.buffer.slice(Math.max(0, m.index - TITLE_WINDOW), m.index + 1))) {
         this.sentenceFrom = m.index + m[0].length;
         continue;
       }
@@ -163,6 +164,9 @@ export class SentenceChunker {
         if (!space && !this.clauseInWord && i < m.index) this.clauseWords++;
         this.clauseInWord = !space;
       }
+      // An em dash needs no space after it: "Wait—I can" is two words, so the
+      // dash separates them even though it is not whitespace.
+      if (m[0].startsWith('—')) this.clauseInWord = false;
       // Counted up to the punctuation: "Sure, " is one word, too short to speak alone.
       if (this.clauseWords >= this.firstClauseMinWords) return end;
       this.clauseFrom = end;

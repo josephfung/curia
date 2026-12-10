@@ -81,6 +81,12 @@ describe('SentenceChunker', () => {
       expect(texts(chunker.push('Smith at noon. Then Mr. Lee. '))).toEqual(['You meet Dr. Smith at noon.', 'Then Mr. Lee.']);
     });
 
+    it('still ends a chunk on an ellipsis after a title', () => {
+      const chunker = new SentenceChunker();
+      expect(texts(chunker.push('The invitation just says Dr... '))).toEqual(['The invitation just says Dr...']);
+      expect(texts(chunker.push('It also says Prof... '))).toEqual(['It also says Prof...']);
+    });
+
     it('still ends a sentence on a word that only looks like a title', () => {
       const chunker = new SentenceChunker();
       expect(texts(chunker.push('Call Andr. Then stop. '))).toEqual(['Call Andr.', 'Then stop.']);
@@ -107,6 +113,14 @@ describe('SentenceChunker', () => {
     ])('treats a %s as a clause boundary', (_name, input, expected) => {
       const chunker = new SentenceChunker();
       expect(chunker.push(`${input}and told Sam.`)).toEqual([{ text: expected, boundary: 'clause' }]);
+    });
+
+    it('counts the word after an unspaced em dash toward the minimum', () => {
+      const chunker = new SentenceChunker();
+      expect(chunker.push('Wait—')).toEqual([]);
+      expect(chunker.push('I can help, if you want.')).toEqual([
+        { text: 'Wait—I can help,', boundary: 'clause' },
+      ]);
     });
 
     it('does not glue a dash after a sentence end onto the first chunk', () => {
