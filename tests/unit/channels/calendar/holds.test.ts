@@ -176,14 +176,16 @@ describe('hold conversation ref release', () => {
     expect(findHoldsByConversationRef([holdA1, holdB1], conversationRef).map((h) => h.id)).toEqual(['hold-a1']);
   });
 
-  it('keeps two offers that share a thread-ref apart when both carry a source-ref', () => {
+  it('keeps offers that share a thread-ref apart, including one with no source-ref', () => {
     const offerA = { ...holdA1, id: 'offer-a', metadata: { ...holdA1.metadata, 'source-ref': 'msg-A', 'thread-ref': 'thread-1' } };
     const offerB = { ...holdA1, id: 'offer-b', metadata: { ...holdA1.metadata, 'source-ref': 'msg-B', 'thread-ref': 'thread-1' } };
     const withoutSource: Record<string, string> = { ...holdA1.metadata, 'thread-ref': 'thread-1' };
     delete withoutSource['source-ref'];
     const noSource = { ...holdA1, id: 'no-source', metadata: withoutSource };
     const ref = { sourceRef: 'msg-A', threadRef: 'thread-1' };
-    expect(findHoldsByConversationRef([offerA, offerB, noSource], ref).map((h) => h.id)).toEqual(['offer-a', 'no-source']);
+    expect(findHoldsByConversationRef([offerA, offerB, noSource], ref).map((h) => h.id)).toEqual(['offer-a']);
+    // A ref that names only the thread (the caller knows nothing finer) still matches by thread.
+    expect(findHoldsByConversationRef([offerA, noSource], { threadRef: 'thread-1' }).map((h) => h.id)).toEqual(['offer-a', 'no-source']);
     // A ref with no source-ref still matches by thread.
     expect(findHoldsByConversationRef([offerA, offerB], { threadRef: 'thread-1' }).map((h) => h.id)).toEqual(['offer-a', 'offer-b']);
   });
