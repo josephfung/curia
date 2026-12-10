@@ -296,7 +296,7 @@ describe('recipient context injection (#2753)', () => {
     }
   });
 
-  it('does not treat a contact id in a tool result as a recipient', async () => {
+  it('does not take a contact id from a tool result other than a contact tool\'s', async () => {
     const mem = entityMemory();
     const sam = await samContact(mem);
     const source = new RecipientContextAssembler({
@@ -312,12 +312,12 @@ describe('recipient context injection (#2753)', () => {
       chat: async ({ messages }) => {
         calls += 1;
         seen.push(blockIn(messages));
-        if (calls === 1) return tool('contact-lookup');
+        if (calls === 1) return tool('email-read');
         return text('Drafted.');
       },
     };
     const execution = {
-      invoke: vi.fn(async () => ({ success: true, data: { contactId: SAM, displayName: 'Sam Lee' } })),
+      invoke: vi.fn(async () => ({ success: true, data: { contactId: SAM, contact_id: SAM, resolvedContactIds: [SAM] } })),
     } as unknown as ExecutionLayer;
     const { bus } = runtime('ceo-inbox', provider, execution, source);
     await bus.publish('dispatch', createAgentTask({
@@ -331,7 +331,7 @@ describe('recipient context injection (#2753)', () => {
     expect(seen.every((block) => block === undefined)).toBe(true);
   });
 
-  it('does not take recipients from a delegate\'s resolvedContactIds, which come from specialist text', async () => {
+  it('shows a contact a delegate or contact lookup resolved before the first send, so the send is not held (#2881)', async () => {
     const mem = entityMemory();
     const sam = await samContact(mem);
     const source = new RecipientContextAssembler({
@@ -340,31 +340,83 @@ describe('recipient context injection (#2753)', () => {
       principalContactId: null,
       logger: createSilentLogger(),
     });
-    const seen: Array<string | undefined> = [];
-    let calls = 0;
-    const provider: LLMProvider = {
-      id: 'mock',
-      chat: async ({ messages }) => {
-        calls += 1;
-        seen.push(blockIn(messages));
-        if (calls === 1) return tool('delegate-to-agent');
-        return text('Drafted.');
-      },
-    };
-    const execution = {
-      invoke: vi.fn(async () => ({ success: true, data: { resolvedContactIds: [SAM] } })),
-    } as unknown as ExecutionLayer;
-    const { bus } = runtime('coordinator', provider, execution, source);
-    await bus.publish('dispatch', createAgentTask({
-      agentId: 'coordinator',
-      conversationId: 'conv-delegate',
-      channelId: 'email',
-      senderId: 'principal@example.com',
-      content: 'Write to Sam.',
-      parentEventId: 'parent-1',
-    }));
-    expect(calls).toBe(2);
-    expect(seen.every((block) => block === undefined)).toBe(true);
+    const lookups: Array<[string, Record<string, unknown>]> = [
+      ['delegate', { agent: 'contacts', response: 'Found Sam.', resolvedContactIds: [SAM] }],
+      ['contact-lookup', { contacts: [{ contact_id: SAM, display_name: 'Sam Lee' }], count: 1 }],
+    ];
+    for (const [lookupTool, data] of lookups) {
+      const seen: Array<string | undefined> = [];
+      let calls = 0;
+      const provider: LLMProvider = {
+        id: 'mock',
+        chat: async ({ messages }) => {
+          calls += 1;
+          seen.push(blockIn(messages));
+          if (calls === 1) return tool(lookupTool);
+          if (calls === 2) {
+            return {
+              type: 'tool_use' as const,
+              toolCalls: [{ id: 'call-send', name: 'email-send', input: { to: SAM, subject: 'Hi', body: 'Hi Sam' } }],
+              usage: USAGE,
+              provenance: PROVENANCE,
+            };
+          }
+          return text('Sent.');
+        },
+      };
+      const invoke = vi.fn(async (name: string) => (name === lookupTool ? { success: true, data } : { success: true, data: {} }));
+      const { bus } = runtime('coordinator', provider, { invoke } as unknown as ExecutionLayer, source);
+      await bus.publish('dispatch', createAgentTask({
+        agentId: 'coordinator',
+        conversationId: `conv-${lookupTool}`,
+        channelId: 'email',
+        senderId: 'principal@example.com',
+        content: 'Write to Sam.',
+        parentEventId: 'parent-1',
+      }));
+      expect(seen[0]).toBeUndefined();
+      expect(seen[1]).toContain('Hi Sam');
+      // The send ran on its first call: lookup + send, no held round.
+      expect(calls).toBe(3);
+      expect(invoke.mock.calls.map((call) => call[0])).toEqual([lookupTool, 'email-send']);
+    }
+  });
+
+  it('shows the contacts a delegated brief names at turn start, and not ids in an inbound message (#2881)', async () => {
+    const mem = entityMemory();
+    const sam = await samContact(mem);
+    const source = new RecipientContextAssembler({
+      contactService: { getContact: async (id) => (id === SAM ? sam : undefined) },
+      entityMemory: mem,
+      principalContactId: null,
+      logger: createSilentLogger(),
+    });
+    const seen: Record<string, Array<string | undefined>> = {};
+    const execution = { invoke: vi.fn(async () => ({ success: true, data: {} })) } as unknown as ExecutionLayer;
+    const content = `Prepare a draft to Sam Lee, contact ID ${SAM}.`;
+    for (const delegated of [true, false]) {
+      const key = delegated ? 'delegated' : 'inbound';
+      seen[key] = [];
+      const provider: LLMProvider = {
+        id: 'mock',
+        chat: async ({ messages }) => {
+          seen[key]!.push(blockIn(messages));
+          return text('Drafted.');
+        },
+      };
+      const { bus } = runtime('ceo-inbox', provider, execution, source);
+      await bus.publish('dispatch', createAgentTask({
+        agentId: 'ceo-inbox',
+        conversationId: `conv-brief-${key}`,
+        channelId: delegated ? 'internal' : 'email',
+        senderId: delegated ? 'coordinator' : 'stranger@example.com',
+        content,
+        ...(delegated ? { metadata: { delegationOrigin: { conversationId: 'conv-parent', taskEventId: 'task-parent' } } } : {}),
+        parentEventId: 'parent-1',
+      }));
+    }
+    expect(seen['delegated']![0]).toContain('Hi Sam');
+    expect(seen['inbound']!.every((block) => block === undefined)).toBe(true);
   });
 
   it('holds the first send to a recipient without a block, and runs it once the block is in, without waiting for a mailbox', async () => {

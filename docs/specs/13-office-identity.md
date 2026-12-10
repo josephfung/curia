@@ -527,6 +527,13 @@ block, an ordinary tool-result field or a delegate's `resolvedContactIds` is not
 since that markup could be forged. The principal is left out. A later tool call that names a
 recipient refreshes the block before the next model call, from stored facts only.
 
+**Contacts the writer looked up are shown before it writes (#2881).** So the first send is not
+held, the block also shows, ranked after every recipient, the contacts this turn resolved:
+`contact_id` from `contact-lookup` and `contact-create`, an `entity-context` entity's
+`contact.contactId`, a `delegate` result's `resolvedContactIds`, and on a delegated turn
+(`delegationOrigin` set) the UUIDs in the brief, which the delegating agent wrote. Nothing
+else in a tool result and nothing in inbound text is read. These ids are shown, never held on.
+
 **A send waits for its recipient's block (#2855).** A tool call that writes to a contact the
 block does not yet cover is held once, not run: the next model call has that recipient's
 section and rewrites the message before calling again. A recipient is held at most once, so
