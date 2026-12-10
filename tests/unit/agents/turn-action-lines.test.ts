@@ -162,6 +162,18 @@ describe('turnActionLine (#2914)', () => {
       { success: true, data: { agent: 'calendar', actions: [`placed calendar hold h1 "${'q'.repeat(150)}…`] } },
     )!;
     expect(hold).toMatch(/^delegated to calendar "Hold time" \(calendar did: placed calendar hold h1 "q+…"\)$/);
+
+    // Emoji count two UTF-16 units: shortening such a quote still ends, and keeps the id and wake.
+    const emojiWake = '2026-12-11T16:00:00-05:00';
+    for (const title of ['📌 Follow up on shared drive access approval', '📌'.repeat(60)]) {
+      const pinned = turnActionLine(
+        'delegate',
+        { agent: 'calendar', task: 'Follow up' },
+        { success: true, data: { agent: 'calendar', actions: [`created task ${TASK_ID} "${title}", wake ${emojiWake}`] } },
+      )!;
+      expect(pinned).toContain(`created task ${TASK_ID} "`);
+      expect(pinned).toContain(`, wake ${emojiWake})`);
+    }
   });
 
   it('marks a refused delegation failed and a timed-out one as still running', () => {
