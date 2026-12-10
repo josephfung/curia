@@ -312,7 +312,7 @@ describe('contactIdsInToolResult (#2881)', () => {
     ['delegate', { response: `See ${ROBIN}.`, resolvedContactIds: [SAM.toUpperCase(), 'not-an-id'] }, [SAM]],
     ['contact-lookup', { contacts: [{ contact_id: SAM, kg_node_id: ROBIN }], count: 1 }, [SAM]],
     ['contact-create', { contact_id: SAM, display_name: 'Sam' }, [SAM]],
-    ['entity-context', { entities: [{ entityId: ROBIN, contact: { contactId: SAM } }], unresolved: [] }, [SAM]],
+    ['entity-context', { entities: [{ entityId: ROBIN, contact: { contactId: SAM } }], nodeless: [{ inputId: ROBIN, contactId: ROBIN }], unresolved: [] }, [SAM, ROBIN]],
     // Any other tool's result is free text, even when it carries a contact-shaped field.
     ['email-read', { contact_id: SAM, resolvedContactIds: [SAM] }, []],
     ['contact-lookup', [SAM], []],
