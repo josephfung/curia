@@ -218,13 +218,21 @@ const DESCRIBERS: Record<string, Describer> = {
     // The tool succeeds without placing a hold when holds are off or the slot is too far out.
     ...(data?.['held'] === false && { outcome: 'failed' as const }),
   }),
-  'memory-store': (input, data) => ({
-    past: 'stored a fact',
-    base: 'store a fact',
-    // A rate-limited call succeeds without storing anything.
-    ...(data?.['stored'] === false && { outcome: 'failed' as const }),
-    detail: join(quoted(input['entity'], 60) && `about ${quoted(input['entity'], 60)}`, field('field', input['field'], WORD)),
-  }),
+  'memory-store': (input, data) => {
+    const about = join(quoted(input['entity'], 60) && `about ${quoted(input['entity'], 60)}`, field('field', input['field'], WORD));
+    // A canonical contact attribute is written to the contact record instead of the graph.
+    if (data?.['action'] === 'redirected_to_contact') {
+      return { past: 'updated contact', base: 'update contact', id: idOf(data['contact_id']), detail: about };
+    }
+    return {
+      past: 'stored a fact',
+      base: 'store a fact',
+      // The tool succeeds without writing (ambiguous name, rate limit, conflict, rejected):
+      // only an explicit `stored: true` counts as done.
+      ...(data !== undefined && data['stored'] !== true && { outcome: 'failed' as const }),
+      detail: about,
+    };
+  },
   'contact-create': (input, data) => ({
     past: 'created contact',
     base: 'create contact',

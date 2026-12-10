@@ -59,6 +59,13 @@ describe('turnActionLine (#2914)', () => {
   it('does not record a rate-limited memory-store as stored, and a timed-out write as unknown, not failed', () => {
     expect(turnActionLine('memory-store', { entity: 'Avery', field: 'role' }, { success: true, data: { stored: false, action: 'rate_limited' } }))
       .toBe('FAILED, not done: store a fact about "Avery", field role');
+    // An ambiguous name writes nothing; a redirect to the contact record did write.
+    expect(turnActionLine('memory-store', { entity: 'Alex', field: 'role' }, { success: true, data: { ambiguous: true, candidates: [] } }))
+      .toBe('FAILED, not done: store a fact about "Alex", field role');
+    expect(turnActionLine('memory-store', { entity: 'Avery', field: 'timezone' }, { success: true, data: { stored: false, action: 'redirected_to_contact', contact_id: 'c-1' } }))
+      .toBe('updated contact c-1 about "Avery", field timezone');
+    expect(turnActionLine('memory-store', { entity: 'Avery', field: 'role' }, { success: true, data: { stored: true, action: 'created' } }))
+      .toBe('stored a fact about "Avery", field role');
     expect(turnActionLine('slack-send', { recipient: 'principal', message: 'x' }, { success: false, error: "Tool 'slack-send' timed out after 30000ms" }))
       .toBe('started: send a Slack message to principal');
   });
