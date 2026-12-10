@@ -755,6 +755,8 @@ export interface CapturedToolCall extends ObservedToolCall {
    * which hold only the coordinator's calls.
    */
   agentId?: string;
+  /** Made on the `inbound.then` turn, after the first reply. Shown to the judge as a turn boundary. */
+  afterNextMessage?: true;
   /**
    * stubbed = answered by a stub; passthrough = real read-only tool; canned = an
    * unstubbed snapshot-served MCP tool, answered with an empty stand-in (#2024);

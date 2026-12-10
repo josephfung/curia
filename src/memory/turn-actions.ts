@@ -52,7 +52,7 @@ export function sanitizeActionText(value: string, maxChars: number = MAX_LINE_CH
   return `${Array.from(flat).slice(0, Math.max(0, maxChars - 1)).join('').trimEnd()}…`;
 }
 
-function isOverflowLine(line: string): boolean {
+export function isOverflowLine(line: string): boolean {
   return line.startsWith(OVERFLOW_PREFIX) && line.endsWith(OVERFLOW_SUFFIX);
 }
 
