@@ -460,6 +460,8 @@ export class CeoInboxDraftReplyHandler implements ToolHandler {
         { draftId: draft.id, subject: draft.subject },
         'ceo-inbox-draft-reply: draft created',
       );
+      // The saved draft's thread wins over the original message's, as in the snapshot below.
+      hint.threadId = draft.threadId || original.threadId || undefined;
 
       // Best-effort voice-learning snapshot — fire-and-forget so it never adds latency to
       // draft creation (#1421). captureDraftSnapshot logs its own failures and never

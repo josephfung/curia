@@ -149,10 +149,10 @@ export class TaskUpdateHandler implements ToolHandler {
       }
     }
 
-    // Require at least one field to update.
     const refs = emailRefsFromInput(input);
     if (!Array.isArray(refs)) return { success: false, error: refs.error };
 
+    // Require at least one field to update.
     const hasFieldUpdate = input.status !== undefined || input.priority !== undefined
       || input.owner !== undefined || input.due_at !== undefined
       || input.wake_at !== undefined || input.tags !== undefined

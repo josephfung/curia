@@ -718,12 +718,13 @@ describe('TaskCreateHandler email refs (#2920)', () => {
     expect(taskRepo.createTask).not.toHaveBeenCalled();
   });
 
-  // A promise backed by this call needs its wake and note on the task that tracks the thread.
-  it('adds the caller\'s note and sooner wake to the existing task, and names what it skipped', async () => {
+  // A wake scheduled here would run under the matched task's stored originator, so only the
+  // note is written; the wake stays with task-update, which authorizes it.
+  it('adds the caller\'s note to the existing task, and names the wake and fields it skipped', async () => {
     const wakeAt = new Date(Date.now() + 24 * 3_600_000).toISOString();
     const updateTask = vi.fn().mockResolvedValue(existingRow);
     const taskRepo = makeTaskRepo({
-      listTasks: vi.fn().mockResolvedValue([{ ...existingRow, nextWakeAt: new Date(Date.now() + 72 * 3_600_000).toISOString() }]),
+      listTasks: vi.fn().mockResolvedValue([existingRow]),
       addRefs: vi.fn().mockResolvedValue(true),
       updateTask,
     });
@@ -732,42 +733,53 @@ describe('TaskCreateHandler email refs (#2920)', () => {
       taskRepo,
     }));
 
-    expect(updateTask).toHaveBeenCalledWith(existingRow.id, { progressNote: 'Bank confirmed the wire.', wakeAt: new Date(wakeAt) }, 'coordinator');
+    expect(updateTask).toHaveBeenCalledWith(existingRow.id, { progressNote: 'Bank confirmed the wire.' }, 'coordinator');
     const note = (result as { data: { note: string } }).data.note;
-    expect(note).toContain('Added to it: your progress_note and your wake_at.');
-    expect(note).toContain('NOT applied: owner, tags.');
+    expect(note).toContain('Added to it: your progress_note.');
+    expect(note).toContain('NOT applied: wake_at, owner, tags.');
   });
 
-  it('keeps an existing sooner wake and says the caller\'s was not applied', async () => {
-    const updateTask = vi.fn().mockResolvedValue(existingRow);
+  it('never turns a past due_at into a wake on the existing task', async () => {
+    const updateTask = vi.fn();
     const taskRepo = makeTaskRepo({
-      listTasks: vi.fn().mockResolvedValue([{ ...existingRow, nextWakeAt: new Date(Date.now() + 3_600_000).toISOString() }]),
+      listTasks: vi.fn().mockResolvedValue([existingRow]),
       addRefs: vi.fn().mockResolvedValue(true),
       updateTask,
     });
     const result = await new TaskCreateHandler().execute(makeCtx({
-      input: { title: 'Chase the wire', thread_id: THREAD, wake_at: new Date(Date.now() + 24 * 3_600_000).toISOString() },
+      input: { title: 'Chase the wire', thread_id: THREAD, due_at: '2020-01-01T00:00:00.000Z' },
       taskRepo,
     }));
 
     expect(updateTask).not.toHaveBeenCalled();
-    expect((result as { data: { note: string } }).data.note).toContain('NOT applied: wake_at (the task already wakes sooner)');
+    expect((result as { data: { note: string } }).data.note).toContain('NOT applied: due_at');
   });
 
-  it('writes nothing but the refs to the heartbeat\'s inbox drain', async () => {
-    const updateTask = vi.fn();
+  it('skips the heartbeat\'s inbox drain and files the caller\'s own task', async () => {
     const taskRepo = makeTaskRepo({
       listTasks: vi.fn().mockResolvedValue([{ ...existingRow, tags: ['inbox-drain'] }]),
       addRefs: vi.fn().mockResolvedValue(true),
-      updateTask,
     });
     const result = await new TaskCreateHandler().execute(makeCtx({
       input: { title: 'x', thread_id: THREAD, progress_note: 'note', wake_at: new Date(Date.now() + 3_600_000).toISOString() },
       taskRepo,
     }));
 
-    expect(updateTask).not.toHaveBeenCalled();
-    expect((result as { data: { note: string } }).data.note).toContain('NOT applied: progress_note, wake_at');
+    expect(result.success).toBe(true);
+    expect(taskRepo.addRefs).not.toHaveBeenCalled();
+    expect(taskRepo.createTask).toHaveBeenCalled();
+  });
+
+  it('matches the task behind a drain on the same thread', async () => {
+    const addRefs = vi.fn().mockResolvedValue(true);
+    const taskRepo = makeTaskRepo({
+      listTasks: vi.fn().mockResolvedValue([{ ...existingRow, id: 'drain', createdBy: 'heartbeat' }, existingRow]),
+      addRefs,
+    });
+    await new TaskCreateHandler().execute(makeCtx({ input: { title: 'x', thread_id: THREAD }, taskRepo }));
+
+    expect(addRefs).toHaveBeenCalledWith(existingRow.id, expect.anything());
+    expect(taskRepo.createTask).not.toHaveBeenCalled();
   });
 
   it('creates the task with its refs when no open task is on the thread', async () => {

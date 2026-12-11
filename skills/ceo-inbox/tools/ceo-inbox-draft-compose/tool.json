@@ -24,7 +24,9 @@
     "mailbox": "string (the account the draft is in)",
     "mailbox_label": "string? (absent with account_note)",
     "evidence": "string? (agrees | leans_other | none | split, with several accounts)",
-    "account_note": "string? (evidence and topic agreed: don't name the account)"
+    "account_note": "string? (evidence and topic agreed: don't name the account)",
+    "task_linked": "boolean? (with task_id: whether the draft was linked to the task; task_link_note says why not)",
+    "task_link_note": "string?"
   },
   "permissions": [],
   "secrets": [],

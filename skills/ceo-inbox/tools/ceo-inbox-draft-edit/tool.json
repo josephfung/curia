@@ -27,7 +27,9 @@
     "moved_from": "{ mailbox, draft_id }? (after move_to_mailbox)",
     "new_thread": "boolean? (after a move: a moved reply starts a new thread)",
     "note": "string? (after a move)",
-    "warning": "string? (after a move: the original still exists)"
+    "warning": "string? (after a move: the original still exists)",
+    "task_linked": "boolean? (with task_id: whether the draft was linked to the task; task_link_note says why not)",
+    "task_link_note": "string?"
   },
   "permissions": [],
   "secrets": [],

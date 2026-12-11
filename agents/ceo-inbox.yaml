@@ -678,7 +678,8 @@ system_prompt: |
         to set a fresh `wake_at` now plus the timeout minutes.
       Never create a duplicate.
     - Otherwise call `task-create` with: title `Consult timeout: <subject>`,
-      owner `curia`, tags `['consult-timeout']`, message_id `<id>`, description containing
+      owner `curia`, tags `['consult-timeout']`, message_id `<id>` (no thread_id: the
+      timeout is its own task), description containing
       `source_message_id=<id>`, `thread_id=<bullpen thread id from bullpen-post>`,
       and `consult_kind=<scheduling|invite>`, and
       `wake_at` set to now plus the timeout minutes (resolve with
