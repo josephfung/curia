@@ -3,7 +3,8 @@
 // #2920: tasks carry structured links to the drafts, threads and messages they wait on
 // (tasks.refs, migration 138), so a send, a deleted draft or a reply on the thread can find
 // the task. Covers the SQL: refs stored on create, merged by addRefs (de-duplicated, newest
-// kept past the cap, concurrent adds both landing), and the listTasks ref filter.
+// kept past the cap, concurrent adds both landing), dropped by removeRefs, and the listTasks
+// ref filter.
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { randomUUID } from 'node:crypto';
@@ -106,6 +107,19 @@ describeIf('task refs (#2920)', () => {
       repo.addRefs(id, [{ kind: 'thread', id: `cb-${run}` }]),
     ]);
     expect(((await storedRefs(id)) as TaskRef[]).map((r) => r.id).sort()).toEqual([`ca-${run}`, `cb-${run}`]);
+  });
+
+  it('removeRefs drops matching kind+id refs, whatever their mailbox, and keeps the rest in order', async () => {
+    const id = await create([
+      { kind: 'thread', id: `rt-${run}` },
+      { kind: 'draft', id: `rd-${run}`, mailbox: 'work' },
+      { kind: 'message', id: `rd-${run}` },
+    ]);
+    expect(await repo.removeRefs(id, [{ kind: 'draft', id: `rd-${run}` }])).toBe(true);
+    expect(await storedRefs(id)).toEqual([{ kind: 'thread', id: `rt-${run}` }, { kind: 'message', id: `rd-${run}` }]);
+    await repo.removeRefs(id, [{ kind: 'thread', id: `rt-${run}` }, { kind: 'message', id: `rd-${run}` }]);
+    expect(await storedRefs(id)).toEqual([]);
+    expect(await repo.removeRefs(randomUUID(), [{ kind: 'draft', id: 'd' }])).toBe(false);
   });
 
   it('addRefs reports a missing task', async () => {

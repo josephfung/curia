@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { linkDraftToTask, readDraftTaskId } from './draft-task-link.js';
+import { carryDraftRefs, linkDraftToTask, readDraftTaskId } from './draft-task-link.js';
 import type { ToolContext, ToolResult } from '../../src/skills/types.js';
 
 const TASK_ID = '00000000-0000-4000-8000-0000000000aa';
@@ -104,5 +104,59 @@ describe('linkDraftToTask (#2920)', () => {
     const ctx = ctxWith(vi.fn().mockResolvedValue(true));
     ctx.deadline = Date.now() + 5_000;
     expect(await linkDraftToTask(ctx, saved, TASK_ID, {})).toMatchObject({ data: { task_linked: true } });
+  });
+});
+
+describe('carryDraftRefs (#2920)', () => {
+  it('points each active task on the old draft at the moved one', async () => {
+    const taskRepo = {
+      listTasks: vi.fn().mockResolvedValue([{ id: 't-1' }, { id: 't-2' }]),
+      addRefs: vi.fn().mockResolvedValue(true),
+      removeRefs: vi.fn().mockResolvedValue(true),
+    };
+    const ctx = { ...ctxWith(), taskRepo } as unknown as ToolContext;
+    const moved = [{ kind: 'draft' as const, id: 'd-new', mailbox: 'mb-2' }];
+
+    await carryDraftRefs(ctx, 'd-old', moved);
+
+    expect(taskRepo.listTasks).toHaveBeenCalledWith(expect.objectContaining({ ref: { kind: 'draft', id: 'd-old' } }));
+    for (const id of ['t-1', 't-2']) {
+      expect(taskRepo.addRefs).toHaveBeenCalledWith(id, moved);
+      expect(taskRepo.removeRefs).toHaveBeenCalledWith(id, [{ kind: 'draft', id: 'd-old' }]);
+    }
+  });
+
+  it('keeps the old ref when the original draft still exists (keepOld)', async () => {
+    const taskRepo = {
+      listTasks: vi.fn().mockResolvedValue([{ id: 't-1' }, { id: 't-2' }]),
+      addRefs: vi.fn().mockResolvedValue(true),
+      removeRefs: vi.fn().mockResolvedValue(true),
+    };
+    const ctx = { ...ctxWith(), taskRepo } as unknown as ToolContext;
+    const moved = [{ kind: 'draft' as const, id: 'd-new', mailbox: 'mb-2' }];
+
+    await carryDraftRefs(ctx, 'd-old', moved, { keepOld: true });
+
+    expect(taskRepo.addRefs).toHaveBeenCalledTimes(2);
+    expect(taskRepo.removeRefs).not.toHaveBeenCalled();
+  });
+
+  it('returns within the tool deadline when a task row is locked', async () => {
+    const taskRepo = {
+      listTasks: vi.fn().mockResolvedValue([{ id: 't-1' }]),
+      addRefs: vi.fn(() => new Promise<boolean>(() => undefined)),
+      removeRefs: vi.fn().mockResolvedValue(true),
+    };
+    const ctx = { ...ctxWith(), taskRepo, deadline: Date.now() + 1_100 } as unknown as ToolContext;
+
+    await expect(carryDraftRefs(ctx, 'd-old', [])).resolves.toBeUndefined();
+
+    expect(ctx.log.warn).toHaveBeenCalledWith(expect.objectContaining({ oldDraftId: 'd-old' }), expect.stringContaining('timed out'));
+  });
+
+  it('logs and returns when the lookup fails, since the move already happened', async () => {
+    const ctx = { ...ctxWith(), taskRepo: { listTasks: vi.fn().mockRejectedValue(new Error('db down')) } } as unknown as ToolContext;
+    await expect(carryDraftRefs(ctx, 'd-old', [])).resolves.toBeUndefined();
+    expect(ctx.log.warn).toHaveBeenCalledOnce();
   });
 });
