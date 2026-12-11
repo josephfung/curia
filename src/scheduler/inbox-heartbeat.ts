@@ -409,10 +409,14 @@ export class InboxHeartbeat {
       return 'ceiling';
     }
 
-    const result = await this.inboundWork(now, mailboxes, ids, ownOpenDrains);
-    // Every inbound outcome falls through here, so each normal-path tick gives the sent pass its slot.
-    await this.runSentPasses(ids, now);
-    return result;
+    // The sent pass runs whatever the inbound work does: every outcome, and a persistent wake or
+    // create failure too, so a broken drain wake cannot starve it. runSentPasses never throws, so
+    // an inbound error still propagates afterwards.
+    try {
+      return await this.inboundWork(now, mailboxes, ids, ownOpenDrains);
+    } finally {
+      await this.runSentPasses(ids, now);
+    }
   }
 
   /**

@@ -675,6 +675,15 @@ describe('InboxHeartbeat sent pass', () => {
     expect(JSON.stringify(t.log.error.mock.calls)).not.toContain('grant-abc');
   });
 
+  it('still runs when the inbound work throws, and the tick still rejects', async () => {
+    const runSentPass = okPass();
+    const t = make({ extra: { runSentPass } });
+    t.createTask.mockRejectedValue(new Error('db down'));
+    await expect(t.hb.tick(NOW)).rejects.toThrow('db down');
+    expect(runSentPass).toHaveBeenCalledTimes(1);
+    expect(await t.state.lastSentPassAt('work')).toEqual(NOW);
+  });
+
   it('does not run while the onboarding hold is set', async () => {
     const runSentPass = okPass();
     const t = make({ extra: { held: async () => true, runSentPass } });
