@@ -408,6 +408,9 @@ describe('CeoInboxDraftReplyHandler', () => {
       // Both lines take a sourced address for a non-contact, as compose does, and a requested CC is reported.
       expect(result.error).toContain('`to_addresses`');
       expect(result.error).toContain('`cc_addresses`');
+      // Either line's raw address may come from earlier mail, not only from the principal (#2968).
+      expect(result.error).toContain("copied exactly from the principal's mail (an earlier ceo-inbox-read or ceo-inbox-search)");
+      expect(result.error).not.toContain('principal gave the exact address');
       expect(result.error).toMatch(/name who it copies, or that it copies no one else when it has no CC/);
     }
   });

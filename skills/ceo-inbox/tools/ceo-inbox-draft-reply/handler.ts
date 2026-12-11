@@ -30,10 +30,11 @@ const COMPOSE_INSTEAD =
   'is meant for, reply to that ID. If the only match is in Spam or Trash, say that no draft was ' +
   'saved. Otherwise draft the reply anyway as a new email with ceo-inbox-draft-compose (the ' +
   "sender's contact ID in `to`, with the #label of the identity the invitation came from when it " +
-  'is not their primary one, or their address in `to_addresses` when they are not a contact and ' +
-  'the principal gave the exact address; subject "Re: <their subject>"). If the principal asked to ' +
-  'reply to others too, put them in `cc` by contact ID, or in `cc_addresses` when the principal ' +
-  'gave the exact address. If any recipient cannot be added either way, say that no draft was ' +
+  'is not their primary one, or their address in `to_addresses` when they are not a contact; ' +
+  'subject "Re: <their subject>"). If the principal asked to reply to others too, put them in ' +
+  '`cc` by contact ID, or in `cc_addresses` when they are not a contact. A raw address must be ' +
+  "copied exactly from the principal's mail (an earlier ceo-inbox-read or ceo-inbox-search) or " +
+  "from the principal's own message. If any recipient cannot be added either way, say that no draft was " +
   'saved. Otherwise say in your result that it is not threaded, and name who it copies, or that ' +
   'it copies no one else when it has no CC. If you ' +
   'cannot tell which identity the invitation came from, say that no draft was saved. Do not ask ' +
