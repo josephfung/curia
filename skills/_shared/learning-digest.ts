@@ -36,7 +36,10 @@ export function renderCompletionSection(items: CompletionDigestItem[]): string {
       const ref = i.n !== undefined ? `task ${i.n}` : `completion ${i.taskId}`;
       const label = i.n ?? idx + 1;
       // Leave-it-done is dismiss, the same escape confirm items already offer (#1936).
-      const verb = i.kind === 'undo' ? 'undo' : 'confirm';
+      // A change-undo item restores the prior values ("undo task N"); a fact-conflict item has
+      // nothing to apply, so dismiss is its only reply.
+      if (i.kind === 'fact-conflict') return `${label}. ${i.note} Reply \`dismiss ${ref}\`.`;
+      const verb = i.kind === 'undo' || i.kind === 'change-undo' ? 'undo' : 'confirm';
       return `${label}. ${i.note} Reply \`${verb} ${ref}\` or \`dismiss ${ref}\`.`;
     }),
     '',

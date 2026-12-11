@@ -92,6 +92,31 @@ describe('ListLearningDigestHandler', () => {
     expect(data.sections_markdown).toContain('1. Marked done. Undo? Reply `undo task 1` or `dismiss task 1`.');
   });
 
+  it('lists a change-undo line with undo and a fact-conflict line with dismiss only (#2960)', async () => {
+    const mem = makeMem();
+    const digestMap: CompletionDigestMap = {
+      a: {
+        kind: 'change-undo', taskId: 'a', taskTitle: 'A', n: 1, createdAt: new Date().toISOString(),
+        note: 'Updated *A* from your sent mail: moved the due date. Undo restores the previous version.',
+        before: { status: 'open', description: 'D', dueAt: null, wakeAt: null },
+        after: { dueAt: '2027-01-05T17:00:00.000Z' },
+      },
+      'fact-conflict:n1:email': {
+        kind: 'fact-conflict', taskId: 'fact-conflict:n1:email', taskTitle: 'Email', n: 2, createdAt: new Date().toISOString(),
+        note: 'Your sent mail disagrees with a stored fact.',
+      },
+    };
+    mem.__values.set(COMPLETION_DIGEST_KEY, JSON.stringify(digestMap));
+    const ctx = {
+      entityMemory: mem,
+      log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+    } as unknown as ToolContext;
+    const result = await new ListLearningDigestHandler().execute(ctx);
+    const md = (result as { data: { sections_markdown: string } }).data.sections_markdown;
+    expect(md).toContain('moved the due date. Undo restores the previous version. Reply `undo task 1` or `dismiss task 1`.');
+    expect(md).toContain('2. Your sent mail disagrees with a stored fact. Reply `dismiss task 2`.');
+  });
+
   it('returns n for each completion item, keeping stored numbers and numbering legacy ones above them', async () => {
     const mem = makeMem();
     const digestMap: CompletionDigestMap = {
