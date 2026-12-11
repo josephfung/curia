@@ -351,7 +351,7 @@ Voice emits structured pino fields for latency debugging:
   Its speech, tool calls and transcript writes wait until the hold closes. The confirmed
   line logs `voice.speculative_lead_ms` (how long the early start was scheduled before the
   hold closed; the model call began a little later if a turn was still unwinding) and
-  `voice.speculative_aborts` (early starts dropped since the last confirmed turn). A
+  `voice.speculative_aborts` (early starts dropped since the last confirmed turn or `voice held utterance queued after speculative starts were dropped` line, which also resets it). A
   dropped start usually wastes one model call, none if it never left the queue. Compare
   the gain on `voice.last_word_to_audio_ms`: `voice.ttfa_ms` of a confirmed early start
   is measured from the confirm, and `voice.turn_queue_wait_ms` reads 0. Logged with `reason`:

@@ -1331,11 +1331,17 @@ export class VoiceRuntime {
       this.abandonSpeculation(session, 'changed');
       return false;
     }
+    // An over-long join drops the carry at drain time; leave that to the drain.
+    const confirmed = joinUtterances(speculation.carry?.utterance ?? '', utterance);
+    if (speculation.carry && Buffer.byteLength(confirmed, 'utf8') > (this.config.maxUtteranceBytes ?? DEFAULT_MAX_UTTERANCE_BYTES)) {
+      this.abandonSpeculation(session, 'changed');
+      return false;
+    }
     session.speculation = null;
     // The turn took the carry-over, as a drain would.
     session.carryOver = null;
     const now = Date.now();
-    speculation.confirmedUtterance = joinUtterances(speculation.carry?.utterance ?? '', utterance);
+    speculation.confirmedUtterance = confirmed;
     speculation.fragments = (speculation.carry?.fragments ?? 0) + fragments;
     speculation.turnGap.timing = { lastWordAt: session.pendingLastWordAt, endOfSpeechAt: now };
     speculation.turnGap.startedAt = now;
