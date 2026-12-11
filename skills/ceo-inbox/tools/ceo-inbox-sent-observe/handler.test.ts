@@ -2616,7 +2616,10 @@ describe('CeoInboxSentObserveHandler task refs, meaning and draft-gone (#2920)',
 
     await handler.execute(ctx);
 
-    expect(candidates(ctx)).toEqual({});
+    // B's send is held back while A is unsent; the only question is the low thread-ref one about the
+    // reply itself (B is sent, so one draft is unsent: a reply on the thread still only asks).
+    expect(Object.values(candidates(ctx)).map((c) => c.messageId)).not.toContain('msg-b');
+    expect(candidates(ctx)['task-pay']).toMatchObject({ confidence: 'low', reason: 'thread-ref', messageId: 'msg-reply' });
   });
 
   // The other draft belongs to another mailbox: its send evidence is not this pass's to see, so it
@@ -2646,6 +2649,57 @@ describe('CeoInboxSentObserveHandler task refs, meaning and draft-gone (#2920)',
     await handler.execute(ctx);
 
     expect(candidates(ctx)['task-pay']).toMatchObject({ confidence: 'low', messageId: 'msg-own' });
+  });
+
+  // The newest send comes first in the window: it must see the older draft as sent, and be the one
+  // the question names.
+  it('two drafts of one task sent between polls ask about the newest send', async () => {
+    const older = { ...sent('msg-a', 't-a', 'Wire request', 'a@bank.example', 'Please send the wire.'), date: SENT_AT - 100 };
+    const newer = { ...sent('msg-b', 't-b', 'Wire request', 'b@bank.example', 'Please send the wire.'), date: SENT_AT };
+    route([newer, older], { 'draft-a': 404, 'draft-b': 404 });
+    const ctx = buildCtx({
+      force: true, nowMs: 1_720_100_000_000,
+      snapshots: [snapshot('draft-a', 't-a', 'a@bank.example'), snapshot('draft-b', 't-b', 'b@bank.example')],
+      tasks: [{ id: 'task-pay', title: 'Pay the contractor', description: null, tags: [], priority: 50, refs: [{ kind: 'draft', id: 'draft-a' }, { kind: 'draft', id: 'draft-b' }] }],
+    });
+
+    await handler.execute(ctx);
+
+    expect(candidates(ctx)['task-pay']).toMatchObject({ reason: 'draft-ref', messageId: 'msg-b' });
+  });
+
+  it('a hand-written reply on a thread whose task has two unsent drafts never reaches the meaning judge', async () => {
+    route([sent('msg-q3', 't-q3', 'Q3 figures', 'finance@example.com', 'Attached are the Q3 figures.')], { 'draft-fin': 200, 'draft-legal': 200 });
+    const extract = vi.fn(async () => ({ ok: true as const, text: '[{"email": "S1", "task": "T1"}]' }));
+    const ctx = buildCtx({
+      force: true, nowMs: 1_720_100_000_000,
+      infraLlm: { classify: vi.fn(), extract } as unknown as InfraLlm,
+      tasks: [{ id: 'task-q3', title: 'Share Q3 figures', description: null, tags: [], priority: 50, refs: [{ kind: 'thread', id: 't-q3' }, { kind: 'draft', id: 'draft-fin' }, { kind: 'draft', id: 'draft-legal' }] }],
+    });
+
+    await handler.execute(ctx);
+
+    expect(extract).not.toHaveBeenCalled();
+    expect(candidates(ctx)).toEqual({});
+  });
+
+  it('does not judge a referenced draft gone while the Sent scan is truncated', async () => {
+    // An empty page with a lingering cursor: the scan is incomplete, so the draft's send may be unread.
+    mockFetch.mockImplementation(async (url: Parameters<typeof fetch>[0]) => {
+      if (/\/drafts\//.test(String(url))) return new Response(JSON.stringify({ error: { message: 'not found' } }), { status: 404 });
+      return new Response(JSON.stringify({ data: [], next_cursor: 'LINGER' }), { status: 200 });
+    });
+    const removeRefs = vi.fn(async () => true);
+    const ctx = buildCtx({
+      force: true, nowMs: 1_720_100_000_000, removeRefs,
+      tasks: [{ id: 'task-pay', title: 'Pay the contractor', description: null, tags: [], priority: 50, refs: [{ kind: 'draft', id: 'draft-unread' }] }],
+    });
+
+    const result = await handler.execute(ctx);
+
+    expect(data(result)).toMatchObject({ drafts_gone: 0 });
+    expect(candidates(ctx)).toEqual({});
+    expect(removeRefs).not.toHaveBeenCalled();
   });
 
   it('a stalled meaning call is a failed call, not a held run', async () => {

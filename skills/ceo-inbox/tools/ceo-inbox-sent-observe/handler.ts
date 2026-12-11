@@ -771,6 +771,7 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     }));
     const siblingState = new Map<string, 'present' | 'gone' | 'unknown'>();
 
+    const sentWithDraft: Array<{ msg: NylasMessageSummary; draftId: string | null }> = [];
     for (const msg of messages) {
       if (msg.date > maxDate) maxDate = msg.date;
       if (msg.date < minDate) minDate = msg.date;
@@ -806,9 +807,14 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
         }
       }
 
-      // The task's own refs first (#2920): the draft this send came from, then its thread.
-      // alreadyMatchedDraftIds already holds this send's draft, so it is not "still pending".
-      const draftId = draftMatch?.draftId ?? null;
+      sentWithDraft.push({ msg, draftId: draftMatch?.draftId ?? null });
+    }
+
+    // The task's own refs first (#2920): the draft this send came from, then its thread. Read after
+    // the whole window is paired, so alreadyMatchedDraftIds holds every draft sent in it whatever
+    // the order (newest first): two drafts sent between polls each see the other as sent, and the
+    // newest send (first here) supplies the candidate.
+    for (const { msg, draftId } of sentWithDraft) {
       // A send that matches a task by ref or by words is accounted for even when that task was
       // already asked about: the meaning judge must not see it with its own task left out.
       // A voice pairing only says a send looked like the draft (a separate reply on its thread
@@ -835,7 +841,12 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
       const waiting = tasksWaitingOnOtherDraft(refTasks, draftId, sentDraftIds);
       const wordMatches = matchTasksToSent(msg, openTasks.filter((t) => !waiting.has(t.id)));
       // A send held back for a waiting task is accounted for too, so the meaning judge skips it.
-      if (refMatches.length > 0 || wordMatches.length > 0 || waiting.size > 0) accountedMessageIds.add(msg.id);
+      // A reply on a task's thread with no draft pairing, while two or more of its drafts are unsent,
+      // is held back the same way (matchTasksByRef), so the meaning judge must not see it either.
+      const threadHeld = !draftId && refTasks.some((t) =>
+        t.refs.some((r) => r.kind === 'thread' && r.id === msg.threadId)
+        && t.refs.filter((r) => r.kind === 'draft' && !sentDraftIds.has(r.id)).length >= 2);
+      if (refMatches.length > 0 || wordMatches.length > 0 || waiting.size > 0 || threadHeld) accountedMessageIds.add(msg.id);
       for (const tm of refMatches) {
         if (alreadyAskedTaskIds.has(tm.taskId)) continue;
         addCandidate(tm.reason === 'draft-ref' && draftId ? await confirmDraftSent(tm, draftId) : tm);
@@ -935,7 +946,9 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     // run, read in small parallel batches.
     const toCheck: Array<{ task: (typeof activeTasks)[number]; ref: TaskRef }> = [];
     let uncheckedDrafts = 0;
-    for (const task of activeTasks) {
+    // Not while the Sent scan is truncated: the unread tail may hold the send, and a draft judged
+    // gone and asked about now loses its ref before the send can be paired with it.
+    for (const task of truncated ? [] : activeTasks) {
       if (alreadyAskedTaskIds.has(task.id)) continue;
       for (const ref of task.refs) {
         if (ref.kind !== 'draft' || !recordBelongsTo(scope, ref.mailbox)) continue;

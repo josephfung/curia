@@ -11,7 +11,7 @@
 export const MAX_MEANING_SENDS = 40;
 /** Sends per model call. A bad response loses only this chunk. */
 export const MEANING_CHUNK_SIZE = 8;
-/** Most tasks listed in a call: the highest-priority open ones. */
+/** Most tasks listed in a call: the first active, unblocked ones in listAllTasks order. */
 export const MAX_MEANING_TASKS = 50;
 
 const MAX_SEND_TEXT = 500;
