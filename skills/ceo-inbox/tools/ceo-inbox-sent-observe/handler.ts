@@ -762,6 +762,15 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     // message id so shadow reconcile can reuse them instead of re-fetching.
     const fetchedBodies = new Map<string, string>();
 
+    // The tasks as this mailbox sees them for ref matching: a draft ref in another mailbox is
+    // neither sent nor pending here (its send evidence lives in that mailbox's own pass), so it
+    // never holds a task back. At worst an ask-only question comes early.
+    const refTasks = activeTasks.map((t) => ({
+      ...t,
+      refs: t.refs.filter((r) => r.kind !== 'draft' || recordBelongsTo(scope, r.mailbox)),
+    }));
+    const siblingState = new Map<string, 'present' | 'gone' | 'unknown'>();
+
     for (const msg of messages) {
       if (msg.date > maxDate) maxDate = msg.date;
       if (msg.date < minDate) minDate = msg.date;
@@ -802,12 +811,28 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
       const draftId = draftMatch?.draftId ?? null;
       // A send that matches a task by ref or by words is accounted for even when that task was
       // already asked about: the meaning judge must not see it with its own task left out.
-      const sentDraftIds = new Set([...alreadyMatchedDraftIds, ...curiaSentDraftIds]);
-      const refMatches = matchTasksByRef(msg, draftId, activeTasks, sentDraftIds);
+      // A voice pairing only says a send looked like the draft (a separate reply on its thread
+      // pairs too), so a sibling it paired counts as sent only once it is gone from Drafts. Only
+      // the tasks this send touches have siblings to read, each read once per run.
+      const sentDraftIds = new Set<string>([...curiaSentDraftIds]);
+      if (draftId) sentDraftIds.add(draftId);
+      for (const t of refTasks) {
+        if (!t.refs.some((r) => (r.kind === 'draft' && r.id === draftId) || (r.kind === 'thread' && r.id === msg.threadId))) continue;
+        for (const r of t.refs) {
+          if (r.kind !== 'draft' || sentDraftIds.has(r.id) || !alreadyMatchedDraftIds.has(r.id)) continue;
+          let state = siblingState.get(r.id);
+          if (!state) {
+            state = await draftState(r.id, t.id);
+            siblingState.set(r.id, state);
+          }
+          if (state === 'gone') sentDraftIds.add(r.id);
+        }
+      }
+      const refMatches = matchTasksByRef(msg, draftId, refTasks, sentDraftIds);
       // A task this send came from that still waits on another draft not seen sent gets no match at
       // all, by words or meaning either: an early question would mark it asked and keep the last
       // send from counting. Tasks this send did not come from are matched as usual.
-      const waiting = tasksWaitingOnOtherDraft(activeTasks, draftId, sentDraftIds);
+      const waiting = tasksWaitingOnOtherDraft(refTasks, draftId, sentDraftIds);
       const wordMatches = matchTasksToSent(msg, openTasks.filter((t) => !waiting.has(t.id)));
       // A send held back for a waiting task is accounted for too, so the meaning judge skips it.
       if (refMatches.length > 0 || wordMatches.length > 0 || waiting.size > 0) accountedMessageIds.add(msg.id);
@@ -1234,18 +1259,6 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     // has a queued candidate — re-asking about it. Holding the watermark re-observes the
     // carrying Sent message next run, which re-derives and re-writes the guard from scratch.
     let askedGuardPersisted = true;
-    // A gone draft is nothing to wait on: drop its ref once its candidate is saved, so the next
-    // run does not ask again. Best-effort: a ref left behind is checked again once the task
-    // leaves the asked set.
-    if (completionsPersisted) {
-      for (const { taskId, ref } of goneRefs) {
-        try {
-          await ctx.taskRepo.removeRefs(taskId, [ref]);
-        } catch (err) {
-          ctx.log.warn({ err, taskId }, 'ceo-inbox-sent-observe: could not drop a gone draft from its task');
-        }
-      }
-    }
 
     if (completionsPersisted) {
       const openIds = new Set(activeTasks.map((t) => t.id));
@@ -1461,6 +1474,22 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
       await writeScoped(store, scope, IDLE_BACKOFF_KEY, String(nowMs));
     } else {
       await writeScoped(store, scope, IDLE_BACKOFF_KEY, EPOCH);
+    }
+
+    // A gone draft is nothing to wait on: drop its ref once its candidate is saved, so the next
+    // run does not ask again. Best-effort and last: every guard and the watermark are written by
+    // now, so a cleanup stalled on a row lock cannot cost the saved question, and none starts once
+    // the tool deadline has passed. A ref left behind is checked again once the task leaves the
+    // asked set.
+    if (completionsPersisted) {
+      for (const { taskId, ref } of goneRefs) {
+        if (ctx.deadline !== undefined && Date.now() >= ctx.deadline) break;
+        try {
+          await ctx.taskRepo.removeRefs(taskId, [ref]);
+        } catch (err) {
+          ctx.log.warn({ err, taskId }, 'ceo-inbox-sent-observe: could not drop a gone draft from its task');
+        }
+      }
     }
 
     ctx.log.info(

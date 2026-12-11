@@ -2601,6 +2601,39 @@ describe('CeoInboxSentObserveHandler task refs, meaning and draft-gone (#2920)',
     expect(JSON.parse(ctx.__mem.__values.get(ASKED_TASK_IDS_KEY) ?? '[]')).not.toContain('task-pay');
   });
 
+  // A separate reply on draft A's thread pairs with A while A is still in Drafts; that pairing is
+  // not a send of A, so B going out must not make the task look finished.
+  it('does not count a sibling draft as sent when only a reply paired with it and it is still in Drafts', async () => {
+    route([
+      sent('msg-reply', 't-a', 'Re: Wire request', 'a@bank.example', 'Got it, will look tonight.'),
+      sent('msg-b', 't-b', 'Wire request', 'b@bank.example', 'Please send the wire.'),
+    ], { 'draft-a': 200, 'draft-b': 404 });
+    const ctx = buildCtx({
+      force: true, nowMs: 1_720_100_000_000,
+      snapshots: [snapshot('draft-a', 't-a', 'a@bank.example'), snapshot('draft-b', 't-b', 'b@bank.example')],
+      tasks: [{ id: 'task-pay', title: 'Pay the contractor', description: null, tags: [], priority: 50, refs: [{ kind: 'draft', id: 'draft-a' }, { kind: 'draft', id: 'draft-b' }] }],
+    });
+
+    await handler.execute(ctx);
+
+    expect(candidates(ctx)).toEqual({});
+  });
+
+  // The other draft belongs to another mailbox: its send evidence is not this pass's to see, so it
+  // is not pending here, and the last send in this mailbox asks.
+  it('a sibling draft in another mailbox does not hold the task back', async () => {
+    route([sent('msg-b', 't-b', 'Wire request', 'b@bank.example', 'Please send the wire.')], { 'draft-b': 404 });
+    const ctx = buildCtx({
+      force: true, nowMs: 1_720_100_000_000,
+      snapshots: [snapshot('draft-b', 't-b', 'b@bank.example')],
+      tasks: [{ id: 'task-pay', title: 'Pay the contractor', description: null, tags: [], priority: 50, refs: [{ kind: 'draft', id: 'draft-a', mailbox: 'personal' }, { kind: 'draft', id: 'draft-b', mailbox: 'work' }] }],
+    });
+
+    await handler.execute(ctx);
+
+    expect(candidates(ctx)['task-pay']).toMatchObject({ reason: 'draft-ref', messageId: 'msg-b' });
+  });
+
   // The send did not come from the task's draft (no snapshot pairing), so the draft still sitting
   // in Drafts must not hold the task back from the word matcher.
   it('still asks by words for a hand-written send while the task\'s only draft sits in Drafts', async () => {

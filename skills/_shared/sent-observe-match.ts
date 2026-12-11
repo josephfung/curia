@@ -236,6 +236,9 @@ export function matchTasksToSent(
     const recipientHit = hitIn(taskText);
     const overlap = jaccard(sentTokens, tokenize(taskText));
     const coreOverlap = taskText === coreText ? overlap : jaccard(sentTokens, tokenize(coreText));
+    // A long note can dilute the overlap below what the title and description alone give; it must
+    // only ever add matches, never remove one.
+    const bestOverlap = Math.max(overlap, coreOverlap);
 
     if (hitIn(coreText) && coreOverlap >= 0.2) {
       matches.push({
@@ -248,12 +251,12 @@ export function matchTasksToSent(
         sentAt: sentAtIso,
         taskTitle: task.title,
       });
-    } else if (overlap >= 0.35 || (recipientHit && overlap >= 0.2)) {
+    } else if (bestOverlap >= 0.35 || (recipientHit && bestOverlap >= 0.2)) {
       matches.push({
         messageId: sent.id,
         taskId: task.id,
         confidence: 'low',
-        reason: overlap >= 0.35 ? 'semantic' : 'recipient+semantic',
+        reason: bestOverlap >= 0.35 ? 'semantic' : 'recipient+semantic',
         sentSubject: sent.subject,
         sentRecipients,
         sentAt: sentAtIso,
@@ -285,17 +288,17 @@ export function matchTasksToSent(
 
 /**
  * Match a sent message to tasks by the artifacts they reference (#2920), before any lexical
- * guess. A send made from a draft a task references (`draftId`, from matchDraftToSent) is high
- * confidence. While the task references another draft not yet seen sent it is no match at all:
+ * guess. A send made from a draft a task references (`draftId`, from matchDraftToSent) is a
+ * `draft-ref` match, low like every ref match: it asks, never completes. While the task references another draft not yet seen sent it is no match at all:
  * a task waiting on two drafts is not done when one goes out, and an early question would mark
  * the task asked and keep the last send from counting. A deleted other draft is caught by the
  * draft-gone check instead. A send on a thread a task references is low: a reply is not proof
  * the work is finished, and is no match either while two or more of the task's drafts are unsent.
  * `sentDraftIds` holds drafts already seen sent (this run and earlier).
  *
- * matchDraftToSent pairs by thread and recipients, so a high `draft-ref` is only a claim, and a
- * draft missing from Drafts may be deleted rather than sent: the sent-observe handler lowers it
- * to an ask.
+ * matchDraftToSent pairs by thread and recipients, so a `draft-ref` is only a claim, and a draft
+ * missing from Drafts may be deleted rather than sent. The sent-observe handler relabels a
+ * `draft-ref` whose draft is still in Drafts as `thread-ref`.
  */
 export function matchTasksByRef(
   sent: SentMessageLike,
@@ -317,7 +320,7 @@ export function matchTasksByRef(
     const drafts = task.refs.filter((r) => r.kind === 'draft');
     if (draftId && drafts.some((r) => r.id === draftId)) {
       if (drafts.some((r) => r.id !== draftId && !sentDraftIds.has(r.id))) continue;
-      matches.push({ ...common, taskId: task.id, taskTitle: task.title, confidence: 'high', reason: 'draft-ref' });
+      matches.push({ ...common, taskId: task.id, taskTitle: task.title, confidence: 'low', reason: 'draft-ref' });
     } else if (sent.threadId && task.refs.some((r) => r.kind === 'thread' && r.id === sent.threadId)) {
       // A reply on the thread with no draft pairing, while two or more of the task's drafts are
       // unsent, is not yet its answer: asking now would mark the task asked and mute the last send.
