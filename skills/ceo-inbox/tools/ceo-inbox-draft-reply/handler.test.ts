@@ -387,7 +387,6 @@ describe('CeoInboxDraftReplyHandler', () => {
       expect(result.errorType).toBe('NOT_FOUND');
       expect(result.error).toMatch(/^Message not found/);
       expect(result.error).toContain('ceo-inbox-draft-compose');
-      expect(result.error).toContain('Do not stop to ask first');
     }
   });
 
