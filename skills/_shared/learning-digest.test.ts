@@ -72,6 +72,19 @@ describe('numbered completion items (#2159 Phase 3)', () => {
   });
 });
 
+describe('change-undo and fact-conflict items (#2960)', () => {
+  const base = { taskId: 'ccc', taskTitle: 'Send quote', n: 5 };
+  it('offers undo and dismiss for a change-undo item, and only dismiss for a fact-conflict item', () => {
+    const out = renderCompletionSection([
+      { ...base, kind: 'change-undo', note: 'Updated *Send quote*.' },
+      { ...base, kind: 'fact-conflict', n: 6, note: 'Your sent mail disagrees with a stored fact.' },
+    ]);
+    expect(out).toContain('5. Updated *Send quote*. Reply `undo task 5` or `dismiss task 5`.');
+    expect(out).toContain('6. Your sent mail disagrees with a stored fact. Reply `dismiss task 6`.');
+    expect(out).not.toContain('confirm task');
+  });
+});
+
 describe('event-driven learning notification bodies (#1466)', () => {
   it('voice proposal notification shows each edit before → after and the approve/dismiss reply commands', () => {
     const { subject, body } = buildVoiceProposalNotification([
