@@ -86,6 +86,8 @@ interface SpecialistReply {
   gateRefusals?: string[];
   /** Contacts the specialist's contact tools returned (`agent.response.lookedUpContactIds`, #2881). */
   lookedUpContactIds?: string[];
+  /** The specialist's action record (`agent.response.actions`, #2914). */
+  actions?: string[];
 }
 
 /** Rejected when a queued follow-up ends the wait (#2018). Not a specialist failure:
@@ -121,6 +123,8 @@ interface StructuredDelegateFailure {
   delegateConversationId?: string;
   /** Timeout only (#1799): the wait that elapsed, in ms — sets the handle's TTL floor. */
   waitTimeoutMs?: number;
+  /** What the specialist did before it failed (`agent.response.actions`, #2914). */
+  actions?: string[];
 }
 
 function isStructuredDelegateFailure(err: unknown): err is StructuredDelegateFailure {
@@ -859,7 +863,7 @@ export class DelegateHandler implements ToolHandler {
               // LLM failure, budget exhaustion). Reject so the catch block returns
               // { success: false } or a structured failure result when reason is present.
               if (responseEvent.payload.isError) {
-                const { errorType, reason, retryable } = responseEvent.payload;
+                const { errorType, reason, retryable, actions } = responseEvent.payload;
                 if (reason !== undefined && retryable !== undefined) {
                   reject({
                     __structuredDelegateFailure: true,
@@ -867,10 +871,17 @@ export class DelegateHandler implements ToolHandler {
                     reason,
                     retryable,
                     ...(errorType !== undefined && { errorType }),
+                    ...(actions !== undefined && actions.length > 0 && { actions }),
                   } satisfies StructuredDelegateFailure);
                   return;
                 }
-                reject(new Error(`Specialist '${agent}' encountered an error and could not complete the task`));
+                const failure = new Error(`Specialist '${agent}' encountered an error and could not complete the task`);
+                // No structured reason (e.g. empty text after tool use), but the specialist may
+                // still have done some of the work: carry its record to the catch block (#2914).
+                if (actions !== undefined && actions.length > 0) {
+                  (failure as Error & { actions?: string[] }).actions = actions;
+                }
+                reject(failure);
               } else {
                 const pausedPayload = parseExecutionPausedPayload(responseEvent.payload.content, ctx.log);
                 if (pausedPayload) {
@@ -886,7 +897,7 @@ export class DelegateHandler implements ToolHandler {
                       total: pausedPayload.total,
                       next: pausedPayload.next,
                     }),
-                  }) });
+                  }), actions: responseEvent.payload.actions });
                   return;
                 }
                 resolve({
@@ -894,6 +905,7 @@ export class DelegateHandler implements ToolHandler {
                   sends: responseEvent.payload.sends,
                   gateRefusals: responseEvent.payload.gateRefusals,
                   lookedUpContactIds: responseEvent.payload.lookedUpContactIds,
+                  actions: responseEvent.payload.actions,
                 });
               }
             }
@@ -923,7 +935,7 @@ export class DelegateHandler implements ToolHandler {
       // catch. Both leave the specialist running. A specialist that reports
       // reason 'timeout' does not, and retaining the claim would block the
       // conversation until the sweep re-delivered the answer.
-      const [{ content: response, sends, gateRefusals, lookedUpContactIds }] = await Promise.all([
+      const [{ content: response, sends, gateRefusals, lookedUpContactIds, actions }] = await Promise.all([
         responsePromise,
         ctx.bus.publish('dispatch', taskEvent),
       ]);
@@ -965,6 +977,7 @@ export class DelegateHandler implements ToolHandler {
                 question,
                 context: ctxValue,
                 resume_token: resumeToken,
+                ...(actions !== undefined && actions.length > 0 && { actions }),
                 // What to do with it, delivered with the result rather than kept in the
                 // always-on coordinator prompt (#1959).
                 next_step: CLARIFICATION_NEXT_STEP,
@@ -1003,6 +1016,7 @@ export class DelegateHandler implements ToolHandler {
                 next,
                 message,
                 ...(typeof parsed.task_id === 'string' && { task_id: parsed.task_id }),
+                ...(actions !== undefined && actions.length > 0 && { actions }),
                 // Not a failure: tells the caller not to re-delegate (#1959).
                 next_step: PAUSED_NEXT_STEP,
               },
@@ -1065,6 +1079,7 @@ export class DelegateHandler implements ToolHandler {
             ...(workProduct.length > 0 && { work_product: workProduct }),
             ...(declineContactIds.length > 0 && { resolvedContactIds: declineContactIds }),
             ...(lookedUpContactIds?.length ? { lookedUpContactIds } : {}),
+            ...(actions !== undefined && actions.length > 0 && { actions }),
             // The fallback order (#2496): the turn goes on, so the next step is the coordinator's.
             next_step: declineNextStep(cause, workProduct.length > 0),
           },
@@ -1098,6 +1113,9 @@ export class DelegateHandler implements ToolHandler {
           // From the specialist's contact-tool results, not its text (#2881): the delegating
           // writer's recipient block shows these contacts before it writes.
           ...(lookedUpContactIds?.length ? { lookedUpContactIds } : {}),
+          // What the specialist did, as its runtime recorded it (#2914). The coordinator's
+          // own action record folds these into the line for this delegation.
+          ...(actions !== undefined && actions.length > 0 ? { actions } : {}),
         },
       };
     } catch (err) {
@@ -1152,6 +1170,8 @@ export class DelegateHandler implements ToolHandler {
               delegate_conversation_id: err.delegateConversationId,
             }),
             ...(err.waitTimeoutMs !== undefined && { wait_timeout_ms: err.waitTimeoutMs }),
+            // A failed run may still have done some of the work (#2914).
+            ...(err.actions !== undefined && { actions: err.actions }),
             // Only a failure the coordinator may retry; the rest are escalated (#1860).
             ...(err.retryable && err.reason !== 'timeout' ? failureNextStep(err.agent) : {}),
           },
@@ -1161,6 +1181,23 @@ export class DelegateHandler implements ToolHandler {
       ctx.log.error({ err, targetAgent: agent }, 'Delegation failed');
       // A failed tool result has only the error text, so the next step rides in it.
       const nextStep = delegateFailureNextStep(agent);
+      const doneActions = err instanceof Error ? (err as Error & { actions?: unknown }).actions : undefined;
+      if (Array.isArray(doneActions) && doneActions.length > 0) {
+        // Same shape as a structured failure: the coordinator must see what was already done (#2914).
+        // reason and retryable make it one the runtime's failure handling parses. Not retryable:
+        // some of the work is done, so a whole retry would repeat it.
+        return {
+          success: true,
+          data: {
+            agent,
+            failed: true,
+            reason: 'api_error',
+            retryable: false,
+            message: nextStep ? `${message.replace(/[.\s]+$/, '')}. ${nextStep}` : message,
+            actions: doneActions,
+          },
+        };
+      }
       return { success: false, error: nextStep ? `${message.replace(/[.\s]+$/, '')}. ${nextStep}` : message };
     } finally {
       // Always clean up the timeout on any exit path. Unset when we returned

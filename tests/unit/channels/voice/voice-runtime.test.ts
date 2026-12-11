@@ -343,6 +343,8 @@ function makeRuntime(overrides: {
   createTransport?: (opts: { roomName: string; token: string; livekitUrl: string; callerIdentity: string }) => FakeAudioTransport;
   /** End-of-speech hold (#2240). Defaults to 0 here so a final starts its turn at once. */
   turnHoldMs?: number;
+  /** First-chunk clause flush minimum (#2831). Absent → the runner's default. */
+  firstClauseMinWords?: number;
   /** Background-mute grace. Tests pass a few dozen milliseconds. */
   pauseGraceMs?: number;
   maxUtteranceBytes?: number;
@@ -381,6 +383,7 @@ function makeRuntime(overrides: {
     historyReadTimeoutMs: overrides.historyReadTimeoutMs,
     outboundContextService: overrides.outboundContextService,
     turnHoldMs: overrides.turnHoldMs ?? 0,
+    firstClauseMinWords: overrides.firstClauseMinWords,
     pauseGraceMs: overrides.pauseGraceMs,
     maxUtteranceBytes: overrides.maxUtteranceBytes,
     bargeInOnSpeechStart: overrides.bargeInOnSpeechStart,
@@ -4057,6 +4060,28 @@ describe('VoiceRuntime meeting notes (#2347)', () => {
     await runtime.awaitIdle('s-queued');
     expect(saved.filter((row) => row.startsWith('assistant:'))).toEqual(['assistant:First one.']);
     await runtime.endSession('s-queued', 'test');
+  });
+
+  it('passes channels.voice.first_clause_min_words through to the reply chunking (#2831)', async () => {
+    const speak = async (firstClauseMinWords: number | undefined): Promise<string[]> => {
+      const llm = new FakeStreamProvider([replyScript('Good morning, my friend and boss, your first meeting is at nine. Then lunch.')]);
+      const tts = new SlowTtsProvider(1, 0);
+      const { runtime, stt } = makeRuntime({ llm, tts, firstClauseMinWords });
+      await runtime.startSession({
+        sessionId: 's-clause',
+        conversationId: 'voice:s-clause',
+        roomName: 'voice-s-clause',
+        agentToken: 'tok',
+        caller: principalCaller(),
+        openingGreeting: false,
+      });
+      stt.emit({ text: 'what is on today', isFinal: true, speechFinal: true });
+      await runtime.awaitIdle('s-clause');
+      await runtime.endSession('s-clause', 'test');
+      return tts.requests.map((request) => request.text);
+    };
+    expect(await speak(2)).toEqual(['Good morning,', 'my friend and boss, your first meeting is at nine.', 'Then lunch.']);
+    expect(await speak(undefined)).toEqual(['Good morning, my friend and boss,', 'your first meeting is at nine.', 'Then lunch.']);
   });
 
   it('saves the heard sentence when mute lands after the first frame, and does not replay the rest', async () => {

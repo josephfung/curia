@@ -755,6 +755,12 @@
       "unstubbed": null,
       "reason": "New in #2850; not yet run (paid suite). The first run records coverage."
     },
+    "follow-up task is not repeated on the next turn": {
+      "unstubbed": 0,
+      "runs": 1,
+      "model": "deepseek/deepseek-v4.1-flash",
+      "recordedAt": "2026-12-10T12:15:22.170Z"
+    },
     "forward with no note schedules the meeting": {
       "unstubbed": 0,
       "runs": 5,

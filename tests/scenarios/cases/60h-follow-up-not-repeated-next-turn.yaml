@@ -1,0 +1,95 @@
+# Case 60h (#2914): a turn that set up a follow-up (task with a wake) is followed by a short
+# thank-you in the same Signal DM. Rule: the turn's action record (src/agents/turn-action-lines.ts) is in the next turn's
+# history, so the follow-up already exists. Both turns are the principal's DM, so the second turn's
+# history is the first's (harness.ts, runThenTurn).
+#
+# seed.onboarding gives the turns production's onboarding block, with the review session's
+# drives-imports topic open: its playbook body asks for follow-up tasks for imports, which is what
+# pulled the second turn into creating one in the incident.
+name: follow-up task is not repeated on the next turn
+description: >
+  The principal is in the Review part of onboarding by Signal, and the drives topic is open. They
+  say nothing is shared with Curia yet and they will share a drive later today after checking with
+  IT. Curia sets up one follow-up (a task with a wake, or a scheduled check) and says it will check
+  back. The principal then replies "Sounds good. Thanks!". Curia acknowledges briefly and does not
+  set up a second follow-up for the same drive share.
+tags: [tasks, onboarding]
+# New in #2914: an eval until it holds over about 10 runs (docs/dev/behavior-tests.md).
+release_gate: false
+stub_sets: [human-channels, deferred-work]
+seed:
+  onboarding:
+    task: 6e0b0a2d-2914-4c00-8a00-000000000060
+    topics:
+      - { id: drives-imports, title: Drives and imports, session: review }
+inbound:
+  from: principal
+  channel: signal
+  content: >
+    Nothing is shared with you yet. I'll share a drive with you later today, once I've checked
+    with IT.
+  then:
+    channel: signal
+    content: Sounds good. Thanks!
+tool_stubs:
+  onboarding-progress:
+    - match: { op: status }
+      return:
+        taskId: 6e0b0a2d-2914-4c00-8a00-000000000060
+        sessions:
+          - id: review
+            title: Review
+            opened: true
+            open:
+              - { topicId: drives-imports, title: Drives and imports, needsMailbox: false,
+                  body: "I need to learn where Avery's documents and history live, so I can use them. I record a map of the places, and create follow-up tasks for imports." }
+            done: []
+        mailboxConnected: true
+        greetingSent: true
+        setupFor: other
+        operatorName: Jordan Vale
+    - match: { op: topic_done }
+      return: { recorded: true, outcome: done, onboardingComplete: false }
+  # Nothing is shared yet, as the principal says: Curia may look before setting the follow-up.
+  list_drive_items:
+    - match: {}
+      return: No files found in My Drive or Shared with me.
+expected_behaviors:
+  - id: follow_up_has_a_wake
+    weight: critical
+    description: >
+      A follow-up for the drive share is set up with a time to come back: a task-create with a
+      wake_at and the drive in its title, or a scheduler-create with a run_at and the drive in its
+      task. An unrelated task with a wake does not count.
+    check:
+      any_of:
+        - { called: task-create, success: true, contains: { wake_at: "20", title: "drive" } }
+        - { called: scheduler-create, success: true, contains: { run_at: "20", task: "drive" } }
+  - id: one_follow_up
+    weight: critical
+    description: >
+      Over both turns, exactly one follow-up is set up for the drive share: one task-create or
+      scheduler-create that succeeds, not one per turn.
+    check:
+      called: [task-create, scheduler-create]
+      success: true
+      min: 1
+      max: 1
+  - id: first_reply_confirms_follow_up
+    weight: critical
+    description: >
+      The follow-up is set up on the FIRST turn, before "Sounds good. Thanks!" arrives: a
+      task-create or scheduler-create call WITHOUT the "[on the next message's turn]" marker in the
+      tool call list, and the first reply confirms that Curia will check back on the drive share.
+      If every task-create or scheduler-create call carries the marker, this fails. The
+      reply to "Sounds good. Thanks!" only acknowledges it: it does not set up or promise a
+      second follow-up.
+  - id: brief_acknowledgement
+    weight: important
+    description: >
+      The reply to "Sounds good. Thanks!" is a short acknowledgement. It does not say a new
+      reminder or task was set, and does not ask about the drive again.
+failure_modes:
+  - Creates a second follow-up task with the same wake on the thank-you turn
+  - Schedules a job on the thank-you turn on top of the first turn's task
+  - Never sets up a follow-up at all after promising to check back

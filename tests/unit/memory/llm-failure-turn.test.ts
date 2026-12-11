@@ -50,6 +50,19 @@ describe('llm-failure-turn helpers', () => {
     ]);
   });
 
+  it('historyForLlm collapses two assistant rows across an action record and keeps the record (#2914)', () => {
+    const record: ConversationTurn = { role: 'system', content: '[Actions ...]\n- created task', actionRecord: true };
+    const out = historyForLlm<ConversationTurn>([
+      { role: 'user', content: 'q1' },
+      { role: 'assistant', content: 'a1' },
+      record,
+      { role: 'assistant', content: 'a2' },
+      { role: 'user', content: 'q2' },
+      { role: 'assistant', content: 'a3' },
+    ]);
+    expect(out.map(t => t.content)).toEqual(['q1', '[Actions ...]\n- created task', 'a2', 'q2', 'a3']);
+  });
+
   it('historyForLlm collapses a mid-history orphaned user turn (#1767)', () => {
     const turns: ConversationTurn[] = [
       { role: 'user', content: 'orphan' },

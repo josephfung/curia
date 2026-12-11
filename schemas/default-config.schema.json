@@ -61,6 +61,12 @@
               "maximum": 5000,
               "description": "Wait (ms) after end-of-speech before a spoken turn starts. Absent: the runtime default. 0: no hold."
             },
+            "first_clause_min_words": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 50,
+              "description": "Words a reply's first chunk needs before it is spoken at a clause boundary instead of a sentence end. Absent: the runtime default. 0: off."
+            },
             "barge_in_on_speech_start": {
               "type": "boolean",
               "description": "Interrupt Curia on the STT's speech-onset event, before any words. Absent: true."
