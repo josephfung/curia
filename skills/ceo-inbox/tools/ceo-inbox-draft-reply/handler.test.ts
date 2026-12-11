@@ -370,7 +370,25 @@ describe('CeoInboxDraftReplyHandler', () => {
     expect(draftBody.subject).toBe('Re: Checking Account & Credit Card');
   });
 
-  it('Case 6: source message not found — says to compose a new draft to the sender instead (#2884)', async () => {
+  it('Case 6b: message found, then gone when read for the reply — also says to compose instead', async () => {
+    let reads = 0;
+    mockFetch.mockImplementation(async (url: Parameters<typeof fetch>[0]) => {
+      const urlStr = String(url);
+      if (urlStr.includes('/messages/msg-001')) {
+        reads += 1;
+        if (reads === 1) return new Response(JSON.stringify(buildNylasMessage({ from: [{ email: 'alice@external.com' }], to: [] })), { status: 200 });
+        return new Response('Not Found', { status: 404 });
+      }
+      throw new Error(`Unexpected fetch: ${urlStr}`);
+    });
+
+    const result = await handler.execute(buildCtx());
+
+    expect(result).toMatchObject({ success: false, errorType: 'NOT_FOUND' });
+    if (!result.success) expect(result.error).toContain('ceo-inbox-draft-compose');
+  });
+
+  it('Case 6: source message not found — says to compose a new draft to the sender instead', async () => {
     mockFetch.mockImplementation(async (url: Parameters<typeof fetch>[0]) => {
       const urlStr = String(url);
       if (urlStr.includes('/messages/msg-001')) {
@@ -873,6 +891,19 @@ describe('CeoInboxDraftReplyHandler', () => {
       (ctx as { principalMailboxes: unknown }).principalMailboxes = twoMailboxes();
       await handler.execute(ctx);
       expect(posts[0]!.body.cc.map((p) => p.email)).toEqual(['dana@example.org']);
+    });
+
+    it('a miss in the named mailbox says to omit mailbox, not to compose', async () => {
+      twoBoxFetch('work');
+      const ctx = buildCtx();
+      (ctx as { principalMailboxes: unknown }).principalMailboxes = twoMailboxes();
+      (ctx.input as Record<string, unknown>).mailbox = 'personal';
+      const result = await handler.execute(ctx);
+      expect(result).toMatchObject({ success: false, errorType: 'NOT_FOUND' });
+      if (!result.success) {
+        expect(result.error).toContain('omit mailbox');
+        expect(result.error).not.toContain('ceo-inbox-draft-compose');
+      }
     });
 
     it('result carries mailbox and mailbox_label', async () => {
