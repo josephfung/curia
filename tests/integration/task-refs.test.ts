@@ -1,7 +1,7 @@
 // tests/integration/task-refs.test.ts
 //
 // #2920: tasks carry structured links to the drafts, threads and messages they wait on
-// (tasks.refs, migration 137), so a send, a deleted draft or a reply on the thread can find
+// (tasks.refs, migration 138), so a send, a deleted draft or a reply on the thread can find
 // the task. Covers the SQL: refs stored on create, merged by addRefs (de-duplicated, newest
 // kept past the cap, concurrent adds both landing), dropped by removeRefs, and the listTasks
 // ref filter.

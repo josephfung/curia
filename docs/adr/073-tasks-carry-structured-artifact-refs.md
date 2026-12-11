@@ -36,7 +36,7 @@ And for how links get written:
 ## Decision
 
 `tasks.refs` is a JSONB array of `{ kind: 'thread' | 'draft' | 'message', id, mailbox? }`
-(migration 137), with a `jsonb_path_ops` GIN index for containment lookups. Matching uses kind
+(migration 138), with a `jsonb_path_ops` GIN index for containment lookups. Matching uses kind
 and id only; `mailbox` is informational. At most 50 refs are kept per task, newest first to
 survive.
 
@@ -60,7 +60,7 @@ the age of the last progress note.
   10 cents a month at its caps; it only ever produces ask-only candidates and never holds the
   watermark. Send-side reporting (PR 3) uses the same refs.
 - Refs are only as complete as the callers that pass `task_id` / `thread_id`. Tasks created
-  before migration 137, or drafts made without a `task_id`, have none; the lexical match
+  before migration 138, or drafts made without a `task_id`, have none; the lexical match
   stays as the fallback.
 - Thread dedup can merge two genuinely separate pieces of work on one thread into one task.
   That is the intended trade: one open task per thread, updated rather than duplicated.

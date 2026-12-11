@@ -120,6 +120,8 @@ services:
       HF_HOME: /models/huggingface
       HF_HUB_OFFLINE: "1"
       SPEECH_TTS: ${SPEECH_TTS:-pocket}
+      # Pocket's thread count; blank keeps the default (1). See docs/dev/voice-setup.md.
+      SPEECH_TTS_THREADS: ${SPEECH_TTS_THREADS:-}
       SPEECH_PORT: "8701"
     volumes:
       - speech_models:/models:ro
