@@ -4319,18 +4319,19 @@ describe('VoiceRuntime audio timing telemetry (#2379)', () => {
     vi.useRealTimers();
   });
 
-  function spyLogger(): { logger: Logger; info: ReturnType<typeof vi.fn> } {
+  function spyLogger(): { logger: Logger; info: ReturnType<typeof vi.fn>; warn: ReturnType<typeof vi.fn> } {
     const info = vi.fn();
+    const warn = vi.fn();
     const logger = {
       debug: vi.fn(),
       info,
-      warn: vi.fn(),
+      warn,
       error: vi.fn(),
       fatal: vi.fn(),
       trace: vi.fn(),
       child: () => logger,
     } as unknown as Logger;
-    return { logger, info };
+    return { logger, info, warn };
   }
 
   function infoFields(info: ReturnType<typeof vi.fn>, message: string): Array<Record<string, unknown>> {
@@ -4498,7 +4499,7 @@ describe('VoiceRuntime audio timing telemetry (#2379)', () => {
   });
 
   it('logs TTS chunks that arrive slower than real time as starved, and a call summary', async () => {
-    const { logger, info } = spyLogger();
+    const { logger, info, warn } = spyLogger();
     const llm = new FakeStreamProvider([replyScript('Sure.')]);
     // 160-sample frames are 6.7 ms of audio at 24 kHz, delivered every 20 ms of a
     // frozen clock that this TTS moves itself, so the gaps are exact.
@@ -4527,9 +4528,113 @@ describe('VoiceRuntime audio timing telemetry (#2379)', () => {
     expect(chunk).toMatchObject({ starvedCount: 4, chars: 5, aborted: false });
     expect(chunk!['voice.tts_starved_ms']).toBeGreaterThan(0);
 
+    // A call shorter than one window stays quiet until it ends.
+    expect(
+      warn.mock.calls.filter(
+        ([, msg]) => msg === 'voice speech delivery is falling behind playback; the caller hears gaps',
+      ),
+    ).toHaveLength(0);
+
     await runtime.endSession('starve', 'test');
     const [summary] = infoFields(info, 'voice session audio summary');
     expect(summary).toMatchObject({ 'voice.tts_chunks': 1, 'voice.tts_starved_count': 4 });
+    // It is judged when it ends: 33 ms of audio, 60 ms dry.
+    const starved = warn.mock.calls.filter(
+      ([, msg]) => msg === 'voice speech delivery is falling behind playback; the caller hears gaps',
+    );
+    expect(starved).toHaveLength(1);
+    expect(starved[0]![0]).toMatchObject({ sessionId: 'starve' });
+  });
+
+  it('warns once a window of TTS audio is starved past the threshold (#2831)', async () => {
+    const warn = vi.fn();
+    const logger = {
+      debug: vi.fn(), info: vi.fn(), warn, error: vi.fn(), fatal: vi.fn(), trace: vi.fn(),
+      child: () => logger,
+    } as unknown as Logger;
+    const llm = new FakeStreamProvider([replyScript('Sure.')]);
+    // Fifteen 1 s frames, each arriving 1.2 s after the last: 200 ms dry per
+    // frame after the first, 2.8 s starved in 15 s of audio, past the 5% line.
+    class LaggingTtsProvider implements TextToSpeechProvider {
+      readonly id = 'lagging-tts';
+      async *synthesize(): AsyncIterable<PcmFrame> {
+        for (let i = 0; i < 15; i += 1) {
+          vi.setSystemTime(Date.now() + 1200);
+          yield { pcm: new Int16Array(24000), sampleRate: 24000, channels: 1 };
+        }
+      }
+      cancel(): void {}
+    }
+    const { runtime, stt } = makeRuntime({ llm, tts: new LaggingTtsProvider(), logger });
+    await runtime.startSession({
+      sessionId: 'starve-warn',
+      conversationId: 'voice:starve-warn',
+      roomName: 'voice-starve-warn',
+      agentToken: 'tok',
+      caller: principalCaller(),
+      openingGreeting: false,
+    });
+    vi.useFakeTimers({ toFake: ['Date'] });
+    stt.emit({ text: 'hello there', isFinal: true, speechFinal: true });
+    await runtime.awaitIdle('starve-warn');
+    const isStarveWarning = ([, msg]: unknown[]) =>
+      msg === 'voice speech delivery is falling behind playback; the caller hears gaps';
+    // The window closed mid-call at 15 s: the warning is out before hangup.
+    expect(warn.mock.calls.filter(isStarveWarning)).toHaveLength(1);
+    // Ending the call adds no second warning.
+    await runtime.endSession('starve-warn', 'test');
+
+    const warned = warn.mock.calls.filter(isStarveWarning);
+    expect(warned).toHaveLength(1);
+    expect(warned[0]![0]).toMatchObject({
+      sessionId: 'starve-warn',
+      'voice.tts_audio_ms': 15000,
+      'voice.tts_starved_ms': 2800,
+    });
+  });
+
+  it('counts audio delivered before a synthesis error toward the final starvation window (#2831)', async () => {
+    const warn = vi.fn();
+    const logger = {
+      debug: vi.fn(), info: vi.fn(), warn, error: vi.fn(), fatal: vi.fn(), trace: vi.fn(),
+      child: () => logger,
+    } as unknown as Logger;
+    const llm = new FakeStreamProvider([replyScript('Sure.')]);
+    // Three 1 s frames 1.2 s apart (400 ms starved in 3 s of audio), then the read fails.
+    class FailingTtsProvider implements TextToSpeechProvider {
+      readonly id = 'failing-tts';
+      async *synthesize(): AsyncIterable<PcmFrame> {
+        for (let i = 0; i < 3; i += 1) {
+          vi.setSystemTime(Date.now() + 1200);
+          yield { pcm: new Int16Array(24000), sampleRate: 24000, channels: 1 };
+        }
+        throw new Error('read failed');
+      }
+      cancel(): void {}
+    }
+    const { runtime, stt } = makeRuntime({ llm, tts: new FailingTtsProvider(), logger });
+    await runtime.startSession({
+      sessionId: 'starve-throw',
+      conversationId: 'voice:starve-throw',
+      roomName: 'voice-starve-throw',
+      agentToken: 'tok',
+      caller: principalCaller(),
+      openingGreeting: false,
+    });
+    vi.useFakeTimers({ toFake: ['Date'] });
+    stt.emit({ text: 'hello there', isFinal: true, speechFinal: true });
+    await runtime.awaitIdle('starve-throw');
+    expect(warn.mock.calls.some(([, msg]) => msg === 'TTS synthesis failed')).toBe(true);
+
+    await runtime.endSession('starve-throw', 'test');
+    const warned = warn.mock.calls.filter(
+      ([, msg]) => msg === 'voice speech delivery is falling behind playback; the caller hears gaps',
+    );
+    expect(warned).toHaveLength(1);
+    expect(warned[0]![0]).toMatchObject({
+      'voice.tts_audio_ms': 3000,
+      'voice.tts_starved_ms': 400,
+    });
   });
 });
 

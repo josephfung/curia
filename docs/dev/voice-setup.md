@@ -370,6 +370,15 @@ Voice emits structured pino fields for latency debugging:
   clause has `channels.voice.first_clause_min_words` words (default 4; 0 waits for the whole
   sentence), and logs `boundary: clause`. Later chunks end at sentences.
 - `voice.tts_first_byte_ms` — TTS time to first audio frame.
+- `voice TTS chunk delivered` (`info`, one per chunk) — `voice.tts_starved_ms`, how long the
+  caller's audio ran dry inside the chunk because TTS was slower than real time, against
+  `voice.tts_audio_ms`. Chunks are added up in windows of 15 s of audio. When starvation
+  reaches 5% of a window, the call logs `voice speech delivery is falling behind playback;
+  the caller hears gaps` at `warn` with the window's totals. The last, shorter window is
+  judged when the call ends, so a short choppy call warns too. Dry time is measured against
+  the wall clock, so a slow TTS is the usual cause but a stalled event loop can trip it too:
+  check event-loop delay before tuning. On local speech, see "Local speech" for the thread
+  setting.
 - `voice.barge_in_stop_ms` — time to stop assistant audio after barge-in.
 - `voice.barge_in_detect_ms` — for `trigger: speech_start`, speech onset to barge-in
   (Deepgram's onset event, backed by the caller's level). For `trigger: transcript`
@@ -435,6 +444,15 @@ voices or the pinned pocket-tts change, and listen before committing (each run
 is a new take). Any other voice previews live: the service speaks one fixed
 sentence and rejects any text in the request. Pause after punctuation and
 Pocket's temperature stay off; there is no setting for either.
+
+Pocket runs on one CPU thread by default. `SPEECH_TTS_THREADS` in `.env` (1 to 8)
+changes it; after editing `.env`, run `docker compose --profile speech up -d speech`
+to recreate the container (a plain `restart` keeps the old value). Under the service's 2-CPU cap
+one thread is the fastest setting: two threads use up the cap and get throttled. On a
+4-vCPU AMD host, Pocket took 0.48–0.60 s per second of audio on one thread and 0.73–0.86 s on
+two, and a higher cap with more threads was no faster than one thread (#2831). Raise
+it only with a higher `cpus` on the service, and check `voice.tts_starved_ms` on a
+call afterwards.
 
 The models and the default voice:
 

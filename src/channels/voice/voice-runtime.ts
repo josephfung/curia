@@ -67,6 +67,7 @@ import type { VoiceSessionRecord, VoiceSessionStore } from './session-store.js';
 import { findInternalJargon } from './spoken-jargon.js';
 import { findCompletionClaim } from './completion-claim.js';
 import { VoiceTurnError, VoiceTurnRunner } from './turn-runner.js';
+import { StarvationWindow, type StarvedWindow } from './starvation-window.js';
 import { revokeLiveTurnGrantsForVoiceSession } from '../../autonomy/live-turn-grants.js';
 
 export {
@@ -755,6 +756,8 @@ interface ActiveSession {
   turnAudioMs: number;
   /** Call-wide TTS delivery stats, logged when the session ends (#2379). */
   audioStats: { chunks: number; audioMs: number; gapMs: number; starvedMs: number; starvedCount: number };
+  /** Recent TTS delivery, for the sustained-starvation warning (#2831). */
+  starvation: StarvationWindow;
   /** Event-loop delay over the call; the host shares one small box (#2379). */
   loopDelay: ELDHistogram;
   /** The caller's mic is muted, so TTS must not be published. */
@@ -973,6 +976,7 @@ export class VoiceRuntime {
         audibleUntil: 0,
         turnAudioMs: 0,
         audioStats: { chunks: 0, audioMs: 0, gapMs: 0, starvedMs: 0, starvedCount: 0 },
+        starvation: new StarvationWindow(),
         loopDelay: monitorEventLoopDelay({ resolution: 10 }),
         callerMuted: pendingMute,
         pauseHeld: false,
@@ -1942,6 +1946,7 @@ export class VoiceRuntime {
           const arrivedAt = Date.now();
           // The turn's first frame starts from silence, so only later frames can find the clock dry.
           const dryMs = session.turnAudioMs > 0 ? Math.max(0, arrivedAt - session.playoutEndsAt) : 0;
+          let frameStarvedMs = 0;
           if (firstFrameAt === null) {
             firstFrameAt = arrivedAt;
             gapBeforeMs = dryMs;
@@ -1949,6 +1954,7 @@ export class VoiceRuntime {
           } else if (dryMs > 0) {
             starvedMs += dryMs;
             starvedCount += 1;
+            frameStarvedMs = dryMs;
           }
           // Publish is outside the TTS failure streak — a LiveKit blip must not
           // be recorded as tts_error (#1556 review).
@@ -1972,6 +1978,10 @@ export class VoiceRuntime {
           session.audibleUntil = session.playoutEndsAt + (session.transport.playoutLatencyMs ?? 0);
           session.turnAudioMs += frameMs;
           chunkAudioMs += frameMs;
+          // Recorded per delivered frame, not per chunk: a synthesis error or a
+          // hangup mid-sentence still leaves what was delivered in the window
+          // before the final flush (#2831).
+          this.warnIfStarved(session, session.starvation.record(frameMs, frameStarvedMs));
         }
         // Healthy synthesis (including barge-in abort mid-stream) clears the streak.
         if (!session.ending) session.consecutiveTtsFailures = 0;
@@ -2827,12 +2837,26 @@ export class VoiceRuntime {
     }
   }
 
+  /** Sustained TTS starvation (#2831): a closed window past the threshold. */
+  private warnIfStarved(session: ActiveSession, starved: StarvedWindow | null): void {
+    if (!starved) return;
+    this.log.warn(
+      {
+        sessionId: session.sessionId,
+        'voice.tts_audio_ms': Math.round(starved.audioMs),
+        'voice.tts_starved_ms': Math.round(starved.starvedMs),
+      },
+      'voice speech delivery is falling behind playback; the caller hears gaps',
+    );
+  }
+
   /**
    * One line per call for diagnosing choppy audio (#2379): TTS delivery totals,
    * and event-loop delay over the call (Curia shares its host with LiveKit and
    * the Signal bridge; a stalled loop delays every audio frame).
    */
   private logAudioSummary(session: ActiveSession): void {
+    this.warnIfStarved(session, session.starvation.flush());
     const loop = session.loopDelay;
     loop.disable();
     const nsToMs = (ns: number): number => Math.round(ns / 1e4) / 100;
