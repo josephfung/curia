@@ -76,4 +76,33 @@ describe('linkDraftToTask (#2920)', () => {
     });
     expect(vi.mocked(ctx.log.warn).mock.calls.length + vi.mocked(ctx.log.error).mock.calls.length).toBe(1);
   });
+
+  // A write stuck on a task-row lock must not outlive the tool's deadline, or the execution
+  // layer reports a timeout instead of the saved draft.
+  it.each<[string, () => Promise<boolean>]>([
+    ['never settles', () => new Promise<boolean>(() => undefined)],
+    ['rejects after the budget', () => new Promise<boolean>((_, reject) => setTimeout(() => reject(new Error('late')), 700))],
+  ])('returns the saved draft as not linked when the write %s before the deadline', async (_label, write) => {
+    vi.useFakeTimers();
+    try {
+      const ctx = ctxWith(vi.fn().mockImplementation(write));
+      ctx.deadline = Date.now() + 1_500; // 1s reserve leaves 500ms for the link
+      const pending = linkDraftToTask(ctx, saved, TASK_ID, {});
+      await vi.advanceTimersByTimeAsync(600);
+
+      await expect(pending).resolves.toMatchObject({
+        success: true,
+        data: { draft_id: 'd-1', task_linked: false, task_link_note: expect.stringContaining('in time') },
+      });
+      await vi.advanceTimersByTimeAsync(200); // a late rejection is logged, not unhandled
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps the link when the write finishes inside the budget', async () => {
+    const ctx = ctxWith(vi.fn().mockResolvedValue(true));
+    ctx.deadline = Date.now() + 5_000;
+    expect(await linkDraftToTask(ctx, saved, TASK_ID, {})).toMatchObject({ data: { task_linked: true } });
+  });
 });

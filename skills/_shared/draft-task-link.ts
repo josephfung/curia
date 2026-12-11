@@ -10,6 +10,9 @@ import type { ToolContext, ToolResult } from '../../src/skills/types.js';
 import type { TaskRef } from '../../src/db/task-refs.js';
 import { isUuid } from '../../src/util/uuid.js';
 
+/** Time kept back from the tool's deadline so the saved draft's result can still be returned. */
+const LINK_DEADLINE_RESERVE_MS = 1_000;
+
 /** What the draft tool learned about the draft's thread while it ran. */
 export interface DraftLinkHint {
   threadId?: string;
@@ -54,15 +57,40 @@ export async function linkDraftToTask(
     reason = 'task storage is unavailable';
     ctx.log.error({ taskId, draftId }, 'draft-task-link: taskRepo not available — draft saved but not linked to its task');
   } else {
+    // The link gets what is left of the tool's deadline minus a reserve, so a write stuck on a
+    // task-row lock cannot turn a saved draft into a timeout failure. A late write may still
+    // land; the result then says not linked, and a retry of the link is harmless (refs dedupe).
+    const budgetMs = ctx.deadline !== undefined
+      ? Math.max(0, ctx.deadline - LINK_DEADLINE_RESERVE_MS - Date.now())
+      : undefined;
+    let timer: NodeJS.Timeout | undefined;
     try {
-      linked = await ctx.taskRepo.addRefs(taskId, refs);
-      if (!linked) {
-        reason = 'no task has that id';
-        ctx.log.warn({ taskId, draftId }, 'draft-task-link: no task has the given id — draft saved but not linked');
+      const write = ctx.taskRepo.addRefs(taskId, refs);
+      const outcome = budgetMs === undefined
+        ? await write
+        : await Promise.race([
+            write,
+            new Promise<'timeout'>((resolve) => { timer = setTimeout(() => resolve('timeout'), budgetMs); }),
+          ]);
+      if (outcome === 'timeout') {
+        // Keep a late rejection from surfacing as unhandled.
+        write.catch((err: unknown) => {
+          ctx.log.error({ err, taskId, draftId }, 'draft-task-link: the timed-out link write failed later');
+        });
+        reason = 'the link did not finish in time';
+        ctx.log.error({ taskId, draftId, budgetMs }, 'draft-task-link: adding the draft to the task timed out — draft saved but not linked');
+      } else {
+        linked = outcome;
+        if (!linked) {
+          reason = 'no task has that id';
+          ctx.log.warn({ taskId, draftId }, 'draft-task-link: no task has the given id — draft saved but not linked');
+        }
       }
     } catch (err) {
       reason = 'the link could not be saved';
       ctx.log.error({ err, taskId, draftId }, 'draft-task-link: adding the draft to the task failed — draft saved but not linked');
+    } finally {
+      clearTimeout(timer);
     }
   }
   return {
