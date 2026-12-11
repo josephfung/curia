@@ -369,8 +369,9 @@ export class EmailReplyHandler implements ToolHandler {
           ...redactionData(result),
         },
       };
-      // A reply held for the digest has not gone out yet: it finishes nothing.
-      if (result.deferredToDigest) return replied;
+      // A reply held for the digest, or queued for a retry after a transient failure, has not
+      // gone out yet: it finishes nothing.
+      if (result.deferredToDigest || result.queued) return replied;
       // Tasks waiting on this thread or the message replied to, possibly another agent's (#2920).
       const threadId = result.threadId || original.threadId;
       const refs: TaskRef[] = [{ kind: 'message', id: replyToMessageId }];

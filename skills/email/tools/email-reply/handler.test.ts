@@ -1032,9 +1032,12 @@ describe('EmailReplyHandler open tasks (#2920)', () => {
     expect(result).toMatchObject({ success: true, data: { message_id: 'm-2', open_tasks: [{ task_id: 'task-c' }] } });
   });
 
-  it('skips the lookup for a reply held for the digest', async () => {
+  it.each([
+    ['held for the digest', { success: true, deferredToDigest: true }],
+    ['queued for a retry', { success: true, queued: true, messageId: 'q-1' }],
+  ])('skips the lookup for a reply %s', async (_label, sendResult) => {
     const listTasks = vi.fn();
-    const result = await new EmailReplyHandler().execute(ctxWithTasks(listTasks, { success: true, deferredToDigest: true }));
+    const result = await new EmailReplyHandler().execute(ctxWithTasks(listTasks, sendResult));
     expect(result.success).toBe(true);
     expect(listTasks).not.toHaveBeenCalled();
   });
