@@ -346,6 +346,18 @@ Voice emits structured pino fields for latency debugging:
 - `voice.ttfa_ms` — end of user turn to first assistant audio frame: what the caller
   hears. Logged at `info` as `voice time-to-first-audio`.
 - `voice.stt_final_ms` — STT final transcript latency.
+- `voice speculative turn confirmed` / `abandoned` (`info`) — a user turn's model call
+  starts when the caller stops speaking, during the `channels.voice.turn_hold_ms` hold.
+  Its speech, tool calls and transcript writes wait until the hold closes. The confirmed
+  line logs `voice.speculative_lead_ms` (how long the call ran before the hold closed) and
+  `voice.speculative_aborts` (early starts dropped since the last confirmed turn). Each
+  dropped start is one wasted model call, logged with `reason`:
+  - `resumed`: the caller kept talking.
+  - `revised`: the local second pass changed the words, so the turn restarts on them.
+  - `changed`: the held words moved on some other way, so the hold flushes them as usual.
+
+  A second pass that only changes case or punctuation keeps the turn and stores its
+  wording. `channels.voice.speculative_turn_start: false` waits for the hold instead.
 - `llm_ttft_ms` — turn start to first text delta, after any tool rounds before it. Logged
   at `info` as `voice llm first token`, with `model`, `turnKind` (`greeting` or `user`)
   and `round` (the round that produced the text). ADR-038's first-speech budget is on

@@ -44,6 +44,10 @@ channels:
     # Deepgram's 400 ms endpointing. Speech inside it joins the same turn (#2240).
     # Unset = the runtime default (350). Raise it if callers get cut off mid-thought.
     # turn_hold_ms: 350
+    # Start the reply's model call as soon as the caller stops speaking, during the
+    # hold, so it is ready sooner (#2831). Nothing is said, run or saved until the
+    # hold closes; speech inside it drops the early start. false = wait for the hold.
+    # speculative_turn_start: true
     # Start speaking a reply at its first comma, colon or dash once that clause has
     # this many words, instead of waiting for the whole first sentence (#2831).
     # Unset = the runtime default (4). 0 = wait for the sentence.

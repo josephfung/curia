@@ -343,6 +343,11 @@ function makeRuntime(overrides: {
   createTransport?: (opts: { roomName: string; token: string; livekitUrl: string; callerIdentity: string }) => FakeAudioTransport;
   /** End-of-speech hold (#2240). Defaults to 0 here so a final starts its turn at once. */
   turnHoldMs?: number;
+  /**
+   * Start turns inside the hold (#2831). Off here, so the hold tests see the hold
+   * alone; the speculative-turn tests turn it on.
+   */
+  speculativeTurnStart?: boolean;
   /** First-chunk clause flush minimum (#2831). Absent → the runner's default. */
   firstClauseMinWords?: number;
   /** Background-mute grace. Tests pass a few dozen milliseconds. */
@@ -383,6 +388,7 @@ function makeRuntime(overrides: {
     historyReadTimeoutMs: overrides.historyReadTimeoutMs,
     outboundContextService: overrides.outboundContextService,
     turnHoldMs: overrides.turnHoldMs ?? 0,
+    speculativeTurnStart: overrides.speculativeTurnStart ?? false,
     firstClauseMinWords: overrides.firstClauseMinWords,
     pauseGraceMs: overrides.pauseGraceMs,
     maxUtteranceBytes: overrides.maxUtteranceBytes,
@@ -3571,6 +3577,292 @@ describe('VoiceRuntime turn-taking: hold, join, coalesce (#2240)', () => {
     await advance(100);
 
     expect(llm.seenMessages).toHaveLength(0);
+  });
+});
+
+describe('VoiceRuntime speculative turn start (#2831)', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  async function start(runtime: VoiceRuntime, sessionId: string): Promise<void> {
+    await runtime.startSession({
+      sessionId,
+      conversationId: `voice:${sessionId}`,
+      roomName: `voice-${sessionId}`,
+      agentToken: 'tok',
+      caller: principalCaller(),
+      openingGreeting: false,
+    });
+  }
+
+  /** The hold is stepped by hand, as in the hold tests; TTS and memory set no timers. */
+  function takeOverHoldTimer(): void {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  }
+  const advance = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+
+  function spyLogger(): { logger: Logger; info: ReturnType<typeof vi.fn> } {
+    const info = vi.fn();
+    const logger = {
+      debug: vi.fn(),
+      info,
+      warn: vi.fn(),
+      error: vi.fn(),
+      fatal: vi.fn(),
+      trace: vi.fn(),
+      child: () => logger,
+    } as unknown as Logger;
+    return { logger, info };
+  }
+
+  function logged(info: ReturnType<typeof vi.fn>, message: string): Array<Record<string, unknown>> {
+    return info.mock.calls
+      .filter(([, msg]) => msg === message)
+      .map(([fields]) => fields as Record<string, unknown>);
+  }
+
+  /** Working memory with no timers: rows in order, read back as history. */
+  function recordingMemory(): { wm: WorkingMemory; saved: string[] } {
+    const saved: string[] = [];
+    const wm = {
+      addTurn: async (_conversationId: string, _agentId: string, turn: { role: string; content: string }) => {
+        saved.push(`${turn.role}:${turn.content}`);
+      },
+      getHistory: async () => saved.map((row) => {
+        const split = row.indexOf(':');
+        return { role: row.slice(0, split), content: row.slice(split + 1) };
+      }),
+    } as unknown as WorkingMemory;
+    return { wm, saved };
+  }
+
+  const lastUserMessage = (llm: FakeStreamProvider, call: number): unknown => {
+    const messages = llm.seenMessages[call]!;
+    return messages[messages.length - 1];
+  };
+
+  it('starts the model call at end-of-speech and speaks and writes only once the hold closes', async () => {
+    takeOverHoldTimer();
+    const { logger: spy, info } = spyLogger();
+    const { wm, saved } = recordingMemory();
+    const llm = new FakeStreamProvider([replyScript('Calling her now.')]);
+    const tts = new SlowTtsProvider(2, 0);
+    const { runtime, stt, events } = makeRuntime({
+      llm, tts, turnHoldMs: 350, speculativeTurnStart: true, workingMemory: wm, logger: spy,
+    });
+    await start(runtime, 'spec-confirm');
+
+    stt.emit({ text: 'call Dana', isFinal: true, speechFinal: true });
+    await until(() => expect(llm.seenMessages).toHaveLength(1));
+    // The reply is ready inside the hold, but nothing is said, published or stored.
+    await advance(349);
+    expect(tts.requests).toHaveLength(0);
+    expect(inboundContents(events)).toEqual([]);
+    expect(saved).toEqual([]);
+
+    await advance(1);
+    await runtime.awaitIdle('spec-confirm');
+    expect(tts.requests.map(r => r.text)).toEqual(['Calling her now.']);
+    expect(inboundContents(events)).toEqual(['call Dana']);
+    expect(saved).toEqual(['user:call Dana', 'assistant:Calling her now.']);
+    expect(logged(info, 'voice speculative turn confirmed')).toEqual([
+      expect.objectContaining({ 'voice.speculative_lead_ms': expect.any(Number), 'voice.speculative_aborts': 0 }),
+    ]);
+    await runtime.endSession('spec-confirm', 'test');
+    expect(endedTurnStats(events)).toEqual({
+      utterances: 1, turns: 1, bargeInCancels: 0, joinedUtterances: 0, unbackedCompletionClaims: 0,
+    });
+  });
+
+  it('drops the turn unheard when the caller resumes inside the hold, and answers the whole utterance', async () => {
+    takeOverHoldTimer();
+    const { logger: spy, info } = spyLogger();
+    const { wm, saved } = recordingMemory();
+    const llm = new FakeStreamProvider([replyScript('Which school?'), replyScript('Noted.')]);
+    const tts = new SlowTtsProvider(2, 0);
+    const { runtime, stt, events } = makeRuntime({
+      llm, tts, turnHoldMs: 350, speculativeTurnStart: true, workingMemory: wm, logger: spy,
+    });
+    await start(runtime, 'spec-resume');
+
+    stt.emit({ text: 'His school is', isFinal: true, speechFinal: true });
+    await until(() => expect(llm.seenMessages).toHaveLength(1));
+    await advance(200);
+    stt.emit({ text: 'Oakbridge', isFinal: false, confidence: 0.9 });
+    stt.emit({ text: 'Oakbridge Academy', isFinal: true, speechFinal: true });
+    // The restart is on everything said so far, at the new end-of-speech.
+    await until(() => expect(llm.seenMessages).toHaveLength(2));
+    expect(lastUserMessage(llm, 1)).toEqual({ role: 'user', content: 'His school is Oakbridge Academy' });
+
+    await advance(350);
+    await runtime.awaitIdle('spec-resume');
+    expect(tts.requests.map(r => r.text)).toEqual(['Noted.']);
+    expect(inboundContents(events)).toEqual(['His school is Oakbridge Academy']);
+    expect(saved).toEqual(['user:His school is Oakbridge Academy', 'assistant:Noted.']);
+    expect(logged(info, 'voice speculative turn abandoned')).toEqual([
+      expect.objectContaining({ reason: 'resumed' }),
+    ]);
+    expect(logged(info, 'voice speculative turn confirmed')).toEqual([
+      expect.objectContaining({ 'voice.speculative_aborts': 1 }),
+    ]);
+    await runtime.endSession('spec-resume', 'test');
+    // Not a barge-in: nothing was said, and the dropped turn is not a turn.
+    expect(endedTurnStats(events)).toEqual({
+      utterances: 2, turns: 1, bargeInCancels: 0, joinedUtterances: 1, unbackedCompletionClaims: 0,
+    });
+  });
+
+  it('runs no tool for a turn the caller resumes over, and runs it once the hold confirms', async () => {
+    takeOverHoldTimer();
+    const toolTurn = (id: string): LLMStreamEvent[] => [
+      { type: 'tool_use', toolCalls: [{ id, name: 'calendar-list-events', input: {} }], usage, provenance },
+    ];
+    const llm = new FakeStreamProvider([
+      toolTurn('c1'),
+      toolTurn('c2'),
+      replyScript('You are free at ten.'),
+    ]);
+    const invokeTool = vi.fn(async () => ({ content: '[]' }));
+    const tts = new SlowTtsProvider(2, 0);
+    const { runtime, stt, events } = makeRuntime({
+      llm, tts, turnHoldMs: 350, speculativeTurnStart: true, invokeTool,
+    });
+    await start(runtime, 'spec-tools');
+
+    stt.emit({ text: 'am I free tomorrow', isFinal: true, speechFinal: true });
+    await until(() => expect(llm.seenMessages).toHaveLength(1));
+    await advance(100);
+    stt.emit({ text: 'morning', isFinal: true, speechFinal: true, confidence: 0.9 });
+    await until(() => expect(llm.seenMessages).toHaveLength(2));
+    await advance(349);
+    // The second turn asked for the tool too; neither has run it inside the hold.
+    expect(invokeTool).not.toHaveBeenCalled();
+    expect(tts.requests).toHaveLength(0);
+
+    await advance(1);
+    await runtime.awaitIdle('spec-tools');
+    expect(invokeTool).toHaveBeenCalledOnce();
+    expect(inboundContents(events)).toEqual(['am I free tomorrow morning']);
+    expect(tts.requests.map(r => r.text)).toContain('You are free at ten.');
+    await runtime.endSession('spec-tools', 'test');
+  });
+
+  it('keeps the turn when the second pass only recases the words, and stores its wording', async () => {
+    takeOverHoldTimer();
+    const { wm, saved } = recordingMemory();
+    const llm = new FakeStreamProvider([replyScript('Calling her.')]);
+    const { runtime, stt, events } = makeRuntime({
+      llm, tts: new SlowTtsProvider(2, 0), turnHoldMs: 350, speculativeTurnStart: true, workingMemory: wm,
+    });
+    await start(runtime, 'spec-recase');
+
+    stt.emit({ text: 'call dana', isFinal: true, speechFinal: true });
+    await until(() => expect(llm.seenMessages).toHaveLength(1));
+    await advance(200);
+    stt.emit({ text: 'Call Dana.', isFinal: true, speechFinal: true, replaces: true });
+    await advance(150);
+    await runtime.awaitIdle('spec-recase');
+
+    expect(llm.seenMessages).toHaveLength(1);
+    expect(inboundContents(events)).toEqual(['Call Dana.']);
+    expect(saved).toEqual(['user:Call Dana.', 'assistant:Calling her.']);
+    await runtime.endSession('spec-recase', 'test');
+  });
+
+  it('restarts on the second pass when it changes the words', async () => {
+    takeOverHoldTimer();
+    const { logger: spy, info } = spyLogger();
+    const llm = new FakeStreamProvider([replyScript('Calling Priya.'), replyScript('Calling Priya Raghunathan.')]);
+    const tts = new SlowTtsProvider(2, 0);
+    const { runtime, stt, events } = makeRuntime({
+      llm, tts, turnHoldMs: 350, speculativeTurnStart: true, logger: spy,
+    });
+    await start(runtime, 'spec-revise');
+
+    stt.emit({ text: 'call priya', isFinal: true, speechFinal: true });
+    await until(() => expect(llm.seenMessages).toHaveLength(1));
+    await advance(200);
+    stt.emit({ text: 'Call Priya Raghunathan.', isFinal: true, speechFinal: true, replaces: true });
+    await until(() => expect(llm.seenMessages).toHaveLength(2));
+    expect(lastUserMessage(llm, 1)).toEqual({ role: 'user', content: 'Call Priya Raghunathan.' });
+    // The replacement does not move the hold.
+    await advance(150);
+    await runtime.awaitIdle('spec-revise');
+
+    expect(tts.requests.map(r => r.text)).toEqual(['Calling Priya Raghunathan.']);
+    expect(inboundContents(events)).toEqual(['Call Priya Raghunathan.']);
+    expect(logged(info, 'voice speculative turn abandoned')).toEqual([
+      expect.objectContaining({ reason: 'revised' }),
+    ]);
+    await runtime.endSession('spec-revise', 'test');
+  });
+
+  it('writes nothing for a speculative turn when the caller hangs up inside the hold', async () => {
+    takeOverHoldTimer();
+    const { wm, saved } = recordingMemory();
+    const llm = new FakeStreamProvider([replyScript('Sure.')]);
+    const tts = new SlowTtsProvider(2, 0);
+    const { runtime, stt, events } = makeRuntime({
+      llm, tts, turnHoldMs: 350, speculativeTurnStart: true, workingMemory: wm,
+    });
+    await start(runtime, 'spec-hangup');
+
+    stt.emit({ text: 'never mind', isFinal: true, speechFinal: true });
+    await until(() => expect(llm.seenMessages).toHaveLength(1));
+    await runtime.endSession('spec-hangup', 'test');
+    await advance(350);
+
+    expect(tts.requests).toHaveLength(0);
+    expect(inboundContents(events)).toEqual([]);
+    expect(saved).toEqual([]);
+    expect(endedTurnStats(events)).toMatchObject({ turns: 0, bargeInCancels: 0 });
+  });
+
+  it('answers the utterance after the mic returns when a mute lands inside the hold', async () => {
+    takeOverHoldTimer();
+    const llm = new FakeStreamProvider([replyScript('Unheard.'), replyScript('Hello back.')]);
+    const tts = new SlowTtsProvider(2, 0);
+    const { runtime, stt, transport, events } = makeRuntime({
+      llm, tts, turnHoldMs: 350, speculativeTurnStart: true, pauseGraceMs: 60_000,
+    });
+    await start(runtime, 'spec-mute');
+
+    stt.emit({ text: 'hello curia', isFinal: true, speechFinal: true });
+    await until(() => expect(llm.seenMessages).toHaveLength(1));
+    transport.emitCallerMuted(true);
+    await advance(350);
+    await runtime.awaitIdle('spec-mute');
+    expect(tts.requests).toHaveLength(0);
+    expect(inboundContents(events)).toEqual([]);
+
+    transport.emitCallerMuted(false);
+    await runtime.awaitIdle('spec-mute');
+    expect(inboundContents(events)).toEqual(['hello curia']);
+    expect(tts.requests.map(r => r.text)).toEqual(['Hello back.']);
+    await runtime.endSession('spec-mute', 'test');
+  });
+
+  it('waits for the hold as before when a turn is already running', async () => {
+    const llm = new FakeStreamProvider([replyScript('First.'), replyScript('Second.')]);
+    // The first reply holds before its first frame, so its turn is still running.
+    const tts = new HoldingTtsProvider();
+    const { runtime, stt, events } = makeRuntime({
+      llm, tts, turnHoldMs: 50, speculativeTurnStart: true,
+    });
+    await start(runtime, 'spec-busy');
+
+    stt.emit({ text: 'first thing', isFinal: true, speechFinal: true });
+    await until(() => expect(tts.requests).toHaveLength(1));
+    stt.emit({ text: 'mm', isFinal: true, speechFinal: true });
+    // No second model call starts behind the running turn.
+    await new Promise(r => setTimeout(r, 20));
+    expect(llm.seenMessages).toHaveLength(1);
+    tts.release();
+    await until(() => expect(inboundContents(events)).toHaveLength(2));
+    await runtime.awaitIdle('spec-busy');
+    expect(inboundContents(events)).toEqual(['first thing', 'mm']);
+    await runtime.endSession('spec-busy', 'test');
   });
 });
 

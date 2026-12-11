@@ -630,6 +630,11 @@ export interface YamlConfig {
        */
       turn_hold_ms?: number;
       /**
+       * Start the reply's model call when the caller stops speaking, during the
+       * hold; nothing is said or saved until the hold closes (#2831). Absent → true.
+       */
+      speculative_turn_start?: boolean;
+      /**
        * Words a reply's first chunk needs before it goes to TTS at a clause
        * boundary rather than a sentence end (#2831). Absent → VoiceRuntime's default; 0 → off.
        */
@@ -1348,6 +1353,11 @@ export function loadYamlConfig(configDir: string): YamlConfig {
   if (firstClauseMinWords !== undefined
     && (!Number.isInteger(firstClauseMinWords) || (firstClauseMinWords as number) < 0 || (firstClauseMinWords as number) > 50)) {
     throw new Error(`channels.voice.first_clause_min_words must be an integer from 0 to 50, got: ${String(firstClauseMinWords)}`);
+  }
+  // Same local.yaml path (#2831). A string "false" would read as enabled.
+  const speculativeTurnStart: unknown = config.channels?.voice?.speculative_turn_start;
+  if (speculativeTurnStart !== undefined && typeof speculativeTurnStart !== 'boolean') {
+    throw new Error(`channels.voice.speculative_turn_start must be true or false, got: ${String(speculativeTurnStart)}`);
   }
   // Same local.yaml path (#2401). A string "false" would read as enabled.
   const bargeInOnSpeechStart: unknown = config.channels?.voice?.barge_in_on_speech_start;
