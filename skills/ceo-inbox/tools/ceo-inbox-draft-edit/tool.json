@@ -14,6 +14,7 @@
     "subject": "string? (new subject line)",
     "body": "string? (new email body; markdown supported, converted to HTML automatically)",
     "move_to_mailbox": "string? (Mailbox id to move the draft to when it is in the wrong account. Not with attachments.)",
+    "task_id": "string? (UUID of the task this draft serves, from your brief or task wake; links the draft to it)",
     "mailbox": "string? (Mailbox id. Omit unless the principal named an account; Curia finds the right one.)"
   },
   "outputs": {
@@ -26,10 +27,12 @@
     "moved_from": "{ mailbox, draft_id }? (after move_to_mailbox)",
     "new_thread": "boolean? (after a move: a moved reply starts a new thread)",
     "note": "string? (after a move)",
-    "warning": "string? (after a move: the original still exists)"
+    "warning": "string? (after a move: the original still exists)",
+    "task_linked": "boolean? (with task_id: whether the draft was linked to the task; task_link_note says why not)",
+    "task_link_note": "string?"
   },
   "permissions": [],
   "secrets": [],
   "timeout": 20000,
-  "capabilities": ["workingDocs", "principalMailboxes"]
+  "capabilities": ["workingDocs", "principalMailboxes", "taskRepo"]
 }

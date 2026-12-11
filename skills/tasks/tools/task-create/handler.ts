@@ -23,6 +23,7 @@ import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skill
 import type { TaskOriginator } from '../../../../src/contacts/types.js';
 import type { TaskEscalation } from '../../../../src/agents/task-escalation.js';
 import { toLocalIso, formatDisplayTimezone } from '../../../../src/time/timestamp.js';
+import { ACTIVE_TASK_STATUSES, emailRefsFromInput } from '../../../../src/db/task-refs.js';
 import {
   BLOCKED_BY_TASK_ID_ERROR,
   PARENT_TASK_ID_ERROR,
@@ -74,6 +75,8 @@ export class TaskCreateHandler implements ToolHandler {
       resumable?: boolean;
       progress_note?: string;
       escalation_json?: string;
+      thread_id?: string;
+      message_id?: string;
     };
 
     if (!input.title || typeof input.title !== 'string' || !input.title.trim()) {
@@ -118,6 +121,8 @@ export class TaskCreateHandler implements ToolHandler {
       WAITING_ON_CONTACT_ID_ERROR,
     );
     if (!waitingRef.ok) return { success: false, error: waitingRef.error };
+    const refs = emailRefsFromInput(input);
+    if (!Array.isArray(refs)) return { success: false, error: refs.error };
 
     // Optional structured escalation block (#1267) — seeded onto progress.escalation. Carried
     // as a JSON string to keep the input schema primitive. Malformed JSON is non-fatal: the
@@ -240,6 +245,82 @@ export class TaskCreateHandler implements ToolHandler {
         return { success: false, error: contactNotFoundError(waitingRef.id) };
       }
 
+      const tz = ctx.timezone;
+      const displayTimezone = tz ? formatDisplayTimezone(tz, new Date()) : 'UTC';
+
+      // One open task per email thread (#2920): a reply on a thread another agent already
+      // tracks updates that task rather than filing a second one. The caller's progress_note
+      // still lands on it; a wake does not. A wake scheduled here would run under the matched
+      // task's stored originator, which can outrank this turn, so waking stays with
+      // task-update, which authorizes it. Every other supplied input is named as not applied,
+      // and the matched task's own next wake is returned so the caller can see whether a
+      // promise made on this call has anything to chase it.
+      const threadRef = refs.find((r) => r.kind === 'thread');
+      if (threadRef) {
+        // The heartbeat's inbox drain is skipped: it takes notes and wakes only from its own
+        // system turn (task-update's SEC-L2 guard), so the caller files its own task instead.
+        // The drain is filtered after the fetch, so the cap leaves room for it.
+        const open = await ctx.taskRepo.listTasks({
+          statuses: [...ACTIVE_TASK_STATUSES],
+          ref: threadRef,
+          limit: 20,
+        });
+        const existing = open.find((t) => !t.tags.includes('inbox-drain') && t.createdBy !== 'heartbeat');
+        if (existing) {
+          await ctx.taskRepo.addRefs(existing.id, refs);
+          const note = input.progress_note?.trim() || undefined;
+          const current = note
+            ? await ctx.taskRepo.updateTask(existing.id, { progressNote: note }, ctx.agentId) ?? existing
+            : existing;
+          const supplied = (v: unknown): boolean => v !== undefined && v !== null && v !== '';
+          // Inputs task-update can set on the matched task, versus inputs nothing can change
+          // after creation, so the follow-up advice only names what exists.
+          const updatable = [
+            ...(input.wake_at ? ['wake_at'] : []),
+            ...(['owner', 'tags', 'priority', 'due_at'] as const).filter((f) => supplied(input[f])),
+            ...(supplied(input.blocked_by_task_id) ? ['blocked_by_task_id'] : []),
+          ];
+          const dropped = [
+            ...(['description', 'target_agent_id', 'waiting_on_contact_id', 'waiting_on_text', 'parent_task_id', 'intent_anchor', 'escalation_json'] as const)
+              .filter((f) => supplied(input[f])),
+            ...(input.resumable !== undefined ? ['resumable'] : []),
+          ];
+          const notApplied = [...updatable, ...dropped];
+          const nextWakeAt = existing.nextWakeAt;
+          ctx.log.info(
+            { taskId: existing.id, threadId: threadRef.id, title: input.title, noteApplied: !!note, notApplied, hasWake: !!nextWakeAt },
+            'task-create: an open task already tracks this thread — updated it instead of creating one',
+          );
+          return {
+            success: true,
+            data: {
+              task_id: current.id,
+              title: current.title,
+              status: current.status,
+              owner: current.owner,
+              priority: current.priority,
+              due_at: current.dueAt
+                ? toLocalIso(Math.floor(new Date(current.dueAt).getTime() / 1000), tz)
+                : null,
+              tags: current.tags,
+              existing: true,
+              next_wake_at: nextWakeAt
+                ? toLocalIso(Math.floor(new Date(nextWakeAt).getTime() / 1000), tz)
+                : null,
+              note: 'An open task already tracks this email thread, so none was created.'
+                + (note ? ' Added to it: your progress_note.' : '')
+                + (notApplied.length > 0 ? ` NOT applied: ${notApplied.join(', ')}.` : '')
+                + (updatable.length > 0 ? ` task-update on this task can set: ${updatable.join(', ')}.` : '')
+                + (dropped.length > 0 ? ` ${dropped.join(', ')} cannot be changed on an existing task and were dropped.` : '')
+                + (input.wake_at && !nextWakeAt
+                  ? ' This task has NO wake scheduled: call task-update with wake_at before promising a follow-up.'
+                  : ''),
+              displayTimezone,
+            },
+          };
+        }
+      }
+
       ctx.log.info(
         { title: input.title, owner: input.owner ?? 'curia', owningAgentId, creatorAgentId },
         'Creating task',
@@ -277,9 +358,9 @@ export class TaskCreateHandler implements ToolHandler {
         // last_progress_note is non-empty and the digest renders real content.
         progressNote: seededProgressNote,
         escalation,
+        refs,
       });
 
-      const tz = ctx.timezone;
       const dueAtDisplay = task.dueAt
         ? toLocalIso(Math.floor(new Date(task.dueAt).getTime() / 1000), tz)
         : null;
@@ -299,7 +380,7 @@ export class TaskCreateHandler implements ToolHandler {
           due_at: dueAtDisplay,
           tags: task.tags,
           created_at: createdAtDisplay,
-          displayTimezone: tz ? formatDisplayTimezone(tz, new Date()) : 'UTC',
+          displayTimezone,
         },
       };
     } catch (err) {

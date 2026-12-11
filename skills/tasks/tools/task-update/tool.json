@@ -1,6 +1,6 @@
 {
   "name": "task-update",
-  "description": "Update an existing task's fields. Can change status, priority, owner, due date, tags, progress note, or blocked-by dependency. Status transitions from 'done' or 'cancelled' are rejected. When wake_at is set, an existing pending wake row is rescheduled in place (or revived/inserted if none is pending). Setting status='cancelled' auto-cancels pending wake-ups.",
+  "description": "Update an existing task's fields. Can change status, priority, owner, due date, tags, progress note, or blocked-by dependency, or add email thread_id/message_id links. Status transitions from 'done' or 'cancelled' are rejected. When wake_at is set, an existing pending wake row is rescheduled in place (or revived/inserted if none is pending). Setting status='cancelled' auto-cancels pending wake-ups.",
   "version": "0.1.4",
   "sensitivity": "normal",
   "action_risk": "low",
@@ -13,7 +13,9 @@
     "wake_at": "timestamp?",
     "tags": "string[]?",
     "progress_note": "string? (over 2000 chars is truncated, not refused)",
-    "blocked_by_task_id": "string|null? (task UUID, or JSON null to clear; omit otherwise)"
+    "blocked_by_task_id": "string|null? (task UUID, or JSON null to clear; omit otherwise)",
+    "thread_id": "string?",
+    "message_id": "string?"
   },
   "outputs": {
     "task_id": "string",

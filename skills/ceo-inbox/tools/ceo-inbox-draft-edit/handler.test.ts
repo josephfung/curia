@@ -590,6 +590,30 @@ describe('CeoInboxDraftEditHandler (#1000)', () => {
       serveNylas();
     });
 
+    it('links the destination draft and its thread, not the source thread, when a task_id is given', async () => {
+      // The shared server creates drafts with an empty thread id; give this one a thread.
+      const serve = mockFetch.getMockImplementation()!;
+      mockFetch.mockImplementation(async (url: unknown, init?: RequestInit) => {
+        const res = await serve(url, init);
+        if ((init?.method ?? 'GET').toUpperCase() !== 'POST') return res;
+        const { data } = (await res.json()) as { data: Record<string, unknown> };
+        return new Response(JSON.stringify({ data: { ...data, thread_id: 'dest-thread' } }), { status: 200 });
+      });
+      const addRefs = vi.fn().mockResolvedValue(true);
+      const taskId = '00000000-0000-4000-8000-0000000000bb';
+      const base = twoCtx({ draft_id: 'src-1', move_to_mailbox: 'personal', task_id: taskId });
+      const ctx = { ...base, taskRepo: { addRefs } } as unknown as ToolContext;
+
+      const result = await handler.execute(ctx);
+
+      expect(result.success).toBe(true);
+      const refs = addRefs.mock.calls[0]![1] as Array<{ kind: string; id: string }>;
+      expect(addRefs.mock.calls[0]![0]).toBe(taskId);
+      expect(refs).toContainEqual(expect.objectContaining({ kind: 'draft', id: 'new-1' }));
+      expect(refs).toContainEqual(expect.objectContaining({ kind: 'thread', id: 'dest-thread' }));
+      expect(refs).not.toContainEqual(expect.objectContaining({ id: 'thread-1' }));
+    });
+
     it('moves and deletes the original only after create succeeds', async () => {
       const result = await handler.execute(twoCtx({ draft_id: 'src-1', move_to_mailbox: 'personal' }));
 
