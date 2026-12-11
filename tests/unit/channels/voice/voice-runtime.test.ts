@@ -4528,12 +4528,19 @@ describe('VoiceRuntime audio timing telemetry (#2379)', () => {
     expect(chunk).toMatchObject({ starvedCount: 4, chars: 5, aborted: false });
     expect(chunk!['voice.tts_starved_ms']).toBeGreaterThan(0);
 
+    // A call shorter than one window stays quiet until it ends.
+    expect(
+      warn.mock.calls.filter(
+        ([, msg]) => msg === 'voice speech delivery is falling behind playback; the caller hears gaps',
+      ),
+    ).toHaveLength(0);
+
     await runtime.endSession('starve', 'test');
     const [summary] = infoFields(info, 'voice session audio summary');
     expect(summary).toMatchObject({ 'voice.tts_chunks': 1, 'voice.tts_starved_count': 4 });
-    // A call shorter than one window is judged when it ends: 33 ms of audio, 60 ms dry.
+    // It is judged when it ends: 33 ms of audio, 60 ms dry.
     const starved = warn.mock.calls.filter(
-      ([, msg]) => msg === 'voice TTS is running slower than real time; the caller hears gaps',
+      ([, msg]) => msg === 'voice speech delivery is falling behind playback; the caller hears gaps',
     );
     expect(starved).toHaveLength(1);
     expect(starved[0]![0]).toMatchObject({ sessionId: 'starve' });
@@ -4571,7 +4578,7 @@ describe('VoiceRuntime audio timing telemetry (#2379)', () => {
     stt.emit({ text: 'hello there', isFinal: true, speechFinal: true });
     await runtime.awaitIdle('starve-warn');
     const isStarveWarning = ([, msg]: unknown[]) =>
-      msg === 'voice TTS is running slower than real time; the caller hears gaps';
+      msg === 'voice speech delivery is falling behind playback; the caller hears gaps';
     // The window closed mid-call at 16 s: the warning is out before hangup.
     expect(warn.mock.calls.filter(isStarveWarning)).toHaveLength(1);
     // Ending the call adds no second warning.

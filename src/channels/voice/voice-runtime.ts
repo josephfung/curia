@@ -2841,7 +2841,7 @@ export class VoiceRuntime {
         'voice.tts_audio_ms': Math.round(starved.audioMs),
         'voice.tts_starved_ms': Math.round(starved.starvedMs),
       },
-      'voice TTS is running slower than real time; the caller hears gaps',
+      'voice speech delivery is falling behind playback; the caller hears gaps',
     );
   }
 
