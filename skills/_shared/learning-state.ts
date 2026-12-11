@@ -271,17 +271,19 @@ export function pruneExpiredCompletionDigest(
   const expiredIds: string[] = [];
   let undo = 0;
   let confirm = 0;
+  let factConflict = 0;
   for (const [id, item] of Object.entries(map)) {
     if (!isCompletionDigestItemExpired(item, nowMs)) continue;
     expiredIds.push(id);
-    if (item.kind === 'undo') undo += 1;
+    if (item.kind === 'undo' || item.kind === 'change-undo') undo += 1;
+    else if (item.kind === 'fact-conflict') factConflict += 1;
     else confirm += 1;
   }
   if (expiredIds.length === 0) return map;
   const out: CompletionDigestMap = { ...map };
   for (const id of expiredIds) delete out[id];
   log?.info(
-    { key: COMPLETION_DIGEST_KEY, pruned: expiredIds.length, undo, confirm },
+    { key: COMPLETION_DIGEST_KEY, pruned: expiredIds.length, undo, confirm, factConflict },
     'learning-state: pruned expired completion-digest items past the 90-day backstop',
   );
   return out;

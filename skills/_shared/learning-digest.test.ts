@@ -4,6 +4,7 @@ import {
   renderCompletionSection,
   buildVoiceProposalNotification,
   buildCompletionDigestNotification,
+  composeChangeNote,
 } from './learning-digest.js';
 import type { CompletionDigestItem } from './learning-state.js';
 
@@ -101,5 +102,17 @@ describe('event-driven learning notification bodies (#1466)', () => {
   it('completion notification subject is singular for one item', () => {
     const { subject } = buildCompletionDigestNotification([COMPLETION_ITEMS[0]!]);
     expect(subject).toBe('1 task update from your sent mail');
+  });
+
+  it('composeChangeNote names what changed, the dates, and that undo restores it', () => {
+    const note = composeChangeNote({
+      taskTitle: 'Review',
+      before: { status: 'open', description: 'a', dueAt: '2026-12-15T17:00:00.000Z', wakeAt: null },
+      after: { dueAt: '2026-12-20T17:00:00.000Z', description: 'b' },
+      sentAt: '2026-12-09T15:00:00.000Z',
+    });
+    expect(note).toBe('Updated *Review* from your sent mail (2026-12-09): moved the due date from 2026-12-15 to 2026-12-20; reworded the description. Undo restores the previous version.');
+    expect(composeChangeNote({ taskTitle: 'T', before: { status: 'open', description: null, dueAt: null, wakeAt: null }, after: { status: 'cancelled' }, sentAt: '' }))
+      .toBe('Updated *T* from your sent mail: cancelled it. Undo restores the previous version.');
   });
 });

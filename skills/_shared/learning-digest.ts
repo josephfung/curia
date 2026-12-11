@@ -4,7 +4,8 @@
 
 // CompletionDigestItem now lives in learning-state.ts (#1438) since it's also the config-store
 // map value type. renderCompletionSection reads kind/n/taskId/note, all present there.
-import type { CompletionDigestItem } from './learning-state.js';
+import type { CompletionDigestItem, TaskSnapshot } from './learning-state.js';
+import type { TaskChange } from './sent-observe-judge.js';
 import { renderVoiceGuideEdits, type VoiceGuideEdit } from '../../src/writing-style/voice-guide-edits.js';
 
 /** Render digest sections — empty string when no items (omit section). */
@@ -83,4 +84,24 @@ export function buildCompletionDigestNotification(
       renderCompletionSection(items).trimEnd(),
     ].join('\n'),
   };
+}
+
+/** Human note for an applied sent-mail change (a `change-undo` item): what changed, from what, and that
+ *  undo restores it. The reply command with the item's number is appended by the renderer. */
+export function composeChangeNote(params: {
+  taskTitle: string;
+  before: TaskSnapshot;
+  after: TaskChange;
+  sentAt: string;
+}): string {
+  const day = (iso: string | null): string => (iso ? iso.slice(0, 10) : 'none');
+  const parts: string[] = [];
+  if (params.after.status === 'cancelled') parts.push('cancelled it');
+  if (params.after.dueAt !== undefined) {
+    parts.push(`moved the due date from ${day(params.before.dueAt)} to ${params.after.dueAt === null ? 'none' : day(params.after.dueAt)}`);
+  }
+  if (params.after.wakeAt !== undefined) parts.push(`moved the next check to ${day(params.after.wakeAt)}`);
+  if (params.after.description !== undefined) parts.push('reworded the description');
+  const when = params.sentAt ? ` (${params.sentAt.slice(0, 10)})` : '';
+  return `Updated *${params.taskTitle}* from your sent mail${when}: ${parts.join('; ')}. Undo restores the previous version.`;
 }
