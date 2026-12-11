@@ -25,14 +25,18 @@ const REDIRECT_TIMEOUT_MS = 8_000;
 // A missing source message is no reason to stop or decline: the reply still goes out, as a new
 // draft to the sender. The recipients must still be the intended ones: a found copy is replied to
 // only when its recipients match, and a compose goes to the identity the invitation came from.
+// A copy in Spam or Trash is not "missing", and a reply-all that cannot keep its recipients is not
+// narrowed to the sender.
 const COMPOSE_INSTEAD =
-  ' Search the mail from the sender with ceo-inbox-search; if it finds the message and its ' +
-  'recipients are the ones the reply is meant for, reply to that ID. If not, draft the reply anyway ' +
-  'as a new email to the sender with ceo-inbox-draft-compose (their contact ID in `to`, with the ' +
-  '#label of the identity the invitation came from when it is not their primary one, subject ' +
-  '"Re: <their subject>"), and say in your result that it is not threaded and copies no one else. ' +
-  'If you cannot tell which identity the invitation came from, say that no draft was saved. ' +
-  'Do not ask whether to.';
+  ' Search the mail from the sender with ceo-inbox-search (include_spam_and_trash true); if it finds ' +
+  'the message and its recipients are the ones the reply is meant for, reply to that ID. If the only ' +
+  'match is in Spam or Trash, say that no draft was saved. If the principal asked to reply to ' +
+  'others too and their addresses cannot be resolved, say that no draft was saved. Otherwise draft ' +
+  'the reply anyway as a new email to the sender with ceo-inbox-draft-compose (their contact ID in ' +
+  '`to`, with the #label of the identity the invitation came from when it is not their primary ' +
+  'one, subject "Re: <their subject>"), and say in your result that it is not threaded and copies ' +
+  'no one else. If you cannot tell which identity the invitation came from, say that no draft was ' +
+  'saved. Do not ask whether to.';
 
 const EXCLUDED_COPY_FOLDERS = new Set(['SENT', 'DRAFT', 'DRAFTS', 'SPAM', 'TRASH']);
 // A conservative subset of RFC 5322 atext plus '.', '@'. No space, quote, angle bracket, brace,
@@ -246,7 +250,8 @@ export class CeoInboxDraftReplyHandler implements ToolHandler {
     if (!picked.ok) {
       // A miss in only the mailbox the caller named is not "gone": its error already says to retry
       // without `mailbox`, so it gets no compose guidance.
-      const searchedEverywhere = (() => { const m = readMailboxInput(input); return m.ok && m.mailbox === undefined; })();
+      const mailboxInput = readMailboxInput(input);
+      const searchedEverywhere = mailboxInput.ok && mailboxInput.mailbox === undefined;
       if (picked.errorType === 'NOT_FOUND' && searchedEverywhere) return { success: false, error: picked.error + COMPOSE_INSTEAD, errorType: 'NOT_FOUND' };
       return { success: false, error: picked.error, ...(picked.errorType ? { errorType: picked.errorType } : {}) };
     }
