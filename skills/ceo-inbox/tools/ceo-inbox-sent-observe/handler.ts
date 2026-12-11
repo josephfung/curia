@@ -116,6 +116,9 @@ const DRAFT_CHECK_BATCH = 10;
  */
 const PERSIST_RESERVE_MS = 15_000;
 
+/** Time kept back from the tool deadline for the gone-draft cleanup, so it stops before the execution layer's own timeout fires. */
+const GONE_CLEANUP_RESERVE_MS = 1_000;
+
 /**
  * Ids of the tasks this send came from (it paired with one of their drafts, `draftId`) that still
  * reference another draft not seen sent. Tasks this send did not come from are never held back.
@@ -1496,7 +1499,7 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     // asked set.
     if (completionsPersisted) {
       for (const { taskId, ref } of goneRefs) {
-        if (ctx.deadline !== undefined && Date.now() >= ctx.deadline) break;
+        if (ctx.deadline !== undefined && Date.now() >= ctx.deadline - GONE_CLEANUP_RESERVE_MS) break;
         try {
           // Bounded by the deadline: a row lock must not hold the tool past it. A cleanup cut short
           // is retried (the ref is still there next run); the late UPDATE's failure is logged.
@@ -1507,7 +1510,7 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
             let timer: NodeJS.Timeout | undefined;
             const outcome = await Promise.race([
               cleanup,
-              new Promise<'timeout'>((resolve) => { timer = setTimeout(() => resolve('timeout'), Math.max(0, ctx.deadline! - Date.now())); }),
+              new Promise<'timeout'>((resolve) => { timer = setTimeout(() => resolve('timeout'), Math.max(0, ctx.deadline! - GONE_CLEANUP_RESERVE_MS - Date.now())); }),
             ]).finally(() => clearTimeout(timer));
             if (outcome === 'timeout') {
               cleanup.catch((err: unknown) => ctx.log.warn({ err, taskId }, 'ceo-inbox-sent-observe: the timed-out gone-draft cleanup failed later'));

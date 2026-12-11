@@ -2702,6 +2702,38 @@ describe('CeoInboxSentObserveHandler task refs, meaning and draft-gone (#2920)',
     expect(removeRefs).not.toHaveBeenCalled();
   });
 
+  // The execution layer's own timeout is set at the deadline, so the cleanup must give up a reserve
+  // before it, or a removeRefs held on a row lock still fails the whole call.
+  it('a gone-draft cleanup stuck on a row lock gives up before the tool deadline and still succeeds', async () => {
+    mockFetch.mockImplementation(async (url: Parameters<typeof fetch>[0]) => {
+      if (/\/drafts\//.test(String(url))) return new Response(JSON.stringify({ error: { message: 'not found' } }), { status: 404 });
+      return new Response(JSON.stringify({ data: [] }), { status: 200 });
+    });
+    const removeRefs = vi.fn(() => new Promise<boolean>(() => undefined));
+    const built = buildCtx({
+      force: true, nowMs: 1_720_100_000_000, removeRefs,
+      tasks: [{ id: 'task-pay', title: 'Pay the contractor', description: null, tags: [], priority: 50, refs: [{ kind: 'draft', id: 'draft-gone' }] }],
+    });
+    // 15 s persist reserve + 1 s cleanup reserve + 0.1 s of room for the cleanup itself. Fake
+    // timers: the cleanup's own timer is 15.1 s long.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    let result;
+    let ctx;
+    try {
+      ctx = Object.assign(built, { deadline: Date.now() + 16_100 });
+      const run = handler.execute(ctx);
+      await vi.advanceTimersByTimeAsync(15_100);
+      result = await run;
+      expect(Date.now()).toBeLessThan(ctx.deadline! - 900);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(removeRefs).toHaveBeenCalledTimes(1);
+    expect(result.success).toBe(true);
+    expect(ctx.log.warn).toHaveBeenCalledWith({ taskId: 'task-pay' }, expect.stringContaining('ran past the deadline'));
+  });
+
   it('a stalled meaning call is a failed call, not a held run', async () => {
     route([sent('msg-m', 't-m', 'Quarterly numbers', 'cfo@example.com', 'Attached are the Q3 figures.')]);
     const extract = vi.fn(() => new Promise<never>(() => undefined));
