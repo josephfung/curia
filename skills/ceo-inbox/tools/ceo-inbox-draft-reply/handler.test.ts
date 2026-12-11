@@ -405,6 +405,10 @@ describe('CeoInboxDraftReplyHandler', () => {
       expect(result.errorType).toBe('NOT_FOUND');
       expect(result.error).toMatch(/^Message not found/);
       expect(result.error).toContain('ceo-inbox-draft-compose');
+      // Both lines take a sourced address for a non-contact, as compose does, and a requested CC is reported.
+      expect(result.error).toContain('`to_addresses`');
+      expect(result.error).toContain('`cc_addresses`');
+      expect(result.error).toMatch(/name who it copies, or that it copies no one else when it has no CC/);
     }
   });
 
