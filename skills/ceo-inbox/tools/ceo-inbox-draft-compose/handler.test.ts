@@ -95,6 +95,30 @@ describe('CeoInboxDraftComposeHandler', () => {
     });
   });
 
+  // #2920: the draft and its thread land on the task it serves, from the draft's own result.
+  it('links the new draft and its thread to the given task_id', async () => {
+    mockFetch.mockResolvedValue(new Response(JSON.stringify({
+      data: { ...DRAFT_RESPONSE.data, thread_id: 'thread-compose-1' },
+    }), { status: 200 }));
+    const addRefs = vi.fn().mockResolvedValue(true);
+    const taskId = '00000000-0000-4000-8000-0000000000aa';
+    const ctx = { ...buildCtx({ to: [fixture.aliceId], subject: 'Hello from CEO', body: 'Hi Alice.', task_id: taskId }), taskRepo: { addRefs } } as unknown as ToolContext;
+
+    const result = await handler.execute(ctx);
+
+    expect(result).toMatchObject({ success: true, data: { draft_id: 'draft-compose-1', task_linked: true } });
+    expect(addRefs).toHaveBeenCalledWith(taskId, [
+      expect.objectContaining({ kind: 'draft', id: 'draft-compose-1' }),
+      expect.objectContaining({ kind: 'thread', id: 'thread-compose-1' }),
+    ]);
+  });
+
+  it('saves no draft for a malformed task_id', async () => {
+    const result = await handler.execute(buildCtx({ to: [fixture.aliceId], subject: 'Hi', body: 'Hi.', task_id: 'pay-contractor' }));
+    expect(result).toMatchObject({ success: false, error: expect.stringContaining('No draft was saved') });
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
   it('Case 2: Draft payload does not include reply_to_message_id', async () => {
     mockFetch.mockResolvedValue(
       new Response(JSON.stringify(DRAFT_RESPONSE), { status: 200 }),

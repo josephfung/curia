@@ -6,6 +6,7 @@
 import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skills/types.js';
 import { toLocalIso, formatDisplayTimezone } from '../../../../src/time/timestamp.js';
 import type { TaskListRow } from '../../../../src/db/task-repo.js';
+import { parseTaskRefFilter, type TaskRef } from '../../../../src/db/task-refs.js';
 
 const VALID_STATUSES = new Set(['open', 'in_progress', 'blocked', 'waiting', 'done', 'cancelled']);
 
@@ -13,6 +14,20 @@ const VALID_STATUSES = new Set(['open', 'in_progress', 'blocked', 'waiting', 'do
 const ISO_DATETIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/;
 const VALID_OWNERS = new Set(['curia', 'ceo', 'external']);
 const MAX_LIMIT = 100;
+
+/**
+ * How long ago a progress note was written (#2920). A note states the task's position when
+ * it was written, not now, so the agent must see its age before repeating it as current.
+ */
+export function noteAge(at: string | undefined, now: number = Date.now()): string | null {
+  const ms = at ? now - new Date(at).getTime() : NaN;
+  if (!Number.isFinite(ms)) return null;
+  const hours = Math.floor(Math.max(0, ms) / 3_600_000);
+  if (hours < 1) return 'under an hour ago';
+  if (hours < 24) return hours === 1 ? '1 hour ago' : `${hours} hours ago`;
+  const days = Math.floor(hours / 24);
+  return days === 1 ? '1 day ago' : `${days} days ago`;
+}
 
 export class TaskListHandler implements ToolHandler {
   async execute(ctx: ToolContext): Promise<ToolResult> {
@@ -22,6 +37,7 @@ export class TaskListHandler implements ToolHandler {
       tag?: string;
       parent_task_id?: string;
       due_before?: string;
+      ref?: string;
       limit?: number;
     };
 
@@ -57,6 +73,13 @@ export class TaskListHandler implements ToolHandler {
       }
     }
 
+    let ref: TaskRef | undefined;
+    if (input.ref !== undefined && input.ref !== '') {
+      const parsed = typeof input.ref === 'string' ? parseTaskRefFilter(input.ref) : { error: 'ref must be a string' };
+      if ('error' in parsed) return { success: false, error: parsed.error };
+      ref = parsed;
+    }
+
     const limit = input.limit !== undefined
       ? Math.min(Math.max(1, Math.floor(input.limit)), MAX_LIMIT)
       : 25;
@@ -75,6 +98,7 @@ export class TaskListHandler implements ToolHandler {
         statuses,
         owner: input.owner,
         tag: input.tag,
+        ref,
         parentTaskId: input.parent_task_id,
         dueBefore,
         limit,
@@ -84,9 +108,10 @@ export class TaskListHandler implements ToolHandler {
       const displayTimezone = tz ? formatDisplayTimezone(tz, new Date()) : 'UTC';
 
       const tasks = rows.map((row: TaskListRow) => {
-        const lastNote = Array.isArray(row.progress.notes) && row.progress.notes.length > 0
-          ? (row.progress.notes[row.progress.notes.length - 1] as { note?: string } | null)?.note ?? null
+        const last = Array.isArray(row.progress.notes) && row.progress.notes.length > 0
+          ? (row.progress.notes[row.progress.notes.length - 1] as { note?: string; at?: string } | null)
           : null;
+        const lastNote = last?.note ?? null;
 
         const ageMs = Date.now() - new Date(row.createdAt).getTime();
         const ageDays = Math.floor(ageMs / (1000 * 60 * 60 * 24));
@@ -104,6 +129,8 @@ export class TaskListHandler implements ToolHandler {
           tags: row.tags,
           age,
           last_progress_note: lastNote,
+          ...(lastNote !== null && { last_progress_note_age: noteAge(last?.at) }),
+          ...(row.refs.length > 0 && { refs: row.refs.map((r) => `${r.kind}:${r.id}`) }),
           next_wake_at: row.nextWakeAt
             ? toLocalIso(Math.floor(new Date(row.nextWakeAt).getTime() / 1000), tz)
             : null,

@@ -690,3 +690,146 @@ describe('task-create manifest (#1939)', () => {
     expect(tool.input_schema.required ?? []).not.toContain('source');
   });
 });
+
+// #2920: one open task per email thread. ceo-inbox filed a second task for a thread the
+// coordinator already tracked.
+describe('TaskCreateHandler email refs (#2920)', () => {
+  const THREAD = 'thread-abc';
+  const existingRow = { ...makeTaskRow({ id: '00000000-0000-0000-0000-0000000000aa', title: 'Pay the contractor', owner: 'ceo' }), nextWakeAt: null, wakeState: null, refs: [{ kind: 'thread', id: THREAD }] };
+
+  it('returns the open task already on the thread instead of creating one', async () => {
+    const addRefs = vi.fn().mockResolvedValue(true);
+    const taskRepo = makeTaskRepo({ listTasks: vi.fn().mockResolvedValue([existingRow]), addRefs });
+    const result = await new TaskCreateHandler().execute(makeCtx({
+      input: { title: 'Bank replied about the wire', owner: 'ceo', thread_id: THREAD, message_id: 'msg-1' },
+      taskRepo,
+    }));
+
+    expect(result).toMatchObject({
+      success: true,
+      data: { task_id: existingRow.id, title: 'Pay the contractor', existing: true },
+    });
+    expect(taskRepo.listTasks).toHaveBeenCalledWith(expect.objectContaining({
+      statuses: ['open', 'in_progress', 'blocked', 'waiting'],
+      ref: { kind: 'thread', id: THREAD },
+    }));
+    // The message is still recorded on the existing task.
+    expect(addRefs).toHaveBeenCalledWith(existingRow.id, [{ kind: 'thread', id: THREAD }, { kind: 'message', id: 'msg-1' }]);
+    expect(taskRepo.createTask).not.toHaveBeenCalled();
+  });
+
+  // A wake scheduled here would run under the matched task's stored originator, so only the
+  // note is written; the wake stays with task-update, which authorizes it.
+  it('adds the caller\'s note to the existing task, and names the wake and fields it skipped', async () => {
+    const wakeAt = new Date(Date.now() + 24 * 3_600_000).toISOString();
+    const updateTask = vi.fn().mockResolvedValue(existingRow);
+    const taskRepo = makeTaskRepo({
+      listTasks: vi.fn().mockResolvedValue([existingRow]),
+      addRefs: vi.fn().mockResolvedValue(true),
+      updateTask,
+    });
+    const result = await new TaskCreateHandler().execute(makeCtx({
+      input: { title: 'Chase the wire', owner: 'curia', tags: ['inbox-follow-up'], thread_id: THREAD, progress_note: 'Bank confirmed the wire.', wake_at: wakeAt },
+      taskRepo,
+    }));
+
+    expect(updateTask).toHaveBeenCalledWith(existingRow.id, { progressNote: 'Bank confirmed the wire.' }, 'coordinator');
+    const note = (result as { data: { note: string } }).data.note;
+    expect(note).toContain('Added to it: your progress_note.');
+    expect(note).toContain('NOT applied: wake_at, owner, tags.');
+    // The matched task has no wake, so the caller is told before it promises a follow-up.
+    expect(note).toContain('NO wake scheduled');
+    expect((result as { data: { next_wake_at: string | null } }).data.next_wake_at).toBeNull();
+  });
+
+  it('names dropped inputs, points task-update only at fields it supports, and reports the task\'s own wake', async () => {
+    const nextWakeAt = new Date(Date.now() + 3_600_000).toISOString();
+    const taskRepo = makeTaskRepo({
+      listTasks: vi.fn().mockResolvedValue([{ ...existingRow, nextWakeAt }]),
+      addRefs: vi.fn().mockResolvedValue(true),
+    });
+    const result = await new TaskCreateHandler().execute(makeCtx({
+      input: {
+        title: 'x', thread_id: THREAD, description: 'd', intent_anchor: 'a', priority: 80,
+        wake_at: new Date(Date.now() + 7_200_000).toISOString(),
+      },
+      taskRepo,
+    }));
+
+    const data = (result as { data: { note: string; next_wake_at: string | null } }).data;
+    expect(data.note).toContain('task-update on this task can set: wake_at, priority.');
+    expect(data.note).toContain('description, intent_anchor cannot be changed on an existing task');
+    expect(data.note).not.toContain('NO wake scheduled');
+    expect(data.next_wake_at).not.toBeNull();
+  });
+
+  it('never turns a past due_at into a wake on the existing task', async () => {
+    const updateTask = vi.fn();
+    const taskRepo = makeTaskRepo({
+      listTasks: vi.fn().mockResolvedValue([existingRow]),
+      addRefs: vi.fn().mockResolvedValue(true),
+      updateTask,
+    });
+    const result = await new TaskCreateHandler().execute(makeCtx({
+      input: { title: 'Chase the wire', thread_id: THREAD, due_at: '2020-01-01T00:00:00.000Z' },
+      taskRepo,
+    }));
+
+    expect(updateTask).not.toHaveBeenCalled();
+    expect((result as { data: { note: string } }).data.note).toContain('NOT applied: due_at');
+  });
+
+  it('skips the heartbeat\'s inbox drain and files the caller\'s own task', async () => {
+    const taskRepo = makeTaskRepo({
+      listTasks: vi.fn().mockResolvedValue([{ ...existingRow, tags: ['inbox-drain'] }]),
+      addRefs: vi.fn().mockResolvedValue(true),
+    });
+    const result = await new TaskCreateHandler().execute(makeCtx({
+      input: { title: 'x', thread_id: THREAD, progress_note: 'note', wake_at: new Date(Date.now() + 3_600_000).toISOString() },
+      taskRepo,
+    }));
+
+    expect(result.success).toBe(true);
+    expect(taskRepo.addRefs).not.toHaveBeenCalled();
+    expect(taskRepo.createTask).toHaveBeenCalled();
+  });
+
+  it('matches the task behind a drain on the same thread', async () => {
+    const addRefs = vi.fn().mockResolvedValue(true);
+    const taskRepo = makeTaskRepo({
+      listTasks: vi.fn().mockResolvedValue([{ ...existingRow, id: 'drain', createdBy: 'heartbeat' }, existingRow]),
+      addRefs,
+    });
+    await new TaskCreateHandler().execute(makeCtx({ input: { title: 'x', thread_id: THREAD }, taskRepo }));
+
+    expect(addRefs).toHaveBeenCalledWith(existingRow.id, expect.anything());
+    expect(taskRepo.createTask).not.toHaveBeenCalled();
+  });
+
+  it('creates the task with its refs when no open task is on the thread', async () => {
+    const taskRepo = makeTaskRepo({ listTasks: vi.fn().mockResolvedValue([]) });
+    const result = await new TaskCreateHandler().execute(makeCtx({
+      input: { title: 'Bank replied about the wire', thread_id: THREAD, message_id: 'msg-1' },
+      taskRepo,
+    }));
+
+    expect(result.success).toBe(true);
+    expect(taskRepo.createTask).toHaveBeenCalledWith(expect.objectContaining({
+      refs: [{ kind: 'thread', id: THREAD }, { kind: 'message', id: 'msg-1' }],
+    }));
+  });
+
+  it('skips the thread lookup for a message-only task', async () => {
+    const taskRepo = makeTaskRepo();
+    await new TaskCreateHandler().execute(makeCtx({ input: { title: 'Consult timeout', message_id: 'msg-1' }, taskRepo }));
+    expect(taskRepo.listTasks).not.toHaveBeenCalled();
+    expect(taskRepo.createTask).toHaveBeenCalledWith(expect.objectContaining({ refs: [{ kind: 'message', id: 'msg-1' }] }));
+  });
+
+  it('rejects a malformed thread_id before creating anything', async () => {
+    const taskRepo = makeTaskRepo();
+    const result = await new TaskCreateHandler().execute(makeCtx({ input: { title: 'x', thread_id: 'two words' }, taskRepo }));
+    expect(result).toEqual({ success: false, error: 'thread_id must be a single email thread id' });
+    expect(taskRepo.createTask).not.toHaveBeenCalled();
+  });
+});

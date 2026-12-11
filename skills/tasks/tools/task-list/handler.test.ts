@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import pino from 'pino';
-import { TaskListHandler } from './handler.js';
+import { TaskListHandler, noteAge } from './handler.js';
 import type { ToolContext } from '../../../../src/skills/types.js';
 import type { TaskRepo, TaskListRow } from '../../../../src/db/task-repo.js';
 
@@ -44,6 +44,7 @@ function makeListRow(overrides: Partial<TaskListRow> = {}): TaskListRow {
     originator: null,
     nextWakeAt: null,
     wakeState: null,
+    refs: [],
     ...overrides,
   };
 }
@@ -123,6 +124,42 @@ describe('TaskListHandler', () => {
     expect(data.tasks[0]!.last_progress_note).toBe('Started outline');
   });
 
+  // #2920: a stale note was read out as current. The note carries its age, and the task its
+  // email links, so the agent can check them before repeating it.
+  it('returns the last note\'s age and the task\'s refs', async () => {
+    const at = new Date(Date.now() - 3 * 24 * 3_600_000 - 60_000).toISOString();
+    const taskRepo = makeTaskRepo({
+      listTasks: vi.fn().mockResolvedValue([
+        makeListRow({
+          progress: { notes: [{ at, note: 'Two drafts saved, neither sent.' }] },
+          refs: [{ kind: 'draft', id: 'd-1', mailbox: 'work' }, { kind: 'thread', id: 't-1' }],
+        }),
+        makeListRow({ id: '00000000-0000-0000-0000-000000000002', progress: { notes: [] } }),
+      ]),
+    });
+    const result = await new TaskListHandler().execute(makeCtx({ input: {}, taskRepo }));
+
+    const tasks = (result as { success: true; data: { tasks: Array<Record<string, unknown>> } }).data.tasks;
+    expect(tasks[0]).toMatchObject({ last_progress_note_age: '3 days ago', refs: ['draft:d-1', 'thread:t-1'] });
+    // No note, no age; no refs, no refs field.
+    expect(tasks[1]).not.toHaveProperty('last_progress_note_age');
+    expect(tasks[1]).not.toHaveProperty('refs');
+  });
+
+  it('passes a kind:id ref filter to TaskRepo.listTasks', async () => {
+    const taskRepo = makeTaskRepo();
+    await new TaskListHandler().execute(makeCtx({ input: { ref: 'message: m-42' }, taskRepo }));
+    const calls = (taskRepo.listTasks as ReturnType<typeof vi.fn>).mock.calls;
+    expect(calls[0]![0].ref).toEqual({ kind: 'message', id: 'm-42' });
+  });
+
+  it.each(['m-42', 'label:x', 'thread:', 'thread:a b'])('rejects a malformed ref %j', async (ref) => {
+    const taskRepo = makeTaskRepo();
+    const result = await new TaskListHandler().execute(makeCtx({ input: { ref }, taskRepo }));
+    expect(result).toMatchObject({ success: false, error: expect.stringContaining('kind:id') });
+    expect(taskRepo.listTasks).not.toHaveBeenCalled();
+  });
+
   it('passes comma-separated statuses as array to TaskRepo.listTasks', async () => {
     const taskRepo = makeTaskRepo();
     const ctx = makeCtx({ input: { status: 'open,in_progress' }, taskRepo });
@@ -192,5 +229,23 @@ describe('TaskListHandler', () => {
     expect(result.success).toBe(true);
     const data = (result as { success: true; data: { displayTimezone: string } }).data;
     expect(typeof data.displayTimezone).toBe('string');
+  });
+});
+
+describe('noteAge (#2920)', () => {
+  const now = Date.parse('2026-12-07T22:00:00Z');
+  it.each([
+    ['2026-12-07T21:30:00Z', 'under an hour ago'],
+    ['2026-12-07T21:00:00Z', '1 hour ago'],
+    ['2026-12-07T05:00:00Z', '17 hours ago'],
+    ['2026-12-06T21:00:00Z', '1 day ago'],
+    ['2026-12-04T15:00:00Z', '3 days ago'],
+  ])('%s → %s', (at, expected) => {
+    expect(noteAge(at, now)).toBe(expected);
+  });
+
+  it('returns null for a missing or invalid timestamp', () => {
+    expect(noteAge(undefined, now)).toBeNull();
+    expect(noteAge('not a date', now)).toBeNull();
   });
 });
