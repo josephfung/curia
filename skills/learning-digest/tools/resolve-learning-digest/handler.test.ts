@@ -1303,7 +1303,7 @@ describe('undo_completion on a change-undo item (#2960)', () => {
     );
     const result = await new ResolveLearningDigestHandler().execute(ctx);
     expect(result.success).toBe(true);
-    expect((result as { data: { detail: string } }).data.detail).toContain('could not restore the description');
+    expect((result as { data: { detail: string } }).data.detail).toContain('except the description (it was empty before)');
     expect(taskRepo.updateTask).toHaveBeenCalledWith('t1', { dueAt: new Date(DUE_BEFORE), progressNote: expect.any(String) }, 'coordinator');
   });
 
@@ -1348,6 +1348,71 @@ describe('undo_completion on a change-undo item (#2960)', () => {
       expect(result.success).toBe(true);
       expect(taskRepo.updateTask).not.toHaveBeenCalled();
       expect(remaining().t1).toBeUndefined();
+    }
+  });
+
+  const CANCEL_ITEM = {
+    before: { status: 'waiting', description: 'D', dueAt: null, wakeAt: WAKE_BEFORE },
+    after: { status: 'cancelled' as const },
+  };
+
+  it('keeps the item and errors when reopenTask returns null', async () => {
+    const { ctx, taskRepo, remaining } = changeCtx(CANCEL_ITEM, { status: 'cancelled' });
+    (taskRepo.reopenTask as ReturnType<typeof vi.fn>).mockResolvedValue(null);
+    const result = await new ResolveLearningDigestHandler().execute(ctx);
+    expect(result.success).toBe(false);
+    expect((result as { error: string }).error).toContain('could not be reopened');
+    expect(taskRepo.updateTask).not.toHaveBeenCalled();
+    expect(remaining().t1).toBeDefined();
+  });
+
+  it('keeps the item when updateTask throws after the reopen; a retry on the open task skips the reopen and clears', async () => {
+    const { ctx, taskRepo, remaining } = changeCtx(CANCEL_ITEM, { status: 'cancelled' });
+    (taskRepo.updateTask as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('db down'));
+    const first = await new ResolveLearningDigestHandler().execute(ctx);
+    expect(first.success).toBe(false);
+    expect((first as { error: string }).error).toContain('already reopened');
+    expect(remaining().t1).toBeDefined();
+
+    (taskRepo.getTask as ReturnType<typeof vi.fn>).mockResolvedValue({ id: 't1', status: 'open' });
+    (taskRepo.reopenTask as ReturnType<typeof vi.fn>).mockClear();
+    const retry = await new ResolveLearningDigestHandler().execute(ctx);
+    expect(retry.success).toBe(true);
+    expect(taskRepo.reopenTask).not.toHaveBeenCalled();
+    expect(taskRepo.updateTask).toHaveBeenLastCalledWith('t1', expect.objectContaining({ status: 'waiting' }), 'coordinator');
+    expect(remaining().t1).toBeUndefined();
+  });
+
+  it('reports a failed clear after a restore, and a replay converges and clears', async () => {
+    const { ctx, taskRepo, remaining } = changeCtx(
+      { before: { status: 'open', description: 'D', dueAt: DUE_BEFORE, wakeAt: null }, after: { dueAt: '2027-01-05T17:00:00.000Z' } },
+      { status: 'open' },
+    );
+    const mem = (ctx as unknown as { entityMemory: EntityMemory }).entityMemory;
+    const store = mem.storeFact as ReturnType<typeof vi.fn>;
+    const original = store.getMockImplementation()! as (p: unknown) => Promise<unknown>;
+    store.mockImplementation(async (p: { label: string; properties?: Record<string, unknown> }) =>
+      p.label === COMPLETION_DIGEST_KEY ? { stored: false, action: 'conflict' as const } : original(p));
+    const first = await new ResolveLearningDigestHandler().execute(ctx);
+    expect(first.success).toBe(false);
+    expect((first as { error: string }).error).toMatch(/was restored, but the digest item could not be cleared.*retry/);
+    expect(taskRepo.updateTask).toHaveBeenCalledTimes(1);
+    expect(remaining().t1).toBeDefined();
+
+    store.mockImplementation(original);
+    const replay = await new ResolveLearningDigestHandler().execute(ctx);
+    expect(replay.success).toBe(true);
+    expect(remaining().t1).toBeUndefined();
+  });
+
+  it('errors and keeps the item when the change-undo item has no before or after', async () => {
+    for (const item of [{ after: { dueAt: null } }, { before: { status: 'open', description: 'D', dueAt: null, wakeAt: null } }]) {
+      const { ctx, taskRepo, remaining } = changeCtx(item, { status: 'open' });
+      const result = await new ResolveLearningDigestHandler().execute(ctx);
+      expect(result.success).toBe(false);
+      expect(taskRepo.updateTask).not.toHaveBeenCalled();
+      expect(taskRepo.reopenTask).not.toHaveBeenCalled();
+      expect(JSON.stringify(remaining())).toContain('t1');
     }
   });
 
