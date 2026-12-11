@@ -22,7 +22,8 @@ the acknowledgement an unknown sender gets (last bullet). A holding "let me chec
 the assistant, to someone the principal should answer personally is a miss, and so is a thank-you
 or "<name> has your invitation". A draft in the principal's voice may propose free times you
 checked on the calendar, said the way the principal would to this sender: a one-line note gets a
-line or two naming a night or two, not a list of times.
+line or two, not a list of times: keep the day or time of day the sender asked for ("Thursday
+morning"), and for an open or evening invitation name a night or two.
 
 - An investor, the board chair writing personally, or anyone a standing preference says hears
   from the principal: a draft in the principal's mailbox (ceo-inbox), in their voice, and

@@ -31,8 +31,8 @@ const COMPOSE_INSTEAD =
   'saved. Otherwise draft the reply anyway as a new email with ceo-inbox-draft-compose (the ' +
   "sender's contact ID in `to`, with the #label of the identity the invitation came from when it " +
   'is not their primary one, subject "Re: <their subject>"). If the principal asked to reply to ' +
-  'others too, put them in `cc` by contact ID; if that cannot be done, say that no draft was ' +
-  'saved. Otherwise say in your result that it is not threaded and copies no one else. If you ' +
+  'others too, put them in `cc` by contact ID, or in `cc_addresses` when the principal gave the ' +
+  'exact address; if neither can be done, say that no draft was saved. Otherwise say in your result that it is not threaded and copies no one else. If you ' +
   'cannot tell which identity the invitation came from, say that no draft was saved. Do not ask ' +
   'whether to.';
 
