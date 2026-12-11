@@ -86,6 +86,7 @@ function makeMem(seed: Record<string, string> = {}): EntityMemory & { __values: 
 
 function makeCtx(): ToolContext & {
   __completed: string[];
+  __tasks: Record<string, { status: string; owner: string; tags: string[]; description?: string | null; dueAt?: string | null }>;
   __mem: ReturnType<typeof makeMem>;
   __sendNotification: ReturnType<typeof vi.fn>;
 } {
@@ -101,6 +102,8 @@ function makeCtx(): ToolContext & {
     priority: number;
     tags: string[];
     progress: Record<string, unknown>;
+    description?: string | null;
+    dueAt?: string | null;
   }> = {
     '11111111-1111-4111-8111-111111111111': {
       id: '11111111-1111-4111-8111-111111111111',
@@ -116,7 +119,8 @@ function makeCtx(): ToolContext & {
       title: 'Plan AGM',
       status: 'open',
       owner: 'ceo',
-      priority: 40,
+      // High priority with subtasks: no risk gate any more, a confident verdict still applies.
+      priority: 90,
       tags: [],
       progress: {},
     },
@@ -136,7 +140,9 @@ function makeCtx(): ToolContext & {
     entityMemory: mem as unknown as EntityMemory,
     taskRepo: {
       getTask: vi.fn(async (id: string) => tasks[id] ?? null),
-      listTasks: vi.fn(async () => []),
+      listTasks: vi.fn(async (f: { parentTaskId?: string }) =>
+        f.parentTaskId === '22222222-2222-4222-8222-222222222222' ? [{ id: 'child' }] : []),
+      updateTask: vi.fn(async (id: string) => tasks[id] ?? null),
       completeTask: vi.fn(async (id: string) => {
         completed.push(id);
         const t = tasks[id]!;
@@ -145,14 +151,8 @@ function makeCtx(): ToolContext & {
       }),
     },
     log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
-    // Fake classifier: 'restricted' for board/agm text (covers the "Plan AGM" high-risk
-    // case below), 'internal' for everything else — mirrors the real SensitivityClassifier's
-    // classify(label, properties) signature.
-    sensitivityClassifier: {
-      classify: (text: string) => (/board|agm/i.test(text) ? 'restricted' : 'internal'),
-    },
-    // Event-driven CEO notification (#1466): a mocked gateway + principal-resolving contactService,
-    // so a produced digest fires notifyLearningProposal. Exposed as __sendNotification for asserts.
+    // A mocked gateway + principal-resolving contactService: the handler must never use them (no
+    // notification, #2960). Exposed as __sendNotification for the assertions.
     outboundGateway: { sendNotification } as unknown as ToolContext['outboundGateway'],
     contactService: {
       findContactBySystemRole: vi.fn().mockResolvedValue({ id: 'principal-1' }),
@@ -163,10 +163,12 @@ function makeCtx(): ToolContext & {
       }),
     } as unknown as ToolContext['contactService'],
     __completed: completed,
+    __tasks: tasks,
     __mem: mem,
     __sendNotification: sendNotification,
   } as unknown as ToolContext & {
     __completed: string[];
+    __tasks: Record<string, { status: string; owner: string; tags: string[]; description?: string | null; dueAt?: string | null }>;
     __mem: typeof mem;
     __sendNotification: ReturnType<typeof vi.fn>;
   };
@@ -191,46 +193,44 @@ describe('TaskCompletionFromSentHandler', () => {
     expect(JSON.stringify(nylasFailed[0])).not.toContain('SECRET-GRANT-1');
   });
 
-  it('auto-completes low-risk high-confidence; confirms high-risk AGM; confirms fuzzy', async () => {
+  it('completes every high-confidence done candidate whatever the task risk; confirms fuzzy; notifies nobody', async () => {
     const ctx = makeCtx();
     const result = await handler.execute(ctx);
     expect(result.success).toBe(true);
-    const data = (result as { data: { auto_completed: number; queued_confirm: number } }).data;
-    expect(data.auto_completed).toBe(1);
-    expect(data.queued_confirm).toBe(2);
-    expect(ctx.__completed).toEqual(['11111111-1111-4111-8111-111111111111']);
-    expect(ctx.__completed).not.toContain('22222222-2222-4222-8222-222222222222');
+    const data = (result as { data: { auto_completed: number; auto_changed: number; queued_confirm: number } }).data;
+    expect(data.auto_completed).toBe(2);
+    expect(data.auto_changed).toBe(0);
+    expect(data.queued_confirm).toBe(1);
+    // The priority-90 task with subtasks completes too: there is no risk gate.
+    expect(ctx.__completed).toEqual(['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222']);
 
     const digest = JSON.parse(ctx.__mem.__values.get(COMPLETION_DIGEST_KEY)!);
     expect(digest['11111111-1111-4111-8111-111111111111'].kind).toBe('undo');
     expect(typeof digest['11111111-1111-4111-8111-111111111111'].createdAt).toBe('string');
     expect(Number.isNaN(Date.parse(digest['11111111-1111-4111-8111-111111111111'].createdAt))).toBe(false);
-    expect(digest['22222222-2222-4222-8222-222222222222'].kind).toBe('confirm');
+    expect(digest['22222222-2222-4222-8222-222222222222'].kind).toBe('undo');
     expect(digest['33333333-3333-4333-8333-333333333333'].kind).toBe('confirm');
+    expect(new Set(Object.values(digest).map((i) => (i as { n: number }).n)).size).toBe(3);
 
-    // All three candidates (auto-completed + both confirm-queued) are consumed from the
-    // config queue — the persistent asked_task_ids guard (written by sent-observe) is what
-    // prevents re-surfacing now, not an in-band marker.
-    const remaining = JSON.parse(ctx.__mem.__values.get(COMPLETION_CANDIDATES_KEY)!);
-    expect(remaining).toEqual({});
+    // All candidates are consumed; the asked_task_ids guard (written by sent-observe) stops re-surfacing.
+    expect(JSON.parse(ctx.__mem.__values.get(COMPLETION_CANDIDATES_KEY)!)).toEqual({});
+    // Silent: the principal finds the items in the digest, not in a message.
+    expect(ctx.__sendNotification).not.toHaveBeenCalled();
+  });
 
-    // Event-driven surfacing (#1466): the produced undo/confirm items are pushed to the CEO
-    // inline, in one notification, the moment they're written.
-    expect(ctx.__sendNotification).toHaveBeenCalledTimes(1);
-    const payload = ctx.__sendNotification.mock.calls[0]![0];
-    expect(payload.notificationType).toBe('learning_proposal');
-    // Principal-routed (#2710): the gateway resolves the address; the handler names none.
-    expect(payload).not.toHaveProperty('ceoEmail');
-    expect(payload.body).toContain('### Task completion from sent mail');
-    // Both the undo (auto-completed) and a confirm item's reply commands are inlined.
-    // Replies are by item number (#2159 Phase 3); the persisted numbers match the ones sent.
-    const undoN = digest['11111111-1111-4111-8111-111111111111'].n as number;
-    const confirmN = digest['22222222-2222-4222-8222-222222222222'].n as number;
-    expect(undoN).toBeGreaterThan(0);
-    expect(new Set([undoN, confirmN, digest['33333333-3333-4333-8333-333333333333'].n]).size).toBe(3);
-    expect(payload.body).toContain(`Reply \`undo task ${undoN}\` or \`dismiss task ${undoN}\`.`);
-    expect(payload.body).toContain(`Reply \`confirm task ${confirmN}\` or \`dismiss task ${confirmN}\`.`);
-    expect(payload.body).not.toContain('11111111-1111-4111-8111-111111111111');
+  it('adds the model reason to the completion note of a judge candidate', async () => {
+    const ctx = makeCtx();
+    const id = '11111111-1111-4111-8111-111111111111';
+    ctx.__mem.__values.set(
+      COMPLETION_CANDIDATES_KEY,
+      JSON.stringify({ [id]: { ...CANDIDATE_MAP[id]!, reason: 'judge:done: the email delivers the file' } }),
+    );
+    await handler.execute(ctx);
+    expect(ctx.taskRepo!.completeTask).toHaveBeenCalledWith(
+      id,
+      'Auto-completed from sent mail m-hi (Follow up): the email delivers the file',
+      'ceo-inbox',
+    );
   });
 
   it('numbers a new item around the numbers already in the digest and keeps a retried item number', async () => {
@@ -253,7 +253,6 @@ describe('TaskCompletionFromSentHandler', () => {
     expect(digest.keep.n).toBe(1);
     // A rewrite of an already-numbered item must not renumber it.
     expect(digest[taskId].n).toBe(3);
-    expect(ctx.__sendNotification.mock.calls[0]![0].body).toContain('`confirm task 3`');
   });
 
   it('numbers new items above the live max, in processing order, so a stale number never hits a new item', async () => {
@@ -276,9 +275,6 @@ describe('TaskCompletionFromSentHandler', () => {
     const digest = JSON.parse(ctx.__mem.__values.get(COMPLETION_DIGEST_KEY)!);
     expect(digest[a].n).toBe(6);
     expect(digest[b].n).toBe(7);
-    const body = ctx.__sendNotification.mock.calls[0]![0].body as string;
-    expect(body.indexOf('6. ')).toBeGreaterThan(-1);
-    expect(body.indexOf('6. ')).toBeLessThan(body.indexOf('7. '));
   });
 
   it('numbers above the stored high-water mark after the top item was resolved, and advances it', async () => {
@@ -299,7 +295,6 @@ describe('TaskCompletionFromSentHandler', () => {
     const digest = JSON.parse(ctx.__mem.__values.get(COMPLETION_DIGEST_KEY)!);
     expect(digest[taskId].n).toBe(4);
     expect(ctx.__mem.__values.get(COMPLETION_DIGEST_HIGH_WATER_KEY)).toBe('4');
-    expect(ctx.__sendNotification.mock.calls[0]![0].body).toContain('`confirm task 4`');
   });
 
   it('restarts numbering at 1 once the digest is empty, whatever the mark says', async () => {
@@ -438,31 +433,38 @@ describe('TaskCompletionFromSentHandler', () => {
     expect(ctx.__sendNotification).not.toHaveBeenCalled();
   });
 
-  it('a low-confidence candidate skips the subtask lookup and the sensitivity classifier (T3.1)', async () => {
+  it('a low-confidence candidate only queues a confirm item', async () => {
     const ctx = makeCtx();
-    // Queue only the low-confidence candidate.
     ctx.__mem.__values.set(
       COMPLETION_CANDIDATES_KEY,
       JSON.stringify({
         '33333333-3333-4333-8333-333333333333': CANDIDATE_MAP['33333333-3333-4333-8333-333333333333'],
       }),
     );
-    const classifyFn = vi.fn((text: string) => (/board|agm/i.test(text) ? 'restricted' : 'internal'));
-    (ctx as unknown as { sensitivityClassifier: { classify: typeof classifyFn } }).sensitivityClassifier = {
-      classify: classifyFn,
-    };
-
     const result = await handler.execute(ctx);
     expect(result.success).toBe(true);
     const data = (result as { data: { auto_completed: number; queued_confirm: number } }).data;
     expect(data.auto_completed).toBe(0);
     expect(data.queued_confirm).toBe(1);
-    // Risk classification is short-circuited for low confidence: no subtask lookup, no classify.
-    expect(ctx.taskRepo!.listTasks).not.toHaveBeenCalled();
-    expect(classifyFn).not.toHaveBeenCalled();
+    expect(ctx.taskRepo!.completeTask).not.toHaveBeenCalled();
+    expect(ctx.taskRepo!.updateTask).not.toHaveBeenCalled();
   });
 
-  it('skips a candidate whose task is no longer CEO-owned', async () => {
+  it('still asks about a draft that is gone (low-confidence draft-gone candidate)', async () => {
+    const ctx = makeCtx();
+    const id = '33333333-3333-4333-8333-333333333333';
+    ctx.__mem.__values.set(
+      COMPLETION_CANDIDATES_KEY,
+      JSON.stringify({ [id]: { ...CANDIDATE_MAP[id]!, reason: 'draft-gone' } }),
+    );
+    await handler.execute(ctx);
+    const digest = JSON.parse(ctx.__mem.__values.get(COMPLETION_DIGEST_KEY)!);
+    expect(digest[id].kind).toBe('confirm');
+    expect(digest[id].note).toContain('no longer in your Drafts');
+    expect(ctx.__sendNotification).not.toHaveBeenCalled();
+  });
+
+  it('skips a candidate whose task is owned by Curia without the inbox-follow-up tag', async () => {
     const ctx = makeCtx();
     // Reassign one task away from the CEO after observation.
     const repo = ctx.taskRepo as unknown as {
@@ -473,7 +475,7 @@ describe('TaskCompletionFromSentHandler', () => {
       id: string,
     ) => {
       const t = (await original(id)) as { owner: string } | null;
-      if (t && id === '11111111-1111-4111-8111-111111111111') return { ...t, owner: 'curia' };
+      if (t && id === '11111111-1111-4111-8111-111111111111') return { ...t, owner: 'curia', tags: [] };
       return t;
     };
 
@@ -533,9 +535,8 @@ describe('TaskCompletionFromSentHandler', () => {
     expect(ctx.__sendNotification).not.toHaveBeenCalled();
   });
 
-  it('a failed undo auto-complete is excluded from the notification but a sibling confirm item is still sent', async () => {
+  it('a failed auto-complete keeps its candidate queued, still queues the sibling confirm, and notifies nobody', async () => {
     const ctx = makeCtx();
-    // Queue the auto-complete candidate (task 1) and a fuzzy/low-confidence one (task 3 → confirm).
     ctx.__mem.__values.set(
       COMPLETION_CANDIDATES_KEY,
       JSON.stringify({
@@ -543,7 +544,6 @@ describe('TaskCompletionFromSentHandler', () => {
         '33333333-3333-4333-8333-333333333333': CANDIDATE_MAP['33333333-3333-4333-8333-333333333333'],
       }),
     );
-    // completeTask throws → the undo item for task 1 must be dropped from the notification.
     (ctx.taskRepo as unknown as { completeTask: (...args: unknown[]) => Promise<unknown> }).completeTask =
       vi.fn(async () => {
         throw new Error('db hiccup');
@@ -551,13 +551,10 @@ describe('TaskCompletionFromSentHandler', () => {
 
     const result = await handler.execute(ctx);
     expect(result.success).toBe(true);
-
-    // A notification still fires (the confirm item is genuine and actionable)...
-    expect(ctx.__sendNotification).toHaveBeenCalledTimes(1);
-    const body = ctx.__sendNotification.mock.calls[0]![0].body as string;
-    // ...but it carries ONLY the confirm item, not the failed undo.
-    expect(body).toMatch(/Reply `confirm task \d+` or `dismiss task \d+`\./);
-    expect(body).not.toMatch(/`undo task \d+`/);
+    expect(ctx.__sendNotification).not.toHaveBeenCalled();
+    expect(Object.keys(JSON.parse(ctx.__mem.__values.get(COMPLETION_CANDIDATES_KEY)!))).toEqual([
+      '11111111-1111-4111-8111-111111111111',
+    ]);
   });
 
   it('DOUBLE-RUN: a digest soft-reject blocks completion entirely; a later successful run completes it with the undo note durable (Finding 6)', async () => {
@@ -698,6 +695,145 @@ describe('TaskCompletionFromSentHandler', () => {
   });
 });
 
+describe('TaskCompletionFromSentHandler — changed verdicts and Curia follow-ups (#2960)', () => {
+  const handler = new TaskCompletionFromSentHandler();
+  const T1 = '11111111-1111-4111-8111-111111111111';
+  const CHANGED = {
+    messageId: 'm-ch',
+    confidence: 'high' as const,
+    reason: 'judge:changed: you pushed the date out',
+    sentAt: '2026-12-09T15:00:00.000Z',
+    subject: 'Moving the review',
+    recipients: ['john@example.com'],
+    taskTitle: 'Follow up with John',
+    kind: 'changed' as const,
+    change: { dueAt: '2026-12-20T17:00:00.000Z', description: 'Review on the 20th' },
+  };
+  const queue = (ctx: ReturnType<typeof makeCtx>, c: object) =>
+    ctx.__mem.__values.set(COMPLETION_CANDIDATES_KEY, JSON.stringify({ [T1]: c }));
+  const digestOf = (ctx: ReturnType<typeof makeCtx>) => JSON.parse(ctx.__mem.__values.get(COMPLETION_DIGEST_KEY)!);
+
+  it('completes a Curia inbox follow-up', async () => {
+    const ctx = makeCtx();
+    ctx.__tasks[T1]!.owner = 'curia';
+    await handler.execute(ctx);
+    expect(ctx.__completed).toContain(T1);
+  });
+
+  it('applies a changed verdict and records the prior state for undo', async () => {
+    const ctx = makeCtx();
+    Object.assign(ctx.__tasks[T1]!, { description: 'Old text', dueAt: '2026-12-15T17:00:00.000Z' });
+    queue(ctx, CHANGED);
+    const result = await handler.execute(ctx);
+    expect(result).toMatchObject({ success: true, data: { auto_completed: 0, auto_changed: 1, queued_confirm: 0, skipped: 0 } });
+    expect(ctx.taskRepo!.updateTask).toHaveBeenCalledWith(
+      T1,
+      {
+        dueAt: new Date('2026-12-20T17:00:00.000Z'),
+        description: 'Review on the 20th',
+        progressNote: 'Updated from sent mail "Moving the review" (2026-12-09): you pushed the date out',
+      },
+      'ceo-inbox',
+      expect.anything(),
+    );
+    expect(ctx.taskRepo!.completeTask).not.toHaveBeenCalled();
+    const item = digestOf(ctx)[T1];
+    expect(item.kind).toBe('change-undo');
+    expect(item.before).toEqual({ status: 'open', description: 'Old text', dueAt: '2026-12-15T17:00:00.000Z', wakeAt: null });
+    expect(item.after).toEqual(CHANGED.change);
+    expect(item.note).toContain('2026-12-15');
+    expect(item.note).toContain('2026-12-20');
+    expect(ctx.__sendNotification).not.toHaveBeenCalled();
+    expect(JSON.parse(ctx.__mem.__values.get(COMPLETION_CANDIDATES_KEY)!)).toEqual({});
+  });
+
+  it('cancels a Curia follow-up on a cancelled verdict', async () => {
+    const ctx = makeCtx();
+    ctx.__tasks[T1]!.owner = 'curia';
+    queue(ctx, { ...CHANGED, change: { status: 'cancelled' } });
+    await handler.execute(ctx);
+    expect(ctx.taskRepo!.updateTask).toHaveBeenCalledWith(
+      T1,
+      { status: 'cancelled', progressNote: expect.stringContaining('Moving the review') },
+      'ceo-inbox',
+      expect.anything(),
+    );
+  });
+
+  it('moves the wake of a Curia follow-up but never of a principal task', async () => {
+    const wake = '2026-12-18T14:00:00.000Z';
+    const curia = makeCtx();
+    curia.__tasks[T1]!.owner = 'curia';
+    queue(curia, { ...CHANGED, change: { wakeAt: wake } });
+    await handler.execute(curia);
+    expect(curia.taskRepo!.updateTask).toHaveBeenCalledWith(T1, expect.objectContaining({ wakeAt: new Date(wake) }), 'ceo-inbox', expect.anything());
+
+    // For the principal's task only the wake part is dropped; the rest of the change stays.
+    const ceo = makeCtx();
+    queue(ceo, { ...CHANGED, change: { wakeAt: wake, dueAt: '2026-12-20T17:00:00.000Z' } });
+    await handler.execute(ceo);
+    const update = vi.mocked(ceo.taskRepo!.updateTask).mock.calls[0]![1] as Record<string, unknown>;
+    expect(update).not.toHaveProperty('wakeAt');
+    expect(update.dueAt).toEqual(new Date('2026-12-20T17:00:00.000Z'));
+    expect(digestOf(ceo)[T1].after).toEqual({ dueAt: '2026-12-20T17:00:00.000Z' });
+
+    // A wake-only change on a principal task leaves nothing: consumed, no digest item, no update.
+    const only = makeCtx();
+    queue(only, { ...CHANGED, change: { wakeAt: wake } });
+    const result = await handler.execute(only);
+    expect(only.taskRepo!.updateTask).not.toHaveBeenCalled();
+    expect(only.__mem.__values.has(COMPLETION_DIGEST_KEY)).toBe(false);
+    expect(result).toMatchObject({ data: { auto_changed: 0, skipped: 1 } });
+    expect(JSON.parse(only.__mem.__values.get(COMPLETION_CANDIDATES_KEY)!)).toEqual({});
+  });
+
+  it('skips a task that is already done: consumed, no digest item', async () => {
+    const ctx = makeCtx();
+    ctx.__tasks[T1]!.status = 'done';
+    queue(ctx, CHANGED);
+    const result = await handler.execute(ctx);
+    expect(result).toMatchObject({ data: { auto_changed: 0, skipped: 1 } });
+    expect(ctx.taskRepo!.updateTask).not.toHaveBeenCalled();
+    expect(ctx.__mem.__values.has(COMPLETION_DIGEST_KEY)).toBe(false);
+    expect(JSON.parse(ctx.__mem.__values.get(COMPLETION_CANDIDATES_KEY)!)).toEqual({});
+  });
+
+  it('a task that closes between the read and the write is logged and the candidate consumed', async () => {
+    const { TaskTerminalStateError } = await import('../../../../src/db/task-repo.js');
+    const ctx = makeCtx();
+    queue(ctx, CHANGED);
+    vi.mocked(ctx.taskRepo!.updateTask).mockRejectedValueOnce(new TaskTerminalStateError('done'));
+    const result = await handler.execute(ctx);
+    expect(result).toMatchObject({ success: true, data: { auto_changed: 0, skipped: 1 } });
+    expect(ctx.log.info).toHaveBeenCalledWith(expect.objectContaining({ taskId: T1, status: 'done' }), expect.stringContaining('closed'));
+    expect(JSON.parse(ctx.__mem.__values.get(COMPLETION_CANDIDATES_KEY)!)).toEqual({});
+  });
+
+  it('writes the undo record before applying a change: a soft-rejected digest write applies nothing', async () => {
+    const ctx = makeCtx();
+    queue(ctx, CHANGED);
+    (ctx.__mem.storeFact as ReturnType<typeof vi.fn>).mockImplementation(
+      async (p: { label: string; properties?: Record<string, unknown> }) => {
+        if (p.label === COMPLETION_DIGEST_KEY) return { stored: false, action: 'conflict' as const };
+        ctx.__mem.__values.set(p.label, String(p.properties?.value ?? ''));
+        return { stored: true, action: 'created' as const };
+      },
+    );
+    await handler.execute(ctx);
+    expect(ctx.taskRepo!.updateTask).not.toHaveBeenCalled();
+    expect(Object.keys(JSON.parse(ctx.__mem.__values.get(COMPLETION_CANDIDATES_KEY)!))).toEqual([T1]);
+  });
+
+  it('a failed update keeps the candidate queued for the next run', async () => {
+    const ctx = makeCtx();
+    queue(ctx, CHANGED);
+    vi.mocked(ctx.taskRepo!.updateTask).mockRejectedValueOnce(new Error('db hiccup'));
+    const result = await handler.execute(ctx);
+    expect(result).toMatchObject({ success: true, data: { auto_changed: 0, skipped: 1 } });
+    expect(Object.keys(JSON.parse(ctx.__mem.__values.get(COMPLETION_CANDIDATES_KEY)!))).toEqual([T1]);
+  });
+});
+
 describe('TaskCompletionFromSentHandler — candidates queue per mailbox (#2475, D8)', () => {
   const handler = new TaskCompletionFromSentHandler();
   const T1 = '11111111-1111-4111-8111-111111111111';
@@ -715,14 +851,14 @@ describe('TaskCompletionFromSentHandler — candidates queue per mailbox (#2475,
     (ctx as { principalMailboxes?: unknown }).principalMailboxes = stubPrincipalMailboxes({ mailboxes: TWO });
     const result = await handler.execute(ctx);
     expect(result.success).toBe(true);
-    expect(ctx.__completed).toEqual([T1]);
+    expect(ctx.__completed).toEqual([T1, T2]);
     expect(JSON.parse(ctx.__mem.__values.get('sent_observe.work.completion_candidates')!)).toEqual({});
     expect(JSON.parse(ctx.__mem.__values.get('sent_observe.personal.completion_candidates')!)).toEqual({});
     // The digest stays one global map holding both mailboxes' items.
     expect(Object.keys(JSON.parse(ctx.__mem.__values.get(COMPLETION_DIGEST_KEY)!)).sort()).toEqual([T1, T2]);
   });
 
-  it('a failing queue write in one mailbox still clears the others and still notifies, then reports the failure', async () => {
+  it('a failing queue write in one mailbox still clears the others, then reports the failure', async () => {
     const ctx = makeCtx();
     ctx.__mem.__values.clear();
     ctx.__mem.__values.set('sent_observe.work.completion_candidates', JSON.stringify({ [T1]: CANDIDATE_MAP[T1]! }));
@@ -735,10 +871,9 @@ describe('TaskCompletionFromSentHandler — candidates queue per mailbox (#2475,
       return real(p);
     });
     const result = await handler.execute(ctx);
-    expect(ctx.__completed).toEqual([T1]);
-    // The other mailbox's queue was still cleared, and the principal was still told.
+    expect(ctx.__completed).toEqual([T1, T2]);
+    // The other mailbox's queue was still cleared.
     expect(JSON.parse(ctx.__mem.__values.get('sent_observe.personal.completion_candidates')!)).toEqual({});
-    expect(ctx.__sendNotification).toHaveBeenCalled();
     expect(result).toMatchObject({ success: false, error: expect.stringContaining('work') });
   });
 
@@ -755,7 +890,6 @@ describe('TaskCompletionFromSentHandler — candidates queue per mailbox (#2475,
     });
     const result = await handler.execute(ctx);
     expect(ctx.__completed).toEqual([T1]);
-    expect(ctx.__sendNotification).toHaveBeenCalled();
     expect(result).toMatchObject({ success: false, error: expect.stringContaining('work') });
   });
 
@@ -763,7 +897,7 @@ describe('TaskCompletionFromSentHandler — candidates queue per mailbox (#2475,
     const ctx = makeCtx();
     (ctx as { principalMailboxes?: unknown }).principalMailboxes = stubPrincipalMailboxes({ mailboxes: TWO });
     await handler.execute(ctx);
-    expect(ctx.__completed).toEqual([T1]);
+    expect(ctx.__completed).toEqual([T1, T2]);
     // Consumed: written back to the migrated mailbox's own key; the global key waits for the migration.
     expect(JSON.parse(ctx.__mem.__values.get('sent_observe.work.completion_candidates')!)).toEqual({});
     expect(ctx.__mem.__values.has('sent_observe.personal.completion_candidates')).toBe(false);
