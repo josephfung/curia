@@ -1946,6 +1946,7 @@ export class VoiceRuntime {
           const arrivedAt = Date.now();
           // The turn's first frame starts from silence, so only later frames can find the clock dry.
           const dryMs = session.turnAudioMs > 0 ? Math.max(0, arrivedAt - session.playoutEndsAt) : 0;
+          let frameStarvedMs = 0;
           if (firstFrameAt === null) {
             firstFrameAt = arrivedAt;
             gapBeforeMs = dryMs;
@@ -1953,6 +1954,7 @@ export class VoiceRuntime {
           } else if (dryMs > 0) {
             starvedMs += dryMs;
             starvedCount += 1;
+            frameStarvedMs = dryMs;
           }
           // Publish is outside the TTS failure streak — a LiveKit blip must not
           // be recorded as tts_error (#1556 review).
@@ -1976,6 +1978,10 @@ export class VoiceRuntime {
           session.audibleUntil = session.playoutEndsAt + (session.transport.playoutLatencyMs ?? 0);
           session.turnAudioMs += frameMs;
           chunkAudioMs += frameMs;
+          // Recorded per delivered frame, not per chunk: a synthesis error or a
+          // hangup mid-sentence still leaves what was delivered in the window
+          // before the final flush (#2831).
+          this.warnIfStarved(session, session.starvation.record(frameMs, frameStarvedMs));
         }
         // Healthy synthesis (including barge-in abort mid-stream) clears the streak.
         if (!session.ending) session.consecutiveTtsFailures = 0;
@@ -1999,7 +2005,6 @@ export class VoiceRuntime {
             },
             'voice TTS chunk delivered',
           );
-          this.warnIfStarved(session, session.starvation.record(chunkAudioMs, starvedMs));
         }
       } catch (err) {
         if (controller.signal.aborted || session.ending) return;
