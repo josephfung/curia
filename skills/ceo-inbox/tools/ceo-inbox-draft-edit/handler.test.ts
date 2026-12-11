@@ -677,6 +677,22 @@ describe('CeoInboxDraftEditHandler (#1000)', () => {
       expect(store['grant-work']).toHaveProperty('src-1');
     });
 
+    it('a refused delete keeps tasks on the original draft ref and adds the new one', async () => {
+      failDelete = true;
+      const taskRepo = {
+        listTasks: vi.fn().mockResolvedValue([{ id: 't-1' }]),
+        addRefs: vi.fn().mockResolvedValue(true),
+        removeRefs: vi.fn().mockResolvedValue(true),
+      };
+      const ctx = { ...twoCtx({ draft_id: 'src-1', move_to_mailbox: 'personal' }), taskRepo } as unknown as ToolContext;
+
+      const result = await handler.execute(ctx);
+
+      expect(result.success).toBe(true);
+      expect(taskRepo.addRefs).toHaveBeenCalledWith('t-1', expect.arrayContaining([expect.objectContaining({ kind: 'draft', id: 'new-1' })]));
+      expect(taskRepo.removeRefs).not.toHaveBeenCalled();
+    });
+
     it('a 404 deleting the original reads as deleted: no warning (SF11)', async () => {
       failDelete = true;
       deleteStatus = 404;

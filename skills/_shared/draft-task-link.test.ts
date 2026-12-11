@@ -126,6 +126,21 @@ describe('carryDraftRefs (#2920)', () => {
     }
   });
 
+  it('keeps the old ref when the original draft still exists (keepOld)', async () => {
+    const taskRepo = {
+      listTasks: vi.fn().mockResolvedValue([{ id: 't-1' }, { id: 't-2' }]),
+      addRefs: vi.fn().mockResolvedValue(true),
+      removeRefs: vi.fn().mockResolvedValue(true),
+    };
+    const ctx = { ...ctxWith(), taskRepo } as unknown as ToolContext;
+    const moved = [{ kind: 'draft' as const, id: 'd-new', mailbox: 'mb-2' }];
+
+    await carryDraftRefs(ctx, 'd-old', moved, { keepOld: true });
+
+    expect(taskRepo.addRefs).toHaveBeenCalledTimes(2);
+    expect(taskRepo.removeRefs).not.toHaveBeenCalled();
+  });
+
   it('returns within the tool deadline when a task row is locked', async () => {
     const taskRepo = {
       listTasks: vi.fn().mockResolvedValue([{ id: 't-1' }]),

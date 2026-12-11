@@ -604,7 +604,7 @@ export class CeoInboxDraftEditHandler implements ToolHandler {
     await carryDraftRefs(ctx, draftId, [
       { kind: 'draft', id: created.id, mailbox: target.mailbox.id },
       ...(created.threadId ? [{ kind: 'thread' as const, id: created.threadId, mailbox: target.mailbox.id }] : []),
-    ]);
+    ], { keepOld: warning !== undefined });
     return {
       success: true,
       data: {

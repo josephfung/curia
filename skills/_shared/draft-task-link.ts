@@ -109,7 +109,14 @@ export async function linkDraftToTask(
  * draft being deleted. Best-effort and logged: the move already happened, and a task left on
  * the old id only gets one "done or dropped?" question.
  */
-export async function carryDraftRefs(ctx: ToolContext, oldDraftId: string, replacement: readonly TaskRef[]): Promise<void> {
+export async function carryDraftRefs(
+  ctx: ToolContext,
+  oldDraftId: string,
+  replacement: readonly TaskRef[],
+  // The original draft still exists (its deletion was refused): the task keeps its ref to it, so a
+  // send of the original still matches by ref instead of falling to the capped meaning check.
+  options: { keepOld?: boolean } = {},
+): Promise<void> {
   const repo = ctx.taskRepo;
   if (!repo) return;
   const old: TaskRef = { kind: 'draft', id: oldDraftId };
@@ -117,7 +124,7 @@ export async function carryDraftRefs(ctx: ToolContext, oldDraftId: string, repla
     const tasks = await repo.listTasks({ statuses: [...ACTIVE_TASK_STATUSES], ref: old, limit: 25 });
     for (const task of tasks) {
       await repo.addRefs(task.id, replacement);
-      await repo.removeRefs(task.id, [old]);
+      if (!options.keepOld) await repo.removeRefs(task.id, [old]);
     }
   };
   // Bounded like linkDraftToTask: what is left of the tool's deadline minus a reserve, so a

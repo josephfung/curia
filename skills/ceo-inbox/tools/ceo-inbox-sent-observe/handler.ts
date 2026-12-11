@@ -1498,7 +1498,23 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
       for (const { taskId, ref } of goneRefs) {
         if (ctx.deadline !== undefined && Date.now() >= ctx.deadline) break;
         try {
-          await ctx.taskRepo.removeRefs(taskId, [ref]);
+          // Bounded by the deadline: a row lock must not hold the tool past it. A cleanup cut short
+          // is retried (the ref is still there next run); the late UPDATE's failure is logged.
+          const cleanup = ctx.taskRepo.removeRefs(taskId, [ref]);
+          if (ctx.deadline === undefined) {
+            await cleanup;
+          } else {
+            let timer: NodeJS.Timeout | undefined;
+            const outcome = await Promise.race([
+              cleanup,
+              new Promise<'timeout'>((resolve) => { timer = setTimeout(() => resolve('timeout'), Math.max(0, ctx.deadline! - Date.now())); }),
+            ]).finally(() => clearTimeout(timer));
+            if (outcome === 'timeout') {
+              cleanup.catch((err: unknown) => ctx.log.warn({ err, taskId }, 'ceo-inbox-sent-observe: the timed-out gone-draft cleanup failed later'));
+              ctx.log.warn({ taskId }, 'ceo-inbox-sent-observe: dropping a gone draft ran past the deadline — retried next run');
+              break;
+            }
+          }
         } catch (err) {
           ctx.log.warn({ err, taskId }, 'ceo-inbox-sent-observe: could not drop a gone draft from its task');
         }
