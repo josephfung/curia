@@ -201,4 +201,42 @@ describeIf('TaskRepo.updateTask wake row reuse (#1415)', () => {
     expect(rows[0]!.id).toBe(initial!.id);
     expect(rows[0]!.status).toBe('pending');
   });
+
+  // #2960: sent-mail learning rewrites a task's scope, and can undo a cancel it applied.
+  it('replaces the description', async () => {
+    const task = await repo.createTask({
+      agentId: 'coordinator',
+      title: `${PREFIX} description`,
+      description: 'old scope',
+      source: 'coordinator',
+    });
+
+    const updated = await repo.updateTask(task.id, { description: 'new scope' }, 'coordinator');
+
+    expect(updated!.description).toBe('new scope');
+    expect((await repo.getTask(task.id))!.description).toBe('new scope');
+  });
+
+  it('reopens a cancelled task only when the caller allows cancelled', async () => {
+    const task = await repo.createTask({
+      agentId: 'coordinator',
+      title: `${PREFIX} reopen cancelled`,
+      source: 'coordinator',
+      wakeAt: new Date(Date.now() + 3_600_000),
+    });
+    await repo.updateTask(task.id, { status: 'cancelled' }, 'coordinator');
+
+    // Default stays 'done' only, so existing callers keep the old refusal.
+    await expect(repo.reopenTask(task.id, 'undo', 'coordinator')).rejects.toThrow(
+      /only 'done' can be reopened/,
+    );
+    expect((await repo.getTask(task.id))!.status).toBe('cancelled');
+
+    const reopened = await repo.reopenTask(task.id, 'undo', undefined, { from: ['done', 'cancelled'] });
+    expect(reopened!.status).toBe('open');
+    // The wake the cancel dropped comes back with the task.
+    const rows = await wakeRowsFor(pool, task.id);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.status).toBe('pending');
+  });
 });
