@@ -99,6 +99,6 @@ export class CeoInboxSendDraftHandler implements ToolHandler {
     return withOpenTasks(ctx, {
       success: true,
       data: { message_id: result.messageId ?? '', to: result.to ?? [], subject: result.subject ?? '' },
-    }, refs, mailbox);
+    }, refs, result.mailboxId ?? mailbox);
   }
 }

@@ -10,11 +10,15 @@
 // the list (and logs), never turns it into a failure.
 
 import type { ToolContext, ToolResult } from '../../src/skills/types.js';
-import type { TaskListRow } from '../../src/db/task-repo.js';
+import type { TaskListRow, TaskListCursor } from '../../src/db/task-repo.js';
 import { ACTIVE_TASK_STATUSES, type TaskRef } from '../../src/db/task-refs.js';
 
 /** Time kept back from the tool's deadline so the send's result can still be returned. */
 const LOOKUP_DEADLINE_RESERVE_MS = 1_000;
+
+/** Lookup paging: pages of this size, at most this many per ref, so the read stays bounded. */
+const LOOKUP_PAGE_SIZE = 25;
+const MAX_LOOKUP_PAGES = 4;
 
 /** Most tasks reported. A thread is tied to one or two tasks; more is a sign of duplicates. */
 export const MAX_OPEN_TASKS_REPORTED = 5;
@@ -101,14 +105,26 @@ async function findOpenTasks(
   mailbox: string | undefined,
 ): Promise<OpenTaskSummary[]> {
   const repo = ctx.taskRepo!;
-  const lists = await Promise.all(refs.map((ref) =>
-    repo.listTasks({ statuses: [...ACTIVE_TASK_STATUSES], ref, limit: MAX_OPEN_TASKS_REPORTED })));
+  // listTasks limits before the mailbox check, so other mailboxes' tasks could fill a page and hide
+  // this one's: page on until enough of the sender's own are found or the pages run out.
+  const eligibleFor = async (ref: TaskRef): Promise<TaskListRow[]> => {
+    const found: TaskListRow[] = [];
+    let cursor: TaskListCursor | undefined;
+    for (let page = 0; page < MAX_LOOKUP_PAGES; page++) {
+      const rows = await repo.listTasks({ statuses: [...ACTIVE_TASK_STATUSES], ref, limit: LOOKUP_PAGE_SIZE, cursor });
+      found.push(...rows.filter((row) => inSendersMailbox(row, refs, mailbox)));
+      if (rows.length < LOOKUP_PAGE_SIZE || found.length >= MAX_OPEN_TASKS_REPORTED) break;
+      const last = rows[rows.length - 1]!;
+      cursor = { priority: last.priority, dueAt: last.dueAt, id: last.id };
+    }
+    return found;
+  };
+  const lists = await Promise.all(refs.map(eligibleFor));
   const seen = new Set<string>();
   const out: OpenTaskSummary[] = [];
   for (const row of lists.flat()) {
     if (seen.has(row.id)) continue;
     seen.add(row.id);
-    if (!inSendersMailbox(row, refs, mailbox)) continue;
     const summary = summarize(row);
     if (JSON.stringify([...out, summary]).length > MAX_OPEN_TASKS_CHARS) continue;
     out.push(summary);

@@ -108,6 +108,21 @@ describe('withOpenTasks (#2920)', () => {
       .toEqual(['unscoped']);
   });
 
+  it('pages past a full page of other mailboxes\' tasks, for a message and a thread ref alike', async () => {
+    const others = (prefix: string, kind: 'draft' | 'thread') => Array.from({ length: 25 }, (_, i) =>
+      ({ ...row(`${prefix}${i}`, [], [{ kind, id: kind === 'draft' ? 'd-1' : 't-1', mailbox: 'work' }]), priority: 5, dueAt: null }));
+    const mine = (id: string, kind: 'draft' | 'thread') =>
+      ({ ...row(id, [], [{ kind, id: kind === 'draft' ? 'd-1' : 't-1', mailbox: 'home' }]), priority: 1, dueAt: null });
+    const listTasks = vi.fn(async (f: { ref: TaskRef; cursor?: unknown }) => {
+      const kind = f.ref.kind as 'draft' | 'thread';
+      if (f.cursor === undefined) return others(kind, kind);
+      return [mine(`mine-${kind}`, kind)];
+    });
+    const result = await withOpenTasks(ctxWith(listTasks as unknown as ReturnType<typeof vi.fn>), sent, refs, 'home');
+    expect((result as { data: { open_tasks: Array<{ task_id: string }> } }).data.open_tasks.map((t) => t.task_id).sort())
+      .toEqual(['mine-draft', 'mine-thread']);
+  });
+
   it('holds the whole list to a fixed size: two message- and thread-linked tasks at the field caps', async () => {
     const at = new Date().toISOString();
     const big = (id: string) => ({ ...row(id, [{ note: 'n'.repeat(5_000), at }]), title: 't'.repeat(1_000) });
