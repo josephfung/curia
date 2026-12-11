@@ -1,0 +1,124 @@
+// open-tasks-on-send.ts — tell a sending agent which open tasks wait on what it just sent (#2920).
+//
+// A reply can finish work another agent is tracking: ceo-inbox, in a Bullpen consult, sends the
+// reply a coordinator task was waiting for, and nothing touches that task. After a send, the send
+// tools look up the active tasks whose refs name the sent draft or its thread and return them, so
+// the agent can complete or update them in the same turn. Any agent may update any task.
+//
+// Best-effort: the send already happened, so a failed or slow lookup leaves the result without
+// the list (and logs), never turns it into a failure.
+
+import type { ToolContext, ToolResult } from '../../src/skills/types.js';
+import type { TaskListRow } from '../../src/db/task-repo.js';
+import { ACTIVE_TASK_STATUSES, type TaskRef } from '../../src/db/task-refs.js';
+
+/** Time kept back from the tool's deadline so the send's result can still be returned. */
+const LOOKUP_DEADLINE_RESERVE_MS = 1_000;
+
+/** Most tasks reported. A thread is tied to one or two tasks; more is a sign of duplicates. */
+export const MAX_OPEN_TASKS_REPORTED = 5;
+
+export const OPEN_TASKS_NOTE =
+  'These open tasks are tied to this email. If the send finishes one, complete it with task-update; ' +
+  'if it moves one forward, add a progress note. A task another agent owns is fine to update.';
+
+/**
+ * How long ago a progress note was written. A note states the task's position when it was
+ * written, not now, so the agent must see its age before repeating it as current.
+ */
+export function noteAge(at: string | undefined, now: number = Date.now()): string | null {
+  const ms = at ? now - new Date(at).getTime() : NaN;
+  if (!Number.isFinite(ms)) return null;
+  const hours = Math.floor(Math.max(0, ms) / 3_600_000);
+  if (hours < 1) return 'under an hour ago';
+  if (hours < 24) return hours === 1 ? '1 hour ago' : `${hours} hours ago`;
+  const days = Math.floor(hours / 24);
+  return days === 1 ? '1 day ago' : `${days} days ago`;
+}
+
+export interface OpenTaskSummary {
+  task_id: string;
+  title: string;
+  owner: string;
+  status: string;
+  last_progress_note: string | null;
+  last_progress_note_age?: string | null;
+}
+
+function summarize(row: TaskListRow): OpenTaskSummary {
+  const notes = Array.isArray(row.progress.notes) ? row.progress.notes : [];
+  const last = notes.length > 0 ? (notes[notes.length - 1] as { note?: string; at?: string } | null) : null;
+  const lastNote = last?.note ?? null;
+  return {
+    task_id: row.id,
+    title: row.title,
+    owner: row.owner,
+    status: row.status,
+    last_progress_note: lastNote,
+    ...(lastNote !== null && { last_progress_note_age: noteAge(last?.at) }),
+  };
+}
+
+/** Active tasks whose refs include any of `refs`, newest-priority first, without duplicates. */
+async function findOpenTasks(ctx: ToolContext, refs: readonly TaskRef[]): Promise<OpenTaskSummary[]> {
+  const repo = ctx.taskRepo!;
+  const lists = await Promise.all(refs.map((ref) =>
+    repo.listTasks({ statuses: [...ACTIVE_TASK_STATUSES], ref, limit: MAX_OPEN_TASKS_REPORTED })));
+  const seen = new Set<string>();
+  const out: OpenTaskSummary[] = [];
+  for (const row of lists.flat()) {
+    if (seen.has(row.id)) continue;
+    seen.add(row.id);
+    out.push(summarize(row));
+    if (out.length >= MAX_OPEN_TASKS_REPORTED) break;
+  }
+  return out;
+}
+
+/**
+ * Add `open_tasks` (and `open_tasks_note`) to a successful send's result when active tasks
+ * reference the sent draft or its thread. Any other result passes through unchanged.
+ */
+export async function withOpenTasks(
+  ctx: ToolContext,
+  result: ToolResult,
+  refs: readonly TaskRef[],
+): Promise<ToolResult> {
+  if (!result.success || refs.length === 0) return result;
+  if (!ctx.taskRepo) {
+    // Optional capability: an agent without task storage gets the send result alone.
+    ctx.log.debug({ refs }, 'open-tasks-on-send: no taskRepo — open tasks not looked up');
+    return result;
+  }
+  const budgetMs = ctx.deadline !== undefined
+    ? Math.max(0, ctx.deadline - LOOKUP_DEADLINE_RESERVE_MS - Date.now())
+    : undefined;
+  let timer: NodeJS.Timeout | undefined;
+  const lookup = findOpenTasks(ctx, refs);
+  try {
+    const outcome = budgetMs === undefined
+      ? await lookup
+      : await Promise.race([
+          lookup,
+          new Promise<'timeout'>((resolve) => { timer = setTimeout(() => resolve('timeout'), budgetMs); }),
+        ]);
+    if (outcome === 'timeout') {
+      lookup.catch((err: unknown) => {
+        ctx.log.warn({ err, refs }, 'open-tasks-on-send: the timed-out lookup failed later');
+      });
+      ctx.log.warn({ refs, budgetMs }, 'open-tasks-on-send: open-task lookup timed out — send result returned without it');
+      return result;
+    }
+    if (outcome.length === 0) return result;
+    ctx.log.info({ refs, taskIds: outcome.map((t) => t.task_id) }, 'open-tasks-on-send: reporting open tasks tied to the send');
+    return {
+      ...result,
+      data: { ...(result.data as Record<string, unknown>), open_tasks: outcome, open_tasks_note: OPEN_TASKS_NOTE },
+    };
+  } catch (err) {
+    ctx.log.warn({ err, refs }, 'open-tasks-on-send: open-task lookup failed — send result returned without it');
+    return result;
+  } finally {
+    clearTimeout(timer);
+  }
+}

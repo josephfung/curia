@@ -1011,3 +1011,31 @@ describe('EmailReplyHandler task outreach (#2312)', () => {
     expect(JSON.stringify(record.mock.calls)).not.toContain('4242');
   });
 });
+
+describe('EmailReplyHandler open tasks (#2920)', () => {
+  function ctxWithTasks(listTasks: ReturnType<typeof vi.fn>, sendResult: Record<string, unknown>): ToolContext {
+    const ctx = makeCtx({ reply_to_message_id: 'nylas-msg-1', body: 'Tuesday at 10 works.' });
+    (ctx.outboundGateway!.send as ReturnType<typeof vi.fn>).mockResolvedValue(sendResult);
+    (ctx.outboundGateway!.getEmailMessage as ReturnType<typeof vi.fn>).mockResolvedValue({
+      from: [{ email: 'alice@example.com' }], to: [], cc: [], subject: 'Call', body: '', date: 0, threadId: 't-orig',
+    });
+    return { ...ctx, taskRepo: { listTasks } } as unknown as ToolContext;
+  }
+
+  it('reports an open task on the replied thread or message', async () => {
+    const task = { id: 'task-c', title: 'Book the call', owner: 'ceo', status: 'waiting', progress: { notes: [] } };
+    const listTasks = vi.fn(async ({ ref }: { ref: { kind: string; id: string } }) => (ref.kind === 'thread' ? [task] : []));
+    const result = await new EmailReplyHandler().execute(ctxWithTasks(listTasks, { success: true, messageId: 'm-2' }));
+
+    expect(listTasks).toHaveBeenCalledWith(expect.objectContaining({ ref: { kind: 'message', id: 'nylas-msg-1' } }));
+    expect(listTasks).toHaveBeenCalledWith(expect.objectContaining({ ref: { kind: 'thread', id: 't-orig' } }));
+    expect(result).toMatchObject({ success: true, data: { message_id: 'm-2', open_tasks: [{ task_id: 'task-c' }] } });
+  });
+
+  it('skips the lookup for a reply held for the digest', async () => {
+    const listTasks = vi.fn();
+    const result = await new EmailReplyHandler().execute(ctxWithTasks(listTasks, { success: true, deferredToDigest: true }));
+    expect(result.success).toBe(true);
+    expect(listTasks).not.toHaveBeenCalled();
+  });
+});

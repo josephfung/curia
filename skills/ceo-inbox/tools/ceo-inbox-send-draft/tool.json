@@ -11,10 +11,12 @@
   "outputs": {
     "message_id": "string",
     "to": "string[]",
-    "subject": "string"
+    "subject": "string",
+    "open_tasks": "object[]? (open tasks tied to this email; follow open_tasks_note)"
   },
   "permissions": [],
   "secrets": [],
   "timeout": 30000,
-  "capabilities": ["outboundGateway", "principalMailboxes"]
+  "capabilities": ["outboundGateway", "principalMailboxes"],
+  "optional_capabilities": ["taskRepo"]
 }

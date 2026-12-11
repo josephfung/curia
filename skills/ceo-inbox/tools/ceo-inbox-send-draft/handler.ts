@@ -9,6 +9,8 @@ import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skill
 import { checkMailboxInput, readMailboxInput } from '../../../_shared/principal-mailbox-client.js';
 import { PRINCIPAL_SEND_REFUSALS, type PrincipalDraftSendResult } from '../../../../src/skills/outbound-gateway.js';
 import { gatewaySendFailure } from '../../../../src/skills/_shared/policy-hold.js';
+import { withOpenTasks } from '../../../_shared/open-tasks-on-send.js';
+import type { TaskRef } from '../../../../src/db/task-refs.js';
 
 // Time kept back from the skill's deadline, so this handler answers before the execution
 // layer's timeout does. That timeout's text reads like a refusal, but the send keeps running.
@@ -90,9 +92,13 @@ export class CeoInboxSendDraftHandler implements ToolHandler {
       return gatewaySendFailure(result, 'The draft was not sent.');
     }
 
-    return {
+    // Tasks waiting on this draft or its thread, possibly another agent's (#2920): the agent
+    // can close or update them now instead of leaving a stale note for the next reader.
+    const refs: TaskRef[] = [{ kind: 'draft', id: draftId }];
+    if (result.threadId) refs.push({ kind: 'thread', id: result.threadId });
+    return withOpenTasks(ctx, {
       success: true,
       data: { message_id: result.messageId ?? '', to: result.to ?? [], subject: result.subject ?? '' },
-    };
+    }, refs);
   }
 }

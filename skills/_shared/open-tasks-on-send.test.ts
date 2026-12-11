@@ -1,0 +1,106 @@
+import { describe, it, expect, vi } from 'vitest';
+import { MAX_OPEN_TASKS_REPORTED, OPEN_TASKS_NOTE, noteAge, withOpenTasks } from './open-tasks-on-send.js';
+import type { ToolContext, ToolResult } from '../../src/skills/types.js';
+import type { TaskRef } from '../../src/db/task-refs.js';
+
+const sent: ToolResult = { success: true, data: { message_id: 'm-1', subject: 'Re: Call' } };
+const refs: TaskRef[] = [{ kind: 'draft', id: 'd-1' }, { kind: 'thread', id: 't-1' }];
+
+function row(id: string, notes: Array<{ note: string; at: string }> = []) {
+  return { id, title: `Task ${id}`, owner: 'ceo', status: 'waiting', progress: { notes } };
+}
+
+function ctxWith(listTasks?: ReturnType<typeof vi.fn>, deadline?: number): ToolContext {
+  return {
+    log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+    ...(listTasks ? { taskRepo: { listTasks } } : {}),
+    ...(deadline !== undefined ? { deadline } : {}),
+  } as unknown as ToolContext;
+}
+
+describe('withOpenTasks (#2920)', () => {
+  it('reports another agent\'s open task on the sent thread, once, with its note age', async () => {
+    const at = new Date(Date.now() - 3 * 86_400_000).toISOString();
+    const task = row('task-a', [{ note: 'Waiting on their slot', at }]);
+    // The same task is found by its draft ref and its thread ref.
+    const listTasks = vi.fn().mockResolvedValue([task]);
+    const result = await withOpenTasks(ctxWith(listTasks), sent, refs);
+
+    expect(listTasks).toHaveBeenCalledWith(expect.objectContaining({
+      statuses: ['open', 'in_progress', 'blocked', 'waiting'],
+      ref: { kind: 'thread', id: 't-1' },
+    }));
+    expect(result).toEqual({
+      success: true,
+      data: {
+        message_id: 'm-1',
+        subject: 'Re: Call',
+        open_tasks: [{
+          task_id: 'task-a', title: 'Task task-a', owner: 'ceo', status: 'waiting',
+          last_progress_note: 'Waiting on their slot', last_progress_note_age: '3 days ago',
+        }],
+        open_tasks_note: OPEN_TASKS_NOTE,
+      },
+    });
+  });
+
+  it('caps the report', async () => {
+    const many = Array.from({ length: MAX_OPEN_TASKS_REPORTED + 2 }, (_, i) => row(`t${i}`));
+    const result = await withOpenTasks(ctxWith(vi.fn().mockResolvedValue(many)), sent, refs);
+    expect((result as { data: { open_tasks: unknown[] } }).data.open_tasks).toHaveLength(MAX_OPEN_TASKS_REPORTED);
+  });
+
+  it('leaves the result unchanged when no task references the send', async () => {
+    const result = await withOpenTasks(ctxWith(vi.fn().mockResolvedValue([])), sent, refs);
+    expect(result).toBe(sent);
+  });
+
+  it('never looks up for a failed send or with no refs', async () => {
+    const listTasks = vi.fn();
+    const failed: ToolResult = { success: false, error: 'held' };
+    expect(await withOpenTasks(ctxWith(listTasks), failed, refs)).toBe(failed);
+    expect(await withOpenTasks(ctxWith(listTasks), sent, [])).toBe(sent);
+    expect(listTasks).not.toHaveBeenCalled();
+  });
+
+  it('returns the send result alone without task storage', async () => {
+    expect(await withOpenTasks(ctxWith(), sent, refs)).toBe(sent);
+  });
+
+  it('keeps the send a success when the lookup fails', async () => {
+    const ctx = ctxWith(vi.fn().mockRejectedValue(new Error('db down')));
+    expect(await withOpenTasks(ctx, sent, refs)).toBe(sent);
+    expect(ctx.log.warn).toHaveBeenCalled();
+  });
+
+  it('returns the send result when the lookup outlasts the tool deadline', async () => {
+    vi.useFakeTimers();
+    try {
+      const ctx = ctxWith(vi.fn().mockReturnValue(new Promise(() => {})), Date.now() + 1_500);
+      const pending = withOpenTasks(ctx, sent, refs);
+      await vi.advanceTimersByTimeAsync(600);
+      expect(await pending).toBe(sent);
+      expect(ctx.log.warn).toHaveBeenCalledWith(expect.objectContaining({ budgetMs: 500 }), expect.stringContaining('timed out'));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('noteAge (#2920)', () => {
+  const now = Date.parse('2026-12-07T22:00:00Z');
+  it.each([
+    ['2026-12-07T21:30:00Z', 'under an hour ago'],
+    ['2026-12-07T21:00:00Z', '1 hour ago'],
+    ['2026-12-07T05:00:00Z', '17 hours ago'],
+    ['2026-12-06T21:00:00Z', '1 day ago'],
+    ['2026-12-04T15:00:00Z', '3 days ago'],
+  ])('%s → %s', (at, expected) => {
+    expect(noteAge(at, now)).toBe(expected);
+  });
+
+  it('returns null for a missing or invalid timestamp', () => {
+    expect(noteAge(undefined, now)).toBeNull();
+    expect(noteAge('not a date', now)).toBeNull();
+  });
+});
