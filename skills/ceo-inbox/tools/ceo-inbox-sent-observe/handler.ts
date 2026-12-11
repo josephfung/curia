@@ -10,6 +10,7 @@
 // state untouched and does not stop the others. Draft snapshots, shadows and send-ledger entries are
 // matched within their mailbox only; one with no mailbox belongs to the migrated mailbox.
 
+import { DateTime } from 'luxon';
 import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skills/types.js';
 import { mailboxClient, readMailboxInput, type MailboxClient } from '../../../_shared/principal-mailbox-client.js';
 import { grantSafeErrorFields, mayCarryGrantId } from '../../../../src/principal-mailboxes/error-fields.js';
@@ -38,15 +39,16 @@ import {
   matchTasksToSent,
   trimEvidenceDoc,
   type DraftSnapshotLike,
-  type TaskMatch,
 } from '../../../_shared/sent-observe-match.js';
 import {
-  MAX_MEANING_SENDS,
-  MAX_MEANING_TASKS,
-  MEANING_CHUNK_SIZE,
-  buildMeaningMatchPrompt,
-  parseMeaningMatch,
-} from '../../../_shared/sent-observe-meaning.js';
+  MAX_JUDGE_SENDS,
+  MAX_JUDGE_TASKS,
+  JUDGE_SEND_CHUNK,
+  buildSentJudgePrompt,
+  parseSentJudge,
+  type JudgeTask,
+  type JudgeVerdict,
+} from '../../../_shared/sent-observe-judge.js';
 import { ACTIVE_TASK_STATUSES, type TaskRef } from '../../../../src/db/task-refs.js';
 import { nylasStatus } from '../../../../src/channels/email/nylas-message-id.js';
 import {
@@ -110,8 +112,15 @@ export const MAX_DRAFT_CHECKS = 50;
 /** Draft reads in flight at once, so 50 checks don't burst the provider's rate limit. */
 const DRAFT_CHECK_BATCH = 10;
 
+/** The tag on Curia's own tasks that chase someone for a reply. Of Curia's tasks, only these are
+ *  judged against sent mail (#2960): its other tasks are bookkeeping a sent email doesn't settle. */
+export const CURIA_FOLLOW_UP_TAG = 'inbox-follow-up';
+
+/** Longest candidate reason stored (`judge:<verdict>: <model reason>`). */
+const MAX_CANDIDATE_REASON = 200;
+
 /**
- * Time kept back from the tool's deadline for the steps after the meaning match and the draft
+ * Time kept back from the tool's deadline for the steps after the sent judge and the draft
  * reads (candidates, guards, watermark), so a stalled provider cannot leave them unwritten.
  */
 const PERSIST_RESERVE_MS = 15_000;
@@ -135,6 +144,13 @@ function tasksWaitingOnOtherDraft(
       .filter((t) => t.refs.some((r) => r.kind === 'draft' && r.id !== draftId && !sentDraftIds.has(r.id)))
       .map((t) => t.id),
   );
+}
+
+/** A stored due date as an ISO instant, or null when unset or unparseable. */
+function isoOrNull(value: string | null): string | null {
+  if (value === null) return null;
+  const ms = new Date(value).getTime();
+  return Number.isNaN(ms) ? null : new Date(ms).toISOString();
 }
 
 /** The last progress note's text, or null. */
@@ -362,10 +378,10 @@ async function appendAndTrimDoc(
 const SUMMED_FIELDS = [
   'messages_scanned', 'draft_matches', 'task_candidates', 'shadow_reconciled', 'shadow_judge_failed',
   'shadow_deferred', 'shadow_fetch_failed', 'shadow_record_failed', 'shadow_superseded', 'shadow_supersede_failed',
-  'ref_candidates', 'meaning_candidates', 'meaning_failed', 'drafts_gone', 'draft_check_failed',
+  'ref_candidates', 'judge_candidates', 'judge_failed', 'drafts_gone', 'draft_check_failed',
 ] as const;
 /** Flags that are true when any mailbox set them. */
-const ANY_FIELDS = ['watermark_held', 'backfill_active', 'tasks_truncated'] as const;
+const ANY_FIELDS = ['watermark_held', 'backfill_active', 'tasks_truncated', 'ledger_unreadable'] as const;
 
 type MailboxData = Record<string, unknown>;
 
@@ -590,22 +606,21 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     // Seed the asked-guard from config (replaces the doc-derived extractAskedTaskIds scan).
     const alreadyAskedTaskIds = await readIdSet(store, ASKED_TASK_IDS_KEY, ctx.log, scope);
 
-    // Every active principal task (the statuses task-completion accepts). listAllTasks walks
-    // keyset pages so we no longer silently truncate at the old 100-task cap (#1433). If its
-    // safety ceiling is hit, `truncated` is true — surface it here (and in the result) so a
-    // partial task set is visible rather than mistaken for full coverage.
-    // Ref matching considers all of them: a task waiting on a draft is often `waiting` (#2920).
-    // Lexical matching keeps its open/in-progress set, and reads the latest note too.
-    const { tasks: activeTasks, truncated: openTasksTruncated } = await ctx.taskRepo.listAllTasks({
-      owner: 'ceo',
-      statuses: [...ACTIVE_TASK_STATUSES],
-    });
-    const openTasks = activeTasks
-      .filter((t) => t.status === 'open' || t.status === 'in_progress')
-      .map((t) => ({ ...t, lastNote: lastNoteOf(t.progress) }));
+    // Every active principal task, then Curia's follow-ups (#2960), in every status task-completion
+    // accepts. listAllTasks walks keyset pages so we no longer silently truncate at the old 100-task
+    // cap (#1433). If either call's safety ceiling is hit, `truncated` is true — surface it here
+    // (and in the result) so a partial task set is visible rather than mistaken for full coverage.
+    // Ref and word matching both see all of them (a task waiting on a draft is often `waiting`,
+    // #2920); the matches are only hints for the judge, which reads the latest note too.
+    const statuses = [...ACTIVE_TASK_STATUSES];
+    const principalList = await ctx.taskRepo.listAllTasks({ owner: 'ceo', statuses });
+    const followUpList = await ctx.taskRepo.listAllTasks({ owner: 'curia', tag: CURIA_FOLLOW_UP_TAG, statuses });
+    const activeTasks = [...principalList.tasks, ...followUpList.tasks];
+    const openTasksTruncated = principalList.truncated || followUpList.truncated;
+    const wordTasks = activeTasks.map((t) => ({ ...t, lastNote: lastNoteOf(t.progress) }));
     if (openTasksTruncated) {
       ctx.log.warn(
-        { openTasksConsidered: openTasks.length },
+        { openTasksConsidered: activeTasks.length },
         'ceo-inbox-sent-observe: open principal task set hit the pagination safety ceiling — ' +
           'completion matching ran against a partial set; lowest-priority tasks past the ceiling were not considered',
       );
@@ -618,40 +633,21 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     let draftEvidenceComplete = true;
     let taskCandidates = 0;
     let refCandidates = 0;
-    let meaningCandidates = 0;
-    // Sends left unjudged because a meaning call failed or returned an unusable answer.
-    let meaningFailed = 0;
+    let judgeCandidates = 0;
+    // Sends in judge chunks that failed (call error, timeout or unusable answer). Any failure
+    // queues no judge candidate this run and holds the watermark (#2960).
+    let judgeFailed = 0;
+    let judgeOk = true;
     let draftsGone = 0;
     let draftCheckFailed = 0;
-    // Messages that produced a candidate; the meaning step judges only the rest.
-    const candidateMessageIds = new Set<string>();
     // Draft refs whose draft is gone; dropped from their task once the candidate is saved.
     const goneRefs: Array<{ taskId: string; ref: TaskRef }> = [];
-    const addCandidate = (tm: TaskMatch): void => {
-      newCandidates[tm.taskId] = {
-        messageId: tm.messageId,
-        confidence: tm.confidence,
-        reason: tm.reason,
-        sentAt: tm.sentAt,
-        subject: tm.sentSubject,
-        recipients: tm.sentRecipients,
-        taskTitle: tm.taskTitle,
-      } satisfies CompletionCandidate;
-      alreadyAskedTaskIds.add(tm.taskId);
-      candidateMessageIds.add(tm.messageId);
+    const addCandidate = (taskId: string, candidate: CompletionCandidate): void => {
+      newCandidates[taskId] = candidate;
+      // A changed task stays eligible: a later send can still finish it (#2960).
+      if (candidate.kind !== 'changed') alreadyAskedTaskIds.add(taskId);
       taskCandidates += 1;
     };
-    // Sends matched by ref or words, whether or not they raised a candidate (see the loop).
-    const accountedMessageIds = new Set<string>();
-    // Sends already behind a queued candidate: a held watermark re-observes them, and the meaning
-    // judge must not re-judge them with their task (now asked) left out. Read failures only mean
-    // a possible repeat question, so they fall back to none.
-    let queuedMessageIds = new Set<string>();
-    try {
-      queuedMessageIds = new Set(Object.values(await readCompletionCandidates(store, ctx.log, scope)).map((c) => c.messageId));
-    } catch (err) {
-      ctx.log.warn({ ...grantSafeErrorFields(err) }, 'ceo-inbox-sent-observe: could not read queued candidates — meaning match may re-judge their sends');
-    }
     /** Whether a draft is still in this mailbox's Drafts. Logs and counts a failed read. */
     const draftState = async (id: string, taskId: string): Promise<'present' | 'gone' | 'unknown'> => {
       try {
@@ -680,17 +676,6 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
         ctx.log.warn({ ...grantSafeErrorFields(err), taskId }, 'ceo-inbox-sent-observe: could not check a task\'s draft — retried next run');
         return 'unknown';
       }
-    };
-    /**
-     * matchDraftToSent pairs a send with a draft by thread and recipients, which a separate reply
-     * on the same thread also satisfies, and a draft missing from Drafts may have been deleted
-     * rather than sent. Nothing here proves the send was that draft, so a `draft-ref` never
-     * auto-completes: it only asks. A draft still in Drafts means the send was a reply on the
-     * task's thread, and is labelled so.
-     */
-    const confirmDraftSent = async (tm: TaskMatch, id: string): Promise<TaskMatch> => {
-      const state = await draftState(id, tm.taskId);
-      return { ...tm, confidence: 'low', ...(state === 'present' ? { reason: 'thread-ref' } : {}) };
     };
     let shadowReconciled = 0;
     // Shadow pairs held back this run, by cause (#2191). They go into the result and the run log:
@@ -730,19 +715,23 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
 
     // Messages Curia sent from this mailbox (#2474) are not the principal's writing: skip them for
     // voice learning, task matching and shadow pairing. Read once per run.
-    // Fail OPEN for learning only: if the ledger can't be read we warn and observe everything, so a
-    // ledger outage can't block the run or hold the watermark. The cost is that Curia's own sends in
-    // this window may be learned as the principal's; the ledger is advisory (send-ledger.ts).
+    // If the ledger can't be read, voice and shadow fail OPEN: we warn and observe everything, and
+    // the cost is that Curia's own sends in this window may be learned as the principal's voice (the
+    // ledger is advisory, send-ledger.ts). The task loops fail CLOSED (#2960): judging Curia's own
+    // words would change the principal's tasks, so ledgerUnreadable skips the judge and the
+    // draft-gone check and holds the watermark (advanceOk) until the ledger reads again.
     let ledgerEntries: PrincipalSendEntry[] = [];
+    let ledgerUnreadable = false;
     try {
       const ledgerDocs = await ctx.workingDocs.listByPrefix(`${PRINCIPAL_SEND_LEDGER_PREFIX}/`);
       ledgerEntries = ledgerDocs
         .map(parseLedgerDoc)
         .filter((e): e is PrincipalSendEntry => e !== null);
     } catch (err) {
+      ledgerUnreadable = true;
       ctx.log.warn(
         { ...grantSafeErrorFields(err) },
-        'ceo-inbox-sent-observe: could not read the principal send ledger — observing without skipping Curia sends',
+        'ceo-inbox-sent-observe: could not read the principal send ledger — voice and shadow observe without skipping Curia sends; task matching is skipped and the watermark held',
       );
     }
     // Drafts Curia sent (the ledger names them): the principal directed those sends, so they count
@@ -813,13 +802,14 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
       sentWithDraft.push({ msg, draftId: draftMatch?.draftId ?? null });
     }
 
-    // The task's own refs first (#2920): the draft this send came from, then its thread. Read after
-    // the whole window is paired, so alreadyMatchedDraftIds holds every draft sent in it whatever
-    // the order (newest first): two drafts sent between polls each see the other as sent, and the
-    // newest send (first here) supplies the candidate.
-    for (const { msg, draftId } of sentWithDraft) {
-      // A send that matches a task by ref or by words is accounted for even when that task was
-      // already asked about: the meaning judge must not see it with its own task left out.
+    // Hints first (#2920, #2960): the tasks whose draft this send came from or whose thread it is
+    // on (ref matches), and the tasks it shares a recipient and words with (word matches). They
+    // only tell the judge where to look; the judge decides every pair. Read after the whole window
+    // is paired, so alreadyMatchedDraftIds holds every draft sent in it whatever the order (newest
+    // first): two drafts sent between polls each see the other as sent.
+    // Skipped when the send ledger is unreadable: the task loops fail closed (see the ledger read).
+    const judgeQueue: Array<{ msg: NylasMessageSummary; hintIds: ReadonlySet<string>; refIds: ReadonlySet<string> }> = [];
+    for (const { msg, draftId } of ledgerUnreadable ? [] : sentWithDraft) {
       // A voice pairing only says a send looked like the draft (a separate reply on its thread
       // pairs too), so a sibling it paired counts as sent only once it is gone from Drafts. Only
       // the tasks this send touches have siblings to read, each read once per run.
@@ -837,56 +827,85 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
           if (state === 'gone') sentDraftIds.add(r.id);
         }
       }
-      const refMatches = matchTasksByRef(msg, draftId, refTasks, sentDraftIds);
-      // A task this send came from that still waits on another draft not seen sent gets no match at
-      // all, by words or meaning either: an early question would mark it asked and keep the last
-      // send from counting. Tasks this send did not come from are matched as usual.
+      // A send whose task still waits on another draft not seen sent is held back from the judge:
+      // it is not yet the task's answer, and a verdict now would keep the last send from counting.
+      // A reply on a task's thread with no draft pairing, while two or more of its drafts are
+      // unsent, is held back the same way (matchTasksByRef skips it too).
       const waiting = tasksWaitingOnOtherDraft(refTasks, draftId, sentDraftIds);
-      const wordMatches = matchTasksToSent(msg, openTasks.filter((t) => !waiting.has(t.id)));
-      // A send held back for a waiting task is accounted for too, so the meaning judge skips it.
-      // A reply on a task's thread with no draft pairing, while two or more of its drafts are unsent,
-      // is held back the same way (matchTasksByRef), so the meaning judge must not see it either.
       const threadHeld = !draftId && refTasks.some((t) =>
         t.refs.some((r) => r.kind === 'thread' && r.id === msg.threadId)
         && t.refs.filter((r) => r.kind === 'draft' && !sentDraftIds.has(r.id)).length >= 2);
-      if (refMatches.length > 0 || wordMatches.length > 0 || waiting.size > 0 || threadHeld) accountedMessageIds.add(msg.id);
-      for (const tm of refMatches) {
-        if (alreadyAskedTaskIds.has(tm.taskId)) continue;
-        addCandidate(tm.reason === 'draft-ref' && draftId ? await confirmDraftSent(tm, draftId) : tm);
-        refCandidates += 1;
-      }
-      for (const tm of wordMatches) {
-        if (!alreadyAskedTaskIds.has(tm.taskId)) addCandidate(tm);
-      }
+      if (waiting.size > 0 || threadHeld) continue;
+      const refIds = new Set(matchTasksByRef(msg, draftId, refTasks, sentDraftIds).map((tm) => tm.taskId));
+      const wordIds = matchTasksToSent(msg, wordTasks).map((tm) => tm.taskId);
+      judgeQueue.push({ msg, refIds, hintIds: new Set([...refIds, ...wordIds]) });
     }
 
-    // Meaning match (#2920): a fast-tier model reads the sends nothing above matched. Only ever a
-    // `low` candidate (asks, never auto-completes). Best-effort: a failed or unusable call skips
-    // those sends and never holds the watermark. Chunks run in parallel, like the shadow judge,
-    // so the step stays inside the tool timeout (#2191).
-    if (ctx.infraLlm) {
+    // Sent judge (#2960): a fast-tier model reads every remaining principal send against the listed
+    // tasks and says, per pair, `done`, `changed` or nothing. Only a confident verdict queues a
+    // candidate, which task-completion-from-sent applies. Chunks run in parallel, like the shadow
+    // judge, so the step stays inside the tool timeout (#2191). All or nothing: if any chunk fails
+    // (call error, timeout, unusable answer), no chunk's verdicts are queued, the watermark holds
+    // and every send is judged again next run.
+    const judgeSends = judgeQueue.slice(0, MAX_JUDGE_SENDS);
+    if (judgeQueue.length > judgeSends.length) {
+      ctx.log.warn(
+        { judged: judgeSends.length, unjudged: judgeQueue.length - judgeSends.length, max: MAX_JUDGE_SENDS },
+        'ceo-inbox-sent-observe: more sends than the per-run judge limit — the rest are not judged',
+      );
+    }
+    // One task list per run: the principal's tasks first (activeTasks is ordered so), capped, then
+    // any task a send hints at past the cap. A task already asked about is not listed.
+    const eligibleTasks = activeTasks.filter((t) => !alreadyAskedTaskIds.has(t.id));
+    const hintedIds = new Set(judgeSends.flatMap((s) => [...s.hintIds]));
+    const listedTasks = [
+      ...eligibleTasks.slice(0, MAX_JUDGE_TASKS),
+      ...eligibleTasks.slice(MAX_JUDGE_TASKS).filter((t) => hintedIds.has(t.id)),
+    ];
+    const position = new Map(listedTasks.map((t, i) => [t.id, i]));
+    const judgeTasks: JudgeTask[] = listedTasks.map((t) => ({
+      title: t.title,
+      description: t.description,
+      lastNote: lastNoteOf(t.progress),
+      owner: t.owner === 'curia' ? 'curia' : 'ceo',
+      dueAt: isoOrNull(t.dueAt),
+    }));
+    const chunks: Array<typeof judgeSends> = [];
+    if (listedTasks.length > 0) {
+      for (let i = 0; i < judgeSends.length; i += JUDGE_SEND_CHUNK) chunks.push(judgeSends.slice(i, i + JUDGE_SEND_CHUNK));
+    }
+    if (chunks.length > 0 && !ctx.infraLlm) {
+      // The tool declares infraLlm, so the execution layer supplies it; a run without it cannot
+      // judge, which is a failure like any other.
+      judgeOk = false;
+      judgeFailed += judgeSends.length;
+      ctx.log.error({ sends: judgeSends.length }, 'ceo-inbox-sent-observe: no infraLlm to judge sent mail — holding watermark');
+    } else if (chunks.length > 0 && ctx.infraLlm) {
       const infraLlm = ctx.infraLlm;
-      const sends = principalMessages
-        .filter((m) => !candidateMessageIds.has(m.id) && !accountedMessageIds.has(m.id) && !queuedMessageIds.has(m.id))
-        .slice(0, MAX_MEANING_SENDS);
-      const tasks = activeTasks
-        .filter((t) => t.status !== 'blocked' && !alreadyAskedTaskIds.has(t.id))
-        .slice(0, MAX_MEANING_TASKS);
-      const listed = tasks.map((t) => ({ title: t.title, description: t.description, lastNote: lastNoteOf(t.progress) }));
-      const chunks: NylasMessageSummary[][] = [];
-      for (let i = 0; tasks.length > 0 && i < sends.length; i += MEANING_CHUNK_SIZE) chunks.push(sends.slice(i, i + MEANING_CHUNK_SIZE));
-      const judged = await Promise.all(chunks.map(async (chunk) => {
-        const prompt = buildMeaningMatchPrompt(
-          chunk.map((m) => ({
-            subject: m.subject,
-            recipients: [...m.to, ...m.cc].map((p) => p.email),
-            text: fetchedBodies.get(m.id) ?? m.snippet ?? '',
+      const timezone = ctx.timezone ?? 'UTC';
+      const today = DateTime.fromMillis(nowMs, { zone: timezone }).toISODate() ?? new Date(nowMs).toISOString().slice(0, 10);
+      const judged = await Promise.all(chunks.map(async (chunk, chunkIndex) => {
+        const prompt = buildSentJudgePrompt(
+          chunk.map(({ msg, hintIds }) => ({
+            subject: msg.subject,
+            recipients: [...msg.to, ...msg.cc].map((p) => p.email),
+            text: fetchedBodies.get(msg.id) ?? msg.snippet ?? '',
+            hints: [...hintIds].flatMap((id) => {
+              const at = position.get(id);
+              return at === undefined ? [] : [at];
+            }),
           })),
-          listed,
+          judgeTasks,
+          today,
+          timezone,
         );
+        const fail = (fields: Record<string, unknown>, message: string): null => {
+          ctx.log.error({ chunkIndex, chunkCount: chunks.length, sends: chunk.length, ...fields }, `ceo-inbox-sent-observe: ${message} — holding watermark, no task changes this run`);
+          return null;
+        };
         try {
           // Bounded by the tool deadline minus the persist reserve: a stalled provider counts as a
-          // failed call and the run goes on to write its candidates and watermark.
+          // failed call and the run goes on to write its other state.
           const call = infraLlm.extract(prompt, { tier: 'fast' });
           let timer: NodeJS.Timeout | undefined;
           const res = ctx.deadline === undefined
@@ -899,45 +918,57 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
               ]).finally(() => clearTimeout(timer));
           if (res === 'timeout') {
             call.catch((err: unknown) => {
-              ctx.log.warn({ ...grantSafeErrorFields(err) }, 'ceo-inbox-sent-observe: the timed-out meaning match call failed later');
+              ctx.log.warn({ ...grantSafeErrorFields(err) }, 'ceo-inbox-sent-observe: the timed-out sent judge call failed later');
             });
-            ctx.log.warn({ sends: chunk.length }, 'ceo-inbox-sent-observe: meaning match call ran past its time budget — those sends are not matched by meaning this run');
-            return { chunk, verdicts: null };
+            return { chunk, verdicts: fail({}, 'sent judge call ran past its time budget') };
           }
-          if (!res.ok) {
-            ctx.log.warn({ error: res.error, sends: chunk.length }, 'ceo-inbox-sent-observe: meaning match call failed — those sends are not matched by meaning this run');
-            return { chunk, verdicts: null };
-          }
-          const verdicts = parseMeaningMatch(res.text, chunk.length, tasks.length);
-          if (verdicts === null) {
-            ctx.log.warn({ sends: chunk.length, responseChars: res.text.length }, 'ceo-inbox-sent-observe: meaning match returned an unusable answer — those sends are not matched by meaning this run');
-          }
+          if (!res.ok) return { chunk, verdicts: fail({ error: res.error }, 'sent judge call failed') };
+          const verdicts = parseSentJudge(res.text, chunk.length, judgeTasks);
+          // Length only: the reply paraphrases email content.
+          if (verdicts === null) return { chunk, verdicts: fail({ responseChars: res.text.length }, 'sent judge returned an unusable answer') };
           return { chunk, verdicts };
         } catch (err) {
-          ctx.log.warn({ ...grantSafeErrorFields(err), sends: chunk.length }, 'ceo-inbox-sent-observe: meaning match call threw — those sends are not matched by meaning this run');
-          return { chunk, verdicts: null };
+          return { chunk, verdicts: fail({ ...grantSafeErrorFields(err) }, 'sent judge call threw') };
         }
       }));
       for (const { chunk, verdicts } of judged) {
         if (verdicts === null) {
-          meaningFailed += chunk.length;
-          continue;
+          judgeOk = false;
+          judgeFailed += chunk.length;
         }
-        for (const v of verdicts) {
-          const task = tasks[v.task]!;
-          const msg = chunk[v.send]!;
-          if (alreadyAskedTaskIds.has(task.id)) continue;
-          addCandidate({
+      }
+      if (judgeOk) {
+        // Per task, one verdict: `done` beats `changed`; within a kind, the newest send wins.
+        const best = new Map<string, { verdict: JudgeVerdict; send: (typeof judgeSends)[number] }>();
+        for (const { chunk, verdicts } of judged) {
+          for (const verdict of verdicts ?? []) {
+            if (!verdict.confident) continue;
+            const task = listedTasks[verdict.task]!;
+            const send = chunk[verdict.send]!;
+            const current = best.get(task.id);
+            const wins = !current
+              || (verdict.verdict === 'done' && current.verdict.verdict === 'changed')
+              || (verdict.verdict === current.verdict.verdict && send.msg.date > current.send.msg.date);
+            if (wins) best.set(task.id, { verdict, send });
+          }
+        }
+        for (const task of listedTasks) {
+          const chosen = best.get(task.id);
+          if (!chosen) continue;
+          const { verdict, send: { msg, refIds } } = chosen;
+          addCandidate(task.id, {
             messageId: msg.id,
-            taskId: task.id,
-            taskTitle: task.title,
-            confidence: 'low',
-            reason: 'meaning',
-            sentSubject: msg.subject,
-            sentRecipients: [...new Set([...msg.to, ...msg.cc].map((p) => p.email.trim().toLowerCase()))],
+            confidence: 'high',
+            reason: `judge:${verdict.verdict}: ${verdict.reason}`.slice(0, MAX_CANDIDATE_REASON),
             sentAt: new Date(msg.date * 1000).toISOString(),
+            subject: msg.subject,
+            recipients: [...new Set([...msg.to, ...msg.cc].map((p) => p.email.trim().toLowerCase()))],
+            taskTitle: task.title,
+            kind: verdict.verdict,
+            ...(verdict.verdict === 'changed' ? { change: verdict.change } : {}),
           });
-          meaningCandidates += 1;
+          judgeCandidates += 1;
+          if (refIds.has(task.id)) refCandidates += 1;
         }
       }
     }
@@ -954,7 +985,8 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     // A task already asked about is still read (after the unasked ones, so it cannot crowd them out
     // of the cap): a gone-draft ref whose cleanup failed or timed out last run is dropped now, with
     // no second question. The ask guard must not decide whether the cleanup is retried.
-    const scanTasks = truncated ? [] : [
+    // Not while the send ledger is unreadable either: a draft Curia sent would look deleted.
+    const scanTasks = truncated || ledgerUnreadable ? [] : [
       ...activeTasks.filter((t) => !alreadyAskedTaskIds.has(t.id)),
       ...activeTasks.filter((t) => alreadyAskedTaskIds.has(t.id)),
     ];
@@ -986,15 +1018,17 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
         goneRefs.push({ taskId: task.id, ref });
         continue;
       }
-      addCandidate({
+      // A changed candidate queued this run keeps its slot (candidates are keyed by task); the
+      // gone draft is checked again next run.
+      if (newCandidates[task.id]) continue;
+      addCandidate(task.id, {
         messageId: `draft:${ref.id}`,
-        taskId: task.id,
-        taskTitle: task.title,
         confidence: 'low',
         reason: 'draft-gone',
-        sentSubject: task.title,
-        sentRecipients: [],
         sentAt: new Date(nowMs).toISOString(),
+        subject: task.title,
+        recipients: [],
+        taskTitle: task.title,
       });
       goneRefs.push({ taskId: task.id, ref });
       draftsGone += 1;
@@ -1317,9 +1351,12 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     // `received_after` floor (an orphaned shadow doc is otherwise TTL-swept after 7 idle days; a
     // truncated draft diff would otherwise persist unrepaired; a lost guard write would otherwise
     // let a draft/task double-surface on a later run since neither guard re-derives from OKF any
-    // more — extractMatchedDraftIds/extractAskedTaskIds were both deleted in #1438).
+    // more — extractMatchedDraftIds/extractAskedTaskIds were both deleted in #1438). The sent judge
+    // must have answered every chunk and the send ledger must have been read (#2960): otherwise the
+    // sends were never judged, and advancing would drop them for good.
     const advanceOk =
-      evidencePersisted && shadowReconcileOk && draftEvidenceComplete && matchedGuardPersisted && askedGuardPersisted;
+      evidencePersisted && shadowReconcileOk && draftEvidenceComplete && matchedGuardPersisted && askedGuardPersisted
+      && judgeOk && !ledgerUnreadable;
 
     // Watermark / backfill state transition (#1431).
     //
@@ -1436,7 +1473,11 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
           ? 'ceo-inbox-sent-observe: draft body fetch failed — holding watermark for retry'
           : !shadowReconcileOk
             ? 'ceo-inbox-sent-observe: shadow reconcile failed — holding watermark for retry'
-            : 'ceo-inbox-sent-observe: guard write failed — holding watermark for retry';
+            : ledgerUnreadable
+              ? 'ceo-inbox-sent-observe: send ledger unreadable, task matching skipped — holding watermark for retry'
+              : !judgeOk
+                ? 'ceo-inbox-sent-observe: sent judge failed — holding watermark for retry'
+                : 'ceo-inbox-sent-observe: guard write failed — holding watermark for retry';
       // One held run is routine (it retries tomorrow); a watermark held for days is a stuck
       // observer. #2191 sat at warn for a month, so escalate once the hold outlives a few runs.
       // Measured from the first held run, not from the watermark (see HELD_SINCE_KEY).
@@ -1451,6 +1492,9 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
         draftEvidenceComplete,
         matchedGuardPersisted,
         askedGuardPersisted,
+        judgeOk,
+        ledgerUnreadable,
+        judgeFailed,
         heldDays: Math.round(heldDays),
         shadowJudgeFailed,
         shadowDeferred,
@@ -1541,8 +1585,9 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
         draftMatches,
         taskCandidates,
         refCandidates,
-        meaningCandidates,
-        meaningFailed,
+        judgeCandidates,
+        judgeFailed,
+        ledgerUnreadable,
         draftsGone,
         draftCheckFailed,
         shadowReconciled,
@@ -1565,11 +1610,15 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
         messages_scanned: messages.length,
         draft_matches: draftMatches,
         task_candidates: taskCandidates,
-        // Of task_candidates (#2920): matched by a task's draft or thread ref, by meaning, and
-        // raised because a task's draft left Drafts unsent.
+        // Of task_candidates (#2920, #2960): queued from a judge verdict (ref_candidates: of those,
+        // on a task the send's draft or thread ref hinted), and raised because a task's draft left
+        // Drafts unsent.
         ref_candidates: refCandidates,
-        meaning_candidates: meaningCandidates,
-        meaning_failed: meaningFailed,
+        judge_candidates: judgeCandidates,
+        // Sends in judge chunks that failed this run; they are judged again next run.
+        judge_failed: judgeFailed,
+        // True when the send ledger could not be read: task matching was skipped, watermark held.
+        ledger_unreadable: ledgerUnreadable,
         drafts_gone: draftsGone,
         draft_check_failed: draftCheckFailed,
         shadow_reconciled: shadowReconciled,
