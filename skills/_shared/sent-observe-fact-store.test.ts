@@ -1,0 +1,147 @@
+import { describe, it, expect, vi } from 'vitest';
+import type { ToolContext } from '../../src/skills/types.js';
+import { storeSentFacts } from './sent-observe-fact-store.js';
+import type { FactSend, SentFact } from './sent-observe-facts.js';
+
+const SOURCE = 'sent-mail:mb1:1000';
+const sends: FactSend[] = [
+  { subject: 'Offsite', recipients: [{ email: 'Ann@Example.com', name: 'Ann' }], text: 'x' },
+];
+const named: SentFact = {
+  send: 0,
+  subject: { kind: 'named', label: 'corporate offsite', type: 'event' },
+  attribute: 'date',
+  value: '2027-03-01',
+  decayClass: 'slow_decay',
+};
+const recipientFact = (attribute: string, value: string): SentFact => ({
+  send: 0,
+  subject: { kind: 'recipient', index: 0 },
+  attribute,
+  value,
+  decayClass: 'permanent',
+});
+
+function setup(over: { entity?: Record<string, unknown>; contact?: Record<string, unknown> } = {}) {
+  const entityMemory = {
+    resolveOrCreate: vi.fn().mockResolvedValue({ kind: 'created', node: { id: 'n1', type: 'event' } }),
+    storeFact: vi.fn().mockResolvedValue({ stored: true, action: 'created', nodeId: 'f1' }),
+    resetRateLimit: vi.fn(),
+    ...over.entity,
+  };
+  const contactService = {
+    resolveByChannelIdentity: vi.fn().mockResolvedValue({ contactId: 'c1', kgNodeId: 'p1' }),
+    findContactByKgNodeId: vi.fn().mockResolvedValue({ id: 'c1', systemRole: null }),
+    updateContactFields: vi.fn().mockResolvedValue(undefined),
+    ...over.contact,
+  };
+  const ctx = {
+    entityMemory,
+    contactService,
+    log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+  } as unknown as ToolContext;
+  return { ctx, entityMemory, contactService };
+}
+
+describe('storeSentFacts', () => {
+  it('creates the named entity when unknown, then stores the fact', async () => {
+    const { ctx, entityMemory } = setup();
+    const out = await storeSentFacts(ctx, [named], sends, SOURCE);
+    expect(entityMemory.resolveOrCreate).toHaveBeenCalledWith({
+      label: 'corporate offsite', type: 'event', source: SOURCE, confidence: 0.6,
+    });
+    expect(entityMemory.storeFact).toHaveBeenCalledWith({
+      entityNodeId: 'n1',
+      label: 'date: 2027-03-01',
+      properties: { attribute: 'date', value: '2027-03-01' },
+      confidence: 0.8,
+      decayClass: 'slow_decay',
+      source: SOURCE,
+    });
+    expect(out).toEqual({ stored: 1, redirected: 0, conflicts: [], rateLimited: false });
+    expect(entityMemory.resetRateLimit).toHaveBeenCalledWith(SOURCE);
+  });
+
+  it('uses the recipient contact\'s linked node, looked up by lowercased email', async () => {
+    const { ctx, entityMemory, contactService } = setup();
+    await storeSentFacts(ctx, [recipientFact('favorite_food', 'ramen')], sends, SOURCE);
+    expect(contactService.resolveByChannelIdentity).toHaveBeenCalledWith('email', 'ann@example.com');
+    expect(entityMemory.resolveOrCreate).not.toHaveBeenCalled();
+    expect(entityMemory.storeFact).toHaveBeenCalledWith(expect.objectContaining({ entityNodeId: 'p1' }));
+  });
+
+  it('creates a person from name (else email) when the recipient has no linked node', async () => {
+    const { ctx, entityMemory } = setup({
+      contact: { resolveByChannelIdentity: vi.fn().mockResolvedValue(null) },
+      entity: { resolveOrCreate: vi.fn().mockResolvedValue({ kind: 'created', node: { id: 'p2', type: 'person' } }) },
+    });
+    await storeSentFacts(ctx, [recipientFact('favorite_food', 'ramen')], sends, SOURCE);
+    expect(entityMemory.resolveOrCreate).toHaveBeenCalledWith({
+      label: 'Ann', type: 'person', source: SOURCE, confidence: 0.6,
+    });
+  });
+
+  it('redirects a canonical attribute to the contact record', async () => {
+    const { ctx, entityMemory, contactService } = setup();
+    const out = await storeSentFacts(ctx, [recipientFact('job_title', 'CFO')], sends, SOURCE);
+    expect(contactService.updateContactFields).toHaveBeenCalledWith('c1', expect.objectContaining({ title: 'CFO' }));
+    expect(entityMemory.storeFact).not.toHaveBeenCalled();
+    expect(out).toMatchObject({ stored: 0, redirected: 1 });
+  });
+
+  it('keeps a principal-locked canonical field in the KG', async () => {
+    const { ctx, entityMemory, contactService } = setup({
+      contact: { findContactByKgNodeId: vi.fn().mockResolvedValue({ id: 'c1', systemRole: 'principal' }) },
+    });
+    const out = await storeSentFacts(ctx, [recipientFact('timezone', 'America/Toronto')], sends, SOURCE);
+    expect(contactService.updateContactFields).not.toHaveBeenCalled();
+    expect(entityMemory.storeFact).toHaveBeenCalled();
+    expect(out).toMatchObject({ stored: 1, redirected: 0 });
+  });
+
+  it('falls back to the KG when the canonical redirect throws', async () => {
+    const { ctx, entityMemory } = setup({
+      contact: { updateContactFields: vi.fn().mockRejectedValue(new Error('bad')) },
+    });
+    const out = await storeSentFacts(ctx, [recipientFact('job_title', 'CFO')], sends, SOURCE);
+    expect(entityMemory.storeFact).toHaveBeenCalled();
+    expect(out).toMatchObject({ stored: 1, redirected: 0 });
+  });
+
+  it('records a storeFact conflict with its key and fact label, and does not count it stored', async () => {
+    const { ctx } = setup({
+      entity: { storeFact: vi.fn().mockResolvedValue({ stored: false, action: 'conflict', conflict: 'differs', existingNodeId: 'f0' }) },
+    });
+    const out = await storeSentFacts(ctx, [named], sends, SOURCE);
+    expect(out.stored).toBe(0);
+    expect(out.conflicts).toEqual([{ key: 'fact-conflict:n1:date', label: 'date: 2027-03-01', reason: 'differs' }]);
+  });
+
+  it('records an ambiguous entity as a conflict', async () => {
+    const { ctx, entityMemory } = setup({
+      entity: { resolveOrCreate: vi.fn().mockResolvedValue({ kind: 'ambiguous', candidates: [{ id: 'a' }, { id: 'b' }] }) },
+    });
+    const out = await storeSentFacts(ctx, [named], sends, SOURCE);
+    expect(entityMemory.storeFact).not.toHaveBeenCalled();
+    expect(out.conflicts).toEqual([
+      { key: 'fact-conflict:ambiguous:date:0', label: 'date: 2027-03-01', reason: 'ambiguous entity' },
+    ]);
+  });
+
+  it('stops at the first rate limit', async () => {
+    const { ctx, entityMemory } = setup({
+      entity: { storeFact: vi.fn().mockResolvedValue({ stored: false, action: 'rate_limited', reason: 'cap' }) },
+    });
+    const out = await storeSentFacts(ctx, [named, named], sends, SOURCE);
+    expect(entityMemory.storeFact).toHaveBeenCalledTimes(1);
+    expect(out.rateLimited).toBe(true);
+  });
+
+  it('propagates a storage error after resetting the rate limit', async () => {
+    const { ctx, entityMemory } = setup({
+      entity: { storeFact: vi.fn().mockRejectedValue(new Error('db down')) },
+    });
+    await expect(storeSentFacts(ctx, [named], sends, SOURCE)).rejects.toThrow('db down');
+    expect(entityMemory.resetRateLimit).toHaveBeenCalledWith(SOURCE);
+  });
+});
