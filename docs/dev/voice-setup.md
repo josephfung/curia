@@ -354,7 +354,10 @@ Voice emits structured pino fields for latency debugging:
   dropped start is one wasted model call, logged with `reason`:
   - `resumed`: the caller kept talking.
   - `revised`: the local second pass changed the words, so the turn restarts on them.
-  - `changed`: the held words moved on some other way, so the hold flushes them as usual.
+  - `changed`: the held words moved on some other way, or the early start was still queued
+    behind a cancelled turn, so the hold flushes them as usual. That queued turn logs
+    `voice held utterance queued after speculative starts were dropped` with the count.
+  - `muted`: the caller's mic muted inside the hold.
 
   A second pass that only changes case or punctuation keeps the turn and stores its
   wording. `channels.voice.speculative_turn_start: false` waits for the hold instead.

@@ -1247,8 +1247,8 @@ export class VoiceRuntime {
   private speculate(session: ActiveSession): void {
     if (this.config.speculativeTurnStart === false) return;
     if (session.ending || session.callerMuted || this.liveSpeculation(session)) return;
-    // A turn still unwinding from a cancel is fine: this one chains behind it,
-    // and a carry-over it leaves after this point fails the check at the hold.
+    // A turn still unwinding from a cancel is fine: this one chains behind it.
+    // If it has not started by the time the hold closes, it is dropped there.
     const running = session.currentController !== null && !session.currentController.signal.aborted;
     if (running || session.drainScheduled || session.queuedUtterance.length > 0) return;
     const pendingText = session.pendingFinalText.trim();
@@ -1291,7 +1291,7 @@ export class VoiceRuntime {
   }
 
   /** Drop a speculative turn unheard: its gate abandons, so it writes and says nothing. */
-  private abandonSpeculation(session: ActiveSession, reason: 'resumed' | 'revised' | 'changed'): void {
+  private abandonSpeculation(session: ActiveSession, reason: 'resumed' | 'revised' | 'changed' | 'muted'): void {
     const speculation = this.liveSpeculation(session);
     if (!speculation) return;
     session.speculation = null;
@@ -1311,7 +1311,12 @@ export class VoiceRuntime {
   private confirmSpeculation(session: ActiveSession, utterance: string, fragments: number): boolean {
     const speculation = this.liveSpeculation(session);
     if (!speculation) return false;
-    const current = session.carryOver === speculation.carry
+    // Only a speculation that is the running turn: one still chained behind a
+    // cancelled turn would skip the drain's checks (a carry that turn leaves when
+    // it unwinds, a mute, a hang-up before it starts). The queue path has them.
+    const current = session.currentController === speculation.controller
+      && !session.callerMuted
+      && session.carryOver === speculation.carry
       && !session.drainScheduled
       && session.queuedUtterance.length === 0
       && sameWords(speculation.pendingText, utterance);
@@ -1374,6 +1379,14 @@ export class VoiceRuntime {
       session.utteranceFlushedAt = Date.now();
     } else {
       session.utteranceFlushedAt = Date.now();
+      // The early starts dropped for these words end here, on the queued turn.
+      if (session.speculativeAborts > 0) {
+        this.log.info(
+          { sessionId: session.sessionId, 'voice.speculative_aborts': session.speculativeAborts },
+          'voice held utterance queued after speculative starts were dropped',
+        );
+        session.speculativeAborts = 0;
+      }
       this.enqueueUtterance(session, utterance, fragments, {
         lastWordAt: session.pendingLastWordAt,
         endOfSpeechAt: Date.now(),
@@ -1913,6 +1926,11 @@ export class VoiceRuntime {
         invokeTool = async (call: ToolCall) => {
           if (!(await speculation.committed)) {
             return { content: 'The caller kept talking; this turn was dropped before the tool ran.', is_error: true };
+          }
+          // A barge-in or hang-up while the confirmed turn's own writes ran: the
+          // runner checks the signal only after a call returns, and a send must not start.
+          if (controller.signal.aborted) {
+            return { content: 'The turn was cancelled before the tool ran.', is_error: true };
           }
           return unconfirmedInvoke(call);
         };
@@ -2889,6 +2907,8 @@ export class VoiceRuntime {
       // Only a turn that is actually running is held. An idle mute must not
       // leave this set, or the next barge-in before any audio speaks that
       // half on its own (#2240).
+      // An early start inside the hold is dropped, not held: its words still are.
+      this.abandonSpeculation(session, 'muted');
       if (session.currentController && !session.currentController.signal.aborted) {
         session.pauseHeld = true;
       }

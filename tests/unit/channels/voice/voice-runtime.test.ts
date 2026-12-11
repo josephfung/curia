@@ -3843,6 +3843,105 @@ describe('VoiceRuntime speculative turn start (#2831)', () => {
     await runtime.endSession('spec-mute', 'test');
   });
 
+  it('drops an early start still queued behind a cancelled turn, so that turn\'s words join', async () => {
+    // The first turn is parked reading history when the caller adds to it: the
+    // barge-in cancels it, but it is still unwinding when the second hold closes.
+    const { wm, reads } = gatedHistoryMemory();
+    const { logger: spy, info } = spyLogger();
+    const llm = new FakeStreamProvider([replyScript('Booked.'), replyScript('Booked.')]);
+    const { runtime, stt } = makeRuntime({
+      llm,
+      tts: new SlowTtsProvider(2, 0),
+      workingMemory: wm,
+      historyReadTimeoutMs: GATED_READ_TIMEOUT_MS,
+      turnHoldMs: 30,
+      speculativeTurnStart: true,
+      logger: spy,
+    });
+    await start(runtime, 'spec-chained');
+
+    stt.emit({ text: 'book the boardroom', isFinal: true, speechFinal: true });
+    await until(() => expect(reads.calls).toBe(1));
+    // Confirmed, then cancelled by the barge-in below while parked.
+    await until(() => expect(logged(info, 'voice speculative turn confirmed')).toHaveLength(1));
+    stt.emit({ text: 'for Thursday at ten', isFinal: true, speechFinal: true, confidence: 0.9 });
+    // The hold closes while the cancelled turn is still parked.
+    await until(() => expect(logged(info, 'voice speculative turn abandoned')).toEqual([
+      expect.objectContaining({ reason: 'changed' }),
+    ]));
+    reads.open();
+    await runtime.awaitIdle('spec-chained');
+
+    // One reply, to the whole request, as the queue path joins it.
+    expect(llm.seenMessages).toHaveLength(1);
+    expect(lastUserMessage(llm, 0)).toEqual({ role: 'user', content: 'book the boardroom for Thursday at ten' });
+    await runtime.endSession('spec-chained', 'test');
+  });
+
+  it('holds an early start queued behind a cancelled turn when the mic mutes, until it returns', async () => {
+    const { wm, reads } = gatedHistoryMemory();
+    const llm = new FakeStreamProvider([replyScript('Booked.'), replyScript('Booked.')]);
+    const { runtime, stt, transport } = makeRuntime({
+      llm,
+      tts: new SlowTtsProvider(2, 0),
+      workingMemory: wm,
+      historyReadTimeoutMs: GATED_READ_TIMEOUT_MS,
+      turnHoldMs: 30,
+      speculativeTurnStart: true,
+      pauseGraceMs: 60_000,
+    });
+    await start(runtime, 'spec-chained-mute');
+
+    stt.emit({ text: 'book the boardroom', isFinal: true, speechFinal: true });
+    await until(() => expect(reads.calls).toBe(1));
+    await new Promise(r => setTimeout(r, 60));
+    stt.emit({ text: 'for Thursday at ten', isFinal: true, speechFinal: true, confidence: 0.9 });
+    transport.emitCallerMuted(true);
+    await new Promise(r => setTimeout(r, 60));
+    reads.open();
+    await runtime.awaitIdle('spec-chained-mute');
+    expect(llm.seenMessages).toHaveLength(0);
+
+    transport.emitCallerMuted(false);
+    await runtime.awaitIdle('spec-chained-mute');
+    expect(llm.seenMessages).toHaveLength(1);
+    expect(lastUserMessage(llm, 0)).toEqual({ role: 'user', content: 'book the boardroom for Thursday at ten' });
+    await runtime.endSession('spec-chained-mute', 'test');
+  });
+
+  it('runs no tool when the caller barges in while the confirmed turn is still saving their words', async () => {
+    takeOverHoldTimer();
+    // The user-row write parks, so the barge-in lands after the hold confirmed the
+    // turn but before its tool call is released.
+    const writes = new Gate();
+    const wm = {
+      addTurn: async () => {
+        await writes.pass();
+      },
+      getHistory: async () => [],
+    } as unknown as WorkingMemory;
+    const llm = new FakeStreamProvider([
+      [{ type: 'tool_use', toolCalls: [{ id: 'c1', name: 'email-send', input: {} }], usage, provenance }],
+    ]);
+    const invokeTool = vi.fn(async () => ({ content: 'sent' }));
+    const { runtime, stt } = makeRuntime({
+      llm, tts: new SlowTtsProvider(2, 0), turnHoldMs: 350, speculativeTurnStart: true, workingMemory: wm, invokeTool,
+    });
+    await start(runtime, 'spec-confirm-barge');
+
+    stt.emit({ text: 'send that to Bob', isFinal: true, speechFinal: true });
+    await until(() => expect(llm.seenMessages).toHaveLength(1));
+    await advance(350);
+    await until(() => expect(writes.calls).toBe(1));
+    stt.emit({ text: 'no wait', isFinal: false, confidence: 0.9 });
+    writes.open();
+    await advance(0);
+    await runtime.awaitIdle('spec-confirm-barge');
+
+    expect(invokeTool).not.toHaveBeenCalled();
+    await runtime.endSession('spec-confirm-barge', 'test');
+  });
+
   it('waits for the hold as before when a turn is already running', async () => {
     const llm = new FakeStreamProvider([replyScript('First.'), replyScript('Second.')]);
     // The first reply holds before its first frame, so its turn is still running.
