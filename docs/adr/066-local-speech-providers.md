@@ -113,7 +113,8 @@ in hel1, with the Curia stack running alongside:
    - The endpointing and second-pass rules live in the service, the same for any
      engine, so a model can be swapped without touching VoiceRuntime.
 3. **Voice notes: the same resident Parakeet.**
-4. **TTS: Kyutai Pocket TTS, native (PyTorch, streaming), two threads.**
+4. **TTS: Kyutai Pocket TTS, native (PyTorch, streaming), one thread by default.**
+   `SPEECH_TTS_THREADS` overrides it; two threads get throttled under the 2-CPU cap (#2831).
    - Input goes through the spoken-form normaliser: times, dates, ordinals,
      phone numbers, emails, money and years, with letters spelled by name.
      Pocket reads digits itself, but the normaliser fixes emails and long digit

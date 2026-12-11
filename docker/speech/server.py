@@ -33,7 +33,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from decode import DecodeError, decode_to_pcm
 from download import read_ready
-from engine import or_fallback, tts_engine
+from engine import or_fallback, tts_engine, tts_threads
 from limits import (
     ALLOWED_RATES,
     ASR_RATE,
@@ -45,7 +45,6 @@ from limits import (
     MAX_STREAM_SECONDS,
     MAX_TTS_CHARS,
     STT_THREADS,
-    TTS_THREADS,
     VAD_THRESHOLD,
 )
 from progress import read_progress
@@ -165,7 +164,7 @@ def _load_pocket() -> Any:
     import torch
     from pocket_tts import TTSModel
 
-    torch.set_num_threads(TTS_THREADS)
+    torch.set_num_threads(tts_threads())
     engine = TTSModel.load_model()
     engine.voice_states = {}
     engine.lock = threading.Lock()

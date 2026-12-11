@@ -901,6 +901,8 @@ export interface PrincipalDraftSendResult extends OutboundSendResult {
   /** On success: every non-principal recipient, lowercased. */
   to?: string[];
   subject?: string;
+  /** On success: the mailbox the draft was sent from, as resolved here (a named one or the holder). */
+  mailboxId?: string;
 }
 
 /** One send's autonomy config read (#2312). `failed`: the read threw (`error`); config is then null. */
@@ -5541,7 +5543,7 @@ export class OutboundGateway {
     if (band.report) await this.publishBandReport(band.report, checkOptions);
     if (autonomous) await this.publishMailboxDigest(`Sent for you from your mailbox: ${mailboxDraftLabel(draft, isPrincipal)}.`, options);
 
-    return { success: true, messageId: sent.id, ...(threadId ? { threadId } : {}), to: outside, subject: draft.subject };
+    return { success: true, messageId: sent.id, ...(threadId ? { threadId } : {}), to: outside, subject: draft.subject, mailboxId };
   }
 
   /** The principal's verified, active email addresses: the mailbox's own, for an autonomous

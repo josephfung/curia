@@ -208,3 +208,40 @@ describe('CeoInboxSendDraftHandler — limit cue (#2475 R47)', () => {
     expect(PRINCIPAL_SEND_REFUSALS.thread_cooldown).not.toMatch(/held/i);
   });
 });
+
+describe('CeoInboxSendDraftHandler open tasks (#2920)', () => {
+  it('reports another agent\'s open task that references the sent draft\'s thread', async () => {
+    const { gateway } = gatewayReturning({ success: true, messageId: 'm-1', threadId: 't-9', to: ['a@example.com'], subject: 'Re: Call' });
+    const coordinatorTask = { id: 'task-c', title: 'Book the call', owner: 'ceo', status: 'waiting', progress: { notes: [] }, refs: [{ kind: 'thread', id: 't-9' }] };
+    const listTasks = vi.fn(async ({ ref }: { ref: { kind: string; id: string } }) =>
+      (ref.kind === 'thread' && ref.id === 't-9' ? [coordinatorTask] : []));
+    const result = await new CeoInboxSendDraftHandler().execute(buildCtx({
+      outboundGateway: gateway,
+      taskRepo: { listTasks } as unknown as ToolContext['taskRepo'],
+    }));
+
+    expect(listTasks).toHaveBeenCalledWith(expect.objectContaining({ ref: { kind: 'draft', id: 'draft-1' } }));
+    expect(result).toMatchObject({
+      success: true,
+      data: { message_id: 'm-1', open_tasks: [{ task_id: 'task-c', title: 'Book the call', owner: 'ceo' }] },
+    });
+  });
+
+  it('uses the mailbox the gateway sent from when none was named, and still reports a named one', async () => {
+    const task = { id: 'task-h', title: 'Book', owner: 'ceo', status: 'waiting', progress: { notes: [] }, refs: [{ kind: 'draft', id: 'draft-1', mailbox: 'work' }] };
+    const listTasks = vi.fn(async () => [task]);
+    const taskRepo = { listTasks } as unknown as ToolContext['taskRepo'];
+    const sentFromHome = { success: true as const, messageId: 'm-1', to: [], subject: 's', mailboxId: 'work' };
+
+    const unnamed = await new CeoInboxSendDraftHandler().execute(buildCtx({ outboundGateway: gatewayReturning(sentFromHome).gateway, taskRepo }));
+    expect(unnamed).toMatchObject({ data: { open_tasks: [{ task_id: 'task-h' }] } });
+
+    const named = await new CeoInboxSendDraftHandler().execute(buildCtx({
+      outboundGateway: gatewayReturning(sentFromHome).gateway,
+      taskRepo,
+      input: { draft_id: 'draft-1', mailbox: 'work' },
+      principalMailboxes: stubPrincipalMailboxes({}),
+    }));
+    expect(named).toMatchObject({ data: { open_tasks: [{ task_id: 'task-h' }] } });
+  });
+});

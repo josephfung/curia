@@ -407,6 +407,11 @@ describe('learning-state config accessors', () => {
       .toBe('Did emailing a@x complete *Ship*?');
   });
 
+  it('composeConfirmNote asks about a gone draft without naming a recipient (#2920)', () => {
+    expect(composeConfirmNote({ taskTitle: 'Pay', recipient: 'them', reason: 'draft-gone' }))
+      .toBe('A draft for *Pay* is no longer in your Drafts. Is the task done, or dropped?');
+  });
+
   describe('assignDigestNumbers (#2159 Phase 3 numbering)', () => {
     const item = (taskId: string, extra: Partial<CompletionDigestItem> = {}): CompletionDigestItem => ({
       kind: 'confirm',

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   matchDraftToSent,
+  matchTasksByRef,
   matchTasksToSent,
   formatDiffBlock,
   trimEvidenceDoc,
@@ -315,5 +316,66 @@ describe('isCuriaSend (#2474 PR 2)', () => {
       expect(isCuriaSend(sentMsg, [entry], { id: null, legacy: false })).toBe(true);
       expect(isCuriaSend(sentMsg, [entry])).toBe(true);
     });
+  });
+});
+
+// #2920: a task found by the draft or thread it references, before any lexical guess.
+describe('matchTasksByRef', () => {
+  const task = (refs: Array<{ kind: 'thread' | 'draft' | 'message'; id: string }>, id = 'task-1') => ({ id, title: 'Pay the contractor', refs });
+
+  it.each([
+    ['a send from the only draft the task waits on', [{ kind: 'draft' as const, id: 'draft-1' }], 'draft-1', new Set(['draft-1']), 'low', 'draft-ref'],
+    ['a send from one of two drafts, the other already sent', [{ kind: 'draft' as const, id: 'draft-1' }, { kind: 'draft' as const, id: 'draft-2' }], 'draft-1', new Set(['draft-1', 'draft-2']), 'low', 'draft-ref'],
+    ['a send on a thread the task references', [{ kind: 'thread' as const, id: 'thread-1' }], null, new Set<string>(), 'low', 'thread-ref'],
+  ])('%s', (_label, refs, draftId, sentDrafts, confidence, reason) => {
+    expect(matchTasksByRef(baseSent, draftId, [task(refs)], sentDrafts)).toEqual([
+      expect.objectContaining({ taskId: 'task-1', messageId: 'msg-1', confidence, reason, taskTitle: 'Pay the contractor' }),
+    ]);
+  });
+
+  // An early question would mark the task asked and keep the last send from counting.
+  it('waits while the task references another draft not yet sent', () => {
+    const refs = [{ kind: 'draft' as const, id: 'draft-1' }, { kind: 'draft' as const, id: 'draft-2' }];
+    expect(matchTasksByRef(baseSent, 'draft-1', [task(refs)], new Set(['draft-1']))).toEqual([]);
+  });
+
+  it('a thread reply with no draft pairing waits while two or more drafts are unsent, not for one', () => {
+    const thread = { kind: 'thread' as const, id: 'thread-1' };
+    const two = [thread, { kind: 'draft' as const, id: 'draft-1' }, { kind: 'draft' as const, id: 'draft-2' }];
+    expect(matchTasksByRef(baseSent, null, [task(two)], new Set())).toEqual([]);
+    expect(matchTasksByRef(baseSent, null, [task(two)], new Set(['draft-1']))).toEqual([expect.objectContaining({ reason: 'thread-ref' })]);
+    expect(matchTasksByRef(baseSent, null, [task([thread, { kind: 'draft', id: 'draft-1' }])], new Set())).toEqual([expect.objectContaining({ reason: 'thread-ref' })]);
+  });
+
+  it('matches nothing for other drafts, threads, message refs, or a task already asked about', () => {
+    expect(matchTasksByRef(baseSent, 'draft-9', [task([{ kind: 'draft', id: 'draft-1' }])], new Set(['draft-9']))).toEqual([]);
+    expect(matchTasksByRef(baseSent, null, [task([{ kind: 'thread', id: 'thread-2' }, { kind: 'message', id: 'thread-1' }])], new Set())).toEqual([]);
+    expect(matchTasksByRef(baseSent, null, [task([{ kind: 'thread', id: 'thread-1' }])], new Set(), new Set(['task-1']))).toEqual([]);
+  });
+});
+
+describe('matchTasksToSent reads the latest progress note (#2920)', () => {
+  it('matches on a recipient named only in the note', () => {
+    const sentToBank: SentMessageLike = { ...baseSent, to: [{ email: 'payments@bank.example' }], subject: 'Wire request', snippet: 'Please wire the funds today' };
+    const t = { id: 'task-1', title: 'Quarterly books', description: null, tags: [], priority: 50 };
+    expect(matchTasksToSent(sentToBank, [t])).toEqual([]);
+    // The note makes the task a candidate, but only an ask: it never auto-completes.
+    expect(matchTasksToSent(sentToBank, [{ ...t, lastNote: 'Wire the funds to payments@bank.example' }])[0])
+      .toMatchObject({ taskId: 'task-1', confidence: 'low', reason: 'recipient+semantic' });
+  });
+
+  it('a long note never removes a match the title and description alone give', () => {
+    const sent: SentMessageLike = { ...baseSent, subject: 'Contractor invoice payment', snippet: 'Contractor invoice payment' };
+    const t = { id: 'task-1', title: 'Contractor invoice payment', description: null, tags: [], priority: 50 };
+    expect(matchTasksToSent(sent, [t])[0]).toMatchObject({ confidence: 'low', reason: 'semantic' });
+    const long = Array.from({ length: 60 }, (_, i) => `unrelatedword${i}`).join(' ');
+    expect(matchTasksToSent(sent, [{ ...t, lastNote: long }])[0]).toMatchObject({ confidence: 'low', reason: 'semantic' });
+  });
+
+  it('keeps high confidence for a recipient in the description, with or without a note', () => {
+    const sentToBank: SentMessageLike = { ...baseSent, to: [{ email: 'payments@bank.example' }], subject: 'Wire request', snippet: 'Please wire the contractor invoice payment' };
+    const t = { id: 'task-1', title: 'Contractor invoice payment', description: 'Send to payments@bank.example', tags: [], priority: 50 };
+    expect(matchTasksToSent(sentToBank, [t])[0]?.confidence).toBe('high');
+    expect(matchTasksToSent(sentToBank, [{ ...t, lastNote: 'Still waiting on the wire.' }])[0]?.confidence).toBe('high');
   });
 });

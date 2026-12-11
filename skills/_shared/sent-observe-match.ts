@@ -2,6 +2,7 @@
 // Kept free of I/O so unit tests can cover draft-match and task-match heuristics.
 
 import type { PrincipalSendEntry } from '../../src/skills/principal-send/send-ledger.js';
+import type { TaskRef } from '../../src/db/task-refs.js';
 import { recordBelongsTo, type MailboxStateScope } from './mailbox-state.js';
 
 export interface SentMessageLike {
@@ -37,6 +38,15 @@ export interface TaskMatchCandidate {
   description: string | null;
   tags: string[];
   priority: number;
+  /** The task's latest progress note (#2920): where a draft or recipient is often named. */
+  lastNote?: string | null;
+}
+
+/** A task with the artifacts it waits on (#2920), for ref matching. */
+export interface TaskRefCandidate {
+  id: string;
+  title: string;
+  refs: readonly TaskRef[];
 }
 
 export interface DraftMatch {
@@ -207,19 +217,30 @@ export function matchTasksToSent(
   for (const task of tasks) {
     if (alreadyAskedTaskIds.has(task.id)) continue;
 
-    const taskText = `${task.title}\n${task.description ?? ''}`;
-    const taskLower = taskText.toLowerCase();
-    const taskTokens = tokenize(taskText);
-    const recipientHit = sentRecipients.some((email) => {
-      const local = email.split('@')[0] ?? email;
-      // Match the local-part as a whole token, not a substring — otherwise
-      // `ann@example.com` "matches" the word "annual" and can push an unrelated
-      // task to high confidence (and possibly auto-completion).
-      return taskLower.includes(email) || (local.length >= 3 && taskTokens.has(local));
-    });
+    // The progress note can only ask, never auto-complete: "still waiting on the slides" in a note
+    // plus an email to the address it names is a status update, not a finished task. High
+    // confidence rests on the title and description alone.
+    const coreText = `${task.title}\n${task.description ?? ''}`;
+    const taskText = task.lastNote ? `${coreText}\n${task.lastNote}` : coreText;
+    const hitIn = (text: string): boolean => {
+      const lower = text.toLowerCase();
+      const tokens = tokenize(text);
+      return sentRecipients.some((email) => {
+        const local = email.split('@')[0] ?? email;
+        // Match the local-part as a whole token, not a substring — otherwise
+        // `ann@example.com` "matches" the word "annual" and can push an unrelated
+        // task to high confidence (and possibly auto-completion).
+        return lower.includes(email) || (local.length >= 3 && tokens.has(local));
+      });
+    };
+    const recipientHit = hitIn(taskText);
     const overlap = jaccard(sentTokens, tokenize(taskText));
+    const coreOverlap = taskText === coreText ? overlap : jaccard(sentTokens, tokenize(coreText));
+    // A long note can dilute the overlap below what the title and description alone give; it must
+    // only ever add matches, never remove one.
+    const bestOverlap = Math.max(overlap, coreOverlap);
 
-    if (recipientHit && overlap >= 0.2) {
+    if (hitIn(coreText) && coreOverlap >= 0.2) {
       matches.push({
         messageId: sent.id,
         taskId: task.id,
@@ -230,12 +251,12 @@ export function matchTasksToSent(
         sentAt: sentAtIso,
         taskTitle: task.title,
       });
-    } else if (overlap >= 0.35) {
+    } else if (bestOverlap >= 0.35 || (recipientHit && bestOverlap >= 0.2)) {
       matches.push({
         messageId: sent.id,
         taskId: task.id,
         confidence: 'low',
-        reason: 'semantic',
+        reason: bestOverlap >= 0.35 ? 'semantic' : 'recipient+semantic',
         sentSubject: sent.subject,
         sentRecipients,
         sentAt: sentAtIso,
@@ -263,6 +284,51 @@ export function matchTasksToSent(
     seen.add(m.taskId);
     return true;
   });
+}
+
+/**
+ * Match a sent message to tasks by the artifacts they reference (#2920), before any lexical
+ * guess. A send made from a draft a task references (`draftId`, from matchDraftToSent) is a
+ * `draft-ref` match, low like every ref match: it asks, never completes. While the task references another draft not yet seen sent it is no match at all:
+ * a task waiting on two drafts is not done when one goes out, and an early question would mark
+ * the task asked and keep the last send from counting. A deleted other draft is caught by the
+ * draft-gone check instead. A send on a thread a task references is low: a reply is not proof
+ * the work is finished, and is no match either while two or more of the task's drafts are unsent.
+ * `sentDraftIds` holds drafts already seen sent (this run and earlier).
+ *
+ * matchDraftToSent pairs by thread and recipients, so a `draft-ref` is only a claim, and a draft
+ * missing from Drafts may be deleted rather than sent. The sent-observe handler relabels a
+ * `draft-ref` whose draft is still in Drafts as `thread-ref`.
+ */
+export function matchTasksByRef(
+  sent: SentMessageLike,
+  draftId: string | null,
+  tasks: readonly TaskRefCandidate[],
+  sentDraftIds: ReadonlySet<string>,
+  alreadyAskedTaskIds: ReadonlySet<string> = new Set(),
+): TaskMatch[] {
+  const sentRecipients = [...recipientSet(sent)];
+  const common = {
+    messageId: sent.id,
+    sentSubject: sent.subject,
+    sentRecipients,
+    sentAt: new Date(sent.date * 1000).toISOString(),
+  };
+  const matches: TaskMatch[] = [];
+  for (const task of tasks) {
+    if (alreadyAskedTaskIds.has(task.id)) continue;
+    const drafts = task.refs.filter((r) => r.kind === 'draft');
+    if (draftId && drafts.some((r) => r.id === draftId)) {
+      if (drafts.some((r) => r.id !== draftId && !sentDraftIds.has(r.id))) continue;
+      matches.push({ ...common, taskId: task.id, taskTitle: task.title, confidence: 'low', reason: 'draft-ref' });
+    } else if (sent.threadId && task.refs.some((r) => r.kind === 'thread' && r.id === sent.threadId)) {
+      // A reply on the thread with no draft pairing, while two or more of the task's drafts are
+      // unsent, is not yet its answer: asking now would mark the task asked and mute the last send.
+      if (drafts.filter((r) => !sentDraftIds.has(r.id)).length >= 2) continue;
+      matches.push({ ...common, taskId: task.id, taskTitle: task.title, confidence: 'low', reason: 'thread-ref' });
+    }
+  }
+  return matches;
 }
 
 /** How long after a ledger entry's `at` a same-thread, same-recipient SENT message still counts as

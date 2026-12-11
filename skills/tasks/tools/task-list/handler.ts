@@ -7,6 +7,7 @@ import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skill
 import { toLocalIso, formatDisplayTimezone } from '../../../../src/time/timestamp.js';
 import type { TaskListRow } from '../../../../src/db/task-repo.js';
 import { parseTaskRefFilter, type TaskRef } from '../../../../src/db/task-refs.js';
+import { noteAge } from '../../../_shared/open-tasks-on-send.js';
 
 const VALID_STATUSES = new Set(['open', 'in_progress', 'blocked', 'waiting', 'done', 'cancelled']);
 
@@ -14,20 +15,6 @@ const VALID_STATUSES = new Set(['open', 'in_progress', 'blocked', 'waiting', 'do
 const ISO_DATETIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/;
 const VALID_OWNERS = new Set(['curia', 'ceo', 'external']);
 const MAX_LIMIT = 100;
-
-/**
- * How long ago a progress note was written (#2920). A note states the task's position when
- * it was written, not now, so the agent must see its age before repeating it as current.
- */
-export function noteAge(at: string | undefined, now: number = Date.now()): string | null {
-  const ms = at ? now - new Date(at).getTime() : NaN;
-  if (!Number.isFinite(ms)) return null;
-  const hours = Math.floor(Math.max(0, ms) / 3_600_000);
-  if (hours < 1) return 'under an hour ago';
-  if (hours < 24) return hours === 1 ? '1 hour ago' : `${hours} hours ago`;
-  const days = Math.floor(hours / 24);
-  return days === 1 ? '1 day ago' : `${days} days ago`;
-}
 
 export class TaskListHandler implements ToolHandler {
   async execute(ctx: ToolContext): Promise<ToolResult> {

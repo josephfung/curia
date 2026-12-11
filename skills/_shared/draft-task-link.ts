@@ -7,7 +7,7 @@
 // make a second one. The result says whether the link landed.
 
 import type { ToolContext, ToolResult } from '../../src/skills/types.js';
-import type { TaskRef } from '../../src/db/task-refs.js';
+import { ACTIVE_TASK_STATUSES, type TaskRef } from '../../src/db/task-refs.js';
 import { isUuid } from '../../src/util/uuid.js';
 
 /** Time kept back from the tool's deadline so the saved draft's result can still be returned. */
@@ -101,4 +101,55 @@ export async function linkDraftToTask(
       ...(reason ? { task_link_note: `The draft was saved, but not linked to task ${taskId}: ${reason}.` } : {}),
     },
   };
+}
+
+/**
+ * A draft moved to another mailbox gets a new id (#2920). Point every active task that
+ * referenced the old draft at the new one, so the old id's disappearance is not read as the
+ * draft being deleted. Best-effort and logged: the move already happened, and a task left on
+ * the old id only gets one "done or dropped?" question.
+ */
+export async function carryDraftRefs(
+  ctx: ToolContext,
+  oldDraftId: string,
+  replacement: readonly TaskRef[],
+  // The original draft still exists (its deletion was refused): the task keeps its ref to it, so a
+  // send of the original still matches by ref instead of falling to the capped meaning check.
+  options: { keepOld?: boolean } = {},
+): Promise<void> {
+  const repo = ctx.taskRepo;
+  if (!repo) return;
+  const old: TaskRef = { kind: 'draft', id: oldDraftId };
+  const carry = async (): Promise<void> => {
+    const tasks = await repo.listTasks({ statuses: [...ACTIVE_TASK_STATUSES], ref: old, limit: 25 });
+    for (const task of tasks) {
+      await repo.addRefs(task.id, replacement);
+      if (!options.keepOld) await repo.removeRefs(task.id, [old]);
+    }
+  };
+  // Bounded like linkDraftToTask: what is left of the tool's deadline minus a reserve, so a
+  // locked task row cannot turn a finished move into a timeout. A late handoff may still land.
+  const budgetMs = ctx.deadline !== undefined
+    ? Math.max(0, ctx.deadline - LINK_DEADLINE_RESERVE_MS - Date.now())
+    : undefined;
+  let timer: NodeJS.Timeout | undefined;
+  const work = carry();
+  try {
+    const outcome = budgetMs === undefined
+      ? await work
+      : await Promise.race([
+          work,
+          new Promise<'timeout'>((resolve) => { timer = setTimeout(() => resolve('timeout'), budgetMs); }),
+        ]);
+    if (outcome === 'timeout') {
+      work.catch((err: unknown) => {
+        ctx.log.warn({ err, oldDraftId }, 'draft-task-link: the timed-out task-ref handoff failed later');
+      });
+      ctx.log.warn({ oldDraftId, budgetMs }, 'draft-task-link: moving task refs to the moved draft timed out — its task may ask whether the old draft was dropped');
+    }
+  } catch (err) {
+    ctx.log.warn({ err, oldDraftId }, 'draft-task-link: could not move task refs to the moved draft — its task may ask whether the old draft was dropped');
+  } finally {
+    clearTimeout(timer);
+  }
 }

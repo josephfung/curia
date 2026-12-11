@@ -55,9 +55,14 @@ the age of the last progress note.
 
 ## Consequences
 
-- Sent-observe, draft reconciliation and send-side reporting (#2920 PRs 2 and 3) can find a
-  task by the artifact it waits on, deterministically, before falling back to lexical or
-  model matching.
+- Sent-observe finds a task by the artifact it waits on before falling back to lexical and
+  then fast-tier model matching (#2920 PR 2; spec 04). The model step was costed at under
+  10 cents a month at its caps; it only ever produces ask-only candidates and never holds the
+  watermark.
+- A send reports the tasks waiting on it: `ceo-inbox-send-draft` (by draft and thread) and
+  `email-reply` (by thread and the message replied to) return the active tasks those refs name
+  as `open_tasks`, so the sending agent completes or updates them in the same turn, including
+  another agent's task (#2920 PR 3). Best-effort: a failed lookup never fails the send.
 - Refs are only as complete as the callers that pass `task_id` / `thread_id`. Tasks created
   before migration 138, or drafts made without a `task_id`, have none; the lexical match
   stays as the fallback.

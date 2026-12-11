@@ -496,6 +496,29 @@ export class TaskRepo {
   }
 
   /**
+   * Drop refs from a task (#2920), matched on kind and id. Used when an artifact the task waited
+   * on is gone (a deleted draft) or replaced (a draft moved to another mailbox). Returns false
+   * when no task has the id.
+   */
+  async removeRefs(taskId: string, refs: readonly TaskRef[]): Promise<boolean> {
+    const drop = refsForWrite(refs).map((r) => ({ kind: r.kind, id: r.id }));
+    const result = await this.pool.query(
+      `UPDATE tasks
+          SET refs = COALESCE((
+                SELECT jsonb_agg(e.r ORDER BY e.ord)
+                  FROM jsonb_array_elements(tasks.refs) WITH ORDINALITY AS e(r, ord)
+                 WHERE NOT EXISTS (
+                   SELECT 1 FROM jsonb_array_elements($2::jsonb) AS d(r)
+                    WHERE d.r ->> 'kind' = e.r ->> 'kind' AND d.r ->> 'id' = e.r ->> 'id'
+                 )
+              ), '[]'::jsonb)
+        WHERE id = $1`,
+      [taskId, JSON.stringify(drop)],
+    );
+    return (result.rowCount ?? 0) > 0;
+  }
+
+  /**
    * Fetch a single task by ID. Returns null if not found.
    */
   async getTask(taskId: string): Promise<TaskRow | null> {
