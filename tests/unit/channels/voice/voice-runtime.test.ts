@@ -4028,6 +4028,56 @@ describe('VoiceRuntime speculative turn start (#2831)', () => {
     await runtime.endSession('spec-chained', 'test');
   });
 
+  it('drops the carry and answers the second pass alone when its longer text no longer fits with the carry', async () => {
+    // A turn cancelled before any audio leaves "hello" as a carry; the early start
+    // on "call bob" fits with it (14 of 16 bytes), the second pass "Call, Bob!!!"
+    // has the same words but does not (18).
+    const { wm, reads } = gatedHistoryMemory();
+    const { logger: spy, info } = spyLogger();
+    const warn = vi.mocked(spy.warn);
+    const llm = new FakeStreamProvider([replyScript('Calling Bob.'), replyScript('Calling Bob.')]);
+    const { runtime, stt, events } = makeRuntime({
+      llm,
+      tts: new SlowTtsProvider(2, 0),
+      workingMemory: wm,
+      historyReadTimeoutMs: GATED_READ_TIMEOUT_MS,
+      turnHoldMs: 350,
+      maxUtteranceBytes: 16,
+      speculativeTurnStart: true,
+      logger: spy,
+    });
+    await start(runtime, 'spec-carry-bytes');
+
+    stt.emit({ text: 'hello', isFinal: true, speechFinal: true });
+    await until(() => expect(reads.calls).toBe(1));
+    await until(() => expect(logged(info, 'voice speculative turn confirmed')).toHaveLength(1));
+    // Barge in on the parked turn, then let it unwind: it leaves "hello" as the carry.
+    stt.emit({ text: 'call bob', isFinal: false, confidence: 0.9 });
+    reads.open();
+    await runtime.awaitIdle('spec-carry-bytes');
+
+    stt.emit({ text: 'call bob', isFinal: true, speechFinal: true, confidence: 0.9 });
+    await until(() => expect(llm.seenMessages).toHaveLength(1));
+    expect(lastUserMessage(llm, 0)).toEqual({ role: 'user', content: 'hello call bob' });
+    stt.emit({ text: 'Call, Bob!!!', isFinal: true, speechFinal: true, replaces: true });
+    await runtime.awaitIdle('spec-carry-bytes');
+
+    expect(logged(info, 'voice speculative turn abandoned')).toEqual([
+      expect.objectContaining({ reason: 'changed' }),
+    ]);
+    // Only the first turn's confirm: the second pass was never confirmed.
+    expect(logged(info, 'voice speculative turn confirmed')).toHaveLength(1);
+    expect(warn).toHaveBeenCalledWith(
+      expect.anything(),
+      'joined voice utterance exceeded maxUtteranceBytes; dropping the carried-over part',
+    );
+    expect(inboundContents(events)).toEqual(['hello', 'Call, Bob!!!']);
+    const stored = JSON.stringify(await wm.getHistory('voice:spec-carry-bytes', 'coordinator', { raw: true }));
+    expect(stored).not.toContain('hello Call, Bob!!!');
+    expect(stored).toContain('Call, Bob!!!');
+    await runtime.endSession('spec-carry-bytes', 'test');
+  });
+
   it('holds an early start queued behind a cancelled turn when the mic mutes, until it returns', async () => {
     const { wm, reads } = gatedHistoryMemory();
     const llm = new FakeStreamProvider([replyScript('Booked.'), replyScript('Booked.')]);
