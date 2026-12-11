@@ -370,7 +370,7 @@ describe('CeoInboxDraftReplyHandler', () => {
     expect(draftBody.subject).toBe('Re: Checking Account & Credit Card');
   });
 
-  it('Case 6: getMessage fails — returns { success: false }', async () => {
+  it('Case 6: source message not found — says to compose a new draft to the sender instead (#2884)', async () => {
     mockFetch.mockImplementation(async (url: Parameters<typeof fetch>[0]) => {
       const urlStr = String(url);
       if (urlStr.includes('/messages/msg-001')) {
@@ -384,8 +384,10 @@ describe('CeoInboxDraftReplyHandler', () => {
 
     expect(result.success).toBe(false);
     if (!result.success) {
-      expect(result.error).toBeTruthy();
-      expect(result.error.length).toBeGreaterThan(0);
+      expect(result.errorType).toBe('NOT_FOUND');
+      expect(result.error).toMatch(/^Message not found/);
+      expect(result.error).toContain('ceo-inbox-draft-compose');
+      expect(result.error).toContain('Do not stop to ask first');
     }
   });
 

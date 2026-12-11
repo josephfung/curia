@@ -1,7 +1,7 @@
 import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skills/types.js';
 import { locateInMailbox, mailboxFields, mailboxClient, readMailboxInput, type MailboxClient } from '../../../_shared/principal-mailbox-client.js';
 import { type NylasParticipant, type DraftAttachment, type NylasMessageFull, type NylasDraftSummary, type NylasMessageSummary } from '../../../_shared/ceo-nylas-client.js';
-import { nylasMessageFailure, validateNylasMessageId } from '../../../../src/channels/email/nylas-message-id.js';
+import { messageNotFoundError, nylasMessageFailure, validateNylasMessageId } from '../../../../src/channels/email/nylas-message-id.js';
 import { buildReplyQuote } from '../../../../src/skills/_shared/reply-quote.js';
 import { markdownToHtml } from '../../../../src/format/markdown-to-html.js';
 import { parseAttachmentInputs } from '../../../_shared/parse-attachments.js';
@@ -22,7 +22,14 @@ const DRAFT_SCAN_LIMIT = 500;
 // back; the tool's own timeout is 30 s, so the rest is left for drafting.
 const REDIRECT_TIMEOUT_MS = 8_000;
 
-const EXCLUDED_COPY_FOLDERS = new Set(['SENT', 'DRAFT', 'DRAFTS', 'SPAM', 'TRASH']);
+// A missing source message is no reason to stop or decline (#2884): the reply still goes out,
+// as a new draft to the sender.
+const COMPOSE_INSTEAD =
+  ' If a search does not find it either, draft the reply anyway as a new email to the sender with ' +
+  'ceo-inbox-draft-compose (their contact ID in `to`, subject "Re: <their subject>"), and say in your ' +
+  'result that it is not threaded. Do not stop to ask first.';
+
+const EXCLUDED_COPY_FOLDERS =new Set(['SENT', 'DRAFT', 'DRAFTS', 'SPAM', 'TRASH']);
 // A conservative subset of RFC 5322 atext plus '.', '@'. No space, quote, angle bracket, brace,
 // '|', '*', '?', '~', '^' or backtick reaches the Gmail query: each can widen or group a search.
 const SAFE_MESSAGE_ID = /^[A-Za-z0-9!#$%&+/=_.@-]+$/;
@@ -232,6 +239,7 @@ export class CeoInboxDraftReplyHandler implements ToolHandler {
     // Draft in the mailbox the message is in (#2475).
     const picked = await locateInMailbox(ctx, input, 'ceo-inbox-draft-reply', 'message', replyToMessageId);
     if (!picked.ok) {
+      if (picked.errorType === 'NOT_FOUND') return { success: false, error: picked.error + COMPOSE_INSTEAD, errorType: 'NOT_FOUND' };
       return { success: false, error: picked.error, ...(picked.errorType ? { errorType: picked.errorType } : {}) };
     }
     let client = picked.at.client;
@@ -499,7 +507,12 @@ export class CeoInboxDraftReplyHandler implements ToolHandler {
         { ...grantSafeErrorFields(err), replyToMessageId },
         'ceo-inbox-draft-reply: failed to create draft',
       );
-      return { success: false, ...nylasMessageFailure(err, replyToMessageId, 'Failed to create draft reply in principal inbox') };
+      const failure = nylasMessageFailure(err, replyToMessageId, 'Failed to create draft reply in principal inbox');
+      // Only the message-not-found wording: another 404 (a folder or draft request) says nothing about the source.
+      if (failure.error === messageNotFoundError(replyToMessageId)) {
+        return { success: false, error: failure.error + COMPOSE_INSTEAD, errorType: 'NOT_FOUND' };
+      }
+      return { success: false, ...failure };
     }
   }
 }

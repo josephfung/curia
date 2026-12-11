@@ -14,7 +14,8 @@ If the delay is a deliverable rather than a meeting, this file does not apply.
   who to tell, tell only those people. For a minute or two, one line to the group at most,
   or nothing.
 - Write it yourself, as the assistant, about the principal by name ("<name> is running ten
-  minutes late"), never in their voice. This holds even for a customer or investor whose
+  minutes late"), never in their voice. You are not going, so no "see you there" or "see you
+  at <place>". This holds even for a customer or investor whose
   email normally comes from the principal: a draft would arrive after the start.
 - One message to a group, not one per person; a text to someone who prefers texts. A short
   casual line to a friend or the team, a properly apologetic note to a board chair or a
