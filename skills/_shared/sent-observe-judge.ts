@@ -66,9 +66,11 @@ export function buildSentJudgePrompt(
   timezone: string,
 ): string {
   const taskLines = tasks.map((t, i) => {
-    const detail = [t.description, t.lastNote ? `latest note: ${t.lastNote}` : null].filter(Boolean).join(' | ');
+    // Clip each part on its own so a long description cannot push out the latest note.
+    const description = t.description ? `, description ${data(clip(t.description, MAX_TASK_TEXT))}` : '';
+    const note = t.lastNote ? `, latest note ${data(clip(t.lastNote, MAX_TASK_TEXT))}` : '';
     const due = t.dueAt ? `, due ${data(t.dueAt)}` : '';
-    return `T${i + 1}: owner ${t.owner}, title ${data(clip(t.title, MAX_TASK_TEXT))}${detail ? `, detail ${data(clip(detail, MAX_TASK_TEXT))}` : ''}${due}`;
+    return `T${i + 1}: owner ${t.owner}, title ${data(clip(t.title, MAX_TASK_TEXT))}${description}${note}${due}`;
   });
   const sendLines = sends.map((s, i) => {
     const hint = s.hints.length > 0 ? `; likely related: ${s.hints.map((h) => `T${h + 1}`).join(', ')}` : '';
@@ -111,16 +113,8 @@ export function parseSentJudge(
   sendCount: number,
   tasks: readonly Pick<JudgeTask, 'owner'>[],
 ): JudgeVerdict[] | null {
-  const start = text.indexOf('[');
-  const end = text.lastIndexOf(']');
-  if (start < 0 || end <= start) return null;
-  let arr: unknown;
-  try {
-    arr = JSON.parse(text.slice(start, end + 1));
-  } catch {
-    return null;
-  }
-  if (!Array.isArray(arr) || arr.length !== sendCount) return null;
+  const arr = extractArray(text);
+  if (!arr || arr.length !== sendCount) return null;
 
   const seenSends = new Set<number>();
   const verdicts: JudgeVerdict[] = [];
@@ -141,20 +135,50 @@ export function parseSentJudge(
       if (seenTasks.has(task)) continue;
       seenTasks.add(task);
 
-      if (typeof e.confident !== 'boolean') return null;
+      // Anything but a literal true counts as unsure; an unsure verdict applies nothing.
+      const confident = e.confident === true;
       const reason = typeof e.reason === 'string' ? clip(e.reason, MAX_REASON_TEXT) : '';
       if (e.verdict === 'done') {
-        verdicts.push({ send, task, verdict: 'done', confident: e.confident, reason });
+        verdicts.push({ send, task, verdict: 'done', confident, reason });
       } else if (e.verdict === 'changed') {
         const change = parseChange(e.change, tasks[task]!.owner);
         if (!change) return null;
-        verdicts.push({ send, task, verdict: 'changed', confident: e.confident, reason, change });
+        verdicts.push({ send, task, verdict: 'changed', confident, reason, change });
       } else {
         return null;
       }
     }
   }
   return verdicts;
+}
+
+function tryParseArray(s: string): unknown[] | null {
+  try {
+    const v: unknown = JSON.parse(s);
+    return Array.isArray(v) ? v : null;
+  } catch {
+    // Not JSON: the caller tries the next candidate, and returns null if none parses.
+    return null;
+  }
+}
+
+/**
+ * Find the answer array in a model reply. A parse failure holds the watermark, so this is lenient:
+ * a fenced block wins; otherwise each `[` from the left is tried against the last `]`, which
+ * skips brackets in the prose before the JSON.
+ */
+function extractArray(text: string): unknown[] | null {
+  const fence = /```(?:json)?\s*([\s\S]*?)```/i.exec(text);
+  if (fence) {
+    const fenced = tryParseArray(fence[1]!.trim());
+    if (fenced) return fenced;
+  }
+  const end = text.lastIndexOf(']');
+  for (let start = text.indexOf('['); start >= 0 && start < end; start = text.indexOf('[', start + 1)) {
+    const parsed = tryParseArray(text.slice(start, end + 1));
+    if (parsed) return parsed;
+  }
+  return null;
 }
 
 /** A non-empty, valid change, or null. `wake_at` is dropped for a task the principal owns. */

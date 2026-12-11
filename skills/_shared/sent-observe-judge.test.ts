@@ -97,6 +97,28 @@ describe('parseSentJudge', () => {
     ]);
   });
 
+  it('finds the array after bracketed preamble prose', () => {
+    const text = `Here [the answer] is: ${reply([{ task: 'T1', verdict: 'done', confident: true, reason: 'r' }])}`;
+    expect(parseSentJudge(text, 1, [curiaOwned])).toHaveLength(1);
+  });
+
+  it('prefers a fenced json block over surrounding brackets', () => {
+    const body = reply([{ task: 'T1', verdict: 'done', confident: true, reason: 'r' }]);
+    const text = `See [1] and [2].\n\`\`\`json\n${body}\n\`\`\`\nDone [ok]`;
+    expect(parseSentJudge(text, 1, [curiaOwned])).toHaveLength(1);
+  });
+
+  it('treats a missing or non-boolean confident as false and keeps the verdict', () => {
+    const text = reply([
+      { task: 'T1', verdict: 'done', reason: 'r' },
+      { task: 'T2', verdict: 'done', confident: 'yes', reason: 'r' },
+    ]);
+    expect(parseSentJudge(text, 1, [curiaOwned, curiaOwned])).toEqual([
+      { send: 0, task: 0, verdict: 'done', confident: false, reason: 'r' },
+      { send: 0, task: 1, verdict: 'done', confident: false, reason: 'r' },
+    ]);
+  });
+
   it('returns null for non-JSON text', () => {
     expect(parseSentJudge('no idea', 1, [curiaOwned])).toBeNull();
   });
@@ -132,6 +154,11 @@ describe('buildSentJudgePrompt', () => {
   it('renders hints as one-based task labels, only when present', () => {
     expect(prompt).toContain('likely related: T2, T5');
     expect(prompt.match(/likely related/g)).toHaveLength(1);
+  });
+
+  it('keeps the latest note when the description is long', () => {
+    const long: JudgeTask = { title: 't', description: 'x'.repeat(400), lastNote: 'NOTE-MARKER', owner: 'curia', dueAt: null };
+    expect(buildSentJudgePrompt(sends, [long], '2026-12-11', 'UTC')).toContain('NOTE-MARKER');
   });
 
   it('lists owner and due date for tasks', () => {
