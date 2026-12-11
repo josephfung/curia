@@ -24,6 +24,7 @@ import {
   MATCHED_DRAFT_IDS_KEY as GLOBAL_MATCHED_DRAFT_IDS_KEY,
 } from '../../../_shared/learning-state.js';
 import { scopedKey } from '../../../_shared/mailbox-state.js';
+import { MAX_JUDGE_TASKS } from '../../../_shared/sent-observe-judge.js';
 import { stubPrincipalMailboxes, mailboxView } from '../../../_shared/principal-mailboxes-test-helpers.js';
 
 // The default stub mailbox is `work`: its state lives under per-mailbox keys (#2475, D8).
@@ -104,6 +105,9 @@ function buildCtx(overrides: {
     tags: string[];
     priority: number;
     status?: string;
+    /** Default 'ceo'. */
+    owner?: string;
+    dueAt?: string | null;
     refs?: Array<{ kind: 'thread' | 'draft' | 'message'; id: string; mailbox?: string }>;
     progress?: Record<string, unknown>;
   }>;
@@ -207,8 +211,13 @@ function buildCtx(overrides: {
       // every provided task in one shot — the DB-level keyset paging is exercised in the
       // task-repo integration test, not here. `truncated` mirrors the real result shape.
       // Rows carry what a real TaskListRow does: an active status, refs and progress (#2920).
-      listAllTasks: vi.fn(async () => ({
-        tasks: (overrides.tasks ?? []).map((t) => ({ status: 'open', refs: [], progress: { notes: [] }, ...t })),
+      // The owner and tag filters apply as in SQL: the handler lists the principal's tasks and
+      // Curia's follow-ups in two calls (#2960).
+      listAllTasks: vi.fn(async (filters: { owner?: string; tag?: string } = {}) => ({
+        tasks: (overrides.tasks ?? [])
+          .map((t) => ({ status: 'open', refs: [], progress: { notes: [] }, owner: 'ceo', dueAt: null, ...t }))
+          .filter((t) => (filters.owner === undefined || t.owner === filters.owner)
+            && (filters.tag === undefined || t.tags.includes(filters.tag))),
         truncated: overrides.tasksTruncated ?? false,
       })),
       removeRefs: overrides.removeRefs ?? vi.fn(async () => true),
@@ -259,6 +268,55 @@ function buildCtx(overrides: {
     __published: typeof published;
     __actionLog: ActionLogInsert[];
   };
+}
+
+// Sent-judge stubs (#2960). The judge prompt lists tasks as `T<n>: …, title "<title>"…` and sends
+// as `S<n>: …`; a stub answers by task title so tests need not know list positions.
+const SENT_JUDGE_PREFIX = 'An executive sent the emails below.';
+
+function promptLines(prompt: string, prefix: 'S' | 'T'): string[] {
+  return prompt.split('\n').filter((l) => new RegExp(`^${prefix}\\d+: `).test(l));
+}
+
+function taskLabel(prompt: string, title: string): string {
+  const i = promptLines(prompt, 'T').findIndex((l) => l.includes(`title ${JSON.stringify(title)}`));
+  if (i < 0) throw new Error(`task not listed: ${title}`);
+  return `T${i + 1}`;
+}
+
+type StubVerdict = {
+  title: string;
+  verdict: 'done' | 'changed';
+  confident?: boolean;
+  reason?: string;
+  change?: Record<string, unknown>;
+};
+
+/** An infraLlm answering every send in each sent-judge prompt with `per(sendLine)`. Any other
+ *  prompt (the shadow judge) gets `other`, or fails the call. */
+function sentJudge(
+  per: (sendLine: string, prompt: string) => StubVerdict[],
+  other?: (prompt: string) => string,
+): { extract: ReturnType<typeof vi.fn>; infraLlm: InfraLlm } {
+  const extract = vi.fn(async (prompt: string) => {
+    if (!prompt.startsWith(SENT_JUDGE_PREFIX)) {
+      if (other) return { ok: true as const, text: other(prompt) };
+      throw new Error('unexpected prompt');
+    }
+    const answer = promptLines(prompt, 'S').map((line, i) => ({
+      email: `S${i + 1}`,
+      tasks: per(line, prompt).map(({ title, confident = true, reason = 'the email does it', ...rest }) => ({
+        task: taskLabel(prompt, title), confident, reason, ...rest,
+      })),
+    }));
+    return { ok: true as const, text: JSON.stringify(answer) };
+  });
+  return { extract, infraLlm: { classify: vi.fn(), extract } as unknown as InfraLlm };
+}
+
+/** The sent-judge prompts an extract stub was called with. */
+function judgePrompts(extract: ReturnType<typeof vi.fn>): string[] {
+  return extract.mock.calls.map((c: unknown[]) => String(c[0])).filter((p: string) => p.startsWith(SENT_JUDGE_PREFIX));
 }
 
 describe('CeoInboxSentObserveHandler', () => {
@@ -641,6 +699,8 @@ describe('CeoInboxSentObserveHandler', () => {
       force: true,
       // Pin the clock near the sent date so the fresh candidate survives the retention trim.
       nowMs: 1_720_100_000_000,
+      // A word match is only a hint (#2960): the judge's confident verdict queues the candidate.
+      infraLlm: sentJudge(() => [{ title: 'Follow up with Alice', verdict: 'done' }]).infraLlm,
       tasks: [
         {
           id: 'task-ceo-1',
@@ -658,9 +718,34 @@ describe('CeoInboxSentObserveHandler', () => {
 
     const stored = JSON.parse(ctx.__mem.__values.get(COMPLETION_CANDIDATES_KEY)!);
     expect(stored['task-ceo-1']).toBeDefined();
-    expect(stored['task-ceo-1'].confidence).toBe('high');
+    expect(stored['task-ceo-1']).toMatchObject({ confidence: 'high', kind: 'done', reason: 'judge:done: the email does it' });
     const asked = JSON.parse(ctx.__mem.__values.get(ASKED_TASK_IDS_KEY)!);
     expect(asked).toContain('task-ceo-1');
+  });
+
+  it('a word match alone queues nothing without a judge verdict (#2960)', async () => {
+    mockFetch.mockImplementation(async (url: Parameters<typeof fetch>[0]) => {
+      const u = String(url);
+      if (u.includes('/messages?')) {
+        return new Response(JSON.stringify({ data: [{
+          id: 'msg-sent-2', thread_id: 't2', subject: 'Follow up', from: [{ email: 'ceo@example.com' }],
+          to: [{ email: 'alice@example.com' }], cc: [], snippet: 'Following up on our chat with Alice',
+          date: 1_720_000_300, unread: false, folders: ['SENT'], attachments: [],
+        }] }), { status: 200 });
+      }
+      throw new Error(`unexpected ${u}`);
+    });
+    const { infraLlm, extract } = sentJudge(() => []);
+    const ctx = buildCtx({
+      force: true, nowMs: 1_720_100_000_000, infraLlm,
+      tasks: [{ id: 'task-ceo-1', title: 'Follow up with Alice', description: 'Email alice@example.com about the chat', tags: [], priority: 40 }],
+    });
+
+    const result = await handler.execute(ctx);
+
+    expect(judgePrompts(extract)).toHaveLength(1);
+    expect((result as { data: { task_candidates: number } }).data.task_candidates).toBe(0);
+    expect(ctx.__mem.__values.has(COMPLETION_CANDIDATES_KEY)).toBe(false);
   });
 
   it('matches a task beyond the old 100-task cap (>100 open tasks, #1433)', async () => {
@@ -738,7 +823,11 @@ describe('CeoInboxSentObserveHandler', () => {
       ...filler.slice(130),
     ];
 
-    const ctx = buildCtx({ force: true, nowMs: 1_720_100_000_000, tasks });
+    // The match is past the judge's task cap, but a hinted task is always listed (#2960).
+    const ctx = buildCtx({
+      force: true, nowMs: 1_720_100_000_000, tasks,
+      infraLlm: sentJudge(() => [{ title: 'Follow up with Alice', verdict: 'done' }]).infraLlm,
+    });
 
     const result = await handler.execute(ctx);
     expect(result.success).toBe(true);
@@ -828,6 +917,7 @@ describe('CeoInboxSentObserveHandler', () => {
     const ctx = buildCtx({
       force: true,
       nowMs: 1_720_100_000_000,
+      infraLlm: sentJudge(() => [{ title: 'Follow up with Alice', verdict: 'done' }]).infraLlm,
       tasks: [
         {
           id: 'task-ceo-1',
@@ -918,6 +1008,7 @@ describe('CeoInboxSentObserveHandler', () => {
     const ctx = buildCtx({
       force: true,
       nowMs: 1_720_100_000_000,
+      infraLlm: sentJudge(() => [{ title: 'Follow up with Alice', verdict: 'done' }]).infraLlm,
       tasks: [
         {
           id: 'task-ceo-1',
@@ -2332,9 +2423,46 @@ describe('#2474 Curia sends from the principal mailbox are not the principal\'s 
     expect(raw === undefined ? [] : JSON.parse(raw)).not.toContain('draft-1');
   });
 
-  it('a ledger read failure logs a warning and the run still observes', async () => {
+  it('a send in the ledger never reaches the sent judge (#2960)', async () => {
+    const curia = { ...base, id: 'msg-curia', subject: 'Curia wrote this', snippet: 'Sent on your behalf.', date: AT_SEC + 86_400 };
+    const own = { ...base, id: 'msg-own', thread_id: 'thread-2', subject: 'The principal wrote this', snippet: 'Hi Alice.', date: AT_SEC + 86_500 };
+    mockFetch.mockImplementation(async (url: Parameters<typeof fetch>[0]) => {
+      if (String(url).includes('/messages?')) return new Response(JSON.stringify({ data: [own, curia] }), { status: 200 });
+      throw new Error(`unexpected ${String(url)}`);
+    });
+    const { infraLlm, extract } = sentJudge(() => []);
+    const ctx = buildCtx({
+      force: true, nowMs: 1_721_000_000_000, infraLlm,
+      snapshots: [ledgerDoc({ messageId: 'msg-curia', threadId: 'other-thread' })],
+      tasks: [{ id: 'task-hello', title: 'Say hello to Alice', description: null, tags: [], priority: 50 }],
+    });
+
+    await handler.execute(ctx);
+
+    const prompts = judgePrompts(extract);
+    expect(prompts).toHaveLength(1);
+    expect(promptLines(prompts[0]!, 'S')).toHaveLength(1);
+    expect(prompts[0]).toContain('The principal wrote this');
+    expect(prompts[0]).not.toContain('Curia wrote this');
+  });
+
+  // Voice and shadow fail open; the task loops fail closed and hold the watermark (#2960).
+  it('a ledger read failure skips task matching and holds the watermark, while voice and shadow still run', async () => {
     serve('msg-principal', AT_SEC + 3600);
-    const ctx = buildCtx({ force: true, nowMs: 1_721_000_000_000, snapshots: [voiceSnapshot], tasks: [] });
+    const { infraLlm, extract } = sentJudge(
+      () => [{ title: 'Say hello to Alice', verdict: 'done' }],
+      () => '[{"source_message_id":"src-1","same_decision":true,"reason":"same"}]',
+    );
+    const ctx = buildCtx({
+      force: true, nowMs: 1_721_000_000_000, infraLlm, withActionLogRepo: true,
+      snapshots: [voiceSnapshot, {
+        path: shadowDraftPath('src-1'),
+        type: SHADOW_DOC_TYPE,
+        frontmatter: { source_message_id: 'src-1', thread_id: 'thread-1', subject: 'Re: Hello', recipients: ['alice@example.com'], created_at: AT_ISO },
+        body: 'shadow',
+      }],
+      tasks: [{ id: 'task-hello', title: 'Say hello to Alice', description: null, tags: [], priority: 50, refs: [{ kind: 'thread', id: 'thread-1' }, { kind: 'draft', id: 'draft-gone' }] }],
+    });
     const real = ctx.workingDocs!.listByPrefix;
     ctx.workingDocs!.listByPrefix = vi.fn(async (prefix: string) => {
       if (prefix.startsWith('/scratch/principal-mailbox-sends')) throw new Error('db down');
@@ -2342,7 +2470,11 @@ describe('#2474 Curia sends from the principal mailbox are not the principal\'s 
     });
     const result = await handler.execute(ctx);
     expect(result.success).toBe(true);
-    expect((result as { data: { draft_matches: number } }).data.draft_matches).toBe(1);
+    const d = (result as { data: Record<string, unknown> }).data;
+    expect(d).toMatchObject({ draft_matches: 1, shadow_reconciled: 1, task_candidates: 0, drafts_gone: 0, ledger_unreadable: true, watermark_held: true, watermark_advanced_to: null });
+    expect(judgePrompts(extract)).toHaveLength(0);
+    expect(ctx.__mem.__values.has(COMPLETION_CANDIDATES_KEY)).toBe(false);
+    expect(mockFetch.mock.calls.some((c: unknown[]) => String(c[0]).includes('/drafts/'))).toBe(false);
     expect(ctx.log.warn).toHaveBeenCalled();
   });
 });
@@ -2499,9 +2631,10 @@ describe('CeoInboxSentObserveHandler — independent state per mailbox (#2475, D
   });
 });
 
-// #2920: a send finds the task by the draft or thread the task references, then by meaning (a
-// fast-tier judge, ask-only, best-effort); a draft a task waits on that leaves Drafts unsent asks.
-describe('CeoInboxSentObserveHandler task refs, meaning and draft-gone (#2920)', () => {
+// #2920, #2960: a send's ref and word matches become hints, and a fast-tier judge decides every
+// (send, task) pair; only a confident verdict queues a candidate. A draft a task waits on that
+// leaves Drafts unsent still asks.
+describe('CeoInboxSentObserveHandler task refs, judge and draft-gone (#2920, #2960)', () => {
   let handler: CeoInboxSentObserveHandler;
   let mockFetch: ReturnType<typeof vi.spyOn>;
   const SENT_AT = 1_720_000_300;
@@ -2541,8 +2674,11 @@ describe('CeoInboxSentObserveHandler task refs, meaning and draft-gone (#2920)',
     };
   }
 
-  const candidates = (ctx: ReturnType<typeof buildCtx>): Record<string, { confidence: string; reason: string; messageId: string }> =>
+  const candidates = (ctx: ReturnType<typeof buildCtx>): Record<string, { confidence: string; reason: string; messageId: string; kind?: string; change?: Record<string, unknown> }> =>
     JSON.parse(ctx.__mem.__values.get(COMPLETION_CANDIDATES_KEY) ?? '{}');
+  const asked = (ctx: ReturnType<typeof buildCtx>): string[] => JSON.parse(ctx.__mem.__values.get(ASKED_TASK_IDS_KEY) ?? '[]');
+  /** A judge that calls every listed send `done` for the task titled `title`. */
+  const doneFor = (title: string) => sentJudge(() => [{ title, verdict: 'done' }]);
   const data = (r: unknown) => (r as { data: Record<string, unknown> }).data;
 
   beforeEach(() => {
@@ -2552,44 +2688,47 @@ describe('CeoInboxSentObserveHandler task refs, meaning and draft-gone (#2920)',
   afterEach(() => mockFetch.mockRestore());
 
   // The incident: the task named neither the bank nor the draft in its title or description.
-  it('a send from a draft a waiting task references asks, and never auto-completes', async () => {
-    // The draft has left Drafts, but that is also what a deleted draft looks like: no proof of a send.
-    route([sent('msg-wire', 't-wire', 'Wire request', 'payments@bank.example', 'Please send the wire.')], { 'draft-wire': 404 });
+  it('a send from a draft a waiting task references reaches the judge with the task as a hint', async () => {
+    route([sent('msg-wire', 't-wire', 'Wire request', 'payments@bank.example', 'Please send the wire.')]);
+    const { infraLlm, extract } = doneFor('Pay the contractor');
     const ctx = buildCtx({
-      force: true, nowMs: 1_720_100_000_000,
+      force: true, nowMs: 1_720_100_000_000, infraLlm,
       snapshots: [snapshot('draft-wire', 't-wire', 'payments@bank.example')],
       tasks: [{ id: 'task-pay', title: 'Pay the contractor', description: null, tags: [], priority: 50, status: 'waiting', refs: [{ kind: 'draft', id: 'draft-wire' }] }],
     });
 
     const result = await handler.execute(ctx);
 
-    expect(data(result)).toMatchObject({ task_candidates: 1, ref_candidates: 1 });
-    expect(candidates(ctx)['task-pay']).toMatchObject({ confidence: 'low', reason: 'draft-ref', messageId: 'msg-wire' });
+    expect(promptLines(judgePrompts(extract)[0]!, 'S')[0]).toContain('likely related: T1');
+    expect(data(result)).toMatchObject({ task_candidates: 1, ref_candidates: 1, judge_candidates: 1, judge_failed: 0 });
+    expect(candidates(ctx)['task-pay']).toMatchObject({ confidence: 'high', kind: 'done', messageId: 'msg-wire' });
   });
 
-  // A separate reply on the draft's thread pairs with the draft too; while the draft is still in
-  // Drafts the send was not it, so it must not be able to auto-complete the task.
-  it('only asks when the task\'s draft is still in Drafts', async () => {
-    route([sent('msg-reply', 't-wire', 'Re: Wire request', 'payments@bank.example', 'Got it, will look tonight.')], { 'draft-wire': 200 });
+  // A separate reply on the draft's thread pairs with the draft too: the judge reads what it says.
+  it('a reply that pairs with a task\'s draft queues nothing when the judge finds it settles nothing', async () => {
+    route([sent('msg-reply', 't-wire', 'Re: Wire request', 'payments@bank.example', 'Got it, will look tonight.')]);
+    const { infraLlm, extract } = sentJudge(() => []);
     const ctx = buildCtx({
-      force: true, nowMs: 1_720_100_000_000,
+      force: true, nowMs: 1_720_100_000_000, infraLlm,
       snapshots: [snapshot('draft-wire', 't-wire', 'payments@bank.example')],
       tasks: [{ id: 'task-pay', title: 'Pay the contractor', description: null, tags: [], priority: 50, refs: [{ kind: 'draft', id: 'draft-wire' }] }],
     });
 
-    await handler.execute(ctx);
+    const result = await handler.execute(ctx);
 
-    expect(candidates(ctx)['task-pay']).toMatchObject({ confidence: 'low', reason: 'thread-ref' });
+    expect(judgePrompts(extract)).toHaveLength(1);
+    expect(candidates(ctx)).toEqual({});
+    expect(data(result)).toMatchObject({ watermark_held: false });
   });
 
-  // The title overlaps the send by words, so the word matcher would raise it if the wait did not
-  // cover it too; the meaning judge must not be handed the task either.
+  // The title overlaps the send by words, so the word matcher would hint it if the wait did not
+  // hold the send back; the judge must not be handed the send at all.
   it('waits, without asking, while the task\'s other draft is unsent', async () => {
     route([sent('msg-wire', 't-wire', 'Wire request', 'payments@bank.example', 'Please send the wire.')], { 'draft-wire': 404, 'draft-other': 200 });
-    const extract = vi.fn(async () => ({ ok: true as const, text: '[{"email": "S1", "task": "T1"}]' }));
+    const { infraLlm, extract } = doneFor('Wire request: please send the wire');
     const ctx = buildCtx({
       force: true, nowMs: 1_720_100_000_000,
-      infraLlm: { classify: vi.fn(), extract } as unknown as InfraLlm,
+      infraLlm,
       snapshots: [snapshot('draft-wire', 't-wire', 'payments@bank.example')],
       tasks: [{ id: 'task-pay', title: 'Wire request: please send the wire', description: null, tags: [], priority: 50, refs: [{ kind: 'draft', id: 'draft-wire' }, { kind: 'draft', id: 'draft-other' }] }],
     });
@@ -2608,18 +2747,20 @@ describe('CeoInboxSentObserveHandler task refs, meaning and draft-gone (#2920)',
       sent('msg-reply', 't-a', 'Re: Wire request', 'a@bank.example', 'Got it, will look tonight.'),
       sent('msg-b', 't-b', 'Wire request', 'b@bank.example', 'Please send the wire.'),
     ], { 'draft-a': 200, 'draft-b': 404 });
+    const { infraLlm, extract } = doneFor('Pay the contractor');
     const ctx = buildCtx({
-      force: true, nowMs: 1_720_100_000_000,
+      force: true, nowMs: 1_720_100_000_000, infraLlm,
       snapshots: [snapshot('draft-a', 't-a', 'a@bank.example'), snapshot('draft-b', 't-b', 'b@bank.example')],
       tasks: [{ id: 'task-pay', title: 'Pay the contractor', description: null, tags: [], priority: 50, refs: [{ kind: 'draft', id: 'draft-a' }, { kind: 'draft', id: 'draft-b' }] }],
     });
 
     await handler.execute(ctx);
 
-    // B's send is held back while A is unsent; the only question is the low thread-ref one about the
-    // reply itself (B is sent, so one draft is unsent: a reply on the thread still only asks).
-    expect(Object.values(candidates(ctx)).map((c) => c.messageId)).not.toContain('msg-b');
-    expect(candidates(ctx)['task-pay']).toMatchObject({ confidence: 'low', reason: 'thread-ref', messageId: 'msg-reply' });
+    // B's send is held back while A is unsent, so only the reply reaches the judge.
+    const sends = promptLines(judgePrompts(extract)[0]!, 'S');
+    expect(sends).toHaveLength(1);
+    expect(sends[0]).toContain('Got it, will look tonight.');
+    expect(candidates(ctx)['task-pay']).toMatchObject({ confidence: 'high', messageId: 'msg-reply' });
   });
 
   // The other draft belongs to another mailbox: its send evidence is not this pass's to see, so it
@@ -2628,52 +2769,59 @@ describe('CeoInboxSentObserveHandler task refs, meaning and draft-gone (#2920)',
     route([sent('msg-b', 't-b', 'Wire request', 'b@bank.example', 'Please send the wire.')], { 'draft-b': 404 });
     const ctx = buildCtx({
       force: true, nowMs: 1_720_100_000_000,
+      infraLlm: doneFor('Pay the contractor').infraLlm,
       snapshots: [snapshot('draft-b', 't-b', 'b@bank.example')],
       tasks: [{ id: 'task-pay', title: 'Pay the contractor', description: null, tags: [], priority: 50, refs: [{ kind: 'draft', id: 'draft-a', mailbox: 'personal' }, { kind: 'draft', id: 'draft-b', mailbox: 'work' }] }],
     });
 
     await handler.execute(ctx);
 
-    expect(candidates(ctx)['task-pay']).toMatchObject({ reason: 'draft-ref', messageId: 'msg-b' });
+    expect(candidates(ctx)['task-pay']).toMatchObject({ confidence: 'high', messageId: 'msg-b' });
   });
 
   // The send did not come from the task's draft (no snapshot pairing), so the draft still sitting
-  // in Drafts must not hold the task back from the word matcher.
-  it('still asks by words for a hand-written send while the task\'s only draft sits in Drafts', async () => {
+  // in Drafts must not hold the send back from the judge.
+  it('judges a hand-written send while the task\'s only draft sits in Drafts', async () => {
     route([sent('msg-own', 't-own', 'Wire request', 'payments@bank.example', 'Please send the wire.')], { 'draft-wire': 200 });
+    const { infraLlm, extract } = doneFor('Wire request: please send the wire');
     const ctx = buildCtx({
-      force: true, nowMs: 1_720_100_000_000,
+      force: true, nowMs: 1_720_100_000_000, infraLlm,
       tasks: [{ id: 'task-pay', title: 'Wire request: please send the wire', description: null, tags: [], priority: 50, refs: [{ kind: 'draft', id: 'draft-wire' }] }],
     });
 
     await handler.execute(ctx);
 
-    expect(candidates(ctx)['task-pay']).toMatchObject({ confidence: 'low', messageId: 'msg-own' });
+    // The word match is a hint.
+    expect(promptLines(judgePrompts(extract)[0]!, 'S')[0]).toContain('likely related: T1');
+    expect(candidates(ctx)['task-pay']).toMatchObject({ confidence: 'high', messageId: 'msg-own' });
   });
 
-  // The newest send comes first in the window: it must see the older draft as sent, and be the one
-  // the question names.
-  it('two drafts of one task sent between polls ask about the newest send', async () => {
+  // The newest send comes first in the window: it must see the older draft as sent. Both are judged
+  // done, and the newest send's verdict wins.
+  it('two drafts of one task sent between polls, both judged done, queue the newest send', async () => {
     const older = { ...sent('msg-a', 't-a', 'Wire request', 'a@bank.example', 'Please send the wire.'), date: SENT_AT - 100 };
     const newer = { ...sent('msg-b', 't-b', 'Wire request', 'b@bank.example', 'Please send the wire.'), date: SENT_AT };
     route([newer, older], { 'draft-a': 404, 'draft-b': 404 });
+    const { infraLlm, extract } = doneFor('Pay the contractor');
     const ctx = buildCtx({
-      force: true, nowMs: 1_720_100_000_000,
+      force: true, nowMs: 1_720_100_000_000, infraLlm,
       snapshots: [snapshot('draft-a', 't-a', 'a@bank.example'), snapshot('draft-b', 't-b', 'b@bank.example')],
       tasks: [{ id: 'task-pay', title: 'Pay the contractor', description: null, tags: [], priority: 50, refs: [{ kind: 'draft', id: 'draft-a' }, { kind: 'draft', id: 'draft-b' }] }],
     });
 
-    await handler.execute(ctx);
+    const result = await handler.execute(ctx);
 
-    expect(candidates(ctx)['task-pay']).toMatchObject({ reason: 'draft-ref', messageId: 'msg-b' });
+    expect(promptLines(judgePrompts(extract)[0]!, 'S')).toHaveLength(2);
+    expect(data(result)).toMatchObject({ task_candidates: 1 });
+    expect(candidates(ctx)['task-pay']).toMatchObject({ kind: 'done', messageId: 'msg-b' });
   });
 
-  it('a hand-written reply on a thread whose task has two unsent drafts never reaches the meaning judge', async () => {
+  it('a hand-written reply on a thread whose task has two unsent drafts never reaches the judge', async () => {
     route([sent('msg-q3', 't-q3', 'Q3 figures', 'finance@example.com', 'Attached are the Q3 figures.')], { 'draft-fin': 200, 'draft-legal': 200 });
-    const extract = vi.fn(async () => ({ ok: true as const, text: '[{"email": "S1", "task": "T1"}]' }));
+    const { infraLlm, extract } = doneFor('Share Q3 figures');
     const ctx = buildCtx({
       force: true, nowMs: 1_720_100_000_000,
-      infraLlm: { classify: vi.fn(), extract } as unknown as InfraLlm,
+      infraLlm,
       tasks: [{ id: 'task-q3', title: 'Share Q3 figures', description: null, tags: [], priority: 50, refs: [{ kind: 'thread', id: 't-q3' }, { kind: 'draft', id: 'draft-fin' }, { kind: 'draft', id: 'draft-legal' }] }],
     });
 
@@ -2734,7 +2882,7 @@ describe('CeoInboxSentObserveHandler task refs, meaning and draft-gone (#2920)',
     expect(ctx.log.warn).toHaveBeenCalledWith({ taskId: 'task-pay' }, expect.stringContaining('ran past the deadline'));
   });
 
-  it('a stalled meaning call is a failed call, not a held run', async () => {
+  it('a judge call that passes the tool deadline holds the watermark and logs at error', async () => {
     route([sent('msg-m', 't-m', 'Quarterly numbers', 'cfo@example.com', 'Attached are the Q3 figures.')]);
     const extract = vi.fn(() => new Promise<never>(() => undefined));
     const built = buildCtx({
@@ -2746,46 +2894,54 @@ describe('CeoInboxSentObserveHandler task refs, meaning and draft-gone (#2920)',
 
     const result = await handler.execute(ctx);
 
-    expect(data(result)).toMatchObject({ meaning_failed: 1, meaning_candidates: 0, watermark_held: false });
+    expect(data(result)).toMatchObject({ judge_failed: 1, judge_candidates: 0, watermark_held: true, watermark_advanced_to: null });
+    expect(ctx.log.error).toHaveBeenCalledWith(expect.anything(), expect.stringContaining('time budget'));
   });
 
-  it('a send on a thread a task references only asks', async () => {
-    route([sent('msg-r', 't-call', 'Re: times', 'desk@provider.example', 'Tuesday at 2 works.')]);
+  // AC 3: a short reply shares no words with the task; the task's thread ref makes it a hint.
+  it('a short reply on a task\'s thread is hinted to the judge, and a confident done queues it', async () => {
+    route([sent('msg-r', 't-venue', 'Re: options', 'desk@venue.example', 'Done, sent it over')]);
+    const { infraLlm, extract } = doneFor('Book the venue for the offsite');
     const ctx = buildCtx({
-      force: true, nowMs: 1_720_100_000_000,
-      tasks: [{ id: 'task-call', title: 'Book the call', description: null, tags: [], priority: 50, refs: [{ kind: 'thread', id: 't-call' }] }],
+      force: true, nowMs: 1_720_100_000_000, infraLlm,
+      tasks: [
+        { id: 'task-other', title: 'Renew the parking pass', description: null, tags: [], priority: 60 },
+        { id: 'task-venue', title: 'Book the venue for the offsite', description: null, tags: [], priority: 50, refs: [{ kind: 'thread', id: 't-venue' }] },
+      ],
     });
 
     await handler.execute(ctx);
 
-    expect(candidates(ctx)['task-call']).toMatchObject({ confidence: 'low', reason: 'thread-ref' });
+    const prompt = judgePrompts(extract)[0]!;
+    expect(promptLines(prompt, 'S')[0]).toContain(`likely related: ${taskLabel(prompt, 'Book the venue for the offsite')}`);
+    expect(promptLines(prompt, 'S')[0]).not.toContain(taskLabel(prompt, 'Renew the parking pass'));
+    expect(candidates(ctx)['task-venue']).toMatchObject({ confidence: 'high', kind: 'done', messageId: 'msg-r' });
   });
 
-  it('a send nothing else matched is judged by meaning on the fast tier, and only asks', async () => {
+  it('a send nothing matched is judged on the fast tier against every listed task', async () => {
     route([sent('msg-m', 't-m', 'Quarterly numbers', 'cfo@example.com', 'Attached are the Q3 figures you asked for.')]);
-    const extract = vi.fn(async () => ({ ok: true as const, text: '[{"email": "S1", "task": "T1"}]' }));
+    const { infraLlm, extract } = doneFor('Get finance their Q3 data');
     const ctx = buildCtx({
-      force: true, nowMs: 1_720_100_000_000,
-      infraLlm: { classify: vi.fn(), extract } as unknown as InfraLlm,
+      force: true, nowMs: 1_720_100_000_000, infraLlm,
       tasks: [{ id: 'task-q3', title: 'Get finance their Q3 data', description: null, tags: [], priority: 50 }],
     });
 
     const result = await handler.execute(ctx);
 
     expect(extract).toHaveBeenCalledWith(expect.stringContaining('"Quarterly numbers"'), { tier: 'fast' });
-    expect(data(result)).toMatchObject({ meaning_candidates: 1, meaning_failed: 0 });
-    expect(candidates(ctx)['task-q3']).toMatchObject({ confidence: 'low', reason: 'meaning', messageId: 'msg-m' });
+    expect(promptLines(judgePrompts(extract)[0]!, 'S')[0]).not.toContain('likely related');
+    expect(data(result)).toMatchObject({ judge_candidates: 1, judge_failed: 0 });
+    expect(candidates(ctx)['task-q3']).toMatchObject({ confidence: 'high', messageId: 'msg-m' });
   });
 
-  // A reply on a task's thread after that task was asked about must not go to the judge with its
-  // own task left out: the judge would pick a merely related one.
-  it('does not send the judge a send that matches an already-asked task by ref', async () => {
+  // A task already asked about (a queued done, or a pending draft-gone question) is not listed.
+  it('does not list an already-asked task, even for a send on its thread', async () => {
     route([sent('msg-r2', 't-call', 'Re: times', 'desk@provider.example', 'Confirmed for Tuesday.')]);
-    const extract = vi.fn(async () => ({ ok: true as const, text: '[{"email": "S1", "task": "T1"}]' }));
+    const { infraLlm, extract } = sentJudge(() => []);
     const ctx = buildCtx({
       force: true, nowMs: 1_720_100_000_000,
       seed: { [ASKED_TASK_IDS_KEY]: JSON.stringify(['task-call']) },
-      infraLlm: { classify: vi.fn(), extract } as unknown as InfraLlm,
+      infraLlm,
       tasks: [
         { id: 'task-call', title: 'Book the call', description: null, tags: [], priority: 50, refs: [{ kind: 'thread', id: 't-call' }] },
         { id: 'task-form', title: 'Send the provider the intake form', description: null, tags: [], priority: 50 },
@@ -2794,22 +2950,191 @@ describe('CeoInboxSentObserveHandler task refs, meaning and draft-gone (#2920)',
 
     await handler.execute(ctx);
 
-    expect(extract).not.toHaveBeenCalled();
+    const prompt = judgePrompts(extract)[0]!;
+    expect(promptLines(prompt, 'T')).toHaveLength(1);
+    expect(prompt).not.toContain('Book the call');
     expect(candidates(ctx)).toEqual({});
   });
 
-  it('a failed meaning call matches nothing and does not hold the watermark', async () => {
+  it.each([
+    ['returns an error', vi.fn(async () => ({ ok: false as const, error: 'provider down' }))],
+    ['rejects', vi.fn(async () => { throw new Error('socket hang up'); })],
+    ['returns an unparseable answer', vi.fn(async () => ({ ok: true as const, text: 'I could not decide.' }))],
+  ])('a judge call that %s queues nothing, holds the watermark and logs at error', async (_label, extract) => {
     route([sent('msg-m', 't-m', 'Quarterly numbers', 'cfo@example.com', 'Attached are the Q3 figures.')]);
     const ctx = buildCtx({
       force: true, nowMs: 1_720_100_000_000,
-      infraLlm: { classify: vi.fn(), extract: vi.fn(async () => ({ ok: false as const, error: 'provider down' })) } as unknown as InfraLlm,
+      infraLlm: { classify: vi.fn(), extract } as unknown as InfraLlm,
       tasks: [{ id: 'task-q3', title: 'Get finance their Q3 data', description: null, tags: [], priority: 50 }],
     });
 
     const result = await handler.execute(ctx);
 
-    expect(data(result)).toMatchObject({ meaning_failed: 1, meaning_candidates: 0, watermark_held: false, watermark_advanced_to: SENT_AT + 1 });
+    expect(data(result)).toMatchObject({ judge_failed: 1, judge_candidates: 0, watermark_held: true, watermark_advanced_to: null });
     expect(candidates(ctx)).toEqual({});
+    expect(ctx.log.error).toHaveBeenCalled();
+  });
+
+  // Review Focus 5: one failed chunk means no candidates from any chunk this run.
+  it('one failed chunk out of two queues nothing from the chunk that succeeded', async () => {
+    const msgs = Array.from({ length: 9 }, (_, i) => ({ ...sent(`msg-${i}`, `t-${i}`, `Note ${i}`, 'cfo@example.com', `Item ${i}.`), date: SENT_AT - i }));
+    route(msgs);
+    const good = sentJudge(() => [{ title: 'Get finance their Q3 data', verdict: 'done' }]);
+    let calls = 0;
+    const extract = vi.fn(async (prompt: string) => {
+      calls += 1;
+      if (calls === 2) return { ok: true as const, text: 'not json' };
+      return good.infraLlm.extract(prompt, { tier: 'fast' });
+    });
+    const ctx = buildCtx({
+      force: true, nowMs: 1_720_100_000_000,
+      infraLlm: { classify: vi.fn(), extract } as unknown as InfraLlm,
+      tasks: [{ id: 'task-q3', title: 'Get finance their Q3 data', description: null, tags: [], priority: 50 }],
+    });
+
+    const result = await handler.execute(ctx);
+
+    expect(extract).toHaveBeenCalledTimes(2);
+    expect(data(result)).toMatchObject({ task_candidates: 0, watermark_held: true });
+    expect(candidates(ctx)).toEqual({});
+    expect(ctx.log.error).toHaveBeenCalled();
+  });
+
+  // AC 1: waiting and blocked tasks are judged like any other.
+  it('replies resolving a waiting and a blocked task each queue a high done candidate', async () => {
+    route([
+      sent('msg-lease', 't-lease', 'Signed lease', 'landlord@example.com', 'Here is the countersigned copy.'),
+      { ...sent('msg-deck', 't-deck', 'Board deck', 'board@example.com', 'Final version attached.'), date: SENT_AT - 10 },
+    ]);
+    const { infraLlm } = sentJudge((line) => line.includes('Signed lease')
+      ? [{ title: 'Return the signed lease', verdict: 'done' }]
+      : [{ title: 'Send the board deck', verdict: 'done' }]);
+    const ctx = buildCtx({
+      force: true, nowMs: 1_720_100_000_000, infraLlm,
+      tasks: [
+        { id: 'task-lease', title: 'Return the signed lease', description: null, tags: [], priority: 50, status: 'waiting' },
+        { id: 'task-deck', title: 'Send the board deck', description: null, tags: [], priority: 50, status: 'blocked' },
+      ],
+    });
+
+    await handler.execute(ctx);
+
+    expect(candidates(ctx)['task-lease']).toMatchObject({ confidence: 'high', kind: 'done', messageId: 'msg-lease' });
+    expect(candidates(ctx)['task-deck']).toMatchObject({ confidence: 'high', kind: 'done', messageId: 'msg-deck' });
+    expect(asked(ctx)).toEqual(expect.arrayContaining(['task-lease', 'task-deck']));
+  });
+
+  // AC 2: Curia's follow-ups are judged; its other tasks are never listed.
+  it('judges a Curia follow-up, and never lists a Curia task without the follow-up tag', async () => {
+    route([sent('msg-dana', 't-dana', 'Contract', 'dana@example.com', 'Signed and returned.')]);
+    const { infraLlm, extract } = doneFor('Chase Dana for the contract');
+    const ctx = buildCtx({
+      force: true, nowMs: 1_720_100_000_000, infraLlm,
+      tasks: [
+        { id: 'task-fu', title: 'Chase Dana for the contract', description: null, tags: ['inbox-follow-up'], priority: 50, owner: 'curia', status: 'waiting' },
+        { id: 'task-prep', title: 'Prep for the Dana meeting', description: null, tags: ['meeting-prep'], priority: 50, owner: 'curia' },
+      ],
+    });
+
+    await handler.execute(ctx);
+
+    const prompt = judgePrompts(extract)[0]!;
+    expect(prompt).toContain('owner curia, title "Chase Dana for the contract"');
+    expect(prompt).not.toContain('Prep for the Dana meeting');
+    expect(ctx.taskRepo!.listAllTasks).toHaveBeenCalledWith(expect.objectContaining({ owner: 'curia', tag: 'inbox-follow-up' }));
+    expect(candidates(ctx)['task-fu']).toMatchObject({ confidence: 'high', kind: 'done' });
+  });
+
+  it.each([
+    ['an unconfident verdict', [{ title: 'Get finance their Q3 data', verdict: 'done' as const, confident: false }]],
+    ['an empty task list', []],
+  ])('%s queues nothing', async (_label, verdicts) => {
+    route([sent('msg-m', 't-m', 'Quarterly numbers', 'cfo@example.com', 'Attached are the Q3 figures.')]);
+    const ctx = buildCtx({
+      force: true, nowMs: 1_720_100_000_000,
+      infraLlm: sentJudge(() => verdicts).infraLlm,
+      tasks: [{ id: 'task-q3', title: 'Get finance their Q3 data', description: null, tags: [], priority: 50 }],
+    });
+
+    const result = await handler.execute(ctx);
+
+    expect(candidates(ctx)).toEqual({});
+    expect(asked(ctx)).not.toContain('task-q3');
+    expect(data(result)).toMatchObject({ watermark_held: false, watermark_advanced_to: SENT_AT + 1 });
+  });
+
+  it('a changed verdict queues a changed candidate and leaves the task un-asked; a done one is asked', async () => {
+    route([
+      sent('msg-move', 't-move', 'Offsite', 'team@example.com', 'Moving the offsite to March 1.'),
+      { ...sent('msg-fig', 't-fig', 'Quarterly numbers', 'cfo@example.com', 'Attached are the Q3 figures.'), date: SENT_AT - 10 },
+    ]);
+    const { infraLlm } = sentJudge((line) => line.includes('Offsite')
+      ? [{ title: 'Plan the offsite', verdict: 'changed', reason: 'moved', change: { due_at: '2027-03-01T17:00:00Z' } }]
+      : [{ title: 'Get finance their Q3 data', verdict: 'done' }]);
+    const ctx = buildCtx({
+      force: true, nowMs: 1_720_100_000_000, infraLlm,
+      tasks: [
+        { id: 'task-offsite', title: 'Plan the offsite', description: null, tags: [], priority: 50, dueAt: '2027-02-01T17:00:00.000Z' },
+        { id: 'task-q3', title: 'Get finance their Q3 data', description: null, tags: [], priority: 50 },
+      ],
+    });
+
+    await handler.execute(ctx);
+
+    expect(candidates(ctx)['task-offsite']).toEqual({
+      messageId: 'msg-move',
+      confidence: 'high',
+      kind: 'changed',
+      change: { dueAt: '2027-03-01T17:00:00.000Z' },
+      reason: 'judge:changed: moved',
+      sentAt: new Date(SENT_AT * 1000).toISOString(),
+      subject: 'Offsite',
+      recipients: ['team@example.com'],
+      taskTitle: 'Plan the offsite',
+    });
+    expect(asked(ctx)).toContain('task-q3');
+    expect(asked(ctx)).not.toContain('task-offsite');
+  });
+
+  // Review Focus 1 (observe half): done beats changed, whichever send is newer.
+  it('a newer changed and an older done on one task queue the done', async () => {
+    route([
+      sent('msg-new', 't-1', 'Offsite', 'team@example.com', 'Pushing it a week.'),
+      { ...sent('msg-old', 't-2', 'Offsite booked', 'team@example.com', 'Venue is booked.'), date: SENT_AT - 100 },
+    ]);
+    const { infraLlm } = sentJudge((line) => line.includes('Pushing')
+      ? [{ title: 'Plan the offsite', verdict: 'changed', change: { status: 'cancelled' } }]
+      : [{ title: 'Plan the offsite', verdict: 'done' }]);
+    const ctx = buildCtx({
+      force: true, nowMs: 1_720_100_000_000, infraLlm,
+      tasks: [{ id: 'task-offsite', title: 'Plan the offsite', description: null, tags: [], priority: 50 }],
+    });
+
+    await handler.execute(ctx);
+
+    expect(candidates(ctx)['task-offsite']).toMatchObject({ kind: 'done', messageId: 'msg-old' });
+  });
+
+  it('lists the principal\'s tasks first, caps the list, and always lists a hinted task', async () => {
+    route([sent('msg-x', 't-hinted', 'Re: status', 'someone@example.com', 'Thanks!')]);
+    const ceoTasks = Array.from({ length: 30 }, (_, i) => ({ id: `ceo-${i}`, title: `Principal item ${i}`, description: null, tags: [], priority: 50 }));
+    const curiaTasks = Array.from({ length: 30 }, (_, i) => ({
+      id: `fu-${i}`, title: `Follow-up item ${i}`, description: null, tags: ['inbox-follow-up'], priority: 50, owner: 'curia',
+      ...(i === 29 ? { refs: [{ kind: 'thread' as const, id: 't-hinted' }] } : {}),
+    }));
+    const { infraLlm, extract } = sentJudge(() => []);
+    // Curia's tasks first in the input: the handler must still list the principal's first.
+    const ctx = buildCtx({ force: true, nowMs: 1_720_100_000_000, infraLlm, tasks: [...curiaTasks, ...ceoTasks] });
+
+    await handler.execute(ctx);
+
+    const prompt = judgePrompts(extract)[0]!;
+    const taskLines = promptLines(prompt, 'T');
+    expect(taskLines).toHaveLength(MAX_JUDGE_TASKS + 1);
+    expect(taskLines.slice(0, 30).every((l) => l.includes('owner ceo'))).toBe(true);
+    expect(taskLines.slice(30).every((l) => l.includes('owner curia'))).toBe(true);
+    expect(taskLines[MAX_JUDGE_TASKS]).toContain('Follow-up item 29');
+    expect(promptLines(prompt, 'S')[0]).toContain(`likely related: T${MAX_JUDGE_TASKS + 1}`);
   });
 
   it('a referenced draft gone from Drafts asks, and its ref is dropped once the question is saved', async () => {
