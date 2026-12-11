@@ -1024,12 +1024,13 @@ describe('EmailReplyHandler open tasks (#2920)', () => {
 
   it('reports an open task on the replied thread or message', async () => {
     const task = { id: 'task-c', title: 'Book the call', owner: 'ceo', status: 'waiting', progress: { notes: [] } };
-    const listTasks = vi.fn(async ({ ref }: { ref: { kind: string; id: string } }) => (ref.kind === 'thread' ? [task] : []));
+    const msgTask = { ...task, id: 'task-m', title: 'Confirm the room' };
+    const listTasks = vi.fn(async ({ ref }: { ref: { kind: string; id: string } }) => (ref.kind === 'thread' ? [task] : [msgTask]));
     const result = await new EmailReplyHandler().execute(ctxWithTasks(listTasks, { success: true, messageId: 'm-2' }));
 
     expect(listTasks).toHaveBeenCalledWith(expect.objectContaining({ ref: { kind: 'message', id: 'nylas-msg-1' } }));
     expect(listTasks).toHaveBeenCalledWith(expect.objectContaining({ ref: { kind: 'thread', id: 't-orig' } }));
-    expect(result).toMatchObject({ success: true, data: { message_id: 'm-2', open_tasks: [{ task_id: 'task-c' }] } });
+    expect(result).toMatchObject({ success: true, data: { message_id: 'm-2', open_tasks: [{ task_id: 'task-m' }, { task_id: 'task-c' }] } });
   });
 
   it.each([

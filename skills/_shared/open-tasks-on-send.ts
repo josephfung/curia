@@ -29,9 +29,16 @@ export const OPEN_TASKS_NOTE =
 // escapes so the source holds no literal separator.
 const UNSAFE_TEXT = new RegExp('[\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]+', 'g');
 
-/** One line, no control characters or Unicode line/paragraph separators: stored text can't fake structure. */
-function flatten(text: string): string {
-  return text.replace(UNSAFE_TEXT, ' ').trim();
+// Stored titles and notes run to thousands of characters. The agent needs the gist, and an
+// uncapped list could push a send result past skillOutput.maxLength, which turns it into a
+// string and drops the `to` the dispatcher's reply lock reads.
+const MAX_TITLE_CHARS = 200;
+const MAX_NOTE_CHARS = 300;
+
+/** One line, no control characters or Unicode line/paragraph separators, at most `max` characters: stored text can't fake structure or flood the result. */
+function flatten(text: string, max: number): string {
+  const flat = text.replace(UNSAFE_TEXT, ' ').trim();
+  return flat.length > max ? `${flat.slice(0, max)}…` : flat;
 }
 
 /**
@@ -60,10 +67,10 @@ export interface OpenTaskSummary {
 function summarize(row: TaskListRow): OpenTaskSummary {
   const notes = Array.isArray(row.progress.notes) ? row.progress.notes : [];
   const last = notes.length > 0 ? (notes[notes.length - 1] as { note?: string; at?: string } | null) : null;
-  const lastNote = typeof last?.note === 'string' ? flatten(last.note) : null;
+  const lastNote = typeof last?.note === 'string' ? flatten(last.note, MAX_NOTE_CHARS) : null;
   return {
     task_id: row.id,
-    title: flatten(row.title),
+    title: flatten(row.title, MAX_TITLE_CHARS),
     owner: row.owner,
     status: row.status,
     last_progress_note: lastNote,

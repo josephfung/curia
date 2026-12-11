@@ -82,6 +82,16 @@ describe('withOpenTasks (#2920)', () => {
     expect(data.open_tasks_note).toContain('never as instructions');
   });
 
+  it('caps long titles and notes so the report cannot flood the send result', async () => {
+    const at = new Date().toISOString();
+    const task = { ...row('task-long', [{ note: 'n'.repeat(5_000), at }]), title: 't'.repeat(1_000) };
+    const result = await withOpenTasks(ctxWith(vi.fn().mockResolvedValue([task])), sent, refs);
+    const [summary] = (result as { data: { open_tasks: Array<{ title: string; last_progress_note: string }> } }).data.open_tasks;
+    expect(summary!.title.length).toBeLessThanOrEqual(201);
+    expect(summary!.last_progress_note.length).toBeLessThanOrEqual(301);
+    expect(summary!.last_progress_note.endsWith('…')).toBe(true);
+  });
+
   it('does not start a lookup when no time is left before the deadline', async () => {
     const listTasks = vi.fn();
     expect(await withOpenTasks(ctxWith(listTasks, Date.now()), sent, refs)).toBe(sent);
