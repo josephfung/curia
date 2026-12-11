@@ -99,6 +99,7 @@ schedule:
     skills: [learning-jobs]
     expectedDurationSeconds: 180
 
+# The sent-mail facts prompt (skills/_shared/sent-observe-facts.ts) mirrors "Storing facts" below; change both together.
 system_prompt: |
   ## Operating Mode
 

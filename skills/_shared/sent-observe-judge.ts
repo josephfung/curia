@@ -49,13 +49,13 @@ export type JudgeVerdict =
   | { send: number; task: number; verdict: 'done'; confident: boolean; reason: string }
   | { send: number; task: number; verdict: 'changed'; confident: boolean; reason: string; change: TaskChange };
 
-function clip(value: string, max: number): string {
+export function clip(value: string, max: number): string {
   const flat = value.replace(/\s+/g, ' ').trim();
   return flat.length > max ? `${flat.slice(0, max)}…` : flat;
 }
 
 /** JSON-encode for the prompt, escaping angle brackets as the other judge prompts do. */
-function data(value: string): string {
+export function data(value: string): string {
   return JSON.stringify(value).replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
 }
 
@@ -167,7 +167,7 @@ function tryParseArray(s: string): unknown[] | null {
  * a fenced block wins; otherwise each `[` from the left is tried against the last `]`, which
  * skips brackets in the prose before the JSON.
  */
-function extractArray(text: string): unknown[] | null {
+export function extractArray(text: string): unknown[] | null {
   const fence = /```(?:json)?\s*([\s\S]*?)```/i.exec(text);
   if (fence) {
     const fenced = tryParseArray(fence[1]!.trim());
