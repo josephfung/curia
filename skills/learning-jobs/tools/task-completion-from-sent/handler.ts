@@ -2,6 +2,7 @@
 // undo records in the learning digest; low-confidence matches queue a confirm item (#1424, #2960).
 
 import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skills/types.js';
+import { isDeepStrictEqual } from 'node:util';
 import { TaskTerminalStateError } from '../../../../src/db/task-repo.js';
 import { ConfigStore } from '../../../../src/memory/config-store.js';
 import {
@@ -64,7 +65,45 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
       };
     }
 
+    const taskRepo = ctx.taskRepo;
     const store = new ConfigStore(ctx.entityMemory, ctx.log);
+
+    // Completing or cancelling a parent cascades to its descendants and undo cannot restore them, so a
+    // parent is asked about instead. Fail closed: a lookup error counts as having subtasks.
+    const hasSubtasks = async (taskId: string): Promise<boolean> => {
+      try {
+        return (await taskRepo.listTasks({ parentTaskId: taskId, limit: 1 })).length > 0;
+      } catch (err) {
+        ctx.log.warn(
+          { ...grantSafeErrorFields(err), taskId },
+          'task-completion-from-sent: subtask lookup failed — treating the task as a parent and asking instead',
+        );
+        return true;
+      }
+    };
+
+    // The pending wake time of Curia's inbox follow-ups, read once and only when a change moves a wake
+    // (TaskRow has no wake field; the list row's nextWakeAt does). A failed lookup records no prior wake.
+    let wakeByTask: Map<string, string | null> | undefined;
+    const pendingWake = async (taskId: string): Promise<string | null> => {
+      if (!wakeByTask) {
+        wakeByTask = new Map();
+        try {
+          const { tasks } = await taskRepo.listAllTasks({
+            owner: 'curia',
+            tag: 'inbox-follow-up',
+            statuses: [...ACTIVE_TASK_STATUSES],
+          });
+          for (const t of tasks) wakeByTask.set(t.id, t.nextWakeAt);
+        } catch (err) {
+          ctx.log.warn(
+            { ...grantSafeErrorFields(err) },
+            'task-completion-from-sent: pending-wake lookup failed — the undo record will not hold the previous wake time',
+          );
+        }
+      }
+      return wakeByTask.get(taskId) ?? null;
+    };
     // Candidates queue per mailbox (#2475, D8); a task is completed from whichever mailbox matched it.
     // A task queued in two mailboxes is one candidate (the first scope's), and consuming it clears both.
     const scopes = await resolveStateScopes(ctx);
@@ -108,7 +147,7 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
     }> = [];
 
     for (const candidate of candidates) {
-      const task = await ctx.taskRepo.getTask(candidate.taskId);
+      const task = await taskRepo.getTask(candidate.taskId);
       // Re-validate eligibility: the candidate may be stale (task reassigned, closed since
       // observation). Principal tasks, and Curia's own inbox follow-ups, may be touched; an
       // allow-list of active statuses keeps a confident match from resurrecting a failed task.
@@ -127,6 +166,22 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
       const kind = candidate.kind ?? 'done';
       const why = modelReason(candidate.reason);
 
+      // Ask instead of applying when a done/cancel would cascade to subtasks.
+      const settles =
+        candidate.confidence === 'high' &&
+        (kind === 'done' || (kind === 'changed' && candidate.change?.status === 'cancelled'));
+      if (settles && (await hasSubtasks(task.id))) {
+        digestAdds.push({
+          kind: 'confirm',
+          taskId: task.id,
+          taskTitle: title,
+          note: `Your email to ${recipient} looks like it settles *${title}*, but I left it open because it has subtasks. Is it done?`,
+        });
+        delete remaining[candidate.taskId];
+        queuedConfirm += 1;
+        continue;
+      }
+
       // Routing: a confident verdict is applied (no risk gate); anything less is asked about.
       if (candidate.confidence === 'high' && kind === 'changed' && candidate.change) {
         const change: TaskChange = { ...candidate.change };
@@ -137,12 +192,24 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
           delete remaining[candidate.taskId];
           continue;
         }
-        // The task row exposes no pending wake time, so the snapshot records none.
+        const priorWake = change.wakeAt !== undefined ? await pendingWake(task.id) : null;
+        // Already applied (a retry after the queue clear failed): consume without a second progress note.
+        const alreadyApplied =
+          change.status === undefined &&
+          (change.description === undefined || change.description === task.description) &&
+          (change.dueAt === undefined ||
+            (change.dueAt === null ? task.dueAt === null : task.dueAt !== null && Date.parse(task.dueAt) === Date.parse(change.dueAt))) &&
+          (change.wakeAt === undefined || (priorWake !== null && Date.parse(priorWake) === Date.parse(change.wakeAt)));
+        if (alreadyApplied) {
+          skipped += 1;
+          delete remaining[candidate.taskId];
+          continue;
+        }
         const before: TaskSnapshot = {
           status: task.status,
-          description: task.description,
-          dueAt: task.dueAt,
-          wakeAt: null,
+          description: task.description ?? null,
+          dueAt: task.dueAt ?? null,
+          wakeAt: priorWake,
         };
         digestAdds.push({
           kind: 'change-undo',
@@ -244,7 +311,14 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
         const createdAt = usableCompletionDigestCreatedAt(digestMap[item.taskId]?.createdAt) ?? nowIso;
         // A retried item keeps its number (the principal may already hold it).
         const n = digestMap[item.taskId]?.n ?? nextN++;
-        digestMap[item.taskId] = { ...item, createdAt, n };
+        // A retry of the same change (the queue clear failed after it applied) keeps the first run's
+        // snapshot: the task now holds the changed values, so a fresh `before` would lose the originals.
+        const prior = digestMap[item.taskId];
+        const keepPrior =
+          item.kind === 'change-undo' && prior?.kind === 'change-undo' && isDeepStrictEqual(prior.after, item.after);
+        digestMap[item.taskId] = keepPrior
+          ? { ...prior, createdAt, n }
+          : { ...item, createdAt, n };
       }
       numberedDigest = assignDigestNumbers(digestMap, floor);
       // Advance the mark BEFORE the digest write: if the digest write then fails, the mark has only
@@ -296,11 +370,24 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
       }
     }
 
+    const withdrawChangeUndo = async (taskId: string): Promise<void> => {
+      try {
+        const { map } = await readNumberedCompletionDigest(store, ctx.log);
+        if (map[taskId]?.kind !== 'change-undo') return;
+        delete map[taskId];
+        if (!(await writeCompletionDigest(store, map))) {
+          ctx.log.error({ taskId }, 'task-completion-from-sent: could not withdraw the undo item of a change that never applied — it stays in the digest');
+        }
+      } catch (err) {
+        ctx.log.error({ ...grantSafeErrorFields(err), taskId }, 'task-completion-from-sent: could not withdraw the undo item of a change that never applied — it stays in the digest');
+      }
+    };
+
     // Changes apply under the same rule: only once their undo records are durable.
     if (digestStored) {
       for (const pending of toChange) {
         try {
-          await ctx.taskRepo.updateTask(
+          await taskRepo.updateTask(
             pending.taskId,
             { ...pending.update, progressNote: pending.progressNote },
             ctx.agentId,
@@ -310,11 +397,12 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
           autoChanged += 1;
         } catch (err) {
           if (err instanceof TaskTerminalStateError) {
-            // Closed since it was read: nothing to change any more. Consume the candidate; its
-            // undo record is stale but harmless (undo of an unchanged field restores the same value).
+            // Closed since it was read: nothing to change any more. Consume the candidate and withdraw
+            // the undo item written ahead of the apply, which would otherwise describe a change that never happened.
             ctx.log.info({ taskId: pending.taskId, status: err.status }, 'task-completion-from-sent: task closed before the change applied — candidate consumed');
             delete remaining[pending.candidateTaskId];
             skipped += 1;
+            await withdrawChangeUndo(pending.taskId);
             continue;
           }
           const errFields = err instanceof Error && !mayCarryGrantId(err)
