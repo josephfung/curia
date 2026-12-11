@@ -123,6 +123,23 @@ describe('withOpenTasks (#2920)', () => {
       .toEqual(['mine-draft', 'mine-thread']);
   });
 
+  it('keeps paging past many pages of other mailboxes\' tasks while time remains, and stops at the deadline', async () => {
+    const page = (n: number) => Array.from({ length: 25 }, (_, i) =>
+      ({ ...row(`o${n}-${i}`, [], [{ kind: 'thread', id: 't-1', mailbox: 'work' }]), priority: 5, dueAt: null }));
+    const mine = { ...row('mine', [], [{ kind: 'thread', id: 't-1', mailbox: 'home' }]), priority: 9, dueAt: null };
+    const threadOnly: TaskRef[] = [{ kind: 'thread', id: 't-1' }];
+    let calls = 0;
+    const listTasks = vi.fn(async () => (++calls <= 6 ? page(calls) : [mine]));
+    const result = await withOpenTasks(ctxWith(listTasks as unknown as ReturnType<typeof vi.fn>), sent, threadOnly, 'home');
+    expect((result as { data: { open_tasks: Array<{ task_id: string }> } }).data.open_tasks.map((t) => t.task_id)).toEqual(['mine']);
+
+    // Each page takes 30ms and 60ms remain before the reserve: paging stops well short of the page cap.
+    const slow = vi.fn(async () => { await new Promise((r) => setTimeout(r, 30)); return page(1); });
+    await withOpenTasks(ctxWith(slow as unknown as ReturnType<typeof vi.fn>, Date.now() + 1_060), sent, threadOnly, 'home');
+    await new Promise((r) => setTimeout(r, 100));
+    expect(slow.mock.calls.length).toBeLessThan(6);
+  });
+
   it('holds the whole list to a fixed size: two message- and thread-linked tasks at the field caps', async () => {
     const at = new Date().toISOString();
     const big = (id: string) => ({ ...row(id, [{ note: 'n'.repeat(5_000), at }]), title: 't'.repeat(1_000) });

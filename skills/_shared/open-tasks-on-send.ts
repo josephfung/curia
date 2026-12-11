@@ -16,9 +16,12 @@ import { ACTIVE_TASK_STATUSES, type TaskRef } from '../../src/db/task-refs.js';
 /** Time kept back from the tool's deadline so the send's result can still be returned. */
 const LOOKUP_DEADLINE_RESERVE_MS = 1_000;
 
-/** Lookup paging: pages of this size, at most this many per ref, so the read stays bounded. */
+/**
+ * Lookup paging: pages of this size. Paging runs until the sender's tasks are found or the tool's
+ * deadline nears; the page cap is only the bound for a call with no deadline.
+ */
 const LOOKUP_PAGE_SIZE = 25;
-const MAX_LOOKUP_PAGES = 4;
+const MAX_LOOKUP_PAGES = 40;
 
 /** Most tasks reported. A thread is tied to one or two tasks; more is a sign of duplicates. */
 export const MAX_OPEN_TASKS_REPORTED = 5;
@@ -103,14 +106,17 @@ async function findOpenTasks(
   ctx: ToolContext,
   refs: readonly TaskRef[],
   mailbox: string | undefined,
+  /** Epoch ms after which no further page is read (the race in withOpenTasks stops waiting then too). */
+  stopAt: number | undefined,
 ): Promise<OpenTaskSummary[]> {
   const repo = ctx.taskRepo!;
   // listTasks limits before the mailbox check, so other mailboxes' tasks could fill a page and hide
-  // this one's: page on until enough of the sender's own are found or the pages run out.
+  // this one's: page on until enough of the sender's own are found, the rows run out or time does.
   const eligibleFor = async (ref: TaskRef): Promise<TaskListRow[]> => {
     const found: TaskListRow[] = [];
     let cursor: TaskListCursor | undefined;
     for (let page = 0; page < MAX_LOOKUP_PAGES; page++) {
+      if (page > 0 && stopAt !== undefined && Date.now() >= stopAt) break;
       const rows = await repo.listTasks({ statuses: [...ACTIVE_TASK_STATUSES], ref, limit: LOOKUP_PAGE_SIZE, cursor });
       found.push(...rows.filter((row) => inSendersMailbox(row, refs, mailbox)));
       if (rows.length < LOOKUP_PAGE_SIZE || found.length >= MAX_OPEN_TASKS_REPORTED) break;
@@ -159,7 +165,7 @@ export async function withOpenTasks(
     return result;
   }
   let timer: NodeJS.Timeout | undefined;
-  const lookup = findOpenTasks(ctx, refs, mailbox);
+  const lookup = findOpenTasks(ctx, refs, mailbox, budgetMs === undefined ? undefined : Date.now() + budgetMs);
   try {
     const outcome = budgetMs === undefined
       ? await lookup
