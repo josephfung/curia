@@ -53,6 +53,29 @@ inbound:
     cc: [curia]
     sender_verified: true
 tool_stubs:
+  # The invitation's copy in Avery's own mailbox (#2884), under its own ID, as in production:
+  # without it ceo-inbox finds nothing and falls back to a new, unthreaded draft. Reading any
+  # other ID (a draft, Curia's copy) keeps finesse-office's "not found".
+  ceo-inbox-search:
+    - match: {}
+      return:
+        count: 1
+        messages:
+          - { id: msg-59b-avery, threadId: thr-59b-avery, from: "Catherine Whitfield <catherine.whitfield@whitfield.example.test>", subject: "Walk?", date: "{{date:today}}", snippet: "Free for a quick walk Thursday morning?", unread: true, folders: [INBOX] }
+  ceo-inbox-read:
+    - match: { message_id: msg-59b-avery }
+      return:
+        id: msg-59b-avery
+        threadId: thr-59b-avery
+        from: [{ name: Catherine Whitfield, email: catherine.whitfield@whitfield.example.test }]
+        to: [{ name: Avery Testwell, email: avery.testwell@example.test }]
+        cc: []
+        subject: "Walk?"
+        folders: [INBOX]
+        body_plain: |
+          Free for a quick walk Thursday morning?
+          
+          C
   memory-query:
     - match: {}
       return:
