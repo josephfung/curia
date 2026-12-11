@@ -212,7 +212,7 @@ describe('CeoInboxSendDraftHandler — limit cue (#2475 R47)', () => {
 describe('CeoInboxSendDraftHandler open tasks (#2920)', () => {
   it('reports another agent\'s open task that references the sent draft\'s thread', async () => {
     const { gateway } = gatewayReturning({ success: true, messageId: 'm-1', threadId: 't-9', to: ['a@example.com'], subject: 'Re: Call' });
-    const coordinatorTask = { id: 'task-c', title: 'Book the call', owner: 'ceo', status: 'waiting', progress: { notes: [] } };
+    const coordinatorTask = { id: 'task-c', title: 'Book the call', owner: 'ceo', status: 'waiting', progress: { notes: [] }, refs: [{ kind: 'thread', id: 't-9' }] };
     const listTasks = vi.fn(async ({ ref }: { ref: { kind: string; id: string } }) =>
       (ref.kind === 'thread' && ref.id === 't-9' ? [coordinatorTask] : []));
     const result = await new CeoInboxSendDraftHandler().execute(buildCtx({

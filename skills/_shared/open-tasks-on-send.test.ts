@@ -6,8 +6,8 @@ import type { TaskRef } from '../../src/db/task-refs.js';
 const sent: ToolResult = { success: true, data: { message_id: 'm-1', subject: 'Re: Call' } };
 const refs: TaskRef[] = [{ kind: 'draft', id: 'd-1' }, { kind: 'thread', id: 't-1' }];
 
-function row(id: string, notes: Array<{ note: string; at: string }> = []) {
-  return { id, title: `Task ${id}`, owner: 'ceo', status: 'waiting', progress: { notes } };
+function row(id: string, notes: Array<{ note: string; at: string }> = [], taskRefs: TaskRef[] = refs) {
+  return { id, title: `Task ${id}`, owner: 'ceo', status: 'waiting', progress: { notes }, refs: taskRefs };
 }
 
 function ctxWith(listTasks?: ReturnType<typeof vi.fn>, deadline?: number): ToolContext {
@@ -90,6 +90,31 @@ describe('withOpenTasks (#2920)', () => {
     expect(summary!.title.length).toBeLessThanOrEqual(201);
     expect(summary!.last_progress_note.length).toBeLessThanOrEqual(301);
     expect(summary!.last_progress_note.endsWith('…')).toBe(true);
+  });
+
+  it('leaves out a task tied to another mailbox\'s ids, for a message and a thread ref alike', async () => {
+    const other = row('other', [], [{ kind: 'draft', id: 'd-1', mailbox: 'work' }]);
+    const otherThread = row('other-thread', [], [{ kind: 'thread', id: 't-1', mailbox: 'work' }]);
+    const mine = row('mine', [], [{ kind: 'thread', id: 't-1', mailbox: 'home' }]);
+    const unscoped = row('unscoped');
+    const listTasks = vi.fn().mockResolvedValue([other, otherThread, mine, unscoped]);
+
+    const scoped = await withOpenTasks(ctxWith(listTasks), sent, refs, 'home');
+    expect((scoped as { data: { open_tasks: Array<{ task_id: string }> } }).data.open_tasks.map((t) => t.task_id))
+      .toEqual(['mine', 'unscoped']);
+    // Sender's mailbox unknown: a task that names one can't be vouched for.
+    const unknown = await withOpenTasks(ctxWith(listTasks), sent, refs);
+    expect((unknown as { data: { open_tasks: Array<{ task_id: string }> } }).data.open_tasks.map((t) => t.task_id))
+      .toEqual(['unscoped']);
+  });
+
+  it('holds the whole list to a fixed size: two message- and thread-linked tasks at the field caps', async () => {
+    const at = new Date().toISOString();
+    const big = (id: string) => ({ ...row(id, [{ note: 'n'.repeat(5_000), at }]), title: 't'.repeat(1_000) });
+    const result = await withOpenTasks(ctxWith(vi.fn().mockResolvedValue([big('a'), big('b')])), sent, refs);
+    const tasks = (result as { data: { open_tasks: unknown[] } }).data.open_tasks;
+    expect(tasks).toHaveLength(1);
+    expect(JSON.stringify(tasks).length).toBeLessThanOrEqual(1_200);
   });
 
   it('does not start a lookup when no time is left before the deadline', async () => {

@@ -376,7 +376,7 @@ export class EmailReplyHandler implements ToolHandler {
       const threadId = result.threadId || original.threadId;
       const refs: TaskRef[] = [{ kind: 'message', id: replyToMessageId }];
       if (threadId) refs.push({ kind: 'thread', id: threadId });
-      return await withOpenTasks(ctx, replied, refs);
+      return await withOpenTasks(ctx, replied, refs, accountId);
     } catch (err) {
       if (err instanceof UnknownEmailAccountError) {
         ctx.log.error({ err, replyToMessageId, accountId }, 'Failed to reply to email');

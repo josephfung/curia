@@ -1023,8 +1023,8 @@ describe('EmailReplyHandler open tasks (#2920)', () => {
   }
 
   it('reports an open task on the replied thread or message', async () => {
-    const task = { id: 'task-c', title: 'Book the call', owner: 'ceo', status: 'waiting', progress: { notes: [] } };
-    const msgTask = { ...task, id: 'task-m', title: 'Confirm the room' };
+    const task = { id: 'task-c', title: 'Book the call', owner: 'ceo', status: 'waiting', progress: { notes: [] }, refs: [{ kind: 'thread', id: 't-orig' }] };
+    const msgTask = { ...task, id: 'task-m', title: 'Confirm the room', refs: [{ kind: 'message', id: 'nylas-msg-1' }] };
     const listTasks = vi.fn(async ({ ref }: { ref: { kind: string; id: string } }) => (ref.kind === 'thread' ? [task] : [msgTask]));
     const result = await new EmailReplyHandler().execute(ctxWithTasks(listTasks, { success: true, messageId: 'm-2' }));
 

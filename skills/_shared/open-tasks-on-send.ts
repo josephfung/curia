@@ -35,6 +35,11 @@ const UNSAFE_TEXT = new RegExp('[\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]+'
 const MAX_TITLE_CHARS = 200;
 const MAX_NOTE_CHARS = 300;
 
+// The whole open_tasks list is held to this many serialized characters, so the advisory fields
+// stay a small, bounded addition to the send receipt however many tasks match. Rows that would
+// pass it are left off. A single row is at most ~800 characters, so the first always fits.
+const MAX_OPEN_TASKS_CHARS = 1_200;
+
 /** One line, no control characters or Unicode line/paragraph separators, at most `max` characters: stored text can't fake structure or flood the result. */
 function flatten(text: string, max: number): string {
   const flat = text.replace(UNSAFE_TEXT, ' ').trim();
@@ -78,8 +83,23 @@ function summarize(row: TaskListRow): OpenTaskSummary {
   };
 }
 
+/**
+ * Provider ids (IMAP UIDs, draft ids) can repeat across mailboxes, and listTasks matches on kind
+ * and id alone. A stored ref that names a mailbox belongs to that mailbox: it counts only when it
+ * is the sender's, and when the sender's mailbox is unknown it can't be vouched for. A stored ref
+ * with no mailbox can't be told apart and still matches.
+ */
+function inSendersMailbox(row: TaskListRow, sent: readonly TaskRef[], mailbox: string | undefined): boolean {
+  const matches = row.refs.filter((r) => sent.some((s) => s.kind === r.kind && s.id === r.id));
+  return matches.some((r) => r.mailbox === undefined || r.mailbox === mailbox);
+}
+
 /** Active tasks whose refs include any of `refs`, in the order listTasks returns them per ref, without duplicates. */
-async function findOpenTasks(ctx: ToolContext, refs: readonly TaskRef[]): Promise<OpenTaskSummary[]> {
+async function findOpenTasks(
+  ctx: ToolContext,
+  refs: readonly TaskRef[],
+  mailbox: string | undefined,
+): Promise<OpenTaskSummary[]> {
   const repo = ctx.taskRepo!;
   const lists = await Promise.all(refs.map((ref) =>
     repo.listTasks({ statuses: [...ACTIVE_TASK_STATUSES], ref, limit: MAX_OPEN_TASKS_REPORTED })));
@@ -88,7 +108,10 @@ async function findOpenTasks(ctx: ToolContext, refs: readonly TaskRef[]): Promis
   for (const row of lists.flat()) {
     if (seen.has(row.id)) continue;
     seen.add(row.id);
-    out.push(summarize(row));
+    if (!inSendersMailbox(row, refs, mailbox)) continue;
+    const summary = summarize(row);
+    if (JSON.stringify([...out, summary]).length > MAX_OPEN_TASKS_CHARS) continue;
+    out.push(summary);
     if (out.length >= MAX_OPEN_TASKS_REPORTED) break;
   }
   return out;
@@ -102,6 +125,8 @@ export async function withOpenTasks(
   ctx: ToolContext,
   result: ToolResult,
   refs: readonly TaskRef[],
+  /** Id of the mailbox the email was sent from, when known: tasks tied to another mailbox's ids are left out. */
+  mailbox?: string,
 ): Promise<ToolResult> {
   if (!result.success || refs.length === 0) return result;
   if (!ctx.taskRepo) {
@@ -118,7 +143,7 @@ export async function withOpenTasks(
     return result;
   }
   let timer: NodeJS.Timeout | undefined;
-  const lookup = findOpenTasks(ctx, refs);
+  const lookup = findOpenTasks(ctx, refs, mailbox);
   try {
     const outcome = budgetMs === undefined
       ? await lookup
