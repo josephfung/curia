@@ -68,6 +68,7 @@ import { findInternalJargon } from './spoken-jargon.js';
 import { findCompletionClaim } from './completion-claim.js';
 import { VoiceTurnError, VoiceTurnRunner } from './turn-runner.js';
 import { StarvationWindow, type StarvedWindow } from './starvation-window.js';
+import { sameWords, TurnGate } from './speculative-turn.js';
 import { revokeLiveTurnGrantsForVoiceSession } from '../../autonomy/live-turn-grants.js';
 
 export {
@@ -532,6 +533,12 @@ export interface VoiceRuntimeConfig {
    */
   turnHoldMs?: number;
   /**
+   * Start the turn's model call at end-of-speech, while the hold is still open
+   * (#2831). Its speech, tool calls and transcript writes wait for the hold to
+   * close; speech inside the hold abandons it. Default true.
+   */
+  speculativeTurnStart?: boolean;
+  /**
    * Words a reply's first chunk needs before it goes to TTS at a clause boundary
    * instead of a sentence end (#2831). 0 turns it off. Default
    * DEFAULT_FIRST_CLAUSE_MIN_WORDS (sentence-chunker.ts).
@@ -662,6 +669,29 @@ interface TurnGap {
   startedAt: number;
 }
 
+/**
+ * A user turn started at end-of-speech, before the hold closed (#2831). The
+ * runtime confirms it when the hold fires on the same words, or abandons it.
+ */
+interface SpeculativeTurn {
+  gate: TurnGate;
+  controller: AbortController;
+  /** The joined utterance the model was sent. */
+  utterance: string;
+  /** The pending text it was built from, for the check when the hold fires. */
+  pendingText: string;
+  /** The carry-over it joined; a different one by the hold means it is stale. */
+  carry: CarriedUtterance | null;
+  startedAt: number;
+  /** When the caller stopped; a 'revised' restart keeps the first start's, for the resume check. */
+  endOfSpeechAt: number;
+  /** Set on confirm: the utterance as finally heard (the second pass's wording). */
+  confirmedUtterance: string | null;
+  /** Set on confirm, as a flush would. */
+  fragments: number;
+  turnGap: TurnGap;
+}
+
 interface CarriedUtterance {
   utterance: string;
   /** The user row as stored (sanitized), for the pairing check. */
@@ -701,6 +731,10 @@ interface ActiveSession {
   wordsSinceEndOfSpeech: boolean;
   /** Armed on end-of-speech; the utterance becomes a turn when it fires (#2240). */
   holdTimer: NodeJS.Timeout | null;
+  /** The turn started on the held utterance before the hold closed (#2831). */
+  speculation: SpeculativeTurn | null;
+  /** Speculative turns abandoned since the last confirmed one, for its log line. */
+  speculativeAborts: number;
   /** When the last utterance left the hold. A later replacement is already too late. */
   utteranceFlushedAt: number | null;
   /** Finished utterances waiting for the running turn; they run as one turn. */
@@ -956,6 +990,8 @@ export class VoiceRuntime {
         pendingFragments: 0,
         wordsSinceEndOfSpeech: false,
         holdTimer: null,
+        speculation: null,
+        speculativeAborts: 0,
         utteranceFlushedAt: null,
         queuedUtterance: '',
         queuedFragments: 0,
@@ -1009,11 +1045,11 @@ export class VoiceRuntime {
       stt.onTranscript(event => {
         this.handleTranscript(active, event);
       });
-      if (this.config.bargeInOnSpeechStart !== false) {
-        stt.onSpeechStarted?.(event => {
-          this.handleSpeechStarted(active, Date.now() - event.startedAgoMs);
-        });
-      }
+      // Recorded whatever the barge-in setting: the speculative turn's resume check
+      // reads the onset too. Only the barge-in on it is gated (checkSpeechOnset).
+      stt.onSpeechStarted?.(event => {
+        this.handleSpeechStarted(active, Date.now() - event.startedAgoMs);
+      });
 
       // Inbound console calls: Curia opens the conversation (#1596). Enqueued on
       // the turn chain so a barged-in greeting fully unwinds before the first
@@ -1087,6 +1123,13 @@ export class VoiceRuntime {
     if (event.speechEndedAgoMs !== undefined) {
       session.pendingLastWordAt = Date.now() - event.speechEndedAgoMs;
     }
+    // A turn already started on the draft keeps going when only the case and
+    // punctuation changed. Different words: start again on the corrected text.
+    const speculation = this.liveSpeculation(session);
+    if (speculation && !sameWords(speculation.pendingText, next)) {
+      this.abandonSpeculation(session, 'revised');
+      this.speculate(session, speculation.endOfSpeechAt);
+    }
   }
 
   private handleTranscript(session: ActiveSession, event: SttTranscriptEvent): void {
@@ -1108,6 +1151,13 @@ export class VoiceRuntime {
     // Any confident words confirm an onset barge-in, a short "no" included: the
     // length gate is there to stop echo starting a barge-in, not to judge one.
     if (text.length > 0 && confident) this.confirmBargeIn(session);
+
+    // The caller resumed before the hold closed: the turn started on what they
+    // had said so far is dropped unheard. This is not a barge-in. Nothing was
+    // spoken, and the utterance is still held, so nothing is carried over.
+    if (isSpeech && this.liveSpeculation(session)) {
+      this.abandonSpeculation(session, 'resumed');
+    }
 
     // Barge-in: speech while the assistant talks cancels it. Audio still queued
     // after the turn ended is the reply's tail, and is dropped too.
@@ -1183,7 +1233,129 @@ export class VoiceRuntime {
       if (closedWords || !session.holdTimer) {
         this.armHold(session);
       }
+      // New words: start the turn now, on everything held so far (#2831).
+      if (closedWords) {
+        this.abandonSpeculation(session, 'resumed');
+        // The resume boundary is the last word's end when the STT timed it: the
+        // final can arrive after the caller has already started again.
+        this.speculate(session, session.pendingLastWordAt ?? Date.now());
+      }
     }
+  }
+
+  /**
+   * Start a user turn on the held utterance before the hold closes (#2831), so
+   * the model's time to first token overlaps the hold. Only when no other turn
+   * would run first: otherwise the hold flushes into the queue as before.
+   */
+  private speculate(session: ActiveSession, endOfSpeechAt = Date.now()): void {
+    if (this.config.speculativeTurnStart === false) return;
+    if (session.ending || session.callerMuted || this.liveSpeculation(session)) return;
+    // A turn still unwinding from a cancel is fine: this one chains behind it.
+    // If it has not started by the time the hold closes, it is dropped there.
+    const running = session.currentController !== null && !session.currentController.signal.aborted;
+    if (running || session.drainScheduled || session.queuedUtterance.length > 0) return;
+    const pendingText = session.pendingFinalText.trim();
+    if (pendingText.length === 0) return;
+    const carry = session.carryOver;
+    const utterance = joinUtterances(carry?.utterance ?? '', pendingText);
+    // An over-long join drops the carry at drain time; leave that to the drain.
+    if (carry && Buffer.byteLength(utterance, 'utf8') > (this.config.maxUtteranceBytes ?? DEFAULT_MAX_UTTERANCE_BYTES)) {
+      return;
+    }
+    const controller = new AbortController();
+    const speculation: SpeculativeTurn = {
+      gate: new TurnGate(controller.signal),
+      controller,
+      utterance,
+      pendingText,
+      carry,
+      startedAt: Date.now(),
+      endOfSpeechAt,
+      confirmedUtterance: null,
+      fragments: 0,
+      turnGap: { timing: null, startedAt: Date.now() },
+    };
+    session.speculation = speculation;
+    session.turnTail = session.turnTail
+      .catch(err => {
+        this.log.warn({ sessionId: session.sessionId, err }, 'previous voice turn rejected; continuing chain');
+      })
+      .then(() => this.runSpeculativeTurn(session, speculation));
+  }
+
+  /**
+   * The speculative turn, if it can still be confirmed. A mute or a barge-in
+   * aborts its controller directly, which abandons the gate: that one is
+   * cleared here, and the held words flush to the queue as usual.
+   */
+  private liveSpeculation(session: ActiveSession): SpeculativeTurn | null {
+    const speculation = session.speculation;
+    if (speculation && speculation.gate.state !== 'pending') session.speculation = null;
+    return session.speculation;
+  }
+
+  /** Drop a speculative turn unheard: its gate abandons, so it writes and says nothing. */
+  private abandonSpeculation(session: ActiveSession, reason: 'resumed' | 'revised' | 'changed' | 'muted' | 'ended'): void {
+    const speculation = this.liveSpeculation(session);
+    if (!speculation) return;
+    session.speculation = null;
+    session.speculativeAborts += 1;
+    speculation.controller.abort();
+    this.log.info(
+      { sessionId: session.sessionId, reason, 'voice.speculative_age_ms': Date.now() - speculation.startedAt },
+      'voice speculative turn abandoned',
+    );
+  }
+
+  /**
+   * The hold closed. Confirm the speculative turn if it was built from what is
+   * held now, ignoring case and punctuation. Returns false when there was none
+   * to confirm, or it was stale and is abandoned: the caller flushes as usual.
+   */
+  private confirmSpeculation(session: ActiveSession, utterance: string, fragments: number): boolean {
+    const speculation = this.liveSpeculation(session);
+    if (!speculation) return false;
+    // Only a speculation that is the running turn: one still chained behind a
+    // cancelled turn would skip the drain's checks (a carry that turn leaves when
+    // it unwinds, a mute, a hang-up before it starts). The queue path has them.
+    // A turn that already ended (the model errored inside the hold) is retried
+    // here on purpose, through the queue; it logs as 'changed' like the rest.
+    const current = session.currentController === speculation.controller
+      && !session.callerMuted
+      && session.carryOver === speculation.carry
+      && !session.drainScheduled
+      && session.queuedUtterance.length === 0
+      && sameWords(speculation.pendingText, utterance);
+    if (!current) {
+      this.abandonSpeculation(session, 'changed');
+      return false;
+    }
+    // An over-long join drops the carry at drain time; leave that to the drain.
+    const confirmed = joinUtterances(speculation.carry?.utterance ?? '', utterance);
+    if (speculation.carry && Buffer.byteLength(confirmed, 'utf8') > (this.config.maxUtteranceBytes ?? DEFAULT_MAX_UTTERANCE_BYTES)) {
+      this.abandonSpeculation(session, 'changed');
+      return false;
+    }
+    session.speculation = null;
+    // The turn took the carry-over, as a drain would.
+    session.carryOver = null;
+    const now = Date.now();
+    speculation.confirmedUtterance = confirmed;
+    speculation.fragments = (speculation.carry?.fragments ?? 0) + fragments;
+    speculation.turnGap.timing = { lastWordAt: session.pendingLastWordAt, endOfSpeechAt: now };
+    speculation.turnGap.startedAt = now;
+    this.log.info(
+      {
+        sessionId: session.sessionId,
+        'voice.speculative_lead_ms': now - speculation.startedAt,
+        'voice.speculative_aborts': session.speculativeAborts,
+      },
+      'voice speculative turn confirmed',
+    );
+    session.speculativeAborts = 0;
+    speculation.gate.confirm();
+    return true;
   }
 
   /** (Re)start the hold; when it fires, the pending utterance becomes a turn. */
@@ -1209,13 +1381,40 @@ export class VoiceRuntime {
       session.pendingFragments += 1;
       session.turnStats.utterances += 1;
     }
+    // The caller's voice came back after the early start, before any words reached
+    // the transcript: that is a resume. Drop the turn and hold again, so a tool it
+    // prepared is not released on words the caller is about to extend. The onset
+    // must be backed by the caller's level, as for a barge-in: a cough or breath is
+    // not a resume. One too young to judge keeps the early start and holds again.
+    const early = this.liveSpeculation(session);
+    const onset = session.speechOnset;
+    if (early && onset && onset.at >= early.endOfSpeechAt) {
+      const voiced = this.onsetLevel(session, onset.at).voicedMs >= SPEECH_START_VOICED_MS;
+      if (voiced || Date.now() - onset.at < SPEECH_START_VOICED_MS) {
+        if (voiced) this.abandonSpeculation(session, 'resumed');
+        this.armHold(session);
+        return;
+      }
+    }
     const utterance = session.pendingFinalText.trim();
     const fragments = Math.max(session.pendingFragments, 1);
     session.pendingFinalText = '';
     session.lastFinalFragment = '';
     session.pendingFragments = 0;
-    if (utterance.length > 0) {
+    if (utterance.length === 0) {
+      this.abandonSpeculation(session, 'changed');
+    } else if (this.confirmSpeculation(session, utterance, fragments)) {
       session.utteranceFlushedAt = Date.now();
+    } else {
+      session.utteranceFlushedAt = Date.now();
+      // The early starts dropped for these words end here, on the queued turn.
+      if (session.speculativeAborts > 0) {
+        this.log.info(
+          { sessionId: session.sessionId, 'voice.speculative_aborts': session.speculativeAborts },
+          'voice held utterance queued after speculative starts were dropped',
+        );
+        session.speculativeAborts = 0;
+      }
       this.enqueueUtterance(session, utterance, fragments, {
         lastWordAt: session.pendingLastWordAt,
         endOfSpeechAt: Date.now(),
@@ -1255,7 +1454,7 @@ export class VoiceRuntime {
       session.speechOnset = null;
       // Curia was talking and the onset never reached the level: echo, noise, or
       // a quiet caller. The level is what tunes the threshold (#2401).
-      if (session.ending || !this.audioQueued(session)) return;
+      if (session.ending || !this.audioQueued(session) || this.config.bargeInOnSpeechStart === false) return;
       this.log.info(
         {
           sessionId: session.sessionId,
@@ -1271,7 +1470,7 @@ export class VoiceRuntime {
 
   private checkSpeechOnset(session: ActiveSession): void {
     const onset = session.speechOnset;
-    if (!onset || session.ending) return;
+    if (!onset || session.ending || this.config.bargeInOnSpeechStart === false) return;
     // Only while Curia is audible. Before the first frame nothing is heard yet,
     // and a cancel there carries the utterance until the caller speaks again, so
     // a cough would leave the turn unspoken. The transcript gate covers it.
@@ -1564,8 +1763,18 @@ export class VoiceRuntime {
        * never share its cached prefix with the turns after it (#2831).
        */
       tools: 'callable' | 'listed';
-      /** The user turn's inbound.message id, passed to the tool bridge for audit (#1968). */
-      turnEventId?: string;
+      /**
+       * The user turn's inbound.message id, passed to the tool bridge for audit
+       * (#1968). Read at each tool call: a speculative turn publishes it only once
+       * confirmed.
+       */
+      turnEventId?: () => string | undefined;
+      /**
+       * A speculative turn (#2831): speech, tool calls and every persist wait for
+       * the gate, and `committed` (the user turn's own writes, done on confirm).
+       * An abandoned gate means the turn never happened: nothing is persisted.
+       */
+      speculation?: { committed: Promise<boolean> };
       /**
        * Turn-gap timings (#2379), user turns only: the utterance's timing, and when
        * the turn left the queue (before its bus/history preamble).
@@ -1590,7 +1799,9 @@ export class VoiceRuntime {
     },
   ): Promise<void> {
     if (session.ending) {
-      await this.safePersistIncomplete(opts.persistIncomplete, session, undefined, false);
+      if (!opts.speculation || await opts.speculation.committed) {
+        await this.safePersistIncomplete(opts.persistIncomplete, session, undefined, false);
+      }
       return;
     }
 
@@ -1636,7 +1847,7 @@ export class VoiceRuntime {
       session.turnAudioMs = 0;
       let ttfaRecorded = false;
       const fillerStreamId = `${session.sessionId}-filler`;
-      const onSpeechText = this.createSpeechHandler(session, controller, {
+      const speak = this.createSpeechHandler(session, controller, {
         onSentenceAudio: (sentence, meta) => {
           if (meta.streamId !== fillerStreamId) heardSentences.push(sentence.trim());
         },
@@ -1659,11 +1870,20 @@ export class VoiceRuntime {
             : {};
           // info: what the caller hears, logged beside llm_ttft_ms for ADR-038's check (#2245).
           this.log.info(
-            { sessionId: session.sessionId, [opts.ttfaLogKey]: now - turnStartedAt, ...gaps },
+            // A speculative turn started inside the hold: measure from the confirm,
+            // so the field keeps its meaning (the hold is outside it, ADR-038).
+            { sessionId: session.sessionId, [opts.ttfaLogKey]: now - (opts.speculation && gap ? gap.startedAt : turnStartedAt), ...gaps },
             opts.ttfaLogMessage,
           );
         },
       });
+      // A speculative turn says nothing until the hold confirms it (#2831).
+      const speculation = opts.speculation;
+      const onSpeechText = speculation
+        ? async (sentence: string, meta: { streamId: string }): Promise<void> => {
+          if (await speculation.committed) await speak(sentence, meta);
+        }
+        : speak;
 
       const systemPrompt = await this.buildTurnSystemPrompt(session, opts.turnKind);
       if (session.ending || controller.signal.aborted) return;
@@ -1687,7 +1907,7 @@ export class VoiceRuntime {
               sessionId: session.sessionId,
               caller: session.caller,
               turnDateResolveResults: turnDateResolveTracker.snapshot(),
-              turnEventId: opts.turnEventId,
+              turnEventId: opts.turnEventId?.(),
               signal: controller.signal,
             });
             if (call.name === 'date-resolve') {
@@ -1709,7 +1929,7 @@ export class VoiceRuntime {
                 sessionId: session.sessionId,
                 caller: session.caller,
                 turnDateResolveResults: turnDateResolveTracker.snapshot(),
-                turnEventId: opts.turnEventId,
+                turnEventId: opts.turnEventId?.(),
                 signal: controller.signal,
               });
               if (call.name === 'date-resolve') {
@@ -1729,6 +1949,23 @@ export class VoiceRuntime {
           await onSpeechText(filler, { streamId: fillerStreamId });
         };
       }
+      // No tool runs for a turn the caller may still be adding to (#2831), read-only
+      // ones included: the hold closes long before most turns reach a tool.
+      const unconfirmedInvoke = invokeTool;
+      if (speculation && unconfirmedInvoke) {
+        invokeTool = async (call: ToolCall) => {
+          if (!(await speculation.committed)) {
+            return { content: 'The caller kept talking; this turn was dropped before the tool ran.', is_error: true };
+          }
+          // A barge-in or hang-up while the confirmed turn's own writes ran: a send
+          // must not start. Belt and braces: the filler and the runner's own signal
+          // check, both after `committed`, normally stop the turn before this runs.
+          if (controller.signal.aborted) {
+            return { content: 'The turn was cancelled before the tool ran.', is_error: true };
+          }
+          return unconfirmedInvoke(call);
+        };
+      }
 
       const runner = new VoiceTurnRunner({
         provider: this.config.llm,
@@ -1744,6 +1981,9 @@ export class VoiceRuntime {
       });
 
       const result = await runner.runTurn({ messages, signal: controller.signal });
+      // A speculative reply that finished before the hold closed waits for it;
+      // an abandoned one is dropped in `finally`.
+      if (speculation && !(await speculation.committed)) return;
       // A turn that finished while the mic was muted was not heard. Do not
       // record it as something Curia said. An unheard turn is held instead.
       if (session.callerMuted && !audioPlayed) {
@@ -1778,7 +2018,12 @@ export class VoiceRuntime {
     } finally {
       this.clearTurnState(session, controller);
       if (completed) session.pauseHeld = false;
-      if (!completed) {
+      // A speculative turn that failed or finished early still waits for the hold:
+      // only a confirmed one has a user row to pair. An abandoned one never happened.
+      const abandoned = opts.speculation !== undefined && !(await opts.speculation.committed);
+      if (abandoned) {
+        session.pauseHeld = false;
+      } else if (!completed) {
         // Barge-in, a background mute, and endSession abort the controller.
         // endSession sets ending. A mute that lands after the model finished,
         // before any audio, is the same hold: the caller did not hear it.
@@ -2460,23 +2705,33 @@ export class VoiceRuntime {
     utterance: string,
     fragments: number,
     timing: UtteranceTiming | null,
+    speculation?: SpeculativeTurn,
   ): Promise<void> {
     // Register the turn before the preamble's awaits (bus publish, history read,
     // user-row write). Speech during them then barges in and joins this
     // utterance, instead of queuing as a second turn that answers it (#2240).
-    const controller = new AbortController();
+    const controller = speculation?.controller ?? new AbortController();
     session.currentController = controller;
     session.llmActive = true;
-    const turnGap: TurnGap = { timing, startedAt: Date.now() };
+    const turnGap: TurnGap = speculation?.turnGap ?? { timing, startedAt: Date.now() };
     let carried = false;
     try {
       await this.runUserTurnBody(session, utterance, fragments, controller, turnGap, () => {
         carried = true;
-      });
+      }, speculation);
     } finally {
       this.clearTurnState(session, controller);
-      if (!carried) this.recordTurnOutcome(session, fragments);
+      // An abandoned speculative turn reached no outcome: its words are still
+      // held, and the turn that answers them counts them.
+      const abandoned = speculation !== undefined && speculation.gate.state !== 'confirmed';
+      if (!carried && !abandoned) this.recordTurnOutcome(session, speculation?.fragments ?? fragments);
     }
+  }
+
+  /** Run a turn started inside the hold (#2831), unless it was dropped while queued. */
+  private async runSpeculativeTurn(session: ActiveSession, speculation: SpeculativeTurn): Promise<void> {
+    if (speculation.gate.state === 'abandoned') return;
+    await this.runUserTurn(session, speculation.utterance, 0, null, speculation);
   }
 
   private async runUserTurnBody(
@@ -2486,69 +2741,96 @@ export class VoiceRuntime {
     controller: AbortController,
     turnGap: TurnGap,
     onCarried: () => void,
+    speculation?: SpeculativeTurn,
   ): Promise<void> {
     if (session.ending) return;
 
-    this.notifyPrincipalTurn(session);
+    // What the caller said, as stored and published. A speculative turn takes the
+    // confirmed wording (the local second pass may have recased it, #2831).
+    let heard = utterance;
+    let storedUserContent = sanitizeOutput(utterance);
+    let turnEventId: string | undefined;
+    let userTurnPersisted = false;
 
-    // Publish the final user transcript for bus audit. The dispatcher skips
-    // agent.task creation for channelId 'voice' (VoiceRuntime owns the turn).
-    // Its id parents the turn's tool audit events (#1968).
-    const inbound = createInboundMessage({
-      conversationId: session.conversationId,
-      channelId: 'voice',
-      senderId: session.caller.senderId,
-      content: sanitizeOutput(utterance),
-    });
-    // publish() rejects only before or in the audit write-ahead, so a failed publish
-    // means no audit row for this id. Tool audit then parents on the session instead
-    // of pointing at a missing row. The tools still run: each call's own tool.invoke is
-    // written ahead, and a call whose invoke cannot be written does not run.
-    let turnEventId: string | undefined = inbound.id;
-    try {
-      await this.config.bus.publish('channel', inbound);
-    } catch (err) {
-      turnEventId = undefined;
-      this.log.warn(
-        { sessionId: session.sessionId, err },
-        'failed to publish voice inbound.message — this turn\'s tool audit parents on the session',
-      );
-    }
+    const publishInbound = async (): Promise<void> => {
+      this.notifyPrincipalTurn(session);
+      // Publish the final user transcript for bus audit. The dispatcher skips
+      // agent.task creation for channelId 'voice' (VoiceRuntime owns the turn).
+      // Its id parents the turn's tool audit events (#1968).
+      const inbound = createInboundMessage({
+        conversationId: session.conversationId,
+        channelId: 'voice',
+        senderId: session.caller.senderId,
+        content: sanitizeOutput(heard),
+      });
+      // publish() rejects only before or in the audit write-ahead, so a failed publish
+      // means no audit row for this id. Tool audit then parents on the session instead
+      // of pointing at a missing row. The tools still run: each call's own tool.invoke is
+      // written ahead, and a call whose invoke cannot be written does not run.
+      turnEventId = inbound.id;
+      try {
+        await this.config.bus.publish('channel', inbound);
+      } catch (err) {
+        turnEventId = undefined;
+        this.log.warn(
+          { sessionId: session.sessionId, err },
+          'failed to publish voice inbound.message — this turn\'s tool audit parents on the session',
+        );
+      }
+    };
+
+    const persistUserTurn = async (): Promise<void> => {
+      storedUserContent = sanitizeOutput(heard);
+      // Persist user turn to working_memory so console history can show it.
+      if (this.config.workingMemory) {
+        try {
+          await this.config.workingMemory.addTurn(session.conversationId, VOICE_HISTORY_AGENT_ID, {
+            role: 'user',
+            content: storedUserContent,
+          }, {
+            senderContactId: persistableCallerContactId(session.caller.contactId) ?? null,
+            channelId: 'voice',
+            summarize: 'background',
+          });
+          userTurnPersisted = true;
+        } catch (err) {
+          this.log.warn({ sessionId: session.sessionId, err }, 'failed to persist voice user turn to working memory');
+        }
+      }
+      // Keep the user request in the in-process copy even if the assistant reply
+      // is aborted. Continuity for the next provider call comes from pairing it
+      // in persistIncomplete (heard text, or a marker if nothing was spoken) —
+      // historyForLlm would otherwise drop this trailing user turn (#1776).
+      session.history.push({ role: 'user', content: heard });
+      this.trimSessionHistory(session);
+    };
+
+    if (!speculation) await publishInbound();
 
     // Single authoritative history (#1551): reload prior turns from working_memory
     // BEFORE persisting this utterance, so the current user message is appended
     // to the LLM context exactly once (turns are serialized per session, so the
     // read cannot race the write below).
     const turnContext = await this.loadTurnContext(session);
-    if (session.ending) return;
 
-    const storedUserContent = sanitizeOutput(utterance);
-
-    // Persist user turn to working_memory so console history can show it.
-    let userTurnPersisted = false;
-    if (this.config.workingMemory) {
-      try {
-        await this.config.workingMemory.addTurn(session.conversationId, VOICE_HISTORY_AGENT_ID, {
-          role: 'user',
-          content: storedUserContent,
-        }, {
-          senderContactId: persistableCallerContactId(session.caller.contactId) ?? null,
-          channelId: 'voice',
-          summarize: 'background',
-        });
-        userTurnPersisted = true;
-      } catch (err) {
-        this.log.warn({ sessionId: session.sessionId, err }, 'failed to persist voice user turn to working memory');
-      }
+    // A speculative turn writes nothing until the hold confirms it; the model
+    // call runs meanwhile. Never rejects: both writes log their own failures.
+    let committed: Promise<boolean> | undefined;
+    if (speculation) {
+      committed = speculation.gate.settled.then(async confirmed => {
+        if (!confirmed) return false;
+        heard = speculation.confirmedUtterance ?? utterance;
+        await publishInbound();
+        await persistUserTurn();
+        return true;
+      });
+    } else {
+      if (session.ending) return;
+      await persistUserTurn();
     }
 
+    const turnFragments = (): number => speculation?.fragments ?? fragments;
     const userMessage: Message = { role: 'user', content: utterance };
-    // Keep the user request in the in-process copy even if the assistant reply
-    // is aborted. Continuity for the next provider call comes from pairing it
-    // in persistIncomplete (heard text, or a marker if nothing was spoken) —
-    // historyForLlm would otherwise drop this trailing user turn (#1776).
-    session.history.push(userMessage);
-    this.trimSessionHistory(session);
 
     await this.runAssistantTurn(session, {
       turnKind: 'user',
@@ -2558,7 +2840,8 @@ export class VoiceRuntime {
       priorHistory: turnContext.history,
       contactRecent: turnContext.contactRecent,
       tools: 'callable',
-      turnEventId,
+      turnEventId: () => turnEventId,
+      ...(speculation && committed ? { speculation: { committed } } : {}),
       turnGap,
       controller,
       persistIncomplete: async (spokenText, { cancelledSilently }) => {
@@ -2570,10 +2853,10 @@ export class VoiceRuntime {
           // serialized and the drain took any earlier carry, so this one is
           // the whole utterance.
           session.carryOver = {
-            utterance,
+            utterance: heard,
             storedContent: storedUserContent,
             persisted: userTurnPersisted,
-            fragments,
+            fragments: turnFragments(),
           };
           // A barge-in leaves the carry for the next utterance. A background
           // mute speaks it on unmute. If unmute already happened, speak now.
@@ -2583,13 +2866,13 @@ export class VoiceRuntime {
           }
           onCarried();
           this.log.debug(
-            { sessionId: session.sessionId, fragments },
+            { sessionId: session.sessionId, fragments: turnFragments() },
             'voice turn cancelled before any audio; joining it to the next utterance',
           );
           return;
         }
         await this.persistIncompleteAssistantTurn(session, {
-          inProcessContent: utterance,
+          inProcessContent: heard,
           storedContent: storedUserContent,
           spokenText,
           persistToStore: userTurnPersisted,
@@ -2612,7 +2895,7 @@ export class VoiceRuntime {
             taskEventId: turnEventId,
             conversationId: session.conversationId,
             channelId: 'voice',
-            text: utterance,
+            text: heard,
           });
         }
         // Persist assistant transcript so console history can show what was spoken.
@@ -2655,6 +2938,8 @@ export class VoiceRuntime {
       // Only a turn that is actually running is held. An idle mute must not
       // leave this set, or the next barge-in before any audio speaks that
       // half on its own (#2240).
+      // An early start inside the hold is dropped, not held: its words still are.
+      this.abandonSpeculation(session, 'muted');
       if (session.currentController && !session.currentController.signal.aborted) {
         session.pauseHeld = true;
       }
@@ -2797,6 +3082,11 @@ export class VoiceRuntime {
     const queued = session.queuedUtterance.trim();
     session.queuedUtterance = '';
     session.queuedFragments = 0;
+    // A turn started inside the hold never happened. Its controller may not be
+    // the current one yet (it can be chained behind another turn).
+    if (session.speculation) {
+      this.abandonSpeculation(session, 'ended');
+    }
 
     if (session.currentController && !session.currentController.signal.aborted) {
       session.currentController.abort();

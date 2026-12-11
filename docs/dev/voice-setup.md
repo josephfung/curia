@@ -346,6 +346,25 @@ Voice emits structured pino fields for latency debugging:
 - `voice.ttfa_ms` — end of user turn to first assistant audio frame: what the caller
   hears. Logged at `info` as `voice time-to-first-audio`.
 - `voice.stt_final_ms` — STT final transcript latency.
+- `voice speculative turn confirmed` / `abandoned` (`info`) — a user turn's model call
+  starts when the caller stops speaking, during the `channels.voice.turn_hold_ms` hold.
+  Its speech, tool calls and transcript writes wait until the hold closes. The confirmed
+  line logs `voice.speculative_lead_ms` (how long the early start was scheduled before the
+  hold closed; the model call began a little later if a turn was still unwinding) and
+  `voice.speculative_aborts` (early starts dropped since the last confirmed turn or `voice held utterance queued after speculative starts were dropped` line, which also resets it). A
+  dropped start usually wastes one model call, none if it never left the queue. Compare
+  the gain on `voice.last_word_to_audio_ms`: `voice.ttfa_ms` of a confirmed early start
+  is measured from the confirm, and `voice.turn_queue_wait_ms` reads 0. Logged with `reason`:
+  - `resumed`: the caller kept talking.
+  - `revised`: the local second pass changed the words, so the turn restarts on them.
+  - `changed`: the held words moved on some other way, or the early start was still queued
+    behind a cancelled turn, so the hold flushes them as usual. That queued turn logs
+    `voice held utterance queued after speculative starts were dropped` with the count.
+  - `muted`: the caller's mic muted inside the hold.
+  - `ended`: the call ended inside the hold.
+
+  A second pass that only changes case or punctuation keeps the turn and stores its
+  wording. `channels.voice.speculative_turn_start: false` waits for the hold instead.
 - `llm_ttft_ms` — turn start to first text delta, after any tool rounds before it. Logged
   at `info` as `voice llm first token`, with `model`, `turnKind` (`greeting` or `user`)
   and `round` (the round that produced the text). ADR-038's first-speech budget is on

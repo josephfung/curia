@@ -67,6 +67,10 @@
               "maximum": 50,
               "description": "Words a reply's first chunk needs before it is spoken at a clause boundary instead of a sentence end. Absent: the runtime default. 0: off."
             },
+            "speculative_turn_start": {
+              "type": "boolean",
+              "description": "Start the reply's model call at end-of-speech, during the turn hold; nothing is said or saved until the hold closes (#2831). Absent: true."
+            },
             "barge_in_on_speech_start": {
               "type": "boolean",
               "description": "Interrupt Curia on the STT's speech-onset event, before any words. Absent: true."
