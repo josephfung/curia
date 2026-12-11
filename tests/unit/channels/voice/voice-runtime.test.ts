@@ -3854,6 +3854,72 @@ describe('VoiceRuntime speculative turn start (#2831)', () => {
     await runtime.endSession('spec-cough', 'test');
   });
 
+  it('treats a voiced onset after the last word as a resume even when the final arrives after it', async () => {
+    takeOverHoldTimer();
+    const { logger: spy, info } = spyLogger();
+    const llm = new FakeStreamProvider([
+      [{ type: 'tool_use', toolCalls: [{ id: 'c1', name: 'email-send', input: {} }], usage, provenance }],
+    ]);
+    const invokeTool = vi.fn(async () => ({ content: 'sent' }));
+    const { runtime, stt, transport } = makeRuntime({
+      llm, tts: new SlowTtsProvider(2, 0), turnHoldMs: 350, speculativeTurnStart: true, invokeTool, logger: spy,
+    });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    await start(runtime, 'spec-late-final');
+
+    // The last word ended 300 ms before the final arrived; the caller started
+    // again 100 ms before the onset event, which comes 80 ms after the final.
+    stt.emit({ text: 'send that to Bob', isFinal: true, speechFinal: true, speechEndedAgoMs: 300 });
+    await until(() => expect(llm.seenMessages).toHaveLength(1));
+    await advance(80);
+    stt.emitSpeechStarted({ startedAgoMs: 100 });
+    for (let i = 0; i < 10; i += 1) {
+      transport.emitRemoteAudio({ pcm: new Int16Array(320).fill(8000), sampleRate: 16_000, channels: 1 });
+    }
+    await advance(300);
+
+    expect(logged(info, 'voice speculative turn abandoned')).toEqual([
+      expect.objectContaining({ reason: 'resumed' }),
+    ]);
+    expect(logged(info, 'voice speculative turn confirmed')).toHaveLength(0);
+    expect(invokeTool).not.toHaveBeenCalled();
+    await runtime.endSession('spec-late-final', 'test');
+  });
+
+  it('holds again, then resumes, for an onset too young to judge when the hold closes', async () => {
+    takeOverHoldTimer();
+    const { logger: spy, info } = spyLogger();
+    const llm = new FakeStreamProvider([replyScript('Sure.')]);
+    const { runtime, stt, transport } = makeRuntime({
+      llm, tts: new SlowTtsProvider(2, 0), turnHoldMs: 350, speculativeTurnStart: true, logger: spy,
+    });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    await start(runtime, 'spec-young-onset');
+
+    stt.emit({ text: 'hello curia', isFinal: true, speechFinal: true });
+    await until(() => expect(llm.seenMessages).toHaveLength(1));
+    await advance(320);
+    stt.emitSpeechStarted({ startedAgoMs: 0 });
+    await advance(30);
+
+    // The hold closed on an onset 30 ms old: nothing confirmed, nothing dropped.
+    expect(logged(info, 'voice speculative turn confirmed')).toHaveLength(0);
+    expect(logged(info, 'voice speculative turn abandoned')).toHaveLength(0);
+
+    // Voiced audio after the onset, 20 ms a frame.
+    for (let i = 0; i < 10; i += 1) {
+      await advance(20);
+      transport.emitRemoteAudio({ pcm: new Int16Array(320).fill(8000), sampleRate: 16_000, channels: 1 });
+    }
+    await advance(350);
+
+    expect(logged(info, 'voice speculative turn abandoned')).toEqual([
+      expect.objectContaining({ reason: 'resumed' }),
+    ]);
+    expect(logged(info, 'voice speculative turn confirmed')).toHaveLength(0);
+    await runtime.endSession('spec-young-onset', 'test');
+  });
+
   it('keeps the first end of speech for the resume check across a second-pass restart', async () => {
     takeOverHoldTimer();
     const { logger: spy, info } = spyLogger();

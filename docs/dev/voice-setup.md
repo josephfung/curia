@@ -361,6 +361,7 @@ Voice emits structured pino fields for latency debugging:
     behind a cancelled turn, so the hold flushes them as usual. That queued turn logs
     `voice held utterance queued after speculative starts were dropped` with the count.
   - `muted`: the caller's mic muted inside the hold.
+  - `ended`: the call ended inside the hold.
 
   A second pass that only changes case or punctuation keeps the turn and stores its
   wording. `channels.voice.speculative_turn_start: false` waits for the hold instead.

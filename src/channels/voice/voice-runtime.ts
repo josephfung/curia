@@ -1236,7 +1236,9 @@ export class VoiceRuntime {
       // New words: start the turn now, on everything held so far (#2831).
       if (closedWords) {
         this.abandonSpeculation(session, 'resumed');
-        this.speculate(session);
+        // The resume boundary is the last word's end when the STT timed it: the
+        // final can arrive after the caller has already started again.
+        this.speculate(session, session.pendingLastWordAt ?? Date.now());
       }
     }
   }
@@ -1766,7 +1768,7 @@ export class VoiceRuntime {
        * the gate, and `committed` (the user turn's own writes, done on confirm).
        * An abandoned gate means the turn never happened: nothing is persisted.
        */
-      speculation?: { gate: TurnGate; committed: Promise<boolean> };
+      speculation?: { committed: Promise<boolean> };
       /**
        * Turn-gap timings (#2379), user turns only: the utterance's timing, and when
        * the turn left the queue (before its bus/history preamble).
@@ -2833,7 +2835,7 @@ export class VoiceRuntime {
       contactRecent: turnContext.contactRecent,
       tools: 'callable',
       turnEventId: () => turnEventId,
-      ...(speculation && committed ? { speculation: { gate: speculation.gate, committed } } : {}),
+      ...(speculation && committed ? { speculation: { committed } } : {}),
       turnGap,
       controller,
       persistIncomplete: async (spokenText, { cancelledSilently }) => {
