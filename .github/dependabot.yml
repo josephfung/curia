@@ -137,3 +137,22 @@ updates:
       # UNBLOCK-WHEN: a deliberate pg16->pg17 database upgrade is scheduled (human decision, not automatable).
       - dependency-name: "pgvector/pgvector"
         update-types: ["version-update:semver-major"]
+
+  # Docker base image — docker/speech/Dockerfile (python:3.12-slim-bookworm,
+  # digest-pinned). The /docker entry above does not recurse into subfolders.
+  # Hold the Python minor too: torch's CPU wheels and the other native wheels
+  # (sherpa-onnx, moonshine-voice) are per-Python builds, so a 3.12->3.13 move
+  # is a deliberate change. Digest refreshes still land.
+  - package-ecosystem: "docker"
+    directory: "/docker/speech"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    # 7-day quarantine on newly-published image digests (see npm block above).
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    ignore:
+      # UNBLOCK-WHEN: torch, sherpa-onnx and moonshine-voice all publish wheels for the next Python minor and the speech image is rebuilt and tested on it.
+      - dependency-name: "python"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
