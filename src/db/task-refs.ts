@@ -1,6 +1,6 @@
 // task-refs.ts — structured links from a task to the email artifacts it waits on (#2920).
 //
-// Stored in tasks.refs (migration 137). Written by code from tool results (a draft tool's
+// Stored in tasks.refs (migration 138). Written by code from tool results (a draft tool's
 // draft id and thread id, the message a triage turn is handling), never typed by the model
 // from prose, so a send, a deleted draft or a reply on the thread can find the task.
 
