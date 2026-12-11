@@ -2827,6 +2827,24 @@ describe('CeoInboxSentObserveHandler task refs, meaning and draft-gone (#2920)',
     expect(removeRefs).toHaveBeenCalledWith('task-pay', [{ kind: 'draft', id: 'draft-gone' }]);
   });
 
+  // A cleanup that failed or timed out last run leaves the ref on a task that is already asked
+  // about: the ref is dropped on a later run, with no second question.
+  it('drops the gone-draft ref of an already-asked task without asking again', async () => {
+    route([], { 'draft-gone': 404 });
+    const removeRefs = vi.fn(async () => true);
+    const ctx = buildCtx({
+      force: true, nowMs: 1_720_100_000_000, removeRefs,
+      seed: { [ASKED_TASK_IDS_KEY]: JSON.stringify(['task-pay']) },
+      tasks: [{ id: 'task-pay', title: 'Pay the contractor', description: null, tags: [], priority: 50, refs: [{ kind: 'draft', id: 'draft-gone' }] }],
+    });
+
+    const result = await handler.execute(ctx);
+
+    expect(data(result)).toMatchObject({ drafts_gone: 0 });
+    expect(candidates(ctx)).toEqual({});
+    expect(removeRefs).toHaveBeenCalledWith('task-pay', [{ kind: 'draft', id: 'draft-gone' }]);
+  });
+
   // The principal told Curia to send it: asking whether it was dropped would be wrong.
   it('does not ask about a draft Curia sent', async () => {
     route([], { 'draft-9': 404 });

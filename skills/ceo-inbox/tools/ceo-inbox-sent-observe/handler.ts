@@ -951,8 +951,14 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     let uncheckedDrafts = 0;
     // Not while the Sent scan is truncated: the unread tail may hold the send, and a draft judged
     // gone and asked about now loses its ref before the send can be paired with it.
-    for (const task of truncated ? [] : activeTasks) {
-      if (alreadyAskedTaskIds.has(task.id)) continue;
+    // A task already asked about is still read (after the unasked ones, so it cannot crowd them out
+    // of the cap): a gone-draft ref whose cleanup failed or timed out last run is dropped now, with
+    // no second question. The ask guard must not decide whether the cleanup is retried.
+    const scanTasks = truncated ? [] : [
+      ...activeTasks.filter((t) => !alreadyAskedTaskIds.has(t.id)),
+      ...activeTasks.filter((t) => alreadyAskedTaskIds.has(t.id)),
+    ];
+    for (const task of scanTasks) {
       for (const ref of task.refs) {
         if (ref.kind !== 'draft' || !recordBelongsTo(scope, ref.mailbox)) continue;
         if (alreadyMatchedDraftIds.has(ref.id) || curiaSentDraftIds.has(ref.id)) continue;
@@ -975,7 +981,11 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
       }));
     }
     for (const { task, ref } of toCheck) {
-      if (draftStatus.get(ref.id) !== 'gone' || alreadyAskedTaskIds.has(task.id)) continue;
+      if (draftStatus.get(ref.id) !== 'gone') continue;
+      if (alreadyAskedTaskIds.has(task.id)) {
+        goneRefs.push({ taskId: task.id, ref });
+        continue;
+      }
       addCandidate({
         messageId: `draft:${ref.id}`,
         taskId: task.id,
