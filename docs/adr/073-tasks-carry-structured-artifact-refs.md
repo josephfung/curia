@@ -47,10 +47,10 @@ the email the agent is handling (triage), which is the one place the model suppl
 it is the id of the message in front of it.
 
 `task-create` with a thread an active task already has returns that task (`existing: true`)
-instead of filing another. The caller's progress note is added to it, and its wake is set when
-the task has none or a later one, so a promise backed by that call still has a wake to chase
-it. The rest of the request (owner, tags, priority, due date, description) is named in the
-result as not applied. The heartbeat's inbox drain is never written this way (SEC-L2). `task-list` returns refs, filters by `ref` (`kind:id`), and shows
+instead of filing another. Only the caller's progress note is added to it. A wake written here would
+run under the matched task's stored originator, so `wake_at` and every other input are named in
+the result as not applied, along with the task's own `next_wake_at`; `task-update`, which
+authorizes a wake, sets it. The heartbeat's inbox drain is never written this way (SEC-L2). `task-list` returns refs, filters by `ref` (`kind:id`), and shows
 the age of the last progress note.
 
 ## Consequences

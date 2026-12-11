@@ -737,6 +737,30 @@ describe('TaskCreateHandler email refs (#2920)', () => {
     const note = (result as { data: { note: string } }).data.note;
     expect(note).toContain('Added to it: your progress_note.');
     expect(note).toContain('NOT applied: wake_at, owner, tags.');
+    // The matched task has no wake, so the caller is told before it promises a follow-up.
+    expect(note).toContain('NO wake scheduled');
+    expect((result as { data: { next_wake_at: string | null } }).data.next_wake_at).toBeNull();
+  });
+
+  it('names dropped inputs, points task-update only at fields it supports, and reports the task\'s own wake', async () => {
+    const nextWakeAt = new Date(Date.now() + 3_600_000).toISOString();
+    const taskRepo = makeTaskRepo({
+      listTasks: vi.fn().mockResolvedValue([{ ...existingRow, nextWakeAt }]),
+      addRefs: vi.fn().mockResolvedValue(true),
+    });
+    const result = await new TaskCreateHandler().execute(makeCtx({
+      input: {
+        title: 'x', thread_id: THREAD, description: 'd', intent_anchor: 'a', priority: 80,
+        wake_at: new Date(Date.now() + 7_200_000).toISOString(),
+      },
+      taskRepo,
+    }));
+
+    const data = (result as { data: { note: string; next_wake_at: string | null } }).data;
+    expect(data.note).toContain('task-update on this task can set: wake_at, priority.');
+    expect(data.note).toContain('description, intent_anchor cannot be changed on an existing task');
+    expect(data.note).not.toContain('NO wake scheduled');
+    expect(data.next_wake_at).not.toBeNull();
   });
 
   it('never turns a past due_at into a wake on the existing task', async () => {

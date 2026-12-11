@@ -249,11 +249,12 @@ export class TaskCreateHandler implements ToolHandler {
       const displayTimezone = tz ? formatDisplayTimezone(tz, new Date()) : 'UTC';
 
       // One open task per email thread (#2920): a reply on a thread another agent already
-      // tracks updates that task rather than filing a second one. The note and wake the caller
-      // asked for still lands on it as a progress_note; a wake does not. A wake scheduled here
-      // would run under the matched task's stored originator, which can outrank this turn, so
-      // waking stays with task-update, which authorizes it. The rest of the request is named
-      // as not applied.
+      // tracks updates that task rather than filing a second one. The caller's progress_note
+      // still lands on it; a wake does not. A wake scheduled here would run under the matched
+      // task's stored originator, which can outrank this turn, so waking stays with
+      // task-update, which authorizes it. Every other supplied input is named as not applied,
+      // and the matched task's own next wake is returned so the caller can see whether a
+      // promise made on this call has anything to chase it.
       const threadRef = refs.find((r) => r.kind === 'thread');
       if (threadRef) {
         // The heartbeat's inbox drain is skipped: it takes notes and wakes only from its own
@@ -271,13 +272,23 @@ export class TaskCreateHandler implements ToolHandler {
           const current = note
             ? await ctx.taskRepo.updateTask(existing.id, { progressNote: note }, ctx.agentId) ?? existing
             : existing;
-          const notApplied = [
+          const supplied = (v: unknown): boolean => v !== undefined && v !== null && v !== '';
+          // Inputs task-update can set on the matched task, versus inputs nothing can change
+          // after creation, so the follow-up advice only names what exists.
+          const updatable = [
             ...(input.wake_at ? ['wake_at'] : []),
-            ...(['description', 'owner', 'tags', 'priority', 'due_at', 'target_agent_id', 'waiting_on_contact_id', 'waiting_on_text'] as const)
-              .filter((f) => input[f] !== undefined && input[f] !== null && input[f] !== ''),
+            ...(['owner', 'tags', 'priority', 'due_at'] as const).filter((f) => supplied(input[f])),
+            ...(supplied(input.blocked_by_task_id) ? ['blocked_by_task_id'] : []),
           ];
+          const dropped = [
+            ...(['description', 'target_agent_id', 'waiting_on_contact_id', 'waiting_on_text', 'parent_task_id', 'intent_anchor', 'escalation_json'] as const)
+              .filter((f) => supplied(input[f])),
+            ...(input.resumable !== undefined ? ['resumable'] : []),
+          ];
+          const notApplied = [...updatable, ...dropped];
+          const nextWakeAt = existing.nextWakeAt;
           ctx.log.info(
-            { taskId: existing.id, threadId: threadRef.id, title: input.title, noteApplied: !!note, notApplied },
+            { taskId: existing.id, threadId: threadRef.id, title: input.title, noteApplied: !!note, notApplied, hasWake: !!nextWakeAt },
             'task-create: an open task already tracks this thread — updated it instead of creating one',
           );
           return {
@@ -293,9 +304,17 @@ export class TaskCreateHandler implements ToolHandler {
                 : null,
               tags: current.tags,
               existing: true,
+              next_wake_at: nextWakeAt
+                ? toLocalIso(Math.floor(new Date(nextWakeAt).getTime() / 1000), tz)
+                : null,
               note: 'An open task already tracks this email thread, so none was created.'
                 + (note ? ' Added to it: your progress_note.' : '')
-                + (notApplied.length > 0 ? ` NOT applied: ${notApplied.join(', ')}. Use task-update on this task for any of those.` : ''),
+                + (notApplied.length > 0 ? ` NOT applied: ${notApplied.join(', ')}.` : '')
+                + (updatable.length > 0 ? ` task-update on this task can set: ${updatable.join(', ')}.` : '')
+                + (dropped.length > 0 ? ` ${dropped.join(', ')} cannot be changed on an existing task and were dropped.` : '')
+                + (input.wake_at && !nextWakeAt
+                  ? ' This task has NO wake scheduled: call task-update with wake_at before promising a follow-up.'
+                  : ''),
               displayTimezone,
             },
           };
