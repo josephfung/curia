@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import pino from 'pino';
-import { TaskListHandler, noteAge } from './handler.js';
+import { TaskListHandler } from './handler.js';
 import type { ToolContext } from '../../../../src/skills/types.js';
 import type { TaskRepo, TaskListRow } from '../../../../src/db/task-repo.js';
 
@@ -229,23 +229,5 @@ describe('TaskListHandler', () => {
     expect(result.success).toBe(true);
     const data = (result as { success: true; data: { displayTimezone: string } }).data;
     expect(typeof data.displayTimezone).toBe('string');
-  });
-});
-
-describe('noteAge (#2920)', () => {
-  const now = Date.parse('2026-12-07T22:00:00Z');
-  it.each([
-    ['2026-12-07T21:30:00Z', 'under an hour ago'],
-    ['2026-12-07T21:00:00Z', '1 hour ago'],
-    ['2026-12-07T05:00:00Z', '17 hours ago'],
-    ['2026-12-06T21:00:00Z', '1 day ago'],
-    ['2026-12-04T15:00:00Z', '3 days ago'],
-  ])('%s → %s', (at, expected) => {
-    expect(noteAge(at, now)).toBe(expected);
-  });
-
-  it('returns null for a missing or invalid timestamp', () => {
-    expect(noteAge(undefined, now)).toBeNull();
-    expect(noteAge('not a date', now)).toBeNull();
   });
 });

@@ -22,3 +22,5 @@ moonshine-voice==0.1.6
 # release with CVEs (in it and in its vendored wheel and jaraco.context). This pin
 # replaces it from PyPI. (pip itself is removed at the end of the Dockerfile.)
 setuptools==84.2.1
+# Same for filelock: PyTorch's index serves 4.2.4, which has CVEs fixed in 4.3.0.
+filelock==4.5.0
