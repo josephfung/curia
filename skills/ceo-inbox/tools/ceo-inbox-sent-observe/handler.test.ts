@@ -2210,6 +2210,19 @@ describe('CeoInboxSentObserveHandler', () => {
       expect(ctx.__mem.__values.get(WATERMARK_KEY)).toBe('2001');
     });
 
+    it.each(['0', 'garbage'])('a stored watermark %j reseeds to now and logs an error (#2960)', async (stored) => {
+      serveSentCorpus(mockFetch, [{ id: 'm1', date: 2000 }]);
+      const ctx = buildCtx({ force: true, nowMs: 9_000_000_000_000, tasks: [], noWatermark: true, seed: { [WATERMARK_KEY]: stored } });
+      const result = await handler.execute(ctx);
+      expect(result).toMatchObject({ success: true, data: { watermark_seeded: true } });
+      expect(ctx.__mem.__values.get(WATERMARK_KEY)).toBe('9000000000');
+      expect(ctx.log.error).toHaveBeenCalledWith(
+        { mailbox: 'work', storedLength: stored.length, seeded: 9_000_000_000 },
+        expect.stringContaining('may be skipped'),
+      );
+      expect(mockFetch).not.toHaveBeenCalled();
+    });
+
     it('fails the run, reading nothing, when the seed write soft-rejects (#2960)', async () => {
       serveSentCorpus(mockFetch, [{ id: 'm1', date: 2000 }]);
       const ctx = buildCtx({ force: true, nowMs: 9_000_000_000_000, tasks: [], noWatermark: true });
@@ -2593,6 +2606,7 @@ describe('CeoInboxSentObserveHandler — independent state per mailbox (#2475, D
     const ctx = buildCtx({ mailboxes: TWO, force: true, nowMs: 1_740_000_000_000, seed: { 'sent_observe.last_seen_at': '1720000101', 'sent_observe.personal.last_seen_at': '1' } });
     await handler.execute(ctx);
     expect(urlsFor('grant-work')[0]).toContain('received_after=1720000101');
+    expect(urlsFor('grant-personal')[0]).toContain('received_after=1');
     expect(urlsFor('grant-personal')[0]).not.toContain('received_after=1720000101');
   });
 
@@ -2636,6 +2650,7 @@ describe('CeoInboxSentObserveHandler — independent state per mailbox (#2475, D
     expect(result.success).toBe(true);
     expect(urlsFor('grant-work')).toHaveLength(0);
     expect(ctx.__mem.__values.has('sent_observe.work.last_seen_at')).toBe(false);
+    expect(ctx.__mem.__values.get('sent_observe.personal.last_seen_at')).toBe('1740000000');
     const bad = await handler.execute(buildCtx({ mailboxes: TWO, force: true, input: { mailbox: 'nope' } }));
     expect(bad.success).toBe(false);
   });
