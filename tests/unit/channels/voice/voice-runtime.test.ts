@@ -4319,18 +4319,19 @@ describe('VoiceRuntime audio timing telemetry (#2379)', () => {
     vi.useRealTimers();
   });
 
-  function spyLogger(): { logger: Logger; info: ReturnType<typeof vi.fn> } {
+  function spyLogger(): { logger: Logger; info: ReturnType<typeof vi.fn>; warn: ReturnType<typeof vi.fn> } {
     const info = vi.fn();
+    const warn = vi.fn();
     const logger = {
       debug: vi.fn(),
       info,
-      warn: vi.fn(),
+      warn,
       error: vi.fn(),
       fatal: vi.fn(),
       trace: vi.fn(),
       child: () => logger,
     } as unknown as Logger;
-    return { logger, info };
+    return { logger, info, warn };
   }
 
   function infoFields(info: ReturnType<typeof vi.fn>, message: string): Array<Record<string, unknown>> {
@@ -4498,7 +4499,7 @@ describe('VoiceRuntime audio timing telemetry (#2379)', () => {
   });
 
   it('logs TTS chunks that arrive slower than real time as starved, and a call summary', async () => {
-    const { logger, info } = spyLogger();
+    const { logger, info, warn } = spyLogger();
     const llm = new FakeStreamProvider([replyScript('Sure.')]);
     // 160-sample frames are 6.7 ms of audio at 24 kHz, delivered every 20 ms of a
     // frozen clock that this TTS moves itself, so the gaps are exact.
@@ -4530,6 +4531,12 @@ describe('VoiceRuntime audio timing telemetry (#2379)', () => {
     await runtime.endSession('starve', 'test');
     const [summary] = infoFields(info, 'voice session audio summary');
     expect(summary).toMatchObject({ 'voice.tts_chunks': 1, 'voice.tts_starved_count': 4 });
+    // A call shorter than one window is judged when it ends: 33 ms of audio, 60 ms dry.
+    const starved = warn.mock.calls.filter(
+      ([, msg]) => msg === 'voice TTS is running slower than real time; the caller hears gaps',
+    );
+    expect(starved).toHaveLength(1);
+    expect(starved[0]![0]).toMatchObject({ sessionId: 'starve' });
   });
 
   it('warns once a window of TTS audio is starved past the threshold (#2831)', async () => {
@@ -4563,6 +4570,8 @@ describe('VoiceRuntime audio timing telemetry (#2379)', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     stt.emit({ text: 'hello there', isFinal: true, speechFinal: true });
     await runtime.awaitIdle('starve-warn');
+    // The window closed at 16 s, so ending the call adds no second warning.
+    await runtime.endSession('starve-warn', 'test');
 
     const warned = warn.mock.calls.filter(
       ([, msg]) => msg === 'voice TTS is running slower than real time; the caller hears gaps',

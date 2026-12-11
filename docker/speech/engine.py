@@ -46,7 +46,8 @@ def tts_threads(raw: str | None = None) -> int:
     value = source.strip()
     if not value:
         return TTS_THREADS
-    if value.isascii() and value.isdigit() and 1 <= int(value) <= MAX_TTS_THREADS:
+    # The length check comes first: int() rejects a string past 4,300 digits.
+    if len(value) <= 2 and value.isascii() and value.isdigit() and 1 <= int(value) <= MAX_TTS_THREADS:
         return int(value)
     log.warning(
         "SPEECH_TTS_THREADS %r is not a whole number from 1 to %d; using %d",

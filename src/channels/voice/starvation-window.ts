@@ -5,7 +5,8 @@
  * hears a gap inside a sentence. A few milliseconds now and then are normal; a
  * TTS engine running past real time starves every chunk. The window adds up
  * chunks until it holds `windowAudioMs` of audio, then reports the window if at
- * least `ratio` of that time was starved, and starts again. A call that stays
+ * least `ratio` of that time was starved, and starts again; `flush` judges the
+ * partial window at the end of a call. A call that stays
  * choppy reports once per window, so the warning repeats without flooding.
  */
 
@@ -31,6 +32,19 @@ export class StarvationWindow {
     this.audioMs += chunkAudioMs;
     this.starvedMs += chunkStarvedMs;
     if (this.audioMs < this.windowAudioMs) return null;
+    return this.close();
+  }
+
+  /**
+   * Close the partial window at the end of a call. A short call, or the last
+   * stretch of a long one, holds less than a full window and would otherwise
+   * never be judged.
+   */
+  flush(): StarvedWindow | null {
+    return this.audioMs > 0 ? this.close() : null;
+  }
+
+  private close(): StarvedWindow | null {
     const closed = { audioMs: this.audioMs, starvedMs: this.starvedMs };
     this.audioMs = 0;
     this.starvedMs = 0;

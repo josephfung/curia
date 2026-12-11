@@ -67,7 +67,7 @@ import type { VoiceSessionRecord, VoiceSessionStore } from './session-store.js';
 import { findInternalJargon } from './spoken-jargon.js';
 import { findCompletionClaim } from './completion-claim.js';
 import { VoiceTurnError, VoiceTurnRunner } from './turn-runner.js';
-import { StarvationWindow } from './starvation-window.js';
+import { StarvationWindow, type StarvedWindow } from './starvation-window.js';
 import { revokeLiveTurnGrantsForVoiceSession } from '../../autonomy/live-turn-grants.js';
 
 export {
@@ -1999,17 +1999,7 @@ export class VoiceRuntime {
             },
             'voice TTS chunk delivered',
           );
-          const starved = session.starvation.record(chunkAudioMs, starvedMs);
-          if (starved) {
-            this.log.warn(
-              {
-                sessionId: session.sessionId,
-                'voice.tts_audio_ms': Math.round(starved.audioMs),
-                'voice.tts_starved_ms': Math.round(starved.starvedMs),
-              },
-              'voice TTS is running slower than real time; the caller hears gaps',
-            );
-          }
+          this.warnIfStarved(session, session.starvation.record(chunkAudioMs, starvedMs));
         }
       } catch (err) {
         if (controller.signal.aborted || session.ending) return;
@@ -2842,12 +2832,26 @@ export class VoiceRuntime {
     }
   }
 
+  /** Sustained TTS starvation (#2831): a closed window past the threshold. */
+  private warnIfStarved(session: ActiveSession, starved: StarvedWindow | null): void {
+    if (!starved) return;
+    this.log.warn(
+      {
+        sessionId: session.sessionId,
+        'voice.tts_audio_ms': Math.round(starved.audioMs),
+        'voice.tts_starved_ms': Math.round(starved.starvedMs),
+      },
+      'voice TTS is running slower than real time; the caller hears gaps',
+    );
+  }
+
   /**
    * One line per call for diagnosing choppy audio (#2379): TTS delivery totals,
    * and event-loop delay over the call (Curia shares its host with LiveKit and
    * the Signal bridge; a stalled loop delays every audio frame).
    */
   private logAudioSummary(session: ActiveSession): void {
+    this.warnIfStarved(session, session.starvation.flush());
     const loop = session.loopDelay;
     loop.disable();
     const nsToMs = (ns: number): number => Math.round(ns / 1e4) / 100;

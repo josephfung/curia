@@ -18,6 +18,15 @@ describe('StarvationWindow', () => {
     expect(window.record(10_000, 499)).toBeNull();
   });
 
+  it('flush judges a partial window, and an empty one reports nothing', () => {
+    const window = new StarvationWindow(10_000, 0.05);
+    window.record(2_000, 100);
+    expect(window.flush()).toEqual({ audioMs: 2_000, starvedMs: 100 });
+    expect(window.flush()).toBeNull();
+    window.record(2_000, 99);
+    expect(window.flush()).toBeNull();
+  });
+
   it('starts a new window after each close, so a choppy call reports again', () => {
     const window = new StarvationWindow(10_000, 0.05);
     expect(window.record(10_000, 0)).toBeNull();
