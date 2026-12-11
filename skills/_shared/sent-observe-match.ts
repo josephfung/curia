@@ -284,8 +284,9 @@ export function matchTasksToSent(
  * draft-gone check instead. A send on a thread a task references is low: a reply is not proof
  * the work is finished. `sentDraftIds` holds drafts already seen sent (this run and earlier).
  *
- * matchDraftToSent pairs by thread and recipients, so a high `draft-ref` is only a claim: the
- * caller confirms the draft has left Drafts before trusting it.
+ * matchDraftToSent pairs by thread and recipients, so a high `draft-ref` is only a claim, and a
+ * draft missing from Drafts may be deleted rather than sent: the sent-observe handler lowers it
+ * to an ask.
  */
 export function matchTasksByRef(
   sent: SentMessageLike,

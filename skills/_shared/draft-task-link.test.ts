@@ -126,6 +126,19 @@ describe('carryDraftRefs (#2920)', () => {
     }
   });
 
+  it('returns within the tool deadline when a task row is locked', async () => {
+    const taskRepo = {
+      listTasks: vi.fn().mockResolvedValue([{ id: 't-1' }]),
+      addRefs: vi.fn(() => new Promise<boolean>(() => undefined)),
+      removeRefs: vi.fn().mockResolvedValue(true),
+    };
+    const ctx = { ...ctxWith(), taskRepo, deadline: Date.now() + 1_100 } as unknown as ToolContext;
+
+    await expect(carryDraftRefs(ctx, 'd-old', [])).resolves.toBeUndefined();
+
+    expect(ctx.log.warn).toHaveBeenCalledWith(expect.objectContaining({ oldDraftId: 'd-old' }), expect.stringContaining('timed out'));
+  });
+
   it('logs and returns when the lookup fails, since the move already happened', async () => {
     const ctx = { ...ctxWith(), taskRepo: { listTasks: vi.fn().mockRejectedValue(new Error('db down')) } } as unknown as ToolContext;
     await expect(carryDraftRefs(ctx, 'd-old', [])).resolves.toBeUndefined();

@@ -110,15 +110,39 @@ export async function linkDraftToTask(
  * the old id only gets one "done or dropped?" question.
  */
 export async function carryDraftRefs(ctx: ToolContext, oldDraftId: string, replacement: readonly TaskRef[]): Promise<void> {
-  if (!ctx.taskRepo) return;
+  const repo = ctx.taskRepo;
+  if (!repo) return;
   const old: TaskRef = { kind: 'draft', id: oldDraftId };
-  try {
-    const tasks = await ctx.taskRepo.listTasks({ statuses: [...ACTIVE_TASK_STATUSES], ref: old, limit: 25 });
+  const carry = async (): Promise<void> => {
+    const tasks = await repo.listTasks({ statuses: [...ACTIVE_TASK_STATUSES], ref: old, limit: 25 });
     for (const task of tasks) {
-      await ctx.taskRepo.addRefs(task.id, replacement);
-      await ctx.taskRepo.removeRefs(task.id, [old]);
+      await repo.addRefs(task.id, replacement);
+      await repo.removeRefs(task.id, [old]);
+    }
+  };
+  // Bounded like linkDraftToTask: what is left of the tool's deadline minus a reserve, so a
+  // locked task row cannot turn a finished move into a timeout. A late handoff may still land.
+  const budgetMs = ctx.deadline !== undefined
+    ? Math.max(0, ctx.deadline - LINK_DEADLINE_RESERVE_MS - Date.now())
+    : undefined;
+  let timer: NodeJS.Timeout | undefined;
+  const work = carry();
+  try {
+    const outcome = budgetMs === undefined
+      ? await work
+      : await Promise.race([
+          work,
+          new Promise<'timeout'>((resolve) => { timer = setTimeout(() => resolve('timeout'), budgetMs); }),
+        ]);
+    if (outcome === 'timeout') {
+      work.catch((err: unknown) => {
+        ctx.log.warn({ err, oldDraftId }, 'draft-task-link: the timed-out task-ref handoff failed later');
+      });
+      ctx.log.warn({ oldDraftId, budgetMs }, 'draft-task-link: moving task refs to the moved draft timed out — its task may ask whether the old draft was dropped');
     }
   } catch (err) {
     ctx.log.warn({ err, oldDraftId }, 'draft-task-link: could not move task refs to the moved draft — its task may ask whether the old draft was dropped');
+  } finally {
+    clearTimeout(timer);
   }
 }

@@ -2552,8 +2552,8 @@ describe('CeoInboxSentObserveHandler task refs, meaning and draft-gone (#2920)',
   afterEach(() => mockFetch.mockRestore());
 
   // The incident: the task named neither the bank nor the draft in its title or description.
-  it('a send from a draft a waiting task references is a high-confidence candidate', async () => {
-    // The draft has left Drafts: the send really was that draft.
+  it('a send from a draft a waiting task references asks, and never auto-completes', async () => {
+    // The draft has left Drafts, but that is also what a deleted draft looks like: no proof of a send.
     route([sent('msg-wire', 't-wire', 'Wire request', 'payments@bank.example', 'Please send the wire.')], { 'draft-wire': 404 });
     const ctx = buildCtx({
       force: true, nowMs: 1_720_100_000_000,
@@ -2564,7 +2564,7 @@ describe('CeoInboxSentObserveHandler task refs, meaning and draft-gone (#2920)',
     const result = await handler.execute(ctx);
 
     expect(data(result)).toMatchObject({ task_candidates: 1, ref_candidates: 1 });
-    expect(candidates(ctx)['task-pay']).toMatchObject({ confidence: 'high', reason: 'draft-ref', messageId: 'msg-wire' });
+    expect(candidates(ctx)['task-pay']).toMatchObject({ confidence: 'low', reason: 'draft-ref', messageId: 'msg-wire' });
   });
 
   // A separate reply on the draft's thread pairs with the draft too; while the draft is still in
@@ -2582,18 +2582,38 @@ describe('CeoInboxSentObserveHandler task refs, meaning and draft-gone (#2920)',
     expect(candidates(ctx)['task-pay']).toMatchObject({ confidence: 'low', reason: 'thread-ref' });
   });
 
+  // The title overlaps the send by words, so the word matcher would raise it if the wait did not
+  // cover it too; the meaning judge must not be handed the task either.
   it('waits, without asking, while the task\'s other draft is unsent', async () => {
     route([sent('msg-wire', 't-wire', 'Wire request', 'payments@bank.example', 'Please send the wire.')], { 'draft-wire': 404, 'draft-other': 200 });
+    const extract = vi.fn(async () => ({ ok: true as const, text: '[{"email": "S1", "task": "T1"}]' }));
     const ctx = buildCtx({
       force: true, nowMs: 1_720_100_000_000,
+      infraLlm: { classify: vi.fn(), extract } as unknown as InfraLlm,
       snapshots: [snapshot('draft-wire', 't-wire', 'payments@bank.example')],
-      tasks: [{ id: 'task-pay', title: 'Pay the contractor', description: null, tags: [], priority: 50, refs: [{ kind: 'draft', id: 'draft-wire' }, { kind: 'draft', id: 'draft-other' }] }],
+      tasks: [{ id: 'task-pay', title: 'Wire request: please send the wire', description: null, tags: [], priority: 50, refs: [{ kind: 'draft', id: 'draft-wire' }, { kind: 'draft', id: 'draft-other' }] }],
     });
 
     await handler.execute(ctx);
 
     expect(candidates(ctx)).toEqual({});
+    expect(extract).not.toHaveBeenCalled();
     expect(JSON.parse(ctx.__mem.__values.get(ASKED_TASK_IDS_KEY) ?? '[]')).not.toContain('task-pay');
+  });
+
+  it('a stalled meaning call is a failed call, not a held run', async () => {
+    route([sent('msg-m', 't-m', 'Quarterly numbers', 'cfo@example.com', 'Attached are the Q3 figures.')]);
+    const extract = vi.fn(() => new Promise<never>(() => undefined));
+    const built = buildCtx({
+      force: true, nowMs: 1_720_100_000_000,
+      infraLlm: { classify: vi.fn(), extract } as unknown as InfraLlm,
+      tasks: [{ id: 'task-q3', title: 'Get finance their Q3 data', description: null, tags: [], priority: 50 }],
+    });
+    const ctx = Object.assign(built, { deadline: Date.now() + 1_000 });
+
+    const result = await handler.execute(ctx);
+
+    expect(data(result)).toMatchObject({ meaning_failed: 1, meaning_candidates: 0, watermark_held: false });
   });
 
   it('a send on a thread a task references only asks', async () => {
@@ -2692,6 +2712,26 @@ describe('CeoInboxSentObserveHandler task refs, meaning and draft-gone (#2920)',
 
     expect(data(result)).toMatchObject({ drafts_gone: 0 });
     expect(mockFetch.mock.calls.some((c: unknown[]) => String(c[0]).includes('/drafts/draft-9'))).toBe(false);
+  });
+
+  // A held or limited attempt sent nothing: its deleted draft is still the principal's to answer for.
+  it.each(['held', 'limited'])('still asks about a draft whose Curia send was %s', async (outcome) => {
+    route([], { 'draft-9': 404 });
+    const ctx = buildCtx({
+      force: true, nowMs: 1_720_100_000_000,
+      snapshots: [{
+        path: '/scratch/principal-mailbox-sends/draft-9-1.md',
+        type: 'principal-mailbox-send',
+        frontmatter: { draft_id: 'draft-9', thread_id: 't-9', recipients: ['payments@bank.example'], mode: 'principal-directed', at: '2024-07-03T00:00:00.000Z', outcome },
+        body: '',
+      }],
+      tasks: [{ id: 'task-pay', title: 'Pay the contractor', description: null, tags: [], priority: 50, refs: [{ kind: 'draft', id: 'draft-9' }] }],
+    });
+
+    const result = await handler.execute(ctx);
+
+    expect(data(result)).toMatchObject({ drafts_gone: 1 });
+    expect(candidates(ctx)['task-pay']).toMatchObject({ reason: 'draft-gone' });
   });
 
   it.each([

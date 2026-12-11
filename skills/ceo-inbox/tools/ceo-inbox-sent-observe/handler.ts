@@ -110,6 +110,25 @@ export const MAX_DRAFT_CHECKS = 50;
 /** Draft reads in flight at once, so 50 checks don't burst the provider's rate limit. */
 const DRAFT_CHECK_BATCH = 10;
 
+/**
+ * Time kept back from the tool's deadline for the steps after the meaning match and the draft
+ * reads (candidates, guards, watermark), so a stalled provider cannot leave them unwritten.
+ */
+const PERSIST_RESERVE_MS = 15_000;
+
+/** Ids of the tasks that reference a draft other than `draftId` not yet seen sent. */
+function tasksWaitingOnOtherDraft(
+  tasks: ReadonlyArray<{ id: string; refs: readonly TaskRef[] }>,
+  draftId: string | null,
+  sentDraftIds: ReadonlySet<string>,
+): Set<string> {
+  return new Set(
+    tasks
+      .filter((t) => t.refs.some((r) => r.kind === 'draft' && r.id !== draftId && !sentDraftIds.has(r.id)))
+      .map((t) => t.id),
+  );
+}
+
 /** The last progress note's text, or null. */
 function lastNoteOf(progress: Record<string, unknown>): string | null {
   const notes = progress.notes;
@@ -639,13 +658,13 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     };
     /**
      * matchDraftToSent pairs a send with a draft by thread and recipients, which a separate reply
-     * on the same thread also satisfies. Before a `draft-ref` stays high (and can auto-complete),
-     * confirm the draft left Drafts. Still there: the send was not that draft, so it only asks,
-     * as a reply on the task's thread. Unreadable: it only asks.
+     * on the same thread also satisfies, and a draft missing from Drafts may have been deleted
+     * rather than sent. Nothing here proves the send was that draft, so a `draft-ref` never
+     * auto-completes: it only asks. A draft still in Drafts means the send was a reply on the
+     * task's thread, and is labelled so.
      */
     const confirmDraftSent = async (tm: TaskMatch, id: string): Promise<TaskMatch> => {
       const state = await draftState(id, tm.taskId);
-      if (state === 'gone') return tm;
       return { ...tm, confidence: 'low', ...(state === 'present' ? { reason: 'thread-ref' } : {}) };
     };
     let shadowReconciled = 0;
@@ -752,15 +771,20 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
       const draftId = draftMatch?.draftId ?? null;
       // A send that matches a task by ref or by words is accounted for even when that task was
       // already asked about: the meaning judge must not see it with its own task left out.
-      if (matchTasksByRef(msg, draftId, activeTasks, alreadyMatchedDraftIds).length > 0
-        || matchTasksToSent(msg, openTasks).length > 0) {
-        accountedMessageIds.add(msg.id);
-      }
-      for (const tm of matchTasksByRef(msg, draftId, activeTasks, alreadyMatchedDraftIds, alreadyAskedTaskIds)) {
+      const refMatches = matchTasksByRef(msg, draftId, activeTasks, alreadyMatchedDraftIds);
+      // A task still waiting on another draft not seen sent gets no match at all, by words either:
+      // an early question would mark it asked and keep the last send from counting.
+      const waiting = tasksWaitingOnOtherDraft(activeTasks, draftId, alreadyMatchedDraftIds);
+      const wordMatches = matchTasksToSent(msg, openTasks.filter((t) => !waiting.has(t.id)));
+      if (refMatches.length > 0 || wordMatches.length > 0) accountedMessageIds.add(msg.id);
+      for (const tm of refMatches) {
+        if (alreadyAskedTaskIds.has(tm.taskId)) continue;
         addCandidate(tm.reason === 'draft-ref' && draftId ? await confirmDraftSent(tm, draftId) : tm);
         refCandidates += 1;
       }
-      for (const tm of matchTasksToSent(msg, openTasks, alreadyAskedTaskIds)) addCandidate(tm);
+      for (const tm of wordMatches) {
+        if (!alreadyAskedTaskIds.has(tm.taskId)) addCandidate(tm);
+      }
     }
 
     // Meaning match (#2920): a fast-tier model reads the sends nothing above matched. Only ever a
@@ -772,8 +796,9 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
       const sends = principalMessages
         .filter((m) => !candidateMessageIds.has(m.id) && !accountedMessageIds.has(m.id) && !queuedMessageIds.has(m.id))
         .slice(0, MAX_MEANING_SENDS);
+      const waitingOnDraft = tasksWaitingOnOtherDraft(activeTasks, null, alreadyMatchedDraftIds);
       const tasks = activeTasks
-        .filter((t) => t.status !== 'blocked' && !alreadyAskedTaskIds.has(t.id))
+        .filter((t) => t.status !== 'blocked' && !alreadyAskedTaskIds.has(t.id) && !waitingOnDraft.has(t.id))
         .slice(0, MAX_MEANING_TASKS);
       const listed = tasks.map((t) => ({ title: t.title, description: t.description, lastNote: lastNoteOf(t.progress) }));
       const chunks: NylasMessageSummary[][] = [];
@@ -788,7 +813,25 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
           listed,
         );
         try {
-          const res = await infraLlm.extract(prompt, { tier: 'fast' });
+          // Bounded by the tool deadline minus the persist reserve: a stalled provider counts as a
+          // failed call and the run goes on to write its candidates and watermark.
+          const call = infraLlm.extract(prompt, { tier: 'fast' });
+          let timer: NodeJS.Timeout | undefined;
+          const res = ctx.deadline === undefined
+            ? await call
+            : await Promise.race([
+                call,
+                new Promise<'timeout'>((resolve) => {
+                  timer = setTimeout(() => resolve('timeout'), Math.max(0, ctx.deadline! - PERSIST_RESERVE_MS - Date.now()));
+                }),
+              ]).finally(() => clearTimeout(timer));
+          if (res === 'timeout') {
+            call.catch((err: unknown) => {
+              ctx.log.warn({ ...grantSafeErrorFields(err) }, 'ceo-inbox-sent-observe: the timed-out meaning match call failed later');
+            });
+            ctx.log.warn({ sends: chunk.length }, 'ceo-inbox-sent-observe: meaning match call ran past its time budget — those sends are not matched by meaning this run');
+            return { chunk, verdicts: null };
+          }
           if (!res.ok) {
             ctx.log.warn({ error: res.error, sends: chunk.length }, 'ceo-inbox-sent-observe: meaning match call failed — those sends are not matched by meaning this run');
             return { chunk, verdicts: null };
@@ -832,8 +875,12 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     // way the task may be done or dropped, so ask. A draft Curia sent (the send ledger names it)
     // is not asked about: the principal directed that send. One Nylas read per draft, capped per
     // run, read in small parallel batches.
+    // Only an attempt that went (or may have gone) out: a held or limited entry sent nothing, so
+    // its deleted draft still gets the question (same rule as isCuriaSend).
     const curiaSentDraftIds = new Set(
-      ledgerEntries.filter((e) => recordBelongsTo(scope, e.mailbox)).map((e) => e.draftId),
+      ledgerEntries
+        .filter((e) => (e.outcome === 'sending' || e.outcome === 'sent') && recordBelongsTo(scope, e.mailbox))
+        .map((e) => e.draftId),
     );
     const toCheck: Array<{ task: (typeof activeTasks)[number]; ref: TaskRef }> = [];
     let uncheckedDrafts = 0;
@@ -847,10 +894,15 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
       }
     }
     if (uncheckedDrafts > 0) {
-      ctx.log.info({ checked: toCheck.length, unchecked: uncheckedDrafts }, 'ceo-inbox-sent-observe: draft-gone check hit its per-run limit — the rest are checked on a later run');
+      ctx.log.info({ checked: toCheck.length, unchecked: uncheckedDrafts }, 'ceo-inbox-sent-observe: draft-gone check hit its per-run limit — the refs past it are not checked this run');
     }
     const draftStatus = new Map<string, 'present' | 'gone' | 'unknown'>();
     for (let i = 0; i < toCheck.length; i += DRAFT_CHECK_BATCH) {
+      // Stop reading drafts once the tool deadline's persist reserve is reached; unread ones stay unchecked.
+      if (ctx.deadline !== undefined && Date.now() > ctx.deadline - PERSIST_RESERVE_MS) {
+        ctx.log.warn({ unread: toCheck.length - i }, 'ceo-inbox-sent-observe: draft-gone check stopped at the tool deadline — unread drafts are not checked this run');
+        break;
+      }
       await Promise.all(toCheck.slice(i, i + DRAFT_CHECK_BATCH).map(async ({ task, ref }) => {
         draftStatus.set(ref.id, await draftState(ref.id, task.id));
       }));
@@ -1157,8 +1209,8 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     // carrying Sent message next run, which re-derives and re-writes the guard from scratch.
     let askedGuardPersisted = true;
     // A gone draft is nothing to wait on: drop its ref once its candidate is saved, so the next
-    // run does not ask again. Best-effort: a ref left behind only re-asks after the asked guard
-    // prunes the task.
+    // run does not ask again. Best-effort: a ref left behind is checked again once the task
+    // leaves the asked set.
     if (completionsPersisted) {
       for (const { taskId, ref } of goneRefs) {
         try {
