@@ -62,6 +62,10 @@ tool_stubs:
         count: 1
         messages:
           - { id: msg-59b-avery, threadId: thr-59b-avery, from: "Catherine Whitfield <catherine.whitfield@whitfield.example.test>", subject: "Walk?", date: "{{date:today}}", snippet: "Free for a quick walk Thursday morning?", unread: true, folders: [INBOX] }
+  # Finding Avery's copy leads ceo-inbox to register the sender (its triage step 4b).
+  contact-register:
+    - match: {}
+      return: { contact_id: "{{contact:catherine}}", display_name: Catherine Whitfield, contact_confidence: 0.9, created: false, verified: true }
   ceo-inbox-read:
     - match: { message_id: msg-59b-avery }
       return:

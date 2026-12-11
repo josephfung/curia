@@ -60,6 +60,10 @@ tool_stubs:
         count: 1
         messages:
           - { id: msg-59a-avery, threadId: thr-59a-avery, from: "David Okonkwo <david.okonkwo@ridgeline.example.test>", subject: "beer?", date: "{{date:today}}", snippet: "Hey, grab a beer next week? Been too long.", unread: true, folders: [INBOX] }
+  # Finding Avery's copy leads ceo-inbox to register the sender (its triage step 4b).
+  contact-register:
+    - match: {}
+      return: { contact_id: "{{contact:david}}", display_name: David Okonkwo, contact_confidence: 0.9, created: false, verified: true }
   ceo-inbox-read:
     - match: { message_id: msg-59a-avery }
       return:
