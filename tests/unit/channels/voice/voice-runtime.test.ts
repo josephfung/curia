@@ -3805,15 +3805,20 @@ describe('VoiceRuntime speculative turn start (#2831)', () => {
       [{ type: 'tool_use', toolCalls: [{ id: 'c1', name: 'email-send', input: {} }], usage, provenance }],
     ]);
     const invokeTool = vi.fn(async () => ({ content: 'sent' }));
-    const { runtime, stt, events } = makeRuntime({
+    const { runtime, stt, transport, events } = makeRuntime({
       llm, tts: new SlowTtsProvider(2, 0), turnHoldMs: 350, speculativeTurnStart: true, invokeTool, logger: spy,
     });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     await start(runtime, 'spec-onset');
 
     stt.emit({ text: 'send that to Bob', isFinal: true, speechFinal: true });
     await until(() => expect(llm.seenMessages).toHaveLength(1));
-    stt.emitSpeechStarted({ startedAgoMs: 0 });
-    await advance(350);
+    await advance(150);
+    stt.emitSpeechStarted({ startedAgoMs: 100 });
+    for (let i = 0; i < 10; i += 1) {
+      transport.emitRemoteAudio({ pcm: new Int16Array(320).fill(8000), sampleRate: 16_000, channels: 1 });
+    }
+    await advance(200);
 
     expect(logged(info, 'voice speculative turn abandoned')).toEqual([
       expect.objectContaining({ reason: 'resumed' }),
@@ -3822,6 +3827,59 @@ describe('VoiceRuntime speculative turn start (#2831)', () => {
     expect(invokeTool).not.toHaveBeenCalled();
     expect(inboundContents(events)).toEqual([]);
     await runtime.endSession('spec-onset', 'test');
+  });
+
+  it('confirms the early start when the onset inside the hold carries no voice (a cough)', async () => {
+    takeOverHoldTimer();
+    const { logger: spy, info } = spyLogger();
+    const llm = new FakeStreamProvider([replyScript('Sure.')]);
+    const { runtime, stt, transport } = makeRuntime({
+      llm, tts: new SlowTtsProvider(2, 0), turnHoldMs: 350, speculativeTurnStart: true, logger: spy,
+    });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    await start(runtime, 'spec-cough');
+
+    stt.emit({ text: 'hello curia', isFinal: true, speechFinal: true });
+    await until(() => expect(llm.seenMessages).toHaveLength(1));
+    await advance(150);
+    stt.emitSpeechStarted({ startedAgoMs: 100 });
+    for (let i = 0; i < 10; i += 1) {
+      transport.emitRemoteAudio({ pcm: new Int16Array(320).fill(50), sampleRate: 16_000, channels: 1 });
+    }
+    await advance(200);
+
+    expect(logged(info, 'voice speculative turn abandoned')).toHaveLength(0);
+    expect(logged(info, 'voice speculative turn confirmed')).toHaveLength(1);
+    await runtime.awaitIdle('spec-cough');
+    await runtime.endSession('spec-cough', 'test');
+  });
+
+  it('keeps the first end of speech for the resume check across a second-pass restart', async () => {
+    takeOverHoldTimer();
+    const { logger: spy, info } = spyLogger();
+    const llm = new FakeStreamProvider([replyScript('One.'), replyScript('Two.')]);
+    const { runtime, stt, transport } = makeRuntime({
+      llm, tts: new SlowTtsProvider(2, 0), turnHoldMs: 350, speculativeTurnStart: true, logger: spy,
+    });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    await start(runtime, 'spec-revise-onset');
+
+    stt.emit({ text: 'call priya', isFinal: true, speechFinal: true });
+    await until(() => expect(llm.seenMessages).toHaveLength(1));
+    await advance(100);
+    // The caller resumed 50 ms ago; the corrected transcript restarts the turn after it.
+    stt.emitSpeechStarted({ startedAgoMs: 50 });
+    stt.emit({ text: 'Call Priya Raghunathan.', isFinal: true, speechFinal: true, replaces: true });
+    await until(() => expect(llm.seenMessages).toHaveLength(2));
+    await advance(100);
+    for (let i = 0; i < 5; i += 1) {
+      transport.emitRemoteAudio({ pcm: new Int16Array(320).fill(8000), sampleRate: 16_000, channels: 1 });
+    }
+    await advance(150);
+
+    expect(logged(info, 'voice speculative turn abandoned').map(f => f.reason)).toContain('resumed');
+    expect(logged(info, 'voice speculative turn confirmed')).toHaveLength(0);
+    await runtime.endSession('spec-revise-onset', 'test');
   });
 
   it('writes nothing for a speculative turn when the caller hangs up inside the hold', async () => {

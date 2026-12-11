@@ -683,6 +683,8 @@ interface SpeculativeTurn {
   /** The carry-over it joined; a different one by the hold means it is stale. */
   carry: CarriedUtterance | null;
   startedAt: number;
+  /** When the caller stopped; a 'revised' restart keeps the first start's, for the resume check. */
+  endOfSpeechAt: number;
   /** Set on confirm: the utterance as finally heard (the second pass's wording). */
   confirmedUtterance: string | null;
   /** Set on confirm, as a flush would. */
@@ -1043,11 +1045,11 @@ export class VoiceRuntime {
       stt.onTranscript(event => {
         this.handleTranscript(active, event);
       });
-      if (this.config.bargeInOnSpeechStart !== false) {
-        stt.onSpeechStarted?.(event => {
-          this.handleSpeechStarted(active, Date.now() - event.startedAgoMs);
-        });
-      }
+      // Recorded whatever the barge-in setting: the speculative turn's resume check
+      // reads the onset too. Only the barge-in on it is gated (checkSpeechOnset).
+      stt.onSpeechStarted?.(event => {
+        this.handleSpeechStarted(active, Date.now() - event.startedAgoMs);
+      });
 
       // Inbound console calls: Curia opens the conversation (#1596). Enqueued on
       // the turn chain so a barged-in greeting fully unwinds before the first
@@ -1126,7 +1128,7 @@ export class VoiceRuntime {
     const speculation = this.liveSpeculation(session);
     if (speculation && !sameWords(speculation.pendingText, next)) {
       this.abandonSpeculation(session, 'revised');
-      this.speculate(session);
+      this.speculate(session, speculation.endOfSpeechAt);
     }
   }
 
@@ -1244,7 +1246,7 @@ export class VoiceRuntime {
    * the model's time to first token overlaps the hold. Only when no other turn
    * would run first: otherwise the hold flushes into the queue as before.
    */
-  private speculate(session: ActiveSession): void {
+  private speculate(session: ActiveSession, endOfSpeechAt = Date.now()): void {
     if (this.config.speculativeTurnStart === false) return;
     if (session.ending || session.callerMuted || this.liveSpeculation(session)) return;
     // A turn still unwinding from a cancel is fine: this one chains behind it.
@@ -1267,6 +1269,7 @@ export class VoiceRuntime {
       pendingText,
       carry,
       startedAt: Date.now(),
+      endOfSpeechAt,
       confirmedUtterance: null,
       fragments: 0,
       turnGap: { timing: null, startedAt: Date.now() },
@@ -1291,7 +1294,7 @@ export class VoiceRuntime {
   }
 
   /** Drop a speculative turn unheard: its gate abandons, so it writes and says nothing. */
-  private abandonSpeculation(session: ActiveSession, reason: 'resumed' | 'revised' | 'changed' | 'muted'): void {
+  private abandonSpeculation(session: ActiveSession, reason: 'resumed' | 'revised' | 'changed' | 'muted' | 'ended'): void {
     const speculation = this.liveSpeculation(session);
     if (!speculation) return;
     session.speculation = null;
@@ -1372,12 +1375,18 @@ export class VoiceRuntime {
     }
     // The caller's voice came back after the early start, before any words reached
     // the transcript: that is a resume. Drop the turn and hold again, so a tool it
-    // prepared is not released on words the caller is about to extend.
+    // prepared is not released on words the caller is about to extend. The onset
+    // must be backed by the caller's level, as for a barge-in: a cough or breath is
+    // not a resume. One too young to judge keeps the early start and holds again.
     const early = this.liveSpeculation(session);
-    if (early && session.speechOnset && session.speechOnset.at >= early.startedAt) {
-      this.abandonSpeculation(session, 'resumed');
-      this.armHold(session);
-      return;
+    const onset = session.speechOnset;
+    if (early && onset && onset.at >= early.endOfSpeechAt) {
+      const voiced = this.onsetLevel(session, onset.at).voicedMs >= SPEECH_START_VOICED_MS;
+      if (voiced || Date.now() - onset.at < SPEECH_START_VOICED_MS) {
+        if (voiced) this.abandonSpeculation(session, 'resumed');
+        this.armHold(session);
+        return;
+      }
     }
     const utterance = session.pendingFinalText.trim();
     const fragments = Math.max(session.pendingFragments, 1);
@@ -1437,7 +1446,7 @@ export class VoiceRuntime {
       session.speechOnset = null;
       // Curia was talking and the onset never reached the level: echo, noise, or
       // a quiet caller. The level is what tunes the threshold (#2401).
-      if (session.ending || !this.audioQueued(session)) return;
+      if (session.ending || !this.audioQueued(session) || this.config.bargeInOnSpeechStart === false) return;
       this.log.info(
         {
           sessionId: session.sessionId,
@@ -1453,7 +1462,7 @@ export class VoiceRuntime {
 
   private checkSpeechOnset(session: ActiveSession): void {
     const onset = session.speechOnset;
-    if (!onset || session.ending) return;
+    if (!onset || session.ending || this.config.bargeInOnSpeechStart === false) return;
     // Only while Curia is audible. Before the first frame nothing is heard yet,
     // and a cancel there carries the utterance until the caller speaks again, so
     // a cough would leave the turn unspoken. The transcript gate covers it.
@@ -3068,8 +3077,7 @@ export class VoiceRuntime {
     // A turn started inside the hold never happened. Its controller may not be
     // the current one yet (it can be chained behind another turn).
     if (session.speculation) {
-      session.speculation.controller.abort();
-      session.speculation = null;
+      this.abandonSpeculation(session, 'ended');
     }
 
     if (session.currentController && !session.currentController.signal.aborted) {
