@@ -19,8 +19,8 @@ const LOOKUP_DEADLINE_RESERVE_MS = 1_000;
 export const MAX_OPEN_TASKS_REPORTED = 5;
 
 export const OPEN_TASKS_NOTE =
-  'These open tasks are tied to this email. If the send finishes one, complete it with task-update; ' +
-  'if it moves one forward, add a progress note. A task another agent owns is fine to update.';
+  'These open tasks are tied to this email. If the send finishes one, close it with task-complete; ' +
+  'if it moves one forward, add a note with task-update. A task another agent owns is fine to update.';
 
 /**
  * How long ago a progress note was written. A note states the task's position when it was
