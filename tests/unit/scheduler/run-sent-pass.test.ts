@@ -3,7 +3,7 @@ import { makeRunSentPass } from '../../../src/scheduler/run-sent-pass.js';
 import type { Logger } from '../../../src/logger.js';
 
 function setup(results: Record<string, unknown>) {
-  const invoke = vi.fn(async (tool: string, _input?: unknown, _caller?: unknown) => results[tool]);
+  const invoke = vi.fn(async (tool: string, _input?: unknown, _caller?: unknown, _opts?: unknown) => results[tool]);
   const error = vi.fn();
   const logger = { error } as unknown as Logger;
   const run = makeRunSentPass({ invoke } as never, logger);
@@ -17,10 +17,11 @@ describe('makeRunSentPass (#2960)', () => {
       'task-completion-from-sent': { success: true, data: {} },
     });
     expect(await run('mb1')).toEqual({ ok: true, backfillActive: true });
+    const opts = { agentId: 'ceo-inbox' };
     const caller = { contactId: 'system', role: null, channel: 'system' };
-    expect(invoke.mock.calls.map((c) => [c[0], c[1], c[2]])).toEqual([
-      ['ceo-inbox-sent-observe', { mailbox: 'mb1' }, caller],
-      ['task-completion-from-sent', {}, caller],
+    expect(invoke.mock.calls.map((c) => [c[0], c[1], c[2], c[3]])).toEqual([
+      ['ceo-inbox-sent-observe', { mailbox: 'mb1' }, caller, opts],
+      ['task-completion-from-sent', {}, caller, opts],
     ]);
   });
 
@@ -43,12 +44,12 @@ describe('makeRunSentPass (#2960)', () => {
     expect(fields.errMessage).toBe('Nylas said "…" is gone');
   });
 
-  it('fails the pass and logs when task-completion fails, keeping backfillActive', async () => {
+  it('still reports ok when only task-completion fails (restricted mode), logging the error', async () => {
     const { error, run } = setup({
       'ceo-inbox-sent-observe': { success: true, data: { backfill_active: true } },
       'task-completion-from-sent': { success: false, error: 'boom' },
     });
-    expect(await run('mb1')).toEqual({ ok: false, backfillActive: true });
+    expect(await run('mb1')).toEqual({ ok: true, backfillActive: true });
     expect(error).toHaveBeenCalledTimes(1);
   });
 });

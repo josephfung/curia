@@ -1,4 +1,4 @@
-// ceo-inbox-sent-observe — daily Sent-folder poll for voice learning + task completion (#1422).
+// ceo-inbox-sent-observe — Sent-folder poll (run by the inbox heartbeat) for voice learning + task completion (#1422).
 //
 // Watermarked like the inbound email poll. Self-throttles via last_run_found_nothing_at
 // (t2125 pattern). Capture/match failures on individual messages log and continue.
