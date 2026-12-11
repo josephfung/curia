@@ -49,6 +49,7 @@ import {
   type JudgeTask,
   type JudgeVerdict,
 } from '../../../_shared/sent-observe-judge.js';
+import { stripQuotedText } from '../../../../src/onboarding/deep-dive/voice-sample.js';
 import { ACTIVE_TASK_STATUSES, type TaskRef } from '../../../../src/db/task-refs.js';
 import { nylasStatus } from '../../../../src/channels/email/nylas-message-id.js';
 import {
@@ -378,7 +379,7 @@ async function appendAndTrimDoc(
 const SUMMED_FIELDS = [
   'messages_scanned', 'draft_matches', 'task_candidates', 'shadow_reconciled', 'shadow_judge_failed',
   'shadow_deferred', 'shadow_fetch_failed', 'shadow_record_failed', 'shadow_superseded', 'shadow_supersede_failed',
-  'ref_candidates', 'judge_candidates', 'judge_failed', 'drafts_gone', 'draft_check_failed',
+  'ref_candidates', 'judge_candidates', 'judge_failed', 'judge_skipped', 'drafts_gone', 'draft_check_failed',
 ] as const;
 /** Flags that are true when any mailbox set them. */
 const ANY_FIELDS = ['watermark_held', 'backfill_active', 'tasks_truncated', 'ledger_unreadable'] as const;
@@ -621,8 +622,8 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     if (openTasksTruncated) {
       ctx.log.warn(
         { openTasksConsidered: activeTasks.length },
-        'ceo-inbox-sent-observe: open principal task set hit the pagination safety ceiling — ' +
-          'completion matching ran against a partial set; lowest-priority tasks past the ceiling were not considered',
+        'ceo-inbox-sent-observe: active task set (principal tasks and Curia follow-ups) hit the pagination safety ceiling — ' +
+          'task matching ran against a partial set; lowest-priority tasks past the ceiling were not considered',
       );
     }
 
@@ -756,7 +757,7 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
 
     // The tasks as this mailbox sees them for ref matching: a draft ref in another mailbox is
     // neither sent nor pending here (its send evidence lives in that mailbox's own pass), so it
-    // never holds a task back. At worst an ask-only question comes early.
+    // never holds a task back. At worst a send is judged before its task's other draft goes out.
     const refTasks = activeTasks.map((t) => ({
       ...t,
       refs: t.refs.filter((r) => r.kind !== 'draft' || recordBelongsTo(scope, r.mailbox)),
@@ -808,8 +809,27 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     // is paired, so alreadyMatchedDraftIds holds every draft sent in it whatever the order (newest
     // first): two drafts sent between polls each see the other as sent.
     // Skipped when the send ledger is unreadable: the task loops fail closed (see the ledger read).
+    //
+    // Sends already behind a queued candidate are not judged again: a held watermark re-observes
+    // them, and with their task now asked (so unlisted) the judge could confidently pick a merely
+    // related one, which would be applied. If the queue can't be read we can't tell which sends
+    // those are, so the judge is skipped and the watermark held (fail closed, like the ledger).
+    let queuedMessageIds = new Set<string>();
+    let queuedUnreadable = false;
+    if (!ledgerUnreadable && sentWithDraft.length > 0) {
+      try {
+        queuedMessageIds = new Set(Object.values(await readCompletionCandidates(store, ctx.log, scope)).map((c) => c.messageId));
+      } catch (err) {
+        queuedUnreadable = true;
+        ctx.log.error(
+          { ...grantSafeErrorFields(err) },
+          'ceo-inbox-sent-observe: could not read queued candidates — sent judge skipped, holding watermark',
+        );
+      }
+    }
     const judgeQueue: Array<{ msg: NylasMessageSummary; hintIds: ReadonlySet<string>; refIds: ReadonlySet<string> }> = [];
-    for (const { msg, draftId } of ledgerUnreadable ? [] : sentWithDraft) {
+    for (const { msg, draftId } of ledgerUnreadable || queuedUnreadable ? [] : sentWithDraft) {
+      if (queuedMessageIds.has(msg.id)) continue;
       // A voice pairing only says a send looked like the draft (a separate reply on its thread
       // pairs too), so a sibling it paired counts as sent only once it is gone from Drafts. Only
       // the tasks this send touches have siblings to read, each read once per run.
@@ -838,7 +858,11 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
       if (waiting.size > 0 || threadHeld) continue;
       const refIds = new Set(matchTasksByRef(msg, draftId, refTasks, sentDraftIds).map((tm) => tm.taskId));
       const wordIds = matchTasksToSent(msg, wordTasks).map((tm) => tm.taskId);
-      judgeQueue.push({ msg, refIds, hintIds: new Set([...refIds, ...wordIds]) });
+      const hintIds = new Set([...refIds, ...wordIds]);
+      // A send that points at an already-asked task is not judged: that task is left off the list,
+      // and the judge must not see the send with its own task missing (it would pick a related one).
+      if ([...hintIds].some((id) => alreadyAskedTaskIds.has(id))) continue;
+      judgeQueue.push({ msg, refIds, hintIds });
     }
 
     // Sent judge (#2960): a fast-tier model reads every remaining principal send against the listed
@@ -847,13 +871,10 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     // judge, so the step stays inside the tool timeout (#2191). All or nothing: if any chunk fails
     // (call error, timeout, unusable answer), no chunk's verdicts are queued, the watermark holds
     // and every send is judged again next run.
+    // Past MAX_JUDGE_SENDS the oldest sends are not judged (judge_skipped, logged once the watermark
+    // decision is known): holding would re-judge the same newest sends every run and never reach them.
     const judgeSends = judgeQueue.slice(0, MAX_JUDGE_SENDS);
-    if (judgeQueue.length > judgeSends.length) {
-      ctx.log.warn(
-        { judged: judgeSends.length, unjudged: judgeQueue.length - judgeSends.length, max: MAX_JUDGE_SENDS },
-        'ceo-inbox-sent-observe: more sends than the per-run judge limit — the rest are not judged',
-      );
-    }
+    const judgeSkipped = judgeQueue.length - judgeSends.length;
     // One task list per run: the principal's tasks first (activeTasks is ordered so), capped, then
     // any task a send hints at past the cap. A task already asked about is not listed.
     const eligibleTasks = activeTasks.filter((t) => !alreadyAskedTaskIds.has(t.id));
@@ -889,7 +910,9 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
           chunk.map(({ msg, hintIds }) => ({
             subject: msg.subject,
             recipients: [...msg.to, ...msg.cc].map((p) => p.email),
-            text: fetchedBodies.get(msg.id) ?? msg.snippet ?? '',
+            // Quoted history and forwards are other people's words: keep only what the principal
+            // wrote, so text injected into a quoted reply cannot steer an applied verdict.
+            text: stripQuotedText(fetchedBodies.get(msg.id) ?? msg.snippet ?? ''),
             hints: [...hintIds].flatMap((id) => {
               const at = position.get(id);
               return at === undefined ? [] : [at];
@@ -1356,7 +1379,14 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     // sends were never judged, and advancing would drop them for good.
     const advanceOk =
       evidencePersisted && shadowReconcileOk && draftEvidenceComplete && matchedGuardPersisted && askedGuardPersisted
-      && judgeOk && !ledgerUnreadable;
+      && judgeOk && !ledgerUnreadable && !queuedUnreadable;
+    if (judgeSkipped > 0) {
+      // Error when the watermark moves past them: those sends are never judged.
+      const fields = { judged: judgeSends.length, skipped: judgeSkipped, max: MAX_JUDGE_SENDS };
+      const message = 'ceo-inbox-sent-observe: more sends than the per-run judge limit — the oldest are not judged';
+      if (advanceOk) ctx.log.error(fields, `${message} and the watermark moves past them`);
+      else ctx.log.warn(fields, `${message} this run`);
+    }
 
     // Watermark / backfill state transition (#1431).
     //
@@ -1475,9 +1505,11 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
             ? 'ceo-inbox-sent-observe: shadow reconcile failed — holding watermark for retry'
             : ledgerUnreadable
               ? 'ceo-inbox-sent-observe: send ledger unreadable, task matching skipped — holding watermark for retry'
-              : !judgeOk
-                ? 'ceo-inbox-sent-observe: sent judge failed — holding watermark for retry'
-                : 'ceo-inbox-sent-observe: guard write failed — holding watermark for retry';
+              : queuedUnreadable
+                ? 'ceo-inbox-sent-observe: queued candidates unreadable, sent judge skipped — holding watermark for retry'
+                : !judgeOk
+                  ? 'ceo-inbox-sent-observe: sent judge failed — holding watermark for retry'
+                  : 'ceo-inbox-sent-observe: guard write failed — holding watermark for retry';
       // One held run is routine (it retries tomorrow); a watermark held for days is a stuck
       // observer. #2191 sat at warn for a month, so escalate once the hold outlives a few runs.
       // Measured from the first held run, not from the watermark (see HELD_SINCE_KEY).
@@ -1494,7 +1526,9 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
         askedGuardPersisted,
         judgeOk,
         ledgerUnreadable,
+        queuedUnreadable,
         judgeFailed,
+        judgeSkipped,
         heldDays: Math.round(heldDays),
         shadowJudgeFailed,
         shadowDeferred,
@@ -1587,6 +1621,7 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
         refCandidates,
         judgeCandidates,
         judgeFailed,
+        judgeSkipped,
         ledgerUnreadable,
         draftsGone,
         draftCheckFailed,
@@ -1617,6 +1652,8 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
         judge_candidates: judgeCandidates,
         // Sends in judge chunks that failed this run; they are judged again next run.
         judge_failed: judgeFailed,
+        // Sends past the per-run judge limit, never judged (the watermark is not held for them).
+        judge_skipped: judgeSkipped,
         // True when the send ledger could not be read: task matching was skipped, watermark held.
         ledger_unreadable: ledgerUnreadable,
         drafts_gone: draftsGone,
