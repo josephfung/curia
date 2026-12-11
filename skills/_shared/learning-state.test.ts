@@ -428,12 +428,15 @@ describe('learning-state config accessors', () => {
       debug: () => {},
     } as unknown as Parameters<typeof readCompletionDigest>[1];
 
-    const pruned = pruneExpiredCompletionDigest({ oldUndo, oldConfirm, young }, now, logger);
+    const oldChange: CompletionDigestItem = { ...oldUndo, kind: 'change-undo', taskId: 'old-change' };
+    const oldConflict: CompletionDigestItem = { ...oldUndo, kind: 'fact-conflict', taskId: 'old-conflict' };
+    const pruned = pruneExpiredCompletionDigest({ oldUndo, oldConfirm, oldChange, oldConflict, young }, now, logger);
     expect(pruned.oldUndo).toBeUndefined();
     expect(pruned.oldConfirm).toBeUndefined();
     expect(pruned.young).toEqual(young);
     expect(infoCalls).toHaveLength(1);
-    expect(infoCalls[0]![0]).toEqual({ key: COMPLETION_DIGEST_KEY, pruned: 2, undo: 1, confirm: 1 });
+    // change-undo counts with undo; fact-conflict is its own count.
+    expect(infoCalls[0]![0]).toEqual({ key: COMPLETION_DIGEST_KEY, pruned: 4, undo: 2, confirm: 1, factConflict: 1 });
     expect(infoCalls[0]![1]).toMatch(/90-day/);
     const serialized = JSON.stringify(infoCalls);
     expect(serialized).not.toContain('Secret title');
