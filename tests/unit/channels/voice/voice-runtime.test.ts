@@ -4570,12 +4570,14 @@ describe('VoiceRuntime audio timing telemetry (#2379)', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     stt.emit({ text: 'hello there', isFinal: true, speechFinal: true });
     await runtime.awaitIdle('starve-warn');
-    // The window closed at 16 s, so ending the call adds no second warning.
+    const isStarveWarning = ([, msg]: unknown[]) =>
+      msg === 'voice TTS is running slower than real time; the caller hears gaps';
+    // The window closed mid-call at 16 s: the warning is out before hangup.
+    expect(warn.mock.calls.filter(isStarveWarning)).toHaveLength(1);
+    // Ending the call adds no second warning.
     await runtime.endSession('starve-warn', 'test');
 
-    const warned = warn.mock.calls.filter(
-      ([, msg]) => msg === 'voice TTS is running slower than real time; the caller hears gaps',
-    );
+    const warned = warn.mock.calls.filter(isStarveWarning);
     expect(warned).toHaveLength(1);
     expect(warned[0]![0]).toMatchObject({
       sessionId: 'starve-warn',

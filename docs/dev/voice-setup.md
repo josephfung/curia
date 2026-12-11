@@ -444,7 +444,8 @@ sentence and rejects any text in the request. Pause after punctuation and
 Pocket's temperature stay off; there is no setting for either.
 
 Pocket runs on one CPU thread by default. `SPEECH_TTS_THREADS` in `.env` (1 to 8)
-changes it; restart the `speech` service to apply it. Under the service's 2-CPU cap
+changes it; after editing `.env`, run `docker compose --profile speech up -d speech`
+to recreate the container (a plain `restart` keeps the old value). Under the service's 2-CPU cap
 one thread is the fastest setting: two threads use up the cap and get throttled. On a
 4-vCPU AMD host, Pocket took 0.48–0.60 s per second of audio on one thread and 0.73–0.86 s on
 two, and a higher cap with more threads was no faster than one thread (#2831). Raise

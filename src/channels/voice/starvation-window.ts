@@ -6,8 +6,8 @@
  * TTS engine running past real time starves every chunk. The window adds up
  * chunks until it holds `windowAudioMs` of audio, then reports the window if at
  * least `ratio` of that time was starved, and starts again; `flush` judges the
- * partial window at the end of a call. A call that stays
- * choppy reports once per window, so the warning repeats without flooding.
+ * partial window at the end of a call. A call that stays choppy reports once
+ * per window, so the warning repeats without flooding.
  */
 
 export const STARVATION_WINDOW_AUDIO_MS = 15_000;
