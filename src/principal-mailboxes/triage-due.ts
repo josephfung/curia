@@ -31,3 +31,26 @@ export async function dueMailboxes(input: DueMailboxesInput): Promise<string[]> 
   }
   return due;
 }
+
+export interface SentPassDueMailboxesInput {
+  mailboxIds: string[];
+  cadences: Record<string, Cadence>;
+  state: Pick<TriageState, 'lastSentPassAt'>;
+  now: Date;
+  tz: string;
+}
+
+/**
+ * Mailboxes whose sent-observe pass is due this cadence slot (#2960). Same cadence and fallback as
+ * dueMailboxes, but timed from the last recorded sent pass, and blind to a drain in progress: that
+ * is inbound state and does not hold the sent pass back.
+ */
+export async function sentPassDueMailboxes(input: SentPassDueMailboxesInput): Promise<string[]> {
+  const fallback = parseCadence(DEFAULT_CADENCE)!;
+  const due: string[] = [];
+  for (const id of input.mailboxIds) {
+    const cadence = input.cadences[id] ?? fallback;
+    if (isDue(cadence, await input.state.lastSentPassAt(id), input.now, input.tz)) due.push(id);
+  }
+  return due;
+}

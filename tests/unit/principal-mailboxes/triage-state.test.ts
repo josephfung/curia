@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { TriageState } from '../../../src/principal-mailboxes/triage-state.js';
-import { dueMailboxes } from '../../../src/principal-mailboxes/triage-due.js';
+import { dueMailboxes, sentPassDueMailboxes } from '../../../src/principal-mailboxes/triage-due.js';
 import { parseCadence, TRIAGE_DAILY_CEILING } from '../../../src/principal-mailboxes/triage-cadence.js';
 
 function fakeCfg() {
@@ -126,5 +126,31 @@ describe('dueMailboxes', () => {
   it('returns nothing for no mailboxes', async () => {
     const { st } = make();
     expect(await dueMailboxes({ mailboxIds: [], cadences: {}, state: st, now, tz })).toEqual([]);
+  });
+});
+
+describe('sent-pass cadence state', () => {
+  it('round-trips last_sent_pass_at, and a corrupt value reads as null', async () => {
+    const { st, cfg } = make();
+    expect(await st.lastSentPassAt('home')).toBeNull();
+    const at = new Date('2026-06-11T14:00:00Z');
+    await st.markSentPass('home', at);
+    expect(cfg.m.get('ceo_inbox/triage.home.last_sent_pass_at')).toBe(at.toISOString());
+    expect(await st.lastSentPassAt('home')).toEqual(at);
+    cfg.m.set('ceo_inbox/triage.home.last_sent_pass_at', 'garbage');
+    expect(await st.lastSentPassAt('home')).toBeNull();
+  });
+
+  it('sentPassDueMailboxes follows the cadence, ignores draining, and falls back to the default', async () => {
+    const { st } = make();
+    const hourly = parseCadence('hourly')!;
+    const now = new Date('2026-06-11T14:00:00Z');
+    await st.setDraining('a', true);
+    await st.markSentPass('b', new Date('2026-06-11T13:30:00Z'));
+    await st.markSentPass('c', new Date('2026-06-11T12:30:00Z'));
+    // a: draining but never passed -> due (drain state is inbound's); b: passed 30 min ago -> not due;
+    // c: passed 90 min ago -> due; d: no cadence entry -> default cadence, never passed -> due.
+    const due = await sentPassDueMailboxes({ mailboxIds: ['a', 'b', 'c', 'd'], cadences: { a: hourly, b: hourly, c: hourly }, state: st, now, tz: TZ });
+    expect(due).toEqual(['a', 'c', 'd']);
   });
 });

@@ -45,7 +45,7 @@ import type { SchedulerService } from './scheduler-service.js';
 import type { PrincipalMailboxes } from '../principal-mailboxes/service.js';
 import { TRIAGE_DAILY_CEILING, type Cadence } from '../principal-mailboxes/triage-cadence.js';
 import type { TriageState } from '../principal-mailboxes/triage-state.js';
-import { dueMailboxes } from '../principal-mailboxes/triage-due.js';
+import { dueMailboxes, sentPassDueMailboxes } from '../principal-mailboxes/triage-due.js';
 import { makeSystemOriginator } from '../contacts/principal.js';
 import { grantSafeErrorFields, mayCarryGrantId } from '../principal-mailboxes/error-fields.js';
 
@@ -98,6 +98,12 @@ export interface InboxHeartbeatOptions {
    * labelled before the principal has been told what to expect. Absent: never held.
    */
   held?: () => Promise<boolean>;
+  /**
+   * Runs one sent-observe pass for a mailbox (#2960); the heartbeat calls it each cadence slot,
+   * in code, with no model turn. `backfillActive` means the history backfill is still draining, so
+   * the pass is not recorded and runs again next tick. Absent: no sent passes.
+   */
+  runSentPass?: (mailboxId: string) => Promise<{ ok: boolean; backfillActive: boolean }>;
   /** Delay of the one tick run shortly after start (default 60 s), so a restart does not wait a full interval. */
   bootTickDelayMs?: number;
 }
@@ -398,9 +404,55 @@ export class InboxHeartbeat {
     if (atCeiling) {
       this.o.logger.info({ dailyCeiling: TRIAGE_DAILY_CEILING }, 'InboxHeartbeat: daily batch ceiling reached; not waking triage');
       await this.noticeCeiling(now);
+      // The ceiling bounds inbound triage only; the sent pass makes no triage batch (#2960).
+      await this.runSentPasses(ids, now);
       return 'ceiling';
     }
 
+    const result = await this.inboundWork(now, mailboxes, ids, ownOpenDrains);
+    // Every inbound outcome falls through here, so each normal-path tick gives the sent pass its slot.
+    await this.runSentPasses(ids, now);
+    return result;
+  }
+
+  /**
+   * The sent-observe pass for each mailbox due this cadence slot (#2960), one after another. A
+   * pass is recorded only when it succeeds and no backfill is still draining. A failure of one
+   * mailbox is logged and never stops the others or the tick.
+   */
+  private async runSentPasses(ids: string[], now: Date): Promise<void> {
+    const run = this.o.runSentPass;
+    if (!run) return;
+    let due: string[];
+    try {
+      due = await sentPassDueMailboxes({ mailboxIds: ids, cadences: await this.o.cadences(ids), state: this.o.state, now, tz: this.o.tz() });
+    } catch (err) {
+      this.o.logger.error({ ...grantSafeErrorFields(err) }, 'InboxHeartbeat: could not work out which mailboxes are due a sent pass; retrying next tick');
+      return;
+    }
+    for (const id of due) {
+      try {
+        const r = await run(id);
+        if (!r.ok) {
+          this.o.logger.error({ mailboxId: id }, 'InboxHeartbeat: the sent-mail pass reported a failure; retrying next tick');
+        } else if (!r.backfillActive) {
+          await this.o.state.markSentPass(id, now);
+        }
+      } catch (err) {
+        // Grant-safe: SDK errors can carry the grant id (R20).
+        const message = mayCarryGrantId(err) ? {} : { errMessage: blankQuotedValues((err as Error).message) };
+        this.o.logger.error({ mailboxId: id, ...grantSafeErrorFields(err), ...message }, 'InboxHeartbeat: the sent-mail pass failed; retrying next tick');
+      }
+    }
+  }
+
+  /** The inbound half of a tick: probe the due mailboxes and wake, re-wake or create the drain. */
+  private async inboundWork(
+    now: Date,
+    mailboxes: Awaited<ReturnType<InboxHeartbeatOptions['mailboxes']['list']>>,
+    ids: string[],
+    ownOpenDrains: () => Promise<TaskListRow[]>,
+  ): Promise<InboxHeartbeatResult> {
     const due = await dueMailboxes({
       mailboxIds: ids,
       cadences: await this.o.cadences(ids),
