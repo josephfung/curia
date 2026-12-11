@@ -5,7 +5,8 @@ from __future__ import annotations
 import threading
 import unittest
 
-from engine import or_fallback, tts_engine
+from engine import or_fallback, tts_engine, tts_threads
+from limits import MAX_TTS_THREADS, TTS_THREADS
 
 
 class EngineNameTests(unittest.TestCase):
@@ -16,6 +17,21 @@ class EngineNameTests(unittest.TestCase):
     def test_unknown_is_pocket(self) -> None:
         self.assertEqual(tts_engine("nope"), "pocket")
         self.assertEqual(tts_engine("  "), "pocket")
+
+
+class TtsThreadsTests(unittest.TestCase):
+    def test_unset_or_blank_is_the_default(self) -> None:
+        self.assertEqual(tts_threads(""), TTS_THREADS)
+        self.assertEqual(tts_threads("  "), TTS_THREADS)
+
+    def test_reads_a_count_in_range(self) -> None:
+        self.assertEqual(tts_threads(" 2 "), 2)
+        self.assertEqual(tts_threads(str(MAX_TTS_THREADS)), MAX_TTS_THREADS)
+
+    def test_anything_else_is_the_default(self) -> None:
+        for raw in ("0", str(MAX_TTS_THREADS + 1), "-1", "1.5", "two", "²"):
+            with self.subTest(raw=raw):
+                self.assertEqual(tts_threads(raw), TTS_THREADS)
 
 
 class ParakeetWaitTests(unittest.TestCase):

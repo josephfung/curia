@@ -1,4 +1,4 @@
-"""The text-to-speech name both processes agree on, and a bounded Parakeet wait.
+"""The text-to-speech name both processes agree on, Pocket's thread count, and a bounded Parakeet wait.
 
 The downloader writes this name into .ready. The server waits for the same
 name. A different spelling of SPEECH_TTS used to leave the server waiting
@@ -11,6 +11,8 @@ import logging
 import os
 import threading
 from typing import Callable
+
+from limits import MAX_TTS_THREADS, TTS_THREADS
 
 log = logging.getLogger("speech")
 
@@ -31,6 +33,26 @@ def tts_engine(raw: str | None = None) -> str:
         return value
     log.warning("unknown SPEECH_TTS %r; using pocket", source)
     return "pocket"
+
+
+def tts_threads(raw: str | None = None) -> int:
+    """Pocket's torch thread count: SPEECH_TTS_THREADS, or the default.
+
+    Unset or blank is the default. A value that is not a whole number from 1 to
+    MAX_TTS_THREADS is logged and replaced by the default, so a typo cannot stop
+    the voice from loading.
+    """
+    source = os.environ.get("SPEECH_TTS_THREADS", "") if raw is None else raw
+    value = source.strip()
+    if not value:
+        return TTS_THREADS
+    if value.isascii() and value.isdigit() and 1 <= int(value) <= MAX_TTS_THREADS:
+        return int(value)
+    log.warning(
+        "SPEECH_TTS_THREADS %r is not a whole number from 1 to %d; using %d",
+        source, MAX_TTS_THREADS, TTS_THREADS,
+    )
+    return TTS_THREADS
 
 
 def or_fallback(

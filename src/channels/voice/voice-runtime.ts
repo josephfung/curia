@@ -67,6 +67,7 @@ import type { VoiceSessionRecord, VoiceSessionStore } from './session-store.js';
 import { findInternalJargon } from './spoken-jargon.js';
 import { findCompletionClaim } from './completion-claim.js';
 import { VoiceTurnError, VoiceTurnRunner } from './turn-runner.js';
+import { StarvationWindow } from './starvation-window.js';
 import { revokeLiveTurnGrantsForVoiceSession } from '../../autonomy/live-turn-grants.js';
 
 export {
@@ -755,6 +756,8 @@ interface ActiveSession {
   turnAudioMs: number;
   /** Call-wide TTS delivery stats, logged when the session ends (#2379). */
   audioStats: { chunks: number; audioMs: number; gapMs: number; starvedMs: number; starvedCount: number };
+  /** Recent TTS delivery, for the sustained-starvation warning (#2831). */
+  starvation: StarvationWindow;
   /** Event-loop delay over the call; the host shares one small box (#2379). */
   loopDelay: ELDHistogram;
   /** The caller's mic is muted, so TTS must not be published. */
@@ -973,6 +976,7 @@ export class VoiceRuntime {
         audibleUntil: 0,
         turnAudioMs: 0,
         audioStats: { chunks: 0, audioMs: 0, gapMs: 0, starvedMs: 0, starvedCount: 0 },
+        starvation: new StarvationWindow(),
         loopDelay: monitorEventLoopDelay({ resolution: 10 }),
         callerMuted: pendingMute,
         pauseHeld: false,
@@ -1995,6 +1999,17 @@ export class VoiceRuntime {
             },
             'voice TTS chunk delivered',
           );
+          const starved = session.starvation.record(chunkAudioMs, starvedMs);
+          if (starved) {
+            this.log.warn(
+              {
+                sessionId: session.sessionId,
+                'voice.tts_audio_ms': Math.round(starved.audioMs),
+                'voice.tts_starved_ms': Math.round(starved.starvedMs),
+              },
+              'voice TTS is running slower than real time; the caller hears gaps',
+            );
+          }
         }
       } catch (err) {
         if (controller.signal.aborted || session.ending) return;

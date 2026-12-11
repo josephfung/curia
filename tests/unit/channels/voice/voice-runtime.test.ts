@@ -4531,6 +4531,49 @@ describe('VoiceRuntime audio timing telemetry (#2379)', () => {
     const [summary] = infoFields(info, 'voice session audio summary');
     expect(summary).toMatchObject({ 'voice.tts_chunks': 1, 'voice.tts_starved_count': 4 });
   });
+
+  it('warns once a window of TTS audio is starved past the threshold (#2831)', async () => {
+    const warn = vi.fn();
+    const logger = {
+      debug: vi.fn(), info: vi.fn(), warn, error: vi.fn(), fatal: vi.fn(), trace: vi.fn(),
+      child: () => logger,
+    } as unknown as Logger;
+    const llm = new FakeStreamProvider([replyScript('Sure.')]);
+    // Sixteen 1 s frames, each arriving 1.2 s after the last: 200 ms dry per
+    // frame after the first, 3 s starved in 16 s of audio, past the 5% line.
+    class LaggingTtsProvider implements TextToSpeechProvider {
+      readonly id = 'lagging-tts';
+      async *synthesize(): AsyncIterable<PcmFrame> {
+        for (let i = 0; i < 16; i += 1) {
+          vi.setSystemTime(Date.now() + 1200);
+          yield { pcm: new Int16Array(24000), sampleRate: 24000, channels: 1 };
+        }
+      }
+      cancel(): void {}
+    }
+    const { runtime, stt } = makeRuntime({ llm, tts: new LaggingTtsProvider(), logger });
+    await runtime.startSession({
+      sessionId: 'starve-warn',
+      conversationId: 'voice:starve-warn',
+      roomName: 'voice-starve-warn',
+      agentToken: 'tok',
+      caller: principalCaller(),
+      openingGreeting: false,
+    });
+    vi.useFakeTimers({ toFake: ['Date'] });
+    stt.emit({ text: 'hello there', isFinal: true, speechFinal: true });
+    await runtime.awaitIdle('starve-warn');
+
+    const warned = warn.mock.calls.filter(
+      ([, msg]) => msg === 'voice TTS is running slower than real time; the caller hears gaps',
+    );
+    expect(warned).toHaveLength(1);
+    expect(warned[0]![0]).toMatchObject({
+      sessionId: 'starve-warn',
+      'voice.tts_audio_ms': 16000,
+      'voice.tts_starved_ms': 3000,
+    });
+  });
 });
 
 describe('VoiceRuntime barge-in on speech onset (#2401)', () => {

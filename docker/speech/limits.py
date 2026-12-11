@@ -25,8 +25,12 @@ ASR_RATE = 16000
 ENDPOINT_MS = 400
 VAD_THRESHOLD = 0.5
 
-# Pocket's measured thread count. Streaming STT stays at one thread so a
-# second pass does not fight the recogniser that is still listening.
-TTS_THREADS = 2
+# Pocket's default thread count; SPEECH_TTS_THREADS overrides it (engine.tts_threads).
+# One thread is as fast as two under the 2-CPU compose cap, and two let torch's
+# spinning threads use up the cap: on prod hardware (#2831) Pocket ran 0.48-0.60
+# of real time on one thread and 0.73-0.86 on two. Streaming STT stays at one
+# thread so a second pass does not fight the recogniser that is still listening.
+TTS_THREADS = 1
+MAX_TTS_THREADS = 8
 STT_THREADS = 1
 BATCH_THREADS = 2
