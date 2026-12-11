@@ -95,9 +95,6 @@ export function parseSentFacts(text: string, sends: readonly FactSend[]): SentFa
       const e = entry as Record<string, unknown>;
       const subject = parseSubject(e.subject, sends[send]!.recipients.length);
       if (!subject) return null;
-      // A recipient the send does not list (a bcc-only send has none) drops this fact only: a null
-      // chunk would hold the watermark and stall the mailbox on every run.
-      if (subject === 'unlisted') continue;
       if (
         typeof e.attribute !== 'string' ||
         e.attribute.length > MAX_ATTRIBUTE_LENGTH ||
@@ -108,6 +105,9 @@ export function parseSentFacts(text: string, sends: readonly FactSend[]): SentFa
       if (typeof e.value !== 'string' || e.value.trim() === '') return null;
       if (e.decay === 'fast_decay') continue;
       if (e.decay !== 'permanent' && e.decay !== 'slow_decay') return null;
+      // A recipient the send does not list (a bcc-only send has none) drops this fact only: a null
+      // chunk would hold the watermark and stall the mailbox on every run.
+      if (subject === 'unlisted') continue;
       facts.push({
         send,
         subject,

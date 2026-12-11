@@ -101,6 +101,7 @@ describe('parseSentFacts', () => {
 
   it.each([
     ['unknown type', wrap([{ subject: { name: 'x', type: 'widget' }, attribute: 'a', value: 'v', decay: 'permanent' }])],
+    ['out-of-range recipient with bad attribute', wrap([{ subject: { recipient: 'R9' }, attribute: 'Job Title', value: 'v', decay: 'permanent' }])],
     ['malformed recipient label', wrap([{ subject: { recipient: 'Bob' }, attribute: 'a', value: 'v', decay: 'permanent' }])],
     ['bad decay', wrap([{ subject: { recipient: 'R1' }, attribute: 'a', value: 'v', decay: 'forever' }])],
     ['bad attribute', wrap([{ subject: { recipient: 'R1' }, attribute: 'Job Title', value: 'v', decay: 'permanent' }])],
