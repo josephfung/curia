@@ -119,7 +119,7 @@ function makeCtx(): ToolContext & {
       title: 'Plan AGM',
       status: 'open',
       owner: 'ceo',
-      // High priority with subtasks: no risk gate any more, a confident verdict still applies.
+      // High priority with subtasks.
       priority: 90,
       tags: [],
       progress: {},
@@ -142,6 +142,7 @@ function makeCtx(): ToolContext & {
       getTask: vi.fn(async (id: string) => tasks[id] ?? null),
       listTasks: vi.fn(async (f: { parentTaskId?: string }) =>
         f.parentTaskId === '22222222-2222-4222-8222-222222222222' ? [{ id: 'child' }] : []),
+      listAllTasks: vi.fn(async () => ({ tasks: [], truncated: false })),
       updateTask: vi.fn(async (id: string) => tasks[id] ?? null),
       completeTask: vi.fn(async (id: string) => {
         completed.push(id);
@@ -193,22 +194,23 @@ describe('TaskCompletionFromSentHandler', () => {
     expect(JSON.stringify(nylasFailed[0])).not.toContain('SECRET-GRANT-1');
   });
 
-  it('completes every high-confidence done candidate whatever the task risk; confirms fuzzy; notifies nobody', async () => {
+  it('completes a high-confidence done candidate whatever its priority; confirms a parent task and a fuzzy match; notifies nobody', async () => {
     const ctx = makeCtx();
     const result = await handler.execute(ctx);
     expect(result.success).toBe(true);
     const data = (result as { data: { auto_completed: number; auto_changed: number; queued_confirm: number } }).data;
-    expect(data.auto_completed).toBe(2);
+    expect(data.auto_completed).toBe(1);
     expect(data.auto_changed).toBe(0);
-    expect(data.queued_confirm).toBe(1);
-    // The priority-90 task with subtasks completes too: there is no risk gate.
-    expect(ctx.__completed).toEqual(['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222']);
+    expect(data.queued_confirm).toBe(2);
+    // The priority-90 task has subtasks: completing it would cascade, so it is asked about instead.
+    expect(ctx.__completed).toEqual(['11111111-1111-4111-8111-111111111111']);
 
     const digest = JSON.parse(ctx.__mem.__values.get(COMPLETION_DIGEST_KEY)!);
     expect(digest['11111111-1111-4111-8111-111111111111'].kind).toBe('undo');
     expect(typeof digest['11111111-1111-4111-8111-111111111111'].createdAt).toBe('string');
     expect(Number.isNaN(Date.parse(digest['11111111-1111-4111-8111-111111111111'].createdAt))).toBe(false);
-    expect(digest['22222222-2222-4222-8222-222222222222'].kind).toBe('undo');
+    expect(digest['22222222-2222-4222-8222-222222222222'].kind).toBe('confirm');
+    expect(digest['22222222-2222-4222-8222-222222222222'].note).toContain('subtasks');
     expect(digest['33333333-3333-4333-8333-333333333333'].kind).toBe('confirm');
     expect(new Set(Object.values(digest).map((i) => (i as { n: number }).n)).size).toBe(3);
 
@@ -834,6 +836,144 @@ describe('TaskCompletionFromSentHandler — changed verdicts and Curia follow-up
   });
 });
 
+describe('TaskCompletionFromSentHandler — fix round 1 (#2960)', () => {
+  const handler = new TaskCompletionFromSentHandler();
+  const T1 = '11111111-1111-4111-8111-111111111111';
+  const T2 = '22222222-2222-4222-8222-222222222222';
+  const CHANGE = {
+    messageId: 'm-ch',
+    confidence: 'high' as const,
+    reason: 'judge:changed: you pushed the date out',
+    sentAt: '2026-12-09T15:00:00.000Z',
+    subject: 'Moving the review',
+    recipients: ['john@example.com'],
+    taskTitle: 'Follow up with John',
+    kind: 'changed' as const,
+  };
+  const queue = (ctx: ReturnType<typeof makeCtx>, id: string, c: object) =>
+    ctx.__mem.__values.set(COMPLETION_CANDIDATES_KEY, JSON.stringify({ [id]: c }));
+  const digestOf = (ctx: ReturnType<typeof makeCtx>) => JSON.parse(ctx.__mem.__values.get(COMPLETION_DIGEST_KEY)!);
+
+  it('records the previous wake of a Curia follow-up from the task listing', async () => {
+    const ctx = makeCtx();
+    ctx.__tasks[T1]!.owner = 'curia';
+    vi.mocked(ctx.taskRepo!.listAllTasks).mockResolvedValue({
+      tasks: [{ id: T1, nextWakeAt: '2026-12-14T14:00:00.000Z' }] as never,
+      truncated: false,
+    });
+    queue(ctx, T1, { ...CHANGE, change: { wakeAt: '2026-12-18T14:00:00.000Z' } });
+    await handler.execute(ctx);
+    expect(ctx.taskRepo!.listAllTasks).toHaveBeenCalledWith(expect.objectContaining({ owner: 'curia', tag: 'inbox-follow-up' }));
+    const item = digestOf(ctx)[T1];
+    expect(item.before.wakeAt).toBe('2026-12-14T14:00:00.000Z');
+    expect(item.note).toContain('from 2026-12-14 to 2026-12-18');
+  });
+
+  it('does not look up wakes when the change leaves them alone', async () => {
+    const ctx = makeCtx();
+    queue(ctx, T1, { ...CHANGE, change: { dueAt: '2026-12-20T17:00:00.000Z' } });
+    await handler.execute(ctx);
+    expect(ctx.taskRepo!.listAllTasks).not.toHaveBeenCalled();
+  });
+
+  it('a retry after a failed queue clear keeps the original undo snapshot and writes one progress note', async () => {
+    const ctx = makeCtx();
+    Object.assign(ctx.__tasks[T1]!, { description: 'Old text', dueAt: '2026-12-15T17:00:00.000Z' });
+    vi.mocked(ctx.taskRepo!.updateTask).mockImplementation(async (id: string, u: { dueAt?: Date | null; description?: string }) => {
+      const t = ctx.__tasks[id]!;
+      if (u.dueAt !== undefined) t.dueAt = u.dueAt === null ? null : u.dueAt.toISOString();
+      if (u.description !== undefined) t.description = u.description;
+      return t as never;
+    });
+    queue(ctx, T1, { ...CHANGE, change: { dueAt: '2026-12-20T17:00:00.000Z', description: 'New text' } });
+    const store = ctx.__mem.storeFact as unknown as ReturnType<typeof vi.fn>;
+    const real = store.getMockImplementation()! as (p: { label: string }) => Promise<unknown>;
+    store.mockImplementation(async (p: { label: string }) => {
+      if (p.label === COMPLETION_CANDIDATES_KEY) return { stored: false, action: 'rate_limited' };
+      return real(p);
+    });
+    const first = await handler.execute(ctx);
+    expect(first).toMatchObject({ success: false });
+    store.mockImplementation(real);
+    const second = await handler.execute(ctx);
+    expect(second).toMatchObject({ success: true });
+    expect(ctx.taskRepo!.updateTask).toHaveBeenCalledTimes(1);
+    expect(digestOf(ctx)[T1].before).toMatchObject({ description: 'Old text', dueAt: '2026-12-15T17:00:00.000Z' });
+    expect(JSON.parse(ctx.__mem.__values.get(COMPLETION_CANDIDATES_KEY)!)).toEqual({});
+  });
+
+  it('keeps the prior snapshot when the same change is written again but cannot be matched on the task', async () => {
+    const ctx = makeCtx();
+    const after = { status: 'cancelled' as const };
+    ctx.__tasks[T1]!.owner = 'curia';
+    const before = { status: 'open', description: 'orig', dueAt: null, wakeAt: null };
+    ctx.__mem.__values.set(
+      COMPLETION_DIGEST_KEY,
+      JSON.stringify({ [T1]: { kind: 'change-undo', taskId: T1, taskTitle: 'x', note: 'first', before, after, n: 1, createdAt: new Date().toISOString() } }),
+    );
+    queue(ctx, T1, { ...CHANGE, change: after });
+    await handler.execute(ctx);
+    expect(digestOf(ctx)[T1]).toMatchObject({ note: 'first', before, n: 1 });
+  });
+
+  it('withdraws the undo item of a change that hit a closed task', async () => {
+    const { TaskTerminalStateError } = await import('../../../../src/db/task-repo.js');
+    const ctx = makeCtx();
+    queue(ctx, T1, { ...CHANGE, change: { dueAt: '2026-12-20T17:00:00.000Z' } });
+    vi.mocked(ctx.taskRepo!.updateTask).mockRejectedValueOnce(new TaskTerminalStateError('done'));
+    await handler.execute(ctx);
+    expect(digestOf(ctx)[T1]).toBeUndefined();
+  });
+
+  it('logs at error when the withdrawal write is rejected', async () => {
+    const { TaskTerminalStateError } = await import('../../../../src/db/task-repo.js');
+    const ctx = makeCtx();
+    queue(ctx, T1, { ...CHANGE, change: { dueAt: '2026-12-20T17:00:00.000Z' } });
+    vi.mocked(ctx.taskRepo!.updateTask).mockImplementationOnce(async () => {
+      const store = ctx.__mem.storeFact as unknown as ReturnType<typeof vi.fn>;
+      const real = store.getMockImplementation()! as (p: { label: string }) => Promise<unknown>;
+      store.mockImplementation(async (p: { label: string }) =>
+        p.label === COMPLETION_DIGEST_KEY ? { stored: false, action: 'conflict' } : real(p));
+      throw new TaskTerminalStateError('done');
+    });
+    await handler.execute(ctx);
+    expect(ctx.log.error).toHaveBeenCalledWith(expect.objectContaining({ taskId: T1 }), expect.stringContaining('withdraw'));
+  });
+
+  it('asks instead of completing or cancelling a task with subtasks, with no notification', async () => {
+    const done = makeCtx();
+    queue(done, T2, { messageId: 'm', confidence: 'high', reason: 'judge:done: x', sentAt: '2026-12-09T15:00:00.000Z', subject: 'S', recipients: ['a@example.com'], taskTitle: 'Plan AGM' });
+    const r1 = await handler.execute(done);
+    expect(done.__completed).toEqual([]);
+    expect(r1).toMatchObject({ data: { auto_completed: 0, queued_confirm: 1 } });
+    expect(digestOf(done)[T2].kind).toBe('confirm');
+
+    const cancel = makeCtx();
+    queue(cancel, T2, { ...CHANGE, change: { status: 'cancelled' } });
+    await handler.execute(cancel);
+    expect(cancel.taskRepo!.updateTask).not.toHaveBeenCalled();
+    expect(digestOf(cancel)[T2].kind).toBe('confirm');
+    expect(cancel.__sendNotification).not.toHaveBeenCalled();
+  });
+
+  it('treats a failed subtask lookup as having subtasks', async () => {
+    const ctx = makeCtx();
+    vi.mocked(ctx.taskRepo!.listTasks).mockRejectedValue(new Error('db down'));
+    queue(ctx, T1, { ...CHANGE, change: { status: 'cancelled' } });
+    await handler.execute(ctx);
+    expect(ctx.taskRepo!.updateTask).not.toHaveBeenCalled();
+    expect(digestOf(ctx)[T1].kind).toBe('confirm');
+  });
+
+  it('still applies a due-date-only change to a parent task', async () => {
+    const ctx = makeCtx();
+    queue(ctx, T2, { ...CHANGE, change: { dueAt: '2026-12-20T17:00:00.000Z' } });
+    const result = await handler.execute(ctx);
+    expect(result).toMatchObject({ data: { auto_changed: 1 } });
+    expect(ctx.taskRepo!.updateTask).toHaveBeenCalled();
+  });
+});
+
 describe('TaskCompletionFromSentHandler — candidates queue per mailbox (#2475, D8)', () => {
   const handler = new TaskCompletionFromSentHandler();
   const T1 = '11111111-1111-4111-8111-111111111111';
@@ -851,7 +991,7 @@ describe('TaskCompletionFromSentHandler — candidates queue per mailbox (#2475,
     (ctx as { principalMailboxes?: unknown }).principalMailboxes = stubPrincipalMailboxes({ mailboxes: TWO });
     const result = await handler.execute(ctx);
     expect(result.success).toBe(true);
-    expect(ctx.__completed).toEqual([T1, T2]);
+    expect(ctx.__completed).toEqual([T1]);
     expect(JSON.parse(ctx.__mem.__values.get('sent_observe.work.completion_candidates')!)).toEqual({});
     expect(JSON.parse(ctx.__mem.__values.get('sent_observe.personal.completion_candidates')!)).toEqual({});
     // The digest stays one global map holding both mailboxes' items.
@@ -871,7 +1011,7 @@ describe('TaskCompletionFromSentHandler — candidates queue per mailbox (#2475,
       return real(p);
     });
     const result = await handler.execute(ctx);
-    expect(ctx.__completed).toEqual([T1, T2]);
+    expect(ctx.__completed).toEqual([T1]);
     // The other mailbox's queue was still cleared.
     expect(JSON.parse(ctx.__mem.__values.get('sent_observe.personal.completion_candidates')!)).toEqual({});
     expect(result).toMatchObject({ success: false, error: expect.stringContaining('work') });
@@ -897,7 +1037,7 @@ describe('TaskCompletionFromSentHandler — candidates queue per mailbox (#2475,
     const ctx = makeCtx();
     (ctx as { principalMailboxes?: unknown }).principalMailboxes = stubPrincipalMailboxes({ mailboxes: TWO });
     await handler.execute(ctx);
-    expect(ctx.__completed).toEqual([T1, T2]);
+    expect(ctx.__completed).toEqual([T1]);
     // Consumed: written back to the migrated mailbox's own key; the global key waits for the migration.
     expect(JSON.parse(ctx.__mem.__values.get('sent_observe.work.completion_candidates')!)).toEqual({});
     expect(ctx.__mem.__values.has('sent_observe.personal.completion_candidates')).toBe(false);

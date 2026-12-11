@@ -100,7 +100,13 @@ export function composeChangeNote(params: {
   if (params.after.dueAt !== undefined) {
     parts.push(`moved the due date from ${day(params.before.dueAt)} to ${params.after.dueAt === null ? 'none' : day(params.after.dueAt)}`);
   }
-  if (params.after.wakeAt !== undefined) parts.push(`moved the next check to ${day(params.after.wakeAt)}`);
+  if (params.after.wakeAt !== undefined) {
+    parts.push(
+      params.before.wakeAt
+        ? `moved the next check from ${day(params.before.wakeAt)} to ${day(params.after.wakeAt)}`
+        : `moved the next check to ${day(params.after.wakeAt)}`,
+    );
+  }
   if (params.after.description !== undefined) parts.push('reworded the description');
   const when = params.sentAt ? ` (${params.sentAt.slice(0, 10)})` : '';
   return `Updated *${params.taskTitle}* from your sent mail${when}: ${parts.join('; ')}. Undo restores the previous version.`;
