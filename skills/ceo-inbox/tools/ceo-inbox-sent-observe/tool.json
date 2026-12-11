@@ -1,6 +1,6 @@
 {
   "name": "ceo-inbox-sent-observe",
-  "description": "Poll the principal's Sent folder since a stored watermark, match new sends to Curia draft snapshots and open owner=ceo tasks, append evidence to OKF, and advance the watermark. Read-only against Nylas; never drafts or archives. Intended for the daily ceo-inbox sent-observe cron — do not fold into triage.",
+  "description": "Poll the principal's Sent folder since a stored watermark, match new sends to Curia draft snapshots, have a judge decide which of the principal's active tasks and Curia's inbox follow-ups each send finished or changed, queue those for task-completion-from-sent, append evidence to OKF, and advance the watermark. Read-only against Nylas; never drafts or archives. Do not fold into triage.",
   "version": "0.3.2",
   "sensitivity": "normal",
   "action_risk": "none",
@@ -12,6 +12,11 @@
     "messages_scanned": "number",
     "draft_matches": "number",
     "task_candidates": "number",
+    "ref_candidates": "number (of task_candidates: judge verdicts on a task the send's draft or thread ref pointed at)",
+    "judge_candidates": "number (of task_candidates: queued from a confident judge verdict)",
+    "judge_failed": "number (sends in judge calls that failed or returned an unusable answer; the watermark holds and they are judged again next run)",
+    "judge_skipped": "number (sends past the per-run judge limit; never judged)",
+    "ledger_unreadable": "boolean (true when Curia's send ledger could not be read: task matching was skipped and the watermark held)",
     "shadow_reconciled": "number",
     "shadow_judge_failed": "number (shadow pairs whose judge chunk returned an unusable response; they retry next run)",
     "shadow_deferred": "number (shadow pairs past the per-run judge limit; they retry next run)",
@@ -20,7 +25,7 @@
     "watermark_advanced_to": "number|null (unix seconds)",
     "watermark_held": "boolean (true when this run saw mail but kept the watermark so the same mail is re-observed next run)",
     "backfill_active": "boolean (true when an oldest-first backlog drain is still underway after this run — the watermark stays pinned to its floor until the drain completes)",
-    "tasks_truncated": "boolean (true when the open principal-task set exceeded the pagination safety ceiling, so task-completion matching ran against a partial set)",
+    "tasks_truncated": "boolean (true when the active task set — principal tasks plus Curia follow-ups — exceeded the pagination safety ceiling, so task matching ran against a partial set)",
     "skipped_backoff": "boolean"
   },
   "permissions": [],
