@@ -2601,6 +2601,20 @@ describe('CeoInboxSentObserveHandler task refs, meaning and draft-gone (#2920)',
     expect(JSON.parse(ctx.__mem.__values.get(ASKED_TASK_IDS_KEY) ?? '[]')).not.toContain('task-pay');
   });
 
+  // The send did not come from the task's draft (no snapshot pairing), so the draft still sitting
+  // in Drafts must not hold the task back from the word matcher.
+  it('still asks by words for a hand-written send while the task\'s only draft sits in Drafts', async () => {
+    route([sent('msg-own', 't-own', 'Wire request', 'payments@bank.example', 'Please send the wire.')], { 'draft-wire': 200 });
+    const ctx = buildCtx({
+      force: true, nowMs: 1_720_100_000_000,
+      tasks: [{ id: 'task-pay', title: 'Wire request: please send the wire', description: null, tags: [], priority: 50, refs: [{ kind: 'draft', id: 'draft-wire' }] }],
+    });
+
+    await handler.execute(ctx);
+
+    expect(candidates(ctx)['task-pay']).toMatchObject({ confidence: 'low', messageId: 'msg-own' });
+  });
+
   it('a stalled meaning call is a failed call, not a held run', async () => {
     route([sent('msg-m', 't-m', 'Quarterly numbers', 'cfo@example.com', 'Attached are the Q3 figures.')]);
     const extract = vi.fn(() => new Promise<never>(() => undefined));

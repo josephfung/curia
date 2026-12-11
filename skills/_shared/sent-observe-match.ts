@@ -217,19 +217,27 @@ export function matchTasksToSent(
   for (const task of tasks) {
     if (alreadyAskedTaskIds.has(task.id)) continue;
 
-    const taskText = `${task.title}\n${task.description ?? ''}\n${task.lastNote ?? ''}`;
-    const taskLower = taskText.toLowerCase();
-    const taskTokens = tokenize(taskText);
-    const recipientHit = sentRecipients.some((email) => {
-      const local = email.split('@')[0] ?? email;
-      // Match the local-part as a whole token, not a substring — otherwise
-      // `ann@example.com` "matches" the word "annual" and can push an unrelated
-      // task to high confidence (and possibly auto-completion).
-      return taskLower.includes(email) || (local.length >= 3 && taskTokens.has(local));
-    });
+    // The progress note can only ask, never auto-complete: "still waiting on the slides" in a note
+    // plus an email to the address it names is a status update, not a finished task. High
+    // confidence rests on the title and description alone.
+    const coreText = `${task.title}\n${task.description ?? ''}`;
+    const taskText = task.lastNote ? `${coreText}\n${task.lastNote}` : coreText;
+    const hitIn = (text: string): boolean => {
+      const lower = text.toLowerCase();
+      const tokens = tokenize(text);
+      return sentRecipients.some((email) => {
+        const local = email.split('@')[0] ?? email;
+        // Match the local-part as a whole token, not a substring — otherwise
+        // `ann@example.com` "matches" the word "annual" and can push an unrelated
+        // task to high confidence (and possibly auto-completion).
+        return lower.includes(email) || (local.length >= 3 && tokens.has(local));
+      });
+    };
+    const recipientHit = hitIn(taskText);
     const overlap = jaccard(sentTokens, tokenize(taskText));
+    const coreOverlap = taskText === coreText ? overlap : jaccard(sentTokens, tokenize(coreText));
 
-    if (recipientHit && overlap >= 0.2) {
+    if (hitIn(coreText) && coreOverlap >= 0.2) {
       matches.push({
         messageId: sent.id,
         taskId: task.id,
@@ -240,12 +248,12 @@ export function matchTasksToSent(
         sentAt: sentAtIso,
         taskTitle: task.title,
       });
-    } else if (overlap >= 0.35) {
+    } else if (overlap >= 0.35 || (recipientHit && overlap >= 0.2)) {
       matches.push({
         messageId: sent.id,
         taskId: task.id,
         confidence: 'low',
-        reason: 'semantic',
+        reason: overlap >= 0.35 ? 'semantic' : 'recipient+semantic',
         sentSubject: sent.subject,
         sentRecipients,
         sentAt: sentAtIso,
@@ -282,7 +290,8 @@ export function matchTasksToSent(
  * a task waiting on two drafts is not done when one goes out, and an early question would mark
  * the task asked and keep the last send from counting. A deleted other draft is caught by the
  * draft-gone check instead. A send on a thread a task references is low: a reply is not proof
- * the work is finished. `sentDraftIds` holds drafts already seen sent (this run and earlier).
+ * the work is finished, and is no match either while two or more of the task's drafts are unsent.
+ * `sentDraftIds` holds drafts already seen sent (this run and earlier).
  *
  * matchDraftToSent pairs by thread and recipients, so a high `draft-ref` is only a claim, and a
  * draft missing from Drafts may be deleted rather than sent: the sent-observe handler lowers it
@@ -310,6 +319,9 @@ export function matchTasksByRef(
       if (drafts.some((r) => r.id !== draftId && !sentDraftIds.has(r.id))) continue;
       matches.push({ ...common, taskId: task.id, taskTitle: task.title, confidence: 'high', reason: 'draft-ref' });
     } else if (sent.threadId && task.refs.some((r) => r.kind === 'thread' && r.id === sent.threadId)) {
+      // A reply on the thread with no draft pairing, while two or more of the task's drafts are
+      // unsent, is not yet its answer: asking now would mark the task asked and mute the last send.
+      if (drafts.filter((r) => !sentDraftIds.has(r.id)).length >= 2) continue;
       matches.push({ ...common, taskId: task.id, taskTitle: task.title, confidence: 'low', reason: 'thread-ref' });
     }
   }

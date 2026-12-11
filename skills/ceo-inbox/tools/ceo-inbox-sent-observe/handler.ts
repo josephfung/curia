@@ -116,14 +116,19 @@ const DRAFT_CHECK_BATCH = 10;
  */
 const PERSIST_RESERVE_MS = 15_000;
 
-/** Ids of the tasks that reference a draft other than `draftId` not yet seen sent. */
+/**
+ * Ids of the tasks this send came from (it paired with one of their drafts, `draftId`) that still
+ * reference another draft not seen sent. Tasks this send did not come from are never held back.
+ */
 function tasksWaitingOnOtherDraft(
   tasks: ReadonlyArray<{ id: string; refs: readonly TaskRef[] }>,
   draftId: string | null,
   sentDraftIds: ReadonlySet<string>,
 ): Set<string> {
+  if (!draftId) return new Set();
   return new Set(
     tasks
+      .filter((t) => t.refs.some((r) => r.kind === 'draft' && r.id === draftId))
       .filter((t) => t.refs.some((r) => r.kind === 'draft' && r.id !== draftId && !sentDraftIds.has(r.id)))
       .map((t) => t.id),
   );
@@ -647,7 +652,24 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     /** Whether a draft is still in this mailbox's Drafts. Logs and counts a failed read. */
     const draftState = async (id: string, taskId: string): Promise<'present' | 'gone' | 'unknown'> => {
       try {
-        await client.getDraft(id);
+        // Bounded by the tool deadline minus the persist reserve: a slow read is "unknown" (retried
+        // next run) so it cannot run into the steps that write the candidates and watermark.
+        const read = client.getDraft(id);
+        let timer: NodeJS.Timeout | undefined;
+        const res = ctx.deadline === undefined
+          ? await read
+          : await Promise.race([
+              read,
+              new Promise<'timeout'>((resolve) => {
+                timer = setTimeout(() => resolve('timeout'), Math.max(0, ctx.deadline! - PERSIST_RESERVE_MS - Date.now()));
+              }),
+            ]).finally(() => clearTimeout(timer));
+        if (res === 'timeout') {
+          read.catch(() => undefined); // already counted as unknown below; avoid an unhandled rejection
+          draftCheckFailed += 1;
+          ctx.log.warn({ taskId }, 'ceo-inbox-sent-observe: a task\'s draft read ran past its time budget — retried next run');
+          return 'unknown';
+        }
         return 'present';
       } catch (err) {
         if (nylasStatus(err) === 404) return 'gone';
@@ -720,6 +742,15 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
         'ceo-inbox-sent-observe: could not read the principal send ledger — observing without skipping Curia sends',
       );
     }
+    // Drafts Curia sent (the ledger names them): the principal directed those sends, so they count
+    // as sent for the sibling-draft wait and are not asked about as gone. Only an attempt that went
+    // (or may have gone) out: a held or limited entry sent nothing, so its deleted draft still gets
+    // the question (same rule as isCuriaSend).
+    const curiaSentDraftIds = new Set(
+      ledgerEntries
+        .filter((e) => (e.outcome === 'sending' || e.outcome === 'sent') && recordBelongsTo(scope, e.mailbox))
+        .map((e) => e.draftId),
+    );
     const curiaSendIds = new Set<string>();
     const principalMessages = messages.filter((m) => {
       if (!isCuriaSend(m, ledgerEntries, scope)) return true;
@@ -771,12 +802,15 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
       const draftId = draftMatch?.draftId ?? null;
       // A send that matches a task by ref or by words is accounted for even when that task was
       // already asked about: the meaning judge must not see it with its own task left out.
-      const refMatches = matchTasksByRef(msg, draftId, activeTasks, alreadyMatchedDraftIds);
-      // A task still waiting on another draft not seen sent gets no match at all, by words either:
-      // an early question would mark it asked and keep the last send from counting.
-      const waiting = tasksWaitingOnOtherDraft(activeTasks, draftId, alreadyMatchedDraftIds);
+      const sentDraftIds = new Set([...alreadyMatchedDraftIds, ...curiaSentDraftIds]);
+      const refMatches = matchTasksByRef(msg, draftId, activeTasks, sentDraftIds);
+      // A task this send came from that still waits on another draft not seen sent gets no match at
+      // all, by words or meaning either: an early question would mark it asked and keep the last
+      // send from counting. Tasks this send did not come from are matched as usual.
+      const waiting = tasksWaitingOnOtherDraft(activeTasks, draftId, sentDraftIds);
       const wordMatches = matchTasksToSent(msg, openTasks.filter((t) => !waiting.has(t.id)));
-      if (refMatches.length > 0 || wordMatches.length > 0) accountedMessageIds.add(msg.id);
+      // A send held back for a waiting task is accounted for too, so the meaning judge skips it.
+      if (refMatches.length > 0 || wordMatches.length > 0 || waiting.size > 0) accountedMessageIds.add(msg.id);
       for (const tm of refMatches) {
         if (alreadyAskedTaskIds.has(tm.taskId)) continue;
         addCandidate(tm.reason === 'draft-ref' && draftId ? await confirmDraftSent(tm, draftId) : tm);
@@ -796,9 +830,8 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
       const sends = principalMessages
         .filter((m) => !candidateMessageIds.has(m.id) && !accountedMessageIds.has(m.id) && !queuedMessageIds.has(m.id))
         .slice(0, MAX_MEANING_SENDS);
-      const waitingOnDraft = tasksWaitingOnOtherDraft(activeTasks, null, alreadyMatchedDraftIds);
       const tasks = activeTasks
-        .filter((t) => t.status !== 'blocked' && !alreadyAskedTaskIds.has(t.id) && !waitingOnDraft.has(t.id))
+        .filter((t) => t.status !== 'blocked' && !alreadyAskedTaskIds.has(t.id))
         .slice(0, MAX_MEANING_TASKS);
       const listed = tasks.map((t) => ({ title: t.title, description: t.description, lastNote: lastNoteOf(t.progress) }));
       const chunks: NylasMessageSummary[][] = [];
@@ -875,13 +908,6 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     // way the task may be done or dropped, so ask. A draft Curia sent (the send ledger names it)
     // is not asked about: the principal directed that send. One Nylas read per draft, capped per
     // run, read in small parallel batches.
-    // Only an attempt that went (or may have gone) out: a held or limited entry sent nothing, so
-    // its deleted draft still gets the question (same rule as isCuriaSend).
-    const curiaSentDraftIds = new Set(
-      ledgerEntries
-        .filter((e) => (e.outcome === 'sending' || e.outcome === 'sent') && recordBelongsTo(scope, e.mailbox))
-        .map((e) => e.draftId),
-    );
     const toCheck: Array<{ task: (typeof activeTasks)[number]; ref: TaskRef }> = [];
     let uncheckedDrafts = 0;
     for (const task of activeTasks) {

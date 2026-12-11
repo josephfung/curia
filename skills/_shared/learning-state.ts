@@ -476,7 +476,7 @@ export function composeUndoNote(params: { taskTitle: string; recipient: string; 
   return `Marked *${params.taskTitle}* done — you emailed ${params.recipient}${when}. Undo?`;
 }
 
-/** Human note for a confirm-in-digest item. Verbatim to the pre-migration formatConfirmNote copy. */
+/** Human note for a confirm-in-digest item. The default wording is unchanged from the pre-migration formatConfirmNote copy. */
 export function composeConfirmNote(params: { taskTitle: string; recipient: string; reason?: string }): string {
   // A draft the task waited on left Drafts without a matching send (#2920): sent long ago, or deleted.
   if (params.reason === 'draft-gone') {
