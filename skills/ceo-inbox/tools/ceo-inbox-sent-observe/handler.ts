@@ -382,7 +382,7 @@ const SUMMED_FIELDS = [
   'ref_candidates', 'judge_candidates', 'judge_failed', 'judge_skipped', 'drafts_gone', 'draft_check_failed',
 ] as const;
 /** Flags that are true when any mailbox set them. */
-const ANY_FIELDS = ['watermark_held', 'backfill_active', 'tasks_truncated', 'ledger_unreadable'] as const;
+const ANY_FIELDS = ['watermark_held', 'watermark_seeded', 'backfill_active', 'tasks_truncated', 'ledger_unreadable'] as const;
 
 type MailboxData = Record<string, unknown>;
 
@@ -573,6 +573,34 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
       ? Number(backfillTargetRaw)
       : 0;
     const backfillActive = backfillBefore > 0;
+
+    // A mailbox with no watermark starts from now: the sent pass runs hourly, and reading a whole
+    // Sent history would put model calls on every old send. Runs even under force (force only
+    // bypasses the idle backoff). A soft-rejected write fails the run so nothing is read.
+    if (watermark === 0 && !backfillActive) {
+      const seeded = Math.floor(nowMs / 1000);
+      const res = await writeScoped(store, scope, WATERMARK_KEY, String(seeded));
+      if (!res.stored) {
+        ctx.log.error(
+          { mailbox: scope.id, seeded },
+          'ceo-inbox-sent-observe: could not seed the watermark — nothing read this run',
+        );
+        return { success: false, error: 'ceo-inbox-sent-observe could not seed the watermark; try again next run' };
+      }
+      ctx.log.info({ mailbox: scope.id, seeded }, 'ceo-inbox-sent-observe: first pass for this mailbox — watermark seeded to now, Sent history not read');
+      return {
+        success: true,
+        data: {
+          messages_scanned: 0,
+          draft_matches: 0,
+          task_candidates: 0,
+          shadow_reconciled: 0,
+          watermark_advanced_to: seeded,
+          backfill_active: false,
+          watermark_seeded: true,
+        },
+      };
+    }
 
     // Paginate the whole watermark window — a single fixed-limit page silently drops
     // everything past the newest 20 on a busy Sent folder (#1429 review). `truncated`
