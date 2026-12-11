@@ -14,6 +14,7 @@ export const FACT_SEND_CHUNK = 8;
 // Facts need more context than the judge's 500 chars.
 const MAX_SEND_TEXT = 1500;
 const MAX_SUBJECT_TEXT = 200;
+const MAX_LABEL_TEXT = 200;
 const MAX_VALUE_TEXT = 300;
 const MAX_ATTRIBUTE_LENGTH = 60;
 const ATTRIBUTE_PATTERN = /^[a-z][a-z0-9_]*$/;
@@ -52,6 +53,7 @@ export function buildSentFactsPrompt(sends: readonly FactSend[], today: string):
     'one value. Record nothing trivial or short-lived (pleasantries, today\'s logistics, moods).',
     'Most emails yield no fact: use an empty facts array.',
     '',
+    'A send may list no recipients; then facts can only be about named things.',
     'Each fact has a subject: a recipient of that email ({"recipient":"R2"}), or a named thing',
     `({"name":"corporate offsite","type":"event"}) with a type from: ${NODE_TYPES.join(', ')}. The thing`,
     'may not be remembered yet. "attribute" is snake_case (job_title, date). "value" is a short',
@@ -93,6 +95,9 @@ export function parseSentFacts(text: string, sends: readonly FactSend[]): SentFa
       const e = entry as Record<string, unknown>;
       const subject = parseSubject(e.subject, sends[send]!.recipients.length);
       if (!subject) return null;
+      // A recipient the send does not list (a bcc-only send has none) drops this fact only: a null
+      // chunk would hold the watermark and stall the mailbox on every run.
+      if (subject === 'unlisted') continue;
       if (
         typeof e.attribute !== 'string' ||
         e.attribute.length > MAX_ATTRIBUTE_LENGTH ||
@@ -115,15 +120,16 @@ export function parseSentFacts(text: string, sends: readonly FactSend[]): SentFa
   return facts;
 }
 
-function parseSubject(raw: unknown, recipientCount: number): SentFact['subject'] | null {
+function parseSubject(raw: unknown, recipientCount: number): SentFact['subject'] | 'unlisted' | null {
   if (!raw || typeof raw !== 'object') return null;
   const s = raw as Record<string, unknown>;
   if (typeof s.recipient === 'string') {
+    if (!/^R\d+$/.test(s.recipient.trim())) return null;
     const index = position(s.recipient, 'R', recipientCount);
-    return index === null ? null : { kind: 'recipient', index };
+    return index === null ? 'unlisted' : { kind: 'recipient', index };
   }
   if (typeof s.name !== 'string' || typeof s.type !== 'string') return null;
-  const label = clip(s.name, MAX_SUBJECT_TEXT);
+  const label = clip(s.name, MAX_LABEL_TEXT);
   const type = NODE_TYPES.find((t) => t === s.type);
   return label === '' || !type ? null : { kind: 'named', label, type };
 }

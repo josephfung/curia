@@ -81,9 +81,27 @@ describe('parseSentFacts', () => {
     expect(out![0]!.value.length).toBeLessThanOrEqual(301);
   });
 
+  it('drops a recipient fact the send cannot support, keeping named facts', () => {
+    const none: FactSend[] = [{ subject: 'Bcc', recipients: [], text: 'Offsite moves.' }];
+    const out = parseSentFacts(
+      wrap([
+        { subject: { recipient: 'R1' }, attribute: 'city', value: 'Oslo', decay: 'permanent' },
+        { subject: { name: 'offsite', type: 'event' }, attribute: 'date', value: '2027-03-01', decay: 'permanent' },
+      ]),
+      none,
+    );
+    expect(out).toHaveLength(1);
+    expect(out![0]!.subject.kind).toBe('named');
+    const far = parseSentFacts(
+      wrap([{ subject: { recipient: 'R5' }, attribute: 'city', value: 'Oslo', decay: 'permanent' }]),
+      sends,
+    );
+    expect(far).toEqual([]);
+  });
+
   it.each([
     ['unknown type', wrap([{ subject: { name: 'x', type: 'widget' }, attribute: 'a', value: 'v', decay: 'permanent' }])],
-    ['recipient out of range', wrap([{ subject: { recipient: 'R3' }, attribute: 'a', value: 'v', decay: 'permanent' }])],
+    ['malformed recipient label', wrap([{ subject: { recipient: 'Bob' }, attribute: 'a', value: 'v', decay: 'permanent' }])],
     ['bad decay', wrap([{ subject: { recipient: 'R1' }, attribute: 'a', value: 'v', decay: 'forever' }])],
     ['bad attribute', wrap([{ subject: { recipient: 'R1' }, attribute: 'Job Title', value: 'v', decay: 'permanent' }])],
     ['empty value', wrap([{ subject: { recipient: 'R1' }, attribute: 'a', value: ' ', decay: 'permanent' }])],
