@@ -193,6 +193,7 @@ export class TaskUpdateHandler implements ToolHandler {
 
     ctx.log.info({ taskId: input.task_id, status: input.status }, 'Updating task');
 
+    let refsSaved = false;
     try {
       // SEC-L2 (#2475): a task-update writes the task's stored originator onto any new wake, so
       // a lower-lineage turn editing the heartbeat's system-originated inbox drain would hand
@@ -274,6 +275,7 @@ export class TaskUpdateHandler implements ToolHandler {
       if (refs.length > 0 && !(await ctx.taskRepo.addRefs(input.task_id, refs))) {
         return { success: false, error: `Task not found: ${input.task_id}` };
       }
+      refsSaved = refs.length > 0;
       const updated = hasFieldUpdate
         ? await ctx.taskRepo.updateTask(input.task_id, updates, ctx.agentId)
         : await ctx.taskRepo.getTask(input.task_id);
@@ -303,9 +305,12 @@ export class TaskUpdateHandler implements ToolHandler {
     } catch (err) {
       const referenced = foreignKeyReferenceError(err);
       ctx.log.error({ err, taskId: input.task_id }, 'Failed to update task');
-      if (referenced) return { success: false, error: referenced };
+      // The refs write committed before the field update failed; say so, so the caller
+      // does not assume nothing changed.
+      const partial = refsSaved ? ' The thread/message links were saved; the other fields were not changed.' : '';
+      if (referenced) return { success: false, error: referenced + partial };
       const message = err instanceof Error ? err.message : String(err);
-      return { success: false, error: `Failed to update task: ${message}` };
+      return { success: false, error: `Failed to update task: ${message}${partial}` };
     }
   }
 }

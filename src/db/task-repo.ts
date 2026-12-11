@@ -471,8 +471,9 @@ export class TaskRepo {
    */
   async addRefs(taskId: string, refs: readonly TaskRef[]): Promise<boolean> {
     // One statement, so two concurrent adds both land: the second re-reads the row the
-    // first wrote. A ref already stored keeps its place; new ones follow. Past the cap the
-    // oldest go, since a task's latest drafts and threads are the ones still in play.
+    // first wrote. A ref passed in again keeps its stored copy (mailbox included) but moves
+    // to the newest position, so a thread the caller just named is never the one cut. Past
+    // the cap the oldest go, since a task's latest drafts and threads are the ones in play.
     const result = await this.pool.query(
       `UPDATE tasks
           SET refs = COALESCE((
@@ -480,9 +481,9 @@ export class TaskRepo {
                   FROM (
                     SELECT d.r, d.ord
                       FROM (
-                        SELECT DISTINCT ON (e.r ->> 'kind', e.r ->> 'id') e.r, e.ord
+                        SELECT (array_agg(e.r ORDER BY e.ord))[1] AS r, max(e.ord) AS ord
                           FROM jsonb_array_elements(tasks.refs || $2::jsonb) WITH ORDINALITY AS e(r, ord)
-                         ORDER BY e.r ->> 'kind', e.r ->> 'id', e.ord
+                         GROUP BY e.r ->> 'kind', e.r ->> 'id'
                       ) d
                      ORDER BY d.ord DESC
                      LIMIT $3

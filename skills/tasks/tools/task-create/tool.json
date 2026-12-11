@@ -36,6 +36,7 @@
     "created_at": "string?",
     "existing": "boolean?",
     "note": "string?",
+    "next_wake_at": "string?",
     "displayTimezone": "string"
   },
   "permissions": [],

@@ -643,6 +643,9 @@ system_prompt: |
            what the principal needs to do. If task-create succeeds, draft an interim
            acknowledgment. Note the pending principal action in the Response Format.
 
+         If the result says `existing: true`, the old task's work is unchanged: put
+         this dependency in a `task-update` `progress_note` before drafting a promise.
+
       3. **task-create failure:** If task-create fails, you must NOT draft the
          interim acknowledgment. A promise must never be sent without a backing
          task. Instead, reclassify this message as 📌 Seen. Log the failure:

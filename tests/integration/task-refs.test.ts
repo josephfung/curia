@@ -87,6 +87,18 @@ describeIf('task refs (#2920)', () => {
     expect(refs.at(-1)).toEqual({ kind: 'thread', id: `newest-${run}` });
   });
 
+  it('addRefs keeps a ref passed in again at the cap, as the newest', async () => {
+    const thread: TaskRef = { kind: 'thread', id: `thr-${run}`, mailbox: 'work' };
+    const rest = Array.from({ length: MAX_TASK_REFS - 1 }, (_, i): TaskRef => ({ kind: 'message', id: `m${i}-${run}` }));
+    const id = await create([thread, ...rest]);
+    await repo.addRefs(id, [{ kind: 'thread', id: `thr-${run}` }, { kind: 'message', id: `mnew-${run}` }]);
+    const refs = (await storedRefs(id)) as TaskRef[];
+    expect(refs).toHaveLength(MAX_TASK_REFS);
+    expect(refs).toContainEqual(thread);
+    expect(refs).not.toContainEqual({ kind: 'message', id: `m0-${run}` });
+    expect(refs.at(-1)).toEqual({ kind: 'message', id: `mnew-${run}` });
+  });
+
   it('concurrent addRefs calls both land', async () => {
     const id = await create();
     await Promise.all([

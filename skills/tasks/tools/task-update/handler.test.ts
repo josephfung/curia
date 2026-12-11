@@ -633,6 +633,15 @@ describe('TaskUpdateHandler email refs (#2920)', () => {
     expect(addRefs.mock.invocationCallOrder[0]!).toBeLessThan((taskRepo.updateTask as ReturnType<typeof vi.fn>).mock.invocationCallOrder[0]!);
   });
 
+  it('says the links were saved when the field update then fails', async () => {
+    const taskRepo = makeTaskRepo({
+      addRefs: vi.fn().mockResolvedValue(true),
+      updateTask: vi.fn().mockRejectedValue(new Error('terminal status')),
+    });
+    const result = await new TaskUpdateHandler().execute(makeCtx({ input: { task_id: VALID_UUID, message_id: 'm-1', status: 'open' }, taskRepo }));
+    expect(result).toMatchObject({ success: false, error: expect.stringContaining('links were saved') });
+  });
+
   it('reports a missing task when the link finds none', async () => {
     const taskRepo = makeTaskRepo({ addRefs: vi.fn().mockResolvedValue(false) });
     const result = await new TaskUpdateHandler().execute(makeCtx({ input: { task_id: VALID_UUID, thread_id: 't-1' }, taskRepo }));
