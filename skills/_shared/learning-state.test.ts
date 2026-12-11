@@ -121,6 +121,69 @@ describe('learning-state config accessors', () => {
     expect(items.find((i) => i.taskId === 't2')!.kind).toBe('confirm');
   });
 
+  describe('changed candidates and change-undo items (#2960)', () => {
+    const base = { messageId: 'm1', confidence: 'high' as const, reason: 'r', sentAt: 's', subject: 'sub', recipients: ['a@x'], taskTitle: 'T1' };
+
+    it('round-trips a changed candidate', async () => {
+      const { store } = fakeStore();
+      const map: CompletionCandidateMap = {
+        t1: { ...base, kind: 'changed', change: { description: 'New text', dueAt: null, wakeAt: '2026-12-20T15:00:00.000Z' } },
+        t2: { ...base, kind: 'changed', change: { status: 'cancelled' } },
+      };
+      await writeCompletionCandidates(store, map);
+      expect(await readCompletionCandidates(store)).toEqual(map);
+    });
+
+    it("reads a stored candidate without kind as kind 'done'", async () => {
+      const { store } = fakeStore({ [COMPLETION_CANDIDATES_KEY]: JSON.stringify({ t1: base }) });
+      expect((await readCompletionCandidates(store)).t1!.kind).toBe('done');
+    });
+
+    it('drops a candidate with an unknown kind, or a changed one with a missing or malformed change', async () => {
+      const bad = {
+        unknown: { ...base, kind: 'moved' },
+        noChange: { ...base, kind: 'changed' },
+        emptyChange: { ...base, kind: 'changed', change: {} },
+        badStatus: { ...base, kind: 'changed', change: { status: 'done' } },
+        badDue: { ...base, kind: 'changed', change: { dueAt: 'tomorrow' } },
+        badDesc: { ...base, kind: 'changed', change: { description: 5 } },
+        ok: { ...base, kind: 'changed', change: { dueAt: '2026-12-20T15:00:00.000Z' } },
+      };
+      const { store } = fakeStore({ [COMPLETION_CANDIDATES_KEY]: JSON.stringify(bad) });
+      const { logger, warnCalls } = fakeLogger();
+      const result = await readCompletionCandidates(store, logger);
+      expect(Object.keys(result)).toEqual(['ok']);
+      expect(warnCalls[0]![0]).toMatchObject({ dropped: 6 });
+    });
+
+    const snapshot = { status: 'open', description: 'Old', dueAt: '2026-12-15T15:00:00.000Z', wakeAt: null };
+
+    it('round-trips a change-undo digest item with before and after', async () => {
+      const { store } = fakeStore();
+      const map: CompletionDigestMap = {
+        t1: { kind: 'change-undo', taskId: 't1', taskTitle: 'T', note: 'n', before: snapshot, after: { description: 'New', dueAt: null } },
+      };
+      await writeCompletionDigest(store, map);
+      expect(await readCompletionDigest(store)).toEqual(map);
+    });
+
+    it('accepts a fact-conflict item and drops unknown kinds and malformed before/after', async () => {
+      const item = { taskId: 't', taskTitle: 'T', note: 'n' };
+      const stored = {
+        fact: { kind: 'fact-conflict', ...item },
+        unknown: { kind: 'other', ...item },
+        noBefore: { kind: 'change-undo', ...item, after: { dueAt: null } },
+        badBefore: { kind: 'change-undo', ...item, before: { status: 'open' }, after: { dueAt: null } },
+        badAfter: { kind: 'change-undo', ...item, before: snapshot, after: { status: 'done' } },
+      };
+      const { store } = fakeStore({ [COMPLETION_DIGEST_KEY]: JSON.stringify(stored) });
+      const { logger, warnCalls } = fakeLogger();
+      const result = await readCompletionDigest(store, logger);
+      expect(Object.keys(result)).toEqual(['fact']);
+      expect(warnCalls[0]![0]).toMatchObject({ dropped: 4 });
+    });
+  });
+
   it('logs corruption via the provided logger when a stored value fails to parse, and still degrades to empty', async () => {
     // Finding 4: a corrupt stored value used to silently reset to empty with zero
     // observability. readCompletionCandidates must still degrade to {} (skill contract) but
@@ -177,7 +240,7 @@ describe('learning-state config accessors', () => {
     });
     const { logger, warnCalls } = fakeLogger();
     const result = await readCompletionCandidates(store, logger);
-    expect(result.good).toEqual(good);
+    expect(result.good).toEqual({ ...good, kind: 'done' });
     expect(result.bad).toBeUndefined();
     expect(warnCalls).toHaveLength(1);
     expect(warnCalls[0]![0]).toEqual({ key: COMPLETION_CANDIDATES_KEY, dropped: 1 });
