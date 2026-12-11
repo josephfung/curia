@@ -181,11 +181,13 @@ export class ResolveLearningDigestHandler implements ToolHandler {
 
     const note = 'Undid the change made from sent mail';
     // A replay after a soft-rejected clear finds the task already reopened: skip the reopen then.
+    let reopenedHere = false;
     if (task.status === 'cancelled') {
       const reopened = await taskRepo.reopenTask(taskId, note, ctx.agentId, { from: ['cancelled'] });
       if (!reopened) {
         return { success: false, error: `Task ${taskId} could not be reopened (it may have changed); retry` };
       }
+      reopenedHere = true;
     }
 
     const skipped: string[] = [];
@@ -198,8 +200,17 @@ export class ResolveLearningDigestHandler implements ToolHandler {
     if (after.dueAt !== undefined) updates.dueAt = before.dueAt === null ? null : new Date(before.dueAt);
     if (after.wakeAt !== undefined && before.wakeAt !== null) updates.wakeAt = new Date(before.wakeAt);
     if (cancelledByChange && before.status !== 'open') updates.status = before.status;
-    await taskRepo.updateTask(taskId, updates, ctx.agentId);
-    if (after.wakeAt !== undefined && before.wakeAt === null) await taskRepo.cancelWakeUpJobs(taskId);
+    try {
+      await taskRepo.updateTask(taskId, updates, ctx.agentId);
+      if (after.wakeAt !== undefined && before.wakeAt === null) await taskRepo.cancelWakeUpJobs(taskId);
+    } catch (err) {
+      ctx.log.error({ err, taskId }, 'resolve-learning-digest: restoring the previous values failed');
+      const reason = err instanceof Error ? err.message : String(err);
+      return {
+        success: false,
+        error: `${reopenedHere ? `Task ${taskId} was already reopened, but restoring` : 'Restoring'} its previous values failed (${reason}); the digest item is kept — retry.`,
+      };
+    }
 
     const cleared = await clearDigestItem(store, digestMap, highWater, taskId, ctx.log);
     if (!cleared) {
@@ -208,7 +219,9 @@ export class ResolveLearningDigestHandler implements ToolHandler {
         error: `Task ${taskId} was restored, but the digest item could not be cleared (transient) and may reappear — retry to clear it.`,
       };
     }
-    const detail = `Restored the previous version of ${itemName(item)}${skipped.length > 0 ? `; could not restore ${skipped.join(', ')}` : ''}`;
+    const detail = skipped.length > 0
+      ? `Restored ${itemName(item)}, except ${skipped.join(', ')}`
+      : `Restored the previous version of ${itemName(item)}`;
     return { success: true, data: { resolved: true, detail } };
   }
 
