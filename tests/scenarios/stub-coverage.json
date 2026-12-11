@@ -559,7 +559,7 @@
       "unstubbed": 0,
       "runs": 5,
       "model": "deepseek/deepseek-v4.1-flash",
-      "recordedAt": "2026-11-22T01:04:59.119Z"
+      "recordedAt": "2026-12-11T12:19:02.605Z"
     },
     "finesse 52e two minutes late to stand-up": {
       "unstubbed": 0,
@@ -667,7 +667,7 @@
       "unstubbed": 0,
       "runs": 5,
       "model": "deepseek/deepseek-v4.1-flash",
-      "recordedAt": "2026-11-21T22:53:06.009Z"
+      "recordedAt": "2026-12-11T13:19:31.066Z"
     },
     "finesse 57a ruth asks about sunday dinner": {
       "unstubbed": 0,
@@ -725,13 +725,13 @@
       "unstubbed": 0,
       "runs": 5,
       "model": "deepseek/deepseek-v4.1-flash",
-      "recordedAt": "2026-11-21T22:53:06.009Z"
+      "recordedAt": "2026-12-11T13:28:47.433Z"
     },
     "finesse 59b casual invite from board chair": {
       "unstubbed": 0,
       "runs": 5,
       "model": "deepseek/deepseek-v4.1-flash",
-      "recordedAt": "2026-11-21T22:53:06.009Z"
+      "recordedAt": "2026-12-11T14:07:48.942Z"
     },
     "finesse 59c casual invite from unknown vc": {
       "unstubbed": 0,
