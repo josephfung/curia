@@ -18,7 +18,7 @@ import {
 } from '../../../_shared/ceo-nylas-client.js';
 import { markdownToHtml } from '../../../../src/format/markdown-to-html.js';
 import { captureDraftSnapshot } from '../../../_shared/voice-learning-capture.js';
-import { linkDraftToTask, readDraftTaskId, type DraftLinkHint } from '../../../_shared/draft-task-link.js';
+import { carryDraftRefs, linkDraftToTask, readDraftTaskId, type DraftLinkHint } from '../../../_shared/draft-task-link.js';
 import { parseRecipientReference } from '../../../../src/skills/_shared/recipient-reference.js';
 import {
   MAX_DRAFT_RECIPIENTS,
@@ -601,6 +601,10 @@ export class CeoInboxDraftEditHandler implements ToolHandler {
       { draftId, newDraftId: created.id, from: source.mailbox.id, to: target.mailbox.id, deleted: warning === undefined },
       'ceo-inbox-draft-edit: moved draft between mailboxes',
     );
+    await carryDraftRefs(ctx, draftId, [
+      { kind: 'draft', id: created.id, mailbox: target.mailbox.id },
+      ...(created.threadId ? [{ kind: 'thread' as const, id: created.threadId, mailbox: target.mailbox.id }] : []),
+    ]);
     return {
       success: true,
       data: {

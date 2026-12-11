@@ -7,7 +7,7 @@
 // make a second one. The result says whether the link landed.
 
 import type { ToolContext, ToolResult } from '../../src/skills/types.js';
-import type { TaskRef } from '../../src/db/task-refs.js';
+import { ACTIVE_TASK_STATUSES, type TaskRef } from '../../src/db/task-refs.js';
 import { isUuid } from '../../src/util/uuid.js';
 
 /** Time kept back from the tool's deadline so the saved draft's result can still be returned. */
@@ -101,4 +101,24 @@ export async function linkDraftToTask(
       ...(reason ? { task_link_note: `The draft was saved, but not linked to task ${taskId}: ${reason}.` } : {}),
     },
   };
+}
+
+/**
+ * A draft moved to another mailbox gets a new id (#2920). Point every active task that
+ * referenced the old draft at the new one, so the old id's disappearance is not read as the
+ * draft being deleted. Best-effort and logged: the move already happened, and a task left on
+ * the old id only gets one "done or dropped?" question.
+ */
+export async function carryDraftRefs(ctx: ToolContext, oldDraftId: string, replacement: readonly TaskRef[]): Promise<void> {
+  if (!ctx.taskRepo) return;
+  const old: TaskRef = { kind: 'draft', id: oldDraftId };
+  try {
+    const tasks = await ctx.taskRepo.listTasks({ statuses: [...ACTIVE_TASK_STATUSES], ref: old, limit: 25 });
+    for (const task of tasks) {
+      await ctx.taskRepo.addRefs(task.id, replacement);
+      await ctx.taskRepo.removeRefs(task.id, [old]);
+    }
+  } catch (err) {
+    ctx.log.warn({ err, oldDraftId }, 'draft-task-link: could not move task refs to the moved draft — its task may ask whether the old draft was dropped');
+  }
 }

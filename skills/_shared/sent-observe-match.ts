@@ -2,6 +2,7 @@
 // Kept free of I/O so unit tests can cover draft-match and task-match heuristics.
 
 import type { PrincipalSendEntry } from '../../src/skills/principal-send/send-ledger.js';
+import type { TaskRef } from '../../src/db/task-refs.js';
 import { recordBelongsTo, type MailboxStateScope } from './mailbox-state.js';
 
 export interface SentMessageLike {
@@ -37,6 +38,15 @@ export interface TaskMatchCandidate {
   description: string | null;
   tags: string[];
   priority: number;
+  /** The task's latest progress note (#2920): where a draft or recipient is often named. */
+  lastNote?: string | null;
+}
+
+/** A task with the artifacts it waits on (#2920), for ref matching. */
+export interface TaskRefCandidate {
+  id: string;
+  title: string;
+  refs: readonly TaskRef[];
 }
 
 export interface DraftMatch {
@@ -207,7 +217,7 @@ export function matchTasksToSent(
   for (const task of tasks) {
     if (alreadyAskedTaskIds.has(task.id)) continue;
 
-    const taskText = `${task.title}\n${task.description ?? ''}`;
+    const taskText = `${task.title}\n${task.description ?? ''}\n${task.lastNote ?? ''}`;
     const taskLower = taskText.toLowerCase();
     const taskTokens = tokenize(taskText);
     const recipientHit = sentRecipients.some((email) => {
@@ -263,6 +273,42 @@ export function matchTasksToSent(
     seen.add(m.taskId);
     return true;
   });
+}
+
+/**
+ * Match a sent message to tasks by the artifacts they reference (#2920), before any lexical
+ * guess. A send made from a draft a task references (`draftId`, from matchDraftToSent) is high
+ * confidence, unless the task references another draft not yet seen sent: a task waiting on
+ * two drafts is not done when one goes out, so that is a low one, which only asks. A send on a
+ * thread a task references is low: a reply is not proof the work is finished.
+ * `sentDraftIds` holds drafts already seen sent (this run and earlier).
+ */
+export function matchTasksByRef(
+  sent: SentMessageLike,
+  draftId: string | null,
+  tasks: readonly TaskRefCandidate[],
+  sentDraftIds: ReadonlySet<string>,
+  alreadyAskedTaskIds: ReadonlySet<string> = new Set(),
+): TaskMatch[] {
+  const sentRecipients = [...recipientSet(sent)];
+  const common = {
+    messageId: sent.id,
+    sentSubject: sent.subject,
+    sentRecipients,
+    sentAt: new Date(sent.date * 1000).toISOString(),
+  };
+  const matches: TaskMatch[] = [];
+  for (const task of tasks) {
+    if (alreadyAskedTaskIds.has(task.id)) continue;
+    const drafts = task.refs.filter((r) => r.kind === 'draft');
+    if (draftId && drafts.some((r) => r.id === draftId)) {
+      const othersPending = drafts.some((r) => r.id !== draftId && !sentDraftIds.has(r.id));
+      matches.push({ ...common, taskId: task.id, taskTitle: task.title, confidence: othersPending ? 'low' : 'high', reason: 'draft-ref' });
+    } else if (sent.threadId && task.refs.some((r) => r.kind === 'thread' && r.id === sent.threadId)) {
+      matches.push({ ...common, taskId: task.id, taskTitle: task.title, confidence: 'low', reason: 'thread-ref' });
+    }
+  }
+  return matches;
 }
 
 /** How long after a ledger entry's `at` a same-thread, same-recipient SENT message still counts as

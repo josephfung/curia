@@ -103,7 +103,12 @@ function buildCtx(overrides: {
     description: string | null;
     tags: string[];
     priority: number;
+    status?: string;
+    refs?: Array<{ kind: 'thread' | 'draft' | 'message'; id: string; mailbox?: string }>;
+    progress?: Record<string, unknown>;
   }>;
+  /** taskRepo.removeRefs stub (#2920); records calls. */
+  removeRefs?: ReturnType<typeof vi.fn>;
   /** Simulate listAllTasks hitting its pagination safety ceiling (#1433). */
   tasksTruncated?: boolean;
   force?: boolean;
@@ -201,10 +206,12 @@ function buildCtx(overrides: {
       // The handler now walks the full open-task set via listAllTasks (#1433). The mock returns
       // every provided task in one shot — the DB-level keyset paging is exercised in the
       // task-repo integration test, not here. `truncated` mirrors the real result shape.
+      // Rows carry what a real TaskListRow does: an active status, refs and progress (#2920).
       listAllTasks: vi.fn(async () => ({
-        tasks: overrides.tasks ?? [],
+        tasks: (overrides.tasks ?? []).map((t) => ({ status: 'open', refs: [], progress: { notes: [] }, ...t })),
         truncated: overrides.tasksTruncated ?? false,
       })),
+      removeRefs: overrides.removeRefs ?? vi.fn(async () => true),
     },
     bus: {
       publish: vi.fn(async (_layer: string, event: { type: string; payload: Record<string, unknown> }) => {
@@ -2489,5 +2496,161 @@ describe('CeoInboxSentObserveHandler — independent state per mailbox (#2475, D
     expect(ctx.__mem.__values.has('sent_observe.work.last_seen_at')).toBe(false);
     const bad = await handler.execute(buildCtx({ mailboxes: TWO, force: true, input: { mailbox: 'nope' } }));
     expect(bad.success).toBe(false);
+  });
+});
+
+// #2920: a send finds the task by the draft or thread the task references, then by meaning (a
+// fast-tier judge, ask-only, best-effort); a draft a task waits on that leaves Drafts unsent asks.
+describe('CeoInboxSentObserveHandler task refs, meaning and draft-gone (#2920)', () => {
+  let handler: CeoInboxSentObserveHandler;
+  let mockFetch: ReturnType<typeof vi.spyOn>;
+  const SENT_AT = 1_720_000_300;
+
+  function sent(id: string, threadId: string, subject: string, to: string, snippet: string) {
+    return {
+      id, thread_id: threadId, subject, from: [{ email: 'ceo@example.com' }], to: [{ email: to }], cc: [],
+      snippet, date: SENT_AT, unread: false, folders: ['SENT'], attachments: [],
+    };
+  }
+
+  /** Route Nylas calls: the SENT list, full message reads, and draft reads by id → status. */
+  function route(messages: ReturnType<typeof sent>[], drafts: Record<string, number> = {}): void {
+    mockFetch.mockImplementation(async (url: Parameters<typeof fetch>[0]) => {
+      const u = String(url);
+      const draft = /\/drafts\/([^/?]+)/.exec(u)?.[1];
+      if (draft) {
+        const status = drafts[draft] ?? 200;
+        return status === 200
+          ? new Response(JSON.stringify({ data: { id: draft, subject: 'x', to: [], cc: [], body: '' } }), { status })
+          : new Response(JSON.stringify({ error: { message: 'not found' } }), { status });
+      }
+      const msg = /\/messages\/([^/?]+)/.exec(u)?.[1];
+      const found = messages.find((m) => m.id === msg);
+      if (found) return new Response(JSON.stringify({ data: { ...found, body: `<p>${found.snippet}</p>`, bcc: [], labels: [] } }), { status: 200 });
+      if (u.includes('/messages?')) return new Response(JSON.stringify({ data: messages }), { status: 200 });
+      throw new Error(`unexpected ${u}`);
+    });
+  }
+
+  function snapshot(draftId: string, threadId: string, to: string) {
+    return {
+      path: `/scratch/voice-learning/${draftId}.md`,
+      type: VOICE_LEARNING_DOC_TYPE,
+      frontmatter: { draft_id: draftId, thread_id: threadId, subject: 'Wire request', recipients: { to: [{ email: to }], cc: [] }, created_at: '2024-07-03T00:00:00.000Z' },
+      body: 'Please send the wire.',
+    };
+  }
+
+  const candidates = (ctx: ReturnType<typeof buildCtx>): Record<string, { confidence: string; reason: string; messageId: string }> =>
+    JSON.parse(ctx.__mem.__values.get(COMPLETION_CANDIDATES_KEY) ?? '{}');
+  const data = (r: unknown) => (r as { data: Record<string, unknown> }).data;
+
+  beforeEach(() => {
+    handler = new CeoInboxSentObserveHandler();
+    mockFetch = vi.spyOn(globalThis, 'fetch');
+  });
+  afterEach(() => mockFetch.mockRestore());
+
+  // The incident: the task named neither the bank nor the draft in its title or description.
+  it('a send from a draft a waiting task references is a high-confidence candidate', async () => {
+    route([sent('msg-wire', 't-wire', 'Wire request', 'payments@bank.example', 'Please send the wire.')]);
+    const ctx = buildCtx({
+      force: true, nowMs: 1_720_100_000_000,
+      snapshots: [snapshot('draft-wire', 't-wire', 'payments@bank.example')],
+      tasks: [{ id: 'task-pay', title: 'Pay the contractor', description: null, tags: [], priority: 50, status: 'waiting', refs: [{ kind: 'draft', id: 'draft-wire' }] }],
+    });
+
+    const result = await handler.execute(ctx);
+
+    expect(data(result)).toMatchObject({ task_candidates: 1, ref_candidates: 1 });
+    expect(candidates(ctx)['task-pay']).toMatchObject({ confidence: 'high', reason: 'draft-ref', messageId: 'msg-wire' });
+  });
+
+  it('only asks when the task still waits on another draft', async () => {
+    route([sent('msg-wire', 't-wire', 'Wire request', 'payments@bank.example', 'Please send the wire.')], { 'draft-other': 200 });
+    const ctx = buildCtx({
+      force: true, nowMs: 1_720_100_000_000,
+      snapshots: [snapshot('draft-wire', 't-wire', 'payments@bank.example')],
+      tasks: [{ id: 'task-pay', title: 'Pay the contractor', description: null, tags: [], priority: 50, refs: [{ kind: 'draft', id: 'draft-wire' }, { kind: 'draft', id: 'draft-other' }] }],
+    });
+
+    await handler.execute(ctx);
+
+    expect(candidates(ctx)['task-pay']).toMatchObject({ confidence: 'low', reason: 'draft-ref' });
+  });
+
+  it('a send on a thread a task references only asks', async () => {
+    route([sent('msg-r', 't-call', 'Re: times', 'desk@provider.example', 'Tuesday at 2 works.')]);
+    const ctx = buildCtx({
+      force: true, nowMs: 1_720_100_000_000,
+      tasks: [{ id: 'task-call', title: 'Book the call', description: null, tags: [], priority: 50, refs: [{ kind: 'thread', id: 't-call' }] }],
+    });
+
+    await handler.execute(ctx);
+
+    expect(candidates(ctx)['task-call']).toMatchObject({ confidence: 'low', reason: 'thread-ref' });
+  });
+
+  it('a send nothing else matched is judged by meaning on the fast tier, and only asks', async () => {
+    route([sent('msg-m', 't-m', 'Quarterly numbers', 'cfo@example.com', 'Attached are the Q3 figures you asked for.')]);
+    const extract = vi.fn(async () => ({ ok: true as const, text: '[{"email": "S1", "task": "T1"}]' }));
+    const ctx = buildCtx({
+      force: true, nowMs: 1_720_100_000_000,
+      infraLlm: { classify: vi.fn(), extract } as unknown as InfraLlm,
+      tasks: [{ id: 'task-q3', title: 'Get finance their Q3 data', description: null, tags: [], priority: 50 }],
+    });
+
+    const result = await handler.execute(ctx);
+
+    expect(extract).toHaveBeenCalledWith(expect.stringContaining('"Quarterly numbers"'), { tier: 'fast' });
+    expect(data(result)).toMatchObject({ meaning_candidates: 1, meaning_failed: 0 });
+    expect(candidates(ctx)['task-q3']).toMatchObject({ confidence: 'low', reason: 'meaning', messageId: 'msg-m' });
+  });
+
+  it('a failed meaning call matches nothing and does not hold the watermark', async () => {
+    route([sent('msg-m', 't-m', 'Quarterly numbers', 'cfo@example.com', 'Attached are the Q3 figures.')]);
+    const ctx = buildCtx({
+      force: true, nowMs: 1_720_100_000_000,
+      infraLlm: { classify: vi.fn(), extract: vi.fn(async () => ({ ok: false as const, error: 'provider down' })) } as unknown as InfraLlm,
+      tasks: [{ id: 'task-q3', title: 'Get finance their Q3 data', description: null, tags: [], priority: 50 }],
+    });
+
+    const result = await handler.execute(ctx);
+
+    expect(data(result)).toMatchObject({ meaning_failed: 1, meaning_candidates: 0, watermark_held: false, watermark_advanced_to: SENT_AT + 1 });
+    expect(candidates(ctx)).toEqual({});
+  });
+
+  it('a referenced draft gone from Drafts asks, and its ref is dropped once the question is saved', async () => {
+    route([], { 'draft-gone': 404 });
+    const removeRefs = vi.fn(async () => true);
+    const ctx = buildCtx({
+      force: true, nowMs: 1_720_100_000_000, removeRefs,
+      tasks: [{ id: 'task-pay', title: 'Pay the contractor', description: null, tags: [], priority: 50, refs: [{ kind: 'draft', id: 'draft-gone' }] }],
+    });
+
+    const result = await handler.execute(ctx);
+
+    expect(data(result)).toMatchObject({ drafts_gone: 1 });
+    expect(candidates(ctx)['task-pay']).toMatchObject({ confidence: 'low', reason: 'draft-gone', messageId: 'draft:draft-gone' });
+    expect(removeRefs).toHaveBeenCalledWith('task-pay', [{ kind: 'draft', id: 'draft-gone' }]);
+  });
+
+  it.each([
+    ['still in Drafts', 200, 0],
+    ['unreadable', 500, 1],
+  ])('a referenced draft %s raises nothing', async (_label, status, failed) => {
+    route([], { 'draft-x': status });
+    const removeRefs = vi.fn(async () => true);
+    const ctx = buildCtx({
+      force: true, nowMs: 1_720_100_000_000, removeRefs,
+      tasks: [{ id: 'task-pay', title: 'Pay the contractor', description: null, tags: [], priority: 50, refs: [{ kind: 'draft', id: 'draft-x' }] }],
+    });
+
+    const result = await handler.execute(ctx);
+
+    expect(data(result)).toMatchObject({ drafts_gone: 0, draft_check_failed: failed });
+    expect(candidates(ctx)).toEqual({});
+    expect(removeRefs).not.toHaveBeenCalled();
   });
 });

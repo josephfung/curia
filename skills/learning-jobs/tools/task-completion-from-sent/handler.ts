@@ -182,6 +182,7 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
           note: composeConfirmNote({
             taskTitle: task.title || candidate.taskTitle,
             recipient,
+            reason: candidate.reason,
           }),
         });
         delete remaining[candidate.taskId];
