@@ -2553,7 +2553,8 @@ describe('CeoInboxSentObserveHandler task refs, meaning and draft-gone (#2920)',
 
   // The incident: the task named neither the bank nor the draft in its title or description.
   it('a send from a draft a waiting task references is a high-confidence candidate', async () => {
-    route([sent('msg-wire', 't-wire', 'Wire request', 'payments@bank.example', 'Please send the wire.')]);
+    // The draft has left Drafts: the send really was that draft.
+    route([sent('msg-wire', 't-wire', 'Wire request', 'payments@bank.example', 'Please send the wire.')], { 'draft-wire': 404 });
     const ctx = buildCtx({
       force: true, nowMs: 1_720_100_000_000,
       snapshots: [snapshot('draft-wire', 't-wire', 'payments@bank.example')],
@@ -2566,8 +2567,23 @@ describe('CeoInboxSentObserveHandler task refs, meaning and draft-gone (#2920)',
     expect(candidates(ctx)['task-pay']).toMatchObject({ confidence: 'high', reason: 'draft-ref', messageId: 'msg-wire' });
   });
 
-  it('only asks when the task still waits on another draft', async () => {
-    route([sent('msg-wire', 't-wire', 'Wire request', 'payments@bank.example', 'Please send the wire.')], { 'draft-other': 200 });
+  // A separate reply on the draft's thread pairs with the draft too; while the draft is still in
+  // Drafts the send was not it, so it must not be able to auto-complete the task.
+  it('only asks when the task\'s draft is still in Drafts', async () => {
+    route([sent('msg-reply', 't-wire', 'Re: Wire request', 'payments@bank.example', 'Got it, will look tonight.')], { 'draft-wire': 200 });
+    const ctx = buildCtx({
+      force: true, nowMs: 1_720_100_000_000,
+      snapshots: [snapshot('draft-wire', 't-wire', 'payments@bank.example')],
+      tasks: [{ id: 'task-pay', title: 'Pay the contractor', description: null, tags: [], priority: 50, refs: [{ kind: 'draft', id: 'draft-wire' }] }],
+    });
+
+    await handler.execute(ctx);
+
+    expect(candidates(ctx)['task-pay']).toMatchObject({ confidence: 'low', reason: 'thread-ref' });
+  });
+
+  it('waits, without asking, while the task\'s other draft is unsent', async () => {
+    route([sent('msg-wire', 't-wire', 'Wire request', 'payments@bank.example', 'Please send the wire.')], { 'draft-wire': 404, 'draft-other': 200 });
     const ctx = buildCtx({
       force: true, nowMs: 1_720_100_000_000,
       snapshots: [snapshot('draft-wire', 't-wire', 'payments@bank.example')],
@@ -2576,7 +2592,8 @@ describe('CeoInboxSentObserveHandler task refs, meaning and draft-gone (#2920)',
 
     await handler.execute(ctx);
 
-    expect(candidates(ctx)['task-pay']).toMatchObject({ confidence: 'low', reason: 'draft-ref' });
+    expect(candidates(ctx)).toEqual({});
+    expect(JSON.parse(ctx.__mem.__values.get(ASKED_TASK_IDS_KEY) ?? '[]')).not.toContain('task-pay');
   });
 
   it('a send on a thread a task references only asks', async () => {
@@ -2607,6 +2624,27 @@ describe('CeoInboxSentObserveHandler task refs, meaning and draft-gone (#2920)',
     expect(candidates(ctx)['task-q3']).toMatchObject({ confidence: 'low', reason: 'meaning', messageId: 'msg-m' });
   });
 
+  // A reply on a task's thread after that task was asked about must not go to the judge with its
+  // own task left out: the judge would pick a merely related one.
+  it('does not send the judge a send that matches an already-asked task by ref', async () => {
+    route([sent('msg-r2', 't-call', 'Re: times', 'desk@provider.example', 'Confirmed for Tuesday.')]);
+    const extract = vi.fn(async () => ({ ok: true as const, text: '[{"email": "S1", "task": "T1"}]' }));
+    const ctx = buildCtx({
+      force: true, nowMs: 1_720_100_000_000,
+      seed: { [ASKED_TASK_IDS_KEY]: JSON.stringify(['task-call']) },
+      infraLlm: { classify: vi.fn(), extract } as unknown as InfraLlm,
+      tasks: [
+        { id: 'task-call', title: 'Book the call', description: null, tags: [], priority: 50, refs: [{ kind: 'thread', id: 't-call' }] },
+        { id: 'task-form', title: 'Send the provider the intake form', description: null, tags: [], priority: 50 },
+      ],
+    });
+
+    await handler.execute(ctx);
+
+    expect(extract).not.toHaveBeenCalled();
+    expect(candidates(ctx)).toEqual({});
+  });
+
   it('a failed meaning call matches nothing and does not hold the watermark', async () => {
     route([sent('msg-m', 't-m', 'Quarterly numbers', 'cfo@example.com', 'Attached are the Q3 figures.')]);
     const ctx = buildCtx({
@@ -2634,6 +2672,26 @@ describe('CeoInboxSentObserveHandler task refs, meaning and draft-gone (#2920)',
     expect(data(result)).toMatchObject({ drafts_gone: 1 });
     expect(candidates(ctx)['task-pay']).toMatchObject({ confidence: 'low', reason: 'draft-gone', messageId: 'draft:draft-gone' });
     expect(removeRefs).toHaveBeenCalledWith('task-pay', [{ kind: 'draft', id: 'draft-gone' }]);
+  });
+
+  // The principal told Curia to send it: asking whether it was dropped would be wrong.
+  it('does not ask about a draft Curia sent', async () => {
+    route([], { 'draft-9': 404 });
+    const ctx = buildCtx({
+      force: true, nowMs: 1_720_100_000_000,
+      snapshots: [{
+        path: '/scratch/principal-mailbox-sends/draft-9-1.md',
+        type: 'principal-mailbox-send',
+        frontmatter: { draft_id: 'draft-9', thread_id: 't-9', recipients: ['payments@bank.example'], mode: 'principal-directed', at: '2024-07-03T00:00:00.000Z', outcome: 'sent' },
+        body: '',
+      }],
+      tasks: [{ id: 'task-pay', title: 'Pay the contractor', description: null, tags: [], priority: 50, refs: [{ kind: 'draft', id: 'draft-9' }] }],
+    });
+
+    const result = await handler.execute(ctx);
+
+    expect(data(result)).toMatchObject({ drafts_gone: 0 });
+    expect(mockFetch.mock.calls.some((c: unknown[]) => String(c[0]).includes('/drafts/draft-9'))).toBe(false);
   });
 
   it.each([

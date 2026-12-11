@@ -278,10 +278,14 @@ export function matchTasksToSent(
 /**
  * Match a sent message to tasks by the artifacts they reference (#2920), before any lexical
  * guess. A send made from a draft a task references (`draftId`, from matchDraftToSent) is high
- * confidence, unless the task references another draft not yet seen sent: a task waiting on
- * two drafts is not done when one goes out, so that is a low one, which only asks. A send on a
- * thread a task references is low: a reply is not proof the work is finished.
- * `sentDraftIds` holds drafts already seen sent (this run and earlier).
+ * confidence. While the task references another draft not yet seen sent it is no match at all:
+ * a task waiting on two drafts is not done when one goes out, and an early question would mark
+ * the task asked and keep the last send from counting. A deleted other draft is caught by the
+ * draft-gone check instead. A send on a thread a task references is low: a reply is not proof
+ * the work is finished. `sentDraftIds` holds drafts already seen sent (this run and earlier).
+ *
+ * matchDraftToSent pairs by thread and recipients, so a high `draft-ref` is only a claim: the
+ * caller confirms the draft has left Drafts before trusting it.
  */
 export function matchTasksByRef(
   sent: SentMessageLike,
@@ -302,8 +306,8 @@ export function matchTasksByRef(
     if (alreadyAskedTaskIds.has(task.id)) continue;
     const drafts = task.refs.filter((r) => r.kind === 'draft');
     if (draftId && drafts.some((r) => r.id === draftId)) {
-      const othersPending = drafts.some((r) => r.id !== draftId && !sentDraftIds.has(r.id));
-      matches.push({ ...common, taskId: task.id, taskTitle: task.title, confidence: othersPending ? 'low' : 'high', reason: 'draft-ref' });
+      if (drafts.some((r) => r.id !== draftId && !sentDraftIds.has(r.id))) continue;
+      matches.push({ ...common, taskId: task.id, taskTitle: task.title, confidence: 'high', reason: 'draft-ref' });
     } else if (sent.threadId && task.refs.some((r) => r.kind === 'thread' && r.id === sent.threadId)) {
       matches.push({ ...common, taskId: task.id, taskTitle: task.title, confidence: 'low', reason: 'thread-ref' });
     }

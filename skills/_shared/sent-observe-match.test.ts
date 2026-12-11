@@ -325,13 +325,18 @@ describe('matchTasksByRef', () => {
 
   it.each([
     ['a send from the only draft the task waits on', [{ kind: 'draft' as const, id: 'draft-1' }], 'draft-1', new Set(['draft-1']), 'high', 'draft-ref'],
-    ['a send from one of two drafts, the other unsent', [{ kind: 'draft' as const, id: 'draft-1' }, { kind: 'draft' as const, id: 'draft-2' }], 'draft-1', new Set(['draft-1']), 'low', 'draft-ref'],
     ['a send from one of two drafts, the other already sent', [{ kind: 'draft' as const, id: 'draft-1' }, { kind: 'draft' as const, id: 'draft-2' }], 'draft-1', new Set(['draft-1', 'draft-2']), 'high', 'draft-ref'],
     ['a send on a thread the task references', [{ kind: 'thread' as const, id: 'thread-1' }], null, new Set<string>(), 'low', 'thread-ref'],
   ])('%s', (_label, refs, draftId, sentDrafts, confidence, reason) => {
     expect(matchTasksByRef(baseSent, draftId, [task(refs)], sentDrafts)).toEqual([
       expect.objectContaining({ taskId: 'task-1', messageId: 'msg-1', confidence, reason, taskTitle: 'Pay the contractor' }),
     ]);
+  });
+
+  // An early question would mark the task asked and keep the last send from counting.
+  it('waits while the task references another draft not yet sent', () => {
+    const refs = [{ kind: 'draft' as const, id: 'draft-1' }, { kind: 'draft' as const, id: 'draft-2' }];
+    expect(matchTasksByRef(baseSent, 'draft-1', [task(refs)], new Set(['draft-1']))).toEqual([]);
   });
 
   it('matches nothing for other drafts, threads, message refs, or a task already asked about', () => {
