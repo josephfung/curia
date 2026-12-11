@@ -6596,7 +6596,7 @@ describe('sendPrincipalDraft (#2474)', () => {
   it('10. records the send and returns what went out, outside the spot-check pool', async () => {
     const { gw, actionLogRepo } = make({ createdByCuria: ['d1'] });
     const r = await gw.sendPrincipalDraft('d1', opts);
-    expect(r).toEqual({ success: true, messageId: 'sent-1', threadId: 'th1', to: ['dana@example.org'], subject: 'Re: Friday' });
+    expect(r).toEqual({ success: true, messageId: 'sent-1', threadId: 'th1', to: ['dana@example.org'], subject: 'Re: Friday', mailboxId: 'default' });
     expect(published('outbound.delivered')).toEqual([expect.objectContaining({ payload: expect.objectContaining({ messageId: 'sent-1', recipientId: 'dana@example.org' }) })]);
     // Principal-directed, as sendEmailDraft: not sampled (PR 2's autonomous sends will be).
     expect(actionLogRepo.insertSampled).not.toHaveBeenCalled();
@@ -8152,7 +8152,7 @@ describe('sendPrincipalDraft (#2474)', () => {
     it('sends a routine ack at 85 and files one Sent-for-you digest item', async () => {
       const { gw, client, ledger, actionLogRepo } = makeAuto();
       const r = await gw.sendPrincipalDraft('d1', auto);
-      expect(r).toEqual({ success: true, messageId: 'sent-1', threadId: 'th1', to: ['dana@example.org'], subject: 'Re: Friday' });
+      expect(r).toEqual({ success: true, messageId: 'sent-1', threadId: 'th1', to: ['dana@example.org'], subject: 'Re: Friday', mailboxId: 'default' });
       expect(client!.sendDraft).toHaveBeenCalledWith('d1');
       expect(ledger.recordSending).toHaveBeenCalledWith(expect.objectContaining({ draftId: 'd1', threadId: 'th1', recipients: ['dana@example.org'], mode: 'autonomous' }));
       expect(ledger.recordSent).toHaveBeenCalledWith('d1', 'sent-1');
