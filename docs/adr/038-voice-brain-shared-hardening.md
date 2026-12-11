@@ -523,6 +523,8 @@ would have been a tool opener, so it is outside the gate either way. No turn fai
   after prompt build, message assembly and tool wiring.
 - **Neither field covers the delay before the turn.** Before `runAssistantTurn`: Deepgram endpointing (400 ms), the turn hold
   (`turnHoldMs`, 600 ms default; it fires `flushPendingUtterance` before the turn is
-  queued, so it is outside `voice.ttfa_ms`), any wait behind a turn still running, the
+  queued, so it is outside `voice.ttfa_ms`; a speculative turn (#2831) starts inside the
+  hold, so its `voice.ttfa_ms` is measured from the confirm and the overlap shows in
+  `voice.last_word_to_audio_ms`), any wait behind a turn still running, the
   `inbound.message` audit publish, the history read and the user-row write. Inline
   summarization is no longer on this path (#2266).

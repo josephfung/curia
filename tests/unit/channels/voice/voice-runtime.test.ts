@@ -3798,6 +3798,32 @@ describe('VoiceRuntime speculative turn start (#2831)', () => {
     await runtime.endSession('spec-revise', 'test');
   });
 
+  it('drops an early start and holds again when the caller\'s voice returns inside the hold, before any words', async () => {
+    takeOverHoldTimer();
+    const { logger: spy, info } = spyLogger();
+    const llm = new FakeStreamProvider([
+      [{ type: 'tool_use', toolCalls: [{ id: 'c1', name: 'email-send', input: {} }], usage, provenance }],
+    ]);
+    const invokeTool = vi.fn(async () => ({ content: 'sent' }));
+    const { runtime, stt, events } = makeRuntime({
+      llm, tts: new SlowTtsProvider(2, 0), turnHoldMs: 350, speculativeTurnStart: true, invokeTool, logger: spy,
+    });
+    await start(runtime, 'spec-onset');
+
+    stt.emit({ text: 'send that to Bob', isFinal: true, speechFinal: true });
+    await until(() => expect(llm.seenMessages).toHaveLength(1));
+    stt.emitSpeechStarted({ startedAgoMs: 0 });
+    await advance(350);
+
+    expect(logged(info, 'voice speculative turn abandoned')).toEqual([
+      expect.objectContaining({ reason: 'resumed' }),
+    ]);
+    expect(logged(info, 'voice speculative turn confirmed')).toHaveLength(0);
+    expect(invokeTool).not.toHaveBeenCalled();
+    expect(inboundContents(events)).toEqual([]);
+    await runtime.endSession('spec-onset', 'test');
+  });
+
   it('writes nothing for a speculative turn when the caller hangs up inside the hold', async () => {
     takeOverHoldTimer();
     const { wm, saved } = recordingMemory();

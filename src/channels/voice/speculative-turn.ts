@@ -45,7 +45,8 @@ export class TurnGate {
 }
 
 /**
- * Same words, ignoring case and punctuation. The local streaming draft is
+ * Same words, ignoring case and sentence punctuation (in-word apostrophes
+ * count: "well" and "we'll" differ). The local streaming draft is
  * lower-case with no punctuation, and the second pass adds both: a turn that
  * ran on the draft is still answering what the caller said.
  */
@@ -56,8 +57,11 @@ export function sameWords(a: string, b: string): boolean {
 function wordsOf(text: string): string {
   return text
     .toLowerCase()
+    .replace(/’/g, "'")
     .replace(/[^\p{L}\p{N}\s']/gu, ' ')
-    .replace(/'/g, '')
+    // An apostrophe inside a word stays ("we'll" is not "well"); a quote mark
+    // around words is punctuation.
+    .replace(/(?<![\p{L}\p{N}])'|'(?![\p{L}\p{N}])/gu, ' ')
     .split(/\s+/)
     .filter(Boolean)
     .join(' ');

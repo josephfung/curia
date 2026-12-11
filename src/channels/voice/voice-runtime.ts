@@ -1314,6 +1314,8 @@ export class VoiceRuntime {
     // Only a speculation that is the running turn: one still chained behind a
     // cancelled turn would skip the drain's checks (a carry that turn leaves when
     // it unwinds, a mute, a hang-up before it starts). The queue path has them.
+    // A turn that already ended (the model errored inside the hold) is retried
+    // here on purpose, through the queue; it logs as 'changed' like the rest.
     const current = session.currentController === speculation.controller
       && !session.callerMuted
       && session.carryOver === speculation.carry
@@ -1367,6 +1369,15 @@ export class VoiceRuntime {
       session.wordsSinceEndOfSpeech = false;
       session.pendingFragments += 1;
       session.turnStats.utterances += 1;
+    }
+    // The caller's voice came back after the early start, before any words reached
+    // the transcript: that is a resume. Drop the turn and hold again, so a tool it
+    // prepared is not released on words the caller is about to extend.
+    const early = this.liveSpeculation(session);
+    if (early && session.speechOnset && session.speechOnset.at >= early.startedAt) {
+      this.abandonSpeculation(session, 'resumed');
+      this.armHold(session);
+      return;
     }
     const utterance = session.pendingFinalText.trim();
     const fragments = Math.max(session.pendingFragments, 1);
@@ -1842,7 +1853,9 @@ export class VoiceRuntime {
             : {};
           // info: what the caller hears, logged beside llm_ttft_ms for ADR-038's check (#2245).
           this.log.info(
-            { sessionId: session.sessionId, [opts.ttfaLogKey]: now - turnStartedAt, ...gaps },
+            // A speculative turn started inside the hold: measure from the confirm,
+            // so the field keeps its meaning (the hold is outside it, ADR-038).
+            { sessionId: session.sessionId, [opts.ttfaLogKey]: now - (opts.speculation && gap ? gap.startedAt : turnStartedAt), ...gaps },
             opts.ttfaLogMessage,
           );
         },
@@ -1927,8 +1940,9 @@ export class VoiceRuntime {
           if (!(await speculation.committed)) {
             return { content: 'The caller kept talking; this turn was dropped before the tool ran.', is_error: true };
           }
-          // A barge-in or hang-up while the confirmed turn's own writes ran: the
-          // runner checks the signal only after a call returns, and a send must not start.
+          // A barge-in or hang-up while the confirmed turn's own writes ran: a send
+          // must not start. Belt and braces: the filler and the runner's own signal
+          // check, both after `committed`, normally stop the turn before this runs.
           if (controller.signal.aborted) {
             return { content: 'The turn was cancelled before the tool ran.', is_error: true };
           }

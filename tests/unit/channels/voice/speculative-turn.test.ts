@@ -33,6 +33,9 @@ describe('sameWords (#2831)', () => {
     ["what's on tomorrow", "What's on tomorrow?", true],
     ['call priya', 'Call Priya Raghunathan.', false],
     ['call dana', 'call diana', false],
+    ['well send the draft', "We'll send the draft.", false],
+    ["we'll send it", 'We’ll send it.', true],
+    ["say 'hello'", 'Say hello.', true],
   ])('%s vs %s → %s', (a, b, expected) => {
     expect(sameWords(a, b)).toBe(expected);
   });

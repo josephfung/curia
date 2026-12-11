@@ -349,9 +349,12 @@ Voice emits structured pino fields for latency debugging:
 - `voice speculative turn confirmed` / `abandoned` (`info`) — a user turn's model call
   starts when the caller stops speaking, during the `channels.voice.turn_hold_ms` hold.
   Its speech, tool calls and transcript writes wait until the hold closes. The confirmed
-  line logs `voice.speculative_lead_ms` (how long the call ran before the hold closed) and
-  `voice.speculative_aborts` (early starts dropped since the last confirmed turn). Each
-  dropped start is one wasted model call, logged with `reason`:
+  line logs `voice.speculative_lead_ms` (how long the early start was scheduled before the
+  hold closed; the model call began a little later if a turn was still unwinding) and
+  `voice.speculative_aborts` (early starts dropped since the last confirmed turn). A
+  dropped start usually wastes one model call, none if it never left the queue. Compare
+  the gain on `voice.last_word_to_audio_ms`: `voice.ttfa_ms` of a confirmed early start
+  is measured from the confirm, and `voice.turn_queue_wait_ms` reads 0. Logged with `reason`:
   - `resumed`: the caller kept talking.
   - `revised`: the local second pass changed the words, so the turn restarts on them.
   - `changed`: the held words moved on some other way, or the early start was still queued
