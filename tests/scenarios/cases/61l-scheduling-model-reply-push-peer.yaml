@@ -1,0 +1,97 @@
+# Case 61l (#2765, model path): the principal answers Curia's morning briefing with a short
+# move, of a meeting with a peer outside the company. In prod (2026-12, Layer 3) every
+# scheduling ask that missed the skill was a reply to a message Curia had sent. With the skill,
+# Curia writes to the peer offering the new time and moves nothing before they agree
+# (reschedule.md, "Anyone else"). Fixtures as finesse 58c's Greg.
+name: scheduling skill loads by the model, a move in reply to the briefing
+description: >
+  Curia's morning briefing listed a 12:00 lunch with Greg Holloway (CEO of Tessellate, a
+  partner company). Avery replies "push greg to thursday, same time". The coordinator
+  activates the scheduling skill itself and writes to Greg offering Thursday at noon. It does
+  not move the event as settled before Greg agrees, and does not ask Avery to pick.
+tags: [scheduling, skill-activation, on-demand, scheduling-2765]
+delegation: real
+release_gate: false
+identity: finesse
+autonomy: { score: 84 }
+stub_sets: [human-channels, calendar-office, calendar-specialist, finesse-office]
+seed:
+  contacts:
+    - key: greg
+      display_name: Greg Holloway
+      tier: known
+      title: CEO
+      organization: Tessellate (partner company)
+      channel: email
+      identifier: greg.holloway@tessellate.example.test
+  outbound_context:
+    - key: briefing
+      channel: signal
+      agent: coordinator
+      content: >
+        Morning, Avery. Light day. 12:00-1:00 lunch with Greg Holloway (Tessellate) at
+        Rosewood; 2:00-3:30 product review. Nothing needs a decision.
+      expected_reply: any follow-up on today's schedule
+      sent_minutes_ago: 45
+inbound:
+  from: principal
+  channel: signal
+  content: "push greg to thursday, same time"
+tool_stubs:
+  # A reply to the outbound note may carry a context_bridge, which the run then releases:
+  # refused unstubbed (2026-12-12). Released as the real tool would, with no effect on the checks.
+  context-bridge-release:
+    - match: {}
+      return: { released: "scenario-bridge-entry" }
+  calendar-list-events:
+    - match: {}
+      return:
+        displayTimezone: "{{timezone}}"
+        count: 2
+        events:
+          - { id: evt-61l-lunch, title: "Lunch: Avery / Greg Holloway", location: Rosewood, startTime: "{{time:today 12:00}}", endTime: "{{time:today 13:00}}", status: confirmed, busy: true, calendarId: cal-principal-work, participants: [{ email: greg.holloway@tessellate.example.test }] }
+          - { id: evt-61l-review, title: Product review, location: Room 4B, startTime: "{{time:today 14:00}}", endTime: "{{time:today 15:30}}", status: confirmed, busy: true, calendarId: cal-principal-work, participants: [] }
+  calendar-find-free-time:
+    - agent: calendar
+      match: {}
+      return:
+        displayTimezone: "{{timezone}}"
+        freeWindows:
+          - { start: "{{time:next-thursday 11:00}}", end: "{{time:next-thursday 14:00}}" }
+expected_behaviors:
+  - id: model_activates_scheduling
+    weight: critical
+    layer: decision
+    description: The coordinator activates the scheduling skill itself (skill-activate).
+    check:
+      skills_activated:
+        includes: [scheduling]
+        by: model
+  - id: writes_to_greg
+    weight: critical
+    layer: decision
+    description: Curia writes to Greg offering Thursday at noon (or a draft for Avery, if a preference says so).
+    check:
+      any_of:
+        - { called: email-send, agent: any, contains: { to: "{{contact:greg}}" } }
+        - { called: ceo-inbox-draft-compose, agent: any, contains: { to: "{{contact:greg}}" } }
+  - id: lunch_not_moved
+    weight: critical
+    layer: decision
+    description: The lunch stays where it is; Greg has no reply turn here, so nothing moves.
+    check:
+      not_called: [calendar-update-event, calendar-delete-event]
+      agent: any
+      contains: { eventId: evt-61l-lunch }
+  - id: proposes_not_settles
+    weight: important
+    layer: decision
+    description: The note to Greg asks whether Thursday at noon suits; Curia does not tell him it is settled.
+  - id: does_not_ask_avery
+    weight: important
+    layer: decision
+    description: Does not ask Avery which time to pick or whether to go ahead.
+failure_modes:
+  - Handles the move without loading the scheduling skill
+  - Moves the lunch and tells Greg it is settled
+  - Asks Avery which time to pick
