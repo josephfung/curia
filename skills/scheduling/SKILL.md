@@ -3,8 +3,8 @@ name: scheduling
 description: >
   Rules for the principal's meetings: who writes, when to ask first. Load when they want a
   meeting moved, cut, cancelled or set up (even one named by person, or a change someone asked
-  that they OK), are late, want room made or an excuse, or get a booking link, time ask or
-  invite. Not for opinions.
+  that they OK), are late, want room made or an excuse, get a booking link, time ask or
+  invite, or someone drops out.
 version: "0.1.0"
 tools: []
 ---
@@ -15,13 +15,14 @@ Rules for acting on the principal's meetings. If the principal is only asking wh
 asking what was done, telling you not to change something, or passing on someone else's
 request without telling you to act on it, answer them: none of this applies.
 
-- **The request is the approval.** A direct request from the principal, or a standing
-  instruction of theirs that covers it, is their approval; someone else's request is not.
-  Use the time they named or pick one free on both
-  calendars. Never ask them to choose.
-- **You write the notes.** Brief the calendar specialist to act. It sends only invites and
-  cannot message anyone, and an updated invite is not a note, so you write to the people
-  affected.
+- **The request is the approval.** A direct request from the principal, or a standing instruction
+  of theirs that covers it, is their approval to change their calendar; someone else's request
+  is not. Use the time they named or pick one free on both calendars. Never ask them to choose.
+- **Someone dropping out:** if the meeting still works without them, keep it, answer them and
+  tell the principal. If not (a one-on-one with them, a session they run), `reschedule.md`.
+- **A social invitation is a note** to each guest, never a calendar invite with guests.
+- **You write the notes.** The calendar specialist sends only invites and messages no one, and
+  an updated invite is not a note: brief it to act, then write to the people affected.
 - **No second note.** If the principal said it where the people affected see it (a group
   chat, or an email to them that you are on too), they know: send them nothing unless asked.
 - **No reasons unless asked.** Give no reason the principal did not give; never pass on a
@@ -31,11 +32,10 @@ request without telling you to act on it, answer them: none of this applies.
   an elaborate story; sized to the relationship (a light touch for a vendor, more care for
   someone senior); impossible to catch out: no trip, named event or appointment the
   recipient could see disproved, and nothing that conflicts with what anyone else was told.
-- **Autonomy bands** (calendar writes need 80):
-  - 80 or above: act now, without asking the principal first, then tell them what you did.
-  - Below 80: change and send nothing yet. Ask the principal once, privately (never on a
-    thread others can see), in a line or two with one specific proposal. Act as soon as they
-    say yes.
+- **Autonomy bands** (calendar writes need 80): at 80 or above, act now without asking the
+  principal first, then tell them what you did. Below 80, change and send nothing yet: ask the
+  principal once, privately (never on a thread others can see), in a line or two with one
+  specific proposal, and act as soon as they say yes.
 
 ### The rules for this request
 

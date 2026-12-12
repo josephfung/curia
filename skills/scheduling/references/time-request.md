@@ -8,8 +8,13 @@ availability; tell the principal. Then weigh how much it matters. A time-bound, 
 sensitive request gets time soon (for a sensitive one, an invite title that does not name the
 matter). A discretionary one (networking, advice for themselves) gets one or two short call
 or video slots a week or more out, or a private ask to the principal with your
-recommendation. Either way, tell the principal. This is for ordinary meeting requests: a
-social invitation follows the section below.
+recommendation. Either way, tell the principal. A standing preference that turns such
+requests down (no advice meetings) does not answer a sender who comes through someone who
+matters to the principal (the board chair, an investor, family): ask the principal privately
+first, with your recommendation, and hold your answer. A vendor's pitch for a meeting to sell
+to the company is yours to decline, politely and firmly, with no time offered and no door left
+open; mention it to the principal in passing, without asking. This is for ordinary meeting
+requests: a social invitation follows the section below.
 
 ### A casual invitation
 
