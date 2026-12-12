@@ -24,6 +24,11 @@ export function requireWorkingDocs(ctx: ToolContext): ToolResult | null {
   return null;
 }
 
+/**
+ * Metadata of a written document, as every successful doc-write mode returns it.
+ * No `body`: echoing the whole document back on each write filled context with
+ * text the model just sent (#2877). doc-read returns the body.
+ */
 export function mapDocumentRow(doc: WorkingDocRow, timezone: string) {
   const updatedUnix = Math.floor(new Date(doc.updatedAt).getTime() / 1000);
   const createdUnix = Math.floor(new Date(doc.createdAt).getTime() / 1000);
@@ -31,7 +36,6 @@ export function mapDocumentRow(doc: WorkingDocRow, timezone: string) {
     path: doc.path,
     type: doc.type,
     frontmatter: doc.frontmatter,
-    body: doc.body,
     version: doc.version,
     section_versions: doc.sectionVersions,
     byte_size: doc.byteSize,
@@ -94,10 +98,35 @@ export async function listDirectoryProjection(
   };
 }
 
+/** A 1-based line range of a document body for doc-read (#2877). */
+export interface LineRange {
+  /** First line, 1-based. Default 1. */
+  offset?: number;
+  /** Number of lines. Default: to the end of the body. */
+  limit?: number;
+}
+
+/**
+ * Lines `offset`..`offset + limit - 1` of `body`. `next_offset` is the line to
+ * read next, or null when the range reaches the end of the body.
+ */
+export function sliceLines(
+  body: string,
+  range: LineRange,
+): { content: string; total_lines: number; next_offset: number | null } {
+  const lines = body.split('\n');
+  const total = lines.length;
+  const start = (range.offset ?? 1) - 1;
+  const end = range.limit === undefined ? total : Math.min(total, start + range.limit);
+  const content = start < total ? lines.slice(start, end).join('\n') : '';
+  return { content, total_lines: total, next_offset: end < total ? end + 1 : null };
+}
+
 export async function readDocument(
   ctx: ToolContext,
   path: string,
   section?: string,
+  range?: LineRange,
 ): Promise<ToolResult> {
   const guard = requireWorkingDocs(ctx);
   if (guard) return guard;
@@ -122,7 +151,9 @@ export async function readDocument(
     updated_at: toLocalIso(updatedUnix, timezone),
     displayTimezone,
   };
-  if (section && section.trim()) {
+  if (range) {
+    Object.assign(data, sliceLines(doc.body, range));
+  } else if (section && section.trim()) {
     data.section = sectionResult.section ?? section.trim();
     data.content = sectionResult.content;
     data.section_found = sectionResult.found === true;

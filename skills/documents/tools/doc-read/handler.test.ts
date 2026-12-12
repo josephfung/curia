@@ -101,4 +101,45 @@ describe('DocReadHandler', () => {
       expect(data.content).toBe('');
     }
   });
+
+  describe('line ranges (#2877)', () => {
+    const body = Array.from({ length: 10 }, (_, i) => `line ${i + 1}`).join('\n');
+    const repo = () => makeRepo({ read: vi.fn().mockResolvedValue(makeDoc({ body })) });
+    type RangeData = { content?: string; total_lines?: number; next_offset?: number | null; body?: string };
+
+    it('returns the requested lines with total_lines and next_offset', async () => {
+      const result = await new DocReadHandler().execute(makeCtx({ path: '/p.md', offset: 3, limit: 2 }, repo()));
+      expect(result.success).toBe(true);
+      if (result.success) {
+        const data = result.data as RangeData;
+        expect(data).toMatchObject({ content: 'line 3\nline 4', total_lines: 10, next_offset: 5 });
+        expect(data.body).toBeUndefined();
+      }
+    });
+
+    it('reads to the end with offset alone and reports next_offset null', async () => {
+      const result = await new DocReadHandler().execute(makeCtx({ path: '/p.md', offset: 9 }, repo()));
+      if (!result.success) throw new Error(result.error);
+      expect(result.data).toMatchObject({ content: 'line 9\nline 10', next_offset: null });
+    });
+
+    it('returns empty content past the end', async () => {
+      const result = await new DocReadHandler().execute(makeCtx({ path: '/p.md', offset: 50, limit: 5 }, repo()));
+      if (!result.success) throw new Error(result.error);
+      expect(result.data).toMatchObject({ content: '', total_lines: 10, next_offset: null });
+    });
+
+    it('rejects section together with offset/limit', async () => {
+      const result = await new DocReadHandler().execute(makeCtx({ path: '/p.md', section: 'Goal', limit: 5 }, repo()));
+      expect(result.success).toBe(false);
+      if (!result.success) expect(result.error).toMatch(/section or offset\/limit/);
+    });
+
+    it('rejects a non-positive or non-integer offset', async () => {
+      for (const offset of [0, 1.5, '2']) {
+        const result = await new DocReadHandler().execute(makeCtx({ path: '/p.md', offset }, repo()));
+        expect(result.success).toBe(false);
+      }
+    });
+  });
 });

@@ -61,8 +61,10 @@ describeIf('working memory action records (Postgres, #2914)', () => {
       chat: vi.fn().mockResolvedValue({ type: 'text', content: 'They will share a drive later.', usage: { inputTokens: 1, outputTokens: 1 } }),
     };
     const memory = WorkingMemory.createWithPostgres(pool, createLogger('error'), {
-      threshold: 4,
-      keepWindow: 2,
+      // Row-count trigger: tokens stay far under triggerTokens.
+      triggerTokens: 100_000,
+      keepTokens: 50_000,
+      maxActiveRows: 4,
       provider,
       model: 'mock-model',
     });
@@ -75,7 +77,7 @@ describeIf('working memory action records (Postgres, #2914)', () => {
     }, at(1));
     await memory.addTurn(CONVERSATION, AGENT, { role: 'user', content: 'thanks' }, at(2));
     await memory.addTurn(CONVERSATION, AGENT, { role: 'assistant', content: 'Any time.' }, at(3));
-    // Fifth active row crosses the threshold: the oldest three are summarized.
+    // Fifth active row crosses maxActiveRows: the newest two are kept, the oldest three summarized.
     await memory.addTurn(CONVERSATION, AGENT, { role: 'user', content: 'one more thing' }, at(4));
 
     expect(provider.chat).toHaveBeenCalledOnce();

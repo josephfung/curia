@@ -685,10 +685,16 @@ export interface YamlConfig {
     /** Days before a working memory turn expires and is purged by the nightly DreamEngine pass. Default: 30. */
     ttlDays?: number;
     summarization?: {
-      /** Active turn count that triggers a summarization pass. Default: 20. Must be >= 2. */
-      threshold?: number;
-      /** Most-recent turns to retain as active after summarization. Default: 10. Must be < threshold. */
-      keepWindow?: number;
+      /** Estimated tokens of active rows that trigger a summarization pass. Default: 40000. */
+      triggerTokens?: number;
+      /** Estimated tokens of newest rows kept word for word after a pass. Default: 20000. Must be < triggerTokens. */
+      keepTokens?: number;
+      /** Active row count that also triggers a pass. Default: 200. Must be >= 2. */
+      maxActiveRows?: number;
+      /** Removed in #2877 (row-count trigger). Ignored, with a boot warning. */
+      threshold?: unknown;
+      /** Removed in #2877 (row-count trigger). Ignored, with a boot warning. */
+      keepWindow?: unknown;
     };
   };
   documentWorkspace?: {
@@ -1485,24 +1491,24 @@ export function loadYamlConfig(configDir: string): YamlConfig {
     }
 
     if (workingMemory.summarization !== undefined) {
-      const summarizationThreshold = workingMemory.summarization.threshold;
-      if (summarizationThreshold !== undefined && (!Number.isInteger(summarizationThreshold) || summarizationThreshold < 2)) {
-        throw new Error(`workingMemory.summarization.threshold must be an integer >= 2, got: ${summarizationThreshold}`);
-      }
+      const { triggerTokens, keepTokens, maxActiveRows } = workingMemory.summarization;
+      const positiveInt = (name: string, value: number | undefined, min: number): void => {
+        if (value !== undefined && (!Number.isInteger(value) || value < min)) {
+          throw new Error(`workingMemory.summarization.${name} must be an integer >= ${min}, got: ${value}`);
+        }
+      };
+      positiveInt('triggerTokens', triggerTokens, 2);
+      positiveInt('keepTokens', keepTokens, 1);
+      positiveInt('maxActiveRows', maxActiveRows, 2);
 
-      const summarizationKeepWindow = workingMemory.summarization.keepWindow;
-      if (summarizationKeepWindow !== undefined && (!Number.isInteger(summarizationKeepWindow) || summarizationKeepWindow < 1)) {
-        throw new Error(`workingMemory.summarization.keepWindow must be a positive integer, got: ${summarizationKeepWindow}`);
-      }
-
-      // Cross-validate using effective values (same defaults as index.ts bootstrap) so a
-      // config like { keepWindow: 25 } (no explicit threshold) is caught here rather than
-      // silently passing validation and failing at runtime.
-      const effectiveThreshold = summarizationThreshold ?? 20;
-      const effectiveKeepWindow = summarizationKeepWindow ?? 10;
-      if (effectiveKeepWindow >= effectiveThreshold) {
+      // Cross-validate using effective values (same defaults as
+      // DEFAULT_SUMMARIZATION_LIMITS in src/memory/working-memory.ts) so a config
+      // like { keepTokens: 50000 } alone is caught here rather than at runtime.
+      const effectiveTrigger = triggerTokens ?? 40_000;
+      const effectiveKeep = keepTokens ?? 20_000;
+      if (effectiveKeep >= effectiveTrigger) {
         throw new Error(
-          `workingMemory.summarization.keepWindow (${effectiveKeepWindow}) must be less than threshold (${effectiveThreshold})`,
+          `workingMemory.summarization.keepTokens (${effectiveKeep}) must be less than triggerTokens (${effectiveTrigger})`,
         );
       }
     }

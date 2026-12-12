@@ -1425,7 +1425,7 @@ describe('VoiceRuntime brain/context parity (#1551)', () => {
 
     const queryHandler = (sql: string): { rows: unknown[] } => {
       const normalized = sql.replace(/\s+/g, ' ').trim();
-      if (normalized.startsWith('SELECT COUNT(*)')) return { rows: [{ count: '21' }] };
+      if (normalized.startsWith('SELECT COUNT(*) AS n')) return { rows: [{ n: '2', chars: '1000000' }] };
       if (normalized.startsWith('SELECT id, role, content, created_at')) {
         return {
           rows: [{
@@ -1433,6 +1433,13 @@ describe('VoiceRuntime brain/context parity (#1551)', () => {
             role: 'user',
             content: 'earlier turn',
             created_at: new Date('2026-01-01T12:00:00Z'),
+            actions: null,
+          }, {
+            id: '00000000-0000-0000-0000-000000000002',
+            role: 'user',
+            content: 'latest turn',
+            created_at: new Date('2026-01-01T12:00:10Z'),
+            actions: null,
           }],
         };
       }
@@ -1452,7 +1459,7 @@ describe('VoiceRuntime brain/context parity (#1551)', () => {
     const wm = WorkingMemory.createWithPostgres(
       pool,
       memoryLogger as never,
-      { threshold: 20, keepWindow: 10, provider: summarizer, model: 'claude-3-5-haiku-20241022' },
+      { triggerTokens: 2, keepTokens: 1, maxActiveRows: 200, provider: summarizer, model: 'claude-3-5-haiku-20241022' },
     );
 
     const llm = new FakeStreamProvider([reply('On my way.')]);

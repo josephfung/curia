@@ -1,12 +1,14 @@
 {
   "name": "doc-read",
-  "description": "Read a document from the OKF document workspace by path. Optionally pass `section` to read only a `##` heading's body — keeps per-burst context cost down. Returns full OKF markdown when no section is requested; returns `content` + `section_found` when a section is requested. Documents not found return `found: false`.",
+  "description": "Read a document from the OKF document workspace by path. Optionally pass `section` to read only a `##` heading's body — keeps per-burst context cost down. Or pass `offset`/`limit` to read a range of body lines, e.g. the rest of a long saved tool output. Returns full OKF markdown when neither is passed; `content` + `section_found` for a section; `content` + `total_lines` + `next_offset` for a range. Documents not found return `found: false`.",
   "version": "0.1.0",
   "sensitivity": "normal",
   "action_risk": "none",
   "inputs": {
     "path": "string (absolute document path, e.g. '/projects/audit/brief.md')",
-    "section": "string? (optional `##` section heading — case-insensitive match)"
+    "section": "string? (optional `##` section heading — case-insensitive match)",
+    "offset": "number? (first body line to read, 1-based; not with section)",
+    "limit": "number? (number of lines to read; not with section)"
   },
   "outputs": {
     "found": "boolean",
@@ -16,7 +18,9 @@
     "body": "string? (full markdown body when no section requested)",
     "okf": "string? (serialized OKF document when no section requested)",
     "section": "string? (resolved section heading when section input provided)",
-    "content": "string? (section body when section input provided)",
+    "content": "string? (section body, or the requested lines for offset/limit)",
+    "total_lines": "number? (body line count when offset/limit provided)",
+    "next_offset": "number? (next line to read; null at the end of the body)",
     "section_found": "boolean? (false when the section heading does not exist)",
     "version": "number?",
     "section_versions": "object?",
