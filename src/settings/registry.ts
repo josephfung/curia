@@ -10,6 +10,7 @@
 // A missing row means the key's declared default applies. For all four keys the default
 // is "absent", which the Setup projection reads as "not answered yet".
 
+import { isUuid } from '../util/uuid.js';
 /** How Curia messages the principal. Mirrored by the messaging channel catalog. */
 export const MESSAGING_ROUTES = ['app', 'signal', 'sms', 'slack'] as const;
 export type MessagingRoute = (typeof MESSAGING_ROUTES)[number];
@@ -84,8 +85,6 @@ function fail<T>(error: string): SettingParse<T> {
   return { ok: false, error };
 }
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 function parseOperator(raw: unknown): SettingParse<OperatorSetting> {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
     return fail('expected an object with a contactId, or a name and email');
@@ -95,7 +94,7 @@ function parseOperator(raw: unknown): SettingParse<OperatorSetting> {
     const extraKeys = Object.keys(input).filter((k) => k !== 'contactId');
     if (extraKeys.length > 0) return fail(`unknown field(s) beside contactId: ${extraKeys.join(', ')}`);
     const contactId = input['contactId'];
-    if (typeof contactId !== 'string' || !UUID_RE.test(contactId)) return fail('contactId must be a UUID');
+    if (!isUuid(contactId)) return fail('contactId must be a UUID');
     return ok({ contactId });
   }
   const extra = Object.keys(input).filter((k) => k !== 'name' && k !== 'email');
