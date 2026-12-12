@@ -202,7 +202,8 @@ export class ResolveLearningDigestHandler implements ToolHandler {
     if (cancelledByChange && before.status !== 'open') updates.status = before.status;
     try {
       await taskRepo.updateTask(taskId, updates, ctx.agentId);
-      if (after.wakeAt !== undefined && before.wakeAt === null) await taskRepo.cancelWakeUpJobs(taskId);
+      // A reopen revives the newest cancelled wake; a task that had none before the change must not get one back.
+      if ((after.wakeAt !== undefined || reopenedHere) && before.wakeAt === null) await taskRepo.cancelWakeUpJobs(taskId);
     } catch (err) {
       ctx.log.error({ err, taskId }, 'resolve-learning-digest: restoring the previous values failed');
       const reason = err instanceof Error ? err.message : String(err);

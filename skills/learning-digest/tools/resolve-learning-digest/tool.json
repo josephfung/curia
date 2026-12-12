@@ -1,6 +1,6 @@
 {
   "name": "resolve-learning-digest",
-  "description": "Resolve a learning-digest item: approve/dismiss a voice proposal, undo or dismiss an auto-completed task, or confirm/dismiss a task-completion candidate. dismiss_completion drops either kind and does not change the task. Its detail says whether the task was left done (undo) or left incomplete (confirm).",
+  "description": "Resolve a learning-digest item: approve/dismiss a voice proposal, undo or dismiss an auto-completed task (undo_completion also restores a task changed from sent mail), or confirm/dismiss a task-completion candidate. dismiss_completion drops any of these, and fact-conflict items too, and does not change the task. Its detail says whether the task was left done (undo) or left incomplete (confirm).",
   "version": "0.4.0",
   "sensitivity": "normal",
   "action_risk": "medium",

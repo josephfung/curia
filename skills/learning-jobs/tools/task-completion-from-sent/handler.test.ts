@@ -17,7 +17,7 @@ const CANDIDATE_MAP: CompletionCandidateMap = {
   '11111111-1111-4111-8111-111111111111': {
     messageId: 'm-hi',
     confidence: 'high',
-    reason: 'recipient+semantic',
+    reason: 'judge:done: recipient+semantic',
     sentAt: '2026-07-01T12:00:00.000Z',
     subject: 'Follow up',
     recipients: ['john@example.com'],
@@ -26,7 +26,7 @@ const CANDIDATE_MAP: CompletionCandidateMap = {
   '22222222-2222-4222-8222-222222222222': {
     messageId: 'm-agm',
     confidence: 'high',
-    reason: 'recipient+semantic',
+    reason: 'judge:done: recipient+semantic',
     sentAt: '2026-07-02T12:00:00.000Z',
     subject: 'AGM',
     recipients: ['board@example.com'],
@@ -951,8 +951,10 @@ describe('TaskCompletionFromSentHandler — fix round 1 (#2960)', () => {
     const cancel = makeCtx();
     queue(cancel, T2, { ...CHANGE, change: { status: 'cancelled' } });
     await handler.execute(cancel);
+    // A confirm item can only complete the parent, so a cancellation is left alone and consumed.
     expect(cancel.taskRepo!.updateTask).not.toHaveBeenCalled();
-    expect(digestOf(cancel)[T2].kind).toBe('confirm');
+    expect(cancel.__mem.__values.get(COMPLETION_DIGEST_KEY)).toBeUndefined();
+    expect(JSON.parse(cancel.__mem.__values.get(COMPLETION_CANDIDATES_KEY)!)).toEqual({});
     expect(cancel.__sendNotification).not.toHaveBeenCalled();
   });
 
@@ -962,7 +964,64 @@ describe('TaskCompletionFromSentHandler — fix round 1 (#2960)', () => {
     queue(ctx, T1, { ...CHANGE, change: { status: 'cancelled' } });
     await handler.execute(ctx);
     expect(ctx.taskRepo!.updateTask).not.toHaveBeenCalled();
+    const done = makeCtx();
+    vi.mocked(done.taskRepo!.listTasks).mockRejectedValue(new Error('db down'));
+    queue(done, T1, { ...CANDIDATE_MAP[T1]! });
+    await handler.execute(done);
+    expect(done.__completed).toEqual([]);
+    expect(digestOf(done)[T1].kind).toBe('confirm');
+  });
+
+  it('asks about a queued candidate the judge did not write, whatever its confidence', async () => {
+    const ctx = makeCtx();
+    queue(ctx, T1, { ...CANDIDATE_MAP[T1]!, reason: 'recipient+semantic' });
+    await handler.execute(ctx);
+    expect(ctx.__completed).toEqual([]);
     expect(digestOf(ctx)[T1].kind).toBe('confirm');
+    const changed = makeCtx();
+    queue(changed, T1, { ...CHANGE, reason: 'recipient+semantic', change: { dueAt: '2026-12-20T17:00:00.000Z' } });
+    await handler.execute(changed);
+    expect(changed.taskRepo!.updateTask).not.toHaveBeenCalled();
+    expect(digestOf(changed)[T1].kind).toBe('confirm');
+  });
+
+  it('reads the due date and wake of a task as pg returns them (Date), for the note, snapshot and no-op check', async () => {
+    const ctx = makeCtx();
+    ctx.__tasks[T1]!.owner = 'curia';
+    Object.assign(ctx.__tasks[T1]!, { dueAt: new Date('2026-12-15T17:00:00.000Z') });
+    vi.mocked(ctx.taskRepo!.listAllTasks).mockResolvedValue({
+      tasks: [{ id: T1, nextWakeAt: new Date('2026-12-14T14:00:00.000Z') }] as never,
+      truncated: false,
+    });
+    queue(ctx, T1, { ...CHANGE, change: { dueAt: '2026-12-20T17:00:00.000Z', wakeAt: '2026-12-18T14:00:00.000Z' } });
+    const result = await handler.execute(ctx);
+    expect(result).toMatchObject({ success: true, data: { auto_changed: 1 } });
+    const item = digestOf(ctx)[T1];
+    expect(item.before).toMatchObject({ dueAt: '2026-12-15T17:00:00.000Z', wakeAt: '2026-12-14T14:00:00.000Z' });
+    expect(item.note).toContain('2026-12-15');
+
+    // The same values already on the task: consumed with no second change.
+    const same = makeCtx();
+    Object.assign(same.__tasks[T1]!, { dueAt: new Date('2026-12-20T17:00:00.000Z') });
+    queue(same, T1, { ...CHANGE, change: { dueAt: '2026-12-20T17:00:00.000Z' } });
+    await handler.execute(same);
+    expect(same.taskRepo!.updateTask).not.toHaveBeenCalled();
+  });
+
+  it('a done verdict from one mailbox beats a changed one from another', async () => {
+    const ctx = makeCtx();
+    ctx.__mem.__values.clear();
+    ctx.__mem.__values.set('sent_observe.work.completion_candidates', JSON.stringify({ [T1]: { ...CHANGE, change: { dueAt: '2026-12-20T17:00:00.000Z' } } }));
+    ctx.__mem.__values.set('sent_observe.personal.completion_candidates', JSON.stringify({ [T1]: CANDIDATE_MAP[T1] }));
+    (ctx as { principalMailboxes?: unknown }).principalMailboxes = stubPrincipalMailboxes({
+      mailboxes: [
+        mailboxView('work', 'Work', 'ceo@work.example.com', true),
+        { ...mailboxView('personal', 'Personal', 'ceo@personal.example.com'), triageStartAt: new Date('2026-11-01T00:00:00Z') },
+      ],
+    });
+    await handler.execute(ctx);
+    expect(ctx.__completed).toEqual([T1]);
+    expect(ctx.taskRepo!.updateTask).not.toHaveBeenCalled();
   });
 
   it('still applies a due-date-only change to a parent task', async () => {

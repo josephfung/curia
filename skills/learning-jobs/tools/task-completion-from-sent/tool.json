@@ -1,6 +1,6 @@
 {
   "name": "task-completion-from-sent",
-  "description": "Consume sent-mail task candidates: silently complete or change (due date, description, wake time, cancel) the task for confident matches, leaving a reversible undo record; queue a confirmation for low-confidence matches. Writes digest items to the config-store key sent_observe.completion_digest and sends no notification. Intended to run after ceo-inbox-sent-observe on the daily cron.",
+  "description": "Consume sent-mail task candidates: silently complete or change (due date, description, wake time, cancel) the task for confident matches, leaving a reversible undo record; queue a confirmation for low-confidence matches. Writes digest items to the config-store key sent_observe.completion_digest and sends no notification. Intended to run after ceo-inbox-sent-observe.",
   "version": "0.3.3",
   "sensitivity": "normal",
   "action_risk": "low",

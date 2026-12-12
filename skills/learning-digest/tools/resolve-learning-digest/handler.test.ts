@@ -1277,6 +1277,19 @@ describe('undo_completion on a change-undo item (#2960)', () => {
     expect(taskRepo.cancelWakeUpJobs).toHaveBeenCalledWith('t1');
   });
 
+  it('cancels a revived wake when undoing a cancellation of a task that had none', async () => {
+    const { ctx, taskRepo } = changeCtx(
+      {
+        before: { status: 'open', description: 'D', dueAt: null, wakeAt: null },
+        after: { status: 'cancelled' },
+      },
+      { status: 'cancelled' },
+    );
+    await new ResolveLearningDigestHandler().execute(ctx);
+    expect(taskRepo.reopenTask).toHaveBeenCalled();
+    expect(taskRepo.cancelWakeUpJobs).toHaveBeenCalledWith('t1');
+  });
+
   it('still restores when the due date was edited by hand since the change', async () => {
     // The task's current due date is not read: the principal asked for the previous version.
     const { ctx, taskRepo, remaining } = changeCtx(
