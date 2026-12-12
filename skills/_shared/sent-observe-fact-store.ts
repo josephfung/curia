@@ -39,6 +39,9 @@ export async function storeSentFacts(
       // --- Resolve the entity ---
       let entityNodeId: string;
       let entityType: KgNode['type'];
+      // True when the node was matched by display name alone (a recipient with no contact by email):
+      // it may be a different person, or the principal, so it never redirects to a contact record.
+      let nameMatched = false;
       if (fact.subject.kind === 'recipient') {
         const recipient = sends[fact.send]?.recipients[fact.subject.index];
         if (!recipient) continue; // parser guarantees a listed recipient; defensive only
@@ -59,6 +62,7 @@ export async function storeSentFacts(
           }
           entityNodeId = r.node.id;
           entityType = r.node.type;
+          nameMatched = true;
         }
       } else {
         const r = await entityMemory.resolveOrCreate({
@@ -78,7 +82,12 @@ export async function storeSentFacts(
       // --- Canonical contact attribute redirect ---
       if (entityType === 'person' && contactService) {
         const patch = buildCanonicalPatch(fact.attribute, fact.value);
-        if (patch && !patch.fallbackToKg) {
+        if (patch && nameMatched) {
+          ctx.log.debug(
+            { entityNodeId, attribute: fact.attribute },
+            'sent-observe facts: canonical redirect skipped — node matched by name, not by email',
+          );
+        } else if (patch && !patch.fallbackToKg) {
           let contact;
           try {
             contact = await contactService.findContactByKgNodeId(entityNodeId);

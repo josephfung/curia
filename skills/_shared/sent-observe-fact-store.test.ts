@@ -99,6 +99,20 @@ describe('storeSentFacts', () => {
     expect(out).toMatchObject({ stored: 1, redirected: 0 });
   });
 
+  it.each([null, 'principal'])('never redirects a name-matched node (contact systemRole %s)', async (systemRole) => {
+    const { ctx, entityMemory, contactService } = setup({
+      contact: {
+        resolveByChannelIdentity: vi.fn().mockResolvedValue(null),
+        findContactByKgNodeId: vi.fn().mockResolvedValue({ id: 'c9', systemRole }),
+      },
+      entity: { resolveOrCreate: vi.fn().mockResolvedValue({ kind: 'found', node: { id: 'p9', type: 'person' } }) },
+    });
+    const out = await storeSentFacts(ctx, [recipientFact('job_title', 'CFO')], sends, SOURCE);
+    expect(contactService.updateContactFields).not.toHaveBeenCalled();
+    expect(entityMemory.storeFact).toHaveBeenCalledWith(expect.objectContaining({ entityNodeId: 'p9' }));
+    expect(out).toMatchObject({ stored: 1, redirected: 0 });
+  });
+
   it('falls back to the KG when the canonical redirect throws', async () => {
     const { ctx, entityMemory } = setup({
       contact: { updateContactFields: vi.fn().mockRejectedValue(new Error('bad')) },
