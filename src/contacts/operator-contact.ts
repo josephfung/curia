@@ -1,0 +1,92 @@
+// operator-contact.ts — make the operator a contact (operator conversations design §1, ADR-068).
+//
+// Setup, the console's Operator page and the boot link for older installs all call
+// linkOperatorContact with the name and email someone typed on an authenticated page. The result
+// is the contact the `operator` setting references, so "who is the operator?" has one answer.
+import type { Logger } from '../logger.js';
+import type { ContactService } from './contact-service.js';
+
+export type LinkOperatorResult =
+  | { ok: true; contactId: string; created: boolean }
+  | { ok: false; reason: 'is_principal' | 'blocked'; message: string };
+
+export type OperatorLinkContacts = Pick<
+  ContactService,
+  'resolveByChannelIdentity' | 'createContact' | 'linkIdentity' | 'verifyIdentity' | 'setTier' | 'getIdentitiesForContact'
+>;
+
+/**
+ * Find or create the operator's contact from a typed name and email.
+ *
+ * The address was typed on the authenticated Setup page or console, so it is the operator's own:
+ * a new email identity is created verified, an existing unverified one is verified, and an
+ * `unknown` contact is raised to `known` so replies to them are not replies to a stranger. A
+ * higher tier is left alone (an EA may already be `trusted`). The principal and a blocked contact
+ * are refused: the first is "Myself", the second was rejected by the principal.
+ */
+export async function linkOperatorContact(
+  deps: { contacts: OperatorLinkContacts; logger: Logger },
+  input: { name: string; email: string },
+): Promise<LinkOperatorResult> {
+  const { contacts, logger } = deps;
+  const email = input.email.trim().toLowerCase();
+  const match = await contacts.resolveByChannelIdentity('email', email);
+
+  if (!match) {
+    const contact = await contacts.createContact({
+      displayName: input.name,
+      fallbackDisplayName: email,
+      kind: 'person',
+      tier: 'known',
+      source: 'operator_setup',
+      primaryEmail: email,
+    });
+    await contacts.linkIdentity({ contactId: contact.id, channel: 'email', channelIdentifier: email, source: 'ceo_stated', verified: true });
+    logger.info({ contactId: contact.id }, 'operator: created the operator contact');
+    return { ok: true, contactId: contact.id, created: true };
+  }
+
+  if (match.systemRole === 'principal') {
+    return { ok: false, reason: 'is_principal', message: 'That address is the principal\'s. Choose "Myself" instead.' };
+  }
+  if (match.tier === 'blocked') {
+    return {
+      ok: false,
+      reason: 'blocked',
+      message: 'That address belongs to a blocked contact. Unblock them in Contacts first, or use another address.',
+    };
+  }
+
+  if (match.tier === 'unknown') await contacts.setTier(match.contactId, 'known');
+  const identities = await contacts.getIdentitiesForContact(match.contactId);
+  const unverified = identities.find(
+    (i) => i.channel === 'email' && i.channelIdentifier.toLowerCase() === email && !i.verified,
+  );
+  if (unverified) await contacts.verifyIdentity(unverified.id);
+  logger.info({ contactId: match.contactId, raisedTier: match.tier === 'unknown', verified: unverified !== undefined }, 'operator: linked an existing contact as the operator');
+  return { ok: true, contactId: match.contactId, created: false };
+}
+
+/** The registry entries an operator's diagnostics need: the agent and its skill bundle. */
+export const OPERATOR_DIAGNOSTICS_ENTRIES: ReadonlyArray<{ kind: 'agent' | 'skill'; name: 'diagnostics' }> = [
+  { kind: 'agent', name: 'diagnostics' },
+  { kind: 'skill', name: 'diagnostics' },
+];
+
+/**
+ * Turn on diagnostics when an operator is linked (design §3). Called once per link, not on every
+ * boot, so a later deliberate disable sticks. A failure leaves the operator without diagnostics,
+ * not without an operator, so it is logged and the other entry is still tried.
+ */
+export async function enableOperatorDiagnostics(
+  enable: (kind: 'agent' | 'skill', name: string) => Promise<unknown>,
+  logger: Logger,
+): Promise<void> {
+  for (const { kind, name } of OPERATOR_DIAGNOSTICS_ENTRIES) {
+    try {
+      await enable(kind, name);
+    } catch (err) {
+      logger.error({ err, kind, name }, 'operator: could not enable diagnostics for the operator; enable it under Settings → Skills');
+    }
+  }
+}
