@@ -11,7 +11,8 @@ function setup(results: Record<string, unknown>) {
   return { invoke, error, run, complete };
 }
 
-const opts = { agentId: 'ceo-inbox' };
+// wakeContext: execution.ts fails closed on an unreadable autonomy score for a woken task (#1125).
+const opts = { agentId: 'ceo-inbox', taskMetadata: { wakeContext: { derived: true } } };
 const caller = { contactId: 'system', role: null, channel: 'system' };
 
 describe('makeRunSentPass (#2960)', () => {

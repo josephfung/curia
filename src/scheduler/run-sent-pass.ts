@@ -1,13 +1,17 @@
 // The inbox heartbeat's sent pass (#2960): observe the principal's Sent folder per mailbox, then
 // complete matched tasks once for the whole slot, as direct skill calls with no agent turn.
 import type { Logger } from '../logger.js';
+import { makeWakeContext } from '../autonomy/effective-standing.js';
 import type { ExecutionLayer } from '../skills/execution.js';
 import type { ToolResult } from '../skills/types.js';
 
 // System-layer caller, the shape the checkpoint processor uses: no human contact involved.
 const SYSTEM_CALLER = { contactId: 'system', role: null, channel: 'system' } as const;
-// Keeps task history attributed to ceo-inbox rather than null.
-const INVOKE_OPTIONS = { agentId: 'ceo-inbox' } as const;
+// Keeps task history attributed to ceo-inbox rather than null. The wakeContext marks the call as
+// autonomous (no human in the loop), so execution.ts fails closed when the autonomy score cannot
+// be read (#1125) instead of skipping the gate: the retired daily cron got this from the scheduler.
+// The task carries no originator, so the ladder itself has no standing to downgrade.
+const INVOKE_OPTIONS = { agentId: 'ceo-inbox', taskMetadata: { wakeContext: makeWakeContext(true) } } as const;
 
 // A tool error string can quote a Nylas URL, a grant id or a user-supplied mailbox label, so
 // the text is never logged: only the tool, the mailbox and the structured classification (R20).
