@@ -21,6 +21,22 @@ anything had been sent.
 
 ## Decision
 
+**Trust model for sent mail.** Sent mail is something the principal wrote or chose to forward,
+and read. An injection in it is a misleading email that the principal has already read, which is
+a human check of its own. Inbound triage already acts on raw unread mail, including contact
+updates, so sent mail is not treated as less trustworthy than inbound mail, and the sent path
+carries no defences that only an attacker would need. The safeguards that remain serve other
+ends:
+- *Accuracy:* quoted history is stripped, the subject is flagged as possibly the other party's,
+  the model reads full bodies, and a description shown clipped is never rewritten.
+- *Irreversibility:* done or cancel on a task with subtasks is asked about.
+- *Correctness:* the send ledger checks (fail closed, six-day age limit), the settled-sends
+  record and per-entry leniency.
+- *Inputs the principal does not read:* a recipient's display name comes from the sender's From
+  header, so a recipient with no contact is matched by address and a name match never redirects
+  to a contact. The inbox agent reads inbound mail before the principal does, so it does not pin
+  the sent-pass tools.
+
 **Five loops, not three.** Voice, shadow and completion stand. Two are added: plan change (a sent
 email moves or drops a dated task) and facts (decisions, commitments and other durable facts the
 principal states).
@@ -74,11 +90,6 @@ documents that expire after seven days (`documentWorkspace.scratchTtlDays`); pas
 own sends would look like the principal's. A long hold or a backfill can reach such sends; they
 are counted as skipped and logged at error. Voice and shadow are unaffected.
 
-**One send changes at most three tasks.** When one send carries more confident verdicts than
-that, none is applied: each becomes a low-confidence confirm item. A real sweep is rare; a
-misreading or text written to cause one is likelier, and applying it would touch many tasks
-before anyone looks.
-
 **Sends past the per-run cap are counted and logged, and the watermark advances.** Holding the
 watermark for volume would re-read the same newest sends every tick. A rare heavy hour leaves some sends
 unjudged, visibly.
@@ -101,12 +112,12 @@ being attributed to the principal.
 creates the node. The alternative, attaching facts only to existing entities, loses the first
 mention, which is when the principal usually says the most.
 
-**Sent-mail facts never redirect a contact's email or phone.** An email or phone number
-in a sent mail is never written to a contact's canonical fields; the fact stays in the graph.
-Recipients matched only by name never redirect canonical fields at all, since a same-name match
-can hit another person. A person named as the subject of a fact is matched by name for other
-canonical fields (such as a title), as memory-store does, with principal-locked fields still
-blocked. A wrong title is cheap to fix; a redirected address sends mail to the wrong person.
+**Canonical person facts redirect to the contact record, as memory-store does.** That includes
+email and phone, under the contact layer's own validation (a primary email must be one of the
+contact's verified identities); a refused write keeps the fact in the graph. Principal-locked
+fields (such as the principal's timezone) stay in the graph. A recipient with no contact is
+matched by address, and a node matched only by name never redirects canonical fields, since a
+same-name match can hit another person.
 
 **Fact rules are deliberately not shared with the triage prompt.** Triage reads inbound mail,
 where the content is evidence about the sender. Sent mail is evidence about the principal, who

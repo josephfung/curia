@@ -91,8 +91,7 @@ export function buildSentJudgePrompt(
     'For each email, decide which of the listed tasks it settles or changes:',
     '- "done": sending it delivers what the task asked for, to the people the task is about.',
     '- "changed": the email reschedules the task (due_at, or wake_at for a task owned by curia),',
-    '  re-scopes it (description: the full new description, for a task owned by ceo only), or',
-    '  drops it (status "cancelled").',
+    '  re-scopes it (description: the full new description), or drops it (status "cancelled").',
     'A shared topic alone is unrelated: leave such a task out. Most emails touch no task.',
     'Each email\'s "text" is what the executive wrote. Its subject may have been written by the other',
     'party (a reply or forward keeps their subject): base every verdict on the text, not the subject.',
@@ -124,9 +123,8 @@ export function buildSentJudgePrompt(
  * read), a `changed` entry whose change is empty or invalid once inapplicable fields are dropped,
  * and a second entry for a task already answered for that email.
  *
- * Inapplicable fields: `wake_at` on a task the principal owns; `description` on a Curia task (its
- * description is what ceo-inbox follows when the task wakes), on a task whose description the
- * prompt showed clipped, or longer than MAX_CHANGE_DESCRIPTION.
+ * Inapplicable fields: `wake_at` on a task the principal owns; `description` on a task whose
+ * description the prompt showed clipped, or longer than MAX_CHANGE_DESCRIPTION.
  */
 export function parseSentJudge(
   text: string,
@@ -229,9 +227,8 @@ function parseChange(raw: unknown, task: Pick<JudgeTask, 'owner' | 'description'
   if (c.description !== undefined) {
     if (typeof c.description !== 'string' || c.description.trim() === '') return null;
     const description = c.description.trim();
-    // Kept only when the model saw the whole description it replaces, on a principal task, and
-    // the replacement fits whole.
-    if (task.owner === 'ceo' && !descriptionClipped(task.description) && description.length <= MAX_CHANGE_DESCRIPTION) {
+    // Kept only when the model saw the whole description it replaces and the replacement fits whole.
+    if (!descriptionClipped(task.description) && description.length <= MAX_CHANGE_DESCRIPTION) {
       change.description = description;
     }
   }

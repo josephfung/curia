@@ -10,17 +10,12 @@ import type { KgNode } from '../../src/memory/types.js';
 import { buildCanonicalPatch, principalLockedFields } from '../../src/contacts/canonical-attribute-guard.js';
 import type { FactSend, SentFact } from './sent-observe-facts.js';
 
-// Fields the contact layer uses to reach someone: text in an email must never change where Curia sends.
-const ROUTING_FIELDS = ['primaryEmail', 'primaryPhone'] as const;
-
 export interface FactStoreOutcome {
   stored: number;
   redirected: number;
   /** `label` is the fact label (`<attribute>: <value>`) for the digest note; never logged. */
   conflicts: Array<{ key: string; label: string; reason: string }>;
   rateLimited: boolean;
-  /** Recipient facts dropped because the recipient is the principal. */
-  droppedPrincipal: number;
 }
 
 /**
@@ -33,7 +28,7 @@ export async function storeSentFacts(
   sends: readonly FactSend[],
   source: string,
 ): Promise<FactStoreOutcome> {
-  const outcome: FactStoreOutcome = { stored: 0, redirected: 0, conflicts: [], rateLimited: false, droppedPrincipal: 0 };
+  const outcome: FactStoreOutcome = { stored: 0, redirected: 0, conflicts: [], rateLimited: false };
   const { entityMemory, contactService } = ctx;
   if (!entityMemory) throw new Error('sent-observe fact store: entity memory not available');
 
@@ -56,13 +51,6 @@ export async function storeSentFacts(
         }
         const email = recipient.email.trim().toLowerCase();
         const resolved = await contactService?.resolveByChannelIdentity('email', email);
-        if (resolved?.systemRole === 'principal') {
-          // A self-cc, or a send between the principal's own mailboxes: what the principal writes to
-          // others is not a fact about the principal. Stored nowhere.
-          ctx.log.debug({ attribute: fact.attribute }, 'sent-observe facts: recipient is the principal — fact dropped');
-          outcome.droppedPrincipal += 1;
-          continue;
-        }
         if (resolved?.kgNodeId) {
           entityNodeId = resolved.kgNodeId;
           entityType = 'person';
@@ -106,11 +94,6 @@ export async function storeSentFacts(
             { entityNodeId, attribute: fact.attribute },
             'sent-observe facts: canonical redirect skipped — node matched by name, not by email',
           );
-        } else if (patch && !patch.fallbackToKg && ROUTING_FIELDS.some((f) => f in patch.fields)) {
-          ctx.log.debug(
-            { entityNodeId, attribute: fact.attribute },
-            'sent-observe facts: canonical redirect skipped — routing field stays in the KG',
-          );
         } else if (patch && !patch.fallbackToKg) {
           let contact;
           try {
@@ -121,11 +104,8 @@ export async function storeSentFacts(
               'sent-observe facts: findContactByKgNodeId failed — falling back to KG write',
             );
           }
-          // Sent mail is never a live principal turn, so a principal-locked field stays in the KG, and
-          // the principal's own contact record is never changed from it at all.
-          if (contact?.systemRole === 'principal') {
-            ctx.log.debug({ entityNodeId, attribute: fact.attribute }, 'sent-observe facts: canonical redirect skipped — node is the principal\'s');
-          } else if (contact && principalLockedFields(contact, patch.fields).length === 0) {
+          // Sent mail is never a live principal turn, so a principal-locked field stays in the KG.
+          if (contact && principalLockedFields(contact, patch.fields).length === 0) {
             try {
               await contactService.updateContactFields(contact.id, patch.fields);
               outcome.redirected += 1;

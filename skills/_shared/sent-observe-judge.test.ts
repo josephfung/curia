@@ -115,9 +115,9 @@ describe('parseSentJudge', () => {
       expect(over).toEqual({ verdicts: [], dropped: 1 });
     });
 
-    it('drops a description change on a Curia follow-up', () => {
+    it('accepts a description change on a Curia follow-up', () => {
       const out = parseSentJudge(reply([changed({ description: 'New', ...due })]), 1, [curiaOwned]);
-      expect(out?.verdicts[0]).toEqual({ send: 0, task: 0, verdict: 'changed', reason: 'r', change: { dueAt: '2027-03-01T00:00:00.000Z' } });
+      expect(out?.verdicts[0]).toMatchObject({ change: { description: 'New', dueAt: '2027-03-01T00:00:00.000Z' } });
     });
   });
 

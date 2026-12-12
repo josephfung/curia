@@ -217,8 +217,6 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
         const change: TaskChange = { ...candidate.change };
         // A pending wake belongs to Curia's own follow-up; moving a principal task's wake is not ours to do.
         if (task.owner !== 'curia') delete change.wakeAt;
-        // Nor is a follow-up's description: it is what ceo-inbox follows when the task wakes.
-        if (task.owner === 'curia') delete change.description;
         const priorWake = change.wakeAt !== undefined ? await pendingWake(task.id) : null;
         if (priorWake === undefined) {
           // Undo could not restore a wake it never saw, so the wake is left where it is.
@@ -293,10 +291,7 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
           kind: 'confirm',
           taskId: task.id,
           taskTitle: title,
-          // A changed verdict held back (one send touched many tasks) asks about the change, not a completion.
-          note: kind === 'changed'
-            ? `Your email to ${recipient} may change *${title}*. I left it as it was: is it still right?`
-            : composeConfirmNote({ taskTitle: title, recipient, reason: candidate.reason }),
+          note: composeConfirmNote({ taskTitle: title, recipient, reason: candidate.reason }),
         });
         delete remaining[candidate.taskId];
         queuedConfirm += 1;

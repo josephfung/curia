@@ -12,7 +12,6 @@ import {
   JUDGE_CHUNK_SIZE,
   SHADOW_SEND_WINDOW_SEC,
   MAX_LEARN_SEND_AGE_SEC,
-  MAX_VERDICTS_PER_SEND,
 } from './handler.js';
 import type { ToolContext } from '../../../../src/skills/types.js';
 import type { EntityMemory } from '../../../../src/memory/entity-memory.js';
@@ -3402,43 +3401,6 @@ describe('CeoInboxSentObserveHandler task refs, judge and draft-gone (#2920, #29
     expect(promptLines(ctx.__factPrompts[0]!, 'S')).toHaveLength(1);
     expect(data(result)).toMatchObject({ judge_skipped: 1, facts_skipped: 1, watermark_held: false });
     expect(ctx.log.error).toHaveBeenCalledWith(expect.objectContaining({ judgeTooOld: 1, factsTooOld: 1 }), expect.stringContaining('older than the send ledger'));
-  });
-
-  // O: one send settling many tasks is asked about, never applied.
-  it(`a send with more than ${MAX_VERDICTS_PER_SEND} confident verdicts queues each as a low candidate`, async () => {
-    route([sent('msg-all', 't-all', 'Update', 'team@example.com', 'All done, everything is settled.')]);
-    const titles = ['Task one', 'Task two', 'Task three', 'Task four'];
-    const { infraLlm } = sentJudge(() => [
-      ...titles.slice(0, 3).map((title) => ({ title, verdict: 'done' as const })),
-      { title: 'Task four', verdict: 'changed' as const, change: { due_at: '2027-03-01' } },
-    ]);
-    const ctx = buildCtx({
-      force: true, nowMs: 1_720_100_000_000, infraLlm,
-      tasks: titles.map((title, i) => ({ id: `task-${i}`, title, description: null, tags: [], priority: 50 })),
-    });
-
-    const result = await handler.execute(ctx);
-
-    const queued = candidates(ctx);
-    expect(Object.keys(queued).sort()).toEqual(['task-0', 'task-1', 'task-2', 'task-3']);
-    expect(Object.values(queued).every((c) => c.confidence === 'low')).toBe(true);
-    expect(asked(ctx).sort()).toEqual(['task-0', 'task-1', 'task-2', 'task-3']);
-    expect(ctx.__published).toHaveLength(0);
-    expect(data(result)).toMatchObject({ judge_candidates: 4, watermark_held: false });
-  });
-
-  it(`a send with exactly ${MAX_VERDICTS_PER_SEND} confident verdicts is applied as usual`, async () => {
-    route([sent('msg-3', 't-3', 'Update', 'team@example.com', 'Three things done.')]);
-    const titles = ['Task one', 'Task two', 'Task three'];
-    const { infraLlm } = sentJudge(() => titles.map((title) => ({ title, verdict: 'done' as const })));
-    const ctx = buildCtx({
-      force: true, nowMs: 1_720_100_000_000, infraLlm,
-      tasks: titles.map((title, i) => ({ id: `task-${i}`, title, description: null, tags: [], priority: 50 })),
-    });
-
-    await handler.execute(ctx);
-
-    expect(Object.values(candidates(ctx)).map((c) => c.confidence)).toEqual(['high', 'high', 'high']);
   });
 
   // Candidates are keyed by task: the low draft-gone question must not replace a changed verdict.

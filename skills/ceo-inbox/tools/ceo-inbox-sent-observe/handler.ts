@@ -146,9 +146,6 @@ export const CURIA_FOLLOW_UP_TAG = 'inbox-follow-up';
  */
 export const MAX_LEARN_SEND_AGE_SEC = 6 * 86_400;
 
-/** Most confident verdicts one send may carry and still be applied (#2960); past it, all are asked about. */
-export const MAX_VERDICTS_PER_SEND = 3;
-
 /** Longest candidate reason stored (`judge:<verdict>: <model reason>`). */
 const MAX_CANDIDATE_REASON = 200;
 
@@ -777,9 +774,8 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     const goneRefs: Array<{ taskId: string; ref: TaskRef }> = [];
     const addCandidate = (taskId: string, candidate: CompletionCandidate): void => {
       newCandidates[taskId] = candidate;
-      // An applied change leaves the task eligible: a later send can still finish it (#2960). A
-      // low candidate is a question, so the task is asked.
-      if (candidate.kind !== 'changed' || candidate.confidence === 'low') alreadyAskedTaskIds.add(taskId);
+      // A changed task stays eligible: a later send can still finish it (#2960).
+      if (candidate.kind !== 'changed') alreadyAskedTaskIds.add(taskId);
       taskCandidates += 1;
     };
     /** Whether a draft is still in this mailbox's Drafts. Logs and counts a failed read. */
@@ -1292,33 +1288,17 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
         }
       }
       if (judgeOk) {
-        // One send settling or changing many tasks at once is more likely a misreading (or text
-        // written to cause one) than a real sweep: past MAX_VERDICTS_PER_SEND, none of that send's
-        // verdicts is applied; each becomes a low candidate, which task-completion asks about.
-        const bulk = new Set<string>();
-        for (const { chunk, verdicts } of judged) {
-          const perSend = new Map<number, number>();
-          for (const v of verdicts ?? []) perSend.set(v.send, (perSend.get(v.send) ?? 0) + 1);
-          for (const [at, n] of perSend) if (n > MAX_VERDICTS_PER_SEND) bulk.add(chunk[at]!.msg.id);
-        }
-        if (bulk.size > 0) {
-          ctx.log.warn({ sends: bulk.size, max: MAX_VERDICTS_PER_SEND }, 'ceo-inbox-sent-observe: a send touched more tasks than one send plausibly does — its verdicts are asked about, not applied');
-        }
-        // Per task, one verdict: an applied one beats a bulk one, `done` beats `changed`, and within
-        // a kind the newest send wins.
-        const best = new Map<string, { verdict: JudgeVerdict; send: (typeof judgeSends)[number]; bulk: boolean }>();
+        // Per task, one verdict: `done` beats `changed`; within a kind, the newest send wins.
+        const best = new Map<string, { verdict: JudgeVerdict; send: (typeof judgeSends)[number] }>();
         for (const { chunk, verdicts } of judged) {
           for (const verdict of verdicts ?? []) {
             const task = listedTasks[verdict.task]!;
             const send = chunk[verdict.send]!;
-            const isBulk = bulk.has(send.msg.id);
             const current = best.get(task.id);
             const wins = !current
-              || (current.bulk && !isBulk)
-              || (current.bulk === isBulk && (
-                (verdict.verdict === 'done' && current.verdict.verdict === 'changed')
-                || (verdict.verdict === current.verdict.verdict && send.msg.date > current.send.msg.date)));
-            if (wins) best.set(task.id, { verdict, send, bulk: isBulk });
+              || (verdict.verdict === 'done' && current.verdict.verdict === 'changed')
+              || (verdict.verdict === current.verdict.verdict && send.msg.date > current.send.msg.date);
+            if (wins) best.set(task.id, { verdict, send });
           }
         }
         for (const task of listedTasks) {
@@ -1327,7 +1307,7 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
           const { verdict, send: { msg, refIds } } = chosen;
           addCandidate(task.id, {
             messageId: msg.id,
-            confidence: chosen.bulk ? 'low' : 'high',
+            confidence: 'high',
             reason: `judge:${verdict.verdict}: ${verdict.reason}`.slice(0, MAX_CANDIDATE_REASON),
             sentAt: new Date(msg.date * 1000).toISOString(),
             subject: msg.subject,

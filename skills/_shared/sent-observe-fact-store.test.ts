@@ -58,7 +58,7 @@ describe('storeSentFacts', () => {
       decayClass: 'slow_decay',
       source: SOURCE,
     });
-    expect(out).toEqual({ stored: 1, redirected: 0, conflicts: [], rateLimited: false, droppedPrincipal: 0 });
+    expect(out).toEqual({ stored: 1, redirected: 0, conflicts: [], rateLimited: false });
     expect(entityMemory.resetRateLimit).toHaveBeenCalledWith(SOURCE);
   });
 
@@ -82,28 +82,29 @@ describe('storeSentFacts', () => {
     });
   });
 
-  // L: a self-cc or a send between the principal's mailboxes is not a fact about the principal.
-  it('drops a recipient fact when the recipient is the principal, storing it nowhere', async () => {
+  // Sent mail is read by the principal who wrote it, so a self-cc stores facts like any recipient's.
+  it('stores a recipient fact when the recipient is the principal, keeping a locked field in the KG', async () => {
     const { ctx, entityMemory, contactService } = setup({
-      contact: { resolveByChannelIdentity: vi.fn().mockResolvedValue({ contactId: 'c0', kgNodeId: 'p0', systemRole: 'principal' }) },
+      contact: {
+        resolveByChannelIdentity: vi.fn().mockResolvedValue({ contactId: 'c0', kgNodeId: 'p0', systemRole: 'principal' }),
+        findContactByKgNodeId: vi.fn().mockResolvedValue({ id: 'c0', systemRole: 'principal' }),
+      },
     });
-    const out = await storeSentFacts(ctx, [recipientFact('job_title', 'CFO')], sends, SOURCE);
-    expect(entityMemory.storeFact).not.toHaveBeenCalled();
-    expect(entityMemory.resolveOrCreate).not.toHaveBeenCalled();
-    expect(contactService.updateContactFields).not.toHaveBeenCalled();
-    expect(out).toMatchObject({ stored: 0, redirected: 0, droppedPrincipal: 1 });
-  });
-
-  it('never redirects a named subject whose node is the principal\'s to the contact record', async () => {
-    const { ctx, entityMemory, contactService } = setup({
-      entity: { resolveOrCreate: vi.fn().mockResolvedValue({ kind: 'found', node: { id: 'p0', type: 'person' } }) },
-      contact: { findContactByKgNodeId: vi.fn().mockResolvedValue({ id: 'c0', systemRole: 'principal' }) },
-    });
-    const fact: SentFact = { ...named, subject: { kind: 'named', label: 'the CEO', type: 'person' }, attribute: 'job_title', value: 'CFO' };
-    const out = await storeSentFacts(ctx, [fact], sends, SOURCE);
+    const out = await storeSentFacts(ctx, [recipientFact('timezone', 'America/Toronto')], sends, SOURCE);
     expect(contactService.updateContactFields).not.toHaveBeenCalled();
     expect(entityMemory.storeFact).toHaveBeenCalledWith(expect.objectContaining({ entityNodeId: 'p0' }));
     expect(out).toMatchObject({ stored: 1, redirected: 0 });
+  });
+
+  it('a named subject on the principal\'s node follows the normal path: redirected unless the field is locked', async () => {
+    const { ctx, contactService } = setup({
+      entity: { resolveOrCreate: vi.fn().mockResolvedValue({ kind: 'found', node: { id: 'p0', type: 'person' } }) },
+      contact: { findContactByKgNodeId: vi.fn().mockResolvedValue({ id: 'c0', systemRole: 'principal' }) },
+    });
+    const fact: SentFact = { ...named, subject: { kind: 'named', label: 'the CEO', type: 'person' }, attribute: 'job_title', value: 'CEO' };
+    const out = await storeSentFacts(ctx, [fact], sends, SOURCE);
+    expect(contactService.updateContactFields).toHaveBeenCalledWith('c0', expect.objectContaining({ title: 'CEO' }));
+    expect(out).toMatchObject({ redirected: 1 });
   });
 
   it('redirects a canonical attribute to the contact record', async () => {
@@ -138,16 +139,24 @@ describe('storeSentFacts', () => {
     expect(out).toMatchObject({ stored: 1, redirected: 0 });
   });
 
+  // As memory-store does: email and phone redirect to the contact, whose own validation applies.
   it.each([['phone', '416-555-1234'], ['email', 'new@example.com']])(
-    'keeps routing field %s in the KG even for an email-resolved recipient',
+    'redirects %s to the contact of an email-resolved recipient',
     async (attribute, value) => {
       const { ctx, entityMemory, contactService } = setup();
       const out = await storeSentFacts(ctx, [recipientFact(attribute!, value!)], sends, SOURCE);
-      expect(contactService.updateContactFields).not.toHaveBeenCalled();
-      expect(entityMemory.storeFact).toHaveBeenCalledWith(expect.objectContaining({ entityNodeId: 'p1' }));
-      expect(out).toMatchObject({ stored: 1, redirected: 0 });
+      expect(contactService.updateContactFields).toHaveBeenCalledWith('c1', expect.any(Object));
+      expect(entityMemory.storeFact).not.toHaveBeenCalled();
+      expect(out).toMatchObject({ stored: 0, redirected: 1 });
     },
   );
+
+  it('keeps an email fact in the KG when the contact layer refuses it (an unverified address)', async () => {
+    const { ctx, entityMemory } = setup({ contact: { updateContactFields: vi.fn().mockRejectedValue(new Error('primaryEmail must be a verified identity')) } });
+    const out = await storeSentFacts(ctx, [recipientFact('email', 'new@example.com')], sends, SOURCE);
+    expect(entityMemory.storeFact).toHaveBeenCalledWith(expect.objectContaining({ entityNodeId: 'p1' }));
+    expect(out).toMatchObject({ stored: 1, redirected: 0 });
+  });
 
   it('falls back to the KG when the canonical redirect throws', async () => {
     const { ctx, entityMemory } = setup({
