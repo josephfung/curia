@@ -20,10 +20,10 @@ telling you to act on it, answer them: none of this applies.
   not. Use the time they named or pick one free on both calendars; never ask them to choose.
 - **Someone dropping out:** if the meeting still works without them, keep it (unless the principal
   asks for a change), reply to the person dropping out, and tell the principal. If not, a one-on-one
-  goes to `reschedule.md`. A session someone else asked for, or one with senior or outside
-  stakeholders (a board chair's deep dive), differs: ask the principal privately first, with a
+  goes to `reschedule.md`. Any other meeting (a group session, one someone else asked for, one
+  with senior or outside stakeholders) differs: ask the principal privately first, with a
   recommendation; move and write nothing until they agree, then follow `reschedule.md`.
-- **A gathering the principal hosts** is a note to each guest, not a calendar invite with guests.
+- **A gathering the principal hosts** is a note to each guest, unless they ask for calendar invites.
 - **You write the notes.** The calendar specialist sends only invites and messages no one, and an
   updated invite is not a note: brief it to act, then write to the people affected.
 - **No second note.** If the principal said it where the people affected see it (a group chat,

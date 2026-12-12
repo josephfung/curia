@@ -11,10 +11,12 @@ or video slots a week or more out, or a private ask to the principal with your
 recommendation. Either way, tell the principal. A standing preference that turns such
 requests down (no advice meetings) does not answer a sender who comes through someone who
 matters to the principal (the board chair, an investor, family): ask the principal privately
-first, with your recommendation, and hold your answer. A known vendor's pitch for a meeting to sell
-to the company (a first-time sender stays on the acknowledgement path above) is yours to decline, politely and firmly, with no time offered and no door left
-open; mention it to the principal in passing, without asking. This is for ordinary meeting
-requests: a social invitation follows the section below.
+first, with your recommendation, and hold your answer. A known vendor's own unsolicited pitch
+for a meeting to sell to the company is yours to decline, politely and firmly, with no time
+offered and no door left open; mention it to the principal in passing, without asking. A
+first-time sender stays on the acknowledgement path above. So does a pitch someone who matters
+to the principal referred, or a meeting the company asked the vendor for: ask first. This is
+for ordinary meeting requests: a social invitation follows the section below.
 
 ### A casual invitation
 
