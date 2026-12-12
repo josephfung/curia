@@ -762,6 +762,30 @@ describe('TaskCompletionFromSentHandler — changed verdicts and Curia follow-up
     );
   });
 
+  it('records the pending wake when a Curia follow-up is cancelled, so undo keeps the revived wake', async () => {
+    const ctx = makeCtx();
+    ctx.__tasks[T1]!.owner = 'curia';
+    vi.mocked(ctx.taskRepo!.listAllTasks).mockResolvedValue({
+      tasks: [{ id: T1, nextWakeAt: '2026-12-14T14:00:00.000Z' }] as never,
+      truncated: false,
+    });
+    queue(ctx, { ...CHANGED, change: { status: 'cancelled' } });
+    await handler.execute(ctx);
+    const item = JSON.parse(ctx.__mem.__values.get(COMPLETION_DIGEST_KEY)!)[T1];
+    expect(item.before.wakeAt).toBe('2026-12-14T14:00:00.000Z');
+  });
+
+  it('holds the cancellation of a Curia follow-up while its pending wake cannot be read', async () => {
+    const ctx = makeCtx();
+    ctx.__tasks[T1]!.owner = 'curia';
+    vi.mocked(ctx.taskRepo!.listAllTasks).mockRejectedValue(new Error('db down'));
+    queue(ctx, { ...CHANGED, change: { status: 'cancelled' } });
+    await handler.execute(ctx);
+    expect(ctx.taskRepo!.updateTask).not.toHaveBeenCalled();
+    // Still queued for the next run.
+    expect(JSON.parse(ctx.__mem.__values.get(COMPLETION_CANDIDATES_KEY)!)[T1]).toBeDefined();
+  });
+
   it('moves the wake of a Curia follow-up but never of a principal task', async () => {
     const wake = '2026-12-18T14:00:00.000Z';
     const curia = makeCtx();
@@ -1022,6 +1046,23 @@ describe('TaskCompletionFromSentHandler — fix round 1 (#2960)', () => {
     await handler.execute(ctx);
     expect(ctx.__completed).toEqual([T1]);
     expect(ctx.taskRepo!.updateTask).not.toHaveBeenCalled();
+  });
+
+  it('a confirmation-only draft-gone candidate in one mailbox never displaces a confident change from another', async () => {
+    const ctx = makeCtx();
+    ctx.__mem.__values.clear();
+    const { kind: _k, ...goneBase } = CANDIDATE_MAP[T1]!;
+    ctx.__mem.__values.set('sent_observe.work.completion_candidates', JSON.stringify({ [T1]: { ...goneBase, confidence: 'low', reason: 'draft-gone' } }));
+    ctx.__mem.__values.set('sent_observe.personal.completion_candidates', JSON.stringify({ [T1]: { ...CHANGE, change: { dueAt: '2026-12-20T17:00:00.000Z' } } }));
+    (ctx as { principalMailboxes?: unknown }).principalMailboxes = stubPrincipalMailboxes({
+      mailboxes: [
+        mailboxView('work', 'Work', 'ceo@work.example.com', true),
+        { ...mailboxView('personal', 'Personal', 'ceo@personal.example.com'), triageStartAt: new Date('2026-11-01T00:00:00Z') },
+      ],
+    });
+    await handler.execute(ctx);
+    expect(ctx.__completed).toEqual([]);
+    expect(ctx.taskRepo!.updateTask).toHaveBeenCalledWith(T1, expect.objectContaining({ dueAt: new Date('2026-12-20T17:00:00.000Z') }), 'ceo-inbox', expect.anything());
   });
 
   it('still applies a due-date-only change to a parent task', async () => {

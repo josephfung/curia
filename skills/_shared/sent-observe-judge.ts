@@ -24,6 +24,8 @@ export interface JudgeSend {
   recipients: readonly string[];
   /** Snippet or plain-text body. */
   text: string;
+  /** When it was sent, in the executive's timezone: relative dates in the text ("tomorrow") count from it. */
+  sentAt?: string;
   /** Zero-based task positions that ref or word matching found likely related. */
   hints: readonly number[];
 }
@@ -74,7 +76,8 @@ export function buildSentJudgePrompt(
   });
   const sendLines = sends.map((s, i) => {
     const hint = s.hints.length > 0 ? `; likely related: ${s.hints.map((h) => `T${h + 1}`).join(', ')}` : '';
-    return `S${i + 1}: subject ${data(clip(s.subject, MAX_TASK_TEXT))}, to ${data(s.recipients.join(', '))}, text ${data(clip(s.text, MAX_SEND_TEXT))}${hint}`;
+    const sent = s.sentAt ? `sent ${data(s.sentAt)}, ` : '';
+    return `S${i + 1}: ${sent}subject ${data(clip(s.subject, MAX_TASK_TEXT))}, to ${data(s.recipients.join(', '))}, text ${data(clip(s.text, MAX_SEND_TEXT))}${hint}`;
   });
   return [
     'An executive sent the emails below. Their assistant keeps a list of open tasks for them.',
@@ -83,6 +86,7 @@ export function buildSentJudgePrompt(
     '- "done": sending it delivers what the task asked for, to the people the task is about.',
     '- "changed": the email reschedules the task (due_at, or wake_at for a task owned by curia),',
     '  re-scopes it (description: the full new description), or drops it (status "cancelled").',
+    'Resolve a relative date ("tomorrow", "next week") against the date the email was sent, not today.',
     'A shared topic alone is unrelated: leave such a task out. Most emails touch no task.',
     'Set "confident" to false when you are unsure. Give a short reason for each verdict.',
     '',
