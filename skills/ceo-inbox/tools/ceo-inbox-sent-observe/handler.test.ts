@@ -2810,6 +2810,24 @@ describe('CeoInboxSentObserveHandler task refs, judge and draft-gone (#2920, #29
     }
   });
 
+  // "Attached" means nothing to the judge without evidence of a file: it gets the names (metadata only),
+  // and an attachment-only send is judged although it has no text of its own.
+  it.each([
+    ['a send with a file shows its name to the judge', '<p>Attached.</p>', [{ id: 'a1', filename: 'signed-agreement.pdf', content_type: 'application/pdf', size: 10, is_inline: false }], 'attached files "signed-agreement.pdf"'],
+    ['a send with no file says so', '<p>Attached.</p>', [], 'no attachments'],
+    ['an attachment-only send is still judged', '', [{ id: 'a1', filename: 'signed-agreement.pdf', content_type: 'application/pdf', size: 10, is_inline: false }], 'attached files "signed-agreement.pdf"'],
+  ])('%s', async (_name, body, attachments, expected) => {
+    const msg = { ...sent('msg-at', 't-at', 'Agreement', 'legal@example.com', body === '' ? '' : 'Attached.'), attachments };
+    route([msg as never], {}, { 'msg-at': body });
+    const { infraLlm, extract } = sentJudge(() => []);
+    const ctx = buildCtx({
+      force: true, nowMs: 1_720_100_000_000, infraLlm,
+      tasks: [{ id: 'task-q3', title: 'Send the signed agreement', description: null, tags: [], priority: 50 }],
+    });
+    await handler.execute(ctx);
+    expect(promptLines(judgePrompts(extract)[0]!, 'S')[0]).toContain(expected);
+  });
+
   async function runQuoteCut(): Promise<void> {
     const { infraLlm, extract } = sentJudge(() => []);
     const ctx = buildCtx({
