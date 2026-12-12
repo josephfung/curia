@@ -24,6 +24,8 @@ export interface JudgeSend {
   recipients: readonly string[];
   /** Snippet or plain-text body. */
   text: string;
+  /** File names of the attachments the send carried (metadata only; contents are never read). */
+  attachments?: readonly string[];
   /** When it was sent, in the executive's timezone: relative dates in the text ("tomorrow") count from it. */
   sentAt?: string;
   /** Zero-based task positions that ref or word matching found likely related. */
@@ -77,7 +79,10 @@ export function buildSentJudgePrompt(
   const sendLines = sends.map((s, i) => {
     const hint = s.hints.length > 0 ? `; likely related: ${s.hints.map((h) => `T${h + 1}`).join(', ')}` : '';
     const sent = s.sentAt ? `sent ${data(s.sentAt)}, ` : '';
-    return `S${i + 1}: ${sent}subject ${data(clip(s.subject, MAX_TASK_TEXT))}, to ${data(s.recipients.join(', '))}, text ${data(clip(s.text, MAX_SEND_TEXT))}${hint}`;
+    const files = s.attachments && s.attachments.length > 0
+      ? `, attached files ${data(clip(s.attachments.join(', '), MAX_TASK_TEXT))}`
+      : ', no attachments';
+    return `S${i + 1}: ${sent}subject ${data(clip(s.subject, MAX_TASK_TEXT))}, to ${data(s.recipients.join(', '))}, text ${data(clip(s.text, MAX_SEND_TEXT))}${files}${hint}`;
   });
   return [
     'An executive sent the emails below. Their assistant keeps a list of open tasks for them.',

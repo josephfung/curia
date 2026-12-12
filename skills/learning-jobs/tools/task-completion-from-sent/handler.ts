@@ -127,14 +127,18 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
     const candidateMap: CompletionCandidateMap = {};
     for (const { map } of perScope) {
       for (const [taskId, c] of Object.entries(map)) {
-        // Same rule as within one mailbox: a done verdict beats a changed one, whichever scope queued it.
+        // Same rule as within one mailbox: a done verdict beats a changed one, and within a kind the
+        // newest send wins, whichever scope queued it (so the order the mailboxes are read in never matters).
         const held = candidateMap[taskId];
         // A confirmation-only candidate (draft-gone, low confidence) never displaces an actionable verdict.
         const actionable = (x: typeof c) => x.confidence === 'high' && x.reason.startsWith('judge:');
+        const newer = (a: typeof c, b: typeof c) => Date.parse(a.sentAt) > Date.parse(b.sentAt);
         if (
           !held ||
           (actionable(c) && !actionable(held)) ||
-          (actionable(c) === actionable(held) && held.kind === 'changed' && (c.kind ?? 'done') === 'done')
+          (actionable(c) === actionable(held) &&
+            (((c.kind ?? 'done') === 'done' && held.kind === 'changed') ||
+              ((c.kind ?? 'done') === (held.kind ?? 'done') && newer(c, held))))
         ) {
           candidateMap[taskId] = c;
         }

@@ -1094,6 +1094,31 @@ describe('TaskCompletionFromSentHandler — fix round 1 (#2960)', () => {
     expect(ctx.taskRepo!.updateTask).not.toHaveBeenCalled();
   });
 
+  it('between two changes of the same kind from different mailboxes the newest send wins, whichever is read first', async () => {
+    const FRIDAY = '2026-12-18T17:00:00.000Z';
+    const MONDAY = '2026-12-21T17:00:00.000Z';
+    for (const [workSent, personalSent, expectedDue] of [
+      ['2026-12-09T15:00:00.000Z', '2026-12-10T15:00:00.000Z', MONDAY],
+      ['2026-12-10T15:00:00.000Z', '2026-12-09T15:00:00.000Z', MONDAY],
+    ] as const) {
+      const ctx = makeCtx();
+      ctx.__mem.__values.clear();
+      // The newer send holds Monday, the older one Friday; only which mailbox holds which changes.
+      const dueOf = (sent: string) => (sent === '2026-12-10T15:00:00.000Z' ? MONDAY : FRIDAY);
+      ctx.__mem.__values.set('sent_observe.work.completion_candidates', JSON.stringify({ [T1]: { ...CHANGE, sentAt: workSent, change: { dueAt: dueOf(workSent) } } }));
+      ctx.__mem.__values.set('sent_observe.personal.completion_candidates', JSON.stringify({ [T1]: { ...CHANGE, sentAt: personalSent, change: { dueAt: dueOf(personalSent) } } }));
+      (ctx as { principalMailboxes?: unknown }).principalMailboxes = stubPrincipalMailboxes({
+        mailboxes: [
+          mailboxView('work', 'Work', 'ceo@work.example.com', true),
+          { ...mailboxView('personal', 'Personal', 'ceo@personal.example.com'), triageStartAt: new Date('2026-11-01T00:00:00Z') },
+        ],
+      });
+      await handler.execute(ctx);
+      expect(ctx.taskRepo!.updateTask).toHaveBeenCalledTimes(1);
+      expect(ctx.taskRepo!.updateTask).toHaveBeenCalledWith(T1, expect.objectContaining({ dueAt: new Date(expectedDue) }), 'ceo-inbox', expect.anything());
+    }
+  });
+
   it('a confirmation-only draft-gone candidate in one mailbox never displaces a confident change from another', async () => {
     const ctx = makeCtx();
     ctx.__mem.__values.clear();
