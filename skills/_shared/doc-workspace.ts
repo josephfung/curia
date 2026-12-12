@@ -15,7 +15,7 @@ import {
   ttlDaysFrontmatterWarning,
 } from '../../src/agents/document-workspace.js';
 import { normalizeDocPath } from '../../src/memory/okf.js';
-import { createSecretPatterns } from '../../src/security/secret-patterns.js';
+import { sanitizeOutput } from '../../src/skills/sanitize.js';
 
 export function requireWorkingDocs(ctx: ToolContext): ToolResult | null {
   if (!ctx.workingDocs) {
@@ -133,15 +133,13 @@ export function sliceLines(
   line_truncated?: true;
   next_char_offset?: number;
 } {
-  // Redact with the whole body in view, before any cut: the execution layer redacts each
-  // returned string on its own, so a credential split across two pages (or a char_offset that
-  // starts past its prefix) would reach the model as fragments no pattern matches. Offsets
-  // index the redacted text; every next_char_offset comes from this function, so they agree.
-  let redacted = body;
-  for (const pattern of createSecretPatterns()) {
-    redacted = redacted.replace(pattern, '[REDACTED]');
-  }
-  const lines = redacted.split('\n');
+  // Sanitize with the whole body in view, before any cut: the execution layer sanitizes each
+  // returned string on its own, so a credential split across two pages (a char_offset that
+  // starts past its prefix) or a multiline <system> block whose opening tag sits on another
+  // page would reach the model as fragments the sanitizer cannot recognise. This is the same
+  // pass a full read gets (tag characters, dangerous tags, secrets). Offsets index the
+  // sanitized text; every next_char_offset comes from this function, so they agree.
+  const lines = sanitizeOutput(body).split('\n');
   const total = lines.length;
   const start = Math.max(0, (range.offset ?? 1) - 1);
   if (start >= total) return { content: '', total_lines: total, next_offset: null };
