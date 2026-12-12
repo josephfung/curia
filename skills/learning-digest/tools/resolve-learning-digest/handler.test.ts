@@ -1230,6 +1230,30 @@ describe('undo_completion on a change-undo item (#2960)', () => {
     expect(remaining().t1).toBeUndefined();
   });
 
+  it('retires the queued candidate of the undone send, so a later completion run cannot re-apply it', async () => {
+    const queuedFor = (messageId: string) => ({
+      messageId, confidence: 'high', reason: 'judge:changed: moved', sentAt: '2026-12-09T15:00:00.000Z',
+      subject: 's', recipients: [], taskTitle: 'Send quote', kind: 'changed', change: { dueAt: '2027-01-05T17:00:00.000Z' },
+    });
+    const run = async (queuedMessageId: string) => {
+      const { ctx, remaining } = changeCtx(
+        { messageId: 'm-sent', before: { status: 'open', description: 'D', dueAt: DUE_BEFORE, wakeAt: null }, after: { dueAt: '2027-01-05T17:00:00.000Z' } },
+        { status: 'open' },
+      );
+      const mem = (ctx as unknown as { entityMemory: ReturnType<typeof makeMem> }).entityMemory;
+      mem.__values.set('sent_observe.completion_candidates', JSON.stringify({ t1: queuedFor(queuedMessageId), t2: queuedFor('m-other') }));
+      const result = await new ResolveLearningDigestHandler().execute(ctx);
+      return { result, remaining, queue: JSON.parse(mem.__values.get('sent_observe.completion_candidates')!) as Record<string, unknown> };
+    };
+    const same = await run('m-sent');
+    expect(same.result.success).toBe(true);
+    expect(Object.keys(same.queue)).toEqual(['t2']);
+    expect(same.remaining().t1).toBeUndefined();
+    // A newer send's verdict for the same task is a different change: it stays queued.
+    const other = await run('m-newer');
+    expect(Object.keys(other.queue).sort()).toEqual(['t1', 't2']);
+  });
+
   it('restores only the fields the change touched, and clears a due date that was unset before', async () => {
     const { ctx, taskRepo } = changeCtx(
       {

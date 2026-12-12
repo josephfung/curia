@@ -171,6 +171,16 @@ function principalAuthoredText(full: { body: string; snippet?: string | null }, 
   return cutInlineQuote(htmlToPlainText(full.body.split(/<blockquote/i)[0] ?? ''));
 }
 
+/** Attachment names the judge sees per send, and the longest name kept. Metadata only: no file is fetched. */
+const MAX_JUDGE_ATTACHMENTS = 5;
+const MAX_ATTACHMENT_NAME = 80;
+
+/** The file names of a fetched send's non-inline attachments, bounded; a message with none gives []. */
+function attachmentNames(full: { attachments?: ReadonlyArray<{ filename: string }> }): string[] {
+  const list = Array.isArray(full.attachments) ? full.attachments : [];
+  return list.slice(0, MAX_JUDGE_ATTACHMENTS).map((a) => String(a.filename ?? '').slice(0, MAX_ATTACHMENT_NAME));
+}
+
 /** A stored due date as an ISO instant, or null when unset or unparseable. */
 function isoOrNull(value: string | null): string | null {
   if (value === null) return null;
@@ -780,6 +790,10 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     const fetchedBodies = new Map<string, string>();
     // What the principal wrote in each send the judge reads (quoted blocks cut), from the same fetch.
     const judgeBodies = new Map<string, string>();
+    // The attachment names of the same fetch: a send carrying a file has something to judge with no text.
+    const judgeAttachments = new Map<string, string[]>();
+    const hasAuthoredContent = (id: string): boolean =>
+      stripQuotedText(judgeBodies.get(id) ?? '').trim() !== '' || (judgeAttachments.get(id)?.length ?? 0) > 0;
 
     // The tasks as this mailbox sees them for ref matching: a draft ref in another mailbox is
     // neither sent nor pending here (its send evidence lives in that mailbox's own pass), so it
@@ -813,6 +827,7 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
           // Shadow reconcile scores the full body; the judge gets only the principal's own text.
           fetchedBodies.set(msg.id, sentBody);
           judgeBodies.set(msg.id, principalAuthoredText(full, msg));
+          judgeAttachments.set(msg.id, attachmentNames(full));
           // Only persist the diff and count the match once the full body is in hand — a diff
           // built from the truncated snippet would poison the voice proposal and, once written +
           // watermark-advanced, never be repaired.
@@ -892,7 +907,7 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
       // A fetched body with nothing of the principal's left once the quote is cut (a quote-only send)
       // has nothing to judge: leave it out rather than judge the sender's words.
       const fetched = judgeBodies.get(msg.id);
-      if (fetched !== undefined && stripQuotedText(fetched).trim() === '') continue;
+      if (fetched !== undefined && !hasAuthoredContent(msg.id)) continue;
       const refIds = new Set(matchTasksByRef(msg, draftId, refTasks, sentDraftIds).map((tm) => tm.taskId));
       const wordIds = matchTasksToSent(msg, wordTasks).map((tm) => tm.taskId);
       const hintIds = new Set([...refIds, ...wordIds]);
@@ -920,7 +935,9 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     for (let i = 0; i < unfetched.length; i += DRAFT_CHECK_BATCH) {
       await Promise.all(unfetched.slice(i, i + DRAFT_CHECK_BATCH).map(async ({ msg }) => {
         try {
-          judgeBodies.set(msg.id, principalAuthoredText(await client.getMessage(msg.id), msg));
+          const full = await client.getMessage(msg.id);
+          judgeBodies.set(msg.id, principalAuthoredText(full, msg));
+          judgeAttachments.set(msg.id, attachmentNames(full));
         } catch (err) {
           bodyFetchFailed += 1;
           ctx.log.warn(
@@ -937,7 +954,7 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     // A send with nothing of the principal's left once the quote is cut has nothing to judge.
     const judgeSends = bodyFetchFailed > 0
       ? []
-      : slicedQueue.filter(({ msg }) => stripQuotedText(judgeBodies.get(msg.id) ?? '').trim() !== '');
+      : slicedQueue.filter(({ msg }) => hasAuthoredContent(msg.id));
     // One task list per run: the principal's tasks first (activeTasks is ordered so), capped, then
     // any task a send hints at past the cap. A task already asked about is listed only when a send hints
     // at it (so the judge can match it), and gets no verdict applied.
@@ -980,6 +997,7 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
             // Quoted history and forwards are other people's words: keep only what the principal
             // wrote, so text injected into a quoted reply cannot steer an applied verdict.
             text: stripQuotedText(judgeBodies.get(msg.id) ?? ''),
+            attachments: judgeAttachments.get(msg.id) ?? [],
             sentAt: DateTime.fromMillis(msg.date * 1000, { zone: timezone }).toISO({ suppressMilliseconds: true }) ?? undefined,
             hints: [...hintIds].flatMap((id) => {
               const at = position.get(id);
