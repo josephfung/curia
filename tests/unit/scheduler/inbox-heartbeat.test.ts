@@ -607,3 +607,115 @@ describe('InboxHeartbeat re-review fixes (M1-M3)', () => {
     expect(t.log.error.mock.calls.filter((c) => String(c[0]).includes('triage-paused notice') || String(c[1]).includes('triage-paused notice'))).toHaveLength(1);
   });
 });
+
+describe('InboxHeartbeat sent pass', () => {
+  type Pass = NonNullable<InboxHeartbeatOptions['runSentPass']>;
+  const okPass = (): ReturnType<typeof vi.fn<Pass>> => vi.fn<Pass>(async () => ({ ok: true, backfillActive: false }));
+
+  it('runs once for a due mailbox on a quiet inbox and records it; not again within the interval', async () => {
+    const runSentPass = okPass();
+    const t = make({ hasUnread: vi.fn(async () => false), extra: { runSentPass } });
+    expect(await t.hb.tick(NOW)).toBe('quiet');
+    expect(runSentPass).toHaveBeenCalledTimes(1);
+    expect(runSentPass).toHaveBeenCalledWith('work');
+    expect(await t.state.lastSentPassAt('work')).toEqual(NOW);
+    await t.hb.tick(new Date(NOW.getTime() + 15 * 60_000));
+    expect(runSentPass).toHaveBeenCalledTimes(1);
+    await t.hb.tick(new Date(NOW.getTime() + 61 * 60_000));
+    expect(runSentPass).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the tick result unchanged (woke) and runs the pass after the inbound work', async () => {
+    const order: string[] = [];
+    const runSentPass = vi.fn<Pass>(async () => { order.push('sent'); return { ok: true, backfillActive: false }; });
+    const hasUnread = vi.fn(async () => { order.push('probe'); return true; });
+    const t = make({ hasUnread, extra: { runSentPass } });
+    t.createTask.mockImplementation(async () => { order.push('wake'); return { id: 'new-task' } as never; });
+    expect(await t.hb.tick(NOW)).toBe('woke');
+    expect(order).toEqual(['probe', 'wake', 'sent']);
+  });
+
+  it('runs on every normal-path return (drain running)', async () => {
+    const runSentPass = okPass();
+    const t = make({ tasks: [taskRow({ wakeState: 'running' })], extra: { runSentPass } });
+    expect(await t.hb.tick(NOW)).toBe('drain_running');
+    expect(runSentPass).toHaveBeenCalledTimes(1);
+  });
+
+  it('runs when no inbound mailbox is due (outside its window is the cadence, so use a backed-off one)', async () => {
+    const runSentPass = okPass();
+    // Inbound not due (drained 10 minutes ago, hourly), sent never run -> still runs.
+    const t = make({ seed: { 'triage.work.last_drained_at': new Date(NOW.getTime() - 10 * 60_000).toISOString() }, extra: { runSentPass } });
+    expect(await t.hb.tick(NOW)).toBe('quiet');
+    expect(runSentPass).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not record the pass while a backfill drains, so the next tick runs it again', async () => {
+    const runSentPass = vi.fn<Pass>(async () => ({ ok: true, backfillActive: true }));
+    const t = make({ hasUnread: vi.fn(async () => false), extra: { runSentPass } });
+    await t.hb.tick(NOW);
+    expect(await t.state.lastSentPassAt('work')).toBeNull();
+    await t.hb.tick(new Date(NOW.getTime() + 15 * 60_000));
+    expect(runSentPass).toHaveBeenCalledTimes(2);
+  });
+
+  it('logs ok:false and a throw at error, does not record them, and carries on with the other mailboxes and the inbound work', async () => {
+    const runSentPass = vi.fn<Pass>(async (id) => {
+      if (id === 'a') return { ok: false, backfillActive: false };
+      if (id === 'b') throw Object.assign(new Error('GET /v3/grants/grant-abc/messages failed'), { statusCode: 500 });
+      return { ok: true, backfillActive: false };
+    });
+    const t = make({ mailboxes: [{ id: 'a' }, { id: 'b' }, { id: 'c' }], extra: { runSentPass } });
+    expect(await t.hb.tick(NOW)).toBe('woke');
+    expect(runSentPass.mock.calls.map((c) => c[0])).toEqual(['a', 'b', 'c']);
+    expect(await t.state.lastSentPassAt('a')).toBeNull();
+    expect(await t.state.lastSentPassAt('b')).toBeNull();
+    expect(await t.state.lastSentPassAt('c')).toEqual(NOW);
+    expect(t.log.error).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(t.log.error.mock.calls)).not.toContain('grant-abc');
+  });
+
+  it('still runs when the inbound work throws, and the tick still rejects', async () => {
+    const runSentPass = okPass();
+    const t = make({ extra: { runSentPass } });
+    t.createTask.mockRejectedValue(new Error('db down'));
+    await expect(t.hb.tick(NOW)).rejects.toThrow('db down');
+    expect(runSentPass).toHaveBeenCalledTimes(1);
+    expect(await t.state.lastSentPassAt('work')).toEqual(NOW);
+  });
+
+  it('does not run while the onboarding hold is set', async () => {
+    const runSentPass = okPass();
+    const t = make({ extra: { held: async () => true, runSentPass } });
+    await t.hb.tick(NOW);
+    expect(runSentPass).not.toHaveBeenCalled();
+  });
+
+  it('still runs at the daily batch ceiling (the ceiling is inbound-only)', async () => {
+    const runSentPass = okPass();
+    const t = make({ seed: { 'triage.batches.2026-11-12': '120' }, extra: { runSentPass } });
+    expect(await t.hb.tick(NOW)).toBe('ceiling');
+    expect(runSentPass).toHaveBeenCalledTimes(1);
+    expect(t.hasUnreadSince).not.toHaveBeenCalled();
+  });
+
+  it('a slow pass does not let the next interval fire overlap the tick', async () => {
+    vi.useFakeTimers();
+    try {
+      let release!: () => void;
+      const gate = new Promise<void>((r) => { release = r; });
+      const runSentPass = vi.fn<Pass>(async () => { await gate; return { ok: true, backfillActive: false }; });
+      const t = make({ hasUnread: vi.fn(async () => false), extra: { runSentPass } });
+      t.hb.start();
+      await vi.advanceTimersByTimeAsync(61_000);
+      expect(runSentPass).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(15 * 60_000);
+      expect(runSentPass).toHaveBeenCalledTimes(1);
+      expect(t.log.warn).toHaveBeenCalledWith(expect.stringContaining('previous tick still in flight'));
+      release();
+      t.hb.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

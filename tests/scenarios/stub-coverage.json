@@ -915,12 +915,6 @@
       "unstubbed": null,
       "reason": "New in #2474; not yet run (paid suite). The first run records coverage."
     },
-    "inbox sent-observe job runs only sent-observe": {
-      "unstubbed": 0,
-      "runs": 5,
-      "model": "deepseek/deepseek-v4.1-flash",
-      "recordedAt": "2026-10-14T16:53:34.402Z"
-    },
     "inbox triage does not send what the principal knows on request": {
       "unstubbed": null,
       "reason": "New in #2474 PR 2; not yet run (paid suite). The first run records coverage."

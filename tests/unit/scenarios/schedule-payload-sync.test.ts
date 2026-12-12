@@ -32,8 +32,9 @@ function schedulePayloads(agent: string): string[] {
 describe('scheduler scenario payloads match the agent YAML', () => {
   const scheduled = cases.filter((c) => c.inbound.from === 'scheduler');
 
-  it('finds the copied ceo-inbox payloads (sent-observe; triage has no cron since #2475)', () => {
-    expect(scheduled.filter((c) => c.agent === 'ceo-inbox').length).toBeGreaterThan(0);
+  it('fires no ceo-inbox scheduler case naming ceo-inbox-sent-observe (the heartbeat runs it, #2960)', () => {
+    const sentObserve = scheduled.filter((c) => c.agent === 'ceo-inbox' && /ceo-inbox-sent-observe/.test(c.inbound.content));
+    expect(sentObserve.map((c) => c.name)).toEqual([]);
   });
 
   it('fires no ceo-inbox case with the retired hourly triage payload (#2475)', () => {

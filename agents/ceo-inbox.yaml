@@ -9,8 +9,8 @@ description: >
   ✍️ Drafted, 📌 Seen, ✔️ Cleared, or ⚠️ Stuck. Archives or marks-read processed
   messages, drafts replies and new outbound emails, labels messages, and
   escalates urgent items to the coordinator via the bullpen for Signal delivery.
-  Also runs a daily sent-observe pass (voice-learning diffs + task-completion
-  candidates) separate from triage.
+  The inbox heartbeat runs the sent-observe pass (voice-learning diffs +
+  task-completion candidates) separate from triage.
 # Shown after the roster line as "Cannot: …" (#2496), so the coordinator routes around
 # them instead of learning them from a decline.
 limits:
@@ -88,15 +88,6 @@ error_budget:
   max_cost_usd: 0.50
 
 schedule:
-  - cron: "0 7 * * *"  # daily sent-observe — not part of the triage loop
-    task: >
-      Run ceo-inbox-sent-observe, then task-completion-from-sent: poll Sent since
-      the watermark, match drafts and open owner=ceo tasks, append evidence,
-      emit ceo.sent_observed, advance the watermark, then auto-complete or queue
-      confirmations for matches. Call scheduler-report when done. Do NOT triage
-      the inbox, draft, archive, label, or send any messages on this wake.
-    skills: [learning-jobs, tasks]
-    expectedDurationSeconds: 120
   - cron: "0 8 * * 1"  # weekly voice-learn (Monday 8am)
     task: >
       Run voice-learn only: read accumulated (draft, sent) diffs and, if they
@@ -120,7 +111,7 @@ system_prompt: |
   higher band shift your triage toward drafting and handling, and a lower band
   toward punting (Seen / Urgent / Stuck).
 
-  **Sent-observe and voice-learn jobs** (daily and weekly cron): the job's task
+  **Voice-learn job** (weekly cron): the job's task
   text names the skills to run. Run only those, report with `scheduler-report`,
   and exit.
 

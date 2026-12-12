@@ -137,13 +137,28 @@ function buildCtx(overrides: {
   mailboxes?: ReturnType<typeof mailboxView>[];
   fallbackActive?: boolean;
   input?: Record<string, unknown>;
+  /** Leave every mailbox without a watermark: its first pass seeds one instead of reading (#2960). */
+  noWatermark?: boolean;
 } = {}): ToolContext & {
   __mem: ReturnType<typeof makeEntityMemory>;
   __docs: Map<string, { path: string; type: string; frontmatter: Record<string, unknown>; body: string; version: number }>;
   __published: Array<{ type: string; payload: Record<string, unknown> }>;
   __actionLog: ActionLogInsert[];
 } {
-  const mem = makeEntityMemory(overrides.seed ?? {});
+  // A mailbox with no watermark seeds one and reads nothing (#2960), so every mailbox starts with a
+  // stored one before the fixtures' dates, unless the test seeds its own or opts out.
+  const seed: Record<string, string> = { ...(overrides.seed ?? {}) };
+  if (!overrides.noWatermark) {
+    const globalKey = 'sent_observe.last_seen_at';
+    if (overrides.fallbackActive) {
+      seed[globalKey] ??= '1';
+    } else if (!(globalKey in seed)) {
+      for (const mb of overrides.mailboxes ?? [mailboxView('work', 'Work', 'ceo@example.com', true)]) {
+        seed[`sent_observe.${mb.id}.last_seen_at`] ??= '1';
+      }
+    }
+  }
+  const mem = makeEntityMemory(seed);
   const docs = new Map(
     (overrides.snapshots ?? []).map((d) => [d.path, { ...d, version: d.version ?? 1 }]),
   );
@@ -496,7 +511,7 @@ describe('CeoInboxSentObserveHandler', () => {
     const data = (result as { data: Record<string, unknown> }).data;
     expect(data.draft_matches).toBe(0);
     expect(data.watermark_advanced_to).toBeNull();
-    expect(ctx.__mem.__values.get(WATERMARK_KEY)).toBeUndefined();
+    expect(ctx.__mem.__values.get(WATERMARK_KEY)).toBe('1'); // held at the fixture default
     // No diff was persisted from the truncated snippet.
     expect(ctx.__docs.get(PENDING_DIFFS_PATH)?.body ?? '').not.toContain('draft draft-1');
     // The failed-fetch draft must NOT be in the stored matched set — it never got a diff, so it
@@ -1249,7 +1264,7 @@ describe('CeoInboxSentObserveHandler', () => {
     // Watermark NOT advanced — the failed shadow batch holds it for retry.
     const data = (result as { data: { watermark_advanced_to: number | null; shadow_reconciled: number } }).data;
     expect(data.watermark_advanced_to).toBeNull();
-    expect(ctx.__mem.__values.get(WATERMARK_KEY)).toBeUndefined();
+    expect(ctx.__mem.__values.get(WATERMARK_KEY)).toBe('1'); // held at the fixture default
     // The shadow was neither scored nor stamped, so it will be retried.
     expect(data.shadow_reconciled).toBe(0);
     const shadowDoc = ctx.__docs.get(shadowDraftPath('src-1'));
@@ -1694,7 +1709,7 @@ describe('CeoInboxSentObserveHandler', () => {
     const data = (result as { data: { watermark_advanced_to: number | null; shadow_reconciled: number } }).data;
     expect(data.watermark_advanced_to).toBeNull();
     expect(data.shadow_reconciled).toBe(0);
-    expect(ctx.__mem.__values.get(WATERMARK_KEY)).toBeUndefined();
+    expect(ctx.__mem.__values.get(WATERMARK_KEY)).toBe('1'); // held at the fixture default
     const shadowDoc = ctx.__docs.get(shadowDraftPath('src-1'));
     expect(shadowDoc?.frontmatter.reconciled_at).toBeUndefined();
   });
@@ -1773,7 +1788,7 @@ describe('CeoInboxSentObserveHandler', () => {
     const data = (result as { data: { watermark_advanced_to: number | null; shadow_reconciled: number } }).data;
     expect(data.watermark_advanced_to).toBeNull();
     expect(data.shadow_reconciled).toBe(0);
-    expect(ctx.__mem.__values.get(WATERMARK_KEY)).toBeUndefined();
+    expect(ctx.__mem.__values.get(WATERMARK_KEY)).toBe('1'); // held at the fixture default
     const shadowDoc = ctx.__docs.get(shadowDraftPath('src-1'));
     expect(shadowDoc?.frontmatter.reconciled_at).toBeUndefined();
   });
@@ -2045,55 +2060,6 @@ describe('CeoInboxSentObserveHandler', () => {
     ).toBe(true);
   });
 
-  it('on truncation advances forward and warns (never re-scans or strands via a held watermark)', async () => {
-    const mkMsg = (id: string, date: number) => ({
-      id,
-      thread_id: `t-${id}`,
-      subject: 'Note',
-      from: [{ email: 'ceo@example.com' }],
-      to: [{ email: 'x@example.com' }],
-      cc: [],
-      snippet: 'body',
-      date,
-      unread: false,
-      folders: ['SENT'],
-      attachments: [],
-    });
-
-    // Every page returns a full batch AND a cursor → listAllMessages hits the maxScan
-    // ceiling and reports truncated=true. Newest message date = 1_720_009_999.
-    let n = 0;
-    mockFetch.mockImplementation(async (url: Parameters<typeof fetch>[0]) => {
-      const u = String(url);
-      if (u.includes('/messages?')) {
-        // 20 messages per page, always with a next_cursor.
-        const data = Array.from({ length: 20 }, (_v, i) => {
-          const date = 1_720_009_999 - (n * 20 + i);
-          return mkMsg(`m-${n}-${i}`, date);
-        });
-        n += 1;
-        return new Response(JSON.stringify({ data, next_cursor: `c${n}` }), { status: 200 });
-      }
-      throw new Error(`unexpected ${u}`);
-    });
-
-    const ctx = buildCtx({ force: true, nowMs: 1_720_100_000_000, tasks: [] });
-    const result = await handler.execute(ctx);
-    expect(result.success).toBe(true);
-    const data = (result as { data: { messages_scanned: number; watermark_advanced_to: number } }).data;
-    // Advanced forward to newest+1 (no held-watermark re-scan loop).
-    expect(data.watermark_advanced_to).toBe(1_720_010_000);
-    expect(ctx.__mem.__values.get(WATERMARK_KEY)).toBe('1720010000');
-    // A truncation warning was emitted (loss is loud, not silent).
-    const warnMsgs = (ctx.log.warn as unknown as { mock: { calls: unknown[][] } }).mock.calls.map(
-      (c) => String(c[1]),
-    );
-    expect(warnMsgs.some((m) => /scan ceiling/i.test(m))).toBe(true);
-    // First-ever run (watermark 0) is forward-only: NO backfill drain is initiated (#1431).
-    expect(ctx.__mem.__values.get(BACKFILL_BEFORE_KEY)).toBeUndefined();
-    expect(ctx.__mem.__values.get(BACKFILL_TARGET_KEY)).toBeUndefined();
-  });
-
   // ── #1431: oldest-first backlog drain ──────────────────────────────────────
   describe('#1431 oldest-first backlog drain', () => {
     // A Sent message summary (matches nothing — no snapshots/tasks/shadows in these tests, so the
@@ -2209,18 +2175,61 @@ describe('CeoInboxSentObserveHandler', () => {
       expect(Number(ctx.__mem.__values.get(BACKFILL_BEFORE_KEY) ?? '0')).toBe(0);
     });
 
-    it('first-ever run (watermark 0) is forward-only — no backfill initiated', async () => {
+    it('a mailbox with no watermark seeds it to now and reads nothing — no list call, no model call (#2960)', async () => {
       const corpus = Array.from({ length: 1100 }, (_v, i) => ({ id: `m${i}`, date: 1000 + i }));
       serveSentCorpus(mockFetch, corpus);
+      const { extract, infraLlm } = sentJudge(() => []);
 
-      const ctx = buildCtx({ force: true, nowMs: 9_000_000_000_000, tasks: [] }); // no seed → watermark 0
+      for (const force of [false, true]) {
+        const ctx = buildCtx({ force, nowMs: 9_000_000_000_500, tasks: [], noWatermark: true, infraLlm });
+        const result = await handler.execute(ctx);
+        expect(result.success).toBe(true);
+        expect(result).toMatchObject({ data: {
+          messages_scanned: 0, watermark_advanced_to: 9_000_000_000, backfill_active: false, watermark_seeded: true,
+        } });
+        expect(ctx.__mem.__values.get(WATERMARK_KEY)).toBe('9000000000');
+        expect(ctx.__mem.__values.get(BACKFILL_BEFORE_KEY)).toBeUndefined();
+        expect(ctx.log.info).toHaveBeenCalledWith(
+          { mailbox: 'work', seeded: 9_000_000_000 },
+          expect.stringContaining('watermark seeded'),
+        );
+      }
+      expect(mockFetch).not.toHaveBeenCalled();
+      expect(extract).not.toHaveBeenCalled();
+    });
+
+    it('a mailbox with a stored watermark polls from it and does not reseed (#2960)', async () => {
+      serveSentCorpus(mockFetch, [{ id: 'm1', date: 2000 }]);
+      const ctx = buildCtx({ force: true, nowMs: 9_000_000_000_000, tasks: [], seed: { [WATERMARK_KEY]: '1500' } });
       const result = await handler.execute(ctx);
       expect(result.success).toBe(true);
-      // Advanced to the newest seen; NO backfill drain of history was started.
-      expect(ctx.__mem.__values.get(WATERMARK_KEY)).toBe('2100');
-      expect((result as { data: { backfill_active: boolean } }).data.backfill_active).toBe(false);
-      expect(ctx.__mem.__values.get(BACKFILL_BEFORE_KEY)).toBeUndefined();
-      expect(ctx.__mem.__values.get(BACKFILL_TARGET_KEY)).toBeUndefined();
+      const data = (result as { data: { watermark_seeded?: boolean; messages_scanned: number } }).data;
+      expect(data.watermark_seeded).toBe(false);
+      expect(data.messages_scanned).toBe(1);
+      expect(String(mockFetch.mock.calls[0]![0])).toContain('received_after=1500');
+      expect(ctx.__mem.__values.get(WATERMARK_KEY)).toBe('2001');
+    });
+
+    it.each(['0', 'garbage'])('a stored watermark %j reseeds to now and logs an error (#2960)', async (stored) => {
+      serveSentCorpus(mockFetch, [{ id: 'm1', date: 2000 }]);
+      const ctx = buildCtx({ force: true, nowMs: 9_000_000_000_000, tasks: [], noWatermark: true, seed: { [WATERMARK_KEY]: stored } });
+      const result = await handler.execute(ctx);
+      expect(result).toMatchObject({ success: true, data: { watermark_seeded: true } });
+      expect(ctx.__mem.__values.get(WATERMARK_KEY)).toBe('9000000000');
+      expect(ctx.log.error).toHaveBeenCalledWith(
+        { mailbox: 'work', storedLength: stored.length, seeded: 9_000_000_000 },
+        expect.stringContaining('may be skipped'),
+      );
+      expect(mockFetch).not.toHaveBeenCalled();
+    });
+
+    it('fails the run, reading nothing, when the seed write soft-rejects (#2960)', async () => {
+      serveSentCorpus(mockFetch, [{ id: 'm1', date: 2000 }]);
+      const ctx = buildCtx({ force: true, nowMs: 9_000_000_000_000, tasks: [], noWatermark: true });
+      (ctx.entityMemory!.storeFact as ReturnType<typeof vi.fn>).mockResolvedValue({ stored: false, action: 'rejected' });
+      const result = await handler.execute(ctx);
+      expect(result.success).toBe(false);
+      expect(mockFetch).not.toHaveBeenCalled();
     });
 
     it('holds the drain (no completion) on an empty page with a lingering cursor (truncated, 0 messages)', async () => {
@@ -2594,10 +2603,11 @@ describe('CeoInboxSentObserveHandler — independent state per mailbox (#2475, D
 
   it('honours the pre-migration global keys for the migrated mailbox only', async () => {
     serve({ 'grant-work': [], 'grant-personal': [] });
-    const ctx = buildCtx({ mailboxes: TWO, force: true, nowMs: 1_740_000_000_000, seed: { 'sent_observe.last_seen_at': '1720000101' } });
+    const ctx = buildCtx({ mailboxes: TWO, force: true, nowMs: 1_740_000_000_000, seed: { 'sent_observe.last_seen_at': '1720000101', 'sent_observe.personal.last_seen_at': '1' } });
     await handler.execute(ctx);
     expect(urlsFor('grant-work')[0]).toContain('received_after=1720000101');
-    expect(urlsFor('grant-personal')[0]).not.toContain('received_after');
+    expect(urlsFor('grant-personal')[0]).toContain('received_after=1');
+    expect(urlsFor('grant-personal')[0]).not.toContain('received_after=1720000101');
   });
 
   it('writes the migrated mailbox\'s state under its own keys, which then win over the global ones', async () => {
@@ -2635,11 +2645,12 @@ describe('CeoInboxSentObserveHandler — independent state per mailbox (#2475, D
 
   it('a mailbox argument runs that mailbox only, and an unknown one is an error', async () => {
     serve({ 'grant-work': [sent('w1', 1_720_000_200)], 'grant-personal': [sent('p1', 1_730_000_500)] });
-    const ctx = buildCtx({ mailboxes: TWO, force: true, nowMs: 1_740_000_000_000, input: { mailbox: 'personal' } });
+    const ctx = buildCtx({ mailboxes: TWO, force: true, nowMs: 1_740_000_000_000, input: { mailbox: 'personal' }, noWatermark: true });
     const result = await handler.execute(ctx);
     expect(result.success).toBe(true);
     expect(urlsFor('grant-work')).toHaveLength(0);
     expect(ctx.__mem.__values.has('sent_observe.work.last_seen_at')).toBe(false);
+    expect(ctx.__mem.__values.get('sent_observe.personal.last_seen_at')).toBe('1740000000');
     const bad = await handler.execute(buildCtx({ mailboxes: TWO, force: true, input: { mailbox: 'nope' } }));
     expect(bad.success).toBe(false);
   });

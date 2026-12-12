@@ -6,6 +6,7 @@
 //   triage.batches.<YYYY-MM-DD>   batches run that LOCAL day (principal's timezone), all mailboxes
 //   triage.<id>.drain_started_at  ISO-8601 start of the current drain episode (R52), '' when none
 //   triage.<id>.backlog_alarmed   'true' | 'false' — the backlog alarm fired this episode
+//   triage.<id>.last_sent_pass_at  ISO-8601 instant of the last completed sent-observe pass (#2960)
 //   triage.<id>.settle_pending    'true' | 'false' — the last batch was listed, not yet known settled (R68)
 //   triage.<id>.no_progress       consecutive triage calls with no progress for this mailbox (R67)
 //   triage.ceiling_notified.<YYYY-MM-DD>  'true' once that local day's ceiling notice was sent (R67)
@@ -49,6 +50,18 @@ export class TriageState {
 
   async markDrained(id: string, at: Date): Promise<void> {
     await this.write(`triage.${id}.last_drained_at`, at.toISOString());
+  }
+
+  /** Last sent-observe pass recorded for the mailbox (#2960); null when none, or the value is bad (it runs once more). */
+  async lastSentPassAt(id: string): Promise<Date | null> {
+    const raw = await this.read(`triage.${id}.last_sent_pass_at`);
+    if (raw === null) return null;
+    const d = new Date(raw);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+
+  async markSentPass(id: string, at: Date): Promise<void> {
+    await this.write(`triage.${id}.last_sent_pass_at`, at.toISOString());
   }
 
   /** When the current drain episode began (R52); null when none is recorded or the value is bad. */

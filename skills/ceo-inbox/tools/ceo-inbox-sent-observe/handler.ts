@@ -1,4 +1,4 @@
-// ceo-inbox-sent-observe — daily Sent-folder poll for voice learning + task completion (#1422).
+// ceo-inbox-sent-observe — Sent-folder poll (run by the inbox heartbeat) for voice learning + task completion (#1422).
 //
 // Watermarked like the inbound email poll. Self-throttles via last_run_found_nothing_at
 // (t2125 pattern). Capture/match failures on individual messages log and continue.
@@ -382,7 +382,7 @@ const SUMMED_FIELDS = [
   'ref_candidates', 'judge_candidates', 'judge_failed', 'judge_skipped', 'drafts_gone', 'draft_check_failed',
 ] as const;
 /** Flags that are true when any mailbox set them. */
-const ANY_FIELDS = ['watermark_held', 'backfill_active', 'tasks_truncated', 'ledger_unreadable'] as const;
+const ANY_FIELDS = ['watermark_held', 'watermark_seeded', 'backfill_active', 'tasks_truncated', 'ledger_unreadable'] as const;
 
 type MailboxData = Record<string, unknown>;
 
@@ -573,6 +573,42 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
       ? Number(backfillTargetRaw)
       : 0;
     const backfillActive = backfillBefore > 0;
+
+    // A mailbox with no watermark starts from now: the sent pass runs hourly, and reading a whole
+    // Sent history would put model calls on every old send. Runs even under force (force only
+    // bypasses the idle backoff). A soft-rejected write fails the run so nothing is read.
+    if (watermark === 0 && !backfillActive) {
+      const seeded = Math.floor(nowMs / 1000);
+      // A stored value that is present but not a positive number (e.g. '0' or garbage) is not a
+      // first pass: mail since the last good watermark gets skipped, so say so loudly.
+      if (watermarkRaw !== null && watermarkRaw !== '' && !(Number(watermarkRaw) > 0)) {
+        ctx.log.error(
+          { mailbox: scope.id, storedLength: watermarkRaw.length, seeded },
+          'ceo-inbox-sent-observe: stored watermark is present but not a positive number — reseeding to now; unobserved sent mail since the last good watermark may be skipped',
+        );
+      }
+      const res = await writeScoped(store, scope, WATERMARK_KEY, String(seeded));
+      if (!res.stored) {
+        ctx.log.error(
+          { mailbox: scope.id, seeded },
+          'ceo-inbox-sent-observe: could not seed the watermark — nothing read this run',
+        );
+        return { success: false, error: 'ceo-inbox-sent-observe could not seed the watermark; try again next run' };
+      }
+      ctx.log.info({ mailbox: scope.id, seeded }, 'ceo-inbox-sent-observe: first pass for this mailbox — watermark seeded to now, Sent history not read');
+      return {
+        success: true,
+        data: {
+          messages_scanned: 0,
+          draft_matches: 0,
+          task_candidates: 0,
+          shadow_reconciled: 0,
+          watermark_advanced_to: seeded,
+          backfill_active: false,
+          watermark_seeded: true,
+        },
+      };
+    }
 
     // Paginate the whole watermark window — a single fixed-limit page silently drops
     // everything past the newest 20 on a busy Sent folder (#1429 review). `truncated`
@@ -1464,6 +1500,8 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
           }
         }
       } else if (messages.length > 0) {
+        // `watermark > 0` always holds off a drain here: a zero watermark without a drain is seeded
+        // above and never reaches this point (#2960). Kept as a guard.
         if (truncated && watermark > 0) {
           // A real gap above a known floor exceeded the scan ceiling: begin an oldest-first drain.
           // Record the newest date (the watermark jumps here on completion) and set the first
@@ -1489,9 +1527,8 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
           }
         } else {
           // Normal forward advance to newest + 1 (mirrors the inbound email adapter's
-          // `this.lastSeenTimestamp = msg.date + 1`). Covers the non-truncated steady state AND the
-          // first-ever run (watermark 0): forward-only observation — historical mail is
-          // intentionally NOT backfilled (a forward-looking observer; confirmed product decision).
+          // `this.lastSeenTimestamp = msg.date + 1`). Covers the non-truncated steady state. A mailbox's
+          // first pass never gets here: it seeds the watermark to now and reads nothing (#2960).
           watermarkAdvancedTo = maxDate + 1;
           await writeScoped(store, scope, WATERMARK_KEY, String(watermarkAdvancedTo));
         }
@@ -1543,8 +1580,8 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     }
 
     // Truncation is loud until the backlog is drained (#1431). With a real floor it means a drain is
-    // in progress (older tail still to come); on the first-ever run (watermark 0) it means history
-    // is intentionally skipped.
+    // in progress (older tail still to come). A zero watermark with truncation is only reachable
+    // with an active backfill whose floor was lost.
     if (truncated) {
       if (watermark > 0) {
         ctx.log.warn(
@@ -1566,8 +1603,8 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
             maxScan: SENT_MAX_SCAN,
             advancedTo: watermarkAdvancedTo,
           },
-          `ceo-inbox-sent-observe: first run against a large mailbox exceeded the ${SENT_MAX_SCAN}-message ` +
-            'scan ceiling — observing forward-only; historical mail is intentionally not backfilled.',
+          `ceo-inbox-sent-observe: Sent window exceeded the ${SENT_MAX_SCAN}-message scan ceiling with an ` +
+            'active backfill but no watermark floor — the older tail may not be fully drained.',
         );
       }
     }
