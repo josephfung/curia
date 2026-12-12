@@ -68,6 +68,18 @@ describe('parseSentJudge', () => {
     expect(parseSentJudge(text, 1, [curiaOwned])).toBeNull();
   });
 
+  it.each(['2027-03-01', '2027-03-01T09:00:00', '2027-03-01 09:00:00Z'])('returns null for %s, which has no offset or no time', (value) => {
+    for (const change of [{ due_at: value }, { wake_at: value }]) {
+      const text = reply([{ task: 'T1', verdict: 'changed', confident: true, reason: 'r', change }]);
+      expect(parseSentJudge(text, 1, [curiaOwned])).toBeNull();
+    }
+  });
+
+  it('accepts an explicit offset and normalises it to UTC', () => {
+    const text = reply([{ task: 'T1', verdict: 'changed', confident: true, reason: 'r', change: { due_at: '2027-03-01T17:00:00-05:00' } }]);
+    expect(parseSentJudge(text, 1, [curiaOwned])?.[0]).toMatchObject({ change: { dueAt: '2027-03-01T22:00:00.000Z' } });
+  });
+
   it('drops wake_at on a ceo-owned task but keeps the verdict', () => {
     const text = reply([{ task: 'T1', verdict: 'changed', confident: true, reason: 'r', change: { due_at: '2027-03-01T00:00:00Z', wake_at: '2027-02-01T00:00:00Z' } }]);
     const out = parseSentJudge(text, 1, [ceoOwned]);

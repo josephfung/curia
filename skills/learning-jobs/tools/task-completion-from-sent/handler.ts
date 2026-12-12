@@ -266,6 +266,7 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
           note: composeChangeNote({ taskTitle: title, before, after: change, sentAt: candidate.sentAt }),
           before,
           after: change,
+          messageId: candidate.messageId,
         });
         const sentDate = candidate.sentAt.slice(0, 10);
         toChange.push({
@@ -362,9 +363,15 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
         const n = digestMap[item.taskId]?.n ?? nextN++;
         // A retry of the same change (the queue clear failed after it applied) keeps the first run's
         // snapshot: the task now holds the changed values, so a fresh `before` would lose the originals.
+        // The same send must be the source: a later send with an equal patch, after the principal moved
+        // the task by hand, is a new change and snapshots the task as it stands then.
         const prior = digestMap[item.taskId];
         const keepPrior =
-          item.kind === 'change-undo' && prior?.kind === 'change-undo' && isDeepStrictEqual(prior.after, item.after);
+          item.kind === 'change-undo' &&
+          prior?.kind === 'change-undo' &&
+          prior.messageId !== undefined &&
+          prior.messageId === item.messageId &&
+          isDeepStrictEqual(prior.after, item.after);
         digestMap[item.taskId] = keepPrior
           ? { ...prior, createdAt, n }
           : { ...item, createdAt, n };
