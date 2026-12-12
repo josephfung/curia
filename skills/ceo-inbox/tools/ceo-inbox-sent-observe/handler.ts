@@ -798,7 +798,9 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
           sentBody = htmlToPlainText(full.body) || full.snippet || sentBody;
           // The judge gets only what the principal wrote: cut at the first quoted block before converting,
           // as the voice sample does, so quoted outside text with no "On … wrote:" header is dropped.
-          fetchedBodies.set(msg.id, htmlToPlainText(full.body.split(/<blockquote/i)[0] ?? '') || sentBody);
+          // An empty cut stays empty (a quote-only send): falling back to the full body would hand the
+          // judge the outside sender's quoted words.
+          fetchedBodies.set(msg.id, htmlToPlainText(full.body.split(/<blockquote/i)[0] ?? ''));
           // Only persist the diff and count the match once the full body is in hand — a diff
           // built from the truncated snippet would poison the voice proposal and, once written +
           // watermark-advanced, never be repaired.
@@ -829,10 +831,15 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     // related one, which would be applied. If the queue can't be read we can't tell which sends
     // those are, so the judge is skipped and the watermark held (fail closed, like the ledger).
     let queuedMessageIds = new Set<string>();
+    // Tasks with a confident (judge) candidate already persisted, e.g. a change held for an unknown wake.
+    // The draft-gone scan leaves them alone: its low candidate would overwrite the queued entry.
+    let queuedActionableTaskIds = new Set<string>();
     let queuedUnreadable = false;
-    if (!ledgerUnreadable && sentWithDraft.length > 0) {
+    if (!ledgerUnreadable && (sentWithDraft.length > 0 || activeTasks.length > 0)) {
       try {
-        queuedMessageIds = new Set(Object.values(await readCompletionCandidates(store, ctx.log, scope)).map((c) => c.messageId));
+        const queued = await readCompletionCandidates(store, ctx.log, scope);
+        queuedMessageIds = new Set(Object.values(queued).map((c) => c.messageId));
+        queuedActionableTaskIds = new Set(Object.entries(queued).filter(([, c]) => c.confidence === 'high').map(([id]) => id));
       } catch (err) {
         queuedUnreadable = true;
         ctx.log.error(
@@ -870,6 +877,10 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
         t.refs.some((r) => r.kind === 'thread' && r.id === msg.threadId)
         && t.refs.filter((r) => r.kind === 'draft' && !sentDraftIds.has(r.id)).length >= 2);
       if (waiting.size > 0 || threadHeld) continue;
+      // A fetched body with nothing of the principal's left once the quote is cut (a quote-only send)
+      // has nothing to judge: leave it out rather than judge the sender's words.
+      const fetched = fetchedBodies.get(msg.id);
+      if (fetched !== undefined && stripQuotedText(fetched).trim() === '') continue;
       const refIds = new Set(matchTasksByRef(msg, draftId, refTasks, sentDraftIds).map((tm) => tm.taskId));
       const wordIds = matchTasksToSent(msg, wordTasks).map((tm) => tm.taskId);
       const hintIds = new Set([...refIds, ...wordIds]);
@@ -1066,7 +1077,7 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
       }
       // A changed candidate queued this run keeps its slot (candidates are keyed by task); the
       // gone draft is checked again next run.
-      if (newCandidates[task.id]) continue;
+      if (newCandidates[task.id] || queuedActionableTaskIds.has(task.id)) continue;
       addCandidate(task.id, {
         messageId: `draft:${ref.id}`,
         confidence: 'low',

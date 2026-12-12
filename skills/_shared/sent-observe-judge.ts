@@ -147,6 +147,9 @@ export function parseSentJudge(
       } else if (e.verdict === 'changed') {
         const change = parseChange(e.change, tasks[task]!.owner);
         if (!change) return null;
+        // A well-formed change with nothing applicable left (a wake-only move on a principal task) is
+        // unrelated, not malformed: skipping it keeps one verdict from failing the whole chunk every run.
+        if (change === 'inapplicable') continue;
         verdicts.push({ send, task, verdict: 'changed', confident, reason, change });
       } else {
         return null;
@@ -185,11 +188,15 @@ function extractArray(text: string): unknown[] | null {
   return null;
 }
 
-/** A non-empty, valid change, or null. `wake_at` is dropped for a task the principal owns. */
-function parseChange(raw: unknown, owner: 'ceo' | 'curia'): TaskChange | null {
+/**
+ * A non-empty, valid change; null when malformed or empty as written; 'inapplicable' when only a
+ * `wake_at` for a task the principal owns was asked (it is dropped, and nothing else is left).
+ */
+function parseChange(raw: unknown, owner: 'ceo' | 'curia'): TaskChange | 'inapplicable' | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const c = raw as Record<string, unknown>;
   const change: TaskChange = {};
+  let droppedWake = false;
 
   if (c.description !== undefined) {
     if (typeof c.description !== 'string' || c.description.trim() === '') return null;
@@ -209,12 +216,14 @@ function parseChange(raw: unknown, owner: 'ceo' | 'curia'): TaskChange | null {
     if (iso === null) return null;
     // A wake time only means something for a task Curia owns; the principal's own tasks have none.
     if (owner === 'curia') change.wakeAt = iso;
+    else droppedWake = true;
   }
   if (c.status !== undefined) {
     if (c.status !== 'cancelled') return null;
     change.status = 'cancelled';
   }
-  return Object.keys(change).length > 0 ? change : null;
+  if (Object.keys(change).length > 0) return change;
+  return droppedWake ? 'inapplicable' : null;
 }
 
 function toIso(value: unknown): string | null {
