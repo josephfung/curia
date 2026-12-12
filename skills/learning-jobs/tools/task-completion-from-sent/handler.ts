@@ -91,6 +91,7 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
     // The pending wake time of Curia's inbox follow-ups, read once and only when a change moves a wake
     // (TaskRow has no wake field; the list row's nextWakeAt does). A failed lookup records no prior wake.
     let wakeByTask: Map<string, string | null> | undefined;
+    let wakeLookupFailed = false;
     const pendingWake = async (taskId: string): Promise<string | null> => {
       if (!wakeByTask) {
         wakeByTask = new Map();
@@ -102,6 +103,7 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
           });
           for (const t of tasks) wakeByTask.set(t.id, isoOrNull(t.nextWakeAt));
         } catch (err) {
+          wakeLookupFailed = true;
           ctx.log.warn(
             { ...grantSafeErrorFields(err) },
             'task-completion-from-sent: pending-wake lookup failed — the undo record will not hold the previous wake time',
@@ -121,7 +123,15 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
       for (const [taskId, c] of Object.entries(map)) {
         // Same rule as within one mailbox: a done verdict beats a changed one, whichever scope queued it.
         const held = candidateMap[taskId];
-        if (!held || (held.kind === 'changed' && (c.kind ?? 'done') === 'done')) candidateMap[taskId] = c;
+        // A confirmation-only candidate (draft-gone, low confidence) never displaces an actionable verdict.
+        const actionable = (x: typeof c) => x.confidence === 'high' && x.reason.startsWith('judge:');
+        if (
+          !held ||
+          (actionable(c) && !actionable(held)) ||
+          (actionable(c) === actionable(held) && held.kind === 'changed' && (c.kind ?? 'done') === 'done')
+        ) {
+          candidateMap[taskId] = c;
+        }
       }
     }
     const candidates = Object.entries(candidateMap).map(([taskId, c]) => ({ taskId, ...c }));
@@ -212,7 +222,16 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
           delete remaining[candidate.taskId];
           continue;
         }
-        const priorWake = change.wakeAt !== undefined ? await pendingWake(task.id) : null;
+        // Cancelling a Curia follow-up needs the wake too: undo reopens the task, and the snapshot is what
+        // tells it whether to keep the revived wake or cancel it.
+        const cancelsFollowUp = change.status === 'cancelled' && task.owner === 'curia';
+        const priorWake = change.wakeAt !== undefined || cancelsFollowUp ? await pendingWake(task.id) : null;
+        if (cancelsFollowUp && wakeLookupFailed) {
+          // An unknown wake must not be recorded as none (undo would cancel the real one): retry next run.
+          ctx.log.warn({ taskId: task.id }, 'task-completion-from-sent: cancellation held, the pending wake is unknown');
+          skipped += 1;
+          continue;
+        }
         // Already applied (a retry after the queue clear failed): consume without a second progress note.
         const priorDue = isoOrNull(task.dueAt);
         const alreadyApplied =
@@ -250,7 +269,8 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
             ...(change.wakeAt !== undefined ? { wakeAt: new Date(change.wakeAt) } : {}),
             ...(change.status !== undefined ? { status: change.status } : {}),
           },
-          progressNote: `Updated from sent mail "${candidate.subject}" (${sentDate}): ${why ?? candidate.reason}`,
+          // A reply's subject is the outside sender's text and a later judge prompt reads this note.
+          progressNote: `Updated from sent mail "${/^\s*(re|fwd?)\s*:/i.test(candidate.subject) ? '(reply)' : candidate.subject}" (${sentDate}): ${why ?? candidate.reason}`,
         });
       } else if (confident && kind === 'done') {
         // Durable-undo-before-complete (Finding 6): record the undo note and the pending
