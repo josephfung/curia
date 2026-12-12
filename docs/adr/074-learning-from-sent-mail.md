@@ -25,16 +25,18 @@ anything had been sent.
 email moves or drops a dated task) and facts (decisions, commitments and other durable facts the
 principal states).
 
-**Confident verdicts apply without asking; unconfident ones do nothing.** This replaces
+**Confident judge verdicts apply without asking; unconfident ones do nothing.** This replaces
 ADR-029's hybrid auto/confirm for task completion. The judge returns a confidence with each
 verdict, and an unconfident verdict is dropped, not turned into a question. Asking is the cost
-this decision removes, and every applied change records what it did so it can be undone.
+this decision removes, and every applied change records what it did so it can be undone. Two
+cases still ask, with a confirm item: the draft-gone check from #2920 (a task waiting on a draft
+that has disappeared) and the subtask exception below.
 
 - *Exception: done or cancel on a task with subtasks* becomes a silent confirm item in the
   learning digest. The cascade to subtasks cannot be undone. If the subtask lookup fails, the
   task takes the same route.
 - *Undo records, not questions.* An applied change leaves a change-undo item in the digest; the
-  principal undoes it from there, and the undo itself runs as a task.
+  principal undoes it through the digest-resolve tool's undo action.
 
 **No notifications for task upkeep or facts.** The digest is where they surface. A ping per
 tidied task would bring back the interruption this ADR removes.
@@ -74,7 +76,7 @@ being attributed to the principal.
 creates the node. The alternative, attaching facts only to existing entities, loses the first
 mention, which is when the principal usually says the most.
 
-**Sent-mail facts never redirect identity or routing contact fields.** An email or phone number
+**Sent-mail facts never redirect a contact's email or phone.** An email or phone number
 in a sent mail is never written to a contact's canonical fields; the fact stays in the graph.
 Recipients matched only by name never redirect canonical fields at all, since a same-name match
 can hit another person. A person named as the subject of a fact is matched by name for other
