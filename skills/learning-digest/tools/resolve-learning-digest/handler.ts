@@ -525,6 +525,14 @@ export class ResolveLearningDigestHandler implements ToolHandler {
           error: `Task ${taskId} is '${task.status}', not done; cannot undo completion`,
         };
       }
+      // A done verdict may still be queued (its queue clear soft-rejected): retire it, or the next
+      // run would complete the reopened task again. A failure keeps the item so a retry covers it.
+      if (item.messageId !== undefined && !(await this.retireQueuedChange(ctx, store, taskId, item.messageId))) {
+        return {
+          success: false,
+          error: `Task ${taskId} was reopened, but its queued completion could not be retired (transient) and could be applied again — retry to finish the undo.`,
+        };
+      }
       // status is 'done' (just reopened) or 'open' (already reopened) — clear the digest item. A
       // soft-reject on the clear only means the item may reappear; a retry re-checks status and
       // clears idempotently.
