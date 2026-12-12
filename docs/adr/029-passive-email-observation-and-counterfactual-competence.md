@@ -2,6 +2,7 @@
 
 Date: 2026-07-16
 Status: Accepted
+Amended by ADR-074 (2026-12-11) — five loops; confident task verdicts apply without asking (#2960)
 Amended: 2026-10-19 — shadow rows no longer feed the Phase 3 score or the error-rate guard (#2191)
 
 > **Superseded in part by [ADR-071](071-retire-executive-profile-for-writing-style-document.md)
