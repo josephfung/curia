@@ -63,12 +63,17 @@ describe('linkOperatorContact', () => {
     }
   });
 
-  it('does not verify an inactive email identity', async () => {
-    const c = contacts(resolved({ verified: false }), [
-      { id: 'i-old', channel: 'email', channelIdentifier: 'avery@example.com', verified: false, status: 'inactive' },
-    ]);
-    await linkOperatorContact({ contacts: c as never, logger: logger() }, INPUT);
-    expect(c.verifyIdentity).not.toHaveBeenCalled();
+  it('refuses an address that is not an active identity, changing nothing', async () => {
+    // Bounced and defunct are the non-active statuses; a different address on the contact does not help.
+    for (const status of ['bounced', 'defunct']) {
+      const c = contacts(resolved({ tier: 'unknown', verified: false }), [
+        { id: 'i-old', channel: 'email', channelIdentifier: 'avery@example.com', verified: false, status },
+        { id: 'i-other', channel: 'email', channelIdentifier: 'other@example.com', verified: true, status: 'active' },
+      ]);
+      expect(await linkOperatorContact({ contacts: c as never, logger: logger() }, INPUT)).toMatchObject({ ok: false, reason: 'inactive_email' });
+      expect(c.verifyIdentity).not.toHaveBeenCalled();
+      expect(c.setTier).not.toHaveBeenCalled();
+    }
   });
 
   it('refuses the principal even through an inactive address the resolver reports as an unknown person (final review I1)', async () => {
@@ -78,7 +83,7 @@ describe('linkOperatorContact', () => {
   });
 
   it('decides the tier from the stored contact, not the resolver', async () => {
-    const c = contacts(resolved({ tier: 'unknown' }), [], { tier: 'trusted' });
+    const c = contacts(resolved({ tier: 'unknown' }), [{ id: 'i1', channel: 'email', channelIdentifier: 'avery@example.com', verified: true, status: 'active' }], { tier: 'trusted' });
     await linkOperatorContact({ contacts: c as never, logger: logger() }, INPUT);
     expect(c.setTier).not.toHaveBeenCalled();
   });

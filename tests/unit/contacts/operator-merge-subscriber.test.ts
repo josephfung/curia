@@ -20,11 +20,16 @@ function deps(operatorId: string | undefined) {
   const pool = {
     connect: vi.fn(async () => client),
     // The handler reads the setting itself (getSetting), not the cache.
-    query: vi.fn(async (sql: string) => (
-      sql.includes('FROM settings') && operatorId ? { rows: [{ key: 'operator', value: { contactId: operatorId }, updated_by: 'console' }] } : { rows: [] }
-    )),
+    // The merge has committed: the operator's old contact is gone and only the survivor holds the address.
+    query: vi.fn(async (sql: string, params?: unknown[]) => {
+      if (sql.includes('FROM settings') && operatorId) return { rows: [{ key: 'operator', value: { contactId: operatorId }, updated_by: 'console' }] };
+      if (sql.includes('FROM contacts c')) {
+        return { rows: params?.[0] === SURVIVOR ? [{ display_name: 'Ops', email: 'ops@example.com' }] : [] };
+      }
+      return { rows: [] };
+    }),
   };
-  const lookup = { contactId: vi.fn(async () => operatorId), remember: vi.fn(), email: vi.fn(async () => 'ops@example.com') };
+  const lookup = { contactId: vi.fn(async () => operatorId), remember: vi.fn() };
   const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
   return { writes, lookup, logger, d: { pool: pool as never, lookup, logger: logger as never } };
 }

@@ -10,7 +10,7 @@ import type { ContactService } from './contact-service.js';
 
 export type LinkOperatorResult =
   | { ok: true; contactId: string; created: boolean }
-  | { ok: false; reason: 'is_principal' | 'blocked'; message: string };
+  | { ok: false; reason: 'is_principal' | 'blocked' | 'inactive_email'; message: string };
 
 export type OperatorLinkContacts = Pick<
   ContactService,
@@ -64,11 +64,22 @@ export async function linkOperatorContact(
     };
   }
 
-  if (row.tier === 'unknown') await contacts.setTier(match.contactId, 'known');
+  // The notification address is read from a verified, active identity. An address that is not an
+  // active identity (bounced, defunct) cannot become one here, and linking it would leave the
+  // operator with no address at all, so refuse before changing anything.
   const identities = await contacts.getIdentitiesForContact(match.contactId);
-  const unverified = identities.find(
-    (i) => i.channel === 'email' && i.channelIdentifier.toLowerCase() === email && !i.verified && i.status === 'active',
+  const typed = identities.find(
+    (i) => i.channel === 'email' && i.channelIdentifier.toLowerCase() === email && i.status === 'active',
   );
+  if (!typed) {
+    return {
+      ok: false,
+      reason: 'inactive_email',
+      message: 'That address is marked as bounced or defunct on its contact. Use a working address, or reactivate it in Contacts first.',
+    };
+  }
+  if (row.tier === 'unknown') await contacts.setTier(match.contactId, 'known');
+  const unverified = typed.verified ? undefined : typed;
   if (unverified) await contacts.verifyIdentity(unverified.id);
   logger.info({ contactId: match.contactId, raisedTier: row.tier === 'unknown', verified: unverified !== undefined }, 'operator: linked an existing contact as the operator');
   return { ok: true, contactId: match.contactId, created: false };

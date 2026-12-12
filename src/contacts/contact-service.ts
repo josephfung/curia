@@ -1704,11 +1704,6 @@ export class ContactService {
     return updated;
   }
 
-  /**
-   * Mark a channel identity as verified (principal confirmation). This is the console /
-   * agent path for verifying `self_claimed` identities and re-confirming any other
-   * identity so it counts toward the structural principal match (#1514).
-   */
   /** Wire the operator check (index.ts, from the `operator` setting). */
   setOperatorCheck(check: (contactId: string) => Promise<boolean>): void {
     this.operatorCheck = check;
@@ -1722,6 +1717,11 @@ export class ContactService {
     return this.operatorCheck(contactId);
   }
 
+  /**
+   * Mark a channel identity as verified (principal confirmation). This is the console /
+   * agent path for verifying `self_claimed` identities and re-confirming any other
+   * identity so it counts toward the structural principal match (#1514).
+   */
   async verifyIdentity(identityId: string): Promise<ChannelIdentity> {
     const updated = await this.backend.verifyIdentity(identityId);
     this.invokeNonFatalCallback(
