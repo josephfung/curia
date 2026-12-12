@@ -43,6 +43,12 @@ function modelReason(reason: string): string | undefined {
   return m ? (m[1] || undefined) : undefined;
 }
 
+/** pg returns TIMESTAMPTZ columns as Date although the row types say string: normalize to an ISO string. */
+function isoOrNull(v: Date | string | null | undefined): string | null {
+  if (v === null || v === undefined) return null;
+  return v instanceof Date ? v.toISOString() : new Date(v).toISOString();
+}
+
 export class TaskCompletionFromSentHandler implements ToolHandler {
   async execute(ctx: ToolContext): Promise<ToolResult> {
     // Skill contract: never throw — normalize repo/document failures to a result.
@@ -94,7 +100,7 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
             tag: 'inbox-follow-up',
             statuses: [...ACTIVE_TASK_STATUSES],
           });
-          for (const t of tasks) wakeByTask.set(t.id, t.nextWakeAt);
+          for (const t of tasks) wakeByTask.set(t.id, isoOrNull(t.nextWakeAt));
         } catch (err) {
           ctx.log.warn(
             { ...grantSafeErrorFields(err) },
@@ -112,7 +118,11 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
     );
     const candidateMap: CompletionCandidateMap = {};
     for (const { map } of perScope) {
-      for (const [taskId, c] of Object.entries(map)) if (!(taskId in candidateMap)) candidateMap[taskId] = c;
+      for (const [taskId, c] of Object.entries(map)) {
+        // Same rule as within one mailbox: a done verdict beats a changed one, whichever scope queued it.
+        const held = candidateMap[taskId];
+        if (!held || (held.kind === 'changed' && (c.kind ?? 'done') === 'done')) candidateMap[taskId] = c;
+      }
     }
     const candidates = Object.entries(candidateMap).map(([taskId, c]) => ({ taskId, ...c }));
     if (candidates.length === 0) {
@@ -166,11 +176,21 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
       const kind = candidate.kind ?? 'done';
       const why = modelReason(candidate.reason);
 
-      // Ask instead of applying when a done/cancel would cascade to subtasks.
-      const settles =
-        candidate.confidence === 'high' &&
-        (kind === 'done' || (kind === 'changed' && candidate.change?.status === 'cancelled'));
+      // Only a verdict the judge wrote is applied silently. A candidate queued before the judge existed
+      // (a lexical word match, no `judge:` reason) went through the old risk gate, which is gone: ask.
+      const confident = candidate.confidence === 'high' && candidate.reason.startsWith('judge:');
+
+      // A done/cancel would cascade to subtasks, and undo cannot restore them. A parent's completion is
+      // asked about; a parent's cancellation is left alone (the confirm item can only complete it).
+      const cancels = kind === 'changed' && candidate.change?.status === 'cancelled';
+      const settles = confident && (kind === 'done' || cancels);
       if (settles && (await hasSubtasks(task.id))) {
+        if (cancels) {
+          ctx.log.info({ taskId: task.id }, 'task-completion-from-sent: cancellation of a task with subtasks left for the principal');
+          skipped += 1;
+          delete remaining[candidate.taskId];
+          continue;
+        }
         digestAdds.push({
           kind: 'confirm',
           taskId: task.id,
@@ -183,7 +203,7 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
       }
 
       // Routing: a confident verdict is applied (no risk gate); anything less is asked about.
-      if (candidate.confidence === 'high' && kind === 'changed' && candidate.change) {
+      if (confident && kind === 'changed' && candidate.change) {
         const change: TaskChange = { ...candidate.change };
         // A pending wake belongs to Curia's own follow-up; moving a principal task's wake is not ours to do.
         if (task.owner !== 'curia') delete change.wakeAt;
@@ -194,11 +214,12 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
         }
         const priorWake = change.wakeAt !== undefined ? await pendingWake(task.id) : null;
         // Already applied (a retry after the queue clear failed): consume without a second progress note.
+        const priorDue = isoOrNull(task.dueAt);
         const alreadyApplied =
           change.status === undefined &&
           (change.description === undefined || change.description === task.description) &&
           (change.dueAt === undefined ||
-            (change.dueAt === null ? task.dueAt === null : task.dueAt !== null && Date.parse(task.dueAt) === Date.parse(change.dueAt))) &&
+            (change.dueAt === null ? priorDue === null : priorDue !== null && Date.parse(priorDue) === Date.parse(change.dueAt))) &&
           (change.wakeAt === undefined || (priorWake !== null && Date.parse(priorWake) === Date.parse(change.wakeAt)));
         if (alreadyApplied) {
           skipped += 1;
@@ -208,7 +229,7 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
         const before: TaskSnapshot = {
           status: task.status,
           description: task.description ?? null,
-          dueAt: task.dueAt ?? null,
+          dueAt: priorDue,
           wakeAt: priorWake,
         };
         digestAdds.push({
@@ -231,7 +252,7 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
           },
           progressNote: `Updated from sent mail "${candidate.subject}" (${sentDate}): ${why ?? candidate.reason}`,
         });
-      } else if (candidate.confidence === 'high' && kind === 'done') {
+      } else if (confident && kind === 'done') {
         // Durable-undo-before-complete (Finding 6): record the undo note and the pending
         // completion here, but do NOT call completeTask and do NOT delete the candidate from
         // `remaining` yet. Both happen only in the second pass below, after the digest write

@@ -784,7 +784,9 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
         try {
           const full = await client.getMessage(msg.id);
           sentBody = htmlToPlainText(full.body) || full.snippet || sentBody;
-          fetchedBodies.set(msg.id, sentBody);
+          // The judge gets only what the principal wrote: cut at the first quoted block before converting,
+          // as the voice sample does, so quoted outside text with no "On … wrote:" header is dropped.
+          fetchedBodies.set(msg.id, htmlToPlainText(full.body.split(/<blockquote/i)[0] ?? '') || sentBody);
           // Only persist the diff and count the match once the full body is in hand — a diff
           // built from the truncated snippet would poison the voice proposal and, once written +
           // watermark-advanced, never be repaired.
@@ -908,7 +910,9 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
       const judged = await Promise.all(chunks.map(async (chunk, chunkIndex) => {
         const prompt = buildSentJudgePrompt(
           chunk.map(({ msg, hintIds }) => ({
-            subject: msg.subject,
+            // A reply's subject is whatever the outside sender wrote: leave it out so it cannot steer a
+            // silently applied verdict. The body is the principal's own text.
+            subject: /^\s*(re|fwd?)\s*:/i.test(msg.subject) ? '(reply)' : msg.subject,
             recipients: [...msg.to, ...msg.cc].map((p) => p.email),
             // Quoted history and forwards are other people's words: keep only what the principal
             // wrote, so text injected into a quoted reply cannot steer an applied verdict.
@@ -1009,7 +1013,9 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     // of the cap): a gone-draft ref whose cleanup failed or timed out last run is dropped now, with
     // no second question. The ask guard must not decide whether the cleanup is retried.
     // Not while the send ledger is unreadable either: a draft Curia sent would look deleted.
-    const scanTasks = truncated || ledgerUnreadable ? [] : [
+    // Not after a failed judge either: the held watermark retries the same mail, and a task already asked
+    // about (or a draft ref already dropped) would make that retry skip the send.
+    const scanTasks = truncated || ledgerUnreadable || !judgeOk ? [] : [
       ...activeTasks.filter((t) => !alreadyAskedTaskIds.has(t.id)),
       ...activeTasks.filter((t) => alreadyAskedTaskIds.has(t.id)),
     ];
