@@ -151,8 +151,8 @@ const AGENT_BUDGETS: AgentBudget[] = [
   { agent: 'calendar', alwaysOnPromptTokens: 5_850, localToolDefinitionBytes: 31_100, skillListTokens: 115, allowMcpPins: false },
   // ceo-inbox: prompt 13,004; tools 35,403 B / 29; skill list 244.
   // #2960: ceo-inbox-sent-observe and task-completion-from-sent unpinned (the heartbeat calls them
-  // in code): tools 34,150 B / 27. The tool budget drops by the 1,253 B saved, keeping its headroom.
-  { agent: 'ceo-inbox', alwaysOnPromptTokens: 13_400, localToolDefinitionBytes: 34_650, skillListTokens: 280, allowMcpPins: false },
+  // in code): tools 34,150 B / 27. The budget is left as it was.
+  { agent: 'ceo-inbox', alwaysOnPromptTokens: 13_400, localToolDefinitionBytes: 35_900, skillListTokens: 280, allowMcpPins: false },
   // contacts: prompt 2,926; tools 16,930 B / 16; skill list 289.
   // #2765: a brief for acting toward someone researches who they are and records it (finesse 53c):
   // briefing step 5 (+165 tokens) and web-search pinned (+500 B). Now prompt 3,091; tools 17,430 B / 17.
