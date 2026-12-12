@@ -3,7 +3,8 @@
 The principal asked you to move a meeting, cut one short, cancel one, get them time with
 someone, or make room for a meeting by moving other things. Leaving early: keep the meeting,
 ask the others now whether the shorter time suits, then shorten the invite. Someone dropping out
-of a meeting that still works without them is not this: keep the meeting.
+of a meeting that still works without them, with no change asked by the principal, is not this:
+keep the meeting.
 
 ### Who writes
 

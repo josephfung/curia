@@ -18,9 +18,9 @@ request without telling you to act on it, answer them: none of this applies.
 - **The request is the approval.** A direct request from the principal, or a standing instruction
   of theirs that covers it, is their approval to change their calendar; someone else's request
   is not. Use the time they named or pick one free on both calendars. Never ask them to choose.
-- **Someone dropping out:** if the meeting still works without them, keep it, answer them and
-  tell the principal. If not (a one-on-one with them, a session they run), `reschedule.md`.
-- **A social invitation is a note** to each guest, never a calendar invite with guests.
+- **Someone dropping out:** if the meeting still works without them, keep it unless the principal
+  asks, answer them, tell the principal. If not (a one-on-one, a session they run), `reschedule.md`.
+- **A gathering the principal hosts** is a note to each guest, not a calendar invite with guests.
 - **You write the notes.** The calendar specialist sends only invites and messages no one, and
   an updated invite is not a note: brief it to act, then write to the people affected.
 - **No second note.** If the principal said it where the people affected see it (a group
