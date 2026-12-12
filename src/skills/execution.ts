@@ -963,6 +963,8 @@ export class ExecutionLayer {
     skipSecretRedaction: boolean,
     options: InvokeOptions | undefined,
     log: Logger,
+    /** Receives the full sanitized result when the return value is a preview of it. */
+    full: { data?: unknown },
   ): Promise<unknown> {
     const isDocRead = toolName === 'doc-read';
     const saveEligible = options?.canReadSavedOutputs === true
@@ -988,10 +990,16 @@ export class ExecutionLayer {
       if (inline.length <= inlineMax) return sanitized;
       const fields = (sanitized !== null && typeof sanitized === 'object' ? sanitized : {}) as Record<string, unknown>;
       const inputOffset = (input as { offset?: unknown } | null)?.offset;
-      return documentHeadWithPointer(fields, typeof inputOffset === 'number' ? inputOffset : undefined, inlineMax);
+      full.data = sanitized;
+      return documentHeadWithPointer(fields, typeof inputOffset === 'number' ? inputOffset : undefined, inlineMax, this.skillOutputMaxLength);
     }
 
-    if (inline.length < this.skillOutputSaveThreshold) return sanitized;
+    // Below the threshold nothing is saved, and maxLength must still cap what is inlined.
+    if (inline.length < this.skillOutputSaveThreshold) {
+      return inline.length <= this.skillOutputMaxLength
+        ? sanitized
+        : this.capOutput(toolName, data, skipSecretRedaction, log);
+    }
 
     const saved = savedForm(sanitized, isString);
     let ref: Awaited<ReturnType<typeof saveToolOutput>>;
@@ -1014,9 +1022,9 @@ export class ExecutionLayer {
       return this.capOutput(toolName, data, skipSecretRedaction, log);
     }
     if (inline.length <= inlineMax) return sanitized;
-    return isString
-      ? stringHeadWithPointer(saved.text, ref, inlineMax)
-      : objectHeadWithPointer(saved.text, ref, inlineMax);
+    if (isString) return stringHeadWithPointer(saved.text, ref, inlineMax);
+    full.data = sanitized;
+    return objectHeadWithPointer(saved.text, ref, inlineMax, sanitized);
   }
 
   /**
@@ -3725,6 +3733,7 @@ export class ExecutionLayer {
       // would otherwise be falsely redacted). Tag-stripping and truncation still apply.
       const skipSecretRedaction = manifest.skip_secret_redaction === true;
       if (result.success && (typeof result.data === 'string' || (result.data !== null && result.data !== undefined))) {
+        const full: { data?: unknown } = {};
         const data = await this.shapeSuccessOutput(
           toolName,
           manifest.sensitivity === 'elevated',
@@ -3733,8 +3742,9 @@ export class ExecutionLayer {
           skipSecretRedaction,
           options,
           skillLogger,
+          full,
         );
-        return { success: true, data };
+        return { success: true, data, ...(full.data !== undefined ? { runtimeData: full.data } : {}) };
       }
 
       // Handler returned { success: false, error } directly (did not throw).

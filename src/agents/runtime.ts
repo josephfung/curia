@@ -3409,6 +3409,15 @@ export class AgentRuntime {
           }
           const durationMs = Date.now() - startTime;
 
+          // A large result reaches the model (and the audit row) as a head-plus-pointer
+          // preview (#2877). Everything below that reads the result (provenance, skill
+          // activation, delegation parsing) reads the full sanitized one.
+          let previewData: { value: unknown } | undefined;
+          if (result.success && result.runtimeData !== undefined) {
+            previewData = { value: result.data };
+            result = { success: true, data: result.runtimeData };
+          }
+
           // An already_in_flight refusal (#1858) did not dispatch: queue its brief for a later
           // wake and stamp whether that worked as `queued`, which the refusal's next_step
           // branches on, so the model never promises a run that was not saved. Done here,
@@ -3477,7 +3486,7 @@ export class AgentRuntime {
             agentId,
             conversationId,
             toolName: toolCall.name,
-            result,
+            result: previewData ? { success: true, data: previewData.value } : result,
             durationMs,
             parentEventId: invokeEvent.id,
             routingTaskId,
@@ -3981,7 +3990,10 @@ export class AgentRuntime {
             }
 
             const resultContent = toolResultOverride
-              ?? (typeof result.data === 'string' ? result.data : JSON.stringify(result.data));
+              ?? (() => {
+                const modelData = previewData ? previewData.value : result.data;
+                return typeof modelData === 'string' ? modelData : JSON.stringify(modelData);
+              })();
             // Best effort: a recording failure only means a later contact write is refused
             // and the agent asks again. It must not turn this successful call into an error.
             try {

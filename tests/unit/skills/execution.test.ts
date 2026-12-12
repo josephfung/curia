@@ -841,6 +841,33 @@ describe('ExecutionLayer', () => {
       expect(saved.body.split('\n').some((line) => line.trim() === 'paragraph 300 lorem ipsum')).toBe(true);
     });
 
+    it('hands the runtime the full result beside the preview, and keeps the mailbox for the audit', async () => {
+      const messages = Array.from({ length: 40 }, (_, i) => ({ id: `m${i}`, mailbox: 'box-1', from: 'a@b.test', body: words(100) }));
+      registry.register(makeManifest({ name: 'inbox-big' }), { execute: async () => ({ success: true, data: { mailbox: 'box-1', messages } }) });
+      const result = await layer(makeDocsRepo()).invoke('inbox-big', {}, undefined, readable);
+      if (!result.success) throw new Error(result.error);
+      const preview = result.data as { saved_output: unknown; head: string; mailbox: string; messages: unknown };
+      expect(preview.saved_output).toBeDefined();
+      expect(preview.mailbox).toBe('box-1');
+      expect(preview.messages).toEqual([{ mailbox: 'box-1' }]);
+      // The structured result is what provenance and skill activation read.
+      expect((result as { runtimeData: { messages: unknown[] } }).runtimeData.messages).toHaveLength(40);
+    });
+
+    it('still caps an unsaved result at maxLength when saveThreshold is above it', async () => {
+      registry.register(makeManifest({ name: 'mid-skill' }), { execute: async () => ({ success: true, data: words(7_000) }) });
+      const exec = new ExecutionLayer(registry, logger, {
+        workingDocsRepo: makeDocsRepo(),
+        skillOutputSaveThreshold: 8_000,
+        skillOutputInlineMaxLength: 40_000,
+        skillOutputMaxLength: 5_000,
+      });
+      const result = await exec.invoke('mid-skill', {}, undefined, readable);
+      if (!result.success) throw new Error(result.error);
+      expect((result.data as string).length).toBeLessThan(5_100);
+      expect(result.data as string).toContain('[truncated');
+    });
+
     it('does not save results under saveThreshold, failed results, document reads, or for an agent without doc-read', async () => {
       const create = vi.fn(async (params: { path: string }) => ({ path: params.path }));
       const exec = layer(makeDocsRepo(create));

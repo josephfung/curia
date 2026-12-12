@@ -1,7 +1,9 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import pino from 'pino';
+import * as yaml from 'js-yaml';
 import {
   SAVED_OUTPUT_MAX_CHARS,
+  documentHeadWithPointer,
   objectHeadWithPointer,
   saveToolOutput,
   savedOutputFolder,
@@ -54,6 +56,44 @@ describe('saved tool outputs (#2877)', () => {
     expect(minified.wrappedAt).toBe(4_000);
     expect(minified.text.split('\n').every((line) => line.length <= 4_000)).toBe(true);
     expect(minified.text.replace(/\n/g, '')).toBe(`<div>${'a b '.repeat(3_000)}</div>`);
+  });
+
+  it('wraps long string leaves before dumping, so the saved YAML still parses', () => {
+    const doc = { body: 'word '.repeat(3_000), items: ['x'.repeat(10) + ' ' + 'y '.repeat(3_000)] };
+    const form = savedForm(doc, false);
+    expect(form.wrappedAt).toBe(4_000);
+    expect(form.text.split('\n').every((line) => line.length <= 4_100)).toBe(true);
+    const parsed = yaml.load(form.text) as typeof doc;
+    expect(parsed.body.replace(/\n/g, '')).toBe(doc.body);
+    expect(parsed.items[0]!.replace(/\n/g, '')).toBe(doc.items[0]);
+  });
+
+  it('never cuts a surrogate pair, in a head or a wrapped line', () => {
+    const ref = { path: '/scratch/c/tool-output/x.md', total_chars: 100, total_lines: 1 };
+    // Boundary at 5 falls between the two halves of the emoji at index 4.
+    const head = stringHeadWithPointer('abcd😀tail', ref, 5);
+    expect(head.startsWith('abcd\n\n[Showing the first 4 of')).toBe(true);
+    expect(objectHeadWithPointer('abcd😀tail', ref, 5).head).toBe('abcd');
+    const wrapped = savedForm('😀'.repeat(4_000), true).text.split('\n');
+    expect(wrapped.length).toBe(2);
+    expect(wrapped.every((line) => !/[\ud800-\udbff]$/.test(line) && !/^[\udc00-\udfff]/.test(line))).toBe(true);
+    expect(wrapped.join('')).toBe('😀'.repeat(4_000));
+  });
+
+  it('a doc-read of one line longer than the head still advances', () => {
+    const long = 'w '.repeat(300); // 600 chars on one line, then more lines
+    const first = documentHeadWithPointer({ path: '/p.md', body: `${long}\nnext line`, total_lines: 2 }, undefined, 100, 1_000) as {
+      head: string; document_pointer: { next_offset: number };
+    };
+    // The wider cut reaches the next line, so the cursor moves past the long one.
+    expect(first.head).toBe(`${long}\nnext line`);
+    expect(first.document_pointer.next_offset).toBe(2);
+    const tooLong = documentHeadWithPointer({ path: '/p.md', content: long, total_lines: 5 }, 3, 100, 200) as {
+      head: string; document_pointer: { next_offset: number; note: string };
+    };
+    expect(tooLong.head).toHaveLength(200);
+    expect(tooLong.document_pointer.next_offset).toBe(4);
+    expect(tooLong.document_pointer.note).toContain('very long line');
   });
 
   it('caps the saved copy and says so', async () => {

@@ -60,16 +60,57 @@ export interface SavedForm {
   wrappedAt?: number;
 }
 
+/** End index for a cut of `text` at `end` that never leaves half a surrogate pair behind. */
+function safeCut(text: string, end: number): number {
+  if (end <= 0 || end >= text.length) return Math.min(Math.max(end, 0), text.length);
+  const last = text.charCodeAt(end - 1);
+  return last >= 0xd800 && last <= 0xdbff && end > 1 ? end - 1 : end;
+}
+
+/** `text` cut to at most `max` UTF-16 code units, on a character boundary. */
+export function cutText(text: string, max: number): string {
+  return text.slice(0, safeCut(text, max));
+}
+
+/** Pieces of at most SAVED_LINE_MAX_CHARS code units, none starting or ending inside a pair. */
+function splitLongLine(line: string): string[] {
+  const parts: string[] = [];
+  let start = 0;
+  while (start < line.length) {
+    // SAVED_LINE_MAX_CHARS >= 2, so the cut always moves forward.
+    const end = safeCut(line, Math.min(start + SAVED_LINE_MAX_CHARS, line.length));
+    parts.push(line.slice(start, end));
+    start = end;
+  }
+  return parts;
+}
+
 function wrapLongLines(text: string): { text: string; wrapped: boolean } {
   let wrapped = false;
   const lines = text.split('\n').flatMap((line) => {
     if (line.length <= SAVED_LINE_MAX_CHARS) return [line];
     wrapped = true;
-    const parts: string[] = [];
-    for (let i = 0; i < line.length; i += SAVED_LINE_MAX_CHARS) parts.push(line.slice(i, i + SAVED_LINE_MAX_CHARS));
-    return parts;
+    return splitLongLine(line);
   });
   return { text: wrapped ? lines.join('\n') : text, wrapped };
+}
+
+/**
+ * Copy of an object with every long string leaf broken into lines, so the YAML dump
+ * stays parseable: breaking the dumped text would end block scalars early. A string
+ * with a line longer than the limit is rewritten; the rest is untouched.
+ */
+function wrapStringLeaves(value: unknown, state: { wrapped: boolean }): unknown {
+  if (typeof value === 'string') {
+    const wrappedText = wrapLongLines(value);
+    if (wrappedText.wrapped) state.wrapped = true;
+    return wrappedText.text;
+  }
+  if (Array.isArray(value)) return value.map((item) => wrapStringLeaves(item, state));
+  if (value !== null && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, wrapStringLeaves(item, state)]));
+  }
+  return value;
 }
 
 /**
@@ -78,11 +119,13 @@ function wrapLongLines(text: string): { text: string; wrapped: boolean } {
  * that offset/limit cannot step through. YAML keeps them as block scalars.
  */
 export function savedForm(sanitized: unknown, isString: boolean): SavedForm {
-  const raw = isString
-    ? sanitized as string
-    : yaml.dump(sanitized, { lineWidth: -1, noRefs: true, skipInvalid: true });
-  const { text, wrapped } = wrapLongLines(raw);
-  return { text, format: isString ? 'text' : 'yaml', ...(wrapped ? { wrappedAt: SAVED_LINE_MAX_CHARS } : {}) };
+  if (isString) {
+    const { text, wrapped } = wrapLongLines(sanitized as string);
+    return { text, format: 'text', ...(wrapped ? { wrappedAt: SAVED_LINE_MAX_CHARS } : {}) };
+  }
+  const state = { wrapped: false };
+  const text = yaml.dump(wrapStringLeaves(sanitized, state), { lineWidth: -1, noRefs: true, skipInvalid: true });
+  return { text, format: 'yaml', ...(state.wrapped ? { wrappedAt: SAVED_LINE_MAX_CHARS } : {}) };
 }
 
 /** Input fields that name what a call fetched, most specific first. */
@@ -149,7 +192,7 @@ export async function saveToolOutput(
   const size = textSize(full);
   const cut = full.length > SAVED_OUTPUT_MAX_CHARS;
   const body = cut
-    ? `${full.slice(0, SAVED_OUTPUT_MAX_CHARS)}\n[saved copy cut at ${SAVED_OUTPUT_MAX_CHARS} characters of ${size.total_chars}]`
+    ? `${cutText(full, SAVED_OUTPUT_MAX_CHARS)}\n[saved copy cut at ${SAVED_OUTPUT_MAX_CHARS} characters of ${size.total_chars}]`
     : full;
   const path = `${savedOutputFolder(params.conversationId)}${utcStamp(now)}-${safeSegment(params.toolName)}-${randomBytes(3).toString('hex')}.md`;
 
@@ -211,8 +254,29 @@ function readMoreNote(path: string, nextOffset: number, savedChars?: number): st
 
 /** A string result cut to `inlineMaxLength`, with a trailing pointer to the saved copy. */
 export function stringHeadWithPointer(text: string, ref: SavedOutputRef, inlineMaxLength: number): string {
-  const head = text.slice(0, inlineMaxLength);
+  const head = cutText(text, inlineMaxLength);
   return `${head}\n\n[Showing the first ${head.length} of ${ref.total_chars} characters (${ref.total_lines} lines). Full output saved to ${ref.path}. ${readMoreNote(ref.path, nextOffsetAfterHead(head), ref.saved_chars)}]`;
+}
+
+/**
+ * The mailbox ids of a result, in the two places the tool.result audit reads them
+ * (`data.mailbox`, `data.messages[*].mailbox`; AuditLogRepo mailbox attribution, #2475),
+ * so a preview keeps attributing the call to its mailbox.
+ */
+function mailboxAttribution(sanitized: unknown): { mailbox?: string; messages?: Array<{ mailbox: string }> } {
+  if (sanitized === null || typeof sanitized !== 'object' || Array.isArray(sanitized)) return {};
+  const fields = sanitized as Record<string, unknown>;
+  const ids = new Set<string>();
+  if (Array.isArray(fields['messages'])) {
+    for (const message of fields['messages'] as unknown[]) {
+      const id = message !== null && typeof message === 'object' ? (message as Record<string, unknown>)['mailbox'] : undefined;
+      if (typeof id === 'string') ids.add(id);
+    }
+  }
+  return {
+    ...(typeof fields['mailbox'] === 'string' ? { mailbox: fields['mailbox'] } : {}),
+    ...(ids.size > 0 ? { messages: [...ids].map((mailbox) => ({ mailbox })) } : {}),
+  };
 }
 
 /** An object result too large to inline, as a pointer plus the head of its saved YAML. */
@@ -220,9 +284,11 @@ export function objectHeadWithPointer(
   savedText: string,
   ref: SavedOutputRef,
   inlineMaxLength: number,
-): { saved_output: { path: string; total_chars: number; total_lines: number; note: string }; head: string } {
-  const head = savedText.slice(0, inlineMaxLength);
+  sanitized?: unknown,
+): { saved_output: { path: string; total_chars: number; total_lines: number; note: string }; head: string; mailbox?: string; messages?: Array<{ mailbox: string }> } {
+  const head = cutText(savedText, inlineMaxLength);
   return {
+    ...mailboxAttribution(sanitized),
     saved_output: {
       path: ref.path,
       total_chars: ref.total_chars,
@@ -241,20 +307,27 @@ export function documentHeadWithPointer(
   fields: Record<string, unknown>,
   inputOffset: number | undefined,
   inlineMaxLength: number,
+  maxLength: number = inlineMaxLength,
 ): Record<string, unknown> {
   const path = typeof fields['path'] === 'string' ? fields['path'] : '';
   const isSection = typeof fields['section'] === 'string';
   const text = typeof fields['content'] === 'string'
     ? fields['content']
     : typeof fields['body'] === 'string' ? fields['body'] : JSON.stringify(fields);
-  const head = text.slice(0, inlineMaxLength);
+  let head = cutText(text, inlineMaxLength);
+  // The first line alone is longer than the head: a continuation by line would repeat this
+  // head forever. Give that read the wider maxLength cut, and skip the line if it still doesn't fit.
+  const firstLineTooLong = !head.includes('\n') && head.length < text.length;
+  if (firstLineTooLong) head = cutText(text, maxLength);
   const bodyLines = typeof fields['total_lines'] === 'number'
     ? fields['total_lines']
     : typeof fields['body'] === 'string' ? textSize(fields['body']).total_lines : undefined;
   // A range read starts at its offset; a whole-body read at line 1. A section has no body
   // line numbers, so it gets no next_offset.
   const start = typeof fields['content'] === 'string' ? (inputOffset ?? 1) : 1;
-  const nextOffset = isSection ? undefined : start + textSize(head).total_lines - 1;
+  const headLines = textSize(head).total_lines;
+  const lineCut = firstLineTooLong && headLines === 1 && head.length < text.length;
+  const nextOffset = isSection ? undefined : start + (lineCut ? 1 : headLines - 1);
   return {
     found: true,
     document_pointer: {
@@ -262,7 +335,7 @@ export function documentHeadWithPointer(
       ...(bodyLines !== undefined ? { total_lines: bodyLines } : {}),
       ...(nextOffset !== undefined ? { next_offset: nextOffset } : {}),
       note: nextOffset !== undefined
-        ? `head holds the first ${head.length} characters. Continue with doc-read offset ${nextOffset} and a smaller limit, not the whole document again.`
+        ? `head holds the first ${head.length} characters${lineCut ? ' of one very long line; the rest of that line is not shown (doc-search can find text in it)' : ''}. Continue with doc-read offset ${nextOffset} and a smaller limit, not the whole document again.`
         : `head holds the first ${head.length} characters of the section. Read the rest with doc-read offset/limit over the body.`,
     },
     head,
