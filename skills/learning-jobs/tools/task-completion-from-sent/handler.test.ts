@@ -1149,6 +1149,17 @@ describe('TaskCompletionFromSentHandler — fix round 1 (#2960)', () => {
     expect(digestOf()[T2]).toMatchObject({ kind: 'change-undo', before: expect.anything() });
   });
 
+  it('a confident done on a parent task after an applied change is still asked about, not lost', async () => {
+    const ctx = makeCtx();
+    queue(ctx, T2, { ...CHANGE, change: { dueAt: '2026-12-20T17:00:00.000Z' } });
+    await handler.execute(ctx);
+    expect(digestOf(ctx)[T2].kind).toBe('change-undo');
+    queue(ctx, T2, { messageId: 'm2', confidence: 'high', reason: 'judge:done: x', sentAt: '2026-12-09T15:00:00.000Z', subject: 'S', recipients: ['a@example.com'], taskTitle: 'Plan AGM' });
+    await handler.execute(ctx);
+    expect(ctx.__completed).toEqual([]);
+    expect(digestOf(ctx)[T2].kind).toBe('confirm');
+  });
+
   it('still applies a due-date-only change to a parent task', async () => {
     const ctx = makeCtx();
     queue(ctx, T2, { ...CHANGE, change: { dueAt: '2026-12-20T17:00:00.000Z' } });

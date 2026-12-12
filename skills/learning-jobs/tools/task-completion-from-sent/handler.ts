@@ -158,6 +158,8 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
     let queuedConfirm = 0;
     let skipped = 0;
     const digestAdds: CompletionDigestItem[] = [];
+    // Tasks whose confirm is a low-confidence prompt (e.g. draft-gone): it yields to a live change-undo.
+    const weakConfirms = new Set<string>();
     // Pending auto-completions: populated by the loop below but NOT yet applied — completeTask
     // only runs in the second pass after the digest write (carrying these tasks' undo notes) is
     // confirmed durable. See the big comment above the digest write for why.
@@ -312,6 +314,7 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
           taskTitle: title,
           note: composeConfirmNote({ taskTitle: title, recipient, reason: candidate.reason }),
         });
+        if (candidate.confidence !== 'high') weakConfirms.add(task.id);
         delete remaining[candidate.taskId];
         queuedConfirm += 1;
       }
@@ -372,9 +375,10 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
         // The same send must be the source: a later send with an equal patch, after the principal moved
         // the task by hand, is a new change and snapshots the task as it stands then.
         const prior = digestMap[item.taskId];
-        // A confirm prompt (e.g. a draft-gone verdict raised later) must not replace a live
-        // change-undo item: that would drop the `before` snapshot of a silent change.
-        if (item.kind === 'confirm' && prior?.kind === 'change-undo') continue;
+        // A low-confidence confirm (e.g. draft-gone) must not replace a live change-undo item: that
+        // would drop the `before` snapshot of a silent change. A confident verdict's confirm (a done
+        // on a parent task) is written: the principal must be asked, and it is never raised again.
+        if (item.kind === 'confirm' && prior?.kind === 'change-undo' && weakConfirms.has(item.taskId)) continue;
         const keepPrior =
           item.kind === 'change-undo' &&
           prior?.kind === 'change-undo' &&

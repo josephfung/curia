@@ -199,6 +199,17 @@ export class ResolveLearningDigestHandler implements ToolHandler {
       };
     }
 
+    // The change may still be queued (the completion job applies it, then clears the queue; a failed
+    // clear leaves it). Retire that exact verdict (this task, this send) in every mailbox BEFORE touching
+    // the task, or a failure here would leave a window where the next run applies it again over the undo.
+    // A failure leaves the task untouched and keeps the digest item, so a retry covers it.
+    if (item.messageId !== undefined && !(await this.retireQueuedChange(ctx, store, taskId, item.messageId))) {
+      return {
+        success: false,
+        error: `Task ${taskId} could not be restored: its queued change could not be retired (transient) — retry to undo.`,
+      };
+    }
+
     const note = 'Undid the change made from sent mail';
     // A replay after a soft-rejected clear finds the task already reopened: skip the reopen then.
     let reopenedHere = false;
@@ -225,16 +236,6 @@ export class ResolveLearningDigestHandler implements ToolHandler {
       return {
         success: false,
         error: `${reopenedHere ? `Task ${taskId} was already reopened, but restoring` : 'Restoring'} its previous values failed (${reason}); the digest item is kept — retry.`,
-      };
-    }
-
-    // The change may still be queued (the completion job applies it, then clears the queue; a failed
-    // clear leaves it). Retire that exact verdict (this task, this send) in every mailbox, or the next
-    // run would apply it again over the undo. A failure keeps the digest item so a retry covers it.
-    if (item.messageId !== undefined && !(await this.retireQueuedChange(ctx, store, taskId, item.messageId))) {
-      return {
-        success: false,
-        error: `Task ${taskId} was restored, but its queued change could not be retired (transient) and could be applied again — retry to finish the undo.`,
       };
     }
 
@@ -506,6 +507,15 @@ export class ResolveLearningDigestHandler implements ToolHandler {
       if (!task) {
         return { success: false, error: `Task ${taskId} not found; cannot undo completion` };
       }
+      // A done verdict may still be queued (its queue clear soft-rejected): retire it BEFORE reopening, or
+      // a failed retire would leave the reopened task open for the next run to complete again. The retire
+      // is idempotent, so a replay on an already-open task works. A failure leaves the task and item as-is.
+      if (item.messageId !== undefined && !(await this.retireQueuedChange(ctx, store, taskId, item.messageId))) {
+        return {
+          success: false,
+          error: `Task ${taskId} could not be reopened: its queued completion could not be retired (transient) — retry to undo.`,
+        };
+      }
       if (task.status === 'done') {
         const reopened = await ctx.taskRepo.reopenTask(
           taskId,
@@ -523,14 +533,6 @@ export class ResolveLearningDigestHandler implements ToolHandler {
         return {
           success: false,
           error: `Task ${taskId} is '${task.status}', not done; cannot undo completion`,
-        };
-      }
-      // A done verdict may still be queued (its queue clear soft-rejected): retire it, or the next
-      // run would complete the reopened task again. A failure keeps the item so a retry covers it.
-      if (item.messageId !== undefined && !(await this.retireQueuedChange(ctx, store, taskId, item.messageId))) {
-        return {
-          success: false,
-          error: `Task ${taskId} was reopened, but its queued completion could not be retired (transient) and could be applied again — retry to finish the undo.`,
         };
       }
       // status is 'done' (just reopened) or 'open' (already reopened) — clear the digest item. A
