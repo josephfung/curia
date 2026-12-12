@@ -1136,6 +1136,19 @@ describe('TaskCompletionFromSentHandler — fix round 1 (#2960)', () => {
     expect(ctx.taskRepo!.updateTask).toHaveBeenCalledWith(T1, expect.objectContaining({ dueAt: new Date('2026-12-20T17:00:00.000Z') }), 'ceo-inbox', expect.anything());
   });
 
+  it('a later draft-gone confirm never replaces the change-undo item of an applied change', async () => {
+    const ctx = makeCtx();
+    queue(ctx, T2, { ...CHANGE, change: { dueAt: '2026-12-20T17:00:00.000Z' } });
+    await handler.execute(ctx);
+    const digestKey = 'completion_digest';
+    const digestOf = () => JSON.parse([...ctx.__mem.__values.entries()].find(([k]) => k.includes(digestKey) && !k.includes('high_water'))![1]) as Record<string, { kind: string; before?: unknown }>;
+    expect(digestOf()[T2]).toMatchObject({ kind: 'change-undo' });
+    // A second run: the task's draft is gone, so a low-confidence confirm candidate arrives for it.
+    queue(ctx, T2, { ...CANDIDATE_MAP[T1]!, kind: undefined, confidence: 'low', reason: 'draft-gone' });
+    await handler.execute(ctx);
+    expect(digestOf()[T2]).toMatchObject({ kind: 'change-undo', before: expect.anything() });
+  });
+
   it('still applies a due-date-only change to a parent task', async () => {
     const ctx = makeCtx();
     queue(ctx, T2, { ...CHANGE, change: { dueAt: '2026-12-20T17:00:00.000Z' } });

@@ -295,6 +295,8 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
           taskId: task.id,
           taskTitle: title,
           note: composeUndoNote({ taskTitle: title, recipient, sentAt: candidate.sentAt }),
+          // The send this completion came from, so "undo" can retire a verdict still queued for it.
+          messageId: candidate.messageId,
         });
         toAutoComplete.push({
           taskId: task.id,
@@ -370,6 +372,9 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
         // The same send must be the source: a later send with an equal patch, after the principal moved
         // the task by hand, is a new change and snapshots the task as it stands then.
         const prior = digestMap[item.taskId];
+        // A confirm prompt (e.g. a draft-gone verdict raised later) must not replace a live
+        // change-undo item: that would drop the `before` snapshot of a silent change.
+        if (item.kind === 'confirm' && prior?.kind === 'change-undo') continue;
         const keepPrior =
           item.kind === 'change-undo' &&
           prior?.kind === 'change-undo' &&
