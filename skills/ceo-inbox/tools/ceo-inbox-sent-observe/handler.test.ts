@@ -100,6 +100,12 @@ function makeEntityMemory(seed: Record<string, string> = {}): EntityMemory & {
       return { stored: true, action: 'created' as const };
     }),
     createEntity: vi.fn(async () => ({ entity: anchorNode, created: true })),
+    // Sent-mail facts (#2960) resolve or create their entity, then store against it.
+    resolveOrCreate: vi.fn(async (opts: { label: string; type: string }) => ({
+      kind: 'created' as const,
+      node: { id: `node-${opts.label}`, type: opts.type },
+    })),
+    resetRateLimit: vi.fn(),
   } as unknown as EntityMemory & { __values: Map<string, string> };
 }
 
@@ -132,6 +138,10 @@ function buildCtx(overrides: {
   force?: boolean;
   nowMs?: number;
   infraLlm?: InfraLlm;
+  /** Answers each sent-facts prompt (#2960); default: no facts for any send. */
+  facts?: (prompt: string) => string;
+  /** Pass `infraLlm` through untouched (facts prompts reach it), or leave infraLlm out when unset. */
+  rawInfraLlm?: boolean;
   withActionLogRepo?: boolean;
   /** Live mailboxes for the registry stub (default: one migrated mailbox `work`). Grant is `grant-<id>`. */
   mailboxes?: ReturnType<typeof mailboxView>[];
@@ -144,6 +154,7 @@ function buildCtx(overrides: {
   __docs: Map<string, { path: string; type: string; frontmatter: Record<string, unknown>; body: string; version: number }>;
   __published: Array<{ type: string; payload: Record<string, unknown> }>;
   __actionLog: ActionLogInsert[];
+  __factPrompts: string[];
 } {
   // A mailbox with no watermark seeds one and reads nothing (#2960), so every mailbox starts with a
   // stored one before the fixtures' dates, unless the test seeds its own or opts out.
@@ -164,6 +175,7 @@ function buildCtx(overrides: {
   );
   const published: Array<{ type: string; payload: Record<string, unknown> }> = [];
   const actionLog: ActionLogInsert[] = [];
+  const factPrompts: string[] = [];
 
   const workingDocs = {
     listByPrefix: vi.fn(async (prefix: string) =>
@@ -262,7 +274,9 @@ function buildCtx(overrides: {
       error: vi.fn(),
       debug: vi.fn(),
     },
-    ...(overrides.infraLlm ? { infraLlm: overrides.infraLlm } : {}),
+    ...(overrides.rawInfraLlm
+      ? (overrides.infraLlm ? { infraLlm: overrides.infraLlm } : {})
+      : { infraLlm: withFactsStub(overrides.infraLlm, overrides.facts, factPrompts) }),
     ...(overrides.withActionLogRepo
       ? {
           actionLogRepo: {
@@ -289,6 +303,7 @@ function buildCtx(overrides: {
     __docs: docs,
     __published: published,
     __actionLog: actionLog,
+    __factPrompts: factPrompts,
   };
 
   return ctx as unknown as ToolContext & {
@@ -296,7 +311,32 @@ function buildCtx(overrides: {
     __docs: typeof docs;
     __published: typeof published;
     __actionLog: ActionLogInsert[];
+    __factPrompts: string[];
   };
+}
+
+// Sent-facts prompts (#2960) share the judge's opening line; this one is theirs alone.
+const SENT_FACTS_MARK = 'Their assistant keeps a memory of durable facts.';
+
+/** A facts answer with the given facts per send line (`S1` …), none for the rest. */
+function factsAnswer(prompt: string, per: (sendLine: string) => unknown[] = () => []): string {
+  return JSON.stringify(promptLines(prompt, 'S').map((line, i) => ({ email: `S${i + 1}`, facts: per(line) })));
+}
+
+/** Route sent-facts prompts to `facts` (default: no facts), recording them; any other prompt goes
+ *  to `inner`, or fails the call when there is none (so a run with no stub judges nothing). */
+function withFactsStub(inner: InfraLlm | undefined, facts: ((prompt: string) => string) | undefined, seen: string[]): InfraLlm {
+  return {
+    classify: inner?.classify ?? vi.fn(),
+    extract: async (prompt: string, opts?: unknown) => {
+      if (prompt.includes(SENT_FACTS_MARK)) {
+        seen.push(prompt);
+        return { ok: true as const, text: facts ? facts(prompt) : factsAnswer(prompt) };
+      }
+      if (!inner) return { ok: false as const, error: 'no infraLlm stub for this prompt' };
+      return (inner.extract as (p: string, o?: unknown) => ReturnType<InfraLlm['extract']>)(prompt, opts);
+    },
+  } as unknown as InfraLlm;
 }
 
 // Sent-judge stubs (#2960). The judge prompt lists tasks as `T<n>: …, title "<title>"…` and sends
@@ -1438,9 +1478,8 @@ describe('CeoInboxSentObserveHandler', () => {
     // The judge pair carried S1's body, not S2's.
     expect(capturedPrompt).toContain('Tuesday works for me.');
     expect(capturedPrompt).not.toContain('Different unrelated topic');
-    // Only the selected send (S1) had its full body fetched.
-    expect(mockFetch.mock.calls.some((c: unknown[]) => String(c[0]).includes('/messages/msg-s1'))).toBe(true);
-    expect(mockFetch.mock.calls.some((c: unknown[]) => String(c[0]).includes('/messages/msg-s2'))).toBe(false);
+    // The facts step reads every send's body (#2960), so both are fetched; the prompt checks above
+    // pin the pairing.
     expect((result as { data: { shadow_reconciled: number } }).data.shadow_reconciled).toBe(1);
   });
 
@@ -1921,7 +1960,10 @@ describe('CeoInboxSentObserveHandler', () => {
       const result = await handler.execute(ctx);
       expect(result.success).toBe(true);
 
-      expect(fetchedBodies).toHaveLength(MAX_JUDGE_PAIRS);
+      // The facts step reads the newest MAX_JUDGE_SENDS bodies (#2960) and shadow reconcile reuses
+      // them, so the only extra read is the oldest send's, for the first shadow. No body is read twice.
+      expect(fetchedBodies).toHaveLength(MAX_JUDGE_PAIRS + 1);
+      expect(new Set(fetchedBodies).size).toBe(fetchedBodies.length);
       expect(extract).toHaveBeenCalledTimes(Math.ceil(MAX_JUDGE_PAIRS / JUDGE_CHUNK_SIZE));
       expect(ctx.__actionLog).toHaveLength(MAX_JUDGE_PAIRS);
       const data = (result as { data: { watermark_advanced_to: number | null; shadow_deferred: number; watermark_held: boolean } }).data;
@@ -2034,6 +2076,11 @@ describe('CeoInboxSentObserveHandler', () => {
       const u = String(url);
       if (u.includes('page_token=CURSOR1')) {
         return new Response(JSON.stringify({ data: [mkMsg('m3', 1_720_000_400)] }), { status: 200 });
+      }
+      // The facts step reads each send's full body (#2960).
+      const one = /\/messages\/(m\d)(\?|$)/.exec(u);
+      if (one) {
+        return new Response(JSON.stringify({ data: { ...mkMsg(one[1]!, 1_720_000_200), body: 'body', bcc: [], labels: [] } }), { status: 200 });
       }
       if (u.includes('/messages?')) {
         return new Response(
@@ -2451,6 +2498,8 @@ describe('#2474 Curia sends from the principal mailbox are not the principal\'s 
     const own = { ...base, id: 'msg-own', thread_id: 'thread-2', subject: 'The principal wrote this', snippet: 'Hi Alice.', date: AT_SEC + 86_500 };
     mockFetch.mockImplementation(async (url: Parameters<typeof fetch>[0]) => {
       if (String(url).includes('/messages?')) return new Response(JSON.stringify({ data: [own, curia] }), { status: 200 });
+      const msg = [own, curia].find((m) => String(url).includes(`/messages/${m.id}`));
+      if (msg) return new Response(JSON.stringify({ data: { ...msg, body: msg.snippet, bcc: [], labels: [] } }), { status: 200 });
       throw new Error(`unexpected ${String(url)}`);
     });
     const { infraLlm, extract } = sentJudge(() => []);
@@ -2467,6 +2516,11 @@ describe('#2474 Curia sends from the principal mailbox are not the principal\'s 
     expect(promptLines(prompts[0]!, 'S')).toHaveLength(1);
     expect(prompts[0]).toContain('The principal wrote this');
     expect(prompts[0]).not.toContain('Curia wrote this');
+    // Nor the facts step (AC 8): Curia's own words are not the principal's facts.
+    expect(ctx.__factPrompts).toHaveLength(1);
+    expect(promptLines(ctx.__factPrompts[0]!, 'S')).toHaveLength(1);
+    expect(ctx.__factPrompts[0]).toContain('The principal wrote this');
+    expect(ctx.__factPrompts[0]).not.toContain('Curia wrote this');
   });
 
   // Voice and shadow fail open; the task loops fail closed and hold the watermark (#2960).
@@ -2496,6 +2550,7 @@ describe('#2474 Curia sends from the principal mailbox are not the principal\'s 
     const d = (result as { data: Record<string, unknown> }).data;
     expect(d).toMatchObject({ draft_matches: 1, shadow_reconciled: 1, task_candidates: 0, drafts_gone: 0, ledger_unreadable: true, watermark_held: true, watermark_advanced_to: null });
     expect(judgePrompts(extract)).toHaveLength(0);
+    expect(ctx.__factPrompts).toHaveLength(0);
     expect(ctx.__mem.__values.has(COMPLETION_CANDIDATES_KEY)).toBe(false);
     expect(mockFetch.mock.calls.some((c: unknown[]) => String(c[0]).includes('/drafts/'))).toBe(false);
     expect(ctx.log.warn).toHaveBeenCalled();
@@ -3350,5 +3405,188 @@ describe('CeoInboxSentObserveHandler task refs, judge and draft-gone (#2920, #29
     expect(data(result)).toMatchObject({ drafts_gone: 0, draft_check_failed: failed });
     expect(candidates(ctx)).toEqual({});
     expect(removeRefs).not.toHaveBeenCalled();
+  });
+});
+
+describe('CeoInboxSentObserveHandler sent facts (#2960)', () => {
+  let handler: CeoInboxSentObserveHandler;
+  let mockFetch: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    handler = new CeoInboxSentObserveHandler();
+    mockFetch = vi.spyOn(globalThis, 'fetch');
+  });
+  afterEach(() => {
+    mockFetch.mockRestore();
+  });
+
+  const OFFSITE = 'We are moving the corporate offsite to March 1.';
+  const offsiteFact = { subject: { name: 'corporate offsite', type: 'event' }, attribute: 'date', value: '2027-03-01', decay: 'slow_decay' };
+  const DIGEST_KEY = 'sent_observe.completion_digest';
+  const DIGEST_HIGH_WATER_KEY = 'sent_observe.completion_digest_high_water';
+  const CONFLICT_KEY = 'fact-conflict:node-corporate offsite:date';
+
+  /** Serve these sends from the Sent list and their full bodies; `failBody` ids fail with a 404. */
+  function serve(texts: string[], failBody: string[] = []): void {
+    const sends = texts.map((text, i) => ({
+      id: `msg-${i}`,
+      thread_id: `thread-${i}`,
+      subject: `Note ${i}`,
+      from: [{ email: 'ceo@example.com' }],
+      to: [{ email: 'team@example.com', name: 'Team' }],
+      cc: [],
+      snippet: text.slice(0, 20),
+      date: 1_720_000_200 + i,
+      unread: false,
+      folders: ['SENT'],
+      attachments: [],
+    }));
+    mockFetch.mockImplementation(async (url: Parameters<typeof fetch>[0]) => {
+      const u = String(url);
+      if (u.includes('/messages?')) return new Response(JSON.stringify({ data: [...sends].reverse() }), { status: 200 });
+      const send = sends.find((m) => new RegExp(`/messages/${m.id}(\\?|$)`).test(u));
+      if (send && failBody.includes(send.id)) return new Response('gone', { status: 404 });
+      if (send) return new Response(JSON.stringify({ data: { ...send, body: `<p>${texts[sends.indexOf(send)]}</p>`, bcc: [], labels: [] } }), { status: 200 });
+      throw new Error(`unexpected ${u}`);
+    });
+  }
+
+  /** Make storeFact answer `result` for a sent-mail fact (it has an attribute); config writes stay real. */
+  function factStoreAnswers(ctx: ReturnType<typeof buildCtx>, result: () => unknown): void {
+    const config = vi.mocked(ctx.__mem.storeFact).getMockImplementation()!;
+    vi.mocked(ctx.__mem.storeFact).mockImplementation((async (params: { properties?: Record<string, unknown> }) =>
+      params.properties?.attribute !== undefined ? result() : config(params as never)) as never);
+  }
+
+  function factCalls(ctx: ReturnType<typeof buildCtx>): Array<Record<string, unknown>> {
+    return vi.mocked(ctx.__mem.storeFact).mock.calls
+      .map((c) => c[0] as unknown as Record<string, unknown>)
+      .filter((p) => (p.properties as Record<string, unknown> | undefined)?.attribute !== undefined);
+  }
+
+  const offsiteFacts = (prompt: string): string => factsAnswer(prompt, (line) => (line.includes('corporate offsite') ? [offsiteFact] : []));
+
+  async function run(overrides: Parameters<typeof buildCtx>[0] = {}, setup?: (ctx: ReturnType<typeof buildCtx>) => void) {
+    const ctx = buildCtx({ force: true, nowMs: 1_720_100_000_000, tasks: [], ...overrides });
+    setup?.(ctx);
+    const result = await handler.execute(ctx);
+    expect(result.success).toBe(true);
+    return { ctx, data: (result as { data: Record<string, unknown> }).data };
+  }
+
+  it('stores a decision the principal wrote as a fact on its named entity, with a per-run sent-mail source (AC 7)', async () => {
+    serve(['Thanks!', OFFSITE]);
+    const { ctx, data } = await run({ facts: offsiteFacts });
+
+    expect(ctx.__factPrompts).toHaveLength(1);
+    expect(ctx.__factPrompts[0]).toContain('corporate offsite');
+    expect(ctx.__mem.resolveOrCreate).toHaveBeenCalledWith(expect.objectContaining({ label: 'corporate offsite', type: 'event' }));
+    expect(factCalls(ctx)).toEqual([expect.objectContaining({
+      entityNodeId: 'node-corporate offsite',
+      properties: { attribute: 'date', value: '2027-03-01' },
+      decayClass: 'slow_decay',
+      source: 'sent-mail:work:1720100000000',
+    })]);
+    expect(data).toMatchObject({ facts_stored: 1, facts_failed_chunks: 0, fact_conflicts: 0, facts_skipped: 0, watermark_advanced_to: 1_720_000_202 });
+  });
+
+  it('stores nothing when the only fact is short-lived, and still advances', async () => {
+    serve(['See you at 3 today.']);
+    const { ctx, data } = await run({
+      facts: (prompt) => factsAnswer(prompt, () => [{ ...offsiteFact, attribute: 'meeting_time', value: '15:00', decay: 'fast_decay' }]),
+    });
+    expect(factCalls(ctx)).toHaveLength(0);
+    expect(data).toMatchObject({ facts_stored: 0, watermark_advanced_to: 1_720_000_201 });
+  });
+
+  it('makes no model call when there are no new sends', async () => {
+    serve([]);
+    const extract = vi.fn(() => {
+      throw new Error('no model call expected on an empty run');
+    });
+    const { data } = await run({ infraLlm: { classify: vi.fn(), extract } as unknown as InfraLlm, rawInfraLlm: true });
+    expect(extract).not.toHaveBeenCalled();
+    expect(data.facts_stored).toBe(0);
+  });
+
+  it('a chunk that fails stores no facts from any chunk and holds the watermark', async () => {
+    // Nine sends: two chunks. The newest eight (with the offsite decision) parse; the oldest does not.
+    serve(['Older note', ...Array.from({ length: 7 }, (_, i) => `Note ${i}`), OFFSITE]);
+    const { ctx, data } = await run({
+      facts: (prompt) => (prompt.includes('Older note') ? 'not json' : offsiteFacts(prompt)),
+    });
+    expect(ctx.__factPrompts).toHaveLength(2);
+    expect(factCalls(ctx)).toHaveLength(0);
+    expect(data).toMatchObject({ facts_stored: 0, facts_failed_chunks: 1, watermark_held: true, watermark_advanced_to: null });
+    expect(ctx.log.error).toHaveBeenCalledWith(expect.objectContaining({ responseChars: 8 }), expect.stringContaining('sent facts call returned an unusable answer'));
+    expect(ctx.log.warn).toHaveBeenCalledWith(expect.objectContaining({ factsOk: false }), expect.stringContaining('sent facts failed'));
+  });
+
+  it('holds the watermark when there is no infraLlm to read the sends', async () => {
+    serve([OFFSITE]);
+    const { ctx, data } = await run({ rawInfraLlm: true });
+    expect(data).toMatchObject({ watermark_held: true, watermark_advanced_to: null });
+    expect(ctx.log.error).toHaveBeenCalledWith(expect.anything(), expect.stringContaining('no infraLlm to read sent mail for facts'));
+  });
+
+  it('a failed body read skips the facts step and holds the watermark', async () => {
+    serve(['Thanks!', OFFSITE], ['msg-0']);
+    const { ctx, data } = await run({ facts: offsiteFacts });
+    expect(ctx.__factPrompts).toHaveLength(0);
+    expect(factCalls(ctx)).toHaveLength(0);
+    expect(data).toMatchObject({ watermark_held: true, watermark_advanced_to: null });
+  });
+
+  it('a storage error holds the watermark', async () => {
+    serve([OFFSITE]);
+    const { ctx, data } = await run({ facts: offsiteFacts }, (c) => factStoreAnswers(c, () => {
+      throw new Error('db down');
+    }));
+    expect(data).toMatchObject({ facts_stored: 0, watermark_held: true, watermark_advanced_to: null });
+    expect(ctx.log.error).toHaveBeenCalledWith(expect.anything(), expect.stringContaining('storing sent facts failed'));
+  });
+
+  it('a conflict becomes a dismiss-only digest item, keeping an existing item\'s number and clock, with no notification', async () => {
+    serve([OFFSITE]);
+    const createdAt = new Date(Date.now() - 86_400_000).toISOString();
+    const { ctx, data } = await run({
+      facts: offsiteFacts,
+      seed: {
+        [DIGEST_KEY]: JSON.stringify({ [CONFLICT_KEY]: { kind: 'fact-conflict', taskId: CONFLICT_KEY, taskTitle: 'old', note: 'old', createdAt, n: 3 } }),
+        [DIGEST_HIGH_WATER_KEY]: '3',
+      },
+    }, (c) => factStoreAnswers(c, () => ({ stored: false, action: 'conflict', conflict: 'a different date is on record', existingNodeId: 'fact-1' })));
+
+    const digest = JSON.parse(ctx.__mem.__values.get(DIGEST_KEY)!);
+    expect(digest[CONFLICT_KEY]).toEqual({
+      kind: 'fact-conflict',
+      taskId: CONFLICT_KEY,
+      taskTitle: 'date: 2027-03-01',
+      note: 'Your sent mail said "date: 2027-03-01", which conflicts with what Curia already knows (a different date is on record). Nothing was changed.',
+      createdAt,
+      n: 3,
+    });
+    expect(ctx.__published).toHaveLength(0);
+    expect(data).toMatchObject({ fact_conflicts: 1, facts_stored: 0, watermark_advanced_to: 1_720_000_201 });
+  });
+
+  it('a conflict whose digest write is rejected holds the watermark', async () => {
+    serve([OFFSITE]);
+    const { ctx, data } = await run({ facts: offsiteFacts }, (c) => {
+      factStoreAnswers(c, () => ({ stored: false, action: 'conflict', conflict: 'differs', existingNodeId: 'fact-1' }));
+      const inner = vi.mocked(c.__mem.storeFact).getMockImplementation()!;
+      vi.mocked(c.__mem.storeFact).mockImplementation((async (params: { label: string }) =>
+        params.label === DIGEST_KEY ? { stored: false, action: 'auto_rejected' } : inner(params as never)) as never);
+    });
+    expect(ctx.__mem.__values.has(DIGEST_KEY)).toBe(false);
+    expect(data).toMatchObject({ fact_conflicts: 1, watermark_held: true, watermark_advanced_to: null });
+    expect(ctx.log.error).toHaveBeenCalledWith(expect.anything(), expect.stringContaining('digest write soft-rejected'));
+  });
+
+  it('a write rate limit still advances the watermark', async () => {
+    serve([OFFSITE]);
+    const { ctx, data } = await run({ facts: offsiteFacts }, (c) => factStoreAnswers(c, () => ({ stored: false, action: 'rate_limited' })));
+    expect(data).toMatchObject({ facts_stored: 0, watermark_advanced_to: 1_720_000_201 });
+    expect(ctx.log.warn).toHaveBeenCalledWith(expect.anything(), expect.stringContaining('fact write rate limit reached'));
   });
 });
