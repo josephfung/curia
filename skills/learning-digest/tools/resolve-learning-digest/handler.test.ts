@@ -6,8 +6,10 @@ import {
   VOICE_PROPOSAL_KEY,
   COMPLETION_DIGEST_KEY,
   COMPLETION_DIGEST_HIGH_WATER_KEY,
+  COMPLETION_CANDIDATES_KEY,
   type CompletionDigestMap,
 } from '../../../_shared/learning-state.js';
+import { scopedKey } from '../../../_shared/mailbox-state.js';
 import type { EntityMemory } from '../../../../src/memory/entity-memory.js';
 
 function makeMem(): EntityMemory & { __values: Map<string, string> } {
@@ -1250,6 +1252,31 @@ describe('undo_completion on a change-undo item (#2960)', () => {
     expect(Object.keys(same.queue)).toEqual(['t2']);
     expect(same.remaining().t1).toBeUndefined();
     // A newer send's verdict for the same task is a different change: it stays queued.
+    const other = await run('m-newer');
+    expect(Object.keys(other.queue).sort()).toEqual(['t1', 't2']);
+  });
+
+  it('undoing a completion retires its queued done verdict in a mailbox-scoped queue, and only that send', async () => {
+    const queuedFor = (messageId: string) => ({
+      messageId, confidence: 'high', reason: 'judge:done: sent', sentAt: '2026-12-09T15:00:00.000Z',
+      subject: 's', recipients: [], taskTitle: 'Send quote', kind: 'done',
+    });
+    const run = async (queuedMessageId: string) => {
+      const { ctx, remaining } = changeCtx({ kind: 'undo', messageId: 'm-sent' }, { status: 'done' });
+      const mem = (ctx as unknown as { entityMemory: ReturnType<typeof makeMem> }).entityMemory;
+      (ctx as unknown as { principalMailboxes: unknown }).principalMailboxes = {
+        list: async () => [{ id: 'mb1', triageStartAt: null }],
+        isFallbackActive: async () => false,
+      };
+      const key = scopedKey({ id: 'mb1', legacy: true }, COMPLETION_CANDIDATES_KEY);
+      mem.__values.set(key, JSON.stringify({ t1: queuedFor(queuedMessageId), t2: queuedFor('m-other') }));
+      const result = await new ResolveLearningDigestHandler().execute(ctx);
+      return { result, remaining, queue: JSON.parse(mem.__values.get(key)!) as Record<string, unknown> };
+    };
+    const same = await run('m-sent');
+    expect(same.result.success).toBe(true);
+    expect(Object.keys(same.queue)).toEqual(['t2']);
+    expect(same.remaining().t1).toBeUndefined();
     const other = await run('m-newer');
     expect(Object.keys(other.queue).sort()).toEqual(['t1', 't2']);
   });
