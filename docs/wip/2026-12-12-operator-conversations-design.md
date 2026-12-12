@@ -148,7 +148,8 @@ the failure is logged at `warn`.
 
 ### 4. Commissioning (ADR-063)
 
-The turn classifier gets the operator fact in its context. An operator asking about Curia's own
+*Not built here: ADR-063's classifier (#2569) does not exist yet. When it lands, its input must
+include the operator fact.* The turn classifier gets the operator fact in its context. An operator asking about Curia's own
 state or behavior is "serves the principal", not commissioned work. Everything else is classified
 as for any contact: an EA operator asking Curia to schedule for the principal serves the
 principal; asking for work for their own benefit is commissioned, as for anyone.
@@ -156,10 +157,10 @@ principal; asking for work for their own benefit is commissioned, as for anyone.
 ### 5. Replies to the operator
 
 Because the operator is a `known`-or-higher contact, Curia's replies are no longer replies to an
-unknown recipient. The builder confirms which hold fired in the reported case (the unknown-sender
-read-only path, the recipient hold from #2881, or band review) and that a `known` operator contact
-clears it. No operator-specific exemption is added to any hold; if a hold still fires for a
-`known` contact, that is the hold's normal behavior for any known contact.
+unknown recipient. Band review runs on every send not addressed to the principal alone, so it
+would hold or bounce diagnostics; section 8 therefore exempts the operator-only audience from it
+too (maintainer-approved, 2026-12-12), replacing this section's earlier "no operator-specific
+exemption".
 
 ### 6. Notices are unchanged, except "no contact"
 
@@ -187,8 +188,9 @@ The principal is exempt from all of it when they are the sole recipient
 - **The exemption widens to "privileged sole audience"**: every recipient is the principal or one
   of the operator contact's verified channel identities. The deterministic-stage bypasses that
   apply to `principalIsSoleRecipient` apply here, and the judge skips with a new outcome,
-  `skipped_operator_sole`, so the audit row says why it did not run. A message to the principal
-  and the operator together qualifies.
+  `skipped_operator_sole`, so the audit row says why it did not run. Band review and PII
+  redaction also treat it as private (maintainer-approved, 2026-12-12). A message to the principal
+  and the operator together qualifies. `principalIsSoleRecipient` itself is not widened.
 - **Secret patterns still block**, for every recipient, as they do for the principal.
 - **Any other recipient runs the full pipeline.** A Signal group or an email thread with anyone
   else on it is checked as today.
