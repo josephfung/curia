@@ -1971,12 +1971,21 @@ describe('CeoInboxSentObserveHandler', () => {
         tasks: [],
       });
 
+      // The send ledger unreadable: the judge and facts steps read no bodies (they fail closed),
+      // while shadow reconcile still runs (it fails open). Every body read below is then shadow's
+      // own, so the count shows the cap applies before the read.
+      const real = ctx.workingDocs!.listByPrefix;
+      ctx.workingDocs!.listByPrefix = vi.fn(async (prefix: string) => {
+        if (prefix.startsWith('/scratch/principal-mailbox-sends')) throw new Error('db down');
+        return real(prefix);
+      });
+
       const result = await handler.execute(ctx);
       expect(result.success).toBe(true);
 
-      // The facts step reads the newest MAX_JUDGE_SENDS bodies (#2960) and shadow reconcile reuses
-      // them, so the only extra read is the oldest send's, for the first shadow. No body is read twice.
-      expect(fetchedBodies).toHaveLength(MAX_JUDGE_PAIRS + 1);
+      // One read per pair within the cap; the overflow shadow's send is never read.
+      expect(fetchedBodies).toHaveLength(MAX_JUDGE_PAIRS);
+      expect(fetchedBodies).not.toContain(`msg-sent-${MAX_JUDGE_PAIRS}`);
       expect(new Set(fetchedBodies).size).toBe(fetchedBodies.length);
       expect(extract).toHaveBeenCalledTimes(Math.ceil(MAX_JUDGE_PAIRS / JUDGE_CHUNK_SIZE));
       expect(ctx.__actionLog).toHaveLength(MAX_JUDGE_PAIRS);
