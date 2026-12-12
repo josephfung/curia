@@ -408,7 +408,9 @@ for these learning surfaces are explicitly deferred.
   - **Confident `changed`** — the due date, description, wake time (Curia follow-ups only) or
     status (cancel) is updated silently, with a `change-undo` digest item that restores the
     previous values.
-  - **Not confident, or a candidate the judge did not write** — a confirm item in the digest.
+  - **Not confident, or unrelated** — nothing happens to the task, and nothing is asked.
+  - **A queued candidate the judge did not write** (a legacy word match, a draft gone) — a
+    confirm item in the digest.
   - **A task with subtasks** — a completion is asked about; a cancellation is left alone,
     since undo cannot restore a cascade to subtasks.
 
