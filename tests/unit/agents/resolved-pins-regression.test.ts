@@ -197,7 +197,10 @@ describe('resolved pin sets after #1494 bundling', () => {
 
   it('ceo-inbox learning producers do not pull digest review tools', () => {
     const tools = resolveAgentTools('ceo-inbox.yaml');
-    expect(tools).toEqual(expect.arrayContaining(['voice-learn', 'task-completion-from-sent']));
+    expect(tools).toContain('voice-learn');
+    // The heartbeat calls the sent pass in code (#2960); no agent turn reaches it.
+    expect(tools).not.toContain('task-completion-from-sent');
+    expect(tools).not.toContain('ceo-inbox-sent-observe');
     expect(tools).not.toContain('list-learning-digest');
     expect(tools).not.toContain('resolve-learning-digest');
   });
