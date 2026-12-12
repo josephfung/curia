@@ -1064,8 +1064,8 @@ describe('TaskCompletionFromSentHandler — fix round 1 (#2960)', () => {
   it('a confirmation-only draft-gone candidate in one mailbox never displaces a confident change from another', async () => {
     const ctx = makeCtx();
     ctx.__mem.__values.clear();
-    const { kind: _k, ...goneBase } = CANDIDATE_MAP[T1]!;
-    ctx.__mem.__values.set('sent_observe.work.completion_candidates', JSON.stringify({ [T1]: { ...goneBase, confidence: 'low', reason: 'draft-gone' } }));
+    // JSON.stringify drops an undefined value, so this removes `kind` from the stored candidate.
+    ctx.__mem.__values.set('sent_observe.work.completion_candidates', JSON.stringify({ [T1]: { ...CANDIDATE_MAP[T1]!, kind: undefined, confidence: 'low', reason: 'draft-gone' } }));
     ctx.__mem.__values.set('sent_observe.personal.completion_candidates', JSON.stringify({ [T1]: { ...CHANGE, change: { dueAt: '2026-12-20T17:00:00.000Z' } } }));
     (ctx as { principalMailboxes?: unknown }).principalMailboxes = stubPrincipalMailboxes({
       mailboxes: [
