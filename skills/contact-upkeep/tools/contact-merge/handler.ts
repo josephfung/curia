@@ -20,7 +20,7 @@
 import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skills/types.js';
 import type { Contact } from '../../../../src/contacts/types.js';
 import { ContactNotFoundError } from '../../../../src/contacts/types.js';
-import { structuralContactRefusal } from '../../../../src/skills/_shared/structural-contact-guard.js';
+import { contactAddressRefusal } from '../../../../src/skills/_shared/structural-contact-guard.js';
 import { isUuid } from '../../../../src/util/uuid.js';
 import { closeDedupTasksForMergedContact } from '../../../../src/contacts/dedup-tasks.js';
 
@@ -76,7 +76,7 @@ export class ContactMergeHandler implements ToolHandler {
     // A missing contact falls through: mergeContacts reports it as not found.
     for (const contact of [primary, secondary]) {
       if (!contact) continue;
-      const structural = structuralContactRefusal(contact, NOT_MERGED, ctx.log, 'contact-merge');
+      const structural = await contactAddressRefusal(ctx.contactService, contact, NOT_MERGED, ctx.log, 'contact-merge');
       if (structural) return { success: false, error: structural };
     }
 

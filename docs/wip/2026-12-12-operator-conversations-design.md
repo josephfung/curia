@@ -107,8 +107,11 @@ holding `email`, so the setting and the contact cannot disagree.)*
   Deleting the operator contact is refused while it is the operator ("change the operator
   first"), so alerts never silently fall back to the principal. A blocked operator contact keeps
   the reference, but its messages are dropped like any blocked contact's.
-- The operator's other channels (Signal, SMS, Slack) are added to that contact through the normal
-  contact tools or console, like any contact.
+- The operator's other channels (Signal, SMS, Slack) are added to that contact in the console.
+  *Maintainer decision (2026-12-12, after the final review):* the agent contact skills
+  (link-identity, set-identity-status, unlink-identity, merge) refuse the operator's contact, as
+  they refuse the principal's, because an address an agent added there would be recognized as the
+  operator. The check reads the setting and fails closed.
 
 ### 2. The sender line says "operator"
 

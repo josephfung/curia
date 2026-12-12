@@ -501,6 +501,11 @@ function withoutPrincipalStandingUnlessActive(active: boolean, resolved: Resolve
 export class ContactService {
   private onContactMerged?: (primaryId: string, secondaryId: string, mergedAt: Date, details?: ContactMergedDetails) => void;
   private onIdentityVerified?: (contactId: string) => void;
+  /**
+   * Whether a contact is the operator's (operator conversations): set at boot from the `operator`
+   * setting. Throws when it cannot tell, so callers fail closed. Unset means no operator wiring.
+   */
+  private operatorCheck: (contactId: string) => Promise<boolean> = async () => false;
   private onIdentitiesChanged?: (contactId: string) => void | Promise<void>;
   private onContactElevated?: (contactId: string, reason: TierElevationReason) => void;
   private dedupService?: DedupService;
@@ -1704,6 +1709,19 @@ export class ContactService {
    * agent path for verifying `self_claimed` identities and re-confirming any other
    * identity so it counts toward the structural principal match (#1514).
    */
+  /** Wire the operator check (index.ts, from the `operator` setting). */
+  setOperatorCheck(check: (contactId: string) => Promise<boolean>): void {
+    this.operatorCheck = check;
+  }
+
+  /**
+   * Whether `contactId` is the operator's contact. Throws when the setting cannot be read, so the
+   * agent skills that change a contact's addresses refuse rather than guess.
+   */
+  isOperatorContact(contactId: string): Promise<boolean> {
+    return this.operatorCheck(contactId);
+  }
+
   async verifyIdentity(identityId: string): Promise<ChannelIdentity> {
     const updated = await this.backend.verifyIdentity(identityId);
     this.invokeNonFatalCallback(

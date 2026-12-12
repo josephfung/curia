@@ -149,7 +149,9 @@ refused them. Design: `docs/wip/2026-12-12-operator-conversations-design.md`.
   create that contact from the typed name and email: tier `known` at least, email identity
   verified; the principal and a blocked contact are refused. A merge moves the reference to the
   surviving contact; the console refuses to delete the operator's contact. Notices go to the
-  contact's verified email.
+  contact's verified email. The agent contact skills refuse to change or merge the operator's
+  contact, as they refuse the principal's: its addresses are managed in the console, since an
+  address an agent added there would be recognized as the operator.
 - **Curia talks with them through the coordinator.** The dispatcher stamps `originator.operator`
   when the resolved sender is that contact, never from inbound input. The sender facts carry the
   operator line, with the guidance, when the channel proved the sender, and a line that withholds

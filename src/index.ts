@@ -276,6 +276,8 @@ import { isTriageHeld } from './onboarding/triage-hold.js';
 import { OnboardingService } from './onboarding/onboarding-service.js';
 import { OnboardingSubscribers } from './onboarding/subscribers.js';
 import { createOperatorLookup } from './notifications/operator-setting.js';
+import { getSetting } from './settings/store.js';
+import { isLinkedOperator } from './settings/registry.js';
 import { createOperatorContactPort } from './contacts/operator-contact.js';
 import { linkLegacyOperatorAtBoot } from './contacts/operator-boot-link.js';
 import { subscribeOperatorMerge } from './contacts/operator-merge-subscriber.js';
@@ -1040,6 +1042,13 @@ async function main(): Promise<void> {
   // failing — still knows who the operator is (the lookup keeps the last address it read).
   const operatorLookup = createOperatorLookup(pool, contactService, logger);
   void operatorLookup.email();
+  // The agent contact skills refuse to change the operator's contact, as they refuse the
+  // principal's (maintainer decision 2026-12-12). Read from the setting itself, not the cache:
+  // a failed read throws, and the skills refuse rather than guess.
+  contactService.setOperatorCheck(async (contactId) => {
+    const stored = await getSetting(pool, 'operator', logger);
+    return stored !== undefined && isLinkedOperator(stored) && stored.contactId === contactId;
+  });
 
   // The operator's verified, active identities (operator conversations design §8): a shared array
   // the outbound gateway reads to treat a reply to the operator alone like one to the principal

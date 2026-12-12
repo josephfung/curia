@@ -12,8 +12,14 @@
 // Used by contact-link-identity, contact-merge (the primary; ContactService already
 // refuses a structural secondary), contact-unlink-identity and
 // contact-set-identity-status.
+//
+// The operator's contact is locked the same way (operator conversations, maintainer decision
+// 2026-12-12): its verified addresses are recognized as the operator, who gets diagnostics and
+// private outbound treatment, so an address an agent added there would hand both to whoever owns
+// it. The operator's addresses are managed in the console. contactAddressRefusal applies both.
 
 import { isStructuralContact } from '../../contacts/contact-service.js';
+import type { ContactService } from '../../contacts/contact-service.js';
 import type { Contact } from '../../contacts/types.js';
 import type { Logger } from '../../logger.js';
 
@@ -48,4 +54,30 @@ export function structuralContactRefusal(
     `${skill}: refused — system contact addresses are not agent-managed (#2041)`,
   );
   return `This is a system contact; its addresses are not managed by agents. ${outcome}`;
+}
+
+/**
+ * structuralContactRefusal, then the operator lock: the refusal when `contact` is structural or
+ * is the operator's contact, or null. Fails closed: when the operator setting cannot be read, it
+ * refuses (the agent can try again).
+ */
+export async function contactAddressRefusal(
+  contacts: Pick<ContactService, 'isOperatorContact'>,
+  contact: Contact,
+  outcome: string,
+  log: Logger,
+  skill: string,
+): Promise<string | null> {
+  const structural = structuralContactRefusal(contact, outcome, log, skill);
+  if (structural) return structural;
+  let isOperator: boolean;
+  try {
+    isOperator = await contacts.isOperatorContact(contact.id);
+  } catch (err) {
+    log.error({ err, skill }, `${skill}: refused — could not read the operator setting`);
+    return `Could not check whether this is the operator's contact. ${outcome} Try again.`;
+  }
+  if (!isOperator) return null;
+  log.info({ skill, contactId: contact.id }, `${skill}: refused — the operator's addresses are not agent-managed`);
+  return `This is the operator's contact; its addresses are managed in the console. ${outcome}`;
 }
