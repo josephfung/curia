@@ -72,11 +72,12 @@ describe('diagnostics agent config', () => {
   });
 
   it('declares its output is for the principal or the operator, never a third party (operator conversations §3)', () => {
-    const prompt = config.system_prompt.toLowerCase();
+    // Whitespace-normalized: the YAML block wraps lines.
+    const prompt = config.system_prompt.toLowerCase().replace(/\s+/g, ' ');
     expect(prompt).toContain('audience — the principal or the operator');
     expect(prompt).toContain('never phrase your output as something to forward to a third party');
     // Clarification goes to the principal, so an operator's investigation must not use it.
-    expect(prompt.replace(/\s+/g, ' ')).toContain('so do not use it for the operator');
+    expect(prompt).toContain('so do not use it for the operator');
   });
 
   it('routes the operator to diagnostics in its delegation text', () => {
