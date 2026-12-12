@@ -148,6 +148,12 @@ function tasksWaitingOnOtherDraft(
 }
 
 /** A stored due date as an ISO instant, or null when unset or unparseable. */
+/** Cut a flattened snippet where a quoted earlier message starts; stripQuotedText only sees line-anchored markers. */
+function cutInlineQuote(snippet: string): string {
+  const at = snippet.search(/\sOn\s.{0,300}?wrote:|-{3,}\s*Original Message\s*-{3,}|\sFrom:\s.{0,300}?\sSent:/i);
+  return at < 0 ? snippet : snippet.slice(0, at);
+}
+
 function isoOrNull(value: string | null): string | null {
   if (value === null) return null;
   const ms = new Date(value).getTime();
@@ -861,9 +867,8 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
       const refIds = new Set(matchTasksByRef(msg, draftId, refTasks, sentDraftIds).map((tm) => tm.taskId));
       const wordIds = matchTasksToSent(msg, wordTasks).map((tm) => tm.taskId);
       const hintIds = new Set([...refIds, ...wordIds]);
-      // A send that points at an already-asked task is not judged: that task is left off the list,
-      // and the judge must not see the send with its own task missing (it would pick a related one).
-      if ([...hintIds].some((id) => alreadyAskedTaskIds.has(id))) continue;
+      // A send that points at an already-asked task is still judged, with that task listed so the judge
+      // does not pick a related one in its place; any verdict on an asked task is dropped below.
       judgeQueue.push({ msg, refIds, hintIds });
     }
 
@@ -878,12 +883,14 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     const judgeSends = judgeQueue.slice(0, MAX_JUDGE_SENDS);
     const judgeSkipped = judgeQueue.length - judgeSends.length;
     // One task list per run: the principal's tasks first (activeTasks is ordered so), capped, then
-    // any task a send hints at past the cap. A task already asked about is not listed.
+    // any task a send hints at past the cap. A task already asked about is listed only when a send hints
+    // at it (so the judge can match it), and gets no verdict applied.
     const eligibleTasks = activeTasks.filter((t) => !alreadyAskedTaskIds.has(t.id));
     const hintedIds = new Set(judgeSends.flatMap((s) => [...s.hintIds]));
     const listedTasks = [
       ...eligibleTasks.slice(0, MAX_JUDGE_TASKS),
       ...eligibleTasks.slice(MAX_JUDGE_TASKS).filter((t) => hintedIds.has(t.id)),
+      ...activeTasks.filter((t) => alreadyAskedTaskIds.has(t.id) && hintedIds.has(t.id)),
     ];
     const position = new Map(listedTasks.map((t, i) => [t.id, i]));
     const judgeTasks: JudgeTask[] = listedTasks.map((t) => ({
@@ -916,7 +923,9 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
             recipients: [...msg.to, ...msg.cc].map((p) => p.email),
             // Quoted history and forwards are other people's words: keep only what the principal
             // wrote, so text injected into a quoted reply cannot steer an applied verdict.
-            text: stripQuotedText(fetchedBodies.get(msg.id) ?? msg.snippet ?? ''),
+            // A provider snippet is one flattened line, so cut it at an inline quote marker first.
+            text: stripQuotedText(fetchedBodies.get(msg.id) ?? cutInlineQuote(msg.snippet ?? '')),
+            sentAt: DateTime.fromMillis(msg.date * 1000, { zone: timezone }).toISO({ suppressMilliseconds: true }) ?? undefined,
             hints: [...hintIds].flatMap((id) => {
               const at = position.get(id);
               return at === undefined ? [] : [at];
@@ -971,6 +980,7 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
           for (const verdict of verdicts ?? []) {
             if (!verdict.confident) continue;
             const task = listedTasks[verdict.task]!;
+            if (alreadyAskedTaskIds.has(task.id)) continue;
             const send = chunk[verdict.send]!;
             const current = best.get(task.id);
             const wins = !current
@@ -1015,7 +1025,8 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     // Not while the send ledger is unreadable either: a draft Curia sent would look deleted.
     // Not after a failed judge either: the held watermark retries the same mail, and a task already asked
     // about (or a draft ref already dropped) would make that retry skip the send.
-    const scanTasks = truncated || ledgerUnreadable || !judgeOk ? [] : [
+    // The same goes for an unreadable candidate queue: it skips the judge and holds the watermark too.
+    const scanTasks = truncated || ledgerUnreadable || queuedUnreadable || !judgeOk ? [] : [
       ...activeTasks.filter((t) => !alreadyAskedTaskIds.has(t.id)),
       ...activeTasks.filter((t) => alreadyAskedTaskIds.has(t.id)),
     ];
