@@ -587,7 +587,9 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     }
 
     const watermarkRaw = await readScoped(store, scope, WATERMARK_KEY);
-    const watermark = watermarkRaw && Number.isFinite(Number(watermarkRaw))
+    // Only a finite positive Unix-second value is a real watermark; negative, zero, Infinity and
+    // garbage all read as 0, so they reseed (below) instead of scanning Sent with no lower bound.
+    const watermark = watermarkRaw && Number.isFinite(Number(watermarkRaw)) && Number(watermarkRaw) > 0
       ? Number(watermarkRaw)
       : 0;
 
@@ -615,7 +617,7 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
       const seeded = Math.floor(nowMs / 1000);
       // A stored value that is present but not a positive number (e.g. '0' or garbage) is not a
       // first pass: mail since the last good watermark gets skipped, so say so loudly.
-      if (watermarkRaw !== null && watermarkRaw !== '' && !(Number(watermarkRaw) > 0)) {
+      if (watermarkRaw !== null && watermarkRaw !== '') {
         ctx.log.error(
           { mailbox: scope.id, storedLength: watermarkRaw.length, seeded },
           'ceo-inbox-sent-observe: stored watermark is present but not a positive number — reseeding to now; unobserved sent mail since the last good watermark may be skipped',

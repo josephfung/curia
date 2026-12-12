@@ -2210,7 +2210,7 @@ describe('CeoInboxSentObserveHandler', () => {
       expect(ctx.__mem.__values.get(WATERMARK_KEY)).toBe('2001');
     });
 
-    it.each(['0', 'garbage'])('a stored watermark %j reseeds to now and logs an error (#2960)', async (stored) => {
+    it.each(['0', 'garbage', '-1', 'Infinity'])('a stored watermark %j reseeds to now and logs an error (#2960)', async (stored) => {
       serveSentCorpus(mockFetch, [{ id: 'm1', date: 2000 }]);
       const ctx = buildCtx({ force: true, nowMs: 9_000_000_000_000, tasks: [], noWatermark: true, seed: { [WATERMARK_KEY]: stored } });
       const result = await handler.execute(ctx);

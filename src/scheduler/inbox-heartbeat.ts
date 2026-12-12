@@ -104,6 +104,11 @@ export interface InboxHeartbeatOptions {
    * the pass is not recorded and runs again next tick. Absent: no sent passes.
    */
   runSentPass?: (mailboxId: string) => Promise<{ ok: boolean; backfillActive: boolean }>;
+  /**
+   * Completes the tasks the observers queued; called once after all due mailboxes were observed,
+   * and only when at least one observe succeeded (#2960). Its failures are its own to log.
+   */
+  runSentCompletion?: () => Promise<void>;
   /** Delay of the one tick run shortly after start (default 60 s), so a restart does not wait a full interval. */
   bootTickDelayMs?: number;
 }
@@ -434,18 +439,30 @@ export class InboxHeartbeat {
       this.o.logger.error({ ...grantSafeErrorFields(err) }, 'InboxHeartbeat: could not work out which mailboxes are due a sent pass; retrying next tick');
       return;
     }
+    let anyObserved = false;
     for (const id of due) {
       try {
         const r = await run(id);
         if (!r.ok) {
           this.o.logger.error({ mailboxId: id }, 'InboxHeartbeat: the sent-mail pass reported a failure; retrying next tick');
-        } else if (!r.backfillActive) {
-          await this.o.state.markSentPass(id, now);
+        } else {
+          anyObserved = true;
+          if (!r.backfillActive) await this.o.state.markSentPass(id, now);
         }
       } catch (err) {
         // Grant-safe: SDK errors can carry the grant id (R20).
         const message = mayCarryGrantId(err) ? {} : { errMessage: blankQuotedValues((err as Error).message) };
         this.o.logger.error({ mailboxId: id, ...grantSafeErrorFields(err), ...message }, 'InboxHeartbeat: the sent-mail pass failed; retrying next tick');
+      }
+    }
+    // Once, after every mailbox: the completion handler picks the newest send among the
+    // candidates queued together, so it must see all mailboxes' candidates at once.
+    const complete = this.o.runSentCompletion;
+    if (anyObserved && complete) {
+      try {
+        await complete();
+      } catch (err) {
+        this.o.logger.error({ ...grantSafeErrorFields(err) }, 'InboxHeartbeat: sent-mail task completion failed; retrying next pass');
       }
     }
   }

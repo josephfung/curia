@@ -398,7 +398,7 @@ for these learning surfaces are explicitly deferred.
   remain, self-wakes via a single `tag='inbox-drain'` continuation task (`owner='curia'`,
   near-term `wake_at`) until the inbox is empty. There is no watermark — read/archive status
   is the "already-triaged" marker — and no per-message overflow to-do tasks.
-- **Sent-mail task-completion (ADR-029).** The daily `ceo-inbox-sent-observe` job
+- **Sent-mail task-completion (ADR-029).** The `ceo-inbox-sent-observe` pass, run by the inbox heartbeat each triage slot,
   ([spec 04](04-channels.md)) correlates new Sent messages to open `owner='ceo'` tasks by
   recipient + subject, then a model judge reads each send against the open tasks (principal
   tasks, including waiting and blocked ones, and Curia's own inbox follow-ups). Action depends on
