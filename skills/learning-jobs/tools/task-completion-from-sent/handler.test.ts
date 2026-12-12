@@ -220,7 +220,8 @@ describe('TaskCompletionFromSentHandler', () => {
     expect(ctx.__sendNotification).not.toHaveBeenCalled();
   });
 
-  it('adds the model reason to the completion note of a judge candidate', async () => {
+  // The subject is left out: on a reply it was written by the other party (K).
+  it('adds the model reason to the completion note of a judge candidate, with the sent date and no subject', async () => {
     const ctx = makeCtx();
     const id = '11111111-1111-4111-8111-111111111111';
     ctx.__mem.__values.set(
@@ -230,7 +231,7 @@ describe('TaskCompletionFromSentHandler', () => {
     await handler.execute(ctx);
     expect(ctx.taskRepo!.completeTask).toHaveBeenCalledWith(
       id,
-      'Auto-completed from sent mail m-hi (Follow up): the email delivers the file',
+      'Auto-completed from sent mail (2026-07-01): the email delivers the file',
       'ceo-inbox',
     );
   });
@@ -733,7 +734,7 @@ describe('TaskCompletionFromSentHandler — changed verdicts and Curia follow-up
       {
         dueAt: new Date('2026-12-20T17:00:00.000Z'),
         description: 'Review on the 20th',
-        progressNote: 'Updated from sent mail "Moving the review" (2026-12-09): you pushed the date out',
+        progressNote: 'Updated from sent mail (2026-12-09): you pushed the date out',
       },
       'ceo-inbox',
       expect.anything(),
@@ -756,7 +757,7 @@ describe('TaskCompletionFromSentHandler — changed verdicts and Curia follow-up
     await handler.execute(ctx);
     expect(ctx.taskRepo!.updateTask).toHaveBeenCalledWith(
       T1,
-      { status: 'cancelled', progressNote: expect.stringContaining('Moving the review') },
+      { status: 'cancelled', progressNote: expect.stringContaining('Updated from sent mail (') },
       'ceo-inbox',
       expect.anything(),
     );

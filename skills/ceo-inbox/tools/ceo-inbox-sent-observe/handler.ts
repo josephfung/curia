@@ -57,7 +57,7 @@ import {
   type SentFact,
 } from '../../../_shared/sent-observe-facts.js';
 import { storeSentFacts, type FactStoreOutcome } from '../../../_shared/sent-observe-fact-store.js';
-import { stripQuotedText } from '../../../../src/onboarding/deep-dive/voice-sample.js';
+import { ownText, stripQuotedText } from '../../../../src/onboarding/deep-dive/voice-sample.js';
 import { ACTIVE_TASK_STATUSES, type TaskRef } from '../../../../src/db/task-refs.js';
 import { nylasStatus } from '../../../../src/channels/email/nylas-message-id.js';
 import {
@@ -163,11 +163,24 @@ function tasksWaitingOnOtherDraft(
   );
 }
 
-/** A stored due date as an ISO instant, or null when unset or unparseable. */
-function isoOrNull(value: string | null): string | null {
+/** A stored due date as an ISO instant in the principal's timezone (the model reads local wall-clock
+ *  digits correctly; it does not convert from UTC reliably), or null when unset or unparseable. */
+function isoOrNull(value: string | null, timezone: string): string | null {
   if (value === null) return null;
   const ms = new Date(value).getTime();
-  return Number.isNaN(ms) ? null : new Date(ms).toISOString();
+  if (Number.isNaN(ms)) return null;
+  return DateTime.fromMillis(ms, { zone: timezone }).toISO() ?? new Date(ms).toISOString();
+}
+
+/** A sent message's text twice: the whole body as plain text (draft diffs, shadow reconcile) and
+ *  only what the principal wrote (judge, facts). The snippet stands in only for an empty body: a
+ *  body that is all quote has no text of the principal's, and its snippet would be the quote. */
+function bodyTexts(full: { body: string; snippet?: string }, fallback: string): { plain: string; own: string } {
+  if (full.body.trim() === '') {
+    const snippet = full.snippet || fallback;
+    return { plain: snippet, own: stripQuotedText(snippet) };
+  }
+  return { plain: htmlToPlainText(full.body) || full.snippet || fallback, own: ownText(full.body) };
 }
 
 /** The last progress note's text, or null. */
@@ -397,6 +410,7 @@ const SUMMED_FIELDS = [
   'shadow_deferred', 'shadow_fetch_failed', 'shadow_record_failed', 'shadow_superseded', 'shadow_supersede_failed',
   'ref_candidates', 'judge_candidates', 'judge_failed', 'judge_skipped', 'drafts_gone', 'draft_check_failed',
   'facts_stored', 'facts_failed_chunks', 'fact_conflicts', 'facts_skipped', 'judge_dropped_entries', 'facts_dropped_entries',
+  'facts_rate_limited',
 ] as const;
 /** Flags that are true when any mailbox set them. */
 const ANY_FIELDS = ['watermark_held', 'watermark_seeded', 'backfill_active', 'tasks_truncated', 'ledger_unreadable'] as const;
@@ -856,6 +870,8 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     // Full sent bodies fetched during the message loop (for draft diffs), keyed by
     // message id so shadow reconcile can reuse them instead of re-fetching.
     const fetchedBodies = new Map<string, string>();
+    // What the principal wrote in each fetched send (quoted history cut), for the judge and facts.
+    const ownTexts = new Map<string, string>();
     // Sends whose full body read failed in the draft path; the facts step does not retry them.
     const failedBodyIds = new Set<string>();
 
@@ -886,9 +902,10 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
         // doc) excludes this draft and it re-matches for a fresh fetch.
         alreadyMatchedDraftIds.add(draftMatch.draftId);
         try {
-          const full = await client.getMessage(msg.id);
-          sentBody = htmlToPlainText(full.body) || full.snippet || sentBody;
+          const texts = bodyTexts(await client.getMessage(msg.id), sentBody);
+          sentBody = texts.plain;
           fetchedBodies.set(msg.id, sentBody);
+          ownTexts.set(msg.id, texts.own);
           // Only persist the diff and count the match once the full body is in hand — a diff
           // built from the truncated snippet would poison the voice proposal and, once written +
           // watermark-advanced, never be repaired.
@@ -973,26 +990,86 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     const timezone = ctx.timezone ?? 'UTC';
     const today = DateTime.fromMillis(nowMs, { zone: timezone }).toISODate() ?? new Date(nowMs).toISOString().slice(0, 10);
 
+    // Past MAX_JUDGE_SENDS the oldest sends are not judged (judge_skipped, logged once the watermark
+    // decision is known): holding would re-judge the same newest sends every run and never reach them.
+    const judgeSends = judgeQueue.slice(0, MAX_JUDGE_SENDS);
+    const judgeSkipped = judgeQueue.length - judgeSends.length;
+    // One task list per run: the principal's tasks first (activeTasks is ordered so), capped, then
+    // any task a send hints at past the cap. A task already asked about is not listed.
+    const eligibleTasks = activeTasks.filter((t) => !alreadyAskedTaskIds.has(t.id));
+    const hintedIds = new Set(judgeSends.flatMap((s) => [...s.hintIds]));
+    const listedTasks = [
+      ...eligibleTasks.slice(0, MAX_JUDGE_TASKS),
+      ...eligibleTasks.slice(MAX_JUDGE_TASKS).filter((t) => hintedIds.has(t.id)),
+    ];
+    const position = new Map(listedTasks.map((t, i) => [t.id, i]));
+    const judgeTasks: JudgeTask[] = listedTasks.map((t) => ({
+      title: t.title,
+      description: t.description,
+      lastNote: lastNoteOf(t.progress),
+      owner: t.owner === 'curia' ? 'curia' : 'ceo',
+      dueAt: isoOrNull(t.dueAt, timezone),
+    }));
+
     // Facts (#2960): a model reads the same window's principal sends for durable facts. Every
     // non-Curia send counts (the judge's skips are about tasks, not facts), newest first, up to
     // MAX_JUDGE_SENDS (facts_skipped past it, logged with the judge's overflow). Nothing runs while
-    // the send ledger is unreadable (Curia's own words would be learned). It starts here and runs
-    // alongside the judge so the two share the tool's time budget; it is awaited after the judge.
-    // All or nothing: a body fetch failure, or any chunk failing, stores no fact and holds the
-    // watermark.
+    // the send ledger is unreadable (Curia's own words would be learned).
     const factCandidates = ledgerUnreadable ? [] : sentWithDraft.map(({ msg }) => msg).sort((a, b) => b.date - a.date);
     const factMsgs = factCandidates.slice(0, MAX_JUDGE_SENDS);
     const factsSkipped = factCandidates.length - factMsgs.length;
+
+    // Full bodies for every send the judge or the facts step reads, one read per send, before
+    // either runs (a snippet would judge on a fragment, and lose facts for good). The draft-diff
+    // reads are reused; the rest are read in small parallel batches, stopping at the tool deadline.
+    // Any failed or unread body skips both steps this run and holds the watermark.
+    const bodyMsgs = new Map<string, NylasMessageSummary>();
+    if (listedTasks.length > 0) for (const { msg } of judgeSends) bodyMsgs.set(msg.id, msg);
+    for (const msg of factMsgs) bodyMsgs.set(msg.id, msg);
+    let bodiesOk = true;
+    if ([...bodyMsgs.keys()].some((id) => failedBodyIds.has(id))) {
+      bodiesOk = false;
+      ctx.log.warn({}, 'ceo-inbox-sent-observe: a sent body read failed this run — sent judge and facts skipped, holding watermark');
+    }
+    const missingBodies = bodiesOk ? [...bodyMsgs.values()].filter((m) => !ownTexts.has(m.id)) : [];
+    for (let i = 0; i < missingBodies.length && bodiesOk; i += DRAFT_CHECK_BATCH) {
+      if (ctx.deadline !== undefined && Date.now() > ctx.deadline - PERSIST_RESERVE_MS) {
+        bodiesOk = false;
+        ctx.log.warn({ unread: missingBodies.length - i }, 'ceo-inbox-sent-observe: sent body reads stopped at the tool deadline — sent judge and facts skipped, holding watermark');
+        break;
+      }
+      await Promise.all(missingBodies.slice(i, i + DRAFT_CHECK_BATCH).map(async (msg) => {
+        try {
+          const texts = bodyTexts(await client.getMessage(msg.id), msg.snippet ?? '');
+          fetchedBodies.set(msg.id, texts.plain);
+          ownTexts.set(msg.id, texts.own);
+        } catch (err) {
+          bodiesOk = false;
+          ctx.log.warn(
+            { ...grantSafeErrorFields(err), messageId: msg.id },
+            'ceo-inbox-sent-observe: getMessage failed — sent judge and facts skipped, holding watermark',
+          );
+        }
+      }));
+    }
+
+    // The facts model call starts here and runs alongside the judge so the two share the tool's
+    // time budget; it is awaited after the judge. All or nothing: a missing body, or any chunk
+    // failing, stores no fact and holds the watermark.
     let factsOk = true;
     let factsFailedChunks = 0;
     // Malformed facts dropped one by one from answers that were otherwise usable.
     let factsDropped = 0;
     let factsStored = 0;
     let factConflicts = 0;
-    // Bodies the facts step read; shadow reconcile reuses them once it has finished.
-    const factBodies = new Map<string, string>();
+    // 1 when this run's fact writes hit the write rate limit (the rest were not stored).
+    let factsRateLimited = 0;
     const factsRun = (async (): Promise<{ sends: FactSend[]; facts: SentFact[] } | null> => {
       if (factMsgs.length === 0) return null;
+      if (!bodiesOk) {
+        factsOk = false;
+        return null;
+      }
       if (!ctx.infraLlm) {
         factsOk = false;
         ctx.log.error({ sends: factMsgs.length }, 'ceo-inbox-sent-observe: no infraLlm to read sent mail for facts — holding watermark');
@@ -1000,41 +1077,11 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
       }
       const infraLlm = ctx.infraLlm;
       try {
-        // Full bodies: the draft-diff fetches are reused, the rest fetched in small parallel batches.
-        // A failed fetch skips the facts step this run (a snippet would lose facts for good).
-        const missing = factMsgs.filter((m) => !fetchedBodies.has(m.id));
-        let fetchFailed = missing.some((m) => failedBodyIds.has(m.id));
-        if (fetchFailed) {
-          ctx.log.warn({}, 'ceo-inbox-sent-observe: a sent body read failed this run — facts skipped, holding watermark');
-        }
-        for (let i = 0; i < missing.length && !fetchFailed; i += DRAFT_CHECK_BATCH) {
-          if (ctx.deadline !== undefined && Date.now() > ctx.deadline - PERSIST_RESERVE_MS) {
-            fetchFailed = true;
-            ctx.log.warn({ unread: missing.length - i }, 'ceo-inbox-sent-observe: sent body reads for facts stopped at the tool deadline — holding watermark');
-            break;
-          }
-          await Promise.all(missing.slice(i, i + DRAFT_CHECK_BATCH).map(async (msg) => {
-            try {
-              const full = await client.getMessage(msg.id);
-              factBodies.set(msg.id, htmlToPlainText(full.body) || full.snippet || msg.snippet || '');
-            } catch (err) {
-              fetchFailed = true;
-              ctx.log.warn(
-                { ...grantSafeErrorFields(err), messageId: msg.id },
-                'ceo-inbox-sent-observe: getMessage failed for facts — facts skipped, holding watermark',
-              );
-            }
-          }));
-        }
-        if (fetchFailed) {
-          factsOk = false;
-          return null;
-        }
         const sends: FactSend[] = factMsgs.map((msg) => ({
           subject: msg.subject,
           recipients: [...msg.to, ...msg.cc].map((p) => ({ email: p.email, name: p.name ?? null })),
           // Only what the principal wrote: quoted history is other people's words.
-          text: stripQuotedText(fetchedBodies.get(msg.id) ?? factBodies.get(msg.id) ?? ''),
+          text: ownTexts.get(msg.id) ?? '',
         }));
         const chunkStarts: number[] = [];
         for (let i = 0; i < sends.length; i += FACT_SEND_CHUNK) chunkStarts.push(i);
@@ -1091,31 +1138,15 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     // judge, so the step stays inside the tool timeout (#2191). All or nothing: if any chunk fails
     // (call error, timeout, unusable answer), no chunk's verdicts are queued, the watermark holds
     // and every send is judged again next run.
-    // Past MAX_JUDGE_SENDS the oldest sends are not judged (judge_skipped, logged once the watermark
-    // decision is known): holding would re-judge the same newest sends every run and never reach them.
-    const judgeSends = judgeQueue.slice(0, MAX_JUDGE_SENDS);
-    const judgeSkipped = judgeQueue.length - judgeSends.length;
-    // One task list per run: the principal's tasks first (activeTasks is ordered so), capped, then
-    // any task a send hints at past the cap. A task already asked about is not listed.
-    const eligibleTasks = activeTasks.filter((t) => !alreadyAskedTaskIds.has(t.id));
-    const hintedIds = new Set(judgeSends.flatMap((s) => [...s.hintIds]));
-    const listedTasks = [
-      ...eligibleTasks.slice(0, MAX_JUDGE_TASKS),
-      ...eligibleTasks.slice(MAX_JUDGE_TASKS).filter((t) => hintedIds.has(t.id)),
-    ];
-    const position = new Map(listedTasks.map((t, i) => [t.id, i]));
-    const judgeTasks: JudgeTask[] = listedTasks.map((t) => ({
-      title: t.title,
-      description: t.description,
-      lastNote: lastNoteOf(t.progress),
-      owner: t.owner === 'curia' ? 'curia' : 'ceo',
-      dueAt: isoOrNull(t.dueAt),
-    }));
     const chunks: Array<typeof judgeSends> = [];
     if (listedTasks.length > 0) {
       for (let i = 0; i < judgeSends.length; i += JUDGE_SEND_CHUNK) chunks.push(judgeSends.slice(i, i + JUDGE_SEND_CHUNK));
     }
-    if (chunks.length > 0 && !ctx.infraLlm) {
+    if (chunks.length > 0 && !bodiesOk) {
+      // Logged where the read failed; the sends are judged again next run.
+      judgeOk = false;
+      judgeFailed += judgeSends.length;
+    } else if (chunks.length > 0 && !ctx.infraLlm) {
       // The tool declares infraLlm, so the execution layer supplies it; a run without it cannot
       // judge, which is a failure like any other.
       judgeOk = false;
@@ -1128,9 +1159,9 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
           chunk.map(({ msg, hintIds }) => ({
             subject: msg.subject,
             recipients: [...msg.to, ...msg.cc].map((p) => p.email),
-            // Quoted history and forwards are other people's words: keep only what the principal
-            // wrote, so text injected into a quoted reply cannot steer an applied verdict.
-            text: stripQuotedText(fetchedBodies.get(msg.id) ?? msg.snippet ?? ''),
+            // Quoted history and forwards are other people's words: only what the principal wrote,
+            // so text injected into a quoted reply cannot steer an applied verdict.
+            text: ownTexts.get(msg.id) ?? '',
             hints: [...hintIds].flatMap((id) => {
               const at = position.get(id);
               return at === undefined ? [] : [at];
@@ -1217,13 +1248,13 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     // Store the facts only once every chunk parsed. The source is per run, so its write rate limit
     // is this run's alone. Conflicts go on the learning digest (dismiss-only); no notification.
     const factsResult = await factsRun;
-    for (const [id, body] of factBodies) fetchedBodies.set(id, body);
     if (factsResult && factsResult.facts.length > 0) {
       try {
         const outcome = await storeSentFacts(ctx, factsResult.facts, factsResult.sends, `sent-mail:${scope.id ?? 'default'}:${nowMs}`);
         factsStored = outcome.stored + outcome.redirected;
         factConflicts = outcome.conflicts.length;
         if (outcome.rateLimited) {
+          factsRateLimited = 1;
           // Not a hold: the run's remaining facts are dropped, and holding would only retry the same cap.
           ctx.log.warn({ facts: factsResult.facts.length, stored: factsStored }, 'ceo-inbox-sent-observe: fact write rate limit reached — the rest of this run\'s facts are not stored');
         }
@@ -1880,6 +1911,7 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
         factsFailedChunks,
         factConflicts,
         factsSkipped,
+        factsRateLimited,
         ledgerUnreadable,
         draftsGone,
         draftCheckFailed,
@@ -1923,6 +1955,8 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
         facts_failed_chunks: factsFailedChunks,
         fact_conflicts: factConflicts,
         facts_skipped: factsSkipped,
+        // 1 when the fact write rate limit stopped this run's facts part-way (summed: mailboxes).
+        facts_rate_limited: factsRateLimited,
         // True when the send ledger could not be read: task matching was skipped, watermark held.
         ledger_unreadable: ledgerUnreadable,
         drafts_gone: draftsGone,

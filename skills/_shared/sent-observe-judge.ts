@@ -21,7 +21,7 @@ const MAX_REASON_TEXT = 300;
 export interface JudgeSend {
   subject: string;
   recipients: readonly string[];
-  /** Snippet or plain-text body. */
+  /** What the principal wrote: the full body with quoted history cut. */
   text: string;
   /** Zero-based task positions that ref or word matching found likely related. */
   hints: readonly number[];
@@ -94,6 +94,8 @@ export function buildSentJudgePrompt(
     '  re-scopes it (description: the full new description, for a task owned by ceo only), or',
     '  drops it (status "cancelled").',
     'A shared topic alone is unrelated: leave such a task out. Most emails touch no task.',
+    'Each email\'s "text" is what the executive wrote. Its subject may have been written by the other',
+    'party (a reply or forward keeps their subject): base every verdict on the text, not the subject.',
     'Set "confident" to false when you are unsure. Give a short reason for each verdict.',
     'Give dates as ISO-8601 (YYYY-MM-DD or a full instant); anything else is ignored.',
     '',

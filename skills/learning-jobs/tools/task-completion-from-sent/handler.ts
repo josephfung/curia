@@ -134,8 +134,7 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
     const toAutoComplete: Array<{
       taskId: string;
       candidateTaskId: string;
-      subject: string;
-      messageId: string;
+      sentAt: string;
       reason: string;
     }> = [];
     // Pending changes: same ordering as toAutoComplete — applied only after the digest write lands.
@@ -229,7 +228,8 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
             ...(change.wakeAt !== undefined ? { wakeAt: new Date(change.wakeAt) } : {}),
             ...(change.status !== undefined ? { status: change.status } : {}),
           },
-          progressNote: `Updated from sent mail "${candidate.subject}" (${sentDate}): ${why ?? candidate.reason}`,
+          // No subject: on a reply it was written by the other party.
+          progressNote: `Updated from sent mail (${sentDate}): ${why ?? candidate.reason}`,
         });
       } else if (candidate.confidence === 'high' && kind === 'done') {
         // Durable-undo-before-complete (Finding 6): record the undo note and the pending
@@ -245,8 +245,7 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
         toAutoComplete.push({
           taskId: task.id,
           candidateTaskId: candidate.taskId,
-          subject: candidate.subject,
-          messageId: candidate.messageId,
+          sentAt: candidate.sentAt,
           reason: why ?? '',
         });
       } else {
@@ -350,7 +349,8 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
         try {
           await ctx.taskRepo.completeTask(
             pending.taskId,
-            `Auto-completed from sent mail ${pending.messageId} (${pending.subject})${pending.reason ? `: ${pending.reason}` : ''}`,
+            // No subject: on a reply it was written by the other party.
+            `Auto-completed from sent mail (${pending.sentAt.slice(0, 10)})${pending.reason ? `: ${pending.reason}` : ''}`,
             ctx.agentId,
           );
           delete remaining[pending.candidateTaskId];

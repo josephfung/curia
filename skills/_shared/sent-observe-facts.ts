@@ -22,7 +22,7 @@ const ATTRIBUTE_PATTERN = /^[a-z][a-z0-9_]*$/;
 export interface FactSend {
   subject: string;
   recipients: readonly { email: string; name: string | null }[];
-  /** Snippet or plain-text body. */
+  /** What the principal wrote: the full body with quoted history cut. */
   text: string;
 }
 
@@ -52,6 +52,8 @@ export function buildSentFactsPrompt(sends: readonly FactSend[], today: string):
     'things (an event, project, organization, person). Write one fact per item: one attribute and',
     'one value. Record nothing trivial or short-lived (pleasantries, today\'s logistics, moods).',
     'Most emails yield no fact: use an empty facts array.',
+    'Each email\'s "text" is what the executive wrote. Its subject may have been written by the other',
+    'party (a reply or forward keeps their subject): take facts from the text only, never the subject.',
     '',
     'A send may list no recipients; then facts can only be about named things.',
     'Each fact has a subject: a recipient of that email ({"recipient":"R2"}), or a named thing',

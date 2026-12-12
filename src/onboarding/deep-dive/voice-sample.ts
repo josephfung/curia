@@ -79,18 +79,35 @@ export function pickPreAiVoiceSample<T extends NylasMessageSummary>(
   return pickVoiceCandidates(sent, principal, n, 'oldest');
 }
 
+/** A reply header in a common language: the line before the quoted message. Not length-capped:
+ *  a long sender name or address list must not let the quote through. */
+const REPLY_HEADER_PATTERNS: readonly RegExp[] = [
+  /^On\s.*wrote:$/i, // EN: "On Mon, Jul 1, 2024 at 9:00 AM Bob <bob@example.com> wrote:"
+  /<[^<>\s@]+@[^<>\s]+>\s+wrote:$/i, // EN without "On": "Bob <bob@example.com> wrote:"
+  /^Le\s.*a\s+écrit\s*:$/i, // FR: "Le lun. 1 juil. 2024 à 09:00, Bob <…> a écrit :"
+  /^Am\s.*schrieb.*:$/i, // DE: "Am 01.07.2024 um 09:00 schrieb Bob <…>:"
+  /^El\s.*escribió\s*:$/i, // ES: "El lun, 1 jul 2024 a las 9:00, Bob (<…>) escribió:"
+];
+
 /**
- * Drops quoted history so the sample is the principal's own words: cuts at the first reply or
- * forward header ("On … wrote:", "-----Original Message-----", "---------- Forwarded message",
- * an Outlook "From:" line followed by "Sent:"/"Date:") and removes lines starting with `>`.
+ * Drops quoted history so the text is the principal's own words: cuts at the first reply or
+ * forward header (a reply header in REPLY_HEADER_PATTERNS, "-----Original Message-----",
+ * "---------- Forwarded message", "Begin forwarded message:", an Outlook "From:" line followed by
+ * "Sent:"/"Date:") and removes lines starting with `>`. A reply header that a client wrapped onto
+ * two lines ("On … Bob <" / "bob@example.com> wrote:") cuts at its first line.
  */
 export function stripQuotedText(text: string): string {
   const lines = text.split('\n');
   const kept: string[] = [];
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!.trim();
-    if (/^On\s.{0,300}wrote:$/i.test(line)) break;
+    if (REPLY_HEADER_PATTERNS.some((re) => re.test(line))) break;
+    if (/wrote:$/i.test(line) && kept.length > 0 && /^On\s/i.test(kept[kept.length - 1]!.trim())) {
+      kept.pop();
+      break;
+    }
     if (/^-{2,}\s*(original message|forwarded message)\s*-*$/i.test(line)) break;
+    if (/^Begin forwarded message:?$/i.test(line)) break;
     if (/^From:\s/i.test(line)) {
       // Block conversion can leave blank lines between adjacent header divs: skip them.
       // Only a From: line looks ahead, and by index, so the scan stays linear.
@@ -104,12 +121,36 @@ export function stripQuotedText(text: string): string {
   return kept.join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
+/** Markers that open quoted history in an HTML body: a `<blockquote>`, Gmail's `gmail_quote`
+ *  container, and Outlook's `appendonsend` / `divRplyFwdMsg` reply blocks. */
+const HTML_QUOTE_MARKERS = ['gmail_quote', 'appendonsend', 'divrplyfwdmsg'] as const;
+
 /**
- * Cut at the first `<blockquote>` (quoted history, which flattening would keep with no marker),
- * HTML converted (the repo's `htmlToPlainText`, which keeps link URLs and block breaks),
- * quoted text removed, capped at VOICE_BODY_MAX_CHARS.
+ * Cut an HTML body at the first quoted-history marker: a `<blockquote` tag, or the tag whose
+ * attributes name one of HTML_QUOTE_MARKERS. A marker in the text (not inside a tag) is ignored.
+ * Plain string search, no backtracking regex: the body can hold other people's text.
  */
+export function cutHtmlQuote(html: string): string {
+  const lower = html.toLowerCase();
+  let cut = lower.search(/<blockquote\b/);
+  for (const marker of HTML_QUOTE_MARKERS) {
+    for (let at = lower.indexOf(marker); at !== -1 && (cut === -1 || at < cut); at = lower.indexOf(marker, at + 1)) {
+      const open = lower.lastIndexOf('<', at);
+      if (open !== -1 && lower.indexOf('>', open) > at) {
+        cut = cut === -1 ? open : Math.min(cut, open);
+        break;
+      }
+    }
+  }
+  return cut === -1 ? html : html.slice(0, cut);
+}
+
+/** What the principal wrote in a sent HTML body: quoted HTML cut, converted to text, quoted lines removed. */
+export function ownText(html: string): string {
+  return stripQuotedText(htmlToPlainText(cutHtmlQuote(html)));
+}
+
+/** The voice-sample body: `ownText`, capped at VOICE_BODY_MAX_CHARS. */
 export function voiceBody(html: string): string {
-  const quote = html.search(/<blockquote\b/i);
-  return stripQuotedText(htmlToPlainText(quote === -1 ? html : html.slice(0, quote))).slice(0, VOICE_BODY_MAX_CHARS);
+  return ownText(html).slice(0, VOICE_BODY_MAX_CHARS);
 }
