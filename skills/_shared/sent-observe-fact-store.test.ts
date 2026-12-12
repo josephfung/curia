@@ -58,7 +58,7 @@ describe('storeSentFacts', () => {
       decayClass: 'slow_decay',
       source: SOURCE,
     });
-    expect(out).toEqual({ stored: 1, redirected: 0, conflicts: [], rateLimited: false });
+    expect(out).toEqual({ stored: 1, redirected: 0, conflicts: [], rateLimited: false, droppedPrincipal: 0 });
     expect(entityMemory.resetRateLimit).toHaveBeenCalledWith(SOURCE);
   });
 
@@ -70,15 +70,40 @@ describe('storeSentFacts', () => {
     expect(entityMemory.storeFact).toHaveBeenCalledWith(expect.objectContaining({ entityNodeId: 'p1' }));
   });
 
-  it('creates a person from name (else email) when the recipient has no linked node', async () => {
+  // P: the display name is the sender's choice and could match an existing person; the address can't.
+  it('creates a person labelled by the lowercased address when the recipient has no linked node', async () => {
     const { ctx, entityMemory } = setup({
       contact: { resolveByChannelIdentity: vi.fn().mockResolvedValue(null) },
       entity: { resolveOrCreate: vi.fn().mockResolvedValue({ kind: 'created', node: { id: 'p2', type: 'person' } }) },
     });
     await storeSentFacts(ctx, [recipientFact('favorite_food', 'ramen')], sends, SOURCE);
     expect(entityMemory.resolveOrCreate).toHaveBeenCalledWith({
-      label: 'Ann', type: 'person', source: SOURCE, confidence: 0.6,
+      label: 'ann@example.com', type: 'person', source: SOURCE, confidence: 0.6,
     });
+  });
+
+  // L: a self-cc or a send between the principal's mailboxes is not a fact about the principal.
+  it('drops a recipient fact when the recipient is the principal, storing it nowhere', async () => {
+    const { ctx, entityMemory, contactService } = setup({
+      contact: { resolveByChannelIdentity: vi.fn().mockResolvedValue({ contactId: 'c0', kgNodeId: 'p0', systemRole: 'principal' }) },
+    });
+    const out = await storeSentFacts(ctx, [recipientFact('job_title', 'CFO')], sends, SOURCE);
+    expect(entityMemory.storeFact).not.toHaveBeenCalled();
+    expect(entityMemory.resolveOrCreate).not.toHaveBeenCalled();
+    expect(contactService.updateContactFields).not.toHaveBeenCalled();
+    expect(out).toMatchObject({ stored: 0, redirected: 0, droppedPrincipal: 1 });
+  });
+
+  it('never redirects a named subject whose node is the principal\'s to the contact record', async () => {
+    const { ctx, entityMemory, contactService } = setup({
+      entity: { resolveOrCreate: vi.fn().mockResolvedValue({ kind: 'found', node: { id: 'p0', type: 'person' } }) },
+      contact: { findContactByKgNodeId: vi.fn().mockResolvedValue({ id: 'c0', systemRole: 'principal' }) },
+    });
+    const fact: SentFact = { ...named, subject: { kind: 'named', label: 'the CEO', type: 'person' }, attribute: 'job_title', value: 'CFO' };
+    const out = await storeSentFacts(ctx, [fact], sends, SOURCE);
+    expect(contactService.updateContactFields).not.toHaveBeenCalled();
+    expect(entityMemory.storeFact).toHaveBeenCalledWith(expect.objectContaining({ entityNodeId: 'p0' }));
+    expect(out).toMatchObject({ stored: 1, redirected: 0 });
   });
 
   it('redirects a canonical attribute to the contact record', async () => {

@@ -19,6 +19,8 @@ export interface FactStoreOutcome {
   /** `label` is the fact label (`<attribute>: <value>`) for the digest note; never logged. */
   conflicts: Array<{ key: string; label: string; reason: string }>;
   rateLimited: boolean;
+  /** Recipient facts dropped because the recipient is the principal. */
+  droppedPrincipal: number;
 }
 
 /**
@@ -31,7 +33,7 @@ export async function storeSentFacts(
   sends: readonly FactSend[],
   source: string,
 ): Promise<FactStoreOutcome> {
-  const outcome: FactStoreOutcome = { stored: 0, redirected: 0, conflicts: [], rateLimited: false };
+  const outcome: FactStoreOutcome = { stored: 0, redirected: 0, conflicts: [], rateLimited: false, droppedPrincipal: 0 };
   const { entityMemory, contactService } = ctx;
   if (!entityMemory) throw new Error('sent-observe fact store: entity memory not available');
 
@@ -42,19 +44,33 @@ export async function storeSentFacts(
       // --- Resolve the entity ---
       let entityNodeId: string;
       let entityType: KgNode['type'];
-      // True when the node was matched by display name alone (a recipient with no contact by email):
-      // it may be a different person, or the principal, so it never redirects to a contact record.
+      // True when the node was not found through a contact (a recipient with no contact by email):
+      // it is not tied to a contact record, so it never redirects to one.
       let nameMatched = false;
       if (fact.subject.kind === 'recipient') {
         const recipient = sends[fact.send]?.recipients[fact.subject.index];
-        if (!recipient) continue; // parser guarantees a listed recipient; defensive only
-        const resolved = await contactService?.resolveByChannelIdentity('email', recipient.email.trim().toLowerCase());
+        if (!recipient) {
+          // The parser only returns listed recipients; reaching this is a bug, not model output.
+          ctx.log.debug({ send: fact.send, attribute: fact.attribute }, 'sent-observe facts: recipient not on the send — fact skipped');
+          continue;
+        }
+        const email = recipient.email.trim().toLowerCase();
+        const resolved = await contactService?.resolveByChannelIdentity('email', email);
+        if (resolved?.systemRole === 'principal') {
+          // A self-cc, or a send between the principal's own mailboxes: what the principal writes to
+          // others is not a fact about the principal. Stored nowhere.
+          ctx.log.debug({ attribute: fact.attribute }, 'sent-observe facts: recipient is the principal — fact dropped');
+          outcome.droppedPrincipal += 1;
+          continue;
+        }
         if (resolved?.kgNodeId) {
           entityNodeId = resolved.kgNodeId;
           entityType = 'person';
         } else {
+          // By address, never by display name: the name is whatever the sender chose, and could
+          // land the fact on a same-named person already in memory.
           const r = await entityMemory.resolveOrCreate({
-            label: recipient.name ?? recipient.email,
+            label: email,
             type: 'person',
             source,
             confidence: 0.6,
@@ -105,8 +121,11 @@ export async function storeSentFacts(
               'sent-observe facts: findContactByKgNodeId failed — falling back to KG write',
             );
           }
-          // Sent mail is never a live principal turn, so a principal-locked field stays in the KG.
-          if (contact && principalLockedFields(contact, patch.fields).length === 0) {
+          // Sent mail is never a live principal turn, so a principal-locked field stays in the KG, and
+          // the principal's own contact record is never changed from it at all.
+          if (contact?.systemRole === 'principal') {
+            ctx.log.debug({ entityNodeId, attribute: fact.attribute }, 'sent-observe facts: canonical redirect skipped — node is the principal\'s');
+          } else if (contact && principalLockedFields(contact, patch.fields).length === 0) {
             try {
               await contactService.updateContactFields(contact.id, patch.fields);
               outcome.redirected += 1;
