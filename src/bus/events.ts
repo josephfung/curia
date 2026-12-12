@@ -1715,6 +1715,8 @@ export type OutboundJudgeOutcome =
   | 'skipped_principal_sole'
   // A system notice addressed to the operator, whose job is Curia's own status (#2885).
   | 'skipped_operator_notice'
+  // A reply addressed only to the principal and/or the operator (operator conversations design §8).
+  | 'skipped_operator_sole'
   | 'failed_open'
   | 'failed_closed';
 

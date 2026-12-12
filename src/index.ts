@@ -838,6 +838,11 @@ async function main(): Promise<void> {
   // contact is resolved below; ContactService callbacks close over this object so
   // agent-skill identity writes (link/unlink/merge) refresh the shared cache without
   // a process restart.
+  // Refreshes the operator's identities when a contact's identities change (operator
+  // conversations design §8); wired once the operator lookup exists.
+  const operatorIdentityHotReload: { onChanged: (contactId: string) => Promise<void> } = {
+    onChanged: async () => { /* wired after the operator lookup */ },
+  };
   const principalIdentityHotReload: {
     contactId: string | null;
     refresh: () => Promise<void>;
@@ -880,6 +885,7 @@ async function main(): Promise<void> {
       ) {
         await principalIdentityHotReload.refresh();
       }
+      await operatorIdentityHotReload.onChanged(contactId);
     },
     onContactMerged: (primaryContactId, secondaryContactId, mergedAt, details) => {
       const event = createContactMerged({
@@ -1033,6 +1039,39 @@ async function main(): Promise<void> {
   // failing — still knows who the operator is (the lookup keeps the last address it read).
   const operatorLookup = createOperatorLookup(pool, contactService, logger);
   void operatorLookup.email();
+
+  // The operator's verified, active identities (operator conversations design §8): a shared array
+  // the outbound gateway reads to treat a reply to the operator alone like one to the principal
+  // alone. Refreshed when the operator or their identities change; a failed read empties it, so
+  // replies to the operator get every outbound check rather than a stale exemption.
+  const operatorIdentities: ChannelIdentity[] = [];
+  let operatorRefreshGeneration = 0;
+  async function refreshOperatorIdentities(): Promise<void> {
+    const myGeneration = ++operatorRefreshGeneration;
+    try {
+      const contactId = await operatorLookup.contactId();
+      const identities = contactId
+        ? (await contactService.getIdentitiesForContact(contactId)).filter((i) => i.verified && i.status === 'active')
+        : [];
+      if (myGeneration !== operatorRefreshGeneration) return;
+      operatorIdentities.length = 0;
+      operatorIdentities.push(...identities);
+    } catch (err) {
+      if (myGeneration === operatorRefreshGeneration) operatorIdentities.length = 0;
+      logger.warn({ err }, 'operator: could not read the operator\'s identities; replies to the operator get every outbound check until the next refresh');
+    }
+  }
+  operatorIdentityHotReload.onChanged = async (contactId) => {
+    if (contactId === (await operatorLookup.contactId())) await refreshOperatorIdentities();
+  };
+  /** remember() plus an identity refresh: every operator write goes through this. */
+  const operatorWrites = {
+    contactId: () => operatorLookup.contactId(),
+    remember: (setting: Parameters<typeof operatorLookup.remember>[0], email?: string) => {
+      operatorLookup.remember(setting, email);
+      void refreshOperatorIdentities();
+    },
+  };
 
   // Monotonic guard against overlapping refreshes (#1514). onIdentitiesChanged is
   // fire-and-forget, so two mutations in quick succession (e.g. add + verify, or a
@@ -1665,13 +1704,14 @@ async function main(): Promise<void> {
         },
         logger,
       }),
-      lookup: operatorLookup,
+      lookup: operatorWrites,
       logger,
     });
   } catch (err) {
     logger.error({ err }, 'operator: linking the operator to a contact failed at boot; it retries on the next boot');
   }
-  subscribeOperatorMerge(bus, { pool, lookup: operatorLookup, logger });
+  await refreshOperatorIdentities();
+  subscribeOperatorMerge(bus, { pool, lookup: operatorWrites, logger });
 
   // A Tavily key saved under the old checklist name reaches web-search on this boot (#2409).
   // Non-fatal: a vault hiccup leaves the old key unused (#2445), not Curia down.
@@ -2393,6 +2433,8 @@ async function main(): Promise<void> {
       // principalIdentities loaded from the DB at startup — used by isPrincipalRecipient()
       // to bypass the autonomy gate for agent-to-principal communications.
       principalIdentities,
+      // The operator's verified identities (operator conversations design §8), refreshed in place.
+      operatorIdentities,
       conversationEntities,
       identityGate: resolveIdentityGateMode(yamlConfig.filter),
       logger,
@@ -4691,7 +4733,7 @@ async function main(): Promise<void> {
     secretsService,
     secretCaptureService,
     // Keep the cached operator current after a console or Setup save (#2710).
-    onOperatorChanged: (operator, email) => operatorLookup.remember(operator, email),
+    onOperatorChanged: (operator, email) => operatorWrites.remember(operator, email),
     // Setup and the console link the operator to a contact and turn on diagnostics, which loads
     // at the next restart (agents load at boot).
     operatorContacts: createOperatorContactPort({

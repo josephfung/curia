@@ -366,6 +366,24 @@ describe('OutboundLlmJudge', () => {
       );
     });
 
+    it('emits skipped_operator_sole without an LLM call for an operator-only audience (operator conversations §8)', async () => {
+      const provider = providerReturning(textResponse('{"leak": true, "reason": "x"}'));
+      const { judge, bus } = makeJudge(provider);
+      await judge.review({
+        content: 'internal only',
+        recipients: [{ email: '+15555550100', isPrincipal: false, isOperator: true }],
+        principalIncluded: false,
+        principalIsSoleRecipient: false,
+        privilegedSoleAudience: true,
+        conversationId: 'c1',
+        channelId: 'signal',
+      });
+      expect(provider.chat).not.toHaveBeenCalled();
+      const ev = judgeEvents(bus)[0];
+      expect(ev?.payload?.outcome).toBe('skipped_operator_sole');
+      expect(ev?.payload?.failMode).toBeUndefined();
+    });
+
     it('distinguishes failed_open from skipped_principal_sole by outcome alone', async () => {
       const errorResponse: LLMResponse = { type: 'error', error: { message: 'boom' } as never };
       const { judge: failJudge, bus: failBus } = makeJudge(providerReturning(errorResponse), { failMode: 'split' });
