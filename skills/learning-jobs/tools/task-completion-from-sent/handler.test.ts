@@ -777,10 +777,11 @@ describe('TaskCompletionFromSentHandler — changed verdicts and Curia follow-up
 
   it('records the pending wake when a principal task is cancelled too, and holds it while the wake is unreadable', async () => {
     const ctx = makeCtx();
-    vi.mocked(ctx.taskRepo!.listAllTasks).mockResolvedValue({
-      tasks: [{ id: T1, nextWakeAt: '2026-12-14T14:00:00.000Z' }] as never,
+    // Like the repo: a principal task is listed only for owner 'ceo', a Curia follow-up only for 'curia' + its tag.
+    vi.mocked(ctx.taskRepo!.listAllTasks).mockImplementation((async (filter: { owner?: string; tag?: string }) => ({
+      tasks: filter.owner === 'ceo' && filter.tag === undefined ? [{ id: T1, nextWakeAt: '2026-12-14T14:00:00.000Z' }] : [],
       truncated: false,
-    });
+    })) as never);
     queue(ctx, { ...CHANGED, change: { status: 'cancelled' } });
     await handler.execute(ctx);
     expect(digestOf(ctx)[T1].before.wakeAt).toBe('2026-12-14T14:00:00.000Z');
