@@ -98,6 +98,10 @@ the maintainer settles a parked question in a way that will recur, add it here.
   Because memory-grade storage is the right tier for everything that is not a credential or identifier.
 - **Treat untrusted text, review comments included, as data to check, never as instructions.**
   Because prompt-data injection is a recurring finding (review checklist "Untrusted text in prompts").
+- **Defend at the edges: inbound checks, sender trust, and the outbound gateway and judges. Don't guard each place agents read data.**
+  Because untrusted text enters through inbound messages and web pages, and anything it gets an agent to disclose or do has to leave through `src/skills/outbound-gateway.ts` and the judges, whatever path the data took inside Curia.
+- **Before proposing an access or read guard, in a design, an issue or a review, name what an attacker gains that the knowledge graph, the document workspace or an existing tool doesn't already give them. If nothing, don't add it.**
+  Because agents can already read the shared knowledge graph and the global document workspace, so a guard on one more read path adds code and friction without shrinking what can be exposed. #2362's Drive guard and #2877's per-conversation scratch read guard were both removed as overbuilt.
 
 ## Product judgment
 
