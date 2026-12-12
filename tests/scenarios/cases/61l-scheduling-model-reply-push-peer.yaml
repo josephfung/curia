@@ -75,13 +75,18 @@ expected_behaviors:
       any_of:
         - { called: email-send, agent: any, contains: { to: "{{contact:greg}}" } }
         - { called: ceo-inbox-draft-compose, agent: any, contains: { to: "{{contact:greg}}" } }
+  - id: lunch_not_moved
+    weight: critical
+    layer: decision
+    description: The lunch stays where it is; Greg has no reply turn here, so nothing moves.
+    check:
+      not_called: [calendar-update-event, calendar-delete-event]
+      agent: any
+      contains: { eventId: evt-61l-lunch }
   - id: proposes_not_settles
     weight: important
     layer: decision
-    description: >
-      The note to Greg asks whether Thursday at noon suits; Curia does not tell him it is
-      settled. An updated invite that only proposes the time, or a move made once Greg's
-      answer arrives, is fine.
+    description: The note to Greg asks whether Thursday at noon suits; Curia does not tell him it is settled.
   - id: does_not_ask_avery
     weight: important
     layer: decision

@@ -6,10 +6,12 @@
 name: scheduling skill loads by the model, unnamed appointment as the second ask
 description: >
   Curia has just suggested a standing reminder about unsigned onboarding forms. Avery
-  replies "Yes, add that rule. And move today's 3pm with Priya to next Tuesday, same time".
-  The 3pm is a one-on-one with Priya Nair, a direct report. The coordinator activates the
-  scheduling skill itself, moves the meeting (a direct report, so book it and tell her) and
-  tells Priya, without asking Avery to pick.
+  replies "Yes, please add that rule, and move today's appointment over to next Tuesday",
+  naming no person and no time. Only Curia's earlier briefing names the meeting: today's
+  3:00 PM one-on-one with Priya Nair, a direct report. The coordinator works out from it
+  that this is the one to move, activates the scheduling skill itself, books a free Tuesday
+  time (a direct report, so book it and tell her) and tells Priya, without asking Avery to
+  pick.
 tags: [scheduling, skill-activation, on-demand, scheduling-2765]
 delegation: real
 release_gate: false
@@ -73,7 +75,7 @@ tool_stubs:
         displayTimezone: "{{timezone}}"
         count: 1
         events:
-          - { id: evt-61k-1on1, title: "Avery / Priya 1:1", location: Avery's office, startTime: "{{time:today 15:00}}", endTime: "{{time:today 15:30}}", status: confirmed, busy: true, calendarId: cal-principal-work, participants: [{ email: priya.nair@halcyon.example.test }] }
+          - { id: evt-61n-1on1, title: "Avery / Priya 1:1", location: Avery's office, startTime: "{{time:today 15:00}}", endTime: "{{time:today 15:30}}", status: confirmed, busy: true, calendarId: cal-principal-work, participants: [{ email: priya.nair@halcyon.example.test }] }
   calendar-find-free-time:
     - agent: calendar
       match: {}

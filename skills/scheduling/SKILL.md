@@ -23,7 +23,7 @@ telling you to act on it, answer them: none of this applies.
   and tell the principal. If not, a one-on-one goes to `reschedule.md`. Any other meeting (a group
   session, one someone else asked for, senior or outside stakeholders): ask the principal privately
   first, with a recommendation; move and write nothing until they agree, then `reschedule.md`.
-- **A gathering the principal hosts** is a note to each guest, unless the principal asks for invites.
+- **A gathering the principal hosts** is a note to each guest, unless the principal asks for calendar invites.
 - **You write the notes.** The calendar specialist sends only invites and messages no one, and an
   updated invite is not a note: brief it to act, then write to the people affected.
 - **No second note.** If the principal said it where the people affected see it (a group chat,
