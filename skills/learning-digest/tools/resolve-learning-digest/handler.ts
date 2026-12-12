@@ -17,6 +17,13 @@ import type { UpdateTaskParams } from '../../../../src/db/task-repo.js';
 import { appendDirectoryLogEntry } from '../../../../src/agents/document-workspace.js';
 import { WRITING_STYLE_PATH, readWritingStyle, writeWritingStyle } from '../../../../src/writing-style/document.js';
 import { applyVoiceGuideEdits } from '../../../../src/writing-style/voice-guide-edits.js';
+import { grantSafeErrorFields } from '../../../../src/principal-mailboxes/error-fields.js';
+
+/** A database error's SQLSTATE code (`code`), when it has one. */
+function dbErrorCode(err: unknown): { errCode?: string } {
+  const code = typeof err === 'object' && err !== null ? (err as { code?: unknown }).code : undefined;
+  return typeof code === 'string' ? { errCode: code } : {};
+}
 
 const ACTIONS = [
   'approve_voice',
@@ -205,14 +212,24 @@ export class ResolveLearningDigestHandler implements ToolHandler {
     if (cancelledByChange && before.status !== 'open') updates.status = before.status;
     try {
       await taskRepo.updateTask(taskId, updates, ctx.agentId);
-      if (cancelWake) await taskRepo.cancelWakeUpJobs(taskId);
     } catch (err) {
-      ctx.log.error({ err, taskId }, 'resolve-learning-digest: restoring the previous values failed');
-      const reason = err instanceof Error ? err.message : String(err);
+      // Class, status and database code only: an error message can quote task text.
+      ctx.log.error({ ...grantSafeErrorFields(err), ...dbErrorCode(err), taskId }, 'resolve-learning-digest: restoring the previous values failed');
       return {
         success: false,
-        error: `${reopenedHere ? `Task ${taskId} was already reopened, but restoring` : 'Restoring'} its previous values failed (${reason}); the digest item is kept — retry.`,
+        error: `${reopenedHere ? `Task ${taskId} was already reopened, but restoring` : 'Restoring'} its previous values failed; the digest item is kept — retry.`,
       };
+    }
+    if (cancelWake) {
+      try {
+        await taskRepo.cancelWakeUpJobs(taskId);
+      } catch (err) {
+        ctx.log.error({ ...grantSafeErrorFields(err), ...dbErrorCode(err), taskId }, 'resolve-learning-digest: values restored, but the follow-up wake could not be cancelled');
+        return {
+          success: false,
+          error: `Task ${taskId}'s previous values were restored, but its scheduled check could not be cancelled; the digest item is kept — retry to cancel it.`,
+        };
+      }
     }
 
     const cleared = await clearDigestItem(store, digestMap, highWater, taskId, ctx.log);
