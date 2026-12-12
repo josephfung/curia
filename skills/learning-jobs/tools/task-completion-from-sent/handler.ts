@@ -98,13 +98,16 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
       if (!wakeByTask) {
         wakeByTask = new Map();
         try {
-          const { tasks, truncated } = await taskRepo.listAllTasks({
-            owner: 'curia',
-            tag: 'inbox-follow-up',
-            statuses: [...ACTIVE_TASK_STATUSES],
-          });
-          wakeLookupTruncated = Boolean(truncated);
-          for (const t of tasks) wakeByTask.set(t.id, isoOrNull(t.nextWakeAt));
+          // Both owners a change may touch: Curia's inbox follow-ups and the principal's tasks (task-create
+          // accepts wake_at for either, and a cancel's undo needs to know it).
+          const lists = await Promise.all([
+            taskRepo.listAllTasks({ owner: 'curia', tag: 'inbox-follow-up', statuses: [...ACTIVE_TASK_STATUSES] }),
+            taskRepo.listAllTasks({ owner: 'ceo', statuses: [...ACTIVE_TASK_STATUSES] }),
+          ]);
+          for (const { tasks, truncated } of lists) {
+            if (truncated) wakeLookupTruncated = true;
+            for (const t of tasks) wakeByTask.set(t.id, isoOrNull(t.nextWakeAt));
+          }
         } catch (err) {
           wakeLookupFailed = true;
           ctx.log.warn(
