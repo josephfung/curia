@@ -130,12 +130,12 @@ describe('DocReadHandler', () => {
     });
 
     it('cuts a page at the character cap and continues from the next unread line', async () => {
-      const long = Array.from({ length: 5 }, (_, i) => `${i}`.repeat(10_000)).join('\n');
+      const long = Array.from({ length: 5 }, (_, i) => 'xyzwv'[i]!.repeat(10_000)).join('\n');
       const r = { read: vi.fn().mockResolvedValue(makeDoc({ body: long })) };
       const result = await new DocReadHandler().execute(makeCtx({ path: '/p.md', offset: 1 }, makeRepo(r)));
       if (!result.success) throw new Error(result.error);
       const data = result.data as RangeData;
-      expect(data.content).toBe([0, 1, 2].map(i => `${i}`.repeat(10_000)).join('\n'));
+      expect(data.content).toBe([0, 1, 2].map(i => 'xyzwv'[i]!.repeat(10_000)).join('\n'));
       expect(data.next_offset).toBe(4);
     });
 
@@ -177,6 +177,24 @@ describe('DocReadHandler', () => {
       const result = await new DocReadHandler().execute(makeCtx({ path: '/p.md', offset: 1, char_offset: 32_000 }, makeRepo(r)));
       if (!result.success) throw new Error(result.error);
       expect(result.data).toMatchObject({ content: 'x'.repeat(8000) + '\nnext', next_offset: null });
+    });
+
+    it('redacts a credential that sits across a page cut or behind a char_offset', async () => {
+      const key = 'sk-ant-api03-' + 'A'.repeat(40);
+      // The key starts 10 characters before the 32,000-character cut.
+      const body = 'x'.repeat(31_990) + key + 'y'.repeat(100);
+      const r = { read: vi.fn().mockResolvedValue(makeDoc({ body })) };
+      const first = await new DocReadHandler().execute(makeCtx({ path: '/p.md', limit: 1 }, makeRepo(r)));
+      if (!first.success) throw new Error(first.error);
+      const page1 = first.data as { content: string; next_char_offset: number };
+      expect(page1.content).not.toContain('sk-ant');
+      expect(page1.content).toContain('[REDACTED]');
+      // A caller starting partway into the key cannot drop the prefix the pattern keys on.
+      const second = await new DocReadHandler().execute(
+        makeCtx({ path: '/p.md', limit: 1, char_offset: 31_995 }, makeRepo(r)),
+      );
+      if (!second.success) throw new Error(second.error);
+      expect((second.data as { content: string }).content).not.toContain('AAAAAAAA');
     });
 
     it('rejects a negative or non-integer char_offset', async () => {

@@ -48,8 +48,8 @@ An evaluation on 2026-12-12 looked at 14 days of production audit data and at th
   often, so the history prefix (and its prompt cache) changes less often.
 - A pass may now archive a few large rows rather than a fixed count; the newest row is always
   kept, so a single huge turn stays in history until the next one.
-- History loads read up to 200 rows. `allocateHistory` still trims to the window. Voice keeps
-  its own 20-turn read cap for latency.
+- History loads read up to 200 rows, voice included. `allocateHistory` still trims to the
+  window, and a capped read always adds the newest summary.
 - Saved outputs live in the document workspace like other scratch documents, with the normal
   scratch time-to-live.
 - Configs that still set `workingMemory.summarization.threshold` or `keepWindow` get a boot
