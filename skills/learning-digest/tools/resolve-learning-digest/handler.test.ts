@@ -1265,7 +1265,20 @@ describe('undo_completion on a change-undo item (#2960)', () => {
     expect(remaining().t1).toBeUndefined();
   });
 
-  it('cancels the wake when the task had none before the change', async () => {
+  it('cancels the wake when the task is known to have had none before the change', async () => {
+    const { ctx, taskRepo } = changeCtx(
+      {
+        before: { status: 'open', description: 'D', dueAt: null, wakeAt: null, wakeAtKnown: true },
+        after: { wakeAt: '2027-01-02T15:00:00.000Z' },
+      },
+      { status: 'open' },
+    );
+    await new ResolveLearningDigestHandler().execute(ctx);
+    expect(taskRepo.cancelWakeUpJobs).toHaveBeenCalledWith('t1');
+  });
+
+  // B: an item written before the flag (or with an unread wake) may hide a live follow-up.
+  it('leaves the wake alone, and says so, when the earlier wake is not known', async () => {
     const { ctx, taskRepo } = changeCtx(
       {
         before: { status: 'open', description: 'D', dueAt: null, wakeAt: null },
@@ -1273,8 +1286,9 @@ describe('undo_completion on a change-undo item (#2960)', () => {
       },
       { status: 'open' },
     );
-    await new ResolveLearningDigestHandler().execute(ctx);
-    expect(taskRepo.cancelWakeUpJobs).toHaveBeenCalledWith('t1');
+    const result = await new ResolveLearningDigestHandler().execute(ctx);
+    expect(taskRepo.cancelWakeUpJobs).not.toHaveBeenCalled();
+    expect((result as { data: { detail: string } }).data.detail).toContain('the next check (its earlier time is not known)');
   });
 
   it('still restores when the due date was edited by hand since the change', async () => {

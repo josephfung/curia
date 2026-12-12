@@ -192,6 +192,19 @@ describe('learning-state config accessors', () => {
       expect(await readCompletionDigest(store)).toEqual(map);
     });
 
+    it('round-trips wakeAtKnown on a snapshot, reads an item without it unchanged, and drops a non-boolean one', async () => {
+      const item = { kind: 'change-undo' as const, taskId: 't', taskTitle: 'T', note: 'n', after: { wakeAt: '2026-12-20T15:00:00.000Z' } };
+      const stored = {
+        known: { ...item, before: { ...snapshot, wakeAtKnown: true } },
+        legacy: { ...item, before: snapshot },
+        bad: { ...item, before: { ...snapshot, wakeAtKnown: 'yes' } },
+      };
+      const result = await readCompletionDigest(fakeStore({ [COMPLETION_DIGEST_KEY]: JSON.stringify(stored) }).store);
+      expect(result.known!.before).toEqual({ ...snapshot, wakeAtKnown: true });
+      expect(result.legacy!.before).toEqual(snapshot);
+      expect(result.bad).toBeUndefined();
+    });
+
     it('accepts a fact-conflict item and drops unknown kinds and malformed before/after', async () => {
       const item = { taskId: 't', taskTitle: 'T', note: 'n' };
       const stored = {

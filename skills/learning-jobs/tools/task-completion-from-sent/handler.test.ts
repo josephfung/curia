@@ -753,7 +753,7 @@ describe('TaskCompletionFromSentHandler — changed verdicts and Curia follow-up
     expect(ctx.taskRepo!.completeTask).not.toHaveBeenCalled();
     const item = digestOf(ctx)[T1];
     expect(item.kind).toBe('change-undo');
-    expect(item.before).toEqual({ status: 'open', description: 'Old text', dueAt: '2026-12-15T17:00:00.000Z', wakeAt: null });
+    expect(item.before).toEqual({ status: 'open', description: 'Old text', dueAt: '2026-12-15T17:00:00.000Z', wakeAt: null, wakeAtKnown: false });
     expect(item.after).toEqual(CHANGED.change);
     expect(item.note).toContain('2026-12-15');
     expect(item.note).toContain('2026-12-20');
@@ -789,8 +789,10 @@ describe('TaskCompletionFromSentHandler — changed verdicts and Curia follow-up
     const wake = '2026-12-18T14:00:00.000Z';
     const curia = makeCtx();
     curia.__tasks[T1]!.owner = 'curia';
+    vi.mocked(curia.taskRepo!.listAllTasks).mockResolvedValue({ tasks: [{ id: T1, nextWakeAt: null }] as never, truncated: false });
     queue(curia, { ...CHANGED, change: { wakeAt: wake } });
     await handler.execute(curia);
+    expect(digestOf(curia)[T1].before).toMatchObject({ wakeAt: null, wakeAtKnown: true });
     expect(curia.taskRepo!.updateTask).toHaveBeenCalledWith(T1, expect.objectContaining({ wakeAt: new Date(wake) }), 'ceo-inbox', expect.anything());
 
     // For the principal's task only the wake part is dropped; the rest of the change stays.
@@ -890,6 +892,30 @@ describe('TaskCompletionFromSentHandler — fix round 1 (#2960)', () => {
     const item = digestOf(ctx)[T1];
     expect(item.before.wakeAt).toBe('2026-12-14T14:00:00.000Z');
     expect(item.note).toContain('from 2026-12-14 to 2026-12-18');
+  });
+
+  // B: an unreadable wake is not "no wake": undo would cancel a live follow-up on the strength of it.
+  it.each([
+    ['the lookup fails', (ctx: ReturnType<typeof makeCtx>) => vi.mocked(ctx.taskRepo!.listAllTasks).mockRejectedValue(new Error('db down'))],
+    ['the task is missing from the listing', (ctx: ReturnType<typeof makeCtx>) => vi.mocked(ctx.taskRepo!.listAllTasks).mockResolvedValue({ tasks: [], truncated: false })],
+  ])('does not apply a wake change when %s, keeping the rest of the change', async (_name, setup) => {
+    const ctx = makeCtx();
+    ctx.__tasks[T1]!.owner = 'curia';
+    setup(ctx);
+    queue(ctx, T1, { ...CHANGE, change: { wakeAt: '2026-12-18T14:00:00.000Z', dueAt: '2026-12-20T17:00:00.000Z' } });
+    await handler.execute(ctx);
+    const update = vi.mocked(ctx.taskRepo!.updateTask).mock.calls[0]![1] as Record<string, unknown>;
+    expect(update).not.toHaveProperty('wakeAt');
+    expect(digestOf(ctx)[T1].after).toEqual({ dueAt: '2026-12-20T17:00:00.000Z' });
+    expect(ctx.log.warn).toHaveBeenCalledWith(expect.objectContaining({ taskId: T1 }), expect.stringContaining('wake change is not applied'));
+  });
+
+  it('drops a description change on a Curia follow-up', async () => {
+    const ctx = makeCtx();
+    ctx.__tasks[T1]!.owner = 'curia';
+    queue(ctx, T1, { ...CHANGE, change: { description: 'New scope', dueAt: '2026-12-20T17:00:00.000Z' } });
+    await handler.execute(ctx);
+    expect(vi.mocked(ctx.taskRepo!.updateTask).mock.calls[0]![1]).not.toHaveProperty('description');
   });
 
   it('does not look up wakes when the change leaves them alone', async () => {

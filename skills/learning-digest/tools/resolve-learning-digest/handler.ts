@@ -198,11 +198,18 @@ export class ResolveLearningDigestHandler implements ToolHandler {
       else updates.description = before.description;
     }
     if (after.dueAt !== undefined) updates.dueAt = before.dueAt === null ? null : new Date(before.dueAt);
-    if (after.wakeAt !== undefined && before.wakeAt !== null) updates.wakeAt = new Date(before.wakeAt);
+    // A wake is cancelled only when the task is known to have had none before the change; an item
+    // whose earlier wake was never read (wakeAtKnown absent or false) leaves the wake as it is.
+    let cancelWake = false;
+    if (after.wakeAt !== undefined) {
+      if (before.wakeAt !== null) updates.wakeAt = new Date(before.wakeAt);
+      else if (before.wakeAtKnown === true) cancelWake = true;
+      else skipped.push('the next check (its earlier time is not known)');
+    }
     if (cancelledByChange && before.status !== 'open') updates.status = before.status;
     try {
       await taskRepo.updateTask(taskId, updates, ctx.agentId);
-      if (after.wakeAt !== undefined && before.wakeAt === null) await taskRepo.cancelWakeUpJobs(taskId);
+      if (cancelWake) await taskRepo.cancelWakeUpJobs(taskId);
     } catch (err) {
       ctx.log.error({ err, taskId }, 'resolve-learning-digest: restoring the previous values failed');
       const reason = err instanceof Error ? err.message : String(err);

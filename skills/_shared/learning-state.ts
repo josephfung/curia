@@ -100,6 +100,9 @@ export interface TaskSnapshot {
   description: string | null;
   dueAt: string | null;
   wakeAt: string | null;
+  /** True when `wakeAt` was read (null then means no pending wake). Absent on items written before
+   *  the flag: their null may mean "could not read", so undo never cancels a wake for them. */
+  wakeAtKnown?: boolean;
 }
 
 /** `Date.toISOString()` form only. Bare `Date.parse` accepts `"0"` and `"2"` and
@@ -181,7 +184,8 @@ function isTaskSnapshot(v: unknown): v is TaskSnapshot {
     typeof v.status === 'string' &&
     (v.description === null || typeof v.description === 'string') &&
     (v.dueAt === null || isIsoInstant(v.dueAt)) &&
-    (v.wakeAt === null || isIsoInstant(v.wakeAt))
+    (v.wakeAt === null || isIsoInstant(v.wakeAt)) &&
+    (v.wakeAtKnown === undefined || typeof v.wakeAtKnown === 'boolean')
   );
 }
 
@@ -242,7 +246,13 @@ function copyCompletionDigestItem(raw: StoredCompletionDigestItem): { item: Comp
   // A junk `n` is dropped (not the item): assignDigestNumbers hands the item a fresh number.
   if (isItemNumber(raw.n)) item.n = raw.n;
   if (raw.before !== undefined) {
-    item.before = { status: raw.before.status, description: raw.before.description, dueAt: raw.before.dueAt, wakeAt: raw.before.wakeAt };
+    item.before = {
+      status: raw.before.status,
+      description: raw.before.description,
+      dueAt: raw.before.dueAt,
+      wakeAt: raw.before.wakeAt,
+      ...(raw.before.wakeAtKnown !== undefined ? { wakeAtKnown: raw.before.wakeAtKnown } : {}),
+    };
   }
   if (raw.after !== undefined) item.after = copyTaskChange(raw.after);
   return { item, badClock: raw.createdAt !== undefined && createdAt === undefined };

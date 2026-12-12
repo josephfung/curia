@@ -83,9 +83,11 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
     };
 
     // The pending wake time of Curia's inbox follow-ups, read once and only when a change moves a wake
-    // (TaskRow has no wake field; the list row's nextWakeAt does). A failed lookup records no prior wake.
+    // (TaskRow has no wake field; the list row's nextWakeAt does). `undefined` when it can't be known
+    // (the lookup failed, or the task is missing from the listing): that is not "no wake", and undo
+    // must not cancel a live follow-up on the strength of it.
     let wakeByTask: Map<string, string | null> | undefined;
-    const pendingWake = async (taskId: string): Promise<string | null> => {
+    const pendingWake = async (taskId: string): Promise<string | null | undefined> => {
       if (!wakeByTask) {
         wakeByTask = new Map();
         try {
@@ -98,11 +100,11 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
         } catch (err) {
           ctx.log.warn(
             { ...grantSafeErrorFields(err) },
-            'task-completion-from-sent: pending-wake lookup failed — the undo record will not hold the previous wake time',
+            'task-completion-from-sent: pending-wake lookup failed — wake changes are not applied this run',
           );
         }
       }
-      return wakeByTask.get(taskId) ?? null;
+      return wakeByTask.has(taskId) ? wakeByTask.get(taskId)! : undefined;
     };
     // Candidates queue per mailbox (#2475, D8); a task is completed from whichever mailbox matched it.
     // A task queued in two mailboxes is one candidate (the first scope's), and consuming it clears both.
@@ -192,19 +194,26 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
         const change: TaskChange = { ...candidate.change };
         // A pending wake belongs to Curia's own follow-up; moving a principal task's wake is not ours to do.
         if (task.owner !== 'curia') delete change.wakeAt;
+        // Nor is a follow-up's description: it is what ceo-inbox follows when the task wakes.
+        if (task.owner === 'curia') delete change.description;
+        const priorWake = change.wakeAt !== undefined ? await pendingWake(task.id) : null;
+        if (priorWake === undefined) {
+          // Undo could not restore a wake it never saw, so the wake is left where it is.
+          ctx.log.warn({ taskId: task.id }, 'task-completion-from-sent: the follow-up\'s current wake could not be read — its wake change is not applied');
+          delete change.wakeAt;
+        }
         if (Object.keys(change).length === 0) {
           skipped += 1;
           delete remaining[candidate.taskId];
           continue;
         }
-        const priorWake = change.wakeAt !== undefined ? await pendingWake(task.id) : null;
         // Already applied (a retry after the queue clear failed): consume without a second progress note.
         const alreadyApplied =
           change.status === undefined &&
           (change.description === undefined || change.description === task.description) &&
           (change.dueAt === undefined ||
             (change.dueAt === null ? task.dueAt === null : task.dueAt !== null && Date.parse(task.dueAt) === Date.parse(change.dueAt))) &&
-          (change.wakeAt === undefined || (priorWake !== null && Date.parse(priorWake) === Date.parse(change.wakeAt)));
+          (change.wakeAt === undefined || (typeof priorWake === 'string' && Date.parse(priorWake) === Date.parse(change.wakeAt)));
         if (alreadyApplied) {
           skipped += 1;
           delete remaining[candidate.taskId];
@@ -214,7 +223,8 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
           status: task.status,
           description: task.description ?? null,
           dueAt: task.dueAt ?? null,
-          wakeAt: priorWake,
+          wakeAt: priorWake ?? null,
+          wakeAtKnown: change.wakeAt !== undefined,
         };
         digestAdds.push({
           kind: 'change-undo',
