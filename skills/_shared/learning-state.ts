@@ -90,6 +90,9 @@ export interface CompletionDigestItem {
   before?: TaskSnapshot;
   /** A 'change-undo' item: the change that was applied. */
   after?: TaskChange;
+  /** A 'change-undo' item: the send the change came from, so a retry of the same send keeps its snapshot
+   *  but a later send with an equal patch does not. */
+  messageId?: string;
 }
 
 /** A task's editable state captured before a sent-mail change is applied, so undo can restore it. */
@@ -150,7 +153,11 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
 
 /** A string that is a parseable ISO-8601 instant (what the judge and the task store exchange). */
 function isIsoInstant(v: unknown): v is string {
-  return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(v) && !Number.isNaN(Date.parse(v));
+  return (
+    typeof v === 'string' &&
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/.test(v) &&
+    !Number.isNaN(Date.parse(v))
+  );
 }
 
 /** A usable `TaskChange`: a plain object with at least one recognised, well-typed field. */
@@ -243,6 +250,7 @@ function copyCompletionDigestItem(raw: StoredCompletionDigestItem): { item: Comp
     item.before = { status: raw.before.status, description: raw.before.description, dueAt: raw.before.dueAt, wakeAt: raw.before.wakeAt };
   }
   if (raw.after !== undefined) item.after = copyTaskChange(raw.after);
+  if (typeof raw.messageId === 'string') item.messageId = raw.messageId;
   return { item, badClock: raw.createdAt !== undefined && createdAt === undefined };
 }
 

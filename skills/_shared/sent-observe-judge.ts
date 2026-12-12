@@ -7,7 +7,7 @@
 // answers with list positions (S1, T3), never ids, so it can only pick from what it was shown.
 // Pure helpers here; the handler does the I/O and decides what to apply.
 
-/** Most sends judged per run. Past this, the rest wait for the next run. */
+/** Most sends judged per run. The oldest past this are skipped and never judged (counted in judge_skipped). */
 export const MAX_JUDGE_SENDS = 40;
 /** Sends per model call. A bad response loses only this chunk. */
 export const JUDGE_SEND_CHUNK = 8;
@@ -24,6 +24,10 @@ export interface JudgeSend {
   recipients: readonly string[];
   /** Snippet or plain-text body. */
   text: string;
+  /** File names of the attachments the send carried (metadata only; contents are never read). */
+  attachments?: readonly string[];
+  /** When it was sent, in the executive's timezone: relative dates in the text ("tomorrow") count from it. */
+  sentAt?: string;
   /** Zero-based task positions that ref or word matching found likely related. */
   hints: readonly number[];
 }
@@ -74,7 +78,11 @@ export function buildSentJudgePrompt(
   });
   const sendLines = sends.map((s, i) => {
     const hint = s.hints.length > 0 ? `; likely related: ${s.hints.map((h) => `T${h + 1}`).join(', ')}` : '';
-    return `S${i + 1}: subject ${data(clip(s.subject, MAX_TASK_TEXT))}, to ${data(s.recipients.join(', '))}, text ${data(clip(s.text, MAX_SEND_TEXT))}${hint}`;
+    const sent = s.sentAt ? `sent ${data(s.sentAt)}, ` : '';
+    const files = s.attachments && s.attachments.length > 0
+      ? `, attached files ${data(clip(s.attachments.join(', '), MAX_TASK_TEXT))}`
+      : ', no attachments';
+    return `S${i + 1}: ${sent}subject ${data(clip(s.subject, MAX_TASK_TEXT))}, to ${data(s.recipients.join(', '))}, text ${data(clip(s.text, MAX_SEND_TEXT))}${files}${hint}`;
   });
   return [
     'An executive sent the emails below. Their assistant keeps a list of open tasks for them.',
@@ -83,6 +91,7 @@ export function buildSentJudgePrompt(
     '- "done": sending it delivers what the task asked for, to the people the task is about.',
     '- "changed": the email reschedules the task (due_at, or wake_at for a task owned by curia),',
     '  re-scopes it (description: the full new description), or drops it (status "cancelled").',
+    'Resolve a relative date ("tomorrow", "next week") against the date the email was sent, not today.',
     'A shared topic alone is unrelated: leave such a task out. Most emails touch no task.',
     'Set "confident" to false when you are unsure. Give a short reason for each verdict.',
     '',
@@ -143,6 +152,9 @@ export function parseSentJudge(
       } else if (e.verdict === 'changed') {
         const change = parseChange(e.change, tasks[task]!.owner);
         if (!change) return null;
+        // A well-formed change with nothing applicable left (a wake-only move on a principal task) is
+        // unrelated, not malformed: skipping it keeps one verdict from failing the whole chunk every run.
+        if (change === 'inapplicable') continue;
         verdicts.push({ send, task, verdict: 'changed', confident, reason, change });
       } else {
         return null;
@@ -181,11 +193,15 @@ function extractArray(text: string): unknown[] | null {
   return null;
 }
 
-/** A non-empty, valid change, or null. `wake_at` is dropped for a task the principal owns. */
-function parseChange(raw: unknown, owner: 'ceo' | 'curia'): TaskChange | null {
+/**
+ * A non-empty, valid change; null when malformed or empty as written; 'inapplicable' when only a
+ * `wake_at` for a task the principal owns was asked (it is dropped, and nothing else is left).
+ */
+function parseChange(raw: unknown, owner: 'ceo' | 'curia'): TaskChange | 'inapplicable' | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const c = raw as Record<string, unknown>;
   const change: TaskChange = {};
+  let droppedWake = false;
 
   if (c.description !== undefined) {
     if (typeof c.description !== 'string' || c.description.trim() === '') return null;
@@ -205,16 +221,22 @@ function parseChange(raw: unknown, owner: 'ceo' | 'curia'): TaskChange | null {
     if (iso === null) return null;
     // A wake time only means something for a task Curia owns; the principal's own tasks have none.
     if (owner === 'curia') change.wakeAt = iso;
+    else droppedWake = true;
   }
   if (c.status !== undefined) {
     if (c.status !== 'cancelled') return null;
     change.status = 'cancelled';
   }
-  return Object.keys(change).length > 0 ? change : null;
+  if (Object.keys(change).length > 0) return change;
+  return droppedWake ? 'inapplicable' : null;
 }
 
+const ISO_WITH_OFFSET = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
+
 function toIso(value: unknown): string | null {
-  if (typeof value !== 'string') return null;
+  // Only a full timestamp with Z or an explicit offset: a date-only value would land at midnight UTC
+  // (the previous evening locally) and an offset-less one is read in the server's timezone.
+  if (typeof value !== 'string' || !ISO_WITH_OFFSET.test(value)) return null;
   const ms = Date.parse(value);
   return Number.isNaN(ms) ? null : new Date(ms).toISOString();
 }

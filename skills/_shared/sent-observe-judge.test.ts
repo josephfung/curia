@@ -68,15 +68,31 @@ describe('parseSentJudge', () => {
     expect(parseSentJudge(text, 1, [curiaOwned])).toBeNull();
   });
 
+  it.each(['2027-03-01', '2027-03-01T09:00:00', '2027-03-01 09:00:00Z'])('returns null for %s, which has no offset or no time', (value) => {
+    for (const change of [{ due_at: value }, { wake_at: value }]) {
+      const text = reply([{ task: 'T1', verdict: 'changed', confident: true, reason: 'r', change }]);
+      expect(parseSentJudge(text, 1, [curiaOwned])).toBeNull();
+    }
+  });
+
+  it('accepts an explicit offset and normalises it to UTC', () => {
+    const text = reply([{ task: 'T1', verdict: 'changed', confident: true, reason: 'r', change: { due_at: '2027-03-01T17:00:00-05:00' } }]);
+    expect(parseSentJudge(text, 1, [curiaOwned])?.[0]).toMatchObject({ change: { dueAt: '2027-03-01T22:00:00.000Z' } });
+  });
+
   it('drops wake_at on a ceo-owned task but keeps the verdict', () => {
     const text = reply([{ task: 'T1', verdict: 'changed', confident: true, reason: 'r', change: { due_at: '2027-03-01T00:00:00Z', wake_at: '2027-02-01T00:00:00Z' } }]);
     const out = parseSentJudge(text, 1, [ceoOwned]);
     expect(out).toEqual([{ send: 0, task: 0, verdict: 'changed', confident: true, reason: 'r', change: { dueAt: '2027-03-01T00:00:00.000Z' } }]);
   });
 
-  it('returns null when dropping wake_at leaves an empty change', () => {
-    const text = reply([{ task: 'T1', verdict: 'changed', confident: true, reason: 'r', change: { wake_at: '2027-02-01T00:00:00Z' } }]);
-    expect(parseSentJudge(text, 1, [ceoOwned])).toBeNull();
+  it('skips a verdict, not the chunk, when dropping wake_at leaves an empty change', () => {
+    const text = reply([
+      { task: 'T1', verdict: 'changed', confident: true, reason: 'r', change: { wake_at: '2027-02-01T00:00:00Z' } },
+      { task: 'T2', verdict: 'done', confident: true, reason: 'ok' },
+    ]);
+    const out = parseSentJudge(text, 1, [ceoOwned, curiaOwned]);
+    expect(out).toEqual([{ send: 0, task: 1, verdict: 'done', confident: true, reason: 'ok' }]);
   });
 
   it('returns null for a wrong send count, a duplicate send, or an out-of-range task', () => {
