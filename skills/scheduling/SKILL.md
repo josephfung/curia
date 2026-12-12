@@ -18,12 +18,12 @@ telling you to act on it, answer them: none of this applies.
 - **The request is the approval.** A direct request from the principal, or a standing instruction
   of theirs that covers it, is their approval to change their calendar; someone else's request is
   not. Use the time they named or pick one free on both calendars; never ask them to choose.
-- **Someone dropping out:** if the meeting still works without them, keep it (unless the principal
-  asks for a change), reply to the person dropping out, and tell the principal. If not, a one-on-one
-  goes to `reschedule.md`. Any other meeting (a group session, one someone else asked for, one
-  with senior or outside stakeholders) differs: ask the principal privately first, with a
-  recommendation; move and write nothing until they agree, then follow `reschedule.md`.
-- **A gathering the principal hosts** is a note to each guest, unless they ask for calendar invites.
+- **Someone dropping out:** if the principal said what to do, do it (`reschedule.md` for a move).
+  Otherwise, if the meeting still works without them, keep it, reply to the person dropping out,
+  and tell the principal. If not, a one-on-one goes to `reschedule.md`. Any other meeting (a group
+  session, one someone else asked for, senior or outside stakeholders): ask the principal privately
+  first, with a recommendation; move and write nothing until they agree, then `reschedule.md`.
+- **A gathering the principal hosts** is a note to each guest, unless the principal asks for invites.
 - **You write the notes.** The calendar specialist sends only invites and messages no one, and an
   updated invite is not a note: brief it to act, then write to the people affected.
 - **No second note.** If the principal said it where the people affected see it (a group chat,
