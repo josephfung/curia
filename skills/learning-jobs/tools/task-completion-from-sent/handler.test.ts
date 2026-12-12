@@ -786,6 +786,19 @@ describe('TaskCompletionFromSentHandler — changed verdicts and Curia follow-up
     expect(JSON.parse(ctx.__mem.__values.get(COMPLETION_CANDIDATES_KEY)!)[T1]).toBeDefined();
   });
 
+  it.each([
+    ['fails', () => Promise.reject(new Error('db down'))],
+    ['is truncated without the task', () => Promise.resolve({ tasks: [], truncated: true })],
+  ])('holds a wake move of a Curia follow-up when the wake lookup %s', async (_name, lookup) => {
+    const ctx = makeCtx();
+    ctx.__tasks[T1]!.owner = 'curia';
+    vi.mocked(ctx.taskRepo!.listAllTasks).mockImplementation(lookup as never);
+    queue(ctx, { ...CHANGED, change: { wakeAt: '2026-12-18T14:00:00.000Z' } });
+    await handler.execute(ctx);
+    expect(ctx.taskRepo!.updateTask).not.toHaveBeenCalled();
+    expect(JSON.parse(ctx.__mem.__values.get(COMPLETION_CANDIDATES_KEY)!)[T1]).toBeDefined();
+  });
+
   it('moves the wake of a Curia follow-up but never of a principal task', async () => {
     const wake = '2026-12-18T14:00:00.000Z';
     const curia = makeCtx();
