@@ -156,6 +156,8 @@ export function buildInitialTaskProgress(opts: {
 
 export interface UpdateTaskParams {
   status?: string;
+  /** Replaces the task's description (e.g. a scope change learned from sent mail, #2960). */
+  description?: string;
   priority?: number;
   owner?: string;
   dueAt?: Date | null;
@@ -777,6 +779,10 @@ export class TaskRepo {
       setClauses.push(`status = $${idx++}`);
       updateParams.push(updates.status);
     }
+    if (updates.description !== undefined) {
+      setClauses.push(`description = $${idx++}`);
+      updateParams.push(updates.description);
+    }
     if (updates.priority !== undefined) {
       setClauses.push(`priority = $${idx++}`);
       updateParams.push(updates.priority);
@@ -1190,12 +1196,14 @@ export class TaskRepo {
     taskId: string,
     note?: string,
     callerAgentId?: string,
+    options?: { from?: readonly ('done' | 'cancelled')[] },
   ): Promise<TaskRow | null> {
     const current = await this.getTask(taskId);
     if (!current) return null;
-    if (current.status !== 'done') {
+    const reopenableFrom: readonly string[] = options?.from ?? ['done'];
+    if (!reopenableFrom.includes(current.status)) {
       throw new Error(
-        `Cannot reopen task — status is '${current.status}' (only 'done' can be reopened).`,
+        `Cannot reopen task — status is '${current.status}' (only ${reopenableFrom.map((s) => `'${s}'`).join(' or ')} can be reopened).`,
       );
     }
 
@@ -1215,7 +1223,7 @@ export class TaskRepo {
               true
             ),
             updated_at = now()
-        WHERE id = $2 AND status = 'done'
+        WHERE id = $2 AND status = ANY($3::text[])
         RETURNING ${TASK_COLUMNS}
       ),
       _revive_wake AS (
@@ -1241,7 +1249,7 @@ export class TaskRepo {
 
     const { rows } = await this.pool.query(
       cteSql,
-      [JSON.stringify([noteEntry]), taskId],
+      [JSON.stringify([noteEntry]), taskId, [...reopenableFrom]],
     );
     const row = rows[0] as DbTaskRow | undefined;
     if (!row) return null;
@@ -1250,7 +1258,7 @@ export class TaskRepo {
     try {
       await this.bus.publish('execution', createTaskUpdated({
         taskId: updated.id,
-        previousStatus: 'done',
+        previousStatus: current.status,
         newStatus: 'open',
         progressNote: noteEntry.note,
         agentId: callerAgentId ?? null,

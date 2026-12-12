@@ -400,19 +400,21 @@ for these learning surfaces are explicitly deferred.
   is the "already-triaged" marker — and no per-message overflow to-do tasks.
 - **Sent-mail task-completion (ADR-029).** The daily `ceo-inbox-sent-observe` job
   ([spec 04](04-channels.md)) correlates new Sent messages to open `owner='ceo'` tasks by
-  recipient + subject + semantic similarity of body to title/description. Action is
-  **hybrid by match confidence and task risk** (risk inferred from the task — has a
-  `plan`/subtasks, high `priority`, or sensitive tags such as `board`/`legal` = high-risk;
-  no new risk column):
+  recipient + subject, then a model judge reads each send against the open tasks (principal
+  tasks, including waiting and blocked ones, and Curia's own inbox follow-ups). Action depends on
+  **match confidence only**; the earlier risk-tier table is gone:
 
-  | | Low-risk task | High-risk task |
-  |---|---|---|
-  | High-confidence match | Auto-`task-complete` with reversible digest undo note | Confirm in digest |
-  | Low-confidence match | Confirm in digest | Confirm in digest |
+  - **Confident `done`** — `task-complete` silently, with a reversible digest undo note.
+  - **Confident `changed`** — the due date, description, wake time (Curia follow-ups only) or
+    status (cancel) is updated silently, with a `change-undo` digest item that restores the
+    previous values.
+  - **Not confident, or a candidate the judge did not write** — a confirm item in the digest.
+  - **A task with subtasks** — a completion is asked about; a cancellation is left alone,
+    since undo cannot restore a cascade to subtasks.
 
-  High-risk tasks (e.g. "Plan AGM") never auto-complete. Fuzzy candidates are recorded in the
-  `sent_observe.asked_task_ids` guard set (config-store, `ceo_inbox`) so they are not
-  re-surfaced every run. Auto-completes remain reversible via reopen from the digest undo note.
+  Fuzzy candidates are recorded in the `sent_observe.asked_task_ids` guard set (config-store,
+  `ceo_inbox`) so they are not re-surfaced every run. Both kinds of silent change remain
+  reversible from the digest.
 - **Autonomy** ([spec 14](14-autonomy-engine.md)). The "execute the safe stuff, escalate
   the rest" behavior is the existing autonomy engine — `action_risk` per skill against the
   live score. Drafting (low) just happens; outbound (medium) is gated; spending money

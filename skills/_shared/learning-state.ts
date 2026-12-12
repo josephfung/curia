@@ -9,6 +9,7 @@
 import type { ConfigStore } from '../../src/memory/config-store.js';
 import type { Logger } from '../../src/logger.js';
 import type { MatchConfidence } from './sent-observe-match.js';
+import type { TaskChange } from './sent-observe-judge.js';
 import { readScoped, writeScoped, scopedKey, type MailboxStateScope } from './mailbox-state.js';
 import { toVoiceGuideEdit, type VoiceGuideEdit } from '../../src/writing-style/voice-guide-edits.js';
 
@@ -38,6 +39,11 @@ export interface CompletionCandidate {
   subject: string;
   recipients: string[];
   taskTitle: string;
+  /** 'done' completes the task; 'changed' applies `change` to it (#2960). Absent reads as 'done', so
+   *  candidates queued before the field existed stay readable. */
+  kind?: 'done' | 'changed';
+  /** The edit a 'changed' candidate applies. Always present on a stored 'changed' candidate. */
+  change?: TaskChange;
 }
 /** Keyed by taskId — one open task has at most one live candidate, so re-adds are idempotent. */
 export type CompletionCandidateMap = Record<string, CompletionCandidate>;
@@ -70,7 +76,7 @@ export const COMPLETION_DIGEST_MAX_AGE_MS = COMPLETION_DIGEST_MAX_AGE_DAYS * MS_
  *  render helpers (which take a flat array) keep emitting the reply-command per item unchanged.
  *  `createdAt` is optional so entries written before the field existed stay readable (#1936). */
 export interface CompletionDigestItem {
-  kind: 'undo' | 'confirm';
+  kind: 'undo' | 'confirm' | 'change-undo' | 'fact-conflict';
   taskId: string;
   taskTitle: string;
   note: string;
@@ -80,6 +86,18 @@ export interface CompletionDigestItem {
    *  stable for the item's life: resolving another item never renumbers it. Positive integer.
    *  Absent on entries written before numbering (#2159 Phase 3); readers number those on the fly. */
   n?: number;
+  /** A 'change-undo' item: the task as it stood before the applied change (#2960). */
+  before?: TaskSnapshot;
+  /** A 'change-undo' item: the change that was applied. */
+  after?: TaskChange;
+}
+
+/** A task's editable state captured before a sent-mail change is applied, so undo can restore it. */
+export interface TaskSnapshot {
+  status: string;
+  description: string | null;
+  dueAt: string | null;
+  wakeAt: string | null;
 }
 
 /** `Date.toISOString()` form only. Bare `Date.parse` accepts `"0"` and `"2"` and
@@ -130,9 +148,46 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
 // entry can't break the run — and the next write persists the cleaned map (self-healing). This is
 // the persistence-boundary validation the repo guideline requires before casting to a typed shape.
 
+/** A string that is a parseable ISO-8601 instant (what the judge and the task store exchange). */
+function isIsoInstant(v: unknown): v is string {
+  return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(v) && !Number.isNaN(Date.parse(v));
+}
+
+/** A usable `TaskChange`: a plain object with at least one recognised, well-typed field. */
+function isTaskChange(v: unknown): v is TaskChange {
+  if (!isPlainObject(v)) return false;
+  if (v.description !== undefined && (typeof v.description !== 'string' || v.description.trim() === '')) return false;
+  if (v.dueAt !== undefined && v.dueAt !== null && !isIsoInstant(v.dueAt)) return false;
+  if (v.wakeAt !== undefined && !isIsoInstant(v.wakeAt)) return false;
+  if (v.status !== undefined && v.status !== 'cancelled') return false;
+  return v.description !== undefined || v.dueAt !== undefined || v.wakeAt !== undefined || v.status !== undefined;
+}
+
+/** Copy only the recognised fields, so an unexpected stored key is not carried along. */
+function copyTaskChange(c: TaskChange): TaskChange {
+  const out: TaskChange = {};
+  if (c.description !== undefined) out.description = c.description;
+  if (c.dueAt !== undefined) out.dueAt = c.dueAt;
+  if (c.wakeAt !== undefined) out.wakeAt = c.wakeAt;
+  if (c.status !== undefined) out.status = c.status;
+  return out;
+}
+
+function isTaskSnapshot(v: unknown): v is TaskSnapshot {
+  return (
+    isPlainObject(v) &&
+    typeof v.status === 'string' &&
+    (v.description === null || typeof v.description === 'string') &&
+    (v.dueAt === null || isIsoInstant(v.dueAt)) &&
+    (v.wakeAt === null || isIsoInstant(v.wakeAt))
+  );
+}
+
 function isCompletionCandidate(v: unknown): v is CompletionCandidate {
   return (
     isPlainObject(v) &&
+    (v.kind === undefined || v.kind === 'done' || v.kind === 'changed') &&
+    (v.kind !== 'changed' || isTaskChange(v.change)) &&
     typeof v.messageId === 'string' &&
     (v.confidence === 'high' || v.confidence === 'low') &&
     typeof v.reason === 'string' &&
@@ -159,10 +214,15 @@ function isItemNumber(v: unknown): v is number {
 function isCompletionDigestItem(v: unknown): v is StoredCompletionDigestItem {
   return (
     isPlainObject(v) &&
-    (v.kind === 'undo' || v.kind === 'confirm') &&
+    (v.kind === 'undo' || v.kind === 'confirm' || v.kind === 'change-undo' || v.kind === 'fact-conflict') &&
     typeof v.taskId === 'string' &&
     typeof v.taskTitle === 'string' &&
-    typeof v.note === 'string'
+    typeof v.note === 'string' &&
+    // A change-undo item cannot restore anything without both sides; on other kinds the fields
+    // are optional but must be well-formed when present.
+    (v.kind === 'change-undo' ? isTaskSnapshot(v.before) && isTaskChange(v.after) : true) &&
+    (v.before === undefined || isTaskSnapshot(v.before)) &&
+    (v.after === undefined || isTaskChange(v.after))
   );
 }
 
@@ -179,6 +239,10 @@ function copyCompletionDigestItem(raw: StoredCompletionDigestItem): { item: Comp
   if (createdAt !== undefined) item.createdAt = createdAt;
   // A junk `n` is dropped (not the item): assignDigestNumbers hands the item a fresh number.
   if (isItemNumber(raw.n)) item.n = raw.n;
+  if (raw.before !== undefined) {
+    item.before = { status: raw.before.status, description: raw.before.description, dueAt: raw.before.dueAt, wakeAt: raw.before.wakeAt };
+  }
+  if (raw.after !== undefined) item.after = copyTaskChange(raw.after);
   return { item, badClock: raw.createdAt !== undefined && createdAt === undefined };
 }
 
@@ -207,17 +271,19 @@ export function pruneExpiredCompletionDigest(
   const expiredIds: string[] = [];
   let undo = 0;
   let confirm = 0;
+  let factConflict = 0;
   for (const [id, item] of Object.entries(map)) {
     if (!isCompletionDigestItemExpired(item, nowMs)) continue;
     expiredIds.push(id);
-    if (item.kind === 'undo') undo += 1;
+    if (item.kind === 'undo' || item.kind === 'change-undo') undo += 1;
+    else if (item.kind === 'fact-conflict') factConflict += 1;
     else confirm += 1;
   }
   if (expiredIds.length === 0) return map;
   const out: CompletionDigestMap = { ...map };
   for (const id of expiredIds) delete out[id];
   log?.info(
-    { key: COMPLETION_DIGEST_KEY, pruned: expiredIds.length, undo, confirm },
+    { key: COMPLETION_DIGEST_KEY, pruned: expiredIds.length, undo, confirm, factConflict },
     'learning-state: pruned expired completion-digest items past the 90-day backstop',
   );
   return out;
@@ -271,7 +337,16 @@ export async function readCompletionCandidates(
     corruptionLogger(key, raw!, log)();
     return {};
   }
-  return filterValidEntries(parsed, key, isCompletionCandidate, log);
+  const valid = filterValidEntries(parsed, key, isCompletionCandidate, log);
+  // Normalize: an absent kind reads as 'done', and a 'changed' candidate's change is copied clean.
+  const map: CompletionCandidateMap = {};
+  for (const [taskId, c] of Object.entries(valid)) {
+    map[taskId] =
+      c.kind === 'changed' && c.change
+        ? { ...c, kind: 'changed', change: copyTaskChange(c.change) }
+        : { ...c, kind: 'done' };
+  }
+  return map;
 }
 export async function writeCompletionCandidates(
   store: ConfigStore,

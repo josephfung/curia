@@ -1,18 +1,19 @@
 {
   "name": "task-completion-from-sent",
-  "description": "Consume sent-mail task-completion candidates: auto-complete low-risk high-confidence matches with a reversible undo note; queue confirmations for high-risk or fuzzy matches. Writes digest surfaces to the config-store key sent_observe.completion_digest and, on new items, sends the principal a direct notification inlining them for undo/confirm/dismiss. Intended to run after ceo-inbox-sent-observe on the daily cron.",
+  "description": "Consume sent-mail task candidates: silently complete or change (due date, description, wake time, cancel) the task for confident matches, leaving a reversible undo record; queue a confirmation for low-confidence matches. Writes digest items to the config-store key sent_observe.completion_digest and sends no notification. Intended to run after ceo-inbox-sent-observe.",
   "version": "0.3.3",
   "sensitivity": "normal",
   "action_risk": "low",
   "inputs": {},
   "outputs": {
     "auto_completed": "number",
+    "auto_changed": "number",
     "queued_confirm": "number",
     "skipped": "number"
   },
   "permissions": [],
   "secrets": [],
   "timeout": 30000,
-  "capabilities": ["taskRepo", "sensitivityClassifier", "entityMemory", "outboundGateway"],
+  "capabilities": ["taskRepo", "entityMemory"],
   "optional_capabilities": ["principalMailboxes"]
 }

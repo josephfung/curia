@@ -4,7 +4,8 @@
 
 // CompletionDigestItem now lives in learning-state.ts (#1438) since it's also the config-store
 // map value type. renderCompletionSection reads kind/n/taskId/note, all present there.
-import type { CompletionDigestItem } from './learning-state.js';
+import type { CompletionDigestItem, TaskSnapshot } from './learning-state.js';
+import type { TaskChange } from './sent-observe-judge.js';
 import { renderVoiceGuideEdits, type VoiceGuideEdit } from '../../src/writing-style/voice-guide-edits.js';
 
 /** Render digest sections — empty string when no items (omit section). */
@@ -35,7 +36,10 @@ export function renderCompletionSection(items: CompletionDigestItem[]): string {
       const ref = i.n !== undefined ? `task ${i.n}` : `completion ${i.taskId}`;
       const label = i.n ?? idx + 1;
       // Leave-it-done is dismiss, the same escape confirm items already offer (#1936).
-      const verb = i.kind === 'undo' ? 'undo' : 'confirm';
+      // A change-undo item restores the prior values ("undo task N"); a fact-conflict item has
+      // nothing to apply, so dismiss is its only reply.
+      if (i.kind === 'fact-conflict') return `${label}. ${i.note} Reply \`dismiss ${ref}\`.`;
+      const verb = i.kind === 'undo' || i.kind === 'change-undo' ? 'undo' : 'confirm';
       return `${label}. ${i.note} Reply \`${verb} ${ref}\` or \`dismiss ${ref}\`.`;
     }),
     '',
@@ -83,4 +87,30 @@ export function buildCompletionDigestNotification(
       renderCompletionSection(items).trimEnd(),
     ].join('\n'),
   };
+}
+
+/** Human note for an applied sent-mail change (a `change-undo` item): what changed, from what, and that
+ *  undo restores it. The reply command with the item's number is appended by the renderer. */
+export function composeChangeNote(params: {
+  taskTitle: string;
+  before: TaskSnapshot;
+  after: TaskChange;
+  sentAt: string;
+}): string {
+  const day = (iso: string | null): string => (iso ? iso.slice(0, 10) : 'none');
+  const parts: string[] = [];
+  if (params.after.status === 'cancelled') parts.push('cancelled it');
+  if (params.after.dueAt !== undefined) {
+    parts.push(`moved the due date from ${day(params.before.dueAt)} to ${params.after.dueAt === null ? 'none' : day(params.after.dueAt)}`);
+  }
+  if (params.after.wakeAt !== undefined) {
+    parts.push(
+      params.before.wakeAt
+        ? `moved the next check from ${day(params.before.wakeAt)} to ${day(params.after.wakeAt)}`
+        : `moved the next check to ${day(params.after.wakeAt)}`,
+    );
+  }
+  if (params.after.description !== undefined) parts.push('reworded the description');
+  const when = params.sentAt ? ` (${params.sentAt.slice(0, 10)})` : '';
+  return `Updated *${params.taskTitle}* from your sent mail${when}: ${parts.join('; ')}. Undo restores the previous version.`;
 }
