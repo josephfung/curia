@@ -156,8 +156,9 @@ export function buildInitialTaskProgress(opts: {
 
 export interface UpdateTaskParams {
   status?: string;
-  /** Replaces the task's description (e.g. a scope change learned from sent mail, #2960). */
-  description?: string;
+  /** Replaces the task's description (e.g. a scope change learned from sent mail, #2960). null
+   *  clears it (undoing a change to a task that had none). */
+  description?: string | null;
   priority?: number;
   owner?: string;
   dueAt?: Date | null;

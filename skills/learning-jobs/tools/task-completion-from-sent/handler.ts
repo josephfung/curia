@@ -43,6 +43,23 @@ function modelReason(reason: string): string | undefined {
   return m ? (m[1] || undefined) : undefined;
 }
 
+/**
+ * The snapshot for a merged change-undo item: a field the earlier change touched keeps the value from
+ * before that change (the earliest); any other field takes the later snapshot's value.
+ */
+function mergeBefore(earlier: TaskSnapshot, earlierChange: TaskChange, later: TaskSnapshot): TaskSnapshot {
+  const out: TaskSnapshot = { ...later };
+  if (earlierChange.status !== undefined) out.status = earlier.status;
+  if (earlierChange.description !== undefined) out.description = earlier.description;
+  if (earlierChange.dueAt !== undefined) out.dueAt = earlier.dueAt;
+  if (earlierChange.wakeAt !== undefined) {
+    out.wakeAt = earlier.wakeAt;
+    if (earlier.wakeAtKnown !== undefined) out.wakeAtKnown = earlier.wakeAtKnown;
+    else delete out.wakeAtKnown;
+  }
+  return out;
+}
+
 export class TaskCompletionFromSentHandler implements ToolHandler {
   async execute(ctx: ToolContext): Promise<ToolResult> {
     // Skill contract: never throw — normalize repo/document failures to a result.
@@ -136,6 +153,8 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
     let queuedConfirm = 0;
     let skipped = 0;
     const digestAdds: CompletionDigestItem[] = [];
+    // The send behind each change-undo item, for a merged item's note.
+    const changeSentAt = new Map<string, string>();
     // Pending auto-completions: populated by the loop below but NOT yet applied — completeTask
     // only runs in the second pass after the digest write (carrying these tasks' undo notes) is
     // confirmed durable. See the big comment above the digest write for why.
@@ -226,11 +245,12 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
           wakeAt: priorWake ?? null,
           wakeAtKnown: change.wakeAt !== undefined,
         };
+        changeSentAt.set(task.id, candidate.sentAt);
         digestAdds.push({
           kind: 'change-undo',
           taskId: task.id,
           taskTitle: title,
-          note: composeChangeNote({ taskTitle: title, before, after: change, sentAt: candidate.sentAt }),
+          note: composeChangeNote({ taskTitle: title, before, after: change, sentAt: candidate.sentAt, timezone: ctx.timezone }),
           before,
           after: change,
         });
@@ -332,11 +352,19 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
         // A retry of the same change (the queue clear failed after it applied) keeps the first run's
         // snapshot: the task now holds the changed values, so a fresh `before` would lose the originals.
         const prior = digestMap[item.taskId];
-        const keepPrior =
-          item.kind === 'change-undo' && prior?.kind === 'change-undo' && isDeepStrictEqual(prior.after, item.after);
-        digestMap[item.taskId] = keepPrior
-          ? { ...prior, createdAt, n }
-          : { ...item, createdAt, n };
+        const bothChanges = item.kind === 'change-undo' && prior?.kind === 'change-undo';
+        if (bothChanges && isDeepStrictEqual(prior.after, item.after)) {
+          digestMap[item.taskId] = { ...prior, createdAt, n };
+        } else if (bothChanges && prior.before && prior.after && item.before && item.after) {
+          // A second, different change on a task whose first is still undoable: one item that undoes
+          // both, so undo puts back the state from before the first, not the first change's result.
+          const before = mergeBefore(prior.before, prior.after, item.before);
+          const after: TaskChange = { ...prior.after, ...item.after };
+          const note = composeChangeNote({ taskTitle: item.taskTitle, before, after, sentAt: changeSentAt.get(item.taskId) ?? '', timezone: ctx.timezone });
+          digestMap[item.taskId] = { ...item, before, after, note, createdAt, n };
+        } else {
+          digestMap[item.taskId] = { ...item, createdAt, n };
+        }
       }
       numberedDigest = assignDigestNumbers(digestMap, floor);
       // Advance the mark BEFORE the digest write: if the digest write then fails, the mark has only

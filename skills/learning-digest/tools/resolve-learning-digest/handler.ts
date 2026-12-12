@@ -192,11 +192,7 @@ export class ResolveLearningDigestHandler implements ToolHandler {
 
     const skipped: string[] = [];
     const updates: UpdateTaskParams = { progressNote: note };
-    if (after.description !== undefined) {
-      // The update API sets text only; an empty string would not be the original null.
-      if (before.description === null) skipped.push('the description (it was empty before)');
-      else updates.description = before.description;
-    }
+    if (after.description !== undefined) updates.description = before.description;
     if (after.dueAt !== undefined) updates.dueAt = before.dueAt === null ? null : new Date(before.dueAt);
     // A wake is cancelled only when the task is known to have had none before the change; an item
     // whose earlier wake was never read (wakeAtKnown absent or false) leaves the wake as it is.

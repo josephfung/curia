@@ -928,7 +928,7 @@ describe('TaskCompletionFromSentHandler — fix round 1 (#2960)', () => {
   it('a retry after a failed queue clear keeps the original undo snapshot and writes one progress note', async () => {
     const ctx = makeCtx();
     Object.assign(ctx.__tasks[T1]!, { description: 'Old text', dueAt: '2026-12-15T17:00:00.000Z' });
-    vi.mocked(ctx.taskRepo!.updateTask).mockImplementation(async (id: string, u: { dueAt?: Date | null; description?: string }) => {
+    vi.mocked(ctx.taskRepo!.updateTask).mockImplementation(async (id: string, u: { dueAt?: Date | null; description?: string | null }) => {
       const t = ctx.__tasks[id]!;
       if (u.dueAt !== undefined) t.dueAt = u.dueAt === null ? null : u.dueAt.toISOString();
       if (u.description !== undefined) t.description = u.description;
@@ -949,6 +949,28 @@ describe('TaskCompletionFromSentHandler — fix round 1 (#2960)', () => {
     expect(ctx.taskRepo!.updateTask).toHaveBeenCalledTimes(1);
     expect(digestOf(ctx)[T1].before).toMatchObject({ description: 'Old text', dueAt: '2026-12-15T17:00:00.000Z' });
     expect(JSON.parse(ctx.__mem.__values.get(COMPLETION_CANDIDATES_KEY)!)).toEqual({});
+  });
+
+  // M: a second, different change must not overwrite the first's undo record.
+  it('merges a new change into an existing change-undo item: earliest before per field, newer after wins', async () => {
+    const ctx = makeCtx();
+    Object.assign(ctx.__tasks[T1]!, { description: 'After first', dueAt: '2026-12-20T17:00:00.000Z' });
+    const original = { status: 'open', description: 'Original', dueAt: '2026-12-15T17:00:00.000Z', wakeAt: null, wakeAtKnown: false };
+    ctx.__mem.__values.set(COMPLETION_DIGEST_KEY, JSON.stringify({
+      [T1]: { kind: 'change-undo', taskId: T1, taskTitle: 'Follow up with John', note: 'old', n: 1, createdAt: '2026-12-09T15:00:00.000Z',
+        before: original, after: { description: 'After first', dueAt: '2026-12-20T17:00:00.000Z' } },
+    }));
+    ctx.__mem.__values.set(COMPLETION_DIGEST_HIGH_WATER_KEY, '1');
+    queue(ctx, T1, { ...CHANGE, change: { dueAt: '2026-12-22T17:00:00.000Z', status: 'cancelled' } });
+
+    await handler.execute(ctx);
+
+    const item = digestOf(ctx)[T1];
+    expect(item.before).toEqual({ status: 'open', description: 'Original', dueAt: '2026-12-15T17:00:00.000Z', wakeAt: null, wakeAtKnown: false });
+    expect(item.after).toEqual({ description: 'After first', dueAt: '2026-12-22T17:00:00.000Z', status: 'cancelled' });
+    expect(item.note).toContain('from 2026-12-15 to 2026-12-22');
+    expect(item.note).toContain('cancelled it');
+    expect(item.n).toBe(1);
   });
 
   it('keeps the prior snapshot when the same change is written again but cannot be matched on the task', async () => {
