@@ -8,7 +8,7 @@ How reviewers weigh findings, including what not to raise, is in `docs/dev/revie
 
 ## Logic and failure paths
 
-- **Sibling paths:** for every guard, filter or fix you add, grep for the other call sites, queries and install paths that need it too. *(edge cases; ~5% of all findings are this alone)*
+- **Sibling paths:** for every guard, filter or fix you add, grep for the other call sites, queries and install paths that need it too. When you change one path, list every parallel one in the PR description (the other channels, mailboxes, branches of the switch, the voice path beside the text one) and say which you changed and why the rest need nothing. *(edge cases; ~5% of all findings are this alone, and the review stage's most valuable catch)*
 - **Failure outcomes:** when a write may have committed before it threw, report "unknown", not "failed"; never report success when only a later step succeeded. *(error propagation)*
 - **Best-effort steps:** decide whether each new catch must propagate, or is best-effort; say which in a comment, and normalize what propagates to `AgentError`. *(error propagation)*
 - **Check before work:** authenticate, authorize and validate before buffering, writing or sending, not after. *(authz / trust boundary)*
@@ -17,6 +17,16 @@ How reviewers weigh findings, including what not to raise, is in `docs/dev/revie
 - **Stale responses:** in the console, ignore a response that is not for the latest request; keep side effects out of state updaters. *(console UI state)*
 - **Bounds:** every external call, query and listener gets a timeout, a size or row bound, and a teardown. *(timeouts / leaks)*
 - **Pages and caps:** follow the cursor past the first page, and filter before applying a row cap. *(pagination)*
+
+## Fix rounds
+
+A review fix is new code no reviewer has read yet: about half of what CodeRabbit still found after the JustWork panel was in code that fix rounds wrote (2026-12-11 review-stage analysis). Before pushing a fix, read it as a first review would, hardest for these:
+
+- **Text length and indexes:** counting, slicing or truncating text that may hold emoji works in UTF-16 code units; never cut between the halves of a surrogate pair, and check that a loop over text always advances (#2956 looped forever on an emoji title). *(Unicode / length math)*
+- **Optional values:** an optional argument, field or config value the fix now reads can be `undefined` or `null`; handle it on purpose, not by accident (#2965 dropped tasks with no mailbox). *(undefined optional arguments)*
+- **New filters and early returns:** a guard, filter or early return added to fix one case can drop or skip another that should pass; name what it excludes and check each excluded case should be. *(fix drops a case)*
+- **Prompt and template rules:** a rule added to a prompt, template or judge fires everywhere it is read, not only on the finding's case; check it against the other cases that reach it (a rule that blocked legitimate introductions; one that offered evenings for a "morning walk"). *(prompt rules with side effects)*
+- **Output exactly once:** a fix that adds a send, a signature, a log or a notice on one path can double it on another, or skip it on a third; trace each path to its output. *(double or missing output)*
 
 ## Inputs and text the model reads
 
