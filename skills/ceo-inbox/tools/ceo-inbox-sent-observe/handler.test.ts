@@ -3326,6 +3326,30 @@ describe('CeoInboxSentObserveHandler task refs, judge and draft-gone (#2920, #29
     expect(promptLines(prompt, 'S')[0]).toContain(`likely related: T${MAX_JUDGE_TASKS + 1}`);
   });
 
+  // A changed candidate held in the persisted queue (e.g. an unknown wake) is not marked asked, so
+  // the scan must check the queue itself: its low candidate would overwrite the held change.
+  it('a draft-gone check yields to a confident candidate persisted by an earlier run', async () => {
+    route([], { 'draft-gone': 404 });
+    const removeRefs = vi.fn(async () => true);
+    const held = {
+      'task-offsite': {
+        messageId: 'msg-old', confidence: 'high', kind: 'changed', reason: 'judge:changed: moved', sentAt: new Date(SENT_AT * 1000).toISOString(),
+        subject: 'Offsite', recipients: ['team@example.com'], taskTitle: 'Plan the offsite', change: { wakeAt: '2027-03-01T17:00:00.000Z' },
+      },
+    };
+    const ctx = buildCtx({
+      force: true, nowMs: 1_720_100_000_000, removeRefs,
+      seed: { [COMPLETION_CANDIDATES_KEY]: JSON.stringify(held) },
+      tasks: [{ id: 'task-offsite', title: 'Plan the offsite', description: null, tags: [], priority: 50, refs: [{ kind: 'draft', id: 'draft-gone' }] }],
+    });
+
+    const result = await handler.execute(ctx);
+
+    expect(candidates(ctx)['task-offsite']).toMatchObject({ kind: 'changed', messageId: 'msg-old' });
+    expect(data(result)).toMatchObject({ drafts_gone: 0 });
+    expect(removeRefs).not.toHaveBeenCalled();
+  });
+
   it('a referenced draft gone from Drafts asks, and its ref is dropped once the question is saved', async () => {
     route([], { 'draft-gone': 404 });
     const removeRefs = vi.fn(async () => true);

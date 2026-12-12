@@ -74,9 +74,13 @@ describe('parseSentJudge', () => {
     expect(out).toEqual([{ send: 0, task: 0, verdict: 'changed', confident: true, reason: 'r', change: { dueAt: '2027-03-01T00:00:00.000Z' } }]);
   });
 
-  it('returns null when dropping wake_at leaves an empty change', () => {
-    const text = reply([{ task: 'T1', verdict: 'changed', confident: true, reason: 'r', change: { wake_at: '2027-02-01T00:00:00Z' } }]);
-    expect(parseSentJudge(text, 1, [ceoOwned])).toBeNull();
+  it('skips a verdict, not the chunk, when dropping wake_at leaves an empty change', () => {
+    const text = reply([
+      { task: 'T1', verdict: 'changed', confident: true, reason: 'r', change: { wake_at: '2027-02-01T00:00:00Z' } },
+      { task: 'T2', verdict: 'done', confident: true, reason: 'ok' },
+    ]);
+    const out = parseSentJudge(text, 1, [ceoOwned, curiaOwned]);
+    expect(out).toEqual([{ send: 0, task: 1, verdict: 'done', confident: true, reason: 'ok' }]);
   });
 
   it('returns null for a wrong send count, a duplicate send, or an out-of-range task', () => {

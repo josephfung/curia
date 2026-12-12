@@ -225,9 +225,10 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
           delete remaining[candidate.taskId];
           continue;
         }
-        // Cancelling a Curia follow-up needs the wake too: undo reopens the task, and the snapshot is what
-        // tells it whether to keep the revived wake or cancel it.
-        const cancelsFollowUp = change.status === 'cancelled' && task.owner === 'curia';
+        // Cancelling any task needs its wake read too (task-create accepts wake_at whatever the owner):
+        // undo reopens the task, and the snapshot is what tells it whether to keep the revived wake or
+        // cancel it. Only a wake move the model asked for is limited to Curia's own tasks (above).
+        const cancelsFollowUp = change.status === 'cancelled';
         const needsWake = change.wakeAt !== undefined || cancelsFollowUp;
         const priorWake = needsWake ? await pendingWake(task.id) : null;
         if (needsWake && (wakeLookupFailed || (wakeLookupTruncated && !wakeByTask?.has(task.id)))) {
