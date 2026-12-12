@@ -10,6 +10,9 @@ import type { KgNode } from '../../src/memory/types.js';
 import { buildCanonicalPatch, principalLockedFields } from '../../src/contacts/canonical-attribute-guard.js';
 import type { FactSend, SentFact } from './sent-observe-facts.js';
 
+// Fields the contact layer uses to reach someone: text in an email must never change where Curia sends.
+const ROUTING_FIELDS = ['primaryEmail', 'primaryPhone'] as const;
+
 export interface FactStoreOutcome {
   stored: number;
   redirected: number;
@@ -86,6 +89,11 @@ export async function storeSentFacts(
           ctx.log.debug(
             { entityNodeId, attribute: fact.attribute },
             'sent-observe facts: canonical redirect skipped — node matched by name, not by email',
+          );
+        } else if (patch && !patch.fallbackToKg && ROUTING_FIELDS.some((f) => f in patch.fields)) {
+          ctx.log.debug(
+            { entityNodeId, attribute: fact.attribute },
+            'sent-observe facts: canonical redirect skipped — routing field stays in the KG',
           );
         } else if (patch && !patch.fallbackToKg) {
           let contact;

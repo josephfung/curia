@@ -113,6 +113,17 @@ describe('storeSentFacts', () => {
     expect(out).toMatchObject({ stored: 1, redirected: 0 });
   });
 
+  it.each([['phone', '416-555-1234'], ['email', 'new@example.com']])(
+    'keeps routing field %s in the KG even for an email-resolved recipient',
+    async (attribute, value) => {
+      const { ctx, entityMemory, contactService } = setup();
+      const out = await storeSentFacts(ctx, [recipientFact(attribute!, value!)], sends, SOURCE);
+      expect(contactService.updateContactFields).not.toHaveBeenCalled();
+      expect(entityMemory.storeFact).toHaveBeenCalledWith(expect.objectContaining({ entityNodeId: 'p1' }));
+      expect(out).toMatchObject({ stored: 1, redirected: 0 });
+    },
+  );
+
   it('falls back to the KG when the canonical redirect throws', async () => {
     const { ctx, entityMemory } = setup({
       contact: { updateContactFields: vi.fn().mockRejectedValue(new Error('bad')) },
