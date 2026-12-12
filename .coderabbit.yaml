@@ -33,6 +33,9 @@ reviews:
     twice at once are not realistic. Heuristic text detectors (quote and forward detection,
     turn-guidance triggers) fail closed: a miss over-blocks or asks, it doesn't send. The web
     browser runs in its own container without Curia's secrets or private-network access.
+    Agents share one knowledge graph and one document workspace, so don't ask for per-source or
+    per-conversation read guards on data already reachable there; the defence is inbound checks,
+    sender trust and the outbound gateway and judges.
   path_instructions:
     - path: "tests/scenarios/cases/**"
       instructions: >-
