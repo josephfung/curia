@@ -320,7 +320,9 @@ describe('TaskCompletionFromSentHandler', () => {
         return { stored: true, action: 'created' as const };
       },
     );
-    expect((await handler.execute(ctx)).success).toBe(true);
+    // D: a failure, logged at error, not a quiet success with zeros.
+    expect(await handler.execute(ctx)).toMatchObject({ success: false, error: expect.stringContaining('learning digest could not be written') });
+    expect(ctx.log.error).toHaveBeenCalledWith(expect.anything(), expect.stringContaining('high-water mark write soft-rejected'));
     // Publishing items numbered above a mark that never landed is the reuse this mark prevents.
     expect(ctx.__mem.__values.has(COMPLETION_DIGEST_KEY)).toBe(false);
     expect(ctx.__completed).toEqual([]);
@@ -445,6 +447,26 @@ describe('TaskCompletionFromSentHandler', () => {
     expect(ctx.taskRepo!.completeTask).not.toHaveBeenCalled();
     expect(ctx.__mem.__values.get(COMPLETION_CANDIDATES_KEY)).toBe('not json');
     expect(ctx.log.error).toHaveBeenCalledWith(expect.anything(), expect.stringContaining('candidate queue is corrupt'));
+  });
+
+  // S: an undo item from an earlier apply that never happened is withdrawn once the task is ineligible.
+  it.each([
+    ['a completion\'s undo item on a task cancelled since', 'undo', 'cancelled', undefined, true],
+    ['a completion\'s undo item on a task that is done (it may be ours)', 'undo', 'done', undefined, false],
+    ['a change\'s undo item on a task completed since', 'change-undo', 'done', { dueAt: null }, true],
+    ['a cancelling change\'s undo item on a cancelled task (it may be ours)', 'change-undo', 'cancelled', { status: 'cancelled' }, false],
+  ])('withdraws %s: %s', async (_name, kind, status, after, withdrawn) => {
+    const ctx = makeCtx();
+    const id = '11111111-1111-4111-8111-111111111111';
+    ctx.__tasks[id]!.status = status as string;
+    ctx.__mem.__values.set(COMPLETION_CANDIDATES_KEY, JSON.stringify({ [id]: CANDIDATE_MAP[id] }));
+    const before = { status: 'open', description: null, dueAt: null, wakeAt: null };
+    ctx.__mem.__values.set(COMPLETION_DIGEST_KEY, JSON.stringify({
+      [id]: { kind, taskId: id, taskTitle: 'T', note: 'n', n: 1, ...(after ? { before, after } : {}) },
+    }));
+    await handler.execute(ctx);
+    const digest = JSON.parse(ctx.__mem.__values.get(COMPLETION_DIGEST_KEY)!);
+    expect(id in digest).toBe(!withdrawn);
   });
 
   it('a low-confidence candidate only queues a confirm item', async () => {
@@ -598,11 +620,12 @@ describe('TaskCompletionFromSentHandler', () => {
     );
 
     const result1 = await handler.execute(ctx1);
-    expect(result1.success).toBe(true);
-    const data1 = (result1 as { data: { auto_completed: number } }).data;
+    // D: the soft-reject is a failed run, logged at error.
+    expect(result1.success).toBe(false);
+    expect(ctx1.log.error).toHaveBeenCalledWith(expect.anything(), expect.stringContaining('digest write soft-rejected'));
     // The task must NOT be completed — the digest (carrying its undo note) never became durable,
     // so completing it now would leave a done task with no recoverable undo affordance.
-    expect(data1.auto_completed).toBe(0);
+    expect(ctx1.__completed).toEqual([]);
     expect(ctx1.__completed).not.toContain('11111111-1111-4111-8111-111111111111');
     expect(ctx1.__mem.__values.has(COMPLETION_DIGEST_KEY)).toBe(false);
     // The candidate is retained for retry — nothing was consumed.

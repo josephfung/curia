@@ -153,6 +153,9 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
     let queuedConfirm = 0;
     let skipped = 0;
     const digestAdds: CompletionDigestItem[] = [];
+    // Candidates skipped as ineligible, with the task's status (null when it is gone): an undo item an
+    // earlier failed apply left for one of them is withdrawn after the digest write.
+    const ineligible: Array<{ taskId: string; status: string | null }> = [];
     // The send behind each change-undo item, for a merged item's note.
     const changeSentAt = new Map<string, string>();
     // Pending auto-completions: populated by the loop below but NOT yet applied — completeTask
@@ -184,6 +187,7 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
       if (!eligible) {
         skipped += 1;
         delete remaining[candidate.taskId];
+        ineligible.push({ taskId: candidate.taskId, status: task?.status ?? null });
         continue;
       }
 
@@ -374,14 +378,14 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
       const newHighWater = Math.max(floor, maxDigestNumber(numberedDigest));
       if (!(await writeDigestHighWater(store, newHighWater))) {
         digestStored = false;
-        ctx.log.warn(
+        ctx.log.error(
           { highWater: newHighWater },
           'task-completion-from-sent: digest high-water mark write soft-rejected — digest not written, so no completions were applied and no candidates consumed; all retry next run',
         );
       } else {
         digestStored = await writeCompletionDigest(store, numberedDigest);
         if (!digestStored) {
-          ctx.log.warn(
+          ctx.log.error(
             {},
             'task-completion-from-sent: digest write soft-rejected — digest not durable, so no completions were applied and no candidates consumed; all retry next run',
           );
@@ -429,6 +433,29 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
         ctx.log.error({ ...grantSafeErrorFields(err), taskId }, 'task-completion-from-sent: could not withdraw the undo item of a change that never applied — it stays in the digest');
       }
     };
+
+    // An undo item for a task skipped as ineligible describes an apply that never happened when the
+    // task's state could not be its result: a completion's item on a task that is not done, a change's
+    // item unless the change cancelled it and it is cancelled. (An item our apply did produce stays.)
+    if (digestStored && ineligible.length > 0) {
+      try {
+        const { map } = await readNumberedCompletionDigest(store, ctx.log);
+        const stale = ineligible.filter(({ taskId, status }) => {
+          const item = map[taskId];
+          if (item?.kind === 'undo') return status !== 'done';
+          if (item?.kind === 'change-undo') return !(item.after?.status === 'cancelled' && status === 'cancelled');
+          return false;
+        });
+        if (stale.length > 0) {
+          for (const { taskId } of stale) delete map[taskId];
+          if (!(await writeCompletionDigest(store, map))) {
+            ctx.log.error({ items: stale.length }, 'task-completion-from-sent: could not withdraw undo items of applies that never happened — they stay in the digest');
+          }
+        }
+      } catch (err) {
+        ctx.log.error({ ...grantSafeErrorFields(err) }, 'task-completion-from-sent: could not withdraw undo items of applies that never happened — they stay in the digest');
+      }
+    }
 
     // Changes apply under the same rule: only once their undo records are durable.
     if (digestStored) {
@@ -487,6 +514,14 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
       { autoCompleted, autoChanged, queuedConfirm, skipped },
       'task-completion-from-sent: run complete',
     );
+
+    if (digestAdds.length > 0 && !digestStored) {
+      // Logged above; run-sent-pass logs a failed result at error too. Everything retries next run.
+      return {
+        success: false,
+        error: 'The learning digest could not be written, so no task was completed or changed; all candidates retry on the next run.',
+      };
+    }
 
     if (cleanupFailed.length > 0) {
       return {
