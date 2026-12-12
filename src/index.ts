@@ -4319,6 +4319,8 @@ async function main(): Promise<void> {
   const dispatcher = new Dispatcher({
     bus,
     logger,
+    // Operator conversations design §2: who the operator is, cached; fails closed.
+    operatorContactId: () => operatorLookup.contactId(),
     contactResolver,
     channelPolicies: authConfig?.channelPolicies,
     injectionScanner,

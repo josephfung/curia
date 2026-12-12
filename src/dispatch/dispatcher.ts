@@ -165,6 +165,11 @@ export interface PrincipalAcquaintanceConfig {
 export interface DispatcherConfig {
   bus: EventBus;
   logger: Logger;
+  /**
+   * The operator's contact id (operator conversations design §2), from the cached operator lookup.
+   * Must not throw; undefined means no operator, or the setting could not be read (fail closed).
+   */
+  operatorContactId?: () => Promise<string | undefined>;
   contactResolver?: ContactResolver;
   channelPolicies?: Record<string, ChannelPolicyConfig>;
   /** Layer 1 prompt injection scanner. When provided, every inbound message is
@@ -436,6 +441,7 @@ export class Dispatcher {
   private approvalTrigger?: ApprovalTriggerService;
   private bullpenService?: BullpenService;
   private principalIdentities?: readonly ChannelIdentity[];
+  private operatorContactId?: () => Promise<string | undefined>;
   private principalAcquaintance?: PrincipalAcquaintanceConfig;
   private principalBacklog?: PrincipalBacklogSource;
   private verification?: VerificationRuntime;
@@ -463,6 +469,7 @@ export class Dispatcher {
     this.approvalTrigger = config.approvalTrigger;
     this.bullpenService = config.bullpenService;
     this.principalIdentities = config.principalIdentities;
+    this.operatorContactId = config.operatorContactId;
     this.principalAcquaintance = config.principalAcquaintance;
     this.principalBacklog = config.principalBacklog;
     this.verification = config.verification;
@@ -1090,10 +1097,13 @@ export class Dispatcher {
     // Derivation lives in stampOriginator() — shared with the voice session-create path so
     // the elevated-gate signal has a single source of truth (#1598 / #1126 / #1059).
     // Called exactly once per inbound: liveTurn also gates outbound-context injection (#1848).
+    // The operator flag comes only from the operator setting, matched on the resolved contact.
+    const operatorId = senderContext?.resolved && this.operatorContactId ? await this.operatorContactId() : undefined;
     const { originator, liveTurn } = stampOriginator({
       senderContext,
       channel: payload.channelId,
       senderId: payload.senderId,
+      isOperator: senderContext?.resolved === true && operatorId !== undefined && operatorId === senderContext.contactId,
       // #2312: computed from the adapter's own metadata, never from an inbound originator.
       authenticated: inboundSenderAuthenticated(payload.channelId, payload.metadata),
       // The message's arrival at the adapter, not the time this turn runs: a queued "approve"

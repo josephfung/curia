@@ -2869,6 +2869,7 @@ describe('AgentRuntime tool-use loop', () => {
       tier: null,
       tierPresent: false,
       delegatedAddendumApplied: true,
+      isOperator: false,
     });
   });
 

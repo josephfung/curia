@@ -2193,6 +2193,11 @@ interface DelegationRequesterContextPayload {
    * False when the context budget dropped it.
    */
   delegatedAddendumApplied: boolean;
+  /**
+   * The requester was flagged as the operator (operator conversations design). Absent on rows
+   * written before it existed.
+   */
+  isOperator?: boolean;
 }
 
 export interface DelegationRequesterContextEvent extends BaseEvent {
