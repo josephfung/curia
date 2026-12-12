@@ -174,6 +174,33 @@ Amend ADR-068: the operator is a contact referenced by the setting; Curia talks 
 the coordinator; they get diagnostics; they still hold no approval rights and no tier of their
 own. Update spec 08 (operations), spec 09 (contacts) and the diagnostics agent's spec lines.
 
+### 8. Outbound checks: the operator alone is treated like the principal alone
+
+Without this, almost every diagnostics reply is blocked. `OutboundContentFilter`'s deterministic
+stage blocks system-prompt markers, bus event type names, internal field names, trust-system
+vocabulary, principal-note markup and recipient-context leaks, and the audience-leak judge blocks
+internal state. A diagnostics answer is made of exactly that (audit rows are named by event type).
+The principal is exempt from all of it when they are the sole recipient
+(`principalIsSoleRecipient`), and operator notices already skip the judge
+(`skipped_operator_notice`, #2885).
+
+- **The exemption widens to "privileged sole audience"**: every recipient is the principal or one
+  of the operator contact's verified channel identities. The deterministic-stage bypasses that
+  apply to `principalIsSoleRecipient` apply here, and the judge skips with a new outcome,
+  `skipped_operator_sole`, so the audit row says why it did not run. A message to the principal
+  and the operator together qualifies.
+- **Secret patterns still block**, for every recipient, as they do for the principal.
+- **Any other recipient runs the full pipeline.** A Signal group or an email thread with anyone
+  else on it is checked as today.
+- **The test is on the recipient, not the requester.** Replies are addressed to the operator
+  contact's verified identity, so a forged inbound request still delivers its answer to the real
+  operator, never to the forger. This exemption therefore does not depend on section 2's
+  authentication rule.
+
+Rejected: keeping the judge with an "addressed to the operator" hint. The deterministic stage
+would still block first, so the bypass is needed anyway, and the judge call would add cost and
+false blocks for no gain.
+
 ## Audit
 
 The sender's operator status is recorded where the sender context is already audited
@@ -190,6 +217,8 @@ is answerable from the log.
   sender line only from the setting; an unproven operator match (forged From) gets the
   unauthenticated line and no diagnostics; settings read failure fails closed; classifier treats an operator status
   question as serving the principal; diagnostics delegation for the operator; a held-reply
-  regression test for the reported case.
+  regression test for the reported case; outbound to the operator alone passes internal-structure
+  and skips the judge (`skipped_operator_sole`), operator plus a third party runs both, and a
+  secret still blocks to the operator.
 - A targeted scenario (ask first, with a cost estimate) for an operator asking "why was that held?"
   over a verified and an unverified channel.
