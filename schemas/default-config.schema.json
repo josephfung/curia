@@ -163,8 +163,11 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "threshold": { "type": "integer", "minimum": 2 },
-            "keepWindow": { "type": "integer", "minimum": 1 }
+            "triggerTokens": { "type": "integer", "minimum": 2 },
+            "keepTokens": { "type": "integer", "minimum": 1 },
+            "maxActiveRows": { "type": "integer", "minimum": 2 },
+            "threshold": { "description": "Removed in #2877: ignored, with a boot warning." },
+            "keepWindow": { "description": "Removed in #2877: ignored, with a boot warning." }
           }
         }
       }
