@@ -147,13 +147,19 @@ function tasksWaitingOnOtherDraft(
   );
 }
 
-/** A stored due date as an ISO instant, or null when unset or unparseable. */
-/** Cut a flattened snippet where a quoted earlier message starts; stripQuotedText only sees line-anchored markers. */
+/**
+ * Cut a flattened snippet where a quoted or forwarded earlier message starts; stripQuotedText only sees
+ * line-anchored markers. Same marker set: "On … wrote:", Original Message / Forwarded message dashes,
+ * and an Outlook "From: … Sent:" or "From: … Date:" header.
+ */
+const INLINE_QUOTE_START =
+  /(?:^|\s)On\s.{0,300}?wrote:|-{2,}\s*(?:Original Message|Forwarded message)\s*-{2,}|(?:^|\s)From:\s.{0,300}?\s(?:Sent|Date):/i;
 function cutInlineQuote(snippet: string): string {
-  const at = snippet.search(/\sOn\s.{0,300}?wrote:|-{3,}\s*Original Message\s*-{3,}|\sFrom:\s.{0,300}?\sSent:/i);
+  const at = snippet.search(INLINE_QUOTE_START);
   return at < 0 ? snippet : snippet.slice(0, at);
 }
 
+/** A stored due date as an ISO instant, or null when unset or unparseable. */
 function isoOrNull(value: string | null): string | null {
   if (value === null) return null;
   const ms = new Date(value).getTime();
