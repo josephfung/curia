@@ -6,6 +6,7 @@
 // map value type. renderCompletionSection reads kind/n/taskId/note, all present there.
 import type { CompletionDigestItem, TaskSnapshot } from './learning-state.js';
 import type { TaskChange } from './sent-observe-judge.js';
+import { DateTime } from 'luxon';
 import { renderVoiceGuideEdits, type VoiceGuideEdit } from '../../src/writing-style/voice-guide-edits.js';
 
 /** Render digest sections — empty string when no items (omit section). */
@@ -90,14 +91,20 @@ export function buildCompletionDigestNotification(
 }
 
 /** Human note for an applied sent-mail change (a `change-undo` item): what changed, from what, and that
- *  undo restores it. The reply command with the item's number is appended by the renderer. */
+ *  undo restores it. Dates are the principal's local days (`timezone`, UTC when absent). The reply
+ *  command with the item's number is appended by the renderer. */
 export function composeChangeNote(params: {
   taskTitle: string;
   before: TaskSnapshot;
   after: TaskChange;
   sentAt: string;
+  timezone?: string;
 }): string {
-  const day = (iso: string | null): string => (iso ? iso.slice(0, 10) : 'none');
+  const zone = params.timezone ?? 'UTC';
+  const day = (iso: string | null): string => {
+    if (!iso) return 'none';
+    return DateTime.fromISO(iso, { zone }).toISODate() ?? iso.slice(0, 10);
+  };
   const parts: string[] = [];
   if (params.after.status === 'cancelled') parts.push('cancelled it');
   if (params.after.dueAt !== undefined) {
@@ -111,6 +118,6 @@ export function composeChangeNote(params: {
     );
   }
   if (params.after.description !== undefined) parts.push('reworded the description');
-  const when = params.sentAt ? ` (${params.sentAt.slice(0, 10)})` : '';
+  const when = params.sentAt ? ` (${day(params.sentAt)})` : '';
   return `Updated *${params.taskTitle}* from your sent mail${when}: ${parts.join('; ')}. Undo restores the previous version.`;
 }

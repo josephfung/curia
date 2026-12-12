@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { TaskTerminalStateError } from '../../../../src/db/task-repo.js';
 import { ConfigStore } from '../../../../src/memory/config-store.js';
 import {
-  readCompletionCandidates,
+  readCompletionCandidatesChecked,
   writeCompletionCandidates,
   readNumberedCompletionDigest,
   writeCompletionDigest,
@@ -41,6 +41,23 @@ const CLOSED_TASK_STATUSES = ['done', 'cancelled', 'failed'] as const;
 function modelReason(reason: string): string | undefined {
   const m = /^judge:[^:]*:\s*(.*)$/s.exec(reason);
   return m ? (m[1] || undefined) : undefined;
+}
+
+/**
+ * The snapshot for a merged change-undo item: a field the earlier change touched keeps the value from
+ * before that change (the earliest); any other field takes the later snapshot's value.
+ */
+function mergeBefore(earlier: TaskSnapshot, earlierChange: TaskChange, later: TaskSnapshot): TaskSnapshot {
+  const out: TaskSnapshot = { ...later };
+  if (earlierChange.status !== undefined) out.status = earlier.status;
+  if (earlierChange.description !== undefined) out.description = earlier.description;
+  if (earlierChange.dueAt !== undefined) out.dueAt = earlier.dueAt;
+  if (earlierChange.wakeAt !== undefined) {
+    out.wakeAt = earlier.wakeAt;
+    if (earlier.wakeAtKnown !== undefined) out.wakeAtKnown = earlier.wakeAtKnown;
+    else delete out.wakeAtKnown;
+  }
+  return out;
 }
 
 export class TaskCompletionFromSentHandler implements ToolHandler {
@@ -83,9 +100,11 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
     };
 
     // The pending wake time of Curia's inbox follow-ups, read once and only when a change moves a wake
-    // (TaskRow has no wake field; the list row's nextWakeAt does). A failed lookup records no prior wake.
+    // (TaskRow has no wake field; the list row's nextWakeAt does). `undefined` when it can't be known
+    // (the lookup failed, or the task is missing from the listing): that is not "no wake", and undo
+    // must not cancel a live follow-up on the strength of it.
     let wakeByTask: Map<string, string | null> | undefined;
-    const pendingWake = async (taskId: string): Promise<string | null> => {
+    const pendingWake = async (taskId: string): Promise<string | null | undefined> => {
       if (!wakeByTask) {
         wakeByTask = new Map();
         try {
@@ -98,18 +117,24 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
         } catch (err) {
           ctx.log.warn(
             { ...grantSafeErrorFields(err) },
-            'task-completion-from-sent: pending-wake lookup failed — the undo record will not hold the previous wake time',
+            'task-completion-from-sent: pending-wake lookup failed — wake changes are not applied this run',
           );
         }
       }
-      return wakeByTask.get(taskId) ?? null;
+      return wakeByTask.has(taskId) ? wakeByTask.get(taskId)! : undefined;
     };
     // Candidates queue per mailbox (#2475, D8); a task is completed from whichever mailbox matched it.
     // A task queued in two mailboxes is one candidate (the first scope's), and consuming it clears both.
     const scopes = await resolveStateScopes(ctx);
     const perScope = await Promise.all(
-      scopes.map(async (scope) => ({ scope, map: await readCompletionCandidates(store, ctx.log, scope) })),
+      scopes.map(async (scope) => ({ scope, ...(await readCompletionCandidatesChecked(store, ctx.log, scope)) })),
     );
+    // A corrupt queue is not an empty one: say so, rather than report a clean run with nothing done.
+    const corrupt = perScope.filter((p) => p.corrupt).map((p) => p.scope.id ?? 'global');
+    if (corrupt.length > 0) {
+      ctx.log.error({ mailboxes: corrupt }, 'task-completion-from-sent: the candidate queue is corrupt — nothing applied');
+      return { success: false, error: `The sent-mail candidate queue is corrupt for ${corrupt.join(', ')}; nothing was applied.` };
+    }
     const candidateMap: CompletionCandidateMap = {};
     for (const { map } of perScope) {
       for (const [taskId, c] of Object.entries(map)) if (!(taskId in candidateMap)) candidateMap[taskId] = c;
@@ -128,14 +153,18 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
     let queuedConfirm = 0;
     let skipped = 0;
     const digestAdds: CompletionDigestItem[] = [];
+    // Candidates skipped as ineligible, with the task's status (null when it is gone): an undo item an
+    // earlier failed apply left for one of them is withdrawn after the digest write.
+    const ineligible: Array<{ taskId: string; status: string | null }> = [];
+    // The send behind each change-undo item, for a merged item's note.
+    const changeSentAt = new Map<string, string>();
     // Pending auto-completions: populated by the loop below but NOT yet applied — completeTask
     // only runs in the second pass after the digest write (carrying these tasks' undo notes) is
     // confirmed durable. See the big comment above the digest write for why.
     const toAutoComplete: Array<{
       taskId: string;
       candidateTaskId: string;
-      subject: string;
-      messageId: string;
+      sentAt: string;
       reason: string;
     }> = [];
     // Pending changes: same ordering as toAutoComplete — applied only after the digest write lands.
@@ -158,6 +187,7 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
       if (!eligible) {
         skipped += 1;
         delete remaining[candidate.taskId];
+        ineligible.push({ taskId: candidate.taskId, status: task?.status ?? null });
         continue;
       }
 
@@ -187,19 +217,24 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
         const change: TaskChange = { ...candidate.change };
         // A pending wake belongs to Curia's own follow-up; moving a principal task's wake is not ours to do.
         if (task.owner !== 'curia') delete change.wakeAt;
+        const priorWake = change.wakeAt !== undefined ? await pendingWake(task.id) : null;
+        if (priorWake === undefined) {
+          // Undo could not restore a wake it never saw, so the wake is left where it is.
+          ctx.log.warn({ taskId: task.id }, 'task-completion-from-sent: the follow-up\'s current wake could not be read — its wake change is not applied');
+          delete change.wakeAt;
+        }
         if (Object.keys(change).length === 0) {
           skipped += 1;
           delete remaining[candidate.taskId];
           continue;
         }
-        const priorWake = change.wakeAt !== undefined ? await pendingWake(task.id) : null;
         // Already applied (a retry after the queue clear failed): consume without a second progress note.
         const alreadyApplied =
           change.status === undefined &&
           (change.description === undefined || change.description === task.description) &&
           (change.dueAt === undefined ||
             (change.dueAt === null ? task.dueAt === null : task.dueAt !== null && Date.parse(task.dueAt) === Date.parse(change.dueAt))) &&
-          (change.wakeAt === undefined || (priorWake !== null && Date.parse(priorWake) === Date.parse(change.wakeAt)));
+          (change.wakeAt === undefined || (typeof priorWake === 'string' && Date.parse(priorWake) === Date.parse(change.wakeAt)));
         if (alreadyApplied) {
           skipped += 1;
           delete remaining[candidate.taskId];
@@ -209,13 +244,15 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
           status: task.status,
           description: task.description ?? null,
           dueAt: task.dueAt ?? null,
-          wakeAt: priorWake,
+          wakeAt: priorWake ?? null,
+          wakeAtKnown: change.wakeAt !== undefined,
         };
+        changeSentAt.set(task.id, candidate.sentAt);
         digestAdds.push({
           kind: 'change-undo',
           taskId: task.id,
           taskTitle: title,
-          note: composeChangeNote({ taskTitle: title, before, after: change, sentAt: candidate.sentAt }),
+          note: composeChangeNote({ taskTitle: title, before, after: change, sentAt: candidate.sentAt, timezone: ctx.timezone }),
           before,
           after: change,
         });
@@ -229,7 +266,8 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
             ...(change.wakeAt !== undefined ? { wakeAt: new Date(change.wakeAt) } : {}),
             ...(change.status !== undefined ? { status: change.status } : {}),
           },
-          progressNote: `Updated from sent mail "${candidate.subject}" (${sentDate}): ${why ?? candidate.reason}`,
+          // No subject: on a reply it was written by the other party.
+          progressNote: `Updated from sent mail (${sentDate}): ${why ?? candidate.reason}`,
         });
       } else if (candidate.confidence === 'high' && kind === 'done') {
         // Durable-undo-before-complete (Finding 6): record the undo note and the pending
@@ -245,8 +283,7 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
         toAutoComplete.push({
           taskId: task.id,
           candidateTaskId: candidate.taskId,
-          subject: candidate.subject,
-          messageId: candidate.messageId,
+          sentAt: candidate.sentAt,
           reason: why ?? '',
         });
       } else {
@@ -314,11 +351,19 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
         // A retry of the same change (the queue clear failed after it applied) keeps the first run's
         // snapshot: the task now holds the changed values, so a fresh `before` would lose the originals.
         const prior = digestMap[item.taskId];
-        const keepPrior =
-          item.kind === 'change-undo' && prior?.kind === 'change-undo' && isDeepStrictEqual(prior.after, item.after);
-        digestMap[item.taskId] = keepPrior
-          ? { ...prior, createdAt, n }
-          : { ...item, createdAt, n };
+        const bothChanges = item.kind === 'change-undo' && prior?.kind === 'change-undo';
+        if (bothChanges && isDeepStrictEqual(prior.after, item.after)) {
+          digestMap[item.taskId] = { ...prior, createdAt, n };
+        } else if (bothChanges && prior.before && prior.after && item.before && item.after) {
+          // A second, different change on a task whose first is still undoable: one item that undoes
+          // both, so undo puts back the state from before the first, not the first change's result.
+          const before = mergeBefore(prior.before, prior.after, item.before);
+          const after: TaskChange = { ...prior.after, ...item.after };
+          const note = composeChangeNote({ taskTitle: item.taskTitle, before, after, sentAt: changeSentAt.get(item.taskId) ?? '', timezone: ctx.timezone });
+          digestMap[item.taskId] = { ...item, before, after, note, createdAt, n };
+        } else {
+          digestMap[item.taskId] = { ...item, createdAt, n };
+        }
       }
       numberedDigest = assignDigestNumbers(digestMap, floor);
       // Advance the mark BEFORE the digest write: if the digest write then fails, the mark has only
@@ -328,14 +373,14 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
       const newHighWater = Math.max(floor, maxDigestNumber(numberedDigest));
       if (!(await writeDigestHighWater(store, newHighWater))) {
         digestStored = false;
-        ctx.log.warn(
+        ctx.log.error(
           { highWater: newHighWater },
           'task-completion-from-sent: digest high-water mark write soft-rejected — digest not written, so no completions were applied and no candidates consumed; all retry next run',
         );
       } else {
         digestStored = await writeCompletionDigest(store, numberedDigest);
         if (!digestStored) {
-          ctx.log.warn(
+          ctx.log.error(
             {},
             'task-completion-from-sent: digest write soft-rejected — digest not durable, so no completions were applied and no candidates consumed; all retry next run',
           );
@@ -350,7 +395,8 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
         try {
           await ctx.taskRepo.completeTask(
             pending.taskId,
-            `Auto-completed from sent mail ${pending.messageId} (${pending.subject})${pending.reason ? `: ${pending.reason}` : ''}`,
+            // No subject: on a reply it was written by the other party.
+            `Auto-completed from sent mail (${pending.sentAt.slice(0, 10)})${pending.reason ? `: ${pending.reason}` : ''}`,
             ctx.agentId,
           );
           delete remaining[pending.candidateTaskId];
@@ -382,6 +428,29 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
         ctx.log.error({ ...grantSafeErrorFields(err), taskId }, 'task-completion-from-sent: could not withdraw the undo item of a change that never applied — it stays in the digest');
       }
     };
+
+    // An undo item for a task skipped as ineligible describes an apply that never happened when the
+    // task's state could not be its result: a completion's item on a task that is not done, a change's
+    // item unless the change cancelled it and it is cancelled. (An item our apply did produce stays.)
+    if (digestStored && ineligible.length > 0) {
+      try {
+        const { map } = await readNumberedCompletionDigest(store, ctx.log);
+        const stale = ineligible.filter(({ taskId, status }) => {
+          const item = map[taskId];
+          if (item?.kind === 'undo') return status !== 'done';
+          if (item?.kind === 'change-undo') return !(item.after?.status === 'cancelled' && status === 'cancelled');
+          return false;
+        });
+        if (stale.length > 0) {
+          for (const { taskId } of stale) delete map[taskId];
+          if (!(await writeCompletionDigest(store, map))) {
+            ctx.log.error({ items: stale.length }, 'task-completion-from-sent: could not withdraw undo items of applies that never happened — they stay in the digest');
+          }
+        }
+      } catch (err) {
+        ctx.log.error({ ...grantSafeErrorFields(err) }, 'task-completion-from-sent: could not withdraw undo items of applies that never happened — they stay in the digest');
+      }
+    }
 
     // Changes apply under the same rule: only once their undo records are durable.
     if (digestStored) {
@@ -440,6 +509,14 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
       { autoCompleted, autoChanged, queuedConfirm, skipped },
       'task-completion-from-sent: run complete',
     );
+
+    if (digestAdds.length > 0 && !digestStored) {
+      // Logged above; run-sent-pass logs a failed result at error too. Everything retries next run.
+      return {
+        success: false,
+        error: 'The learning digest could not be written, so no task was completed or changed; all candidates retry on the next run.',
+      };
+    }
 
     if (cleanupFailed.length > 0) {
       return {

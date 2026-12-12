@@ -220,7 +220,8 @@ describe('TaskCompletionFromSentHandler', () => {
     expect(ctx.__sendNotification).not.toHaveBeenCalled();
   });
 
-  it('adds the model reason to the completion note of a judge candidate', async () => {
+  // The subject is left out: on a reply it was written by the other party (K).
+  it('adds the model reason to the completion note of a judge candidate, with the sent date and no subject', async () => {
     const ctx = makeCtx();
     const id = '11111111-1111-4111-8111-111111111111';
     ctx.__mem.__values.set(
@@ -230,7 +231,7 @@ describe('TaskCompletionFromSentHandler', () => {
     await handler.execute(ctx);
     expect(ctx.taskRepo!.completeTask).toHaveBeenCalledWith(
       id,
-      'Auto-completed from sent mail m-hi (Follow up): the email delivers the file',
+      'Auto-completed from sent mail (2026-07-01): the email delivers the file',
       'ceo-inbox',
     );
   });
@@ -319,7 +320,9 @@ describe('TaskCompletionFromSentHandler', () => {
         return { stored: true, action: 'created' as const };
       },
     );
-    expect((await handler.execute(ctx)).success).toBe(true);
+    // D: a failure, logged at error, not a quiet success with zeros.
+    expect(await handler.execute(ctx)).toMatchObject({ success: false, error: expect.stringContaining('learning digest could not be written') });
+    expect(ctx.log.error).toHaveBeenCalledWith(expect.anything(), expect.stringContaining('high-water mark write soft-rejected'));
     // Publishing items numbered above a mark that never landed is the reuse this mark prevents.
     expect(ctx.__mem.__values.has(COMPLETION_DIGEST_KEY)).toBe(false);
     expect(ctx.__completed).toEqual([]);
@@ -433,6 +436,37 @@ describe('TaskCompletionFromSentHandler', () => {
     const result = await handler.execute(ctx);
     expect(result.success).toBe(true);
     expect(ctx.__sendNotification).not.toHaveBeenCalled();
+  });
+
+  // C: a corrupt queue is not an empty one.
+  it('fails, applying nothing, when the candidate queue is corrupt', async () => {
+    const ctx = makeCtx();
+    ctx.__mem.__values.set(COMPLETION_CANDIDATES_KEY, 'not json');
+    const result = await handler.execute(ctx);
+    expect(result).toMatchObject({ success: false, error: expect.stringContaining('corrupt') });
+    expect(ctx.taskRepo!.completeTask).not.toHaveBeenCalled();
+    expect(ctx.__mem.__values.get(COMPLETION_CANDIDATES_KEY)).toBe('not json');
+    expect(ctx.log.error).toHaveBeenCalledWith(expect.anything(), expect.stringContaining('candidate queue is corrupt'));
+  });
+
+  // S: an undo item from an earlier apply that never happened is withdrawn once the task is ineligible.
+  it.each([
+    ['a completion\'s undo item on a task cancelled since', 'undo', 'cancelled', undefined, true],
+    ['a completion\'s undo item on a task that is done (it may be ours)', 'undo', 'done', undefined, false],
+    ['a change\'s undo item on a task completed since', 'change-undo', 'done', { dueAt: null }, true],
+    ['a cancelling change\'s undo item on a cancelled task (it may be ours)', 'change-undo', 'cancelled', { status: 'cancelled' }, false],
+  ])('withdraws %s: %s', async (_name, kind, status, after, withdrawn) => {
+    const ctx = makeCtx();
+    const id = '11111111-1111-4111-8111-111111111111';
+    ctx.__tasks[id]!.status = status as string;
+    ctx.__mem.__values.set(COMPLETION_CANDIDATES_KEY, JSON.stringify({ [id]: CANDIDATE_MAP[id] }));
+    const before = { status: 'open', description: null, dueAt: null, wakeAt: null };
+    ctx.__mem.__values.set(COMPLETION_DIGEST_KEY, JSON.stringify({
+      [id]: { kind, taskId: id, taskTitle: 'T', note: 'n', n: 1, ...(after ? { before, after } : {}) },
+    }));
+    await handler.execute(ctx);
+    const digest = JSON.parse(ctx.__mem.__values.get(COMPLETION_DIGEST_KEY)!);
+    expect(id in digest).toBe(!withdrawn);
   });
 
   it('a low-confidence candidate only queues a confirm item', async () => {
@@ -586,11 +620,12 @@ describe('TaskCompletionFromSentHandler', () => {
     );
 
     const result1 = await handler.execute(ctx1);
-    expect(result1.success).toBe(true);
-    const data1 = (result1 as { data: { auto_completed: number } }).data;
+    // D: the soft-reject is a failed run, logged at error.
+    expect(result1.success).toBe(false);
+    expect(ctx1.log.error).toHaveBeenCalledWith(expect.anything(), expect.stringContaining('digest write soft-rejected'));
     // The task must NOT be completed — the digest (carrying its undo note) never became durable,
     // so completing it now would leave a done task with no recoverable undo affordance.
-    expect(data1.auto_completed).toBe(0);
+    expect(ctx1.__completed).toEqual([]);
     expect(ctx1.__completed).not.toContain('11111111-1111-4111-8111-111111111111');
     expect(ctx1.__mem.__values.has(COMPLETION_DIGEST_KEY)).toBe(false);
     // The candidate is retained for retry — nothing was consumed.
@@ -733,7 +768,7 @@ describe('TaskCompletionFromSentHandler — changed verdicts and Curia follow-up
       {
         dueAt: new Date('2026-12-20T17:00:00.000Z'),
         description: 'Review on the 20th',
-        progressNote: 'Updated from sent mail "Moving the review" (2026-12-09): you pushed the date out',
+        progressNote: 'Updated from sent mail (2026-12-09): you pushed the date out',
       },
       'ceo-inbox',
       expect.anything(),
@@ -741,7 +776,7 @@ describe('TaskCompletionFromSentHandler — changed verdicts and Curia follow-up
     expect(ctx.taskRepo!.completeTask).not.toHaveBeenCalled();
     const item = digestOf(ctx)[T1];
     expect(item.kind).toBe('change-undo');
-    expect(item.before).toEqual({ status: 'open', description: 'Old text', dueAt: '2026-12-15T17:00:00.000Z', wakeAt: null });
+    expect(item.before).toEqual({ status: 'open', description: 'Old text', dueAt: '2026-12-15T17:00:00.000Z', wakeAt: null, wakeAtKnown: false });
     expect(item.after).toEqual(CHANGED.change);
     expect(item.note).toContain('2026-12-15');
     expect(item.note).toContain('2026-12-20');
@@ -756,7 +791,7 @@ describe('TaskCompletionFromSentHandler — changed verdicts and Curia follow-up
     await handler.execute(ctx);
     expect(ctx.taskRepo!.updateTask).toHaveBeenCalledWith(
       T1,
-      { status: 'cancelled', progressNote: expect.stringContaining('Moving the review') },
+      { status: 'cancelled', progressNote: expect.stringContaining('Updated from sent mail (') },
       'ceo-inbox',
       expect.anything(),
     );
@@ -766,8 +801,10 @@ describe('TaskCompletionFromSentHandler — changed verdicts and Curia follow-up
     const wake = '2026-12-18T14:00:00.000Z';
     const curia = makeCtx();
     curia.__tasks[T1]!.owner = 'curia';
+    vi.mocked(curia.taskRepo!.listAllTasks).mockResolvedValue({ tasks: [{ id: T1, nextWakeAt: null }] as never, truncated: false });
     queue(curia, { ...CHANGED, change: { wakeAt: wake } });
     await handler.execute(curia);
+    expect(digestOf(curia)[T1].before).toMatchObject({ wakeAt: null, wakeAtKnown: true });
     expect(curia.taskRepo!.updateTask).toHaveBeenCalledWith(T1, expect.objectContaining({ wakeAt: new Date(wake) }), 'ceo-inbox', expect.anything());
 
     // For the principal's task only the wake part is dropped; the rest of the change stays.
@@ -869,6 +906,30 @@ describe('TaskCompletionFromSentHandler — fix round 1 (#2960)', () => {
     expect(item.note).toContain('from 2026-12-14 to 2026-12-18');
   });
 
+  // B: an unreadable wake is not "no wake": undo would cancel a live follow-up on the strength of it.
+  it.each([
+    ['the lookup fails', (ctx: ReturnType<typeof makeCtx>) => vi.mocked(ctx.taskRepo!.listAllTasks).mockRejectedValue(new Error('db down'))],
+    ['the task is missing from the listing', (ctx: ReturnType<typeof makeCtx>) => vi.mocked(ctx.taskRepo!.listAllTasks).mockResolvedValue({ tasks: [], truncated: false })],
+  ])('does not apply a wake change when %s, keeping the rest of the change', async (_name, setup) => {
+    const ctx = makeCtx();
+    ctx.__tasks[T1]!.owner = 'curia';
+    setup(ctx);
+    queue(ctx, T1, { ...CHANGE, change: { wakeAt: '2026-12-18T14:00:00.000Z', dueAt: '2026-12-20T17:00:00.000Z' } });
+    await handler.execute(ctx);
+    const update = vi.mocked(ctx.taskRepo!.updateTask).mock.calls[0]![1] as Record<string, unknown>;
+    expect(update).not.toHaveProperty('wakeAt');
+    expect(digestOf(ctx)[T1].after).toEqual({ dueAt: '2026-12-20T17:00:00.000Z' });
+    expect(ctx.log.warn).toHaveBeenCalledWith(expect.objectContaining({ taskId: T1 }), expect.stringContaining('wake change is not applied'));
+  });
+
+  it('applies a description change on a Curia follow-up', async () => {
+    const ctx = makeCtx();
+    ctx.__tasks[T1]!.owner = 'curia';
+    queue(ctx, T1, { ...CHANGE, change: { description: 'New scope', dueAt: '2026-12-20T17:00:00.000Z' } });
+    await handler.execute(ctx);
+    expect(vi.mocked(ctx.taskRepo!.updateTask).mock.calls[0]![1]).toMatchObject({ description: 'New scope' });
+  });
+
   it('does not look up wakes when the change leaves them alone', async () => {
     const ctx = makeCtx();
     queue(ctx, T1, { ...CHANGE, change: { dueAt: '2026-12-20T17:00:00.000Z' } });
@@ -879,7 +940,7 @@ describe('TaskCompletionFromSentHandler — fix round 1 (#2960)', () => {
   it('a retry after a failed queue clear keeps the original undo snapshot and writes one progress note', async () => {
     const ctx = makeCtx();
     Object.assign(ctx.__tasks[T1]!, { description: 'Old text', dueAt: '2026-12-15T17:00:00.000Z' });
-    vi.mocked(ctx.taskRepo!.updateTask).mockImplementation(async (id: string, u: { dueAt?: Date | null; description?: string }) => {
+    vi.mocked(ctx.taskRepo!.updateTask).mockImplementation(async (id: string, u: { dueAt?: Date | null; description?: string | null }) => {
       const t = ctx.__tasks[id]!;
       if (u.dueAt !== undefined) t.dueAt = u.dueAt === null ? null : u.dueAt.toISOString();
       if (u.description !== undefined) t.description = u.description;
@@ -900,6 +961,28 @@ describe('TaskCompletionFromSentHandler — fix round 1 (#2960)', () => {
     expect(ctx.taskRepo!.updateTask).toHaveBeenCalledTimes(1);
     expect(digestOf(ctx)[T1].before).toMatchObject({ description: 'Old text', dueAt: '2026-12-15T17:00:00.000Z' });
     expect(JSON.parse(ctx.__mem.__values.get(COMPLETION_CANDIDATES_KEY)!)).toEqual({});
+  });
+
+  // M: a second, different change must not overwrite the first's undo record.
+  it('merges a new change into an existing change-undo item: earliest before per field, newer after wins', async () => {
+    const ctx = makeCtx();
+    Object.assign(ctx.__tasks[T1]!, { description: 'After first', dueAt: '2026-12-20T17:00:00.000Z' });
+    const original = { status: 'open', description: 'Original', dueAt: '2026-12-15T17:00:00.000Z', wakeAt: null, wakeAtKnown: false };
+    ctx.__mem.__values.set(COMPLETION_DIGEST_KEY, JSON.stringify({
+      [T1]: { kind: 'change-undo', taskId: T1, taskTitle: 'Follow up with John', note: 'old', n: 1, createdAt: '2026-12-09T15:00:00.000Z',
+        before: original, after: { description: 'After first', dueAt: '2026-12-20T17:00:00.000Z' } },
+    }));
+    ctx.__mem.__values.set(COMPLETION_DIGEST_HIGH_WATER_KEY, '1');
+    queue(ctx, T1, { ...CHANGE, change: { dueAt: '2026-12-22T17:00:00.000Z', status: 'cancelled' } });
+
+    await handler.execute(ctx);
+
+    const item = digestOf(ctx)[T1];
+    expect(item.before).toEqual({ status: 'open', description: 'Original', dueAt: '2026-12-15T17:00:00.000Z', wakeAt: null, wakeAtKnown: false });
+    expect(item.after).toEqual({ description: 'After first', dueAt: '2026-12-22T17:00:00.000Z', status: 'cancelled' });
+    expect(item.note).toContain('from 2026-12-15 to 2026-12-22');
+    expect(item.note).toContain('cancelled it');
+    expect(item.n).toBe(1);
   });
 
   it('keeps the prior snapshot when the same change is written again but cannot be matched on the task', async () => {

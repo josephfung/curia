@@ -128,4 +128,16 @@ describe('event-driven learning notification bodies (#1466)', () => {
     expect(composeChangeNote({ taskTitle: 'T', before: { status: 'open', description: null, dueAt: null, wakeAt: null }, after: { status: 'cancelled' }, sentAt: '' }))
       .toBe('Updated *T* from your sent mail: cancelled it. Undo restores the previous version.');
   });
+
+  // S: a due date late in the evening in Toronto is the next day in UTC.
+  it('composeChangeNote gives dates as the principal\'s local days', () => {
+    const note = composeChangeNote({
+      taskTitle: 'Review',
+      before: { status: 'open', description: null, dueAt: '2026-12-16T03:00:00.000Z', wakeAt: null },
+      after: { dueAt: '2026-12-21T03:00:00.000Z' },
+      sentAt: '2026-12-10T02:00:00.000Z',
+      timezone: 'America/Toronto',
+    });
+    expect(note).toBe('Updated *Review* from your sent mail (2026-12-09): moved the due date from 2026-12-15 to 2026-12-20. Undo restores the previous version.');
+  });
 });

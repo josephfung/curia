@@ -1265,7 +1265,20 @@ describe('undo_completion on a change-undo item (#2960)', () => {
     expect(remaining().t1).toBeUndefined();
   });
 
-  it('cancels the wake when the task had none before the change', async () => {
+  it('cancels the wake when the task is known to have had none before the change', async () => {
+    const { ctx, taskRepo } = changeCtx(
+      {
+        before: { status: 'open', description: 'D', dueAt: null, wakeAt: null, wakeAtKnown: true },
+        after: { wakeAt: '2027-01-02T15:00:00.000Z' },
+      },
+      { status: 'open' },
+    );
+    await new ResolveLearningDigestHandler().execute(ctx);
+    expect(taskRepo.cancelWakeUpJobs).toHaveBeenCalledWith('t1');
+  });
+
+  // B: an item written before the flag (or with an unread wake) may hide a live follow-up.
+  it('leaves the wake alone, and says so, when the earlier wake is not known', async () => {
     const { ctx, taskRepo } = changeCtx(
       {
         before: { status: 'open', description: 'D', dueAt: null, wakeAt: null },
@@ -1273,8 +1286,25 @@ describe('undo_completion on a change-undo item (#2960)', () => {
       },
       { status: 'open' },
     );
-    await new ResolveLearningDigestHandler().execute(ctx);
-    expect(taskRepo.cancelWakeUpJobs).toHaveBeenCalledWith('t1');
+    const result = await new ResolveLearningDigestHandler().execute(ctx);
+    expect(taskRepo.cancelWakeUpJobs).not.toHaveBeenCalled();
+    expect((result as { data: { detail: string } }).data.detail).toContain('the next check (its earlier time is not known)');
+  });
+
+  it('reports a restored task whose wake could not be cancelled apart from a failed restore', async () => {
+    const { ctx, taskRepo, remaining } = changeCtx(
+      {
+        before: { status: 'open', description: 'D', dueAt: null, wakeAt: null, wakeAtKnown: true },
+        after: { wakeAt: '2027-01-02T15:00:00.000Z' },
+      },
+      { status: 'open' },
+    );
+    taskRepo.cancelWakeUpJobs.mockRejectedValueOnce(new Error('db down'));
+    const result = await new ResolveLearningDigestHandler().execute(ctx);
+    expect(taskRepo.updateTask).toHaveBeenCalled();
+    expect(result).toMatchObject({ success: false, error: expect.stringContaining('previous values were restored, but its scheduled check could not be cancelled') });
+    expect(remaining().t1).toBeDefined();
+    expect(ctx.log.error).toHaveBeenCalledWith(expect.objectContaining({ taskId: 't1' }), expect.stringContaining('wake could not be cancelled'));
   });
 
   it('still restores when the due date was edited by hand since the change', async () => {
@@ -1293,7 +1323,8 @@ describe('undo_completion on a change-undo item (#2960)', () => {
     expect(remaining().t1).toBeUndefined();
   });
 
-  it('skips a description that was empty before and says so', async () => {
+  // M: undo clears a description the task did not have before, rather than leaving the change's text.
+  it('restores an empty description as null', async () => {
     const { ctx, taskRepo } = changeCtx(
       {
         before: { status: 'open', description: null, dueAt: DUE_BEFORE, wakeAt: null },
@@ -1303,8 +1334,8 @@ describe('undo_completion on a change-undo item (#2960)', () => {
     );
     const result = await new ResolveLearningDigestHandler().execute(ctx);
     expect(result.success).toBe(true);
-    expect((result as { data: { detail: string } }).data.detail).toContain('except the description (it was empty before)');
-    expect(taskRepo.updateTask).toHaveBeenCalledWith('t1', { dueAt: new Date(DUE_BEFORE), progressNote: expect.any(String) }, 'coordinator');
+    expect((result as { data: { detail: string } }).data.detail).not.toContain('except');
+    expect(taskRepo.updateTask).toHaveBeenCalledWith('t1', { description: null, dueAt: new Date(DUE_BEFORE), progressNote: expect.any(String) }, 'coordinator');
   });
 
   it('keeps the item and changes nothing when the task is gone', async () => {
@@ -1368,10 +1399,13 @@ describe('undo_completion on a change-undo item (#2960)', () => {
 
   it('keeps the item when updateTask throws after the reopen; a retry on the open task skips the reopen and clears', async () => {
     const { ctx, taskRepo, remaining } = changeCtx(CANCEL_ITEM, { status: 'cancelled' });
-    (taskRepo.updateTask as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('db down'));
+    (taskRepo.updateTask as ReturnType<typeof vi.fn>).mockRejectedValueOnce(Object.assign(new Error('value "secret task text" too long'), { code: '22001' }));
     const first = await new ResolveLearningDigestHandler().execute(ctx);
     expect(first.success).toBe(false);
     expect((first as { error: string }).error).toContain('already reopened');
+    // R: class and code only, in the log and the result; never the error's text.
+    expect(ctx.log.error).toHaveBeenCalledWith({ errName: 'Error', errCode: '22001', taskId: 't1' }, expect.stringContaining('restoring the previous values failed'));
+    expect((first as { error: string }).error).not.toContain('secret task text');
     expect(remaining().t1).toBeDefined();
 
     (taskRepo.getTask as ReturnType<typeof vi.fn>).mockResolvedValue({ id: 't1', status: 'open' });

@@ -13,6 +13,7 @@ export const PER_MAILBOX_STATE_NAMES = [
   'matched_draft_ids',
   'completion_candidates',
   'asked_task_ids',
+  'settled_sends',
 ] as const;
 export type MailboxStateName = (typeof PER_MAILBOX_STATE_NAMES)[number];
 

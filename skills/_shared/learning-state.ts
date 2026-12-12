@@ -20,7 +20,7 @@ export const LEARNING_STATE_NAMESPACE = 'ceo_inbox';
 // MailboxStateScope to a reader/writer to reach `sent_observe.<mailbox>.<name>` instead (the
 // migrated mailbox falls back to the global key until migrateLearningKeys has moved it).
 // Per mailbox (they hold message, draft or task ids tied to one grant): COMPLETION_CANDIDATES_KEY,
-// MATCHED_DRAFT_IDS_KEY, ASKED_TASK_IDS_KEY. Global (not grant-scoped): COMPLETION_DIGEST_KEY,
+// MATCHED_DRAFT_IDS_KEY, ASKED_TASK_IDS_KEY, SETTLED_SENDS_KEY. Global (not grant-scoped): COMPLETION_DIGEST_KEY,
 // COMPLETION_DIGEST_HIGH_WATER_KEY (task ids and a counter) and VOICE_PROPOSAL_KEY (`voice_learn.*`).
 export const COMPLETION_CANDIDATES_KEY = 'sent_observe.completion_candidates';
 export const COMPLETION_DIGEST_KEY = 'sent_observe.completion_digest';
@@ -29,6 +29,8 @@ export const COMPLETION_DIGEST_HIGH_WATER_KEY = 'sent_observe.completion_digest_
 export const VOICE_PROPOSAL_KEY = 'voice_learn.proposal';
 export const MATCHED_DRAFT_IDS_KEY = 'sent_observe.matched_draft_ids';
 export const ASKED_TASK_IDS_KEY = 'sent_observe.asked_task_ids';
+/** Per mailbox (#2960): sends already judged, or already read for facts, with their sent date. */
+export const SETTLED_SENDS_KEY = 'sent_observe.settled_sends';
 
 /** A task-completion candidate queued by sent-observe, consumed by task-completion-from-sent. */
 export interface CompletionCandidate {
@@ -98,6 +100,9 @@ export interface TaskSnapshot {
   description: string | null;
   dueAt: string | null;
   wakeAt: string | null;
+  /** True when `wakeAt` was read (null then means no pending wake). Absent on items written before
+   *  the flag: their null may mean "could not read", so undo never cancels a wake for them. */
+  wakeAtKnown?: boolean;
 }
 
 /** `Date.toISOString()` form only. Bare `Date.parse` accepts `"0"` and `"2"` and
@@ -179,7 +184,8 @@ function isTaskSnapshot(v: unknown): v is TaskSnapshot {
     typeof v.status === 'string' &&
     (v.description === null || typeof v.description === 'string') &&
     (v.dueAt === null || isIsoInstant(v.dueAt)) &&
-    (v.wakeAt === null || isIsoInstant(v.wakeAt))
+    (v.wakeAt === null || isIsoInstant(v.wakeAt)) &&
+    (v.wakeAtKnown === undefined || typeof v.wakeAtKnown === 'boolean')
   );
 }
 
@@ -240,7 +246,13 @@ function copyCompletionDigestItem(raw: StoredCompletionDigestItem): { item: Comp
   // A junk `n` is dropped (not the item): assignDigestNumbers hands the item a fresh number.
   if (isItemNumber(raw.n)) item.n = raw.n;
   if (raw.before !== undefined) {
-    item.before = { status: raw.before.status, description: raw.before.description, dueAt: raw.before.dueAt, wakeAt: raw.before.wakeAt };
+    item.before = {
+      status: raw.before.status,
+      description: raw.before.description,
+      dueAt: raw.before.dueAt,
+      wakeAt: raw.before.wakeAt,
+      ...(raw.before.wakeAtKnown !== undefined ? { wakeAtKnown: raw.before.wakeAtKnown } : {}),
+    };
   }
   if (raw.after !== undefined) item.after = copyTaskChange(raw.after);
   return { item, badClock: raw.createdAt !== undefined && createdAt === undefined };
@@ -324,18 +336,24 @@ function corruptionLogger(key: string, raw: string, log?: Logger): () => void {
     );
 }
 
-export async function readCompletionCandidates(
+/**
+ * The candidate queue, with `corrupt` true when the stored value does not parse or is not an object
+ * (logged at warn, length only). Callers that write the queue back, or report on it, must check
+ * `corrupt`: reading it as empty would let a merge write erase every queued candidate. A malformed
+ * entry inside a good map is dropped on its own (and logged), not reported as corruption.
+ */
+export async function readCompletionCandidatesChecked(
   store: ConfigStore,
   log?: Logger,
   scope?: MailboxStateScope,
-): Promise<CompletionCandidateMap> {
+): Promise<{ map: CompletionCandidateMap; corrupt: boolean }> {
   const key = scopedKey(scope, COMPLETION_CANDIDATES_KEY);
   const raw = await readScoped(store, scope, COMPLETION_CANDIDATES_KEY);
   const parsed = parseJson<unknown>(raw, raw ? corruptionLogger(key, raw, log) : undefined);
-  if (parsed === null) return {};
+  if (parsed === null) return { map: {}, corrupt: !!raw };
   if (!isPlainObject(parsed)) {
     corruptionLogger(key, raw!, log)();
-    return {};
+    return { map: {}, corrupt: true };
   }
   const valid = filterValidEntries(parsed, key, isCompletionCandidate, log);
   // Normalize: an absent kind reads as 'done', and a 'changed' candidate's change is copied clean.
@@ -346,7 +364,16 @@ export async function readCompletionCandidates(
         ? { ...c, kind: 'changed', change: copyTaskChange(c.change) }
         : { ...c, kind: 'done' };
   }
-  return map;
+  return { map, corrupt: false };
+}
+
+/** The candidate queue; a corrupt stored value reads as empty (see readCompletionCandidatesChecked). */
+export async function readCompletionCandidates(
+  store: ConfigStore,
+  log?: Logger,
+  scope?: MailboxStateScope,
+): Promise<CompletionCandidateMap> {
+  return (await readCompletionCandidatesChecked(store, log, scope)).map;
 }
 export async function writeCompletionCandidates(
   store: ConfigStore,
@@ -485,6 +512,60 @@ export async function readIdSet(store: ConfigStore, key: string, log?: Logger, s
 }
 export async function writeIdSet(store: ConfigStore, key: string, ids: Set<string>, scope?: MailboxStateScope): Promise<boolean> {
   return (await writeScoped(store, scope, key, JSON.stringify([...ids]))).stored;
+}
+
+/**
+ * A send sent-observe has finished with (#2960): `judged` once its sent-judge verdicts are durable
+ * (queued or none), `facts` once its facts are stored. A held watermark re-reads the send, and by
+ * then its candidate may be consumed and its task closed, so without this record it would be judged
+ * again without its own task (and a related task could get a confident wrong verdict) and its facts
+ * re-extracted. `sentAt` (Unix seconds) lets the writer prune once the watermark has passed it.
+ */
+export interface SettledSend {
+  sentAt: number;
+  judged?: true;
+  facts?: true;
+}
+export type SettledSendMap = Record<string, SettledSend>;
+
+function isSettledSend(v: unknown): v is SettledSend {
+  return (
+    isPlainObject(v) &&
+    typeof v.sentAt === 'number' &&
+    Number.isFinite(v.sentAt) &&
+    (v.judged === undefined || v.judged === true) &&
+    (v.facts === undefined || v.facts === true)
+  );
+}
+
+/**
+ * Strict read: `corrupt` is true (after a warning naming the key and length only) when the stored
+ * value does not parse, is not an object, or holds any malformed entry. The caller fails closed on
+ * it: a lost entry would let a settled send be judged again. Unset reads as an empty map.
+ */
+export async function readSettledSends(
+  store: ConfigStore,
+  log?: Logger,
+  scope?: MailboxStateScope,
+): Promise<{ map: SettledSendMap; corrupt: boolean }> {
+  const key = scopedKey(scope, SETTLED_SENDS_KEY);
+  const raw = await readScoped(store, scope, SETTLED_SENDS_KEY);
+  if (!raw) return { map: {}, corrupt: false };
+  const report = corruptionLogger(key, raw, log);
+  const parsed = parseJson<unknown>(raw, report);
+  if (parsed === null) return { map: {}, corrupt: true };
+  if (!isPlainObject(parsed) || !Object.values(parsed).every(isSettledSend)) {
+    report();
+    return { map: {}, corrupt: true };
+  }
+  const map: SettledSendMap = {};
+  for (const [id, v] of Object.entries(parsed as Record<string, SettledSend>)) {
+    map[id] = { sentAt: v.sentAt, ...(v.judged ? { judged: true } : {}), ...(v.facts ? { facts: true } : {}) };
+  }
+  return { map, corrupt: false };
+}
+export async function writeSettledSends(store: ConfigStore, map: SettledSendMap, scope?: MailboxStateScope): Promise<boolean> {
+  return (await writeScoped(store, scope, SETTLED_SENDS_KEY, JSON.stringify(map))).stored;
 }
 
 /**
