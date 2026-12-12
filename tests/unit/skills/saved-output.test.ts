@@ -85,15 +85,25 @@ describe('saved tool outputs (#2877)', () => {
     const first = documentHeadWithPointer({ path: '/p.md', body: `${long}\nnext line`, total_lines: 2 }, undefined, 100, 1_000) as {
       head: string; document_pointer: { next_offset: number };
     };
-    // The wider cut reaches the next line, so the cursor moves past the long one.
+    // The wider cut holds both lines whole, so the cursor moves past them.
     expect(first.head).toBe(`${long}\nnext line`);
-    expect(first.document_pointer.next_offset).toBe(2);
+    expect(first.document_pointer.next_offset).toBe(3);
     const tooLong = documentHeadWithPointer({ path: '/p.md', content: long, total_lines: 5 }, 3, 100, 200) as {
       head: string; document_pointer: { next_offset: number; note: string };
     };
     expect(tooLong.head).toHaveLength(200);
     expect(tooLong.document_pointer.next_offset).toBe(4);
     expect(tooLong.document_pointer.note).toContain('very long line');
+    // The widened head holds the whole text (one long last line): the cursor goes past it.
+    const whole = documentHeadWithPointer({ path: '/p.md', content: long, total_lines: 5 }, 3, 100, 1_000) as {
+      head: string; document_pointer: { next_offset: number };
+    };
+    expect(whole.head).toBe(long);
+    expect(whole.document_pointer.next_offset).toBe(4);
+    const wholeBody = documentHeadWithPointer({ path: '/p.md', body: long, total_lines: 1 }, undefined, 100, 1_000) as {
+      document_pointer: { next_offset: number };
+    };
+    expect(wholeBody.document_pointer.next_offset).toBe(2);
   });
 
   it('caps the saved copy and says so', async () => {

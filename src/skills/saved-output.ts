@@ -327,7 +327,9 @@ export function documentHeadWithPointer(
   const start = typeof fields['content'] === 'string' ? (inputOffset ?? 1) : 1;
   const headLines = textSize(head).total_lines;
   const lineCut = firstLineTooLong && headLines === 1 && head.length < text.length;
-  const nextOffset = isSection ? undefined : start + (lineCut ? 1 : headLines - 1);
+  // The widened head can hold the whole text: its last line is complete, so continue past it.
+  const allShown = head.length >= text.length;
+  const nextOffset = isSection ? undefined : start + (lineCut ? 1 : allShown ? headLines : headLines - 1);
   return {
     found: true,
     document_pointer: {

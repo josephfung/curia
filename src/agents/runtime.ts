@@ -3394,10 +3394,12 @@ export class AgentRuntime {
                 const holdsDeclineRetry = delegationGuard.hasDeclined(delegateAgent);
                 result = await executionLayer.invoke(toolCall.name, skillInput, caller, invokeOptions);
                 if (holdsDeclineRetry && result.success) {
-                  const ranFailure = parseDelegateFailureData(result.data);
-                  const ran = parseDelegateSuccessAgent(result.data) !== null
+                  // Read the full result: a large one's `data` is only a head-plus-pointer preview (#2877).
+                  const fullData = result.runtimeData ?? result.data;
+                  const ranFailure = parseDelegateFailureData(fullData);
+                  const ran = parseDelegateSuccessAgent(fullData) !== null
                     || (ranFailure !== null && ranFailure.blocked !== true
-                      && parseDelegateInFlightData(result.data) === null);
+                      && parseDelegateInFlightData(fullData) === null);
                   if (ran) delegationGuard.consumeDeclineRetry(delegateAgent);
                 }
               }
