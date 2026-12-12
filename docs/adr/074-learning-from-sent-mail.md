@@ -49,10 +49,35 @@ back-filled: a first run would judge months of history at once, and old sends wo
 tasks that were long since settled.
 
 **Failures hold the watermark; there is no retry cap.** When the judge or fact extraction fails,
-the watermark stays put, an error is logged, and the next tick retries the same sends. The
-maintainer's call: a failure here is an outage or a bug, not an injection, and a cap would
-silently skip the sends that happened to be unlucky. The cost is that a send that always fails
-stalls its mailbox until fixed, loudly.
+the watermark stays put, an error is logged, and the mailbox's next sent-pass slot retries the
+same sends. The maintainer's call: a failure here is an outage or a bug, not an injection, and a
+cap would silently skip the sends that happened to be unlucky. The cost is that a send that
+always fails stalls its mailbox until fixed, loudly. Each attempt, failed or not, is recorded as
+the mailbox's last pass, so retries follow the mailbox's cadence (as the old daily cron did), not
+every 15-minute tick; only a backfill still draining runs again on the next tick.
+
+**Holds are for outages and bugs, not ordinary model mistakes.** A model answer is thrown out
+whole only when it is structurally broken: not a list, the wrong number of emails, or labels
+outside the lists it was shown. Anything else wrong in it (an unsure or unrelated verdict, an
+invalid change or date, a malformed fact) drops that one entry, counted in the result, and the
+rest stands. Holding for those would stall a mailbox on normal model output, with no cap.
+
+**A send is judged, and read for facts, once.** A per-mailbox record of settled sends is written
+once their verdicts or facts are saved, and pruned as the watermark passes them. A held watermark
+re-reads the window; without the record, a send whose candidate was already consumed and whose
+task was closed would be judged again without its own task (so a related task could take a
+confident wrong verdict), and its facts re-extracted. If the record can't be read, the judge and
+facts don't run and the watermark holds.
+
+**Sends older than six days are not judged or read for facts.** The send ledger lives in scratch
+documents that expire after seven days (`documentWorkspace.scratchTtlDays`); past that, Curia's
+own sends would look like the principal's. A long hold or a backfill can reach such sends; they
+are counted as skipped and logged at error. Voice and shadow are unaffected.
+
+**One send changes at most three tasks.** When one send carries more confident verdicts than
+that, none is applied: each becomes a low-confidence confirm item. A real sweep is rare; a
+misreading or text written to cause one is likelier, and applying it would touch many tasks
+before anyone looks.
 
 **Sends past the per-run cap are counted and logged, and the watermark advances.** Holding the
 watermark for volume would re-read the same newest sends every tick. A rare heavy hour leaves some sends
@@ -96,8 +121,10 @@ rules so a maintainer changing one sees the other.
 - A confident-but-wrong verdict changes state before anyone looks. Undo and the confirm exception
   for cascading changes bound this; they do not remove it. Injection into the judge is
   mitigated by quote stripping and the confident-only rule, not eliminated.
-- A persistent judge or fact failure stalls that mailbox's sent pass, by design. It shows in the
-  error log and the sent-observe failure counter. A completion refusal does not.
+- A persistent judge or fact failure stalls that mailbox's sent pass, by design. A held run still
+  reports success, so it does not count toward the sent-observe failure counter; it shows as an
+  error log on every run and, once the hold outlasts a few days, as the `held_since` escalation
+  to an error naming how long the watermark has been held. A completion refusal does not stall it.
 - A heavy hour past the per-run cap leaves some sends unjudged. Logged, not retried.
 - The retired daily cron removes a standing model cost; the pass costs a call only when mail was
   sent.

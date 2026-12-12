@@ -659,7 +659,9 @@ describe('InboxHeartbeat sent pass', () => {
     expect(runSentPass).toHaveBeenCalledTimes(2);
   });
 
-  it('logs ok:false and a throw at error, does not record them, and carries on with the other mailboxes and the inbound work', async () => {
+  // I: a failing pass retries on the mailbox's cadence, as the old daily cron did, not every tick:
+  // otherwise SENT_OBSERVE_FAILED_RUNS_LIMIT (3) trips in 45 minutes.
+  it('logs ok:false and a throw at error, records them, and carries on with the other mailboxes and the inbound work', async () => {
     const runSentPass = vi.fn<Pass>(async (id) => {
       if (id === 'a') return { ok: false, backfillActive: false };
       if (id === 'b') throw Object.assign(new Error('GET /v3/grants/grant-abc/messages failed'), { statusCode: 500 });
@@ -668,11 +670,34 @@ describe('InboxHeartbeat sent pass', () => {
     const t = make({ mailboxes: [{ id: 'a' }, { id: 'b' }, { id: 'c' }], extra: { runSentPass } });
     expect(await t.hb.tick(NOW)).toBe('woke');
     expect(runSentPass.mock.calls.map((c) => c[0])).toEqual(['a', 'b', 'c']);
-    expect(await t.state.lastSentPassAt('a')).toBeNull();
-    expect(await t.state.lastSentPassAt('b')).toBeNull();
+    expect(await t.state.lastSentPassAt('a')).toEqual(NOW);
+    expect(await t.state.lastSentPassAt('b')).toEqual(NOW);
     expect(await t.state.lastSentPassAt('c')).toEqual(NOW);
     expect(t.log.error).toHaveBeenCalledTimes(2);
     expect(JSON.stringify(t.log.error.mock.calls)).not.toContain('grant-abc');
+    // Not again on the next tick: the failed attempts wait for their next slot.
+    await t.hb.tick(new Date(NOW.getTime() + 15 * 60_000));
+    expect(runSentPass).toHaveBeenCalledTimes(3);
+  });
+
+  it('logs at error when the store rejects the sent-pass record, or the write throws', async () => {
+    const runSentPass = okPass();
+    const t = make({ hasUnread: vi.fn(async () => false), extra: { runSentPass } });
+    vi.spyOn(t.state, 'markSentPass').mockResolvedValueOnce(false);
+    await t.hb.tick(NOW);
+    expect(t.log.error).toHaveBeenCalledWith({ mailboxId: 'work' }, expect.stringContaining('store rejected the sent-pass record'));
+    vi.spyOn(t.state, 'markSentPass').mockRejectedValueOnce(new Error('db down'));
+    await t.hb.tick(new Date(NOW.getTime() + 15 * 60_000));
+    expect(t.log.error).toHaveBeenCalledWith(expect.objectContaining({ mailboxId: 'work' }), expect.stringContaining('could not record the sent pass'));
+  });
+
+  // S: the sent pass covers the setup steps too, not just the inbound work.
+  it('still runs when a setup step (the ceiling read) throws, and the tick still rejects', async () => {
+    const runSentPass = okPass();
+    const t = make({ extra: { runSentPass } });
+    vi.spyOn(t.state, 'ceilingReached').mockRejectedValue(new Error('store down'));
+    await expect(t.hb.tick(NOW)).rejects.toThrow('store down');
+    expect(runSentPass).toHaveBeenCalledTimes(1);
   });
 
   it('still runs when the inbound work throws, and the tick still rejects', async () => {
