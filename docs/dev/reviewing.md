@@ -19,6 +19,7 @@ A finding costs a fix, a re-review and sometimes a paid test run. Each one has t
 - **It breaks a send, write or hide path.** That covers who gets a message, which address it goes to, what personal data leaves, whether an approval is needed, and what gets deleted or hidden. These stay strict: flag anything that could send to the wrong person, leak, skip an approval or lose data.
 - **It's a correctness bug a test would catch:** a wrong result, a swallowed error, a missing await, an unbounded query, a broken migration.
 - **It breaks a standard above**, or trips a line on the checklist.
+- **The diff adds a guard that blocks no new access.** An access or read check on data agents can already reach through the knowledge graph, the document workspace or another tool is overbuilt (`principles.md`, "Security and privacy"). Ask for it to be removed, not extended.
 
 ### Don't raise
 
