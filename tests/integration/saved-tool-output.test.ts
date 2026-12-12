@@ -75,4 +75,25 @@ describeIf('saved tool outputs (Postgres, #2877)', () => {
     const block = await loadSavedOutputsBlock(repo, CONV, 'America/Toronto');
     expect(block).toContain(`big-report "renewals" (${Math.round(output.length / 1000)}k chars): ${path}`);
   });
+
+  it('saves an object with a long multi-line field so its last line is reachable by range', async () => {
+    const page = Array.from({ length: 3_000 }, (_, i) => `paragraph ${i + 1}: lorem ipsum dolor sit amet`).join('\n');
+    const registry = new ToolRegistry();
+    registry.register({ ...manifest, name: 'page-fetch' }, { execute: async () => ({ success: true, data: { status: 200, body: page } }) });
+    const execution = new ExecutionLayer(registry, createSilentLogger(), { workingDocsRepo: repo });
+    const result = await execution.invoke('page-fetch', { url: 'https://example.com/report' }, undefined, {
+      conversationId: CONV, canReadSavedOutputs: true,
+    });
+    if (!result.success) throw new Error(result.error);
+    const { saved_output } = result.data as { saved_output: { path: string; total_lines: number } };
+
+    const read = await new DocReadHandler().execute({
+      input: { path: saved_output.path, offset: saved_output.total_lines - 2, limit: 5 },
+      log: createSilentLogger(),
+      timezone: 'America/Toronto',
+      workingDocs: repo,
+    } as unknown as ToolContext);
+    if (!read.success) throw new Error(read.error);
+    expect((read.data as { content: string }).content).toContain('paragraph 3000: lorem ipsum dolor sit amet');
+  });
 });

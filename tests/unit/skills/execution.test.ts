@@ -826,13 +826,19 @@ describe('ExecutionLayer', () => {
       expect(str.data as string).toMatch(/\n\n\[Showing the first 1000 of 3000 characters \(1 lines\)\. Full output saved to \/scratch\/email:thread-abc\/tool-output\//);
       expect(str.data as string).not.toContain('[truncated');
 
-      registry.register(makeManifest({ name: 'big-object-skill' }), { execute: async () => ({ success: true, data: { rows: Array.from({ length: 200 }, (_, i) => ({ i })) } }) });
-      const obj = await layer(makeDocsRepo()).invoke('big-object-skill', {}, undefined, readable);
+      // An object with a multi-line field (a fetched page) is saved as YAML: its lines stay lines.
+      const create = vi.fn(async (params: { path: string }) => ({ path: params.path }));
+      const page = Array.from({ length: 300 }, (_, i) => `paragraph ${i + 1} lorem ipsum`).join('\n');
+      registry.register(makeManifest({ name: 'big-object-skill' }), { execute: async () => ({ success: true, data: { status: 200, body: page } }) });
+      const obj = await layer(makeDocsRepo(create)).invoke('big-object-skill', {}, undefined, readable);
       if (!obj.success) throw new Error(obj.error);
-      const data = obj.data as { saved_output: { path: string; total_lines: number }; head: string };
+      const data = obj.data as { saved_output: { path: string; total_lines: number; note: string }; head: string };
       expect(data.saved_output.path).toContain('/tool-output/');
-      expect(data.saved_output.total_lines).toBeGreaterThan(200);
+      expect(data.saved_output.total_lines).toBeGreaterThan(300);
       expect(data.head).toHaveLength(1_000);
+      const saved = (create.mock.calls[0] as unknown as [{ body: string; frontmatter: Record<string, unknown> }])[0];
+      expect(saved.frontmatter['format']).toBe('yaml');
+      expect(saved.body.split('\n').some((line) => line.trim() === 'paragraph 300 lorem ipsum')).toBe(true);
     });
 
     it('does not save results under saveThreshold, failed results, document reads, or for an agent without doc-read', async () => {
@@ -870,9 +876,12 @@ describe('ExecutionLayer', () => {
       registry.register(makeManifest({ name: 'doc-read' }), { execute: async () => ({ success: true, data: { found: true, path: '/projects/x/long.md', body } }) });
       const result = await layer(makeDocsRepo(create)).invoke('doc-read', { path: '/projects/x/long.md' }, undefined, readable);
       if (!result.success) throw new Error(result.error);
-      const data = result.data as { document_pointer: { path: string; total_lines: number }; head: string };
-      expect(data.document_pointer).toMatchObject({ path: '/projects/x/long.md', total_lines: 400 });
-      expect(data.head).toHaveLength(1_000);
+      const data = result.data as { document_pointer: { path: string; total_lines: number; next_offset: number }; head: string };
+      // The head is body text, and next_offset is the body line it ends on.
+      expect(data.head).toBe(body.slice(0, 1_000));
+      expect(data.document_pointer).toMatchObject({
+        path: '/projects/x/long.md', total_lines: 400, next_offset: body.slice(0, 1_000).split('\n').length,
+      });
       expect(create).not.toHaveBeenCalled();
     });
 

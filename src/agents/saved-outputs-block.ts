@@ -19,6 +19,12 @@ export const SAVED_OUTPUTS_MAX_ENTRIES = 10;
 /** First line of the block; also how a test or a refresh finds it. */
 export const SAVED_OUTPUTS_HEADING = '[Saved tool outputs]';
 
+/**
+ * The exact shape saveToolOutput writes. Anything else under the folder (a document
+ * another writer gave this type) is not listed, so a path cannot carry text into the block.
+ */
+const SAVED_OUTPUT_PATH_RE = /^\/scratch\/[A-Za-z0-9._:@+=-]{1,160}\/tool-output\/\d{8}-\d{6}-[A-Za-z0-9._-]{1,60}-[0-9a-f]{6}\.md$/;
+
 function sizeText(chars: unknown): string {
   if (typeof chars !== 'number' || !Number.isFinite(chars)) return 'size unknown';
   return chars >= 1000 ? `${Math.round(chars / 1000)}k chars` : `${chars} chars`;
@@ -36,8 +42,9 @@ export async function loadSavedOutputsBlock(
 ): Promise<string | null> {
   const folder = savedOutputFolder(conversationId);
   const docs = await repo.listRecentMetadataByPrefix(folder, TOOL_OUTPUT_DOC_TYPE, SAVED_OUTPUTS_MAX_ENTRIES);
-  if (docs.length === 0) return null;
-  const lines = docs.map((doc) => {
+  const saved = docs.filter((doc) => SAVED_OUTPUT_PATH_RE.test(doc.path));
+  if (saved.length === 0) return null;
+  const lines = saved.map((doc) => {
     const fm = doc.frontmatter;
     const tool = typeof fm['tool'] === 'string' && /^[A-Za-z0-9._-]{1,80}$/.test(fm['tool']) ? fm['tool'] : 'tool';
     // The stored label is already quoted; strip its quotes before re-quoting so it is capped once.

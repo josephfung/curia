@@ -43,8 +43,8 @@ import {
   documentHeadWithPointer,
   objectHeadWithPointer,
   saveToolOutput,
+  savedForm,
   stringHeadWithPointer,
-  textSize,
 } from './saved-output.js';
 import {
   isHumanReplySkill,
@@ -970,31 +970,30 @@ export class ExecutionLayer {
       && typeof options.conversationId === 'string'
       && options.conversationId.length > 0
       && !elevated
+      // Output that opted out of secret redaction (secret-capture's one-time link) is never stored.
+      && !skipSecretRedaction
       && !DOCUMENT_READ_TOOLS.has(toolName);
     if (!saveEligible && !isDocRead) return this.capOutput(toolName, data, skipSecretRedaction, log);
 
-    // Full sanitized output, uncut. Objects are measured and saved as pretty JSON so
-    // doc-read can read them by line.
+    // Full sanitized output, uncut.
     const isString = typeof data === 'string';
     const sanitized = isString
       ? sanitizeOutput(data, { skipSecretRedaction })
       : sanitizeObjectOutput(data, { skipSecretRedaction });
-    const full = isString ? sanitized as string : JSON.stringify(sanitized, null, 2);
-    const inlineMax = this.skillOutputInlineMaxLength;
+    // Size as the model would receive it. maxLength still bounds what is inlined.
+    const inline = isString ? sanitized as string : JSON.stringify(sanitized);
+    const inlineMax = Math.min(this.skillOutputInlineMaxLength, this.skillOutputMaxLength);
 
     if (isDocRead) {
-      if (full.length <= inlineMax) return sanitized;
+      if (inline.length <= inlineMax) return sanitized;
       const fields = (sanitized !== null && typeof sanitized === 'object' ? sanitized : {}) as Record<string, unknown>;
-      const inputPath = (input as { path?: unknown } | null)?.path;
-      const path = typeof fields['path'] === 'string' ? fields['path'] : typeof inputPath === 'string' ? inputPath : '';
-      const bodyLines = typeof fields['total_lines'] === 'number'
-        ? fields['total_lines']
-        : typeof fields['body'] === 'string' ? textSize(fields['body']).total_lines : undefined;
-      return documentHeadWithPointer(full, path, bodyLines, inlineMax);
+      const inputOffset = (input as { offset?: unknown } | null)?.offset;
+      return documentHeadWithPointer(fields, typeof inputOffset === 'number' ? inputOffset : undefined, inlineMax);
     }
 
-    if (full.length < this.skillOutputSaveThreshold) return sanitized;
+    if (inline.length < this.skillOutputSaveThreshold) return sanitized;
 
+    const saved = savedForm(sanitized, isString);
     let ref: Awaited<ReturnType<typeof saveToolOutput>>;
     try {
       ref = await saveToolOutput({
@@ -1002,22 +1001,22 @@ export class ExecutionLayer {
         conversationId: options!.conversationId!,
         toolName,
         input,
-        body: full,
+        saved,
         ...(options?.taskEventId ? { taskEventId: options.taskEventId } : {}),
         ...(options?.agentId ? { agentId: options.agentId } : {}),
         logger: log,
       });
     } catch (err) {
       log.warn(
-        { err, toolName, conversationId: options?.conversationId, outputLength: full.length },
+        { err, toolName, conversationId: options?.conversationId, outputLength: inline.length },
         'Saving a large tool output failed — falling back to the size cut',
       );
       return this.capOutput(toolName, data, skipSecretRedaction, log);
     }
-    if (full.length <= inlineMax) return sanitized;
+    if (inline.length <= inlineMax) return sanitized;
     return isString
-      ? stringHeadWithPointer(full, ref, inlineMax)
-      : objectHeadWithPointer(full, ref, inlineMax);
+      ? stringHeadWithPointer(saved.text, ref, inlineMax)
+      : objectHeadWithPointer(saved.text, ref, inlineMax);
   }
 
   /**

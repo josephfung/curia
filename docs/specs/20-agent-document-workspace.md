@@ -76,9 +76,11 @@ like `ls` on a folder.
 - **`/scratch/<conversation segment>/tool-output/…`** — saved tool outputs (#2877,
   ADR-074). The execution layer writes one `tool-output` document per large result, named
   `<UTC yyyymmdd-hhmmss>-<tool>-<random>.md`, with frontmatter `tool`, `saved_at`,
-  `task_event_id`, `total_chars`, `total_lines` and `label` (a quoted, redacted description
-  built from the call's input). The body is the full sanitized output; objects are stored as
-  pretty-printed JSON so `doc-read` can read them by line. The segment is the conversation id
+  `task_event_id`, `total_chars`, `total_lines`, `format` (`text` or `yaml`) and `label` (a
+  quoted, redacted description built from the call's input, or the tool name). The body is the
+  full sanitized output; objects are stored as YAML so multi-line strings keep their lines, and
+  lines over 4,000 characters are wrapped (`long_lines_wrapped_at`) so `doc-read` can reach
+  every part by line. Saved outputs record no backlinks. The segment is the conversation id
   with characters outside a safe set replaced (`scratchSegmentForConversation`). They follow
   the normal scratch TTL. Each turn of an agent with `doc-read` lists the ten newest saved
   outputs of its conversation ([spec 01](01-memory-system.md)). The workspace is global to

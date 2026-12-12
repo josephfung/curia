@@ -6,6 +6,7 @@ import {
   saveToolOutput,
   savedOutputFolder,
   savedOutputLabel,
+  savedForm,
   stringHeadWithPointer,
   textSize,
 } from '../../../src/skills/saved-output.js';
@@ -41,16 +42,32 @@ describe('saved tool outputs (#2877)', () => {
     expect(obj.saved_output.note).toContain('offset 4');
   });
 
+  it('saves objects as YAML so a multi-line field keeps its lines, and wraps very long lines', () => {
+    const page = Array.from({ length: 30 }, (_, i) => `paragraph ${i + 1}`).join('\n');
+    const form = savedForm({ status: 200, body: page }, false);
+    expect(form.format).toBe('yaml');
+    expect(form.text).toContain('paragraph 30');
+    expect(textSize(form.text).total_lines).toBeGreaterThan(30);
+    expect(form.wrappedAt).toBeUndefined();
+
+    const minified = savedForm(`<div>${'a b '.repeat(3_000)}</div>`, true);
+    expect(minified.wrappedAt).toBe(4_000);
+    expect(minified.text.split('\n').every((line) => line.length <= 4_000)).toBe(true);
+    expect(minified.text.replace(/\n/g, '')).toBe(`<div>${'a b '.repeat(3_000)}</div>`);
+  });
+
   it('caps the saved copy and says so', async () => {
     const create = vi.fn(async () => ({}));
     const body = 'a b '.repeat(SAVED_OUTPUT_MAX_CHARS / 4 + 10);
     const ref = await saveToolOutput({
-      repo: { create } as unknown as WorkingDocsRepo, conversationId: 'c', toolName: 't', input: {}, body, logger,
+      repo: { create } as unknown as WorkingDocsRepo, conversationId: 'c', toolName: 't', input: {}, saved: { text: body, format: 'text' }, logger,
     });
     const saved = (create.mock.calls[0] as unknown as [{ body: string }])[0].body;
     expect(saved.length).toBeLessThan(SAVED_OUTPUT_MAX_CHARS + 100);
     expect(saved).toMatch(/\[saved copy cut at 5000000 characters of \d+\]$/);
     expect(ref).toMatchObject({ total_chars: body.length, saved_chars: SAVED_OUTPUT_MAX_CHARS });
+    expect(stringHeadWithPointer(body, ref, 100)).toContain('The saved copy holds only the first 5000000 characters.');
+    expect(create.mock.calls[0]).toEqual([expect.objectContaining({ skipLinks: true })]);
   });
 
   it('rejects on timeout and logs a write that fails after it', async () => {
@@ -59,7 +76,7 @@ describe('saved tool outputs (#2877)', () => {
     const create = vi.fn(() => new Promise((_, reject) => { fail = reject; }));
     const warn = vi.fn();
     const pending = saveToolOutput({
-      repo: { create } as unknown as WorkingDocsRepo, conversationId: 'c', toolName: 't', input: {}, body: 'x',
+      repo: { create } as unknown as WorkingDocsRepo, conversationId: 'c', toolName: 't', input: {}, saved: { text: 'x', format: 'text' },
       logger: { warn } as unknown as typeof logger,
     }, 500);
     const outcome = expect(pending).rejects.toThrow(/timed out after 500 ms/);

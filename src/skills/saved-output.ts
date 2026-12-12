@@ -7,6 +7,7 @@
 // these documents (src/agents/saved-outputs-block.ts) instead of fetching again.
 
 import { randomBytes } from 'node:crypto';
+import * as yaml from 'js-yaml';
 import type { WorkingDocsRepo } from '../db/working-docs-repo.js';
 import type { Logger } from '../logger.js';
 import { scratchSegmentForConversation } from '../agents/document-workspace.js';
@@ -24,6 +25,12 @@ export const SAVED_OUTPUT_MAX_CHARS = 5_000_000;
 
 /** Longest a save may take before the call falls back to the plain cut. */
 export const SAVE_TIMEOUT_MS = 500;
+
+/**
+ * Saved lines longer than this are wrapped, so doc-read can reach every part by line
+ * (a minified page is one line). Ordinary text is saved exactly.
+ */
+export const SAVED_LINE_MAX_CHARS = 4_000;
 
 /** Tools that read documents already: their output is never copied (§1). */
 export const DOCUMENT_READ_TOOLS: ReadonlySet<string> = new Set(['doc-read', 'doc-search', 'doc-list']);
@@ -43,6 +50,39 @@ export function textSize(text: string): TextSize {
   let lines = 1;
   for (let i = 0; i < text.length; i += 1) if (text.charCodeAt(i) === 10) lines += 1;
   return { total_chars: text.length, total_lines: lines };
+}
+
+/** The text a result is saved as, and how it was formed. */
+export interface SavedForm {
+  text: string;
+  format: 'text' | 'yaml';
+  /** Set when some line was longer than SAVED_LINE_MAX_CHARS and was wrapped. */
+  wrappedAt?: number;
+}
+
+function wrapLongLines(text: string): { text: string; wrapped: boolean } {
+  let wrapped = false;
+  const lines = text.split('\n').flatMap((line) => {
+    if (line.length <= SAVED_LINE_MAX_CHARS) return [line];
+    wrapped = true;
+    const parts: string[] = [];
+    for (let i = 0; i < line.length; i += SAVED_LINE_MAX_CHARS) parts.push(line.slice(i, i + SAVED_LINE_MAX_CHARS));
+    return parts;
+  });
+  return { text: wrapped ? lines.join('\n') : text, wrapped };
+}
+
+/**
+ * The saved text of a sanitized result. Objects are written as YAML, not JSON: JSON
+ * escapes a string's line breaks, so a fetched page in a `body` field would be one line
+ * that offset/limit cannot step through. YAML keeps them as block scalars.
+ */
+export function savedForm(sanitized: unknown, isString: boolean): SavedForm {
+  const raw = isString
+    ? sanitized as string
+    : yaml.dump(sanitized, { lineWidth: -1, noRefs: true, skipInvalid: true });
+  const { text, wrapped } = wrapLongLines(raw);
+  return { text, format: isString ? 'text' : 'yaml', ...(wrapped ? { wrappedAt: SAVED_LINE_MAX_CHARS } : {}) };
 }
 
 /** Input fields that name what a call fetched, most specific first. */
@@ -72,8 +112,8 @@ export interface SaveToolOutputParams {
   conversationId: string;
   toolName: string;
   input: unknown;
-  /** The full sanitized output: a string, or pretty-printed JSON for an object. */
-  body: string;
+  /** The full sanitized output in its saved form (see savedForm). */
+  saved: SavedForm;
   taskEventId?: string;
   agentId?: string;
   logger: Logger;
@@ -105,11 +145,12 @@ export async function saveToolOutput(
   timeoutMs: number = SAVE_TIMEOUT_MS,
 ): Promise<SavedOutputRef> {
   const now = params.now ?? new Date();
-  const size = textSize(params.body);
-  const cut = params.body.length > SAVED_OUTPUT_MAX_CHARS;
+  const full = params.saved.text;
+  const size = textSize(full);
+  const cut = full.length > SAVED_OUTPUT_MAX_CHARS;
   const body = cut
-    ? `${params.body.slice(0, SAVED_OUTPUT_MAX_CHARS)}\n[saved copy cut at ${SAVED_OUTPUT_MAX_CHARS} characters of ${size.total_chars}]`
-    : params.body;
+    ? `${full.slice(0, SAVED_OUTPUT_MAX_CHARS)}\n[saved copy cut at ${SAVED_OUTPUT_MAX_CHARS} characters of ${size.total_chars}]`
+    : full;
   const path = `${savedOutputFolder(params.conversationId)}${utcStamp(now)}-${safeSegment(params.toolName)}-${randomBytes(3).toString('hex')}.md`;
 
   const write = params.repo.create({
@@ -121,9 +162,13 @@ export async function saveToolOutput(
       ...(params.taskEventId ? { task_event_id: params.taskEventId } : {}),
       total_chars: size.total_chars,
       total_lines: size.total_lines,
+      format: params.saved.format,
+      ...(params.saved.wrappedAt ? { long_lines_wrapped_at: params.saved.wrappedAt } : {}),
       label: savedOutputLabel(params.toolName, params.input),
     },
     body,
+    // Copies, not notes: no backlinks, and no per-link inserts for attacker-sized text.
+    skipLinks: true,
     conversationId: params.conversationId,
     ...(params.agentId ? { agentId: params.agentId } : {}),
   });
@@ -158,52 +203,67 @@ function nextOffsetAfterHead(head: string): number {
   return textSize(head).total_lines;
 }
 
-function readMoreNote(path: string, nextOffset: number): string {
+function readMoreNote(path: string, nextOffset: number, savedChars?: number): string {
   const folder = path.slice(0, path.lastIndexOf('/') + 1);
-  return `Read the rest with doc-read (path "${path}", offset ${nextOffset}, limit as needed) or search it with doc-search (path_prefix "${folder}") instead of calling the tool again.`;
+  const cut = savedChars !== undefined ? `The saved copy holds only the first ${savedChars} characters. ` : '';
+  return `${cut}Read the rest with doc-read (path "${path}", offset ${nextOffset}, limit as needed) or search it with doc-search (path_prefix "${folder}") instead of calling the tool again.`;
 }
 
 /** A string result cut to `inlineMaxLength`, with a trailing pointer to the saved copy. */
 export function stringHeadWithPointer(text: string, ref: SavedOutputRef, inlineMaxLength: number): string {
   const head = text.slice(0, inlineMaxLength);
-  return `${head}\n\n[Showing the first ${head.length} of ${ref.total_chars} characters (${ref.total_lines} lines). Full output saved to ${ref.path}. ${readMoreNote(ref.path, nextOffsetAfterHead(head))}]`;
+  return `${head}\n\n[Showing the first ${head.length} of ${ref.total_chars} characters (${ref.total_lines} lines). Full output saved to ${ref.path}. ${readMoreNote(ref.path, nextOffsetAfterHead(head), ref.saved_chars)}]`;
 }
 
-/** An object result too large to inline, as a pointer plus the head of its pretty JSON. */
+/** An object result too large to inline, as a pointer plus the head of its saved YAML. */
 export function objectHeadWithPointer(
-  pretty: string,
+  savedText: string,
   ref: SavedOutputRef,
   inlineMaxLength: number,
 ): { saved_output: { path: string; total_chars: number; total_lines: number; note: string }; head: string } {
-  const head = pretty.slice(0, inlineMaxLength);
+  const head = savedText.slice(0, inlineMaxLength);
   return {
     saved_output: {
       path: ref.path,
       total_chars: ref.total_chars,
       total_lines: ref.total_lines,
-      note: `head holds the first ${head.length} characters of the pretty-printed JSON result. ${readMoreNote(ref.path, nextOffsetAfterHead(head))}`,
+      note: `head holds the first ${head.length} characters of the result, saved as YAML. ${readMoreNote(ref.path, nextOffsetAfterHead(head), ref.saved_chars)}`,
     },
     head,
   };
 }
 
 /**
- * A large doc-read result: the head of its pretty JSON plus a pointer to the original
- * document, which doc-read reads by range. No copy is saved.
+ * A large doc-read result: the head of the text it returned plus a pointer to the
+ * original document and the body line to continue from. No copy is saved.
  */
 export function documentHeadWithPointer(
-  pretty: string,
-  documentPath: string,
-  bodyLines: number | undefined,
+  fields: Record<string, unknown>,
+  inputOffset: number | undefined,
   inlineMaxLength: number,
-): { document_pointer: { path: string; total_chars: number; total_lines?: number; note: string }; head: string } {
-  const head = pretty.slice(0, inlineMaxLength);
+): Record<string, unknown> {
+  const path = typeof fields['path'] === 'string' ? fields['path'] : '';
+  const isSection = typeof fields['section'] === 'string';
+  const text = typeof fields['content'] === 'string'
+    ? fields['content']
+    : typeof fields['body'] === 'string' ? fields['body'] : JSON.stringify(fields);
+  const head = text.slice(0, inlineMaxLength);
+  const bodyLines = typeof fields['total_lines'] === 'number'
+    ? fields['total_lines']
+    : typeof fields['body'] === 'string' ? textSize(fields['body']).total_lines : undefined;
+  // A range read starts at its offset; a whole-body read at line 1. A section has no body
+  // line numbers, so it gets no next_offset.
+  const start = typeof fields['content'] === 'string' ? (inputOffset ?? 1) : 1;
+  const nextOffset = isSection ? undefined : start + textSize(head).total_lines - 1;
   return {
+    found: true,
     document_pointer: {
-      path: documentPath,
-      total_chars: pretty.length,
+      path,
       ...(bodyLines !== undefined ? { total_lines: bodyLines } : {}),
-      note: `head holds the first ${head.length} characters of the result. Read the document in parts with doc-read offset/limit (body lines), not the whole document again.`,
+      ...(nextOffset !== undefined ? { next_offset: nextOffset } : {}),
+      note: nextOffset !== undefined
+        ? `head holds the first ${head.length} characters. Continue with doc-read offset ${nextOffset} and a smaller limit, not the whole document again.`
+        : `head holds the first ${head.length} characters of the section. Read the rest with doc-read offset/limit over the body.`,
     },
     head,
   };

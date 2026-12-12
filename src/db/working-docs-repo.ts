@@ -75,6 +75,12 @@ export interface CreateWorkingDocParams {
   taskId?: string | null;
   conversationId?: string;
   agentId?: string;
+  /**
+   * Skip backlink extraction (#2877). Saved tool outputs are copies of text someone
+   * else wrote, not notes: their links are not workspace links, and one insert per
+   * link would let a large output hold a connection for minutes.
+   */
+  skipLinks?: boolean;
 }
 
 export interface UpdateWorkingDocParams {
@@ -298,7 +304,7 @@ export class WorkingDocsRepo {
     const body = params.body ?? '';
     const frontmatter = stripTypeFromFrontmatter(params.frontmatter);
     const byteSize = okfByteSize({ type: params.type, frontmatter, body });
-    const links = extractLinks(path, body);
+    const links = params.skipLinks ? [] : extractLinks(path, body);
 
     const client = await this.pool.connect();
     try {
