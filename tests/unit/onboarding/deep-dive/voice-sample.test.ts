@@ -80,6 +80,13 @@ describe('stripQuotedText', () => {
     expect(stripQuotedText(`${own}\nOn Mon, Jul 1, 2024 at 9:00 AM Bob <\nbob@example.com> wrote:\nquoted`)).toBe(own);
   });
 
+  // Lines are other people's text: a long pathological line must not take quadratic time.
+  it('returns promptly on a very long line shaped like a reply header', () => {
+    const line = `Am ${'schrieb x '.repeat(50_000)}:`;
+    const text = `${own}\n${line}\n${`Le ${'a écrit '.repeat(50_000)}`}\n${`On ${'wrote '.repeat(50_000)}`}`;
+    expect(stripQuotedText(text).startsWith(own)).toBe(true);
+  });
+
   it('keeps an ordinary line that mentions writing', () => {
     expect(stripQuotedText('I wrote the memo.\nThanks')).toBe('I wrote the memo.\nThanks');
   });
@@ -97,6 +104,15 @@ describe('cutHtmlQuote / ownText', () => {
 
   it('ignores a marker word in the text itself', () => {
     expect(cutHtmlQuote('<p>the gmail_quote class</p>')).toBe('<p>the gmail_quote class</p>');
+  });
+
+  it('returns promptly on HTML with thousands of marker words outside tags', () => {
+    const html = `<p>${'x gmail_quote appendonsend divRplyFwdMsg '.repeat(4_000)}</p>`;
+    expect(cutHtmlQuote(html)).toBe(html);
+  });
+
+  it('reads at most the first 200,000 characters', () => {
+    expect(cutHtmlQuote('a'.repeat(300_000))).toHaveLength(200_000);
   });
 
   it('cuts at the earliest marker', () => {
