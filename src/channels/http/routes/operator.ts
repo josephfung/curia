@@ -11,8 +11,8 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Pool } from 'pg';
 import type { Logger } from '../../../logger.js';
 import { InvalidSettingError, countSettingHistory, getSettingRecords, readSettingHistory, setSetting, clearSetting } from '../../../settings/store.js';
-import type { OperatorSetting } from '../../../settings/registry.js';
-import { SETTINGS } from '../../../settings/registry.js';
+import type { LegacyOperator, OperatorSetting } from '../../../settings/registry.js';
+import { SETTINGS, isLinkedOperator } from '../../../settings/registry.js';
 import { assertSecret, CONSOLE_RATE, type SessionStore } from '../session-auth.js';
 
 /** How many history rows a page holds when the caller does not say. */
@@ -52,7 +52,7 @@ export async function operatorRoutes(
     try {
       const record = (await getSettingRecords(pool, ['operator'], logger)).operator;
       return reply.send({
-        operator: record ? { name: record.value.name, email: record.value.email } : null,
+        operator: record && !isLinkedOperator(record.value) ? { name: record.value.name, email: record.value.email } : null,
         updatedBy: record?.updatedBy ?? null,
       });
     } catch (err) {
@@ -84,10 +84,11 @@ export async function operatorRoutes(
     }
 
     try {
-      const operator: OperatorSetting = parsed.operator;
+      const operator = parsed.operator;
       // An unchanged save writes nothing, so it adds no history row.
       const current = (await getSettingRecords(pool, ['operator'], logger)).operator?.value;
-      const unchanged = current?.name === operator.name && current.email === operator.email;
+      const unchanged = current !== undefined && !isLinkedOperator(current)
+        && current.name === operator.name && current.email === operator.email;
       if (!unchanged) await setSetting(pool, 'operator', operator, 'console', logger);
       onOperatorChanged?.(operator);
       return reply.send({ operator });
@@ -134,7 +135,7 @@ export async function operatorRoutes(
 function describeOperatorValue(raw: unknown): { name: string; email: string } | null | 'unreadable' {
   if (raw === null || raw === undefined) return null;
   const parsed = SETTINGS.operator.parse(raw);
-  return parsed.ok ? parsed.value : 'unreadable';
+  return parsed.ok && !isLinkedOperator(parsed.value) ? parsed.value : 'unreadable';
 }
 
 function clampInt(value: unknown, fallback: number, min: number, max: number): number {
@@ -149,7 +150,7 @@ function clampInt(value: unknown, fallback: number, min: number, max: number): n
  */
 export function parseOperatorUpdate(
   body: unknown,
-): { operator: OperatorSetting } | { clear: true } | { error: string } {
+): { operator: LegacyOperator } | { clear: true } | { error: string } {
   if (typeof body !== 'object' || body === null || Array.isArray(body)) {
     return { error: 'Expected a JSON object.' };
   }
@@ -175,5 +176,6 @@ export function parseOperatorUpdate(
   // and a direct settings write cannot disagree about what a valid operator is.
   const parsed = SETTINGS.operator.parse({ name, email });
   if (!parsed.ok) return { error: `Invalid operator: ${parsed.error}.` };
+  if (isLinkedOperator(parsed.value)) return { error: "Send the operator's name and email together." };
   return { operator: parsed.value };
 }

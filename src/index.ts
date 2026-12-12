@@ -275,7 +275,7 @@ import { inMemoryTriageConfig, TriageState, TRIAGE_NAMESPACE } from './principal
 import { isTriageHeld } from './onboarding/triage-hold.js';
 import { OnboardingService } from './onboarding/onboarding-service.js';
 import { OnboardingSubscribers } from './onboarding/subscribers.js';
-import { createOperatorEmailLookup } from './notifications/operator-setting.js';
+import { createOperatorLookup } from './notifications/operator-setting.js';
 import { createOperatorNotifier } from './onboarding/notify-operator.js';
 import { isNextSessionBooked, OnboardingWatcher } from './onboarding/watcher.js';
 import { readCurrentInvitationTiming } from './channels/http/pairing-invitations.js';
@@ -1021,11 +1021,11 @@ async function main(): Promise<void> {
   const principalNotificationEmail = (): string | undefined =>
     findPrimaryEmailIdentity(principalIdentities, principalPrimaryEmail.current)?.channelIdentifier
     ?? (principalEmail.current || undefined);
-  // The operator's notification address (#2710), read from the settings store on use. Warmed
+  // The operator (#2710): their contact, and their notification address read on use. Warmed
   // here so the database_unavailable notice — the one raised while the settings read is
   // failing — still knows who the operator is (the lookup keeps the last address it read).
-  const operatorEmail = createOperatorEmailLookup(pool, logger);
-  void operatorEmail.read();
+  const operatorLookup = createOperatorLookup(pool, contactService, logger);
+  void operatorLookup.email();
 
   // Monotonic guard against overlapping refreshes (#1514). onIdentitiesChanged is
   // fire-and-forget, so two mutations in quick succession (e.g. add + verify, or a
@@ -2399,7 +2399,7 @@ async function main(): Promise<void> {
       // the notification type decides which (#2710).
       notificationRecipients: {
         principalEmail: principalNotificationEmail,
-        operatorEmail: operatorEmail.read,
+        operatorEmail: operatorLookup.email,
         // Deliverable only once the primary ('curia') adapter has subscribed (its start() runs
         // after the health service). Checked in the gateway, so every caller gets the same answer.
         canDeliver: () => emailAdapters.some((a) => a.deliversNotifications()),
@@ -3045,7 +3045,7 @@ async function main(): Promise<void> {
           // A "someone else" install also tells the operator, with no reconnect link. The
           // gateway addresses both notices from their notification types (#2710), and checks
           // that an adapter can deliver them before reporting a notice as published.
-          hasOperator: async () => (await operatorEmail.read()) !== undefined,
+          hasOperator: async () => (await operatorLookup.email()) !== undefined,
           // A 7-day sign-in link for the failing mailbox (#2361). mailboxSignInService is built
           // later in boot; the canary only calls this after boot, so the reference is live then.
           mintReconnectLink: async (mailboxId, label) => {
@@ -4659,7 +4659,7 @@ async function main(): Promise<void> {
     secretsService,
     secretCaptureService,
     // Keep the gateway's cached operator address current after a console or Setup save (#2710).
-    onOperatorChanged: (operator) => operatorEmail.remember(operator),
+    onOperatorChanged: (operator) => operatorLookup.remember(operator),
     mailboxSignIn: {
       service: mailboxSignInService,
       readiness: nylasSignInReadiness,

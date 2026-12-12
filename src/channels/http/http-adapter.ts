@@ -18,6 +18,7 @@ import cors from '@fastify/cors';
 import cookie from '@fastify/cookie';
 import rateLimit from '@fastify/rate-limit';
 import type { EventBus } from '../../bus/bus.js';
+import type { OperatorSetting } from '../../settings/registry.js';
 import type { Logger } from '../../logger.js';
 import type { Pool } from 'pg';
 import type { AgentRegistry } from '../../agents/agent-registry.js';
@@ -195,7 +196,7 @@ export interface HttpAdapterConfig {
    * Keeps the gateway's cached operator address current after the console or Setup saves it
    * (#2710), so a later `database_unavailable` notice cannot reach a former operator.
    */
-  onOperatorChanged?: (operator: { name: string; email: string } | null) => void;
+  onOperatorChanged?: (operator: OperatorSetting | null) => void;
   /**
    * True when the process booted without a principal contact and is running in
    * setup-required mode (email + Signal adapters are skipped until restart).

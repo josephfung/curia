@@ -26,7 +26,7 @@ import {
   type SettingsPool,
   type SettingsQueryable,
 } from '../settings/store.js';
-import { MESSAGING_ROUTES, VOICE_ROUTES, type MessagingRoute, type VoiceRoute } from '../settings/registry.js';
+import { MESSAGING_ROUTES, VOICE_ROUTES, isLinkedOperator, type MessagingRoute, type VoiceRoute } from '../settings/registry.js';
 
 export { MESSAGING_ROUTES, VOICE_ROUTES };
 export type { MessagingRoute, VoiceRoute };
@@ -103,11 +103,13 @@ export async function readSetupState(
   logger: Pick<Logger, 'error'>,
 ): Promise<SetupState> {
   const records = await getSettingRecords(db, SETUP_KEYS, logger);
-  const operator = records.operator?.value;
+  const stored = records.operator?.value;
+  // TODO(operator conversations, task 3): a linked operator's name and email come from the contact.
+  const operator = stored && !isLinkedOperator(stored) ? stored : undefined;
   const completed = records['setup.completed_at'];
   return {
     phase: completed ? 'complete' : 'in_progress',
-    setupFor: operator ? 'other' : 'self',
+    setupFor: stored ? 'other' : 'self',
     operatorName: operator?.name ?? null,
     operatorEmail: operator?.email ?? null,
     messagingRoute: records.messaging_route?.value ?? null,

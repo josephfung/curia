@@ -18,10 +18,22 @@ export type MessagingRoute = (typeof MESSAGING_ROUTES)[number];
 export const VOICE_ROUTES = ['app', 'signal'] as const;
 export type VoiceRoute = (typeof VOICE_ROUTES)[number];
 
-/** Who Setup was for, when it was not the principal themselves. */
-export interface OperatorSetting {
+/** The operator as a contact: the contact is the source of truth for who they are and how to reach them. */
+export interface LinkedOperator {
+  contactId: string;
+}
+
+/** The pre-contact shape: name and email only. Rewritten as a `LinkedOperator` at boot. */
+export interface LegacyOperator {
   name: string;
   email: string;
+}
+
+/** Who Setup was for, when it was not the principal themselves. */
+export type OperatorSetting = LinkedOperator | LegacyOperator;
+
+export function isLinkedOperator(setting: OperatorSetting): setting is LinkedOperator {
+  return 'contactId' in setting;
 }
 
 /**
@@ -29,7 +41,7 @@ export interface OperatorSetting {
  * below fails to compile, and vice versa.
  */
 export interface SettingValues {
-  /** The operator's name and email; absent means Setup was for the principal themselves. */
+  /** The operator's contact (or, before the boot link, name and email); absent means Setup was for the principal themselves. */
   operator: OperatorSetting;
   messaging_route: MessagingRoute;
   voice_route: VoiceRoute;
@@ -72,11 +84,20 @@ function fail<T>(error: string): SettingParse<T> {
   return { ok: false, error };
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function parseOperator(raw: unknown): SettingParse<OperatorSetting> {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
-    return fail('expected an object with name and email');
+    return fail('expected an object with a contactId, or a name and email');
   }
   const input = raw as Record<string, unknown>;
+  if ('contactId' in input) {
+    const extraKeys = Object.keys(input).filter((k) => k !== 'contactId');
+    if (extraKeys.length > 0) return fail(`unknown field(s) beside contactId: ${extraKeys.join(', ')}`);
+    const contactId = input['contactId'];
+    if (typeof contactId !== 'string' || !UUID_RE.test(contactId)) return fail('contactId must be a UUID');
+    return ok({ contactId });
+  }
   const extra = Object.keys(input).filter((k) => k !== 'name' && k !== 'email');
   if (extra.length > 0) return fail(`unknown field(s): ${extra.join(', ')}`);
   const name = input['name'];
