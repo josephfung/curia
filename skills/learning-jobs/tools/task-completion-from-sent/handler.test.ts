@@ -761,6 +761,17 @@ describe('TaskCompletionFromSentHandler — changed verdicts and Curia follow-up
     expect(JSON.parse(ctx.__mem.__values.get(COMPLETION_CANDIDATES_KEY)!)).toEqual({});
   });
 
+  // O: a change held back from a bulk send is asked about as a change, and nothing is applied.
+  it('a low changed candidate queues a confirm item about the change and applies nothing', async () => {
+    const ctx = makeCtx();
+    queue(ctx, { ...CHANGED, confidence: 'low' });
+    const result = await handler.execute(ctx);
+    expect(result).toMatchObject({ success: true, data: { auto_changed: 0, queued_confirm: 1 } });
+    expect(ctx.taskRepo!.updateTask).not.toHaveBeenCalled();
+    expect(digestOf(ctx)[T1]).toMatchObject({ kind: 'confirm', note: expect.stringContaining('may change *') });
+    expect(ctx.__sendNotification).not.toHaveBeenCalled();
+  });
+
   it('cancels a Curia follow-up on a cancelled verdict', async () => {
     const ctx = makeCtx();
     ctx.__tasks[T1]!.owner = 'curia';

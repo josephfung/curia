@@ -11,6 +11,8 @@ import {
   MAX_JUDGE_PAIRS,
   JUDGE_CHUNK_SIZE,
   SHADOW_SEND_WINDOW_SEC,
+  MAX_LEARN_SEND_AGE_SEC,
+  MAX_VERDICTS_PER_SEND,
 } from './handler.js';
 import type { ToolContext } from '../../../../src/skills/types.js';
 import type { EntityMemory } from '../../../../src/memory/entity-memory.js';
@@ -2025,7 +2027,8 @@ describe('CeoInboxSentObserveHandler', () => {
     // not a long hold. The first held run starts the clock and logs at warn.
     it('logs a first hold at warn even when the watermark is old, and starts the clock', async () => {
       const { snapshots, infraLlm } = setupOneShadow(false);
-      const nowMs = 1_720_000_000_000 + 10 * 86_400_000;
+      // Five days: past the escalation threshold, inside the age limit for learning from sends.
+      const nowMs = 1_720_000_000_000 + 5 * 86_400_000;
       const ctx = buildCtx({
         seed: { [WATERMARK_KEY]: '1720000000' },
         force: true, nowMs, infraLlm, withActionLogRepo: true, snapshots, tasks: [],
@@ -2516,7 +2519,7 @@ describe('#2474 Curia sends from the principal mailbox are not the principal\'s 
     });
     const { infraLlm, extract } = sentJudge(() => []);
     const ctx = buildCtx({
-      force: true, nowMs: 1_721_000_000_000, infraLlm,
+      force: true, nowMs: (AT_SEC + 86_600) * 1000, infraLlm,
       snapshots: [ledgerDoc({ messageId: 'msg-curia', threadId: 'other-thread' })],
       tasks: [{ id: 'task-hello', title: 'Say hello to Alice', description: null, tags: [], priority: 50 }],
     });
@@ -3367,6 +3370,66 @@ describe('CeoInboxSentObserveHandler task refs, judge and draft-gone (#2920, #29
 
     expect(data(result)).toMatchObject({ watermark_advanced_to: null });
     expect(ctx.log.error).toHaveBeenCalledWith(expect.anything(), expect.stringContaining('watermark advance soft-rejected'));
+  });
+
+  // N: past the scratch TTL the send ledger can no longer tell Curia's sends apart.
+  it('does not judge or read for facts a send older than six days, counting it as skipped', async () => {
+    route([
+      sent('msg-new', 't-new', 'Quarterly numbers', 'cfo@example.com', 'Attached are the Q3 figures.'),
+      { ...sent('msg-old', 't-old', 'Old numbers', 'cfo@example.com', 'Old figures attached.'), date: SENT_AT - MAX_LEARN_SEND_AGE_SEC },
+    ]);
+    const { infraLlm, extract } = sentJudge(() => []);
+    // One second past six days for msg-old; msg-new is just inside.
+    const ctx = buildCtx({
+      force: true, nowMs: (SENT_AT + 1) * 1000, infraLlm,
+      tasks: [{ id: 'task-q3', title: 'Get finance their Q3 data', description: null, tags: [], priority: 50 }],
+    });
+
+    const result = await handler.execute(ctx);
+
+    const sends = judgePrompts(extract).flatMap((p) => promptLines(p, 'S'));
+    expect(sends).toHaveLength(1);
+    expect(sends[0]).toContain('Quarterly numbers');
+    expect(promptLines(ctx.__factPrompts[0]!, 'S')).toHaveLength(1);
+    expect(data(result)).toMatchObject({ judge_skipped: 1, facts_skipped: 1, watermark_held: false });
+    expect(ctx.log.error).toHaveBeenCalledWith(expect.objectContaining({ judgeTooOld: 1, factsTooOld: 1 }), expect.stringContaining('older than the send ledger'));
+  });
+
+  // O: one send settling many tasks is asked about, never applied.
+  it(`a send with more than ${MAX_VERDICTS_PER_SEND} confident verdicts queues each as a low candidate`, async () => {
+    route([sent('msg-all', 't-all', 'Update', 'team@example.com', 'All done, everything is settled.')]);
+    const titles = ['Task one', 'Task two', 'Task three', 'Task four'];
+    const { infraLlm } = sentJudge(() => [
+      ...titles.slice(0, 3).map((title) => ({ title, verdict: 'done' as const })),
+      { title: 'Task four', verdict: 'changed' as const, change: { due_at: '2027-03-01' } },
+    ]);
+    const ctx = buildCtx({
+      force: true, nowMs: 1_720_100_000_000, infraLlm,
+      tasks: titles.map((title, i) => ({ id: `task-${i}`, title, description: null, tags: [], priority: 50 })),
+    });
+
+    const result = await handler.execute(ctx);
+
+    const queued = candidates(ctx);
+    expect(Object.keys(queued).sort()).toEqual(['task-0', 'task-1', 'task-2', 'task-3']);
+    expect(Object.values(queued).every((c) => c.confidence === 'low')).toBe(true);
+    expect(asked(ctx).sort()).toEqual(['task-0', 'task-1', 'task-2', 'task-3']);
+    expect(ctx.__published).toHaveLength(0);
+    expect(data(result)).toMatchObject({ judge_candidates: 4, watermark_held: false });
+  });
+
+  it(`a send with exactly ${MAX_VERDICTS_PER_SEND} confident verdicts is applied as usual`, async () => {
+    route([sent('msg-3', 't-3', 'Update', 'team@example.com', 'Three things done.')]);
+    const titles = ['Task one', 'Task two', 'Task three'];
+    const { infraLlm } = sentJudge(() => titles.map((title) => ({ title, verdict: 'done' as const })));
+    const ctx = buildCtx({
+      force: true, nowMs: 1_720_100_000_000, infraLlm,
+      tasks: titles.map((title, i) => ({ id: `task-${i}`, title, description: null, tags: [], priority: 50 })),
+    });
+
+    await handler.execute(ctx);
+
+    expect(Object.values(candidates(ctx)).map((c) => c.confidence)).toEqual(['high', 'high', 'high']);
   });
 
   // Candidates are keyed by task: the low draft-gone question must not replace a changed verdict.

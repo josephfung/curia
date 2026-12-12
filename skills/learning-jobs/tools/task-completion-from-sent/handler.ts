@@ -259,7 +259,10 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
           kind: 'confirm',
           taskId: task.id,
           taskTitle: title,
-          note: composeConfirmNote({ taskTitle: title, recipient, reason: candidate.reason }),
+          // A changed verdict held back (one send touched many tasks) asks about the change, not a completion.
+          note: kind === 'changed'
+            ? `Your email to ${recipient} may change *${title}*. I left it as it was: is it still right?`
+            : composeConfirmNote({ taskTitle: title, recipient, reason: candidate.reason }),
         });
         delete remaining[candidate.taskId];
         queuedConfirm += 1;

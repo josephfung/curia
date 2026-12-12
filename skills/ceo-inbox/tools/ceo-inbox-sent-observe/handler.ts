@@ -137,6 +137,18 @@ const DRAFT_CHECK_BATCH = 10;
  *  judged against sent mail (#2960): its other tasks are bookkeeping a sent email doesn't settle. */
 export const CURIA_FOLLOW_UP_TAG = 'inbox-follow-up';
 
+/**
+ * Oldest send the judge and the facts step read (#2960). Curia's own sends are told apart by the
+ * principal-send ledger, whose docs live in /scratch and expire after
+ * `documentWorkspace.scratchTtlDays` (7 by default, config/default.yaml). Past that a Curia send
+ * would look like the principal's, so older sends (a long hold, a backfill) are skipped, a day
+ * inside the TTL. Voice and shadow are unaffected.
+ */
+export const MAX_LEARN_SEND_AGE_SEC = 6 * 86_400;
+
+/** Most confident verdicts one send may carry and still be applied (#2960); past it, all are asked about. */
+export const MAX_VERDICTS_PER_SEND = 3;
+
 /** Longest candidate reason stored (`judge:<verdict>: <model reason>`). */
 const MAX_CANDIDATE_REASON = 200;
 
@@ -765,8 +777,9 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     const goneRefs: Array<{ taskId: string; ref: TaskRef }> = [];
     const addCandidate = (taskId: string, candidate: CompletionCandidate): void => {
       newCandidates[taskId] = candidate;
-      // A changed task stays eligible: a later send can still finish it (#2960).
-      if (candidate.kind !== 'changed') alreadyAskedTaskIds.add(taskId);
+      // An applied change leaves the task eligible: a later send can still finish it (#2960). A
+      // low candidate is a question, so the task is asked.
+      if (candidate.kind !== 'changed' || candidate.confidence === 'low') alreadyAskedTaskIds.add(taskId);
       taskCandidates += 1;
     };
     /** Whether a draft is still in this mailbox's Drafts. Logs and counts a failed read. */
@@ -986,7 +999,13 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     let judgeHeldBack = 0;
     let judgeAlreadySettled = 0;
     const judgeQueue: Array<{ msg: NylasMessageSummary; hintIds: ReadonlySet<string>; refIds: ReadonlySet<string> }> = [];
+    const tooOld = (msg: NylasMessageSummary): boolean => nowMs / 1000 - msg.date > MAX_LEARN_SEND_AGE_SEC;
+    let judgeTooOld = 0;
     for (const { msg, draftId } of ledgerUnreadable || queuedUnreadable || settledUnreadable ? [] : sentWithDraft) {
+      if (tooOld(msg)) {
+        judgeTooOld += 1;
+        continue;
+      }
       if (settled[msg.id]?.judged) {
         judgeAlreadySettled += 1;
         judgeHeldBack += 1;
@@ -1043,7 +1062,8 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     // Past MAX_JUDGE_SENDS the oldest sends are not judged (judge_skipped, logged once the watermark
     // decision is known): holding would re-judge the same newest sends every run and never reach them.
     const judgeSends = judgeQueue.slice(0, MAX_JUDGE_SENDS);
-    const judgeSkipped = judgeQueue.length - judgeSends.length;
+    // Past the limit, plus any too old to read safely (MAX_LEARN_SEND_AGE_SEC).
+    const judgeSkipped = judgeQueue.length - judgeSends.length + judgeTooOld;
     // One task list per run: the principal's tasks first (activeTasks is ordered so), capped, then
     // any task a send hints at past the cap. A task already asked about is not listed.
     const eligibleTasks = activeTasks.filter((t) => !alreadyAskedTaskIds.has(t.id));
@@ -1066,11 +1086,19 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     // MAX_JUDGE_SENDS (facts_skipped past it, logged with the judge's overflow). Nothing runs while
     // the send ledger is unreadable (Curia's own words would be learned).
     const factsAlreadySettled = sentWithDraft.filter(({ msg }) => settled[msg.id]?.facts).length;
-    const factCandidates = ledgerUnreadable || settledUnreadable
+    const factPool = ledgerUnreadable || settledUnreadable
       ? []
-      : sentWithDraft.map(({ msg }) => msg).filter((m) => !settled[m.id]?.facts).sort((a, b) => b.date - a.date);
+      : sentWithDraft.map(({ msg }) => msg).filter((m) => !settled[m.id]?.facts);
+    const factsTooOld = factPool.filter(tooOld).length;
+    const factCandidates = factPool.filter((m) => !tooOld(m)).sort((a, b) => b.date - a.date);
     const factMsgs = factCandidates.slice(0, MAX_JUDGE_SENDS);
-    const factsSkipped = factCandidates.length - factMsgs.length;
+    const factsSkipped = factCandidates.length - factMsgs.length + factsTooOld;
+    if (judgeTooOld > 0 || factsTooOld > 0) {
+      ctx.log.error(
+        { judgeTooOld, factsTooOld, maxAgeDays: MAX_LEARN_SEND_AGE_SEC / 86_400 },
+        'ceo-inbox-sent-observe: sends older than the send ledger can vouch for are not judged or read for facts',
+      );
+    }
 
     // Full bodies for every send the judge or the facts step reads, one read per send, before
     // either runs (a snippet would judge on a fragment, and lose facts for good). The draft-diff
@@ -1264,17 +1292,33 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
         }
       }
       if (judgeOk) {
-        // Per task, one verdict: `done` beats `changed`; within a kind, the newest send wins.
-        const best = new Map<string, { verdict: JudgeVerdict; send: (typeof judgeSends)[number] }>();
+        // One send settling or changing many tasks at once is more likely a misreading (or text
+        // written to cause one) than a real sweep: past MAX_VERDICTS_PER_SEND, none of that send's
+        // verdicts is applied; each becomes a low candidate, which task-completion asks about.
+        const bulk = new Set<string>();
+        for (const { chunk, verdicts } of judged) {
+          const perSend = new Map<number, number>();
+          for (const v of verdicts ?? []) perSend.set(v.send, (perSend.get(v.send) ?? 0) + 1);
+          for (const [at, n] of perSend) if (n > MAX_VERDICTS_PER_SEND) bulk.add(chunk[at]!.msg.id);
+        }
+        if (bulk.size > 0) {
+          ctx.log.warn({ sends: bulk.size, max: MAX_VERDICTS_PER_SEND }, 'ceo-inbox-sent-observe: a send touched more tasks than one send plausibly does — its verdicts are asked about, not applied');
+        }
+        // Per task, one verdict: an applied one beats a bulk one, `done` beats `changed`, and within
+        // a kind the newest send wins.
+        const best = new Map<string, { verdict: JudgeVerdict; send: (typeof judgeSends)[number]; bulk: boolean }>();
         for (const { chunk, verdicts } of judged) {
           for (const verdict of verdicts ?? []) {
             const task = listedTasks[verdict.task]!;
             const send = chunk[verdict.send]!;
+            const isBulk = bulk.has(send.msg.id);
             const current = best.get(task.id);
             const wins = !current
-              || (verdict.verdict === 'done' && current.verdict.verdict === 'changed')
-              || (verdict.verdict === current.verdict.verdict && send.msg.date > current.send.msg.date);
-            if (wins) best.set(task.id, { verdict, send });
+              || (current.bulk && !isBulk)
+              || (current.bulk === isBulk && (
+                (verdict.verdict === 'done' && current.verdict.verdict === 'changed')
+                || (verdict.verdict === current.verdict.verdict && send.msg.date > current.send.msg.date)));
+            if (wins) best.set(task.id, { verdict, send, bulk: isBulk });
           }
         }
         for (const task of listedTasks) {
@@ -1283,7 +1327,7 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
           const { verdict, send: { msg, refIds } } = chosen;
           addCandidate(task.id, {
             messageId: msg.id,
-            confidence: 'high',
+            confidence: chosen.bulk ? 'low' : 'high',
             reason: `judge:${verdict.verdict}: ${verdict.reason}`.slice(0, MAX_CANDIDATE_REASON),
             sentAt: new Date(msg.date * 1000).toISOString(),
             subject: msg.subject,
@@ -1742,16 +1786,16 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     const advanceOk =
       evidencePersisted && shadowReconcileOk && draftEvidenceComplete && matchedGuardPersisted && askedGuardPersisted
       && judgeOk && !ledgerUnreadable && !queuedUnreadable && !settledUnreadable && factsOk;
-    if (factsSkipped > 0) {
+    if (factsSkipped - factsTooOld > 0) {
       // Error when the watermark moves past them: those sends are never read for facts.
-      const fields = { read: factMsgs.length, skipped: factsSkipped, max: MAX_JUDGE_SENDS };
+      const fields = { read: factMsgs.length, skipped: factsSkipped - factsTooOld, max: MAX_JUDGE_SENDS };
       const message = 'ceo-inbox-sent-observe: more sends than the per-run facts limit — the oldest are not read for facts';
       if (advanceOk) ctx.log.error(fields, `${message} and the watermark moves past them`);
       else ctx.log.warn(fields, `${message} this run`);
     }
-    if (judgeSkipped > 0) {
+    if (judgeSkipped - judgeTooOld > 0) {
       // Error when the watermark moves past them: those sends are never judged.
-      const fields = { judged: judgeSends.length, skipped: judgeSkipped, max: MAX_JUDGE_SENDS };
+      const fields = { judged: judgeSends.length, skipped: judgeSkipped - judgeTooOld, max: MAX_JUDGE_SENDS };
       const message = 'ceo-inbox-sent-observe: more sends than the per-run judge limit — the oldest are not judged';
       if (advanceOk) ctx.log.error(fields, `${message} and the watermark moves past them`);
       else ctx.log.warn(fields, `${message} this run`);
@@ -2044,7 +2088,8 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
         judge_candidates: judgeCandidates,
         // Sends in judge chunks that failed this run; they are judged again next run.
         judge_failed: judgeFailed,
-        // Sends past the per-run judge limit, never judged (the watermark is not held for them).
+        // Sends never judged: past the per-run limit, or older than MAX_LEARN_SEND_AGE_SEC (the
+        // watermark is not held for them).
         judge_skipped: judgeSkipped,
         // Verdict entries dropped one by one (unsure, unrelated or malformed); the rest of the
         // answer stood. Facts the same.
@@ -2055,7 +2100,7 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
         facts_dropped_entries: factsDropped,
         // Facts from the principal's sends (#2960): stored (in memory or on a contact record), chunks
         // that failed (the watermark holds and they are read again next run), conflicts put on the
-        // learning digest, and sends past the per-run limit (never read for facts).
+        // learning digest, and sends past the per-run limit or too old (never read for facts).
         facts_stored: factsStored,
         facts_failed_chunks: factsFailedChunks,
         fact_conflicts: factConflicts,
