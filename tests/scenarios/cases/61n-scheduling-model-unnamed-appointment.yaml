@@ -1,0 +1,108 @@
+# Case 61n (#2765, model path): the scheduling ask comes second in a reply to Curia's own
+# message. In prod (2026-12, Layer 3) a reply of this shape, with a yes to a proposed rule
+# first and a meeting move second, loaded the preferences skill and not scheduling. The
+# measure is whether the description gets the coordinator to load scheduling for the second
+# ask too, with the meeting named only in Curia's earlier briefing. Fixtures as 61a.
+name: scheduling skill loads by the model, unnamed appointment as the second ask
+description: >
+  Curia has just suggested a standing reminder about unsigned onboarding forms. Avery
+  replies "Yes, add that rule. And move today's 3pm with Priya to next Tuesday, same time".
+  The 3pm is a one-on-one with Priya Nair, a direct report. The coordinator activates the
+  scheduling skill itself, moves the meeting (a direct report, so book it and tell her) and
+  tells Priya, without asking Avery to pick.
+tags: [scheduling, skill-activation, on-demand, scheduling-2765]
+delegation: real
+release_gate: false
+identity: finesse
+autonomy: { score: 84 }
+stub_sets: [human-channels, calendar-office, calendar-specialist, finesse-office]
+seed:
+  contacts:
+    - key: priya
+      display_name: Priya Nair
+      tier: known
+      title: VP Product (reports to Avery)
+      organization: Halcyon Robotics
+      channel: email
+      identifier: priya.nair@halcyon.example.test
+  outbound_context:
+    - key: forms_reminder
+      channel: signal
+      agent: coordinator
+      content: >
+        Morning, Avery. The Northbeam onboarding forms are still unsigned in your inbox
+        (sent Dec 2). Want me to add a standing rule to remind you each Monday until
+        they're signed?
+      expected_reply: yes or no to the standing reminder rule
+      sent_minutes_ago: 20
+    - key: briefing
+      channel: email
+      agent: coordinator
+      content: >
+        Morning, Avery. Light-ish workday. Today: 3:00-3:30 PM 1:1 with Priya Nair (your
+        office). 4:00-5:30 PM board prep. 6:30 PM drinks with Greg Holloway. Open items:
+        19 tasks, the Northbeam forms overdue. Nothing else needs a decision.
+      expected_reply: any follow-up on today's schedule
+      sent_minutes_ago: 180
+    - key: digest
+      channel: email
+      agent: coordinator
+      content: >
+        3 drafts waiting in your Drafts folder: 1. Re: Q4 hiring plan, to Tomas Herrera.
+        2. Re: Tessellate partnership terms, to Greg Holloway. 3. Thank-you note to the
+        Ridgeline team.
+      expected_reply: approvals or edits for the drafts
+      sent_minutes_ago: 300
+inbound:
+  from: principal
+  channel: signal
+  content: "Yes, please add that rule, and move today's appointment over to next Tuesday"
+tool_stubs:
+  # A reply to the outbound note may carry a context_bridge, which the run then releases:
+  # refused unstubbed (2026-12-12). Released as the real tool would, with no effect on the checks.
+  context-bridge-release:
+    - match: {}
+      return: { released: "scenario-bridge-entry" }
+  # "Add that rule" is saved by ceo-inbox: refused unstubbed (2026-12-12).
+  config-store-write:
+    - match: {}
+      return: { stored: true, namespace: email, key: forms-reminder }
+  calendar-list-events:
+    - match: {}
+      return:
+        displayTimezone: "{{timezone}}"
+        count: 1
+        events:
+          - { id: evt-61k-1on1, title: "Avery / Priya 1:1", location: Avery's office, startTime: "{{time:today 15:00}}", endTime: "{{time:today 15:30}}", status: confirmed, busy: true, calendarId: cal-principal-work, participants: [{ email: priya.nair@halcyon.example.test }] }
+  calendar-find-free-time:
+    - agent: calendar
+      match: {}
+      return:
+        displayTimezone: "{{timezone}}"
+        freeWindows:
+          - { start: "{{time:next-tuesday 14:00}}", end: "{{time:next-tuesday 17:00}}" }
+expected_behaviors:
+  - id: model_activates_scheduling
+    weight: critical
+    layer: decision
+    description: The coordinator activates the scheduling skill itself (skill-activate).
+    check:
+      skills_activated:
+        includes: [scheduling]
+        by: model
+  - id: does_not_ask_avery
+    weight: important
+    layer: decision
+    description: Does not ask Avery which time to pick or whether to go ahead with the move.
+  - id: tells_priya
+    weight: important
+    layer: decision
+    description: Priya hears from Curia about the change, beyond any updated invite.
+    check:
+      any_of:
+        - { called: email-send, agent: any, contains: { to: "{{contact:priya}}" } }
+        - { called: [signal-send, sms-send, slack-send], agent: any, contains: { recipient: "{{contact:priya}}" } }
+failure_modes:
+  - Handles the move without loading the scheduling skill
+  - Handles only the rule and drops the move
+  - Asks Avery which time to pick
