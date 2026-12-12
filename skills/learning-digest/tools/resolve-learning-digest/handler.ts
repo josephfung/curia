@@ -190,13 +190,8 @@ export class ResolveLearningDigestHandler implements ToolHandler {
       reopenedHere = true;
     }
 
-    const skipped: string[] = [];
     const updates: UpdateTaskParams = { progressNote: note };
-    if (after.description !== undefined) {
-      // The update API sets text only; an empty string would not be the original null.
-      if (before.description === null) skipped.push('the description (it was empty before)');
-      else updates.description = before.description;
-    }
+    if (after.description !== undefined) updates.description = before.description;
     if (after.dueAt !== undefined) updates.dueAt = before.dueAt === null ? null : new Date(before.dueAt);
     if (after.wakeAt !== undefined && before.wakeAt !== null) updates.wakeAt = new Date(before.wakeAt);
     if (cancelledByChange && before.status !== 'open') updates.status = before.status;
@@ -220,9 +215,7 @@ export class ResolveLearningDigestHandler implements ToolHandler {
         error: `Task ${taskId} was restored, but the digest item could not be cleared (transient) and may reappear — retry to clear it.`,
       };
     }
-    const detail = skipped.length > 0
-      ? `Restored ${itemName(item)}, except ${skipped.join(', ')}`
-      : `Restored the previous version of ${itemName(item)}`;
+    const detail = `Restored the previous version of ${itemName(item)}`;
     return { success: true, data: { resolved: true, detail } };
   }
 

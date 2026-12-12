@@ -156,8 +156,8 @@ export function buildInitialTaskProgress(opts: {
 
 export interface UpdateTaskParams {
   status?: string;
-  /** Replaces the task's description (e.g. a scope change learned from sent mail, #2960). */
-  description?: string;
+  /** Replaces the task's description (e.g. a scope change learned from sent mail, #2960); null clears it. */
+  description?: string | null;
   priority?: number;
   owner?: string;
   dueAt?: Date | null;
@@ -779,7 +779,7 @@ export class TaskRepo {
       setClauses.push(`status = $${idx++}`);
       updateParams.push(updates.status);
     }
-    if (updates.description !== undefined) {
+    if (updates.description !== undefined) { // null sets the column to NULL
       setClauses.push(`description = $${idx++}`);
       updateParams.push(updates.description);
     }

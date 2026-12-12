@@ -1319,7 +1319,7 @@ describe('undo_completion on a change-undo item (#2960)', () => {
     expect(remaining().t1).toBeUndefined();
   });
 
-  it('skips a description that was empty before and says so', async () => {
+  it('clears a description that was empty before the change', async () => {
     const { ctx, taskRepo } = changeCtx(
       {
         before: { status: 'open', description: null, dueAt: DUE_BEFORE, wakeAt: null },
@@ -1329,8 +1329,7 @@ describe('undo_completion on a change-undo item (#2960)', () => {
     );
     const result = await new ResolveLearningDigestHandler().execute(ctx);
     expect(result.success).toBe(true);
-    expect((result as { data: { detail: string } }).data.detail).toContain('except the description (it was empty before)');
-    expect(taskRepo.updateTask).toHaveBeenCalledWith('t1', { dueAt: new Date(DUE_BEFORE), progressNote: expect.any(String) }, 'coordinator');
+    expect(taskRepo.updateTask).toHaveBeenCalledWith('t1', { description: null, dueAt: new Date(DUE_BEFORE), progressNote: expect.any(String) }, 'coordinator');
   });
 
   it('keeps the item and changes nothing when the task is gone', async () => {

@@ -159,6 +159,18 @@ function cutInlineQuote(snippet: string): string {
   return at < 0 ? snippet : snippet.slice(0, at);
 }
 
+/**
+ * The principal's own words in a fetched send: the body cut at its first quoted block (as the voice
+ * sample does), so quoted outside text with no "On … wrote:" header is dropped. An empty cut stays
+ * empty (a quote-only send): falling back to the full body would hand the judge the outside sender's
+ * words. A send with no body at all falls back to its snippet, cut at an inline quote marker.
+ */
+function principalAuthoredText(full: { body: string; snippet?: string | null }, msg: NylasMessageSummary): string {
+  if (full.body.trim() === '') return cutInlineQuote(full.snippet || msg.snippet || '');
+  // Also cut a flattened quote (no line breaks left for stripQuotedText to anchor on) at its marker.
+  return cutInlineQuote(htmlToPlainText(full.body.split(/<blockquote/i)[0] ?? ''));
+}
+
 /** A stored due date as an ISO instant, or null when unset or unparseable. */
 function isoOrNull(value: string | null): string | null {
   if (value === null) return null;
@@ -766,6 +778,8 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     // Full sent bodies fetched during the message loop (for draft diffs), keyed by
     // message id so shadow reconcile can reuse them instead of re-fetching.
     const fetchedBodies = new Map<string, string>();
+    // What the principal wrote in each send the judge reads (quoted blocks cut), from the same fetch.
+    const judgeBodies = new Map<string, string>();
 
     // The tasks as this mailbox sees them for ref matching: a draft ref in another mailbox is
     // neither sent nor pending here (its send evidence lives in that mailbox's own pass), so it
@@ -796,11 +810,9 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
         try {
           const full = await client.getMessage(msg.id);
           sentBody = htmlToPlainText(full.body) || full.snippet || sentBody;
-          // The judge gets only what the principal wrote: cut at the first quoted block before converting,
-          // as the voice sample does, so quoted outside text with no "On … wrote:" header is dropped.
-          // An empty cut stays empty (a quote-only send): falling back to the full body would hand the
-          // judge the outside sender's quoted words.
-          fetchedBodies.set(msg.id, htmlToPlainText(full.body.split(/<blockquote/i)[0] ?? ''));
+          // Shadow reconcile scores the full body; the judge gets only the principal's own text.
+          fetchedBodies.set(msg.id, sentBody);
+          judgeBodies.set(msg.id, principalAuthoredText(full, msg));
           // Only persist the diff and count the match once the full body is in hand — a diff
           // built from the truncated snippet would poison the voice proposal and, once written +
           // watermark-advanced, never be repaired.
@@ -879,7 +891,7 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
       if (waiting.size > 0 || threadHeld) continue;
       // A fetched body with nothing of the principal's left once the quote is cut (a quote-only send)
       // has nothing to judge: leave it out rather than judge the sender's words.
-      const fetched = fetchedBodies.get(msg.id);
+      const fetched = judgeBodies.get(msg.id);
       if (fetched !== undefined && stripQuotedText(fetched).trim() === '') continue;
       const refIds = new Set(matchTasksByRef(msg, draftId, refTasks, sentDraftIds).map((tm) => tm.taskId));
       const wordIds = matchTasksToSent(msg, wordTasks).map((tm) => tm.taskId);
@@ -897,8 +909,35 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     // and every send is judged again next run.
     // Past MAX_JUDGE_SENDS the oldest sends are not judged (judge_skipped, logged once the watermark
     // decision is known): holding would re-judge the same newest sends every run and never reach them.
-    const judgeSends = judgeQueue.slice(0, MAX_JUDGE_SENDS);
-    const judgeSkipped = judgeQueue.length - judgeSends.length;
+    const slicedQueue = judgeQueue.slice(0, MAX_JUDGE_SENDS);
+    const judgeSkipped = judgeQueue.length - slicedQueue.length;
+    // A send with no draft pairing has not been fetched yet. A provider snippet is one flattened line
+    // whose quote boundary cannot be recovered, so the judge reads the structured body for every send.
+    // If any fetch fails the judge is skipped and the watermark held (fail closed, like the ledger).
+    let bodyFetchFailed = 0;
+    // With no open task there is nothing to judge against, so nothing is fetched.
+    const unfetched = activeTasks.length === 0 ? [] : slicedQueue.filter(({ msg }) => !judgeBodies.has(msg.id));
+    for (let i = 0; i < unfetched.length; i += DRAFT_CHECK_BATCH) {
+      await Promise.all(unfetched.slice(i, i + DRAFT_CHECK_BATCH).map(async ({ msg }) => {
+        try {
+          judgeBodies.set(msg.id, principalAuthoredText(await client.getMessage(msg.id), msg));
+        } catch (err) {
+          bodyFetchFailed += 1;
+          ctx.log.warn(
+            { ...grantSafeErrorFields(err), messageId: msg.id },
+            'ceo-inbox-sent-observe: getMessage failed for the sent judge — skipping the judge, holding watermark',
+          );
+        }
+      }));
+    }
+    if (bodyFetchFailed > 0) {
+      judgeOk = false;
+      judgeFailed += bodyFetchFailed;
+    }
+    // A send with nothing of the principal's left once the quote is cut has nothing to judge.
+    const judgeSends = bodyFetchFailed > 0
+      ? []
+      : slicedQueue.filter(({ msg }) => stripQuotedText(judgeBodies.get(msg.id) ?? '').trim() !== '');
     // One task list per run: the principal's tasks first (activeTasks is ordered so), capped, then
     // any task a send hints at past the cap. A task already asked about is listed only when a send hints
     // at it (so the judge can match it), and gets no verdict applied.
@@ -940,8 +979,7 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
             recipients: [...msg.to, ...msg.cc].map((p) => p.email),
             // Quoted history and forwards are other people's words: keep only what the principal
             // wrote, so text injected into a quoted reply cannot steer an applied verdict.
-            // A provider snippet is one flattened line, so cut it at an inline quote marker first.
-            text: stripQuotedText(fetchedBodies.get(msg.id) ?? cutInlineQuote(msg.snippet ?? '')),
+            text: stripQuotedText(judgeBodies.get(msg.id) ?? ''),
             sentAt: DateTime.fromMillis(msg.date * 1000, { zone: timezone }).toISO({ suppressMilliseconds: true }) ?? undefined,
             hints: [...hintIds].flatMap((id) => {
               const at = position.get(id);
