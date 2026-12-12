@@ -104,6 +104,8 @@ export interface LineRange {
   offset?: number;
   /** Number of lines. Default: to the end of the body. */
   limit?: number;
+  /** Characters to skip at the start of the first line, to continue a line cut by the cap. Default 0. */
+  charOffset?: number;
 }
 
 /**
@@ -116,38 +118,54 @@ export const MAX_RANGE_CHARS = 32_000;
 /**
  * Lines `offset`..`offset + limit - 1` of `body`, cut short once the page reaches
  * MAX_RANGE_CHARS. `next_offset` is the line to read next, or null when the range reaches
- * the end of the body. A single line longer than the cap comes back cut, with
- * `line_truncated: true`, and `next_offset` moves on to the line after it.
+ * the end of the body. A first line longer than the cap comes back cut, with
+ * `line_truncated: true`; `next_offset` is then that same line and `next_char_offset` the
+ * character to continue from (pass both back as `offset` and `char_offset`).
  */
 export function sliceLines(
   body: string,
   range: LineRange,
-): { content: string; total_lines: number; next_offset: number | null; line_truncated?: true } {
+): {
+  content: string;
+  total_lines: number;
+  next_offset: number | null;
+  line_truncated?: true;
+  next_char_offset?: number;
+} {
   const lines = body.split('\n');
   const total = lines.length;
   const start = Math.max(0, (range.offset ?? 1) - 1);
   if (start >= total) return { content: '', total_lines: total, next_offset: null };
   const wanted = range.limit === undefined ? total : Math.min(total, start + range.limit);
 
-  let end = start;
-  let chars = 0;
+  const charOffset = range.charOffset ?? 0;
+  const first = lines[start]!.slice(charOffset);
+  if (first.length > MAX_RANGE_CHARS) {
+    // Don't cut a surrogate pair in half.
+    let cut = MAX_RANGE_CHARS;
+    const last = first.charCodeAt(cut - 1);
+    if (last >= 0xd800 && last <= 0xdbff) cut -= 1;
+    return {
+      content: first.slice(0, cut),
+      total_lines: total,
+      next_offset: start + 1,
+      line_truncated: true,
+      next_char_offset: charOffset + cut,
+    };
+  }
+
+  const parts = [first];
+  let chars = first.length;
+  let end = start + 1;
   while (end < wanted) {
-    const cost = lines[end]!.length + (end > start ? 1 : 0);
-    if (end > start && chars + cost > MAX_RANGE_CHARS) break;
+    const cost = lines[end]!.length + 1;
+    if (chars + cost > MAX_RANGE_CHARS) break;
+    // A later line over the cap is not cut here: it starts the next page, as its first line.
+    parts.push(lines[end]!);
     chars += cost;
     end += 1;
   }
-  let content = lines.slice(start, end).join('\n');
-  const next_offset = end < total ? end + 1 : null;
-  if (content.length > MAX_RANGE_CHARS) {
-    // Only the first line can exceed the cap. Don't cut a surrogate pair in half.
-    let cut = MAX_RANGE_CHARS;
-    const last = content.charCodeAt(cut - 1);
-    if (last >= 0xd800 && last <= 0xdbff) cut -= 1;
-    content = content.slice(0, cut);
-    return { content, total_lines: total, next_offset, line_truncated: true };
-  }
-  return { content, total_lines: total, next_offset };
+  return { content: parts.join('\n'), total_lines: total, next_offset: end < total ? end + 1 : null };
 }
 
 export async function readDocument(

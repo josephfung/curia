@@ -139,14 +139,51 @@ describe('DocReadHandler', () => {
       expect(data.next_offset).toBe(4);
     });
 
-    it('cuts a single oversized line, without splitting an emoji, and moves on to the next line', async () => {
-      const huge = 'a'.repeat(31_999) + '😀' + 'b'.repeat(1000);
+    it('reads a 70,000-character line to the end over several calls, with an emoji at each cut', async () => {
+      // A 32,000-unit page would end inside an emoji at each of these, so it backs up one unit:
+      // pages end at 31,999 and 63,998.
+      const chars = Array.from({ length: 70_000 }, (_, i) => String.fromCharCode(97 + (i % 26)));
+      for (const at of [31_999, 63_998]) chars.splice(at, 2, ...'😀'.split(''));
+      const huge = chars.join('');
       const r = { read: vi.fn().mockResolvedValue(makeDoc({ body: `${huge}\nnext` })) };
-      const result = await new DocReadHandler().execute(makeCtx({ path: '/p.md', limit: 1 }, makeRepo(r)));
+      type LongData = RangeData & { line_truncated?: boolean; next_char_offset?: number };
+
+      let offset = 1;
+      let charOffset: number | undefined;
+      let assembled = '';
+      let pages = 0;
+      for (; pages < 10; pages++) {
+        const result = await new DocReadHandler().execute(
+          makeCtx({ path: '/p.md', limit: 1, offset, ...(charOffset === undefined ? {} : { char_offset: charOffset }) }, makeRepo(r)),
+        );
+        if (!result.success) throw new Error(result.error);
+        const data = result.data as LongData;
+        expect(data.content!.length).toBeLessThanOrEqual(32_000);
+        assembled += data.content;
+        if (!data.line_truncated) {
+          expect(data.next_offset).toBe(2);
+          break;
+        }
+        expect(data.next_offset).toBe(1);
+        offset = data.next_offset!;
+        charOffset = data.next_char_offset;
+      }
+      expect(pages).toBe(2);
+      expect(assembled).toBe(huge);
+    });
+
+    it('moves on to the next line once an oversized first line is fully read', async () => {
+      const r = { read: vi.fn().mockResolvedValue(makeDoc({ body: `${'x'.repeat(40_000)}\nnext` })) };
+      const result = await new DocReadHandler().execute(makeCtx({ path: '/p.md', offset: 1, char_offset: 32_000 }, makeRepo(r)));
       if (!result.success) throw new Error(result.error);
-      const data = result.data as RangeData & { line_truncated?: boolean };
-      expect(data.content).toBe('a'.repeat(31_999));
-      expect(data).toMatchObject({ line_truncated: true, next_offset: 2 });
+      expect(result.data).toMatchObject({ content: 'x'.repeat(8000) + '\nnext', next_offset: null });
+    });
+
+    it('rejects a negative or non-integer char_offset', async () => {
+      for (const char_offset of [-1, 1.5, '2']) {
+        const result = await new DocReadHandler().execute(makeCtx({ path: '/p.md', char_offset }, repo()));
+        expect(result.success).toBe(false);
+      }
     });
 
     it('rejects section together with offset/limit', async () => {

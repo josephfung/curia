@@ -1547,6 +1547,32 @@ describe('VoiceRuntime brain/context parity (#1551)', () => {
     expect(second[second.length - 1]!.content).toBe('second question');
   });
 
+  it('reads a call longer than 20 rows that has no summary yet in full (#2877)', async () => {
+    // Summarization now triggers on tokens or 200 rows, so a 24-row call has no summary.
+    // Its first rows (e.g. a decision made at the start) must still reach the turn.
+    const saved = Array.from({ length: 24 }, (_, i) => ({
+      role: i % 2 === 0 ? 'user' : 'assistant',
+      content: `row ${i + 1}`,
+    }));
+    const wm = {
+      addTurn: vi.fn(async () => {}),
+      getHistory: vi.fn(async (_c: string, _a: string, opts?: { maxTurns?: number }) =>
+        opts?.maxTurns ? saved.slice(-opts.maxTurns) : saved),
+      purgeExpired: vi.fn(async () => 0),
+    } as unknown as WorkingMemory;
+
+    const llm = new FakeStreamProvider([reply('Answer.')]);
+    const { runtime, stt } = makeRuntime({ llm, tts: new SlowTtsProvider(2, 1), workingMemory: wm });
+    await start(runtime, 'wm-long');
+
+    stt.emit({ text: 'what did we decide?', isFinal: true, speechFinal: true });
+    await runtime.awaitIdle('wm-long');
+
+    const contents = textContents(llm.seenMessages[0]!);
+    expect(contents).toContain('row 1');
+    expect(contents).toContain('row 24');
+  });
+
   it('falls back to in-process history when the working_memory read exceeds the voice deadline', async () => {
     const stalled = {
       addTurn: vi.fn(async () => {}),

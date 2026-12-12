@@ -5,11 +5,12 @@ import { readDocument, requireWorkingDocs, type LineRange } from '../../../_shar
 
 export class DocReadHandler implements ToolHandler {
   async execute(ctx: ToolContext): Promise<ToolResult> {
-    const { path, section, offset, limit } = ctx.input as {
+    const { path, section, offset, limit, char_offset } = ctx.input as {
       path?: string;
       section?: string;
       offset?: unknown;
       limit?: unknown;
+      char_offset?: unknown;
     };
 
     if (!path || typeof path !== 'string' || !path.trim()) {
@@ -24,11 +25,18 @@ export class DocReadHandler implements ToolHandler {
         return { success: false, error: `${name} must be a positive integer when provided` };
       }
     }
-    const range: LineRange | undefined = offset !== undefined || limit !== undefined
-      ? { offset: offset as number | undefined, limit: limit as number | undefined }
+    if (char_offset !== undefined && (typeof char_offset !== 'number' || !Number.isInteger(char_offset) || char_offset < 0)) {
+      return { success: false, error: 'char_offset must be a non-negative integer when provided' };
+    }
+    const range: LineRange | undefined = offset !== undefined || limit !== undefined || char_offset !== undefined
+      ? {
+        offset: offset as number | undefined,
+        limit: limit as number | undefined,
+        charOffset: char_offset as number | undefined,
+      }
       : undefined;
     if (range && section !== undefined) {
-      return { success: false, error: 'Pass either section or offset/limit, not both' };
+      return { success: false, error: 'Pass either section or offset/limit/char_offset, not both' };
     }
 
     const guard = requireWorkingDocs(ctx);
