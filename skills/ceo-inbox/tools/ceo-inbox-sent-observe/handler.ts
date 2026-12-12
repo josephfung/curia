@@ -75,8 +75,10 @@ import {
   type PrincipalSendEntry,
 } from '../../../../src/skills/principal-send/send-ledger.js';
 import {
-  readCompletionCandidates,
+  readCompletionCandidatesChecked,
   writeCompletionCandidates,
+  readSettledSends,
+  writeSettledSends,
   readIdSet,
   writeIdSet,
   readNumberedCompletionDigest,
@@ -89,7 +91,9 @@ import {
   ASKED_TASK_IDS_KEY,
   MATCHED_DRAFT_IDS_KEY,
   COMPLETION_CANDIDATES_KEY,
+  SETTLED_SENDS_KEY,
   type CompletionCandidateMap,
+  type SettledSendMap,
   type CompletionCandidate,
   type CompletionDigestMap,
 } from '../../../_shared/learning-state.js';
@@ -410,7 +414,7 @@ const SUMMED_FIELDS = [
   'shadow_deferred', 'shadow_fetch_failed', 'shadow_record_failed', 'shadow_superseded', 'shadow_supersede_failed',
   'ref_candidates', 'judge_candidates', 'judge_failed', 'judge_skipped', 'drafts_gone', 'draft_check_failed',
   'facts_stored', 'facts_failed_chunks', 'fact_conflicts', 'facts_skipped', 'judge_dropped_entries', 'facts_dropped_entries',
-  'facts_rate_limited',
+  'facts_rate_limited', 'judge_held_back',
 ] as const;
 /** Flags that are true when any mailbox set them. */
 const ANY_FIELDS = ['watermark_held', 'watermark_seeded', 'backfill_active', 'tasks_truncated', 'ledger_unreadable'] as const;
@@ -938,9 +942,21 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     // those are, so the judge is skipped and the watermark held (fail closed, like the ledger).
     let queuedMessageIds = new Set<string>();
     let queuedUnreadable = false;
+    // Sends already settled (#2960): judged, or read for facts, on an earlier run whose results were
+    // saved. A held watermark re-reads them, and by then a candidate may be consumed and its task
+    // closed: judged again, the send would be read without its own task, and its facts re-extracted.
+    // If the record can't be read, neither loop runs and the watermark holds (fail closed).
+    let settled: SettledSendMap = {};
+    let settledUnreadable = false;
     if (!ledgerUnreadable && sentWithDraft.length > 0) {
       try {
-        queuedMessageIds = new Set(Object.values(await readCompletionCandidates(store, ctx.log, scope)).map((c) => c.messageId));
+        const queue = await readCompletionCandidatesChecked(store, ctx.log, scope);
+        if (queue.corrupt) {
+          queuedUnreadable = true;
+          ctx.log.error({}, 'ceo-inbox-sent-observe: the queued candidates are corrupt — sent judge skipped, holding watermark');
+        } else {
+          queuedMessageIds = new Set(Object.values(queue.map).map((c) => c.messageId));
+        }
       } catch (err) {
         queuedUnreadable = true;
         ctx.log.error(
@@ -948,10 +964,38 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
           'ceo-inbox-sent-observe: could not read queued candidates — sent judge skipped, holding watermark',
         );
       }
+      try {
+        const read = await readSettledSends(store, ctx.log, scope);
+        if (read.corrupt) {
+          settledUnreadable = true;
+          ctx.log.error({ key: SETTLED_SENDS_KEY }, 'ceo-inbox-sent-observe: the settled-sends record is corrupt — sent judge and facts skipped, holding watermark');
+        } else {
+          settled = read.map;
+        }
+      } catch (err) {
+        settledUnreadable = true;
+        ctx.log.error(
+          { ...grantSafeErrorFields(err) },
+          'ceo-inbox-sent-observe: could not read the settled-sends record — sent judge and facts skipped, holding watermark',
+        );
+      }
     }
+    // Sends kept from the judge by a hold rule this run (E): behind a queued candidate, already
+    // judged, waiting on a sibling draft, on a thread whose task has unsent drafts, or pointing by
+    // ref at an already-asked task. Logged and returned; never an error.
+    let judgeHeldBack = 0;
+    let judgeAlreadySettled = 0;
     const judgeQueue: Array<{ msg: NylasMessageSummary; hintIds: ReadonlySet<string>; refIds: ReadonlySet<string> }> = [];
-    for (const { msg, draftId } of ledgerUnreadable || queuedUnreadable ? [] : sentWithDraft) {
-      if (queuedMessageIds.has(msg.id)) continue;
+    for (const { msg, draftId } of ledgerUnreadable || queuedUnreadable || settledUnreadable ? [] : sentWithDraft) {
+      if (settled[msg.id]?.judged) {
+        judgeAlreadySettled += 1;
+        judgeHeldBack += 1;
+        continue;
+      }
+      if (queuedMessageIds.has(msg.id)) {
+        judgeHeldBack += 1;
+        continue;
+      }
       // A voice pairing only says a send looked like the draft (a separate reply on its thread
       // pairs too), so a sibling it paired counts as sent only once it is gone from Drafts. Only
       // the tasks this send touches have siblings to read, each read once per run.
@@ -977,14 +1021,20 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
       const threadHeld = !draftId && refTasks.some((t) =>
         t.refs.some((r) => r.kind === 'thread' && r.id === msg.threadId)
         && t.refs.filter((r) => r.kind === 'draft' && !sentDraftIds.has(r.id)).length >= 2);
-      if (waiting.size > 0 || threadHeld) continue;
+      if (waiting.size > 0 || threadHeld) {
+        judgeHeldBack += 1;
+        continue;
+      }
       const refIds = new Set(matchTasksByRef(msg, draftId, refTasks, sentDraftIds).map((tm) => tm.taskId));
+      // A send that points by ref (its draft or thread) at an already-asked task is not judged: that
+      // task is left off the list, and the judge must not see the send with its own task missing (it
+      // would pick a related one). A word overlap is too loose to hold a send back.
+      if ([...refIds].some((id) => alreadyAskedTaskIds.has(id))) {
+        judgeHeldBack += 1;
+        continue;
+      }
       const wordIds = matchTasksToSent(msg, wordTasks).map((tm) => tm.taskId);
-      const hintIds = new Set([...refIds, ...wordIds]);
-      // A send that points at an already-asked task is not judged: that task is left off the list,
-      // and the judge must not see the send with its own task missing (it would pick a related one).
-      if ([...hintIds].some((id) => alreadyAskedTaskIds.has(id))) continue;
-      judgeQueue.push({ msg, refIds, hintIds });
+      judgeQueue.push({ msg, refIds, hintIds: new Set([...refIds, ...wordIds]) });
     }
 
     const timezone = ctx.timezone ?? 'UTC';
@@ -1015,7 +1065,10 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     // non-Curia send counts (the judge's skips are about tasks, not facts), newest first, up to
     // MAX_JUDGE_SENDS (facts_skipped past it, logged with the judge's overflow). Nothing runs while
     // the send ledger is unreadable (Curia's own words would be learned).
-    const factCandidates = ledgerUnreadable ? [] : sentWithDraft.map(({ msg }) => msg).sort((a, b) => b.date - a.date);
+    const factsAlreadySettled = sentWithDraft.filter(({ msg }) => settled[msg.id]?.facts).length;
+    const factCandidates = ledgerUnreadable || settledUnreadable
+      ? []
+      : sentWithDraft.map(({ msg }) => msg).filter((m) => !settled[m.id]?.facts).sort((a, b) => b.date - a.date);
     const factMsgs = factCandidates.slice(0, MAX_JUDGE_SENDS);
     const factsSkipped = factCandidates.length - factMsgs.length;
 
@@ -1586,9 +1639,15 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     let completionsPersisted = true;
     if (Object.keys(newCandidates).length > 0) {
       try {
-        const existing = await readCompletionCandidates(store, ctx.log, scope);
-        completionsPersisted = await writeCompletionCandidates(store, { ...existing, ...newCandidates }, scope);
-        if (!completionsPersisted) {
+        const existing = await readCompletionCandidatesChecked(store, ctx.log, scope);
+        if (existing.corrupt) {
+          // Merging onto an empty read would erase every queued candidate: write nothing, hold.
+          completionsPersisted = false;
+          ctx.log.error({ path: COMPLETION_CANDIDATES_KEY }, 'ceo-inbox-sent-observe: the queued candidates are corrupt — new candidates not written, holding watermark');
+        } else {
+          completionsPersisted = await writeCompletionCandidates(store, { ...existing.map, ...newCandidates }, scope);
+        }
+        if (!completionsPersisted && !existing.corrupt) {
           ctx.log.warn(
             { path: COMPLETION_CANDIDATES_KEY },
             'ceo-inbox-sent-observe: completion-candidate write soft-rejected (not persisted) — holding watermark for retry',
@@ -1634,6 +1693,38 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
       }
     }
 
+    // Record the sends this run settled (A), now that their results are saved: judged once the
+    // judge answered every chunk and the queue write landed (a send with no verdict is settled too),
+    // read for facts once the facts are stored. Entries the watermark has passed are pruned: those
+    // sends can't be listed again. Not a hold when the write fails: the watermark advancing is what
+    // stops a re-read, and holding would bring about the very re-judge this record prevents.
+    if (!ledgerUnreadable && !settledUnreadable) {
+      const nextSettled: SettledSendMap = {};
+      for (const [id, entry] of Object.entries(settled)) if (entry.sentAt >= watermark) nextSettled[id] = entry;
+      let settledChanged = Object.keys(nextSettled).length !== Object.keys(settled).length;
+      if (judgeOk && completionsPersisted && chunks.length > 0) {
+        for (const { msg } of judgeSends) {
+          nextSettled[msg.id] = { ...(nextSettled[msg.id] ?? { sentAt: msg.date }), judged: true };
+          settledChanged = true;
+        }
+      }
+      if (factsOk && factMsgs.length > 0) {
+        for (const msg of factMsgs) {
+          nextSettled[msg.id] = { ...(nextSettled[msg.id] ?? { sentAt: msg.date }), facts: true };
+          settledChanged = true;
+        }
+      }
+      if (settledChanged) {
+        try {
+          if (!(await writeSettledSends(store, nextSettled, scope))) {
+            ctx.log.error({ key: SETTLED_SENDS_KEY }, 'ceo-inbox-sent-observe: settled-sends write soft-rejected — a held watermark would judge these sends again');
+          }
+        } catch (err) {
+          ctx.log.error({ ...grantSafeErrorFields(err), key: SETTLED_SENDS_KEY }, 'ceo-inbox-sent-observe: settled-sends write failed — a held watermark would judge these sends again');
+        }
+      }
+    }
+
     // If evidence didn't reach OKF/config, hold the watermark so those messages are re-observed
     // next run (matching is idempotent via the already-matched/asked sets seeded above, so the
     // successful writes won't duplicate).
@@ -1650,7 +1741,7 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     // sends were never judged, and advancing would drop them for good.
     const advanceOk =
       evidencePersisted && shadowReconcileOk && draftEvidenceComplete && matchedGuardPersisted && askedGuardPersisted
-      && judgeOk && !ledgerUnreadable && !queuedUnreadable && factsOk;
+      && judgeOk && !ledgerUnreadable && !queuedUnreadable && !settledUnreadable && factsOk;
     if (factsSkipped > 0) {
       // Error when the watermark moves past them: those sends are never read for facts.
       const fields = { read: factMsgs.length, skipped: factsSkipped, max: MAX_JUDGE_SENDS };
@@ -1771,8 +1862,13 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
           // Normal forward advance to newest + 1 (mirrors the inbound email adapter's
           // `this.lastSeenTimestamp = msg.date + 1`). Covers the non-truncated steady state. A mailbox's
           // first pass never gets here: it seeds the watermark to now and reads nothing (#2960).
-          watermarkAdvancedTo = maxDate + 1;
-          await writeScoped(store, scope, WATERMARK_KEY, String(watermarkAdvancedTo));
+          const next = maxDate + 1;
+          const res = await writeScoped(store, scope, WATERMARK_KEY, String(next));
+          if (res.stored) {
+            watermarkAdvancedTo = next;
+          } else {
+            ctx.log.error({ mailbox: scope.id, next }, 'ceo-inbox-sent-observe: watermark advance soft-rejected — this window is read again next run');
+          }
         }
       }
     } else if (messages.length > 0) {
@@ -1786,6 +1882,8 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
               ? 'ceo-inbox-sent-observe: send ledger unreadable, task matching skipped — holding watermark for retry'
               : queuedUnreadable
                 ? 'ceo-inbox-sent-observe: queued candidates unreadable, sent judge skipped — holding watermark for retry'
+                : settledUnreadable
+                ? 'ceo-inbox-sent-observe: settled-sends record unreadable, sent judge and facts skipped — holding watermark for retry'
                 : !judgeOk
                   ? 'ceo-inbox-sent-observe: sent judge failed — holding watermark for retry'
                   : !factsOk
@@ -1808,6 +1906,7 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
         judgeOk,
         ledgerUnreadable,
         queuedUnreadable,
+        settledUnreadable,
         judgeFailed,
         judgeSkipped,
         factsOk,
@@ -1906,6 +2005,9 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
         judgeFailed,
         judgeSkipped,
         judgeDroppedEntries: judgeDropped,
+        judgeHeldBack,
+        judgeAlreadySettled,
+        factsAlreadySettled,
         factsDroppedEntries: factsDropped,
         factsStored,
         factsFailedChunks,
@@ -1947,6 +2049,9 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
         // Verdict entries dropped one by one (unsure, unrelated or malformed); the rest of the
         // answer stood. Facts the same.
         judge_dropped_entries: judgeDropped,
+        // Sends kept from the judge by a hold rule (already judged, behind a queued candidate,
+        // waiting on a sibling draft, a held thread, or a ref to an asked task).
+        judge_held_back: judgeHeldBack,
         facts_dropped_entries: factsDropped,
         // Facts from the principal's sends (#2960): stored (in memory or on a contact record), chunks
         // that failed (the watermark holds and they are read again next run), conflicts put on the

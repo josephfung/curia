@@ -8,7 +8,11 @@ import {
   VOICE_PROPOSAL_KEY,
   ASKED_TASK_IDS_KEY,
   readCompletionCandidates,
+  readCompletionCandidatesChecked,
   writeCompletionCandidates,
+  readSettledSends,
+  writeSettledSends,
+  SETTLED_SENDS_KEY,
   readCompletionDigest,
   writeCompletionDigest,
   readDigestHighWater,
@@ -31,6 +35,7 @@ import {
   type CompletionDigestItem,
   type CompletionDigestMap,
 } from './learning-state.js';
+import { parseSentJudge } from './sent-observe-judge.js';
 
 // Minimal in-memory ConfigStore double: only get/set, keyed by config key (namespace fixed).
 // set() mirrors the real ConfigStore.set()'s `{ stored: boolean }` return shape — the write
@@ -134,6 +139,26 @@ describe('learning-state config accessors', () => {
       expect(await readCompletionCandidates(store)).toEqual(map);
     });
 
+    // C: whatever the judge's parser emits must survive the queue, or a valid candidate is dropped on read.
+    it('round-trips every change the judge parser can emit', async () => {
+      const reply = JSON.stringify([{ email: 'S1', tasks: [
+        { task: 'T1', verdict: 'changed', confident: true, reason: 'r', change: { description: 'd'.repeat(2000), due_at: '2027-03-01' } },
+        { task: 'T2', verdict: 'changed', confident: true, reason: 'r', change: { due_at: null, wake_at: '2027-01-05T10:00:00-05:00', status: 'cancelled' } },
+        { task: 'T3', verdict: 'changed', confident: true, reason: 'r', change: { due_at: '0001-01-01' } },
+      ] }]);
+      const parsed = parseSentJudge(reply, 1, [
+        { owner: 'ceo', description: null }, { owner: 'curia', description: null }, { owner: 'ceo', description: null },
+      ]);
+      const map: CompletionCandidateMap = {};
+      for (const v of parsed!.verdicts) {
+        if (v.verdict === 'changed') map[`t${v.task}`] = { ...base, kind: 'changed', change: v.change };
+      }
+      expect(Object.keys(map)).toHaveLength(3);
+      const { store } = fakeStore();
+      await writeCompletionCandidates(store, map);
+      expect(await readCompletionCandidates(store)).toEqual(map);
+    });
+
     it("reads a stored candidate without kind as kind 'done'", async () => {
       const { store } = fakeStore({ [COMPLETION_CANDIDATES_KEY]: JSON.stringify({ t1: base }) });
       expect((await readCompletionCandidates(store)).t1!.kind).toBe('done');
@@ -220,6 +245,34 @@ describe('learning-state config accessors', () => {
     expect(warnCalls).toHaveLength(1);
     expect(warnCalls[0]![1]).toMatch(/failed to parse/);
     expect(warnCalls[0]![0]).toMatchObject({ key: VOICE_PROPOSAL_KEY });
+  });
+
+  it('readCompletionCandidatesChecked reports a corrupt or wrong-shape value, not an unset or entry-level one', async () => {
+    expect((await readCompletionCandidatesChecked(fakeStore({ [COMPLETION_CANDIDATES_KEY]: 'not json' }).store)).corrupt).toBe(true);
+    expect((await readCompletionCandidatesChecked(fakeStore({ [COMPLETION_CANDIDATES_KEY]: '[]' }).store)).corrupt).toBe(true);
+    expect(await readCompletionCandidatesChecked(fakeStore().store)).toEqual({ map: {}, corrupt: false });
+    expect(await readCompletionCandidatesChecked(fakeStore({ [COMPLETION_CANDIDATES_KEY]: '{"bad":{}}' }).store)).toEqual({ map: {}, corrupt: false });
+  });
+
+  describe('settled sends (#2960)', () => {
+    it('round-trips, and reads unset as empty', async () => {
+      const { store } = fakeStore();
+      expect(await readSettledSends(store)).toEqual({ map: {}, corrupt: false });
+      const map = { m1: { sentAt: 100, judged: true as const }, m2: { sentAt: 200, facts: true as const } };
+      await writeSettledSends(store, map);
+      expect(await readSettledSends(store)).toEqual({ map, corrupt: false });
+    });
+
+    it.each([
+      ['unparseable', 'nope'],
+      ['an array', '[]'],
+      ['an entry without a sent date', '{"m1":{"judged":true}}'],
+      ['an entry with a bad flag', '{"m1":{"sentAt":1,"judged":"yes"}}'],
+    ])('reports %s as corrupt (the caller fails closed)', async (_name, raw) => {
+      const { logger, warnCalls } = fakeLogger();
+      expect(await readSettledSends(fakeStore({ [SETTLED_SENDS_KEY]: raw }).store, logger)).toEqual({ map: {}, corrupt: true });
+      expect(warnCalls[0]![0]).toEqual({ key: SETTLED_SENDS_KEY, rawLength: raw.length });
+    });
   });
 
   it('does not log corruption for an unset (null) value — absence is not corruption', async () => {

@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { TaskTerminalStateError } from '../../../../src/db/task-repo.js';
 import { ConfigStore } from '../../../../src/memory/config-store.js';
 import {
-  readCompletionCandidates,
+  readCompletionCandidatesChecked,
   writeCompletionCandidates,
   readNumberedCompletionDigest,
   writeCompletionDigest,
@@ -108,8 +108,14 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
     // A task queued in two mailboxes is one candidate (the first scope's), and consuming it clears both.
     const scopes = await resolveStateScopes(ctx);
     const perScope = await Promise.all(
-      scopes.map(async (scope) => ({ scope, map: await readCompletionCandidates(store, ctx.log, scope) })),
+      scopes.map(async (scope) => ({ scope, ...(await readCompletionCandidatesChecked(store, ctx.log, scope)) })),
     );
+    // A corrupt queue is not an empty one: say so, rather than report a clean run with nothing done.
+    const corrupt = perScope.filter((p) => p.corrupt).map((p) => p.scope.id ?? 'global');
+    if (corrupt.length > 0) {
+      ctx.log.error({ mailboxes: corrupt }, 'task-completion-from-sent: the candidate queue is corrupt — nothing applied');
+      return { success: false, error: `The sent-mail candidate queue is corrupt for ${corrupt.join(', ')}; nothing was applied.` };
+    }
     const candidateMap: CompletionCandidateMap = {};
     for (const { map } of perScope) {
       for (const [taskId, c] of Object.entries(map)) if (!(taskId in candidateMap)) candidateMap[taskId] = c;

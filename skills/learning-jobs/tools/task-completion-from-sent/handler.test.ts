@@ -436,6 +436,17 @@ describe('TaskCompletionFromSentHandler', () => {
     expect(ctx.__sendNotification).not.toHaveBeenCalled();
   });
 
+  // C: a corrupt queue is not an empty one.
+  it('fails, applying nothing, when the candidate queue is corrupt', async () => {
+    const ctx = makeCtx();
+    ctx.__mem.__values.set(COMPLETION_CANDIDATES_KEY, 'not json');
+    const result = await handler.execute(ctx);
+    expect(result).toMatchObject({ success: false, error: expect.stringContaining('corrupt') });
+    expect(ctx.taskRepo!.completeTask).not.toHaveBeenCalled();
+    expect(ctx.__mem.__values.get(COMPLETION_CANDIDATES_KEY)).toBe('not json');
+    expect(ctx.log.error).toHaveBeenCalledWith(expect.anything(), expect.stringContaining('candidate queue is corrupt'));
+  });
+
   it('a low-confidence candidate only queues a confirm item', async () => {
     const ctx = makeCtx();
     ctx.__mem.__values.set(

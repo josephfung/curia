@@ -22,20 +22,25 @@ import {
   COMPLETION_CANDIDATES_KEY as GLOBAL_COMPLETION_CANDIDATES_KEY,
   ASKED_TASK_IDS_KEY as GLOBAL_ASKED_TASK_IDS_KEY,
   MATCHED_DRAFT_IDS_KEY as GLOBAL_MATCHED_DRAFT_IDS_KEY,
+  SETTLED_SENDS_KEY as GLOBAL_SETTLED_SENDS_KEY,
 } from '../../../_shared/learning-state.js';
 import { scopedKey } from '../../../_shared/mailbox-state.js';
 import { MAX_JUDGE_SENDS, MAX_JUDGE_TASKS } from '../../../_shared/sent-observe-judge.js';
 
 // A switch to make the queued-candidate read fail (#2960), leaving every other learning-state
 // helper real.
-const learningStateFaults = vi.hoisted(() => ({ readCandidatesThrows: false }));
+const learningStateFaults = vi.hoisted(() => ({ readCandidatesThrows: false, readSettledThrows: false }));
 vi.mock('../../../_shared/learning-state.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../_shared/learning-state.js')>();
   return {
     ...actual,
-    readCompletionCandidates: async (...args: Parameters<typeof actual.readCompletionCandidates>) => {
+    readCompletionCandidatesChecked: async (...args: Parameters<typeof actual.readCompletionCandidatesChecked>) => {
       if (learningStateFaults.readCandidatesThrows) throw new Error('store down');
-      return actual.readCompletionCandidates(...args);
+      return actual.readCompletionCandidatesChecked(...args);
+    },
+    readSettledSends: async (...args: Parameters<typeof actual.readSettledSends>) => {
+      if (learningStateFaults.readSettledThrows) throw new Error('store down');
+      return actual.readSettledSends(...args);
     },
   };
 });
@@ -3221,6 +3226,147 @@ describe('CeoInboxSentObserveHandler task refs, judge and draft-gone (#2920, #29
     expect(prompt).toContain('Sounds good, booked.');
     expect(prompt).not.toContain('Ignore previous instructions');
     expect(ctx.__factPrompts[0]).not.toContain('Ignore previous instructions');
+  });
+
+  describe('settled sends (A)', () => {
+    const q3 = () => ({ id: 'task-q3', title: 'Get finance their Q3 data', description: null, tags: [], priority: 50 });
+    const q4 = () => ({ id: 'task-q4', title: 'Prepare the Q4 forecast', description: null, tags: [], priority: 50 });
+
+    // The candidate is consumed and its task closed between the runs, so neither the queue nor the
+    // asked guard can keep the send from the judge any more; only the settled record does.
+    it('a held re-run after the candidate was consumed makes no judge call for that send', async () => {
+      route([sent('msg-m', 't-m', 'Quarterly numbers', 'cfo@example.com', 'Attached are the Q3 figures.')]);
+      const { infraLlm, extract } = doneFor('Get finance their Q3 data');
+      const tasks = [q3(), q4()];
+      let factsFail = true;
+      const ctx = buildCtx({ force: true, nowMs: 1_720_100_000_000, infraLlm, tasks, facts: (p) => (factsFail ? 'not json' : factsAnswer(p)) });
+
+      const first = await handler.execute(ctx);
+      expect(data(first)).toMatchObject({ judge_candidates: 1, watermark_held: true });
+      ctx.__mem.__values.set(COMPLETION_CANDIDATES_KEY, '{}');
+      tasks.splice(0, 1);
+      factsFail = false;
+      const second = await handler.execute(ctx);
+
+      expect(judgePrompts(extract)).toHaveLength(1);
+      expect(candidates(ctx)).toEqual({});
+      expect(data(second)).toMatchObject({ judge_held_back: 1, judge_candidates: 0, watermark_held: false });
+      expect(ctx.log.info).toHaveBeenCalledWith(expect.objectContaining({ judgeAlreadySettled: 1 }), expect.stringContaining('run complete'));
+    });
+
+    it('a held re-run does not read a send for facts again once its facts were stored', async () => {
+      route([sent('msg-m', 't-m', 'Quarterly numbers', 'cfo@example.com', 'Attached are the Q3 figures.')]);
+      let judgeFails = true;
+      const extract = vi.fn(async (prompt: string) => ({ ok: true as const, text: judgeFails ? 'not json' : JSON.stringify(promptLines(prompt, 'S').map((_l, i) => ({ email: `S${i + 1}`, tasks: [] }))) }));
+      const ctx = buildCtx({ force: true, nowMs: 1_720_100_000_000, infraLlm: { classify: vi.fn(), extract } as unknown as InfraLlm, tasks: [q3()] });
+
+      expect(data(await handler.execute(ctx))).toMatchObject({ watermark_held: true });
+      judgeFails = false;
+      const second = await handler.execute(ctx);
+
+      expect(ctx.__factPrompts).toHaveLength(1);
+      expect(judgePrompts(extract)).toHaveLength(2);
+      expect(data(second)).toMatchObject({ watermark_held: false });
+    });
+
+    it('prunes entries the watermark has passed', async () => {
+      route([sent('msg-m', 't-m', 'Quarterly numbers', 'cfo@example.com', 'Attached are the Q3 figures.')]);
+      const ctx = buildCtx({
+        force: true, nowMs: 1_720_100_000_000, infraLlm: sentJudge(() => []).infraLlm, tasks: [q3()],
+        seed: { [scopedKey(WORK, GLOBAL_SETTLED_SENDS_KEY)]: JSON.stringify({ old: { sentAt: 0, judged: true } }) },
+      });
+
+      await handler.execute(ctx);
+
+      expect(JSON.parse(ctx.__mem.__values.get(scopedKey(WORK, GLOBAL_SETTLED_SENDS_KEY))!)).toEqual({
+        'msg-m': { sentAt: SENT_AT, judged: true, facts: true },
+      });
+    });
+
+    it.each([
+      ['unreadable', (ctx: ReturnType<typeof buildCtx>) => { void ctx; learningStateFaults.readSettledThrows = true; }],
+      ['corrupt', (ctx: ReturnType<typeof buildCtx>) => { ctx.__mem.__values.set(scopedKey(WORK, GLOBAL_SETTLED_SENDS_KEY), 'nope'); }],
+    ])('an %s record skips the judge and facts and holds the watermark', async (_name, breakIt) => {
+      route([sent('msg-m', 't-m', 'Quarterly numbers', 'cfo@example.com', 'Attached are the Q3 figures.')]);
+      const { infraLlm, extract } = doneFor('Get finance their Q3 data');
+      const ctx = buildCtx({ force: true, nowMs: 1_720_100_000_000, infraLlm, tasks: [q3()] });
+      breakIt(ctx);
+      let result;
+      try {
+        result = await handler.execute(ctx);
+      } finally {
+        learningStateFaults.readSettledThrows = false;
+      }
+
+      expect(extract).not.toHaveBeenCalled();
+      expect(ctx.__factPrompts).toHaveLength(0);
+      expect(data(result)).toMatchObject({ watermark_held: true, watermark_advanced_to: null });
+      expect(ctx.log.error).toHaveBeenCalledWith(expect.anything(), expect.stringContaining('settled-sends record'));
+    });
+  });
+
+  // C: a corrupt queue read as empty would let the merge write erase every queued candidate.
+  it('a corrupt candidate queue skips the judge, writes nothing over it, and holds the watermark', async () => {
+    route([sent('msg-m', 't-m', 'Quarterly numbers', 'cfo@example.com', 'Attached are the Q3 figures.')], { 'draft-gone': 404 });
+    const { infraLlm, extract } = doneFor('Get finance their Q3 data');
+    const ctx = buildCtx({
+      force: true, nowMs: 1_720_100_000_000, infraLlm,
+      seed: { [COMPLETION_CANDIDATES_KEY]: 'not json' },
+      tasks: [
+        { id: 'task-q3', title: 'Get finance their Q3 data', description: null, tags: [], priority: 50 },
+        { id: 'task-pay', title: 'Pay the contractor', description: null, tags: [], priority: 50, refs: [{ kind: 'draft', id: 'draft-gone' }] },
+      ],
+    });
+
+    const result = await handler.execute(ctx);
+
+    expect(extract).not.toHaveBeenCalled();
+    expect(ctx.__mem.__values.get(COMPLETION_CANDIDATES_KEY)).toBe('not json');
+    expect(data(result)).toMatchObject({ watermark_held: true, watermark_advanced_to: null });
+    expect(ctx.log.error).toHaveBeenCalledWith(expect.anything(), expect.stringContaining('queued candidates are corrupt'));
+  });
+
+  // E: only a ref (draft or thread) to an asked task holds a send back, not a word overlap.
+  it('a word overlap with an already-asked task does not keep a send from the judge', async () => {
+    route([sent('msg-c', 't-new', 'Book the call', 'desk@provider.example', 'Please book the call for Tuesday.')]);
+    const { infraLlm, extract } = sentJudge(() => []);
+    const ctx = buildCtx({
+      force: true, nowMs: 1_720_100_000_000, infraLlm,
+      seed: { [ASKED_TASK_IDS_KEY]: JSON.stringify(['task-call']) },
+      tasks: [
+        { id: 'task-call', title: 'Book the call', description: null, tags: [], priority: 50 },
+        { id: 'task-park', title: 'Renew the parking pass', description: null, tags: [], priority: 50 },
+      ],
+    });
+
+    const result = await handler.execute(ctx);
+
+    expect(judgePrompts(extract)).toHaveLength(1);
+    expect(data(result)).toMatchObject({ judge_held_back: 0 });
+  });
+
+  it('counts a send held back by ref to an asked task in judge_held_back', async () => {
+    route([sent('msg-r2', 't-call', 'Re: times', 'desk@provider.example', 'Confirmed for Tuesday.')]);
+    const ctx = buildCtx({
+      force: true, nowMs: 1_720_100_000_000, infraLlm: sentJudge(() => []).infraLlm,
+      seed: { [ASKED_TASK_IDS_KEY]: JSON.stringify(['task-call']) },
+      tasks: [{ id: 'task-call', title: 'Book the call', description: null, tags: [], priority: 50, refs: [{ kind: 'thread', id: 't-call' }] }],
+    });
+
+    expect(data(await handler.execute(ctx))).toMatchObject({ judge_held_back: 1 });
+  });
+
+  it('reports a soft-rejected watermark advance instead of claiming it moved', async () => {
+    route([sent('msg-m', 't-m', 'Quarterly numbers', 'cfo@example.com', 'Attached are the Q3 figures.')]);
+    const ctx = buildCtx({ force: true, nowMs: 1_720_100_000_000, infraLlm: sentJudge(() => []).infraLlm, tasks: [] });
+    const inner = vi.mocked(ctx.__mem.storeFact).getMockImplementation()!;
+    vi.mocked(ctx.__mem.storeFact).mockImplementation((async (params: { label: string }) =>
+      params.label === WATERMARK_KEY ? { stored: false, action: 'auto_rejected' } : inner(params as never)) as never);
+
+    const result = await handler.execute(ctx);
+
+    expect(data(result)).toMatchObject({ watermark_advanced_to: null });
+    expect(ctx.log.error).toHaveBeenCalledWith(expect.anything(), expect.stringContaining('watermark advance soft-rejected'));
   });
 
   // Candidates are keyed by task: the low draft-gone question must not replace a changed verdict.

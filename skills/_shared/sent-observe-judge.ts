@@ -262,7 +262,10 @@ function parseChange(raw: unknown, task: Pick<JudgeTask, 'owner' | 'description'
 function toIso(value: unknown): string | null {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}/.test(value.trim())) return null;
   const ms = Date.parse(value.trim());
-  return Number.isNaN(ms) ? null : new Date(ms).toISOString();
+  if (Number.isNaN(ms)) return null;
+  // A year past 9999 serialises as "+010000-…", which the candidate reader would refuse.
+  const iso = new Date(ms).toISOString();
+  return /^\d{4}-\d{2}-\d{2}T/.test(iso) ? iso : null;
 }
 
 /** `S3` → 2 when 3 is within 1..count; null otherwise. */
