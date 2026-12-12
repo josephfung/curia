@@ -21,9 +21,12 @@ function resolved(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function contacts(match: unknown, identities: unknown[] = []) {
+function contacts(match: unknown, identities: unknown[] = [], stored?: Record<string, unknown>) {
+  const m = match as Record<string, unknown> | null;
   return {
     resolveByChannelIdentity: vi.fn(async () => match),
+    // The stored row: by default what the resolver reported; a test can make them differ.
+    getContact: vi.fn(async () => (m ? { id: m['contactId'], systemRole: m['systemRole'], tier: m['tier'], kind: m['kind'], ...stored } : null)),
     createContact: vi.fn(async () => ({ id: ID })),
     linkIdentity: vi.fn(async () => ({ id: 'i-new' })),
     verifyIdentity: vi.fn(async () => ({})),
@@ -66,6 +69,18 @@ describe('linkOperatorContact', () => {
     ]);
     await linkOperatorContact({ contacts: c as never, logger: logger() }, INPUT);
     expect(c.verifyIdentity).not.toHaveBeenCalled();
+  });
+
+  it('refuses the principal even through an inactive address the resolver reports as an unknown person (final review I1)', async () => {
+    const c = contacts(resolved({ systemRole: null, tier: 'unknown', kind: 'person' }), [], { systemRole: 'principal', tier: 'principal', kind: 'principal' });
+    expect(await linkOperatorContact({ contacts: c as never, logger: logger() }, INPUT)).toMatchObject({ ok: false, reason: 'is_principal' });
+    expect(c.setTier).not.toHaveBeenCalled();
+  });
+
+  it('decides the tier from the stored contact, not the resolver', async () => {
+    const c = contacts(resolved({ tier: 'unknown' }), [], { tier: 'trusted' });
+    await linkOperatorContact({ contacts: c as never, logger: logger() }, INPUT);
+    expect(c.setTier).not.toHaveBeenCalled();
   });
 
   it('refuses a blocked contact', async () => {

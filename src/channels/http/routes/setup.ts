@@ -556,10 +556,8 @@ export async function setupRoutes(
     if ('error' in parsed) return reply.status(400).send({ error: parsed.error });
     try {
       const state = await updateSetupState(pool, parsed.update, { updatedBy: 'console', logger, operators });
-      onOperatorChanged?.(
-        state.operatorContactId !== null ? { contactId: state.operatorContactId } : null,
-        state.operatorEmail ?? undefined,
-      );
+      const change = operatorChangeAfterSave(parsed.update, state);
+      if (change) onOperatorChanged?.(change.setting, change.email);
       return reply.send({ inSetup: isInSetup(state.phase), setup: publicState(state) });
     } catch (err) {
       // A cross-field rule (Myself with operator details; Someone else without them) or a
@@ -766,4 +764,25 @@ export function parseStateUpdate(body: unknown): { update: SetupStateUpdate } | 
 
   if (Object.keys(update).length === 0) return { error: 'Nothing to save.' };
   return { update };
+}
+
+/**
+ * What a Setup save tells the operator cache: nothing when it did not touch the operator, the
+ * contact reference once linked, the legacy pair while the boot link has not linked it, and none
+ * for "myself". "None" for a legacy operator would blank the address that `database_unavailable`
+ * relies on.
+ */
+export function operatorChangeAfterSave(
+  update: SetupStateUpdate,
+  state: SetupState,
+): { setting: OperatorSetting | null; email?: string } | undefined {
+  const touched = update.setupFor !== undefined || update.operatorName !== undefined || update.operatorEmail !== undefined;
+  if (!touched) return undefined;
+  if (state.operatorContactId !== null) {
+    return { setting: { contactId: state.operatorContactId }, ...(state.operatorEmail ? { email: state.operatorEmail } : {}) };
+  }
+  if (state.operatorName !== null && state.operatorEmail !== null) {
+    return { setting: { name: state.operatorName, email: state.operatorEmail }, email: state.operatorEmail };
+  }
+  return { setting: null };
 }

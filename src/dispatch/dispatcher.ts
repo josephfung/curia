@@ -1097,13 +1097,18 @@ export class Dispatcher {
     // Derivation lives in stampOriginator() — shared with the voice session-create path so
     // the elevated-gate signal has a single source of truth (#1598 / #1126 / #1059).
     // Called exactly once per inbound: liveTurn also gates outbound-context injection (#1848).
-    // The operator flag comes only from the operator setting, matched on the resolved contact.
-    const operatorId = senderContext?.resolved && this.operatorContactId ? await this.operatorContactId() : undefined;
+    // The operator flag comes only from the operator setting, matched on the resolved contact, for
+    // a verified identity in a one-to-one conversation (operator conversations design §2): an
+    // unverified identity on the operator's contact is not proof, and in a group or a CC'd
+    // thread the operator is just a contact, so diagnostics never reach the other people there.
+    const operatorCandidate = senderContext?.resolved === true && senderContext.verified
+      && inboundIsOneToOne(payload.channelId, payload.metadata);
+    const operatorId = operatorCandidate && this.operatorContactId ? await this.operatorContactId() : undefined;
     const { originator, liveTurn } = stampOriginator({
       senderContext,
       channel: payload.channelId,
       senderId: payload.senderId,
-      isOperator: senderContext?.resolved === true && operatorId !== undefined && operatorId === senderContext.contactId,
+      isOperator: operatorId !== undefined && senderContext?.resolved === true && operatorId === senderContext.contactId,
       // #2312: computed from the adapter's own metadata, never from an inbound originator.
       authenticated: inboundSenderAuthenticated(payload.channelId, payload.metadata),
       // The message's arrival at the adapter, not the time this turn runs: a queued "approve"

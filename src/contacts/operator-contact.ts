@@ -14,7 +14,7 @@ export type LinkOperatorResult =
 
 export type OperatorLinkContacts = Pick<
   ContactService,
-  'resolveByChannelIdentity' | 'createContact' | 'linkIdentity' | 'verifyIdentity' | 'setTier' | 'getIdentitiesForContact'
+  'resolveByChannelIdentity' | 'getContact' | 'createContact' | 'linkIdentity' | 'verifyIdentity' | 'setTier' | 'getIdentitiesForContact'
 >;
 
 /**
@@ -48,12 +48,15 @@ export async function linkOperatorContact(
     return { ok: true, contactId: contact.id, created: true };
   }
 
-  // Any principal marker refuses, not just systemRole: the three are set together for the
-  // principal, and a row with only one of them is still not someone to make the operator.
-  if (match.systemRole === 'principal' || match.tier === 'principal' || match.kind === 'principal') {
+  // Decide from the stored row, not the resolver's answer: the resolver strips the principal's
+  // standing from an inactive address (a bounced or retired one), so that address would read as
+  // an unknown person. Any principal marker refuses; the three are set together for the principal.
+  const stored = await contacts.getContact(match.contactId);
+  const row = stored ?? { systemRole: match.systemRole, tier: match.tier, kind: match.kind };
+  if (row.systemRole === 'principal' || row.tier === 'principal' || row.kind === 'principal') {
     return { ok: false, reason: 'is_principal', message: 'That address is the principal\'s. Choose "Myself" instead.' };
   }
-  if (match.tier === 'blocked') {
+  if (row.tier === 'blocked') {
     return {
       ok: false,
       reason: 'blocked',
@@ -61,13 +64,13 @@ export async function linkOperatorContact(
     };
   }
 
-  if (match.tier === 'unknown') await contacts.setTier(match.contactId, 'known');
+  if (row.tier === 'unknown') await contacts.setTier(match.contactId, 'known');
   const identities = await contacts.getIdentitiesForContact(match.contactId);
   const unverified = identities.find(
     (i) => i.channel === 'email' && i.channelIdentifier.toLowerCase() === email && !i.verified && i.status === 'active',
   );
   if (unverified) await contacts.verifyIdentity(unverified.id);
-  logger.info({ contactId: match.contactId, raisedTier: match.tier === 'unknown', verified: unverified !== undefined }, 'operator: linked an existing contact as the operator');
+  logger.info({ contactId: match.contactId, raisedTier: row.tier === 'unknown', verified: unverified !== undefined }, 'operator: linked an existing contact as the operator');
   return { ok: true, contactId: match.contactId, created: false };
 }
 

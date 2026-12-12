@@ -279,6 +279,7 @@ import { createOperatorLookup } from './notifications/operator-setting.js';
 import { createOperatorContactPort } from './contacts/operator-contact.js';
 import { linkLegacyOperatorAtBoot } from './contacts/operator-boot-link.js';
 import { subscribeOperatorMerge } from './contacts/operator-merge-subscriber.js';
+import { createOperatorIdentities } from './contacts/operator-identities.js';
 
 import { createOperatorNotifier } from './onboarding/notify-operator.js';
 import { isNextSessionBooked, OnboardingWatcher } from './onboarding/watcher.js';
@@ -1042,31 +1043,15 @@ async function main(): Promise<void> {
 
   // The operator's verified, active identities (operator conversations design §8): a shared array
   // the outbound gateway reads to treat a reply to the operator alone like one to the principal
-  // alone. Refreshed when the operator or their identities change; a failed read empties it, so
-  // replies to the operator get every outbound check rather than a stale exemption.
-  const operatorIdentities: ChannelIdentity[] = [];
-  let operatorRefreshGeneration = 0;
-  async function refreshOperatorIdentities(): Promise<void> {
-    const myGeneration = ++operatorRefreshGeneration;
-    try {
-      const contactId = await operatorLookup.contactId();
-      const identities = contactId
-        ? (await contactService.getIdentitiesForContact(contactId)).filter((i) => i.verified && i.status === 'active')
-        : [];
-      if (myGeneration !== operatorRefreshGeneration) return;
-      operatorIdentities.length = 0;
-      operatorIdentities.push(...identities);
-    } catch (err) {
-      if (myGeneration === operatorRefreshGeneration) operatorIdentities.length = 0;
-      logger.warn({ err }, 'operator: could not read the operator\'s identities; replies to the operator get every outbound check until the next refresh');
-    }
-  }
-  operatorIdentityHotReload.onChanged = async (contactId) => {
-    if (contactId === (await operatorLookup.contactId())) await refreshOperatorIdentities();
-  };
+  // alone. Refreshed when the operator or their identities change, and retried after a failed read.
+  const operatorIdentityState = createOperatorIdentities({ lookup: operatorLookup, contacts: contactService, logger });
+  const operatorIdentities = operatorIdentityState.identities;
+  const refreshOperatorIdentities = operatorIdentityState.refresh;
+  operatorIdentityHotReload.onChanged = operatorIdentityState.onContactIdentitiesChanged;
   /** remember() plus an identity refresh: every operator write goes through this. */
   const operatorWrites = {
     contactId: () => operatorLookup.contactId(),
+    email: () => operatorLookup.email(),
     remember: (setting: Parameters<typeof operatorLookup.remember>[0], email?: string) => {
       operatorLookup.remember(setting, email);
       void refreshOperatorIdentities();

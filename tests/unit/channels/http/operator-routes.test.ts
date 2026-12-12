@@ -184,6 +184,14 @@ describe('operator routes', () => {
     await app.close();
   });
 
+  it('answers with the contact as stored, so a typed rename of an existing contact is not shown as saved (final review SF3)', async () => {
+    const { app } = await makeApp(pool.pool);
+    const res = await put(app, { name: 'Samuel R', email: 'sam@example.com' });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ operator: { name: 'Sam Rivera', email: 'sam@example.com' } });
+    await app.close();
+  });
+
   it('answers 400 with the reason when the address cannot be the operator, and writes nothing', async () => {
     const { app, operators, onOperatorChanged } = await makeApp(pool.pool, {
       ok: false, reason: 'is_principal', message: 'That address is the principal\'s. Choose "Myself" instead.',

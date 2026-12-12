@@ -106,7 +106,9 @@ export async function operatorRoutes(
         await operators.enableDiagnostics();
       }
       onOperatorChanged?.(operator, typed.email);
-      return reply.send({ operator: typed });
+      // What was stored, not what was typed: linking an existing contact keeps its name.
+      const described = await describeOperator(pool, operator);
+      return reply.send({ operator: described ? { name: described.name, email: described.email ?? '' } : typed });
     } catch (err) {
       if (err instanceof InvalidSettingError) {
         return reply.status(400).send({ error: err.message });

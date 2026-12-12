@@ -17,10 +17,16 @@ function deps(operatorId: string | undefined) {
     }),
     release: vi.fn(),
   };
-  const pool = { connect: vi.fn(async () => client), query: vi.fn(async () => ({ rows: [] })) };
-  const lookup = { contactId: vi.fn(async () => operatorId), remember: vi.fn(), email: vi.fn() };
+  const pool = {
+    connect: vi.fn(async () => client),
+    // The handler reads the setting itself (getSetting), not the cache.
+    query: vi.fn(async (sql: string) => (
+      sql.includes('FROM settings') && operatorId ? { rows: [{ key: 'operator', value: { contactId: operatorId }, updated_by: 'console' }] } : { rows: [] }
+    )),
+  };
+  const lookup = { contactId: vi.fn(async () => operatorId), remember: vi.fn(), email: vi.fn(async () => 'ops@example.com') };
   const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
-  return { writes, lookup, d: { pool: pool as never, lookup, logger: logger as never } };
+  return { writes, lookup, logger, d: { pool: pool as never, lookup, logger: logger as never } };
 }
 
 describe('handleOperatorMerge', () => {
@@ -28,7 +34,21 @@ describe('handleOperatorMerge', () => {
     const { writes, lookup, d } = deps(OPERATOR);
     await handleOperatorMerge(d, { primaryContactId: SURVIVOR, secondaryContactId: OPERATOR });
     expect(writes).toEqual([{ contactId: SURVIVOR }]);
-    expect(lookup.remember).toHaveBeenCalledWith({ contactId: SURVIVOR });
+    // Same person: the notification address carries over (final review SF2).
+    expect(lookup.remember).toHaveBeenCalledWith({ contactId: SURVIVOR }, 'ops@example.com');
+  });
+
+  it('reads the setting itself, so a failed read surfaces instead of silently skipping the merge', async () => {
+    const { d } = deps(OPERATOR);
+    (d.pool as unknown as { query: ReturnType<typeof vi.fn> }).query.mockRejectedValue(new Error('down'));
+    await expect(handleOperatorMerge(d, { primaryContactId: SURVIVOR, secondaryContactId: OPERATOR })).rejects.toThrow('down');
+  });
+
+  it('does nothing, quietly, when there is no operator', async () => {
+    const { writes, logger, d } = deps(undefined);
+    await handleOperatorMerge(d, { primaryContactId: SURVIVOR, secondaryContactId: OPERATOR });
+    expect(writes).toEqual([]);
+    expect(logger.warn).not.toHaveBeenCalled();
   });
 
   it('ignores a merge that does not involve the operator', async () => {
