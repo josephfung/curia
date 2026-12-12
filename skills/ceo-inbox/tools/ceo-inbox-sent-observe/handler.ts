@@ -396,7 +396,7 @@ const SUMMED_FIELDS = [
   'messages_scanned', 'draft_matches', 'task_candidates', 'shadow_reconciled', 'shadow_judge_failed',
   'shadow_deferred', 'shadow_fetch_failed', 'shadow_record_failed', 'shadow_superseded', 'shadow_supersede_failed',
   'ref_candidates', 'judge_candidates', 'judge_failed', 'judge_skipped', 'drafts_gone', 'draft_check_failed',
-  'facts_stored', 'facts_failed_chunks', 'fact_conflicts', 'facts_skipped',
+  'facts_stored', 'facts_failed_chunks', 'fact_conflicts', 'facts_skipped', 'judge_dropped_entries', 'facts_dropped_entries',
 ] as const;
 /** Flags that are true when any mailbox set them. */
 const ANY_FIELDS = ['watermark_held', 'watermark_seeded', 'backfill_active', 'tasks_truncated', 'ledger_unreadable'] as const;
@@ -739,6 +739,8 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     // queues no judge candidate this run and holds the watermark (#2960).
     let judgeFailed = 0;
     let judgeOk = true;
+    // Unsure, unrelated or malformed verdict entries dropped from answers that were otherwise usable.
+    let judgeDropped = 0;
     let draftsGone = 0;
     let draftCheckFailed = 0;
     // Draft refs whose draft is gone; dropped from their task once the candidate is saved.
@@ -983,6 +985,8 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     const factsSkipped = factCandidates.length - factMsgs.length;
     let factsOk = true;
     let factsFailedChunks = 0;
+    // Malformed facts dropped one by one from answers that were otherwise usable.
+    let factsDropped = 0;
     let factsStored = 0;
     let factConflicts = 0;
     // Bodies the facts step read; shadow reconcile reuses them once it has finished.
@@ -1060,10 +1064,11 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
               return fail({}, 'sent facts call ran past its time budget');
             }
             if (!res.ok) return fail({ error: res.error }, 'sent facts call failed');
-            const facts = parseSentFacts(res.text, chunk);
+            const parsed = parseSentFacts(res.text, chunk);
             // Length only: the reply paraphrases email content.
-            if (facts === null) return fail({ responseChars: res.text.length }, 'sent facts call returned an unusable answer');
-            return facts.map((f) => ({ ...f, send: f.send + start }));
+            if (parsed === null) return fail({ responseChars: res.text.length }, 'sent facts call returned an unusable answer');
+            factsDropped += parsed.dropped;
+            return parsed.facts.map((f) => ({ ...f, send: f.send + start }));
           } catch (err) {
             return fail({ ...grantSafeErrorFields(err) }, 'sent facts call threw');
           }
@@ -1159,10 +1164,11 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
             return { chunk, verdicts: fail({}, 'sent judge call ran past its time budget') };
           }
           if (!res.ok) return { chunk, verdicts: fail({ error: res.error }, 'sent judge call failed') };
-          const verdicts = parseSentJudge(res.text, chunk.length, judgeTasks);
+          const parsed = parseSentJudge(res.text, chunk.length, judgeTasks);
           // Length only: the reply paraphrases email content.
-          if (verdicts === null) return { chunk, verdicts: fail({ responseChars: res.text.length }, 'sent judge returned an unusable answer') };
-          return { chunk, verdicts };
+          if (parsed === null) return { chunk, verdicts: fail({ responseChars: res.text.length }, 'sent judge returned an unusable answer') };
+          judgeDropped += parsed.dropped;
+          return { chunk, verdicts: parsed.verdicts };
         } catch (err) {
           return { chunk, verdicts: fail({ ...grantSafeErrorFields(err) }, 'sent judge call threw') };
         }
@@ -1178,7 +1184,6 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
         const best = new Map<string, { verdict: JudgeVerdict; send: (typeof judgeSends)[number] }>();
         for (const { chunk, verdicts } of judged) {
           for (const verdict of verdicts ?? []) {
-            if (!verdict.confident) continue;
             const task = listedTasks[verdict.task]!;
             const send = chunk[verdict.send]!;
             const current = best.get(task.id);
@@ -1869,6 +1874,8 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
         judgeCandidates,
         judgeFailed,
         judgeSkipped,
+        judgeDroppedEntries: judgeDropped,
+        factsDroppedEntries: factsDropped,
         factsStored,
         factsFailedChunks,
         factConflicts,
@@ -1905,6 +1912,10 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
         judge_failed: judgeFailed,
         // Sends past the per-run judge limit, never judged (the watermark is not held for them).
         judge_skipped: judgeSkipped,
+        // Verdict entries dropped one by one (unsure, unrelated or malformed); the rest of the
+        // answer stood. Facts the same.
+        judge_dropped_entries: judgeDropped,
+        facts_dropped_entries: factsDropped,
         // Facts from the principal's sends (#2960): stored (in memory or on a contact record), chunks
         // that failed (the watermark holds and they are read again next run), conflicts put on the
         // learning digest, and sends past the per-run limit (never read for facts).

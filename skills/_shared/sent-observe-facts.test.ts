@@ -40,9 +40,10 @@ describe('parseSentFacts', () => {
       wrap([{ subject: { recipient: 'R1' }, attribute: 'job_title', value: 'CFO', decay: 'slow_decay' }]),
       sends,
     );
-    expect(out).toEqual([
-      { send: 0, subject: { kind: 'recipient', index: 0 }, attribute: 'job_title', value: 'CFO', decayClass: 'slow_decay' },
-    ]);
+    expect(out).toEqual({
+      facts: [{ send: 0, subject: { kind: 'recipient', index: 0 }, attribute: 'job_title', value: 'CFO', decayClass: 'slow_decay' }],
+      dropped: 0,
+    });
   });
 
   it('parses a named entity fact, from a fenced reply', () => {
@@ -50,7 +51,7 @@ describe('parseSentFacts', () => {
       { subject: { name: 'corporate offsite', type: 'event' }, attribute: 'date', value: '2027-03-01', decay: 'permanent' },
     ]);
     const out = parseSentFacts(`Here:\n\`\`\`json\n${body}\n\`\`\``, sends);
-    expect(out).toEqual([
+    expect(out?.facts).toEqual([
       {
         send: 0,
         subject: { kind: 'named', label: 'corporate offsite', type: 'event' },
@@ -69,8 +70,9 @@ describe('parseSentFacts', () => {
       ]),
       sends,
     );
-    expect(out).toHaveLength(1);
-    expect(out![0]!.attribute).toBe('city');
+    expect(out).toMatchObject({ dropped: 0 });
+    expect(out!.facts).toHaveLength(1);
+    expect(out!.facts[0]!.attribute).toBe('city');
   });
 
   it('clips long values', () => {
@@ -78,7 +80,7 @@ describe('parseSentFacts', () => {
       wrap([{ subject: { recipient: 'R1' }, attribute: 'bio', value: 'x'.repeat(500), decay: 'permanent' }]),
       sends,
     );
-    expect(out![0]!.value.length).toBeLessThanOrEqual(301);
+    expect(out!.facts[0]!.value.length).toBeLessThanOrEqual(301);
   });
 
   it('drops a recipient fact the send cannot support, keeping named facts', () => {
@@ -90,23 +92,36 @@ describe('parseSentFacts', () => {
       ]),
       none,
     );
-    expect(out).toHaveLength(1);
-    expect(out![0]!.subject.kind).toBe('named');
+    expect(out!.facts).toHaveLength(1);
+    expect(out!.facts[0]!.subject.kind).toBe('named');
+    expect(out!.dropped).toBe(1);
     const far = parseSentFacts(
       wrap([{ subject: { recipient: 'R5' }, attribute: 'city', value: 'Oslo', decay: 'permanent' }]),
       sends,
     );
-    expect(far).toEqual([]);
+    expect(far).toEqual({ facts: [], dropped: 1 });
+  });
+
+  const good = { subject: { recipient: 'R1' }, attribute: 'city', value: 'Oslo', decay: 'permanent' };
+  it.each([
+    ['unknown type', { subject: { name: 'x', type: 'widget' }, attribute: 'a', value: 'v', decay: 'permanent' }],
+    ['out-of-range recipient with bad attribute', { subject: { recipient: 'R9' }, attribute: 'Job Title', value: 'v', decay: 'permanent' }],
+    ['malformed recipient label', { subject: { recipient: 'Bob' }, attribute: 'a', value: 'v', decay: 'permanent' }],
+    ['bad decay', { subject: { recipient: 'R1' }, attribute: 'a', value: 'v', decay: 'forever' }],
+    ['bad attribute', { subject: { recipient: 'R1' }, attribute: 'Job Title', value: 'v', decay: 'permanent' }],
+    ['empty value', { subject: { recipient: 'R1' }, attribute: 'a', value: ' ', decay: 'permanent' }],
+    ['non-object fact', 'oops'],
+  ])('drops a fact with %s and keeps the rest of the chunk', (_name, bad) => {
+    expect(parseSentFacts(wrap([bad, good]), sends)).toEqual({
+      facts: [{ send: 0, subject: { kind: 'recipient', index: 0 }, attribute: 'city', value: 'Oslo', decayClass: 'permanent' }],
+      dropped: 1,
+    });
   });
 
   it.each([
-    ['unknown type', wrap([{ subject: { name: 'x', type: 'widget' }, attribute: 'a', value: 'v', decay: 'permanent' }])],
-    ['out-of-range recipient with bad attribute', wrap([{ subject: { recipient: 'R9' }, attribute: 'Job Title', value: 'v', decay: 'permanent' }])],
-    ['malformed recipient label', wrap([{ subject: { recipient: 'Bob' }, attribute: 'a', value: 'v', decay: 'permanent' }])],
-    ['bad decay', wrap([{ subject: { recipient: 'R1' }, attribute: 'a', value: 'v', decay: 'forever' }])],
-    ['bad attribute', wrap([{ subject: { recipient: 'R1' }, attribute: 'Job Title', value: 'v', decay: 'permanent' }])],
-    ['empty value', wrap([{ subject: { recipient: 'R1' }, attribute: 'a', value: ' ', decay: 'permanent' }])],
     ['wrong send count', JSON.stringify([])],
+    ['a bad send label', JSON.stringify([{ email: 'S2', facts: [] }])],
+    ['a missing facts array', JSON.stringify([{ email: 'S1' }])],
     ['not JSON', 'nope'],
   ])('returns null for %s', (_name, text) => {
     expect(parseSentFacts(text, sends)).toBeNull();

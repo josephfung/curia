@@ -72,17 +72,20 @@ export function buildSentFactsPrompt(sends: readonly FactSend[], today: string):
 }
 
 /**
- * Parse the facts. All-or-nothing per chunk: null unless the response is a JSON array with exactly
- * one well-formed entry per send and every fact valid (a known subject, a snake_case attribute, a
- * non-empty value, a known decay). `fast_decay` facts are valid but dropped: short-lived facts are
- * never stored.
+ * Parse the facts. The chunk is null only for a structural failure: not a JSON array, a wrong
+ * number of email entries, a missing, duplicate or out-of-range email label, or an email entry
+ * without a facts array. A malformed fact (a bad subject, recipient label, attribute, value or
+ * decay) is dropped on its own and counted in `dropped`, as is a recipient the send does not list
+ * (a bcc-only send has none). `fast_decay` facts are valid but not kept (short-lived facts are
+ * never stored), and are not counted as dropped.
  */
-export function parseSentFacts(text: string, sends: readonly FactSend[]): SentFact[] | null {
+export function parseSentFacts(text: string, sends: readonly FactSend[]): { facts: SentFact[]; dropped: number } | null {
   const arr = extractArray(text);
   if (!arr || arr.length !== sends.length) return null;
 
   const seenSends = new Set<number>();
   const facts: SentFact[] = [];
+  let dropped = 0;
   for (const raw of arr) {
     if (!raw || typeof raw !== 'object') return null;
     const { email, facts: entries } = raw as Record<string, unknown>;
@@ -91,33 +94,36 @@ export function parseSentFacts(text: string, sends: readonly FactSend[]): SentFa
     seenSends.add(send);
 
     for (const entry of entries) {
-      if (!entry || typeof entry !== 'object') return null;
-      const e = entry as Record<string, unknown>;
-      const subject = parseSubject(e.subject, sends[send]!.recipients.length);
-      if (!subject) return null;
-      if (
-        typeof e.attribute !== 'string' ||
-        e.attribute.length > MAX_ATTRIBUTE_LENGTH ||
-        !ATTRIBUTE_PATTERN.test(e.attribute)
-      ) {
-        return null;
+      if (!entry || typeof entry !== 'object') {
+        dropped += 1;
+        continue;
       }
-      if (typeof e.value !== 'string' || e.value.trim() === '') return null;
+      const e = entry as Record<string, unknown>;
       if (e.decay === 'fast_decay') continue;
-      if (e.decay !== 'permanent' && e.decay !== 'slow_decay') return null;
-      // A recipient the send does not list (a bcc-only send has none) drops this fact only: a null
-      // chunk would hold the watermark and stall the mailbox on every run.
-      if (subject === 'unlisted') continue;
+      const subject = parseSubject(e.subject, sends[send]!.recipients.length);
+      const valid =
+        subject !== null &&
+        subject !== 'unlisted' &&
+        typeof e.attribute === 'string' &&
+        e.attribute.length <= MAX_ATTRIBUTE_LENGTH &&
+        ATTRIBUTE_PATTERN.test(e.attribute) &&
+        typeof e.value === 'string' &&
+        e.value.trim() !== '' &&
+        (e.decay === 'permanent' || e.decay === 'slow_decay');
+      if (!valid) {
+        dropped += 1;
+        continue;
+      }
       facts.push({
         send,
         subject,
-        attribute: e.attribute,
-        value: clip(e.value, MAX_VALUE_TEXT),
-        decayClass: e.decay,
+        attribute: e.attribute as string,
+        value: clip(e.value as string, MAX_VALUE_TEXT),
+        decayClass: e.decay as 'permanent' | 'slow_decay',
       });
     }
   }
-  return facts;
+  return { facts, dropped };
 }
 
 function parseSubject(raw: unknown, recipientCount: number): SentFact['subject'] | 'unlisted' | null {

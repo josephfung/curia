@@ -3118,6 +3118,29 @@ describe('CeoInboxSentObserveHandler task refs, judge and draft-gone (#2920, #29
     expect(prompt).not.toContain('wrote:');
   });
 
+  // G: an ordinary model mistake drops that entry only; the rest of the answer stands and the run advances.
+  it('drops an unsure or malformed verdict entry, keeps the confident one, counts it and advances', async () => {
+    route([sent('msg-m', 't-m', 'Quarterly numbers', 'cfo@example.com', 'Attached are the Q3 figures.')]);
+    const { infraLlm } = sentJudge(() => [
+      { title: 'Get finance their Q3 data', verdict: 'done' },
+      { title: 'Prepare the Q4 forecast', verdict: 'done', confident: false },
+      { title: 'Plan the offsite', verdict: 'changed', change: { due_at: 'March 1' } },
+    ]);
+    const ctx = buildCtx({
+      force: true, nowMs: 1_720_100_000_000, infraLlm,
+      tasks: [
+        { id: 'task-q3', title: 'Get finance their Q3 data', description: null, tags: [], priority: 50 },
+        { id: 'task-q4', title: 'Prepare the Q4 forecast', description: null, tags: [], priority: 50 },
+        { id: 'task-off', title: 'Plan the offsite', description: null, tags: [], priority: 50 },
+      ],
+    });
+
+    const result = await handler.execute(ctx);
+
+    expect(Object.keys(candidates(ctx))).toEqual(['task-q3']);
+    expect(data(result)).toMatchObject({ judge_dropped_entries: 2, judge_failed: 0, watermark_held: false, watermark_advanced_to: SENT_AT + 1 });
+  });
+
   // Candidates are keyed by task: the low draft-gone question must not replace a changed verdict.
   it('a draft-gone check yields to a changed candidate queued in the same run', async () => {
     route([sent('msg-move', 't-move', 'Offsite', 'team@example.com', 'Moving the offsite to March 1.')], { 'draft-gone': 404 });
@@ -3497,6 +3520,15 @@ describe('CeoInboxSentObserveHandler sent facts (#2960)', () => {
     });
     expect(factCalls(ctx)).toHaveLength(0);
     expect(data).toMatchObject({ facts_stored: 0, watermark_advanced_to: 1_720_000_201 });
+  });
+
+  it('a malformed fact is dropped on its own; the good one is stored and the run advances (G)', async () => {
+    serve([OFFSITE]);
+    const { ctx, data } = await run({
+      facts: (prompt) => factsAnswer(prompt, () => [{ ...offsiteFact, attribute: 'Bad Attribute' }, offsiteFact]),
+    });
+    expect(factCalls(ctx)).toHaveLength(1);
+    expect(data).toMatchObject({ facts_stored: 1, facts_dropped_entries: 1, facts_failed_chunks: 0, watermark_advanced_to: 1_720_000_201 });
   });
 
   it('makes no model call when there are no new sends', async () => {
