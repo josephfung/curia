@@ -1,0 +1,71 @@
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import pino from 'pino';
+import {
+  SAVED_OUTPUT_MAX_CHARS,
+  objectHeadWithPointer,
+  saveToolOutput,
+  savedOutputFolder,
+  savedOutputLabel,
+  stringHeadWithPointer,
+  textSize,
+} from '../../../src/skills/saved-output.js';
+import { scratchSegmentForConversation } from '../../../src/agents/document-workspace.js';
+import type { WorkingDocsRepo } from '../../../src/db/working-docs-repo.js';
+
+const logger = pino({ level: 'silent' });
+
+describe('saved tool outputs (#2877)', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('keeps a conversation id as one path segment', () => {
+    expect(scratchSegmentForConversation('slack:C123:1700000000.0001')).toBe('slack:C123:1700000000.0001');
+    expect(scratchSegmentForConversation('email:a/b/../c d')).toBe('email:a_b_.._c_d');
+    expect(scratchSegmentForConversation('..')).toBe('_');
+    expect(savedOutputFolder('voice:s1')).toBe('/scratch/voice:s1/tool-output/');
+  });
+
+  it('labels a call from its first identifying input, quoted, redacted and capped', () => {
+    expect(savedOutputLabel('ceo-inbox-download-attachment', { attachment_id: 'att-1', filename: 'Q3 deck.pdf' })).toBe('"Q3 deck.pdf"');
+    expect(savedOutputLabel('web-search', { query: `say "hi"\nnow ${'x'.repeat(100)}` })).toMatch(/^"say 'hi' now x+…"$/);
+    expect(savedOutputLabel('web-search', { query: 'key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789' })).not.toContain('sk-ant');
+    expect(savedOutputLabel('scheduler-list', {})).toBe('scheduler-list');
+  });
+
+  it('points at the line to continue from, re-reading a partial last line', () => {
+    const text = Array.from({ length: 50 }, (_, i) => `row ${i + 1}`).join('\n');
+    const ref = { path: '/scratch/c/tool-output/x.md', ...textSize(text) };
+    const head = stringHeadWithPointer(text, ref, 20); // 'row 1\nrow 2\nrow 3\nro'
+    expect(head).toContain('offset 4');
+    expect(head).toContain('of 340 characters (50 lines)');
+    const obj = objectHeadWithPointer(text, ref, 20);
+    expect(obj.saved_output.note).toContain('offset 4');
+  });
+
+  it('caps the saved copy and says so', async () => {
+    const create = vi.fn(async () => ({}));
+    const body = 'a b '.repeat(SAVED_OUTPUT_MAX_CHARS / 4 + 10);
+    const ref = await saveToolOutput({
+      repo: { create } as unknown as WorkingDocsRepo, conversationId: 'c', toolName: 't', input: {}, body, logger,
+    });
+    const saved = (create.mock.calls[0] as unknown as [{ body: string }])[0].body;
+    expect(saved.length).toBeLessThan(SAVED_OUTPUT_MAX_CHARS + 100);
+    expect(saved).toMatch(/\[saved copy cut at 5000000 characters of \d+\]$/);
+    expect(ref).toMatchObject({ total_chars: body.length, saved_chars: SAVED_OUTPUT_MAX_CHARS });
+  });
+
+  it('rejects on timeout and logs a write that fails after it', async () => {
+    vi.useFakeTimers();
+    let fail: (err: Error) => void = () => {};
+    const create = vi.fn(() => new Promise((_, reject) => { fail = reject; }));
+    const warn = vi.fn();
+    const pending = saveToolOutput({
+      repo: { create } as unknown as WorkingDocsRepo, conversationId: 'c', toolName: 't', input: {}, body: 'x',
+      logger: { warn } as unknown as typeof logger,
+    }, 500);
+    const outcome = expect(pending).rejects.toThrow(/timed out after 500 ms/);
+    await vi.advanceTimersByTimeAsync(500);
+    await outcome;
+    fail(new Error('late'));
+    await vi.waitFor(() => expect(warn).toHaveBeenCalledWith(expect.objectContaining({ toolName: 't' }), expect.stringContaining('after the save timed out')));
+  });
+});

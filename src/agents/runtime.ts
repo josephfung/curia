@@ -200,6 +200,7 @@ import {
   readDelegationRetryAttempt,
 } from './deferred-delegation.js';
 import type { WorkingDocsRepo } from '../db/working-docs-repo.js';
+import { loadSavedOutputsBlock, SAVED_OUTPUTS_TIER } from './saved-outputs-block.js';
 import type { TaskRepo } from '../db/task-repo.js';
 import {
   buildIndexProjection,
@@ -2195,6 +2196,29 @@ export class AgentRuntime {
       }
     }
 
+    // Saved tool outputs of this conversation (#2877, ADR-074): charged before history,
+    // like resolved entities, so a long transcript cannot push the list out. Only for an
+    // agent that can read them back with doc-read.
+    const savedOutputsRepo = this.config.workingDocsRepo;
+    if (savedOutputsRepo && workingToolDefs?.some((t) => t.name === 'doc-read')) {
+      let savedBlock: string | null = null;
+      try {
+        savedBlock = await loadSavedOutputsBlock(savedOutputsRepo, conversationId, this.config.timezone);
+      } catch (err) {
+        logger.warn(
+          { err, agentId, conversationId },
+          'Failed to load saved tool outputs — this turn does not list them',
+        );
+      }
+      if (savedBlock && ctxBudget.allocate(SAVED_OUTPUTS_TIER, [{ role: 'system', content: savedBlock }])) {
+        perTurnSystemMessages.push({ role: 'system', content: savedBlock });
+      } else if (!savedBlock) {
+        ctxBudget.allocate(SAVED_OUTPUTS_TIER, []);
+      } else {
+        logger.warn({ agentId, conversationId }, 'Saved-outputs block dropped by context budget');
+      }
+    }
+
     // Recipient context (#2753). Known ids are injected before history so a long
     // transcript cannot push the block out. A later tool call that names a
     // recipient refreshes the block in beforeRound from stored facts. That
@@ -2407,7 +2431,7 @@ export class AgentRuntime {
 
     // Append history, then per-turn system messages, then the latest user message.
     // Final order: stable system → history → sender → bullpen → resolved entities
-    // → contact recent → pre-activated skill bodies → (turn context +) user message
+    // → saved outputs → recipient context → contact recent → pre-activated skill bodies → (turn context +) user message
     // (#2774 option a; skill bodies as system per 2026-11-27 decision).
     messages.push(...budgetedHistory);
     // Skill bodies last among after-history system rows — just before the user
@@ -3242,6 +3266,8 @@ export class AgentRuntime {
             conversationId,
             parentEventId: invokeEvent.id,
             taskMetadata: taskEvent.payload.metadata,
+            // Large outputs are saved and pointed at only when this agent can read them back (#2877).
+            canReadSavedOutputs: workingToolDefs?.some((t) => t.name === 'doc-read') ?? false,
             liveTurn: turnState.liveTurn,
             ...(turnState.liveTurnGrantId !== undefined ? { liveTurnGrantId: turnState.liveTurnGrantId } : {}),
             delegationGuard,

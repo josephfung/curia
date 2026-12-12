@@ -672,6 +672,34 @@ export class WorkingDocsRepo {
     return rows.map(mapRow);
   }
 
+  /**
+   * Newest live documents of one `type` under a prefix, without their bodies (#2877):
+   * the saved-outputs block reads only path, frontmatter and time, every turn.
+   */
+  async listRecentMetadataByPrefix(
+    prefix: string,
+    type: string,
+    limit: number,
+  ): Promise<Array<{ path: string; frontmatter: Record<string, unknown>; createdAt: string }>> {
+    const normalized = normalizeDocPath(prefix);
+    const pattern = `${escapeLikePattern(normalized)}%`;
+    const { rows } = await this.pool.query<{ path: string; frontmatter: Record<string, unknown> | null; created_at: Date | string }>(
+      `SELECT path, frontmatter, created_at
+       FROM working_documents
+       WHERE path LIKE $1 ESCAPE '\\'
+         AND type = $2
+         AND archived_at IS NULL
+       ORDER BY created_at DESC
+       LIMIT $3`,
+      [pattern, type, limit],
+    );
+    return rows.map((row) => ({
+      path: row.path,
+      frontmatter: row.frontmatter ?? {},
+      createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at),
+    }));
+  }
+
   /** Live documents associated with a task via `task_id` (#1819 placement ownership). */
   async listLiveByTaskId(taskId: string): Promise<WorkingDocRow[]> {
     const { rows } = await this.pool.query<DbWorkingDocRow>(

@@ -1,0 +1,89 @@
+// The saved-outputs block on a later turn (#2877): listed for an agent with doc-read,
+// charged as its own context-budget tier before history.
+import { describe, it, expect, vi } from 'vitest';
+import { AgentRuntime } from '../../../src/agents/runtime.js';
+import { EventBus } from '../../../src/bus/bus.js';
+import { createAgentTask, type ContextBudgetEvent } from '../../../src/bus/events.js';
+import type { LLMProvider, Message, ToolDefinition } from '../../../src/agents/llm/provider.js';
+import { createLogger } from '../../../src/logger.js';
+import { WorkingMemory } from '../../../src/memory/working-memory.js';
+import type { WorkingDocsRepo } from '../../../src/db/working-docs-repo.js';
+import { SAVED_OUTPUTS_HEADING } from '../../../src/agents/saved-outputs-block.js';
+
+const CONV = 'email:thread-saved';
+const DOC_READ: ToolDefinition = { name: 'doc-read', description: 'Read a document', input_schema: { type: 'object', properties: {} } };
+
+function provider(): LLMProvider & { chat: ReturnType<typeof vi.fn> } {
+  return {
+    id: 'mock',
+    chat: vi.fn().mockResolvedValue({
+      type: 'text' as const,
+      content: 'Noted.',
+      usage: { inputTokens: 10, outputTokens: 5, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 },
+      provenance: { requestedModel: 'mock-model', actualModel: 'mock-model', providerRequestId: 'msg_mock' },
+    }),
+  };
+}
+
+async function runTurn(skillToolDefs: ToolDefinition[]) {
+  const logger = createLogger('error');
+  const bus = new EventBus(logger);
+  const budgets: ContextBudgetEvent[] = [];
+  bus.subscribe('agent.response', 'dispatch', () => {});
+  bus.subscribe('context.budget', 'system', (event) => { budgets.push(event as ContextBudgetEvent); });
+  const llm = provider();
+  const memory = WorkingMemory.createInMemory();
+  await memory.addTurn(CONV, 'coordinator', { role: 'user', content: 'Can you open the attached deck?' });
+  await memory.addTurn(CONV, 'coordinator', { role: 'assistant', content: 'Opened it.' });
+  const listRecentMetadataByPrefix = vi.fn(async () => [{
+    path: `/scratch/${CONV}/tool-output/20261212-180405-ceo-inbox-download-attachment-abc123.md`,
+    frontmatter: { tool: 'ceo-inbox-download-attachment', label: '"Q3 deck.pdf"', total_chars: 52_340 },
+    createdAt: '2026-12-12T18:04:05.000Z',
+  }]);
+  const runtime = new AgentRuntime({
+    agentId: 'coordinator',
+    systemPrompt: 'You are helpful.',
+    provider: llm,
+    resolvedModel: 'mock-model',
+    bus,
+    logger,
+    memory,
+    timezone: 'America/Toronto',
+    skillToolDefs,
+    workingDocsRepo: { listRecentMetadataByPrefix } as unknown as WorkingDocsRepo,
+  });
+  runtime.register();
+  await bus.publish('dispatch', createAgentTask({
+    agentId: 'coordinator',
+    conversationId: CONV,
+    channelId: 'email',
+    senderId: 'principal@example.com',
+    content: 'What was the revenue figure on slide 12?',
+    parentEventId: 'parent-saved',
+  }));
+  const messages = (llm.chat.mock.calls[0]?.[0] as { messages: Message[] }).messages;
+  return { messages, budgets, listRecentMetadataByPrefix };
+}
+
+describe('saved-outputs block in the runtime (#2877)', () => {
+  it('lists earlier saved outputs after history and records the saved_outputs tier before history', async () => {
+    const { messages, budgets } = await runTurn([DOC_READ]);
+    const block = messages.find(m => typeof m.content === 'string' && m.content.startsWith(SAVED_OUTPUTS_HEADING));
+    expect(block?.content).toContain('ceo-inbox-download-attachment "Q3 deck.pdf" (52k chars)');
+    expect(block?.cacheSegment).toBe('extended');
+    const historyIndex = messages.findIndex(m => m.content === 'Opened it.');
+    expect(messages.indexOf(block!)).toBeGreaterThan(historyIndex);
+
+    const tiers = budgets[0]!.payload.tiers;
+    const savedAt = tiers.findIndex(t => t.name === 'saved_outputs');
+    const historyAt = tiers.findIndex(t => t.name === 'conversation_history');
+    expect(tiers[savedAt]!.included).toBe(true);
+    expect(historyAt).toBeGreaterThan(savedAt);
+  });
+
+  it('skips the block for an agent without doc-read', async () => {
+    const { messages, listRecentMetadataByPrefix } = await runTurn([]);
+    expect(listRecentMetadataByPrefix).not.toHaveBeenCalled();
+    expect(messages.some(m => typeof m.content === 'string' && m.content.startsWith(SAVED_OUTPUTS_HEADING))).toBe(false);
+  });
+});

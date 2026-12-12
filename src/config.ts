@@ -721,6 +721,10 @@ export interface YamlConfig {
   skillOutput?: {
     /** Max character length for skill results before truncation. Default: 200_000. */
     maxLength?: number;
+    /** Results at or above this many characters are saved in full to scratch (#2877). Default: 8000. */
+    saveThreshold?: number;
+    /** Most characters returned inline; a saved result above it returns head + pointer. Default: 40000. */
+    inlineMaxLength?: number;
   };
   dispatch?: {
     /** Milliseconds of inactivity before a conversation.checkpoint event is published.
@@ -1327,6 +1331,21 @@ export function loadYamlConfig(configDir: string): YamlConfig {
   const maxLength = config.skillOutput?.maxLength;
   if (maxLength !== undefined && (!Number.isInteger(maxLength) || maxLength <= 0)) {
     throw new Error(`skillOutput.maxLength must be a positive integer, got: ${maxLength}`);
+  }
+  for (const key of ['saveThreshold', 'inlineMaxLength'] as const) {
+    const value = config.skillOutput?.[key];
+    if (value !== undefined && (!Number.isInteger(value) || value <= 0)) {
+      throw new Error(`skillOutput.${key} must be a positive integer, got: ${value}`);
+    }
+  }
+  // Same defaults as src/skills/saved-output.ts. A save threshold above the inline
+  // limit would return head + pointer for results that were never saved.
+  const effectiveSaveThreshold = config.skillOutput?.saveThreshold ?? 8_000;
+  const effectiveInlineMax = config.skillOutput?.inlineMaxLength ?? 40_000;
+  if (effectiveSaveThreshold > effectiveInlineMax) {
+    throw new Error(
+      `skillOutput.saveThreshold (${effectiveSaveThreshold}) must not exceed inlineMaxLength (${effectiveInlineMax})`,
+    );
   }
 
   resolveIdentityGateMode(config.filter);

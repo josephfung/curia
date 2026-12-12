@@ -791,6 +791,108 @@ describe('ExecutionLayer', () => {
     });
   });
 
+  describe('saved tool outputs (#2877)', () => {
+    const CONV = 'email:thread-abc';
+    /** Plain words: a long run of one character reads as a secret and is redacted. */
+    const words = (n: number) => 'lorem ipsum dolor '.repeat(Math.ceil(n / 18)).slice(0, n);
+    function makeDocsRepo(create = vi.fn(async (params: { path: string }) => ({ path: params.path }))) {
+      return { create } as unknown as import('../../../src/db/working-docs-repo.js').WorkingDocsRepo;
+    }
+    const readable = { conversationId: CONV, canReadSavedOutputs: true, taskEventId: 'task-1', agentId: 'coordinator' };
+    const layer = (repo: ReturnType<typeof makeDocsRepo>) => new ExecutionLayer(registry, logger, {
+      workingDocsRepo: repo,
+      skillOutputSaveThreshold: 100,
+      skillOutputInlineMaxLength: 1_000,
+      skillOutputMaxLength: 5_000,
+    });
+
+    it('saves a result at or above saveThreshold and returns it unchanged up to inlineMaxLength', async () => {
+      const create = vi.fn(async (params: { path: string }) => ({ path: params.path }));
+      registry.register(makeManifest({ name: 'mid-skill' }), { execute: async () => ({ success: true, data: words(500) }) });
+      const result = await layer(makeDocsRepo(create)).invoke('mid-skill', { query: 'quarterly numbers' }, undefined, readable);
+      expect(result).toEqual({ success: true, data: words(500) });
+      expect(create).toHaveBeenCalledOnce();
+      const params = create.mock.calls[0]![0] as unknown as { path: string; type: string; body: string; frontmatter: Record<string, unknown>; conversationId: string };
+      expect(params.path).toMatch(/^\/scratch\/email:thread-abc\/tool-output\/\d{8}-\d{6}-mid-skill-[0-9a-f]{6}\.md$/);
+      expect(params).toMatchObject({ type: 'tool-output', body: words(500), conversationId: CONV });
+      expect(params.frontmatter).toMatchObject({ tool: 'mid-skill', task_event_id: 'task-1', total_chars: 500, total_lines: 1, label: '"quarterly numbers"' });
+    });
+
+    it('returns head plus pointer above inlineMaxLength, with no truncation marker', async () => {
+      registry.register(makeManifest({ name: 'big-skill' }), { execute: async () => ({ success: true, data: words(3_000) }) });
+      const str = await layer(makeDocsRepo()).invoke('big-skill', {}, undefined, readable);
+      if (!str.success) throw new Error(str.error);
+      expect((str.data as string).startsWith(words(1_000))).toBe(true);
+      expect(str.data as string).toMatch(/\n\n\[Showing the first 1000 of 3000 characters \(1 lines\)\. Full output saved to \/scratch\/email:thread-abc\/tool-output\//);
+      expect(str.data as string).not.toContain('[truncated');
+
+      registry.register(makeManifest({ name: 'big-object-skill' }), { execute: async () => ({ success: true, data: { rows: Array.from({ length: 200 }, (_, i) => ({ i })) } }) });
+      const obj = await layer(makeDocsRepo()).invoke('big-object-skill', {}, undefined, readable);
+      if (!obj.success) throw new Error(obj.error);
+      const data = obj.data as { saved_output: { path: string; total_lines: number }; head: string };
+      expect(data.saved_output.path).toContain('/tool-output/');
+      expect(data.saved_output.total_lines).toBeGreaterThan(200);
+      expect(data.head).toHaveLength(1_000);
+    });
+
+    it('does not save results under saveThreshold, failed results, document reads, or for an agent without doc-read', async () => {
+      const create = vi.fn(async (params: { path: string }) => ({ path: params.path }));
+      const exec = layer(makeDocsRepo(create));
+      registry.register(makeManifest({ name: 'tiny-skill' }), { execute: async () => ({ success: true, data: 'short' }) });
+      registry.register(makeManifest({ name: 'fail-skill' }), { execute: async () => ({ success: false, error: words(2_000) }) });
+      registry.register(makeManifest({ name: 'doc-search' }), { execute: async () => ({ success: true, data: words(2_000) }) });
+      registry.register(makeManifest({ name: 'big-skill' }), { execute: async () => ({ success: true, data: words(8_000) }) });
+      await exec.invoke('tiny-skill', {}, undefined, readable);
+      await exec.invoke('fail-skill', {}, undefined, readable);
+      await exec.invoke('doc-search', {}, undefined, readable);
+      const noDocRead = await exec.invoke('big-skill', {}, undefined, { ...readable, canReadSavedOutputs: false });
+      expect(create).not.toHaveBeenCalled();
+      // Without doc-read the plain size cut applies.
+      if (!noDocRead.success) throw new Error(noDocRead.error);
+      expect(noDocRead.data as string).toContain('[truncated — output exceeded limit]');
+    });
+
+    it('does not save an elevated tool output', async () => {
+      const create = vi.fn(async (params: { path: string }) => ({ path: params.path }));
+      registry.register(makeManifest({ name: 'elevated-big', sensitivity: 'elevated' }), { execute: async () => ({ success: true, data: words(2_000) }) });
+      const result = await layer(makeDocsRepo(create)).invoke('elevated-big', {}, { contactId: 'primary-user', role: 'ceo', channel: 'cli' }, {
+        ...readable,
+        liveTurn: true,
+        taskMetadata: { originator: { contactId: 'primary-user', systemRole: 'principal' as const, authenticated: true, channel: 'cli', initiatedAt: new Date().toISOString() } },
+      });
+      expect(result).toEqual({ success: true, data: words(2_000) });
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    it('points a large doc-read at the original document instead of copying it', async () => {
+      const create = vi.fn(async (params: { path: string }) => ({ path: params.path }));
+      const body = Array.from({ length: 400 }, (_, i) => `line ${i + 1}`).join('\n');
+      registry.register(makeManifest({ name: 'doc-read' }), { execute: async () => ({ success: true, data: { found: true, path: '/projects/x/long.md', body } }) });
+      const result = await layer(makeDocsRepo(create)).invoke('doc-read', { path: '/projects/x/long.md' }, undefined, readable);
+      if (!result.success) throw new Error(result.error);
+      const data = result.data as { document_pointer: { path: string; total_lines: number }; head: string };
+      expect(data.document_pointer).toMatchObject({ path: '/projects/x/long.md', total_lines: 400 });
+      expect(data.head).toHaveLength(1_000);
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    it('falls back to the size cut with a warn when saving fails, and the call still succeeds', async () => {
+      const warn = vi.fn();
+      const spyLogger = { ...logger, warn, child: () => ({ ...logger, warn, child: () => logger }) } as unknown as typeof logger;
+      const exec = new ExecutionLayer(registry, spyLogger, {
+        workingDocsRepo: makeDocsRepo(vi.fn(async () => { throw new Error('db down'); })),
+        skillOutputSaveThreshold: 100,
+        skillOutputInlineMaxLength: 1_000,
+        skillOutputMaxLength: 5_000,
+      });
+      registry.register(makeManifest({ name: 'big-skill' }), { execute: async () => ({ success: true, data: words(8_000) }) });
+      const result = await exec.invoke('big-skill', {}, undefined, readable);
+      if (!result.success) throw new Error(result.error);
+      expect(result.data as string).toContain('[truncated — output exceeded limit]');
+      expect(warn).toHaveBeenCalledWith(expect.objectContaining({ toolName: 'big-skill' }), expect.stringContaining('Saving a large tool output failed'));
+    });
+  });
+
   describe('skill error wrapping', () => {
     it('wraps handler-thrown error in <skill_error> tags', async () => {
       const handler: ToolHandler = {
