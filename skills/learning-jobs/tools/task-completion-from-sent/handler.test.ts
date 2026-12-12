@@ -934,7 +934,7 @@ describe('TaskCompletionFromSentHandler — fix round 1 (#2960)', () => {
   it('a retry after a failed queue clear keeps the original undo snapshot and writes one progress note', async () => {
     const ctx = makeCtx();
     Object.assign(ctx.__tasks[T1]!, { description: 'Old text', dueAt: '2026-12-15T17:00:00.000Z' });
-    vi.mocked(ctx.taskRepo!.updateTask).mockImplementation(async (id: string, u: { dueAt?: Date | null; description?: string }) => {
+    vi.mocked(ctx.taskRepo!.updateTask).mockImplementation(async (id: string, u: { dueAt?: Date | null; description?: string | null }) => {
       const t = ctx.__tasks[id]!;
       if (u.dueAt !== undefined) t.dueAt = u.dueAt === null ? null : u.dueAt.toISOString();
       if (u.description !== undefined) t.description = u.description;
@@ -964,11 +964,26 @@ describe('TaskCompletionFromSentHandler — fix round 1 (#2960)', () => {
     const before = { status: 'open', description: 'orig', dueAt: null, wakeAt: null };
     ctx.__mem.__values.set(
       COMPLETION_DIGEST_KEY,
-      JSON.stringify({ [T1]: { kind: 'change-undo', taskId: T1, taskTitle: 'x', note: 'first', before, after, n: 1, createdAt: new Date().toISOString() } }),
+      JSON.stringify({ [T1]: { kind: 'change-undo', taskId: T1, taskTitle: 'x', note: 'first', before, after, messageId: CHANGE.messageId, n: 1, createdAt: new Date().toISOString() } }),
     );
     queue(ctx, T1, { ...CHANGE, change: after });
     await handler.execute(ctx);
     expect(digestOf(ctx)[T1]).toMatchObject({ note: 'first', before, n: 1 });
+  });
+
+  it('a later send with an equal change snapshots the task afresh instead of reusing the older undo snapshot', async () => {
+    const ctx = makeCtx();
+    const after = { status: 'cancelled' as const };
+    ctx.__tasks[T1]!.owner = 'curia';
+    const before = { status: 'open', description: 'orig', dueAt: null, wakeAt: null };
+    ctx.__mem.__values.set(
+      COMPLETION_DIGEST_KEY,
+      JSON.stringify({ [T1]: { kind: 'change-undo', taskId: T1, taskTitle: 'x', note: 'first', before, after, messageId: 'm-earlier', n: 1, createdAt: new Date().toISOString() } }),
+    );
+    queue(ctx, T1, { ...CHANGE, change: after });
+    await handler.execute(ctx);
+    expect(digestOf(ctx)[T1]).toMatchObject({ messageId: CHANGE.messageId, before: { description: null } });
+    expect(digestOf(ctx)[T1].note).not.toBe('first');
   });
 
   it('withdraws the undo item of a change that hit a closed task', async () => {

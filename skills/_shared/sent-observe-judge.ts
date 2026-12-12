@@ -7,7 +7,7 @@
 // answers with list positions (S1, T3), never ids, so it can only pick from what it was shown.
 // Pure helpers here; the handler does the I/O and decides what to apply.
 
-/** Most sends judged per run. Past this, the rest wait for the next run. */
+/** Most sends judged per run. The oldest past this are skipped and never judged (counted in judge_skipped). */
 export const MAX_JUDGE_SENDS = 40;
 /** Sends per model call. A bad response loses only this chunk. */
 export const JUDGE_SEND_CHUNK = 8;
@@ -226,8 +226,12 @@ function parseChange(raw: unknown, owner: 'ceo' | 'curia'): TaskChange | 'inappl
   return droppedWake ? 'inapplicable' : null;
 }
 
+const ISO_WITH_OFFSET = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
+
 function toIso(value: unknown): string | null {
-  if (typeof value !== 'string') return null;
+  // Only a full timestamp with Z or an explicit offset: a date-only value would land at midnight UTC
+  // (the previous evening locally) and an offset-less one is read in the server's timezone.
+  if (typeof value !== 'string' || !ISO_WITH_OFFSET.test(value)) return null;
   const ms = Date.parse(value);
   return Number.isNaN(ms) ? null : new Date(ms).toISOString();
 }
