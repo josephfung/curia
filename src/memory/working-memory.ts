@@ -678,6 +678,9 @@ class PostgresBackend implements StorageBackend {
       // Subquery gets the most recent N active (non-archived) rows (newest first),
       // then the outer query reverses to chronological order for LLM context.
       // Archived rows are excluded — they're represented by the synthetic summary turn.
+      // The newest summary (role = 'system') is always included, even when it is older
+      // than the newest N rows: a capped read (voice reads 20) would otherwise drop the
+      // only record of the turns summarization archived (#2877).
       const result = await this.pool.query<{
         role: string;
         content: string;
@@ -685,13 +688,22 @@ class PostgresBackend implements StorageBackend {
         actions: string[] | null;
       }>(
         `SELECT role, content, injected_into_task_id, actions FROM (
-           SELECT role, content, injected_into_task_id, actions, created_at
-           FROM working_memory
-           WHERE conversation_id = $1
-             AND agent_id = $2
-             AND archived = false
-           ORDER BY created_at DESC
-           LIMIT $3
+           (SELECT id, role, content, injected_into_task_id, actions, created_at
+            FROM working_memory
+            WHERE conversation_id = $1
+              AND agent_id = $2
+              AND archived = false
+            ORDER BY created_at DESC
+            LIMIT $3)
+           UNION
+           (SELECT id, role, content, injected_into_task_id, actions, created_at
+            FROM working_memory
+            WHERE conversation_id = $1
+              AND agent_id = $2
+              AND archived = false
+              AND role = 'system'
+            ORDER BY created_at DESC
+            LIMIT 1)
          ) sub ORDER BY created_at ASC`,
         [conversationId, agentId, limit],
       );
@@ -853,11 +865,13 @@ class PostgresBackend implements StorageBackend {
     const { provider, model } = config;
 
     // Cheap pre-check, so a write under both triggers does not read every row's
-    // content. Characters / CHARS_PER_TOKEN plus one per row (ceil slack) is an
-    // upper bound on selectRowsToArchive's per-row estimate.
+    // content. Bytes / CHARS_PER_TOKEN plus two per row (ceil slack) is an upper
+    // bound on selectRowsToArchive's per-row estimate. octet_length, not length():
+    // Postgres counts code points but estimateTokens counts UTF-16 code units, and
+    // UTF-8 bytes are never fewer than either (an emoji is 4 bytes, 2 units, 1 point).
     const sizeResult = await this.pool.query<{ n: string; chars: string }>(
       `SELECT COUNT(*) AS n,
-              COALESCE(SUM(length(content) + COALESCE(length(array_to_string(actions, E'\\n')), 0)), 0) AS chars
+              COALESCE(SUM(octet_length(content) + COALESCE(octet_length(array_to_string(actions, E'\\n')), 0)), 0) AS chars
        FROM working_memory
        WHERE conversation_id = $1
          AND agent_id = $2

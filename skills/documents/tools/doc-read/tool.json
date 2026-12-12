@@ -1,6 +1,6 @@
 {
   "name": "doc-read",
-  "description": "Read a document from the OKF document workspace by path. Optionally pass `section` to read only a `##` heading's body — keeps per-burst context cost down. Or pass `offset`/`limit` to read a range of body lines, e.g. the rest of a long saved tool output. Returns full OKF markdown when neither is passed; `content` + `section_found` for a section; `content` + `total_lines` + `next_offset` for a range. Documents not found return `found: false`.",
+  "description": "Read a document from the OKF document workspace by path. Optionally pass `section` to read only a `##` heading's body — keeps per-burst context cost down. Or pass `offset`/`limit` to read a range of body lines, e.g. the rest of a long saved tool output. Returns full OKF markdown when neither is passed; `content` + `section_found` for a section; `content` + `total_lines` + `next_offset` for a range (a page stops near 32,000 characters; continue from `next_offset`). Documents not found return `found: false`.",
   "version": "0.1.0",
   "sensitivity": "normal",
   "action_risk": "none",

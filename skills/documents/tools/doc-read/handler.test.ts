@@ -129,6 +129,26 @@ describe('DocReadHandler', () => {
       expect(result.data).toMatchObject({ content: '', total_lines: 10, next_offset: null });
     });
 
+    it('cuts a page at the character cap and continues from the next unread line', async () => {
+      const long = Array.from({ length: 5 }, (_, i) => `${i}`.repeat(10_000)).join('\n');
+      const r = { read: vi.fn().mockResolvedValue(makeDoc({ body: long })) };
+      const result = await new DocReadHandler().execute(makeCtx({ path: '/p.md', offset: 1 }, makeRepo(r)));
+      if (!result.success) throw new Error(result.error);
+      const data = result.data as RangeData;
+      expect(data.content).toBe([0, 1, 2].map(i => `${i}`.repeat(10_000)).join('\n'));
+      expect(data.next_offset).toBe(4);
+    });
+
+    it('cuts a single oversized line, without splitting an emoji, and moves on to the next line', async () => {
+      const huge = 'a'.repeat(31_999) + '😀' + 'b'.repeat(1000);
+      const r = { read: vi.fn().mockResolvedValue(makeDoc({ body: `${huge}\nnext` })) };
+      const result = await new DocReadHandler().execute(makeCtx({ path: '/p.md', limit: 1 }, makeRepo(r)));
+      if (!result.success) throw new Error(result.error);
+      const data = result.data as RangeData & { line_truncated?: boolean };
+      expect(data.content).toBe('a'.repeat(31_999));
+      expect(data).toMatchObject({ line_truncated: true, next_offset: 2 });
+    });
+
     it('rejects section together with offset/limit', async () => {
       const result = await new DocReadHandler().execute(makeCtx({ path: '/p.md', section: 'Goal', limit: 5 }, repo()));
       expect(result.success).toBe(false);

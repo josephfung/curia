@@ -107,19 +107,47 @@ export interface LineRange {
 }
 
 /**
- * Lines `offset`..`offset + limit - 1` of `body`. `next_offset` is the line to
- * read next, or null when the range reaches the end of the body.
+ * Most characters one doc-read range returns. The execution layer replaces a result over
+ * 200,000 serialized characters with a truncated string, losing `next_offset` with it;
+ * 32,000 leaves room for JSON escaping (up to 6x for control characters) and metadata.
+ */
+export const MAX_RANGE_CHARS = 32_000;
+
+/**
+ * Lines `offset`..`offset + limit - 1` of `body`, cut short once the page reaches
+ * MAX_RANGE_CHARS. `next_offset` is the line to read next, or null when the range reaches
+ * the end of the body. A single line longer than the cap comes back cut, with
+ * `line_truncated: true`, and `next_offset` moves on to the line after it.
  */
 export function sliceLines(
   body: string,
   range: LineRange,
-): { content: string; total_lines: number; next_offset: number | null } {
+): { content: string; total_lines: number; next_offset: number | null; line_truncated?: true } {
   const lines = body.split('\n');
   const total = lines.length;
-  const start = (range.offset ?? 1) - 1;
-  const end = range.limit === undefined ? total : Math.min(total, start + range.limit);
-  const content = start < total ? lines.slice(start, end).join('\n') : '';
-  return { content, total_lines: total, next_offset: end < total ? end + 1 : null };
+  const start = Math.max(0, (range.offset ?? 1) - 1);
+  if (start >= total) return { content: '', total_lines: total, next_offset: null };
+  const wanted = range.limit === undefined ? total : Math.min(total, start + range.limit);
+
+  let end = start;
+  let chars = 0;
+  while (end < wanted) {
+    const cost = lines[end]!.length + (end > start ? 1 : 0);
+    if (end > start && chars + cost > MAX_RANGE_CHARS) break;
+    chars += cost;
+    end += 1;
+  }
+  let content = lines.slice(start, end).join('\n');
+  const next_offset = end < total ? end + 1 : null;
+  if (content.length > MAX_RANGE_CHARS) {
+    // Only the first line can exceed the cap. Don't cut a surrogate pair in half.
+    let cut = MAX_RANGE_CHARS;
+    const last = content.charCodeAt(cut - 1);
+    if (last >= 0xd800 && last <= 0xdbff) cut -= 1;
+    content = content.slice(0, cut);
+    return { content, total_lines: total, next_offset, line_truncated: true };
+  }
+  return { content, total_lines: total, next_offset };
 }
 
 export async function readDocument(
