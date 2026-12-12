@@ -89,18 +89,21 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
     };
 
     // The pending wake time of Curia's inbox follow-ups, read once and only when a change moves a wake
-    // (TaskRow has no wake field; the list row's nextWakeAt does). A failed lookup records no prior wake.
+    // (TaskRow has no wake field; the list row's nextWakeAt does). A failed or truncated lookup leaves the
+    // wake unknown: `wakeUnknown` says so, and a change that needs the prior wake is held, not recorded as none.
     let wakeByTask: Map<string, string | null> | undefined;
     let wakeLookupFailed = false;
+    let wakeLookupTruncated = false;
     const pendingWake = async (taskId: string): Promise<string | null> => {
       if (!wakeByTask) {
         wakeByTask = new Map();
         try {
-          const { tasks } = await taskRepo.listAllTasks({
+          const { tasks, truncated } = await taskRepo.listAllTasks({
             owner: 'curia',
             tag: 'inbox-follow-up',
             statuses: [...ACTIVE_TASK_STATUSES],
           });
+          wakeLookupTruncated = Boolean(truncated);
           for (const t of tasks) wakeByTask.set(t.id, isoOrNull(t.nextWakeAt));
         } catch (err) {
           wakeLookupFailed = true;
@@ -225,10 +228,11 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
         // Cancelling a Curia follow-up needs the wake too: undo reopens the task, and the snapshot is what
         // tells it whether to keep the revived wake or cancel it.
         const cancelsFollowUp = change.status === 'cancelled' && task.owner === 'curia';
-        const priorWake = change.wakeAt !== undefined || cancelsFollowUp ? await pendingWake(task.id) : null;
-        if (cancelsFollowUp && wakeLookupFailed) {
+        const needsWake = change.wakeAt !== undefined || cancelsFollowUp;
+        const priorWake = needsWake ? await pendingWake(task.id) : null;
+        if (needsWake && (wakeLookupFailed || (wakeLookupTruncated && !wakeByTask?.has(task.id)))) {
           // An unknown wake must not be recorded as none (undo would cancel the real one): retry next run.
-          ctx.log.warn({ taskId: task.id }, 'task-completion-from-sent: cancellation held, the pending wake is unknown');
+          ctx.log.warn({ taskId: task.id }, 'task-completion-from-sent: change held, the pending wake is unknown');
           skipped += 1;
           continue;
         }
