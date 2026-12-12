@@ -19,6 +19,7 @@ import cookie from '@fastify/cookie';
 import rateLimit from '@fastify/rate-limit';
 import type { EventBus } from '../../bus/bus.js';
 import type { OperatorSetting } from '../../settings/registry.js';
+import type { OperatorContactPort } from '../../contacts/operator-contact.js';
 import type { Logger } from '../../logger.js';
 import type { Pool } from 'pg';
 import type { AgentRegistry } from '../../agents/agent-registry.js';
@@ -196,7 +197,12 @@ export interface HttpAdapterConfig {
    * Keeps the gateway's cached operator address current after the console or Setup saves it
    * (#2710), so a later `database_unavailable` notice cannot reach a former operator.
    */
-  onOperatorChanged?: (operator: OperatorSetting | null) => void;
+  onOperatorChanged?: (operator: OperatorSetting | null, email?: string) => void;
+  /**
+   * Links the operator to a contact and enables diagnostics (operator conversations design §1).
+   * Without it, saving an operator in Setup or the console fails with a server error.
+   */
+  operatorContacts?: OperatorContactPort;
   /**
    * True when the process booted without a principal contact and is running in
    * setup-required mode (email + Signal adapters are skipped until restart).
@@ -532,6 +538,7 @@ export class HttpAdapter implements Channel {
         contactService: this.config.contactService,
         entityMemory: this.config.entityMemory,
         setupChecklist: this.config.setupChecklist,
+        ...(this.config.operatorContacts ? { operators: this.config.operatorContacts } : {}),
         // Keeps the gateway's cached operator address current (#2710).
         ...(this.config.onOperatorChanged ? { onOperatorChanged: this.config.onOperatorChanged } : {}),
       });
@@ -557,6 +564,7 @@ export class HttpAdapter implements Channel {
         sessions,
         pool: this.config.pool,
         logger,
+        ...(this.config.operatorContacts ? { operators: this.config.operatorContacts } : {}),
         ...(this.config.onOperatorChanged ? { onOperatorChanged: this.config.onOperatorChanged } : {}),
       });
     }

@@ -53,6 +53,21 @@ describe('linkOperatorContact', () => {
     expect(c.setTier).not.toHaveBeenCalled();
   });
 
+  it('refuses a contact carrying any principal marker, even without the system role', async () => {
+    for (const marker of [{ tier: 'principal' }, { kind: 'principal' }]) {
+      const c = contacts(resolved(marker));
+      expect(await linkOperatorContact({ contacts: c as never, logger: logger() }, INPUT)).toMatchObject({ ok: false, reason: 'is_principal' });
+    }
+  });
+
+  it('does not verify an inactive email identity', async () => {
+    const c = contacts(resolved({ verified: false }), [
+      { id: 'i-old', channel: 'email', channelIdentifier: 'avery@example.com', verified: false, status: 'inactive' },
+    ]);
+    await linkOperatorContact({ contacts: c as never, logger: logger() }, INPUT);
+    expect(c.verifyIdentity).not.toHaveBeenCalled();
+  });
+
   it('refuses a blocked contact', async () => {
     const c = contacts(resolved({ tier: 'blocked' }));
     const result = await linkOperatorContact({ contacts: c as never, logger: logger() }, INPUT);

@@ -1,0 +1,46 @@
+// When contact dedup folds the operator's contact into another, the operator reference follows
+// the surviving contact (operator conversations design §1), so the operator is still recognized
+// and notices still find them.
+import { describe, it, expect, vi } from 'vitest';
+import { handleOperatorMerge } from '../../../src/contacts/operator-merge-subscriber.js';
+
+const OPERATOR = '7b1f6c2e-3d4a-4e5b-8c6d-9e0f1a2b3c4d';
+const SURVIVOR = '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d';
+
+function deps(operatorId: string | undefined) {
+  const writes: unknown[] = [];
+  const client = {
+    query: vi.fn(async (sql: string, params?: unknown[]) => {
+      if (sql.includes('SELECT value FROM settings')) return { rows: operatorId ? [{ value: { contactId: operatorId } }] : [] };
+      if (sql.includes('INSERT INTO settings') && !sql.includes('settings_history')) writes.push(JSON.parse(String(params![1])));
+      return { rows: [] };
+    }),
+    release: vi.fn(),
+  };
+  const pool = { connect: vi.fn(async () => client), query: vi.fn(async () => ({ rows: [] })) };
+  const lookup = { contactId: vi.fn(async () => operatorId), remember: vi.fn(), email: vi.fn() };
+  const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
+  return { writes, lookup, d: { pool: pool as never, lookup, logger: logger as never } };
+}
+
+describe('handleOperatorMerge', () => {
+  it('moves the operator reference to the surviving contact', async () => {
+    const { writes, lookup, d } = deps(OPERATOR);
+    await handleOperatorMerge(d, { primaryContactId: SURVIVOR, secondaryContactId: OPERATOR });
+    expect(writes).toEqual([{ contactId: SURVIVOR }]);
+    expect(lookup.remember).toHaveBeenCalledWith({ contactId: SURVIVOR });
+  });
+
+  it('ignores a merge that does not involve the operator', async () => {
+    const { writes, lookup, d } = deps(OPERATOR);
+    await handleOperatorMerge(d, { primaryContactId: SURVIVOR, secondaryContactId: 'ffffffff-0000-4000-8000-000000000000' });
+    expect(writes).toEqual([]);
+    expect(lookup.remember).not.toHaveBeenCalled();
+  });
+
+  it('does nothing when the operator survived the merge', async () => {
+    const { writes, d } = deps(OPERATOR);
+    await handleOperatorMerge(d, { primaryContactId: OPERATOR, secondaryContactId: SURVIVOR });
+    expect(writes).toEqual([]);
+  });
+});

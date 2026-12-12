@@ -7,11 +7,16 @@
 //
 // The change history comes from `settings_history` (#2709), written in the same transaction as
 // every value.
+//
+// The setting references the operator's contact (operator conversations design §1): a save links
+// the typed name and email to a contact and stores `{ contactId }`, so the contact is the one
+// answer to "who is the operator?". Reads show the contact's name and verified address.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Pool } from 'pg';
 import type { Logger } from '../../../logger.js';
 import { InvalidSettingError, countSettingHistory, getSettingRecords, readSettingHistory, setSetting, clearSetting } from '../../../settings/store.js';
 import type { LegacyOperator, OperatorSetting } from '../../../settings/registry.js';
+import { UNWIRED_OPERATOR_CONTACTS, describeOperator, type OperatorContactPort } from '../../../contacts/operator-contact.js';
 import { SETTINGS, isLinkedOperator } from '../../../settings/registry.js';
 import { assertSecret, CONSOLE_RATE, type SessionStore } from '../session-auth.js';
 
@@ -24,12 +29,14 @@ export interface OperatorRouteOptions {
   sessions: SessionStore;
   pool: Pool;
   logger: Logger;
+  /** Links a typed name and email to a contact, and turns on diagnostics for a new operator. */
+  operators?: OperatorContactPort;
   /**
-   * Keep the gateway's cached operator address current (#2710). Called after a save or a clear,
-   * so a later failing database read cannot route a `database_unavailable` notice to whoever held
-   * the setting before.
+   * Keep the cached operator current (#2710). Called after a save or a clear, so a later failing
+   * database read cannot route a `database_unavailable` notice to whoever held the setting
+   * before, or keep recognizing them as the operator. `email` is the address just linked.
    */
-  onOperatorChanged?: (operator: OperatorSetting | null) => void;
+  onOperatorChanged?: (operator: OperatorSetting | null, email?: string) => void;
 }
 
 export async function operatorRoutes(
@@ -37,6 +44,7 @@ export async function operatorRoutes(
   options: OperatorRouteOptions,
 ): Promise<void> {
   const { webAppBootstrapSecret, sessions, pool, logger, onOperatorChanged } = options;
+  const operators = options.operators ?? UNWIRED_OPERATOR_CONTACTS;
 
   function requireAuth(request: FastifyRequest, reply: FastifyReply): boolean {
     return assertSecret(request, reply, webAppBootstrapSecret, sessions);
@@ -51,8 +59,9 @@ export async function operatorRoutes(
     if (!requireAuth(request, reply)) return;
     try {
       const record = (await getSettingRecords(pool, ['operator'], logger)).operator;
+      const described = record ? await describeOperator(pool, record.value) : null;
       return reply.send({
-        operator: record && !isLinkedOperator(record.value) ? { name: record.value.name, email: record.value.email } : null,
+        operator: described ? { name: described.name, email: described.email ?? '' } : null,
         updatedBy: record?.updatedBy ?? null,
       });
     } catch (err) {
@@ -84,14 +93,20 @@ export async function operatorRoutes(
     }
 
     try {
-      const operator = parsed.operator;
-      // An unchanged save writes nothing, so it adds no history row.
+      const typed = parsed.operator;
+      const linked = await operators.link(typed);
+      if (!linked.ok) return reply.status(400).send({ error: linked.message });
+      const operator: OperatorSetting = { contactId: linked.contactId };
+      // An unchanged save writes nothing, so it adds no history row, and does not re-enable
+      // diagnostics: a deliberate disable after the first link sticks.
       const current = (await getSettingRecords(pool, ['operator'], logger)).operator?.value;
-      const unchanged = current !== undefined && !isLinkedOperator(current)
-        && current.name === operator.name && current.email === operator.email;
-      if (!unchanged) await setSetting(pool, 'operator', operator, 'console', logger);
-      onOperatorChanged?.(operator);
-      return reply.send({ operator });
+      const unchanged = current !== undefined && isLinkedOperator(current) && current.contactId === linked.contactId;
+      if (!unchanged) {
+        await setSetting(pool, 'operator', operator, 'console', logger);
+        await operators.enableDiagnostics();
+      }
+      onOperatorChanged?.(operator, typed.email);
+      return reply.send({ operator: typed });
     } catch (err) {
       if (err instanceof InvalidSettingError) {
         return reply.status(400).send({ error: err.message });
@@ -115,13 +130,13 @@ export async function operatorRoutes(
       return reply.send({
         // Old and new both go through the registry's parser: a value written before a schema
         // change reads as unreadable, and the console shows that rather than trusting it.
-        history: history.map((row) => ({
+        history: await Promise.all(history.map(async (row) => ({
           id: row.id,
-          previous: describeOperatorValue(row.oldValue),
-          current: describeOperatorValue(row.newValue),
+          previous: await describeOperatorValue(pool, row.oldValue),
+          current: await describeOperatorValue(pool, row.newValue),
           changedBy: row.updatedBy,
           changedAt: row.changedAt.toISOString(),
-        })),
+        }))),
         total,
       });
     } catch (err) {
@@ -131,11 +146,19 @@ export async function operatorRoutes(
   });
 }
 
-/** A history value as the console shows it: the pair, cleared, or "unreadable". */
-function describeOperatorValue(raw: unknown): { name: string; email: string } | null | 'unreadable' {
+/**
+ * A history value as the console shows it: the pair, cleared, or "unreadable". A linked value
+ * shows the contact as it is now, or "Removed contact" when it no longer exists.
+ */
+async function describeOperatorValue(
+  db: Pool,
+  raw: unknown,
+): Promise<{ name: string; email: string } | null | 'unreadable'> {
   if (raw === null || raw === undefined) return null;
   const parsed = SETTINGS.operator.parse(raw);
-  return parsed.ok && !isLinkedOperator(parsed.value) ? parsed.value : 'unreadable';
+  if (!parsed.ok) return 'unreadable';
+  const described = await describeOperator(db, parsed.value);
+  return described ? { name: described.name, email: described.email ?? '' } : { name: 'Removed contact', email: '' };
 }
 
 function clampInt(value: unknown, fallback: number, min: number, max: number): number {

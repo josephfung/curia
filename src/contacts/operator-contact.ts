@@ -4,6 +4,8 @@
 // linkOperatorContact with the name and email someone typed on an authenticated page. The result
 // is the contact the `operator` setting references, so "who is the operator?" has one answer.
 import type { Logger } from '../logger.js';
+import { isLinkedOperator, type OperatorSetting } from '../settings/registry.js';
+import type { SettingsQueryable } from '../settings/store.js';
 import type { ContactService } from './contact-service.js';
 
 export type LinkOperatorResult =
@@ -46,7 +48,9 @@ export async function linkOperatorContact(
     return { ok: true, contactId: contact.id, created: true };
   }
 
-  if (match.systemRole === 'principal') {
+  // Any principal marker refuses, not just systemRole: the three are set together for the
+  // principal, and a row with only one of them is still not someone to make the operator.
+  if (match.systemRole === 'principal' || match.tier === 'principal' || match.kind === 'principal') {
     return { ok: false, reason: 'is_principal', message: 'That address is the principal\'s. Choose "Myself" instead.' };
   }
   if (match.tier === 'blocked') {
@@ -60,7 +64,7 @@ export async function linkOperatorContact(
   if (match.tier === 'unknown') await contacts.setTier(match.contactId, 'known');
   const identities = await contacts.getIdentitiesForContact(match.contactId);
   const unverified = identities.find(
-    (i) => i.channel === 'email' && i.channelIdentifier.toLowerCase() === email && !i.verified,
+    (i) => i.channel === 'email' && i.channelIdentifier.toLowerCase() === email && !i.verified && i.status === 'active',
   );
   if (unverified) await contacts.verifyIdentity(unverified.id);
   logger.info({ contactId: match.contactId, raisedTier: match.tier === 'unknown', verified: unverified !== undefined }, 'operator: linked an existing contact as the operator');
@@ -90,3 +94,56 @@ export async function enableOperatorDiagnostics(
     }
   }
 }
+
+/** What Setup and the console show for the operator: their name and notification address. */
+export interface OperatorDescription {
+  name: string;
+  /** Null when the contact has no verified, active email identity. */
+  email: string | null;
+}
+
+/**
+ * The operator's name and address, from either setting shape. A linked operator is read from the
+ * contacts tables directly (one query), so Setup's readers need only the settings connection.
+ * Returns null when the linked contact no longer exists.
+ */
+export async function describeOperator(
+  db: SettingsQueryable,
+  setting: OperatorSetting,
+): Promise<OperatorDescription | null> {
+  if (!isLinkedOperator(setting)) return { name: setting.name, email: setting.email };
+  const { rows } = await db.query(
+    `SELECT c.display_name,
+            (SELECT i.channel_identifier FROM contact_channel_identities i
+              WHERE i.contact_id = c.id AND i.channel = 'email' AND i.verified AND i.status = 'active'
+              ORDER BY i.created_at ASC LIMIT 1) AS email
+       FROM contacts c WHERE c.id = $1`,
+    [setting.contactId],
+  );
+  const row = rows[0];
+  if (!row) return null;
+  return { name: String(row['display_name']), email: typeof row['email'] === 'string' ? row['email'] : null };
+}
+
+/** The operator side of Setup and the console: link a typed name and email, then turn on diagnostics. */
+export interface OperatorContactPort {
+  link(input: { name: string; email: string }): Promise<LinkOperatorResult>;
+  enableDiagnostics(): Promise<void>;
+}
+
+export function createOperatorContactPort(deps: {
+  contacts: OperatorLinkContacts;
+  enable: (kind: 'agent' | 'skill', name: string) => Promise<unknown>;
+  logger: Logger;
+}): OperatorContactPort {
+  return {
+    link: (input) => linkOperatorContact({ contacts: deps.contacts, logger: deps.logger }, input),
+    enableDiagnostics: () => enableOperatorDiagnostics(deps.enable, deps.logger),
+  };
+}
+
+/** Stands in when no operator port is wired (tests, partial boots): a save fails loudly, never half-links. */
+export const UNWIRED_OPERATOR_CONTACTS: OperatorContactPort = {
+  link: async () => { throw new Error('operator linking is not wired'); },
+  enableDiagnostics: async () => { throw new Error('operator linking is not wired'); },
+};

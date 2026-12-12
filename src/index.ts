@@ -276,6 +276,10 @@ import { isTriageHeld } from './onboarding/triage-hold.js';
 import { OnboardingService } from './onboarding/onboarding-service.js';
 import { OnboardingSubscribers } from './onboarding/subscribers.js';
 import { createOperatorLookup } from './notifications/operator-setting.js';
+import { createOperatorContactPort } from './contacts/operator-contact.js';
+import { linkLegacyOperatorAtBoot } from './contacts/operator-boot-link.js';
+import { subscribeOperatorMerge } from './contacts/operator-merge-subscriber.js';
+
 import { createOperatorNotifier } from './onboarding/notify-operator.js';
 import { isNextSessionBooked, OnboardingWatcher } from './onboarding/watcher.js';
 import { readCurrentInvitationTiming } from './channels/http/pairing-invitations.js';
@@ -334,6 +338,9 @@ import { HealthService } from './health/health-service.js';
 import { checkSpeech } from './health/health-checks.js';
 import { CanarySchedule } from './health/canary-schedule.js';
 import { MailboxOutageNotifier } from './health/mailbox-outage-notifier.js';
+
+/** The registry actor when linking an operator turns on diagnostics. */
+const OPERATOR_LINK_ACTOR = 'operator-link';
 
 async function main(): Promise<void> {
   // Captured at the very start of main() so the wizard's post-setup polling
@@ -1642,6 +1649,29 @@ async function main(): Promise<void> {
     logger.fatal({ err }, 'Failed to read config/registry-defaults.yaml');
     process.exit(1);
   }
+
+  // An install set up before the operator was a contact holds { name, email }: link it once,
+  // before the registries reconcile, so diagnostics (enabled by the link) loads on this boot.
+  // Non-fatal: until it succeeds, notices still reach the stored address and nobody is treated
+  // as the operator. It retries on the next boot.
+  try {
+    await linkLegacyOperatorAtBoot({
+      pool,
+      operators: createOperatorContactPort({
+        contacts: contactService,
+        enable: async (kind, name) => {
+          const repo = kind === 'agent' ? agentRegistryRepo : skillRegistryRepo;
+          return (await repo.installAndEnable(name, OPERATOR_LINK_ACTOR)) ?? repo.enable(name, OPERATOR_LINK_ACTOR);
+        },
+        logger,
+      }),
+      lookup: operatorLookup,
+      logger,
+    });
+  } catch (err) {
+    logger.error({ err }, 'operator: linking the operator to a contact failed at boot; it retries on the next boot');
+  }
+  subscribeOperatorMerge(bus, { pool, lookup: operatorLookup, logger });
 
   // A Tavily key saved under the old checklist name reaches web-search on this boot (#2409).
   // Non-fatal: a vault hiccup leaves the old key unused (#2445), not Curia down.
@@ -4658,8 +4688,15 @@ async function main(): Promise<void> {
     mcpRegistryService,
     secretsService,
     secretCaptureService,
-    // Keep the gateway's cached operator address current after a console or Setup save (#2710).
-    onOperatorChanged: (operator) => operatorLookup.remember(operator),
+    // Keep the cached operator current after a console or Setup save (#2710).
+    onOperatorChanged: (operator, email) => operatorLookup.remember(operator, email),
+    // Setup and the console link the operator to a contact and turn on diagnostics, which loads
+    // at the next restart (agents load at boot).
+    operatorContacts: createOperatorContactPort({
+      contacts: contactService,
+      enable: (kind, name) => registryService.installAndEnable(kind, name, OPERATOR_LINK_ACTOR),
+      logger,
+    }),
     mailboxSignIn: {
       service: mailboxSignInService,
       readiness: nylasSignInReadiness,
