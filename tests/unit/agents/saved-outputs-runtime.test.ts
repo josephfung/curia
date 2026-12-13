@@ -65,8 +65,10 @@ async function runTurn(
     content: 'What was the revenue figure on slide 12?',
     parentEventId: 'parent-saved',
   }));
-  const messages = (llm.chat.mock.calls[0]?.[0] as { messages: Message[] }).messages;
-  return { messages, budgets, listRecentMetadataByPrefix };
+  const firstCall = llm.chat.mock.calls[0]?.[0] as { messages: Message[]; tools?: ToolDefinition[] };
+  const messages = firstCall.messages;
+  const toolNames = llm.chat.mock.calls.map(c => ((c[0] as { tools?: ToolDefinition[] }).tools ?? []).map(t => t.name));
+  return { messages, budgets, listRecentMetadataByPrefix, toolNames };
 }
 
 describe('saved-outputs block in the runtime (#2877)', () => {
@@ -95,6 +97,95 @@ describe('saved-outputs block in the runtime (#2877)', () => {
     const { messages } = await runTurn([], { executionLayer, skillList: [{ name: 'documents', description: 'Docs' }] });
     expect(executionLayer.resolveSkillActivationForAgent).toHaveBeenCalledWith('documents', 'coordinator');
     expect(messages.some(m => typeof m.content === 'string' && m.content.startsWith(SAVED_OUTPUTS_HEADING))).toBe(true);
+  });
+
+  it('offers doc-read to the provider when the listing loads it on demand', async () => {
+    const executionLayer = {
+      resolveSkillActivationForAgent: vi.fn(() => ({
+        skill: 'documents', tools: ['doc-write', 'doc-read'], instructions: 'RULES', references: [], assets: [],
+      })),
+      getToolDefinitions: vi.fn((names: string[]) => names.map(name => ({ ...DOC_READ, name }))),
+    };
+    const { toolNames, messages } = await runTurn([], { executionLayer, skillList: [{ name: 'documents', description: 'Docs' }] });
+    // Only the read tool: the write tools and the bundle's instructions are not loaded for a pointer.
+    expect(toolNames[0]).toEqual(['doc-read']);
+    expect(executionLayer.getToolDefinitions).toHaveBeenCalledWith(['doc-read']);
+    expect(messages.some(m => typeof m.content === 'string' && m.content.includes('RULES'))).toBe(false);
+  });
+
+  describe('a large tool output saved mid-turn', () => {
+    const DOWNLOAD = { ...DOC_READ, name: 'ceo-inbox-download-attachment' };
+
+    async function runToolTurn(opts: { toolAllowlist?: string[] }) {
+      const logger = createLogger('error');
+      const bus = new EventBus(logger);
+      bus.subscribe('agent.response', 'dispatch', () => {});
+      let call = 0;
+      const toolNames: string[][] = [];
+      const usage = { inputTokens: 10, outputTokens: 5, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 };
+      const provenance = { requestedModel: 'mock-model', actualModel: 'mock-model', providerRequestId: 'msg_mock' };
+      const llm: LLMProvider = {
+        id: 'mock',
+        chat: async (params) => {
+          call += 1;
+          toolNames.push((params.tools ?? []).map(t => t.name));
+          if (call === 1) {
+            return { type: 'tool_use' as const, toolCalls: [{ id: 'c1', name: DOWNLOAD.name, input: {} }], usage, provenance };
+          }
+          return { type: 'text' as const, content: 'Done.', usage, provenance };
+        },
+      };
+      let canRead: boolean | undefined;
+      const invoke = vi.fn(async (_n: string, _i: unknown, _c: unknown, options: { canReadSavedOutputs?: boolean; onOutputSaved?: () => Promise<void> }) => {
+        canRead = options.canReadSavedOutputs;
+        if (options.canReadSavedOutputs) await options.onOutputSaved?.();
+        return { success: true as const, data: 'saved pointer' };
+      });
+      const executionLayer = {
+        invoke,
+        resolveSkillActivationForAgent: vi.fn(() => ({
+          skill: 'documents', tools: ['doc-read'], instructions: '', references: [], assets: [],
+        })),
+        getToolDefinitions: vi.fn((names: string[]) => names.map(name => ({ ...DOC_READ, name }))),
+      };
+      const runtime = new AgentRuntime({
+        agentId: 'coordinator',
+        systemPrompt: 'You are helpful.',
+        provider: llm,
+        resolvedModel: 'mock-model',
+        bus,
+        logger,
+        memory: WorkingMemory.createInMemory(),
+        skillToolDefs: [DOWNLOAD],
+        executionLayer: executionLayer as never,
+        skillList: [{ name: 'documents', description: 'Docs' }],
+        workingDocsRepo: { listRecentMetadataByPrefix: vi.fn(async () => []) } as unknown as WorkingDocsRepo,
+      });
+      runtime.register();
+      await bus.publish('dispatch', createAgentTask({
+        agentId: 'coordinator',
+        conversationId: CONV,
+        channelId: 'email',
+        senderId: 'principal@example.com',
+        content: 'Open the attachment.',
+        parentEventId: 'parent-mid',
+        ...(opts.toolAllowlist ? { toolAllowlist: opts.toolAllowlist } : {}),
+      }));
+      return { toolNames, canRead };
+    }
+
+    it('lets the agent read it back and gives the next round doc-read', async () => {
+      const { toolNames, canRead } = await runToolTurn({});
+      expect(canRead).toBe(true);
+      expect(toolNames[0]).not.toContain('doc-read');
+      expect(toolNames[1]).toContain('doc-read');
+    });
+
+    it('does not offer saving or activate anything under a tool allowlist', async () => {
+      const { toolNames, canRead } = await runToolTurn({ toolAllowlist: ['ceo-inbox-download-attachment'] });
+      expect(canRead).toBe(false);
+      expect(toolNames.flat()).not.toContain('doc-read');
+    });
   });
 
   it('does not load documents for an agent that does not list the bundle', async () => {

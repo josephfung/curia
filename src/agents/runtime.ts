@@ -783,6 +783,22 @@ export class AgentRuntime {
     return !('error' in executionLayer.resolveSkillActivationForAgent(DOCUMENTS_SKILL_NAME, agentId));
   }
 
+  /**
+   * Add only the doc-read tool definition for a saved-output pointer (#2877). The rest of the
+   * documents bundle (write tools, SKILL.md rules) is not loaded: reading needs none of it.
+   */
+  private addDocReadTool(workingToolDefs: ToolDefinition[], skipMessage: string): void {
+    const { executionLayer, agentId, logger } = this.config;
+    if (!executionLayer || workingToolDefs.some((t) => t.name === 'doc-read')) return;
+    const resolved = executionLayer.resolveSkillActivationForAgent(DOCUMENTS_SKILL_NAME, agentId);
+    if ('error' in resolved) {
+      logger.warn({ agentId, skill: DOCUMENTS_SKILL_NAME, error: resolved.error }, skipMessage);
+      return;
+    }
+    if (!resolved.tools.includes('doc-read')) return;
+    workingToolDefs.push(...executionLayer.getToolDefinitions(['doc-read']));
+  }
+
   /** Apply one activation protocol into tools + append-only tool_result content. */
   private applySkillActivationToTurn(
     activation: SkillActivationResult,
@@ -2228,16 +2244,10 @@ export class AgentRuntime {
           'Failed to load saved tool outputs — this turn does not list them',
         );
       }
-      // The list points at doc-read: load the documents bundle first when it is not there yet.
+      // The list points at doc-read: add that tool first when it is not there yet.
       if (savedBlock && !workingToolDefs?.some((t) => t.name === 'doc-read')) {
         if (!workingToolDefs) workingToolDefs = [];
-        await this.preActivateSkills(
-          [DOCUMENTS_SKILL_NAME],
-          workingToolDefs,
-          'Documents bundle could not be loaded for saved outputs',
-          'trigger',
-          preActCtx,
-        );
+        this.addDocReadTool(workingToolDefs, 'doc-read could not be loaded for saved outputs');
         if (!workingToolDefs.some((t) => t.name === 'doc-read')) savedBlock = null;
       }
       if (savedBlock && ctxBudget.allocate(SAVED_OUTPUTS_TIER, [{ role: 'system', content: savedBlock }])) {
@@ -3299,16 +3309,10 @@ export class AgentRuntime {
             taskMetadata: taskEvent.payload.metadata,
             // Large outputs are saved and pointed at only when this agent can read them back (#2877).
             canReadSavedOutputs: hasDocRead || (!toolAllowlist && this.canLoadDocumentsBundle()),
-            // A save the agent cannot read back yet loads the documents bundle before the model sees the pointer.
+            // A save the agent cannot read back yet gets doc-read before the model sees the pointer.
             onOutputSaved: async () => {
-              if (!workingToolDefs || workingToolDefs.some((t) => t.name === 'doc-read')) return;
-              await this.preActivateSkills(
-                [DOCUMENTS_SKILL_NAME],
-                workingToolDefs,
-                'Documents bundle could not be loaded for a saved output',
-                'trigger',
-                preActCtx,
-              );
+              if (!workingToolDefs) return;
+              this.addDocReadTool(workingToolDefs, 'doc-read could not be loaded for a saved output');
             },
             liveTurn: turnState.liveTurn,
             ...(turnState.liveTurnGrantId !== undefined ? { liveTurnGrantId: turnState.liveTurnGrantId } : {}),
