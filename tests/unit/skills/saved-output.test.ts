@@ -170,11 +170,11 @@ describe('saved tool outputs (#2877)', () => {
   it('a doc-read of one line longer than the head still advances', () => {
     const long = 'w '.repeat(300); // 600 chars on one line, then more lines
     const first = documentHeadWithPointer({ path: '/p.md', body: `${long}\nnext line`, total_lines: 2 }, undefined, 100, 1_000) as {
-      head: string; document_pointer: { next_offset: number };
+      head: string; document_pointer: { next_offset?: number };
     };
-    // The wider cut holds both lines whole, so the cursor moves past them.
+    // The wider cut holds both lines whole: nothing remains, so no cursor is offered.
     expect(first.head).toBe(`${long}\nnext line`);
-    expect(first.document_pointer.next_offset).toBe(3);
+    expect(first.document_pointer.next_offset).toBeUndefined();
     const tooLong = documentHeadWithPointer({ path: '/p.md', content: long, total_lines: 5 }, 3, 100, 200) as {
       head: string; document_pointer: { next_offset: number; note: string };
     };
@@ -187,10 +187,12 @@ describe('saved tool outputs (#2877)', () => {
     };
     expect(whole.head).toBe(long);
     expect(whole.document_pointer.next_offset).toBe(4);
-    const wholeBody = documentHeadWithPointer({ path: '/p.md', body: long, total_lines: 1 }, undefined, 100, 1_000) as {
-      document_pointer: { next_offset: number };
-    };
-    expect(wholeBody.document_pointer.next_offset).toBe(2);
+    const wholeBody = documentHeadWithPointer(
+      { path: '/p.md', body: long, total_lines: 1, version: 7, section_versions: { a: 2 }, type: 'note' }, undefined, 100, 1_000,
+    ) as { document_pointer: { next_offset?: number }; version: number; section_versions: unknown; type: string };
+    // Nothing remains to continue from, and the version doc-write needs survives the preview.
+    expect(wholeBody.document_pointer.next_offset).toBeUndefined();
+    expect(wholeBody).toMatchObject({ version: 7, section_versions: { a: 2 }, type: 'note' });
   });
 
   it('caps the saved copy and says so', async () => {

@@ -986,6 +986,21 @@ describe('ExecutionLayer', () => {
       expect(create).not.toHaveBeenCalled();
     });
 
+    it('keeps a whole doc-read whole once its duplicate okf copy is dropped, and keeps version on a preview', async () => {
+      const small = 'ab '.repeat(230);
+      const big = Array.from({ length: 400 }, (_, i) => `line ${i + 1}`).join('\n');
+      let data: Record<string, unknown> = { found: true, path: '/p.md', version: 4, body: small, okf: small };
+      registry.register(makeManifest({ name: 'doc-read' }), { execute: async () => ({ success: true, data }) });
+      const fits = await layer(makeDocsRepo()).invoke('doc-read', { path: '/p.md' }, undefined, readable);
+      if (!fits.success) throw new Error(fits.error);
+      expect(fits.data).toEqual({ found: true, path: '/p.md', version: 4, body: small });
+
+      data = { found: true, path: '/p.md', version: 9, section_versions: { s: 1 }, body: big, okf: big };
+      const preview = await layer(makeDocsRepo()).invoke('doc-read', { path: '/p.md' }, undefined, readable);
+      if (!preview.success) throw new Error(preview.error);
+      expect(preview.data).toMatchObject({ version: 9, section_versions: { s: 1 }, document_pointer: { path: '/p.md' } });
+    });
+
     it('falls back to the size cut with a warn when saving fails, and the call still succeeds', async () => {
       const warn = vi.fn();
       const spyLogger = { ...logger, warn, child: () => ({ ...logger, warn, child: () => logger }) } as unknown as typeof logger;

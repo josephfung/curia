@@ -991,6 +991,12 @@ export class ExecutionLayer {
     if (isDocRead) {
       if (inline.length <= inlineMax) return sanitized;
       const fields = (sanitized !== null && typeof sanitized === 'object' ? sanitized : {}) as Record<string, unknown>;
+      // A whole-body read repeats the body in `okf`; without that copy the document may fit,
+      // and the agent keeps the `version` doc-write needs.
+      if (typeof fields['body'] === 'string' && 'okf' in fields) {
+        const { okf: _okf, ...lean } = fields;
+        if (JSON.stringify(lean).length <= inlineMax) return lean;
+      }
       const inputOffset = (input as { offset?: unknown } | null)?.offset;
       full.data = sanitized;
       return documentHeadWithPointer(fields, typeof inputOffset === 'number' ? inputOffset : undefined, inlineMax, this.skillOutputMaxLength);

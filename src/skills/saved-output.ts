@@ -78,6 +78,9 @@ const POINTER_ROOM_CHARS = 1_000;
 /** Room kept for an object preview's pointer and copied fields (agent, sent, response, ...). */
 const PREVIEW_ROOM_CHARS = 10_000;
 
+/** Largest doc-read metadata field (version, section_versions, frontmatter) copied onto a preview. */
+const PREVIEW_METADATA_MAX_CHARS = 1_500;
+
 /** Indentation and markers YAML adds to a wrapped line. */
 const YAML_INDENT_SLACK = 100;
 
@@ -439,16 +442,28 @@ export function documentHeadWithPointer(
   const lineCut = firstLineTooLong && headLines === 1 && head.length < text.length;
   // The widened head can hold the whole text: its last line is complete, so continue past it.
   const allShown = head.length >= text.length;
-  const nextOffset = isSection ? undefined : start + (lineCut ? 1 : allShown ? headLines : headLines - 1);
+  // A whole-body read whose head holds everything has nothing left to continue.
+  const nothingLeft = allShown && typeof fields['body'] === 'string';
+  const nextOffset = isSection || nothingLeft ? undefined : start + (lineCut ? 1 : allShown ? headLines : headLines - 1);
+  // doc-write's append and replace modes need `expected_version` from this read, so the small
+  // metadata survives the cut. Frontmatter is copied only when it is bounded.
+  const metadata: Record<string, unknown> = {};
+  for (const key of ['version', 'section_versions', 'type', 'updated_at', 'frontmatter']) {
+    const value = fields[key];
+    if (value !== undefined && JSON.stringify(value).length <= PREVIEW_METADATA_MAX_CHARS) metadata[key] = value;
+  }
   return {
     found: true,
+    ...metadata,
     document_pointer: {
       path,
       ...(bodyLines !== undefined ? { total_lines: bodyLines } : {}),
       ...(nextOffset !== undefined ? { next_offset: nextOffset } : {}),
       note: nextOffset !== undefined
         ? `head holds the first ${head.length} characters${lineCut ? ' of one very long line; the rest of that line is not shown (doc-search can find text in it)' : ''}. Continue with doc-read offset ${nextOffset} and a smaller limit, not the whole document again.`
-        : `head holds the first ${head.length} characters of the section. Read the rest with doc-read offset/limit over the body.`,
+        : nothingLeft
+          ? `head holds the whole body (${head.length} characters); version and metadata are kept alongside it.`
+          : `head holds the first ${head.length} characters of the section. Read the rest with doc-read offset/limit over the body.`,
     },
     head,
   };
