@@ -3,7 +3,7 @@
   "description": "Poll the principal's Sent folder since a stored watermark, match new sends to Curia draft snapshots, have a judge decide which of the principal's active tasks and Curia's inbox follow-ups each send finished or changed, queue those for task-completion-from-sent, append evidence to OKF, and advance the watermark. Read-only against Nylas; never drafts or archives. Do not fold into triage.",
   "version": "0.3.2",
   "sensitivity": "normal",
-  "action_risk": "none",
+  "action_risk": "low",
   "inputs": {
     "force": "boolean? (when true, ignore the idle backoff gate — tests / manual runs)",
     "mailbox": "string? (Mailbox id. Omit unless the principal named an account; Curia finds the right one.)"

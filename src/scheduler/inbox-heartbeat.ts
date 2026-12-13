@@ -104,7 +104,7 @@ export interface InboxHeartbeatOptions {
    * slot). `backfillActive` means the history backfill is still draining, so the pass is not
    * recorded and runs again next tick. Absent: no sent passes.
    */
-  runSentPass?: (mailboxId: string) => Promise<{ ok: boolean; backfillActive: boolean }>;
+  runSentPass?: (mailboxId: string) => Promise<{ ok: boolean; backfillActive: boolean; skipped?: boolean }>;
   /**
    * Completes the tasks the observers queued; called once after all due mailboxes were observed,
    * and only when at least one observe succeeded (#2960). Its failures are its own to log.
@@ -455,10 +455,14 @@ export class InboxHeartbeat {
       try {
         const r = await run(id);
         backfillActive = r.backfillActive;
-        if (!r.ok) {
-          this.o.logger.error({ mailboxId: id }, 'InboxHeartbeat: the sent-mail pass reported a failure; retrying at the mailbox\'s next sent-pass slot');
-        } else {
-          anyObserved = true;
+        // skipped: the autonomy gate refused the pass (restricted mode). Not a failure: the run
+        // already logged it at info, and the slot is recorded below so Sent is not re-polled every tick.
+        if (!r.skipped) {
+          if (!r.ok) {
+            this.o.logger.error({ mailboxId: id }, 'InboxHeartbeat: the sent-mail pass reported a failure; retrying at the mailbox\'s next sent-pass slot');
+          } else {
+            anyObserved = true;
+          }
         }
       } catch (err) {
         // Grant-safe: SDK errors can carry the grant id (R20).

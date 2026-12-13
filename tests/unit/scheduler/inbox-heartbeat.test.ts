@@ -640,6 +640,18 @@ describe('InboxHeartbeat sent pass', () => {
     expect(never).not.toHaveBeenCalled();
   });
 
+  it('treats an autonomy-refused pass as skipped: no error, slot recorded, no completion, no re-poll next tick', async () => {
+    const skipped = vi.fn<Pass>(async () => ({ ok: false, backfillActive: false, skipped: true }));
+    const completion = vi.fn(async () => undefined);
+    const t = make({ hasUnread: vi.fn(async () => false), extra: { runSentPass: skipped, runSentCompletion: completion } });
+    await t.hb.tick(NOW);
+    expect(t.log.error).not.toHaveBeenCalled();
+    expect(await t.state.lastSentPassAt('work')).toEqual(NOW);
+    expect(completion).not.toHaveBeenCalled();
+    await t.hb.tick(new Date(NOW.getTime() + 15 * 60_000));
+    expect(skipped).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps the tick result unchanged (woke) and runs the pass after the inbound work', async () => {
     const order: string[] = [];
     const runSentPass = vi.fn<Pass>(async () => { order.push('sent'); return { ok: true, backfillActive: false }; });

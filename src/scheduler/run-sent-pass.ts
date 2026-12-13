@@ -19,15 +19,25 @@ function logFailure(logger: Logger, tool: string, result: Extract<ToolResult, { 
   logger.error({ mailboxId, tool, errorType: result.errorType, gate: result.gate }, 'InboxHeartbeat: a sent-pass skill failed');
 }
 
+// Restricted mode (autonomy < 60) or a score under the skill's threshold: Gate A/B refuses the
+// call on every attempt. That is a policy state, not a failure, so it is logged without an error.
+function isAutonomyRefusal(result: Extract<ToolResult, { success: false }>): boolean {
+  return result.gate === 'autonomy';
+}
+
 export function makeRunSentPass(
   executionLayer: Pick<ExecutionLayer, 'invoke'>,
   logger: Logger,
-): (mailboxId: string) => Promise<{ ok: boolean; backfillActive: boolean }> {
+): (mailboxId: string) => Promise<{ ok: boolean; backfillActive: boolean; skipped?: boolean }> {
   return async (mailboxId) => {
     // force: the heartbeat's cadence sets the polling rate, so the observer's own 2-hour idle
     // backoff must not skip a slot after an empty poll. A poll with no new mail makes no model call.
     const observed = await executionLayer.invoke('ceo-inbox-sent-observe', { mailbox: mailboxId, force: true }, SYSTEM_CALLER, INVOKE_OPTIONS);
     if (!observed.success) {
+      if (isAutonomyRefusal(observed)) {
+        logger.info({ mailboxId, tool: 'ceo-inbox-sent-observe' }, 'InboxHeartbeat: the sent pass was refused by the autonomy gate; skipped until the next sent-pass slot');
+        return { ok: false, backfillActive: false, skipped: true };
+      }
       logFailure(logger, 'ceo-inbox-sent-observe', observed, mailboxId);
       return { ok: false, backfillActive: false };
     }
@@ -49,6 +59,11 @@ export function makeRunSentCompletion(
     const completed = await executionLayer.invoke('task-completion-from-sent', {}, SYSTEM_CALLER, INVOKE_OPTIONS);
     // Not a failed pass: in restricted mode (autonomy < 60) Gate A refuses this skill on every
     // call. The queued candidates persist and are retried on the next pass.
-    if (!completed.success) logFailure(logger, 'task-completion-from-sent', completed);
+    if (completed.success) return;
+    if (isAutonomyRefusal(completed)) {
+      logger.info({ tool: 'task-completion-from-sent' }, 'InboxHeartbeat: sent-mail task completion was refused by the autonomy gate; candidates stay queued');
+      return;
+    }
+    logFailure(logger, 'task-completion-from-sent', completed);
   };
 }

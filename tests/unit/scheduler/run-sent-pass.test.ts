@@ -5,10 +5,11 @@ import type { Logger } from '../../../src/logger.js';
 function setup(results: Record<string, unknown>) {
   const invoke = vi.fn(async (tool: string, _input?: unknown, _caller?: unknown, _opts?: unknown) => results[tool]);
   const error = vi.fn();
-  const logger = { error } as unknown as Logger;
+  const info = vi.fn();
+  const logger = { error, info } as unknown as Logger;
   const run = makeRunSentPass({ invoke } as never, logger);
   const complete = makeRunSentCompletion({ invoke } as never, logger);
-  return { invoke, error, run, complete };
+  return { invoke, error, info, run, complete };
 }
 
 // wakeContext: execution.ts fails closed on an unreadable autonomy score for a woken task (#1125).
@@ -37,6 +38,25 @@ describe('makeRunSentPass (#2960)', () => {
     expect(error).toHaveBeenCalledTimes(1);
     expect(error.mock.calls[0]![0]).toEqual({ mailboxId: 'mb1', tool: 'ceo-inbox-sent-observe', errorType: 'permanent', gate: undefined });
     expect(JSON.stringify(error.mock.calls)).not.toContain('Jane');
+  });
+});
+
+describe('autonomy gate refusal (restricted mode)', () => {
+  const refused = { success: false, error: 'Tool blocked — autonomy score is 40', gate: 'autonomy' };
+
+  it('reports the observe as skipped, logging at info and never as an error', async () => {
+    const { error, info, run } = setup({ 'ceo-inbox-sent-observe': refused });
+    expect(await run('mb1')).toEqual({ ok: false, backfillActive: false, skipped: true });
+    expect(error).not.toHaveBeenCalled();
+    expect(info).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(info.mock.calls)).not.toContain('score is 40');
+  });
+
+  it('logs a refused completion at info, not as an error', async () => {
+    const { error, info, complete } = setup({ 'task-completion-from-sent': refused });
+    await expect(complete()).resolves.toBeUndefined();
+    expect(error).not.toHaveBeenCalled();
+    expect(info).toHaveBeenCalledTimes(1);
   });
 });
 
