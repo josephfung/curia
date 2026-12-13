@@ -118,6 +118,8 @@ Measured on 2026-11-16 on a Hetzner cpx22 (2 shared AMD EPYC-Genoa vCPU, 3,814 M
 
 Against the ~100 MB memory budget: at rest the Curia container grows +68.9 to +70.7 MiB, inside it. The boot peak grows +71.8 MiB in the stock configuration but +104.0 MiB with only postgres and curia running, marginally over. A one-off command run inside the container that loads the model itself (here `scripts/bundled-embedder-smoke.ts`, a separate tsx process of about 176–210 MiB RSS) raises container memory transiently, by +154.8 MiB at its peak in the light-use run. The app process itself did not grow. Image growth is over the ~70 MB budget: by about 53 MB unpacked on amd64 and about 8 MB on arm64. The weights are 23.7 MB and the kept runtime binaries are 46 MB (amd64) or about 24 MB (arm64), but they ship twice. The pre-existing `chown -R curia:curia /app` layer copies every file under `/app` again, including all of `node_modules` (about 600 MB before this change, 648 MB after, measured in the amd64 image), which is the real cause of the image's size. Fixing that layer touches the #1758 store contract and is a separate follow-up. The maintainer accepted the image and boot-peak overage on 2026-11-15, with the `chown -R` layer fix tracked in #2631.
 
+**Update (#2631, 2026-12-13).** The `chown -R` layer is gone: files under `/app` are owned by `curia` in the layer that writes them (`COPY --chown`, and a chown inside the install RUNs), so `node_modules` and the kept binary ship once. The amd64 image's `.Size` (classic overlay2 store, so unpacked) went from 3,300,686,700 to 2,619,771,561 bytes, 680.9 MB smaller. That is far more than the embedder added, so the image is now well below its size before this ADR. The owner and mode of every path under `/app` are unchanged.
+
 ## Consequences
 
 - A fresh install, or one whose graph is empty, has a working knowledge graph with only an Anthropic key, with no network call for embeddings and no extra container. The sensitivity classifier and the setup wizard come with it.
@@ -138,4 +140,4 @@ Known limits:
 - **Sibling checkpoints are unmeasured.** A fine-tune or a sibling version served under the same model name could score between 0.9 and 0.98 and read as `weights_shifted` rather than `weights_changed`. It still shows in health.
 - **The guard's year rule.** A bare 4-digit id between 1900 and 2099 counts as a year, and years yield when the two labels share a stronger token. Two labels that carry the same date and differ only in such an id (two ticket numbers in that range) are therefore not blocked, and are left to the score.
 - **The guard reads a phone number with and without a `+1` country code as different.** That errs safe (a duplicate, not a wrong merge).
-- **Image size** is over budget until the `chown -R` layer is fixed (#2631), as above.
+- **Image size** was over budget until the `chown -R` layer was fixed (#2631); the fix took 680.9 MB off the amd64 image, as above.
