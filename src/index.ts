@@ -67,7 +67,7 @@ import {
   DELEGATE_DEFAULT_TIMEOUT_FLOOR_MS,
   isDelegateDefaultBelowFloor,
 } from './agents/delegate-timeout.js';
-import { WorkingMemory } from './memory/working-memory.js';
+import { DEFAULT_SUMMARIZATION_LIMITS, staleSummarizationKeys, WorkingMemory } from './memory/working-memory.js';
 import { sharedIdentifierSourceIndex } from './agents/identifier-source-index.js';
 import { recordAgentInputBeforeCall, recordSourceAfterCall, type ProvenanceRecording } from './agents/provenance-recording.js';
 import { createIdentifierSources } from './agents/identifier-sources.js';
@@ -718,6 +718,14 @@ async function main(): Promise<void> {
   // for summarization — it's a medium-complexity task that doesn't need the full
   // flagship model but benefits from better instruction-following than a fast tier.
   const summarizationModel = modelRouter.resolve('standard').model;
+  const staleKeys = staleSummarizationKeys(summarizationCfg);
+  if (staleKeys.length > 0) {
+    // Row-count keys were replaced by token keys in #2877; a stale override must not pass silently.
+    logger.warn(
+      { staleKeys },
+      'workingMemory.summarization: row-count keys are ignored since #2877; use triggerTokens, keepTokens and maxActiveRows',
+    );
+  }
   const workingMemoryTtlDays = yamlConfig.workingMemory?.ttlDays ?? 30;
   logger.info({ ttlDays: workingMemoryTtlDays, fromConfig: yamlConfig.workingMemory?.ttlDays !== undefined }, 'Working memory TTL configured');
   const memory = WorkingMemory.createWithPostgres(
@@ -725,8 +733,9 @@ async function main(): Promise<void> {
     logger,
     summarizationCfg
       ? {
-          threshold: summarizationCfg.threshold ?? 20,
-          keepWindow: summarizationCfg.keepWindow ?? 10,
+          triggerTokens: summarizationCfg.triggerTokens ?? DEFAULT_SUMMARIZATION_LIMITS.triggerTokens,
+          keepTokens: summarizationCfg.keepTokens ?? DEFAULT_SUMMARIZATION_LIMITS.keepTokens,
+          maxActiveRows: summarizationCfg.maxActiveRows ?? DEFAULT_SUMMARIZATION_LIMITS.maxActiveRows,
           // Resolve the provider from the registry so that remapping 'standard' to
           // an OpenRouter model routes summarization through OpenRouterProvider, not
           // the hardwired Anthropic singleton. (#646)

@@ -96,6 +96,7 @@ Each ADR follows the [Nygard format](https://adr.github.io/):
 | [072](072-specialists-reach-the-principal-through-the-coordinator.md) | Specialists reach the principal through the coordinator — a `bullpen-post` asking it to send, not a pinned send skill; scheduled runs and refusals name that route (#2822) | Accepted |
 | [073](073-tasks-carry-structured-artifact-refs.md) | Tasks carry structured artifact refs — a `refs` JSONB column of drafts, threads and messages, written by code from tool results; one open task per email thread (#2920) | Accepted |
 | [074](074-learning-from-sent-mail.md) | Learning from the principal's sent mail — ADR-029's three loops become five (plan change, facts added); confident judge verdicts apply without asking, unconfident do nothing; the heartbeat runs the pass in code and the daily cron is retired; failures hold the watermark; canonical person facts redirect to the contact record (email/phone included), name-only matches never do; amends ADR-029 (#2960) | Accepted |
+| [075](075-keep-what-curia-reads.md) | Keep what Curia reads — token-based summarization trigger and saved tool outputs; no context meter or agent fold/pin (#2877) | Accepted |
 
 ## Adding new ADRs
 

@@ -203,18 +203,21 @@ function makeSummarizationPool() {
   };
   const pool = {
     query: vi.fn().mockImplementation((sql: string) => {
-      if (sql.includes('SELECT COUNT(*)')) {
-        // Report 3 active turns so that with threshold=2 we exceed the limit
-        return Promise.resolve({ rows: [{ count: '3' }] });
+      if (sql.includes('SELECT COUNT(*) AS n')) {
+        // Over the token trigger, so the pass reads the rows
+        return Promise.resolve({ rows: [{ n: '2', chars: '1000000' }] });
       }
       if (sql.includes('AND id != ALL')) {
         // Oldest kept turn — 1ms after the archived turn
         return Promise.resolve({ rows: [{ created_at: new Date(1_000_000) }] });
       }
       if (sql.includes('SELECT id, role, content')) {
-        // Old turns to archive
+        // Every active row: the old turn is archived, the newest is kept
         return Promise.resolve({
-          rows: [{ id: 'aaaaaaaa-0000-0000-0000-000000000001', role: 'user', content: 'old turn', created_at: new Date(0) }],
+          rows: [
+            { id: 'aaaaaaaa-0000-0000-0000-000000000001', role: 'user', content: 'old turn', created_at: new Date(0), actions: null },
+            { id: 'aaaaaaaa-0000-0000-0000-000000000002', role: 'user', content: 'new turn', created_at: new Date(1_000_000), actions: null },
+          ],
         });
       }
       return Promise.resolve({ rows: [], rowCount: 1 });
@@ -246,8 +249,9 @@ describe('addTurn() — summarization path respects expires_at', () => {
       chat: vi.fn().mockResolvedValue({ type: 'text', content: 'Conversation summary.' }),
     };
     const summarization = {
-      threshold: 2,
-      keepWindow: 2,
+      triggerTokens: 2,
+      keepTokens: 1,
+      maxActiveRows: 200,
       provider: mockProvider,
       model: 'test-model',
     } as unknown as SummarizationConfig;
@@ -278,8 +282,9 @@ describe('addTurn() — summarization path respects expires_at', () => {
       chat: vi.fn().mockResolvedValue({ type: 'text', content: 'Conversation summary.' }),
     };
     const summarization = {
-      threshold: 2,
-      keepWindow: 2,
+      triggerTokens: 2,
+      keepTokens: 1,
+      maxActiveRows: 200,
       provider: mockProvider,
       model: 'test-model',
     } as unknown as SummarizationConfig;

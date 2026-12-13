@@ -1425,7 +1425,7 @@ describe('VoiceRuntime brain/context parity (#1551)', () => {
 
     const queryHandler = (sql: string): { rows: unknown[] } => {
       const normalized = sql.replace(/\s+/g, ' ').trim();
-      if (normalized.startsWith('SELECT COUNT(*)')) return { rows: [{ count: '21' }] };
+      if (normalized.startsWith('SELECT COUNT(*) AS n')) return { rows: [{ n: '2', chars: '1000000' }] };
       if (normalized.startsWith('SELECT id, role, content, created_at')) {
         return {
           rows: [{
@@ -1433,6 +1433,13 @@ describe('VoiceRuntime brain/context parity (#1551)', () => {
             role: 'user',
             content: 'earlier turn',
             created_at: new Date('2026-01-01T12:00:00Z'),
+            actions: null,
+          }, {
+            id: '00000000-0000-0000-0000-000000000002',
+            role: 'user',
+            content: 'latest turn',
+            created_at: new Date('2026-01-01T12:00:10Z'),
+            actions: null,
           }],
         };
       }
@@ -1452,7 +1459,7 @@ describe('VoiceRuntime brain/context parity (#1551)', () => {
     const wm = WorkingMemory.createWithPostgres(
       pool,
       memoryLogger as never,
-      { threshold: 20, keepWindow: 10, provider: summarizer, model: 'claude-3-5-haiku-20241022' },
+      { triggerTokens: 2, keepTokens: 1, maxActiveRows: 200, provider: summarizer, model: 'claude-3-5-haiku-20241022' },
     );
 
     const llm = new FakeStreamProvider([reply('On my way.')]);
@@ -1538,6 +1545,32 @@ describe('VoiceRuntime brain/context parity (#1551)', () => {
     expect(contents).toContain('first question');
     expect(contents).toContain('First answer.');
     expect(second[second.length - 1]!.content).toBe('second question');
+  });
+
+  it('reads a call longer than 20 rows that has no summary yet in full (#2877)', async () => {
+    // Summarization now triggers on tokens or 200 rows, so a 24-row call has no summary.
+    // Its first rows (e.g. a decision made at the start) must still reach the turn.
+    const saved = Array.from({ length: 24 }, (_, i) => ({
+      role: i % 2 === 0 ? 'user' : 'assistant',
+      content: `row ${i + 1}`,
+    }));
+    const wm = {
+      addTurn: vi.fn(async () => {}),
+      getHistory: vi.fn(async (_c: string, _a: string, opts?: { maxTurns?: number }) =>
+        opts?.maxTurns ? saved.slice(-opts.maxTurns) : saved),
+      purgeExpired: vi.fn(async () => 0),
+    } as unknown as WorkingMemory;
+
+    const llm = new FakeStreamProvider([reply('Answer.')]);
+    const { runtime, stt } = makeRuntime({ llm, tts: new SlowTtsProvider(2, 1), workingMemory: wm });
+    await start(runtime, 'wm-long');
+
+    stt.emit({ text: 'what did we decide?', isFinal: true, speechFinal: true });
+    await runtime.awaitIdle('wm-long');
+
+    const contents = textContents(llm.seenMessages[0]!);
+    expect(contents).toContain('row 1');
+    expect(contents).toContain('row 24');
   });
 
   it('falls back to in-process history when the working_memory read exceeds the voice deadline', async () => {

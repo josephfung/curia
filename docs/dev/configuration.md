@@ -212,16 +212,18 @@ Controls rolling context summarization (spec §01-memory-system.md). Agents that
 ```yaml
 workingMemory:
   summarization:
-    threshold: 20   # Active turns that trigger a summarization pass. Default: 20.
-    keepWindow: 10  # Most-recent turns to retain as active after summarization. Default: 10.
+    triggerTokens: 40000  # Estimated tokens of active history that trigger a pass. Default: 40000.
+    keepTokens: 20000     # Estimated tokens of newest history kept word for word. Default: 20000.
+    maxActiveRows: 200    # Row count that also triggers a pass; also the history read cap. Default: 200.
 ```
 
-**How it works:** After each turn is written to working memory, if the active (non-archived) turn count exceeds `threshold`, the oldest `count - keepWindow` turns are sent to the LLM to condense into a summary. The originals are marked `archived = true` in Postgres (retained for audit) and replaced in active context by a synthetic system turn containing the summary. Subsequent LLM calls see: summary turn → most recent `keepWindow` turns → new user message.
+**How it works:** After each turn is written to working memory, Curia estimates the tokens of the conversation's active (non-archived) rows, counting content and action lines. If they exceed `triggerTokens`, or there are more than `maxActiveRows` rows, a background pass keeps the newest rows that fit in `keepTokens` (at most half of `maxActiveRows`, and always the newest row) and sends the older ones to the LLM to condense into a summary. The originals are marked `archived = true` in Postgres (retained for audit) and replaced in active context by a synthetic system turn containing the summary. Subsequent LLM calls see: summary turn → kept rows → new user message. History loads read up to `maxActiveRows` rows, and the context budget still trims them to the model's window (ADR-075).
 
 **Tuning guidance:**
-- `threshold` should be well below your model's practical context limit. At 20 turns, a typical conversation is 2,000–6,000 tokens of history — comfortable headroom even with large system prompts and tool outputs.
-- `keepWindow` controls recency. 10 turns gives the agent immediate conversational context. Lower values reduce context pressure; higher values preserve more recent detail at the cost of a longer active window.
-- `keepWindow` must always be less than `threshold` — Curia validates this at startup and exits with an error if violated.
+- `triggerTokens` is an absolute count, not a share of the window. Keep it well below the smallest context window of the models that read history.
+- `keepTokens` controls how much recent history stays verbatim after a pass. It must be less than `triggerTokens`; Curia validates this at startup and exits with an error if violated.
+- `maxActiveRows` must be at least 2. It makes a long run of short messages compact too, and bounds history queries.
+- The row-count keys `threshold` and `keepWindow` were removed in #2877. A config that still sets them logs a boot warning and they are ignored.
 
 **Disabling:** Remove the `workingMemory` block entirely (or omit `summarization`). Summarization is opt-in by presence of the config block.
 

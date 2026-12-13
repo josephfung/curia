@@ -92,9 +92,12 @@ const MAX_HISTORY_MESSAGES = 8;
  * Max working_memory turns reloaded into a spoken turn's context. Spoken turns
  * are short (1-3 sentences), so this stays well inside the latency budget while
  * giving far more continuity than the in-process window. Summarization (when
- * configured on the shared store) condenses older turns before this cap bites.
+ * configured on the shared store) triggers on tokens or at 200 active rows, so a call
+ * can run a long time before any summary exists. The cap matches that row trigger so no
+ * turn is unread in the meantime (200 spoken rows are a few thousand tokens); once a
+ * summary exists, the read adds it on top of the kept rows.
  */
-const VOICE_HISTORY_MAX_TURNS = 20;
+const VOICE_HISTORY_MAX_TURNS = 200;
 /**
  * Deadline shared by the per-turn working_memory history read and the
  * contact-scoped recall read. Pool checkout timeouts do not bound the query
