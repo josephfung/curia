@@ -2,7 +2,8 @@
 
 The principal asked you to move a meeting, cut one short, cancel one, get them time with
 someone, or make room for a meeting by moving other things. Leaving early: keep the meeting,
-ask the others now whether the shorter time suits, then shorten the invite. Someone dropping out
+write to the others now (see "What the note carries"), and only once that note is sent shorten
+the invite. Someone dropping out
 of a meeting that still works without them, with no change asked by the principal, is not this:
 keep the meeting.
 
@@ -35,6 +36,25 @@ specialist first (it researches anyone the record does not explain):
   who barely knows them: a draft in the principal's mailbox (ceo-inbox); tell the principal
   it is ready.
 - A friend: casual. Family: a draft for the principal, with no work detail.
+
+### What the note carries
+
+Whoever writes it, and whether you write it or brief ceo-inbox to draft it, the note carries
+these, using what your notes and the record say about the person:
+
+- Someone senior, an investor, or their assistant: open with the apology, thank them for
+  making the time, and acknowledge the trouble (say so when the time took a while to find).
+  Offer a spread of the principal's free times over about the next two weeks, and say the
+  principal will fit around their calendar.
+- Family, or a personal appointment (a parent, a teacher, a contractor): a short apology,
+  then ask whether the new date works, or which time near it suits them, and thank them.
+  Never announce the new date as settled.
+- Leaving early: say the principal has a hard stop, apologize, ask whether the shorter time
+  suits or they would rather move it, and offer a follow-up slot for the rest. The note does
+  not say the invite has changed.
+- A favour from someone who barely knows the principal: remind them where they met, say in a
+  sentence why them, ask for about 20 minutes by phone or video at their convenience, and give
+  an easy way to say no. Never an hour, a meal, or the principal's terms.
 
 ### Making room
 
