@@ -6,6 +6,7 @@
 
 import type { NodeType } from '../../src/memory/types.js';
 import { NODE_TYPES } from '../../src/memory/types.js';
+import { createSecretPatterns } from '../../src/security/secret-patterns.js';
 import { clip, data, extractArray } from './sent-observe-judge.js';
 
 /** Sends per model call. A bad response loses only this chunk. */
@@ -135,11 +136,17 @@ export function parseSentFacts(text: string, sends: readonly FactSend[]): { fact
 }
 
 // A backstop for the prompt's exclusion (identifiers live in the vault, never the graph, ADR-020):
-// a 13-19 digit run (payment card, bank account) once spaces and dashes are removed, or a
-// nine-digit government number written SIN/SSN style (123-45-6789, 123 456 789).
+// a 13-19 digit run (payment card, bank account) once spaces and dashes are removed, a
+// nine-digit government number written SIN/SSN style (123-45-6789, 123 456 789), or a recognised
+// credential format (the shared secret patterns). Applied to every model-written string that can
+// reach the graph: a fact's value and a named subject's label.
 const GOVERNMENT_ID = /\b\d{3}[ -]\d{2}[ -]\d{4}\b|\b\d{3}[ -]\d{3}[ -]\d{3}\b/;
 function looksSensitive(value: string): boolean {
-  return /\d{13,19}/.test(value.replace(/(?<=\d)[ -](?=\d)/g, '')) || GOVERNMENT_ID.test(value);
+  return (
+    /\d{13,19}/.test(value.replace(/(?<=\d)[ -](?=\d)/g, '')) ||
+    GOVERNMENT_ID.test(value) ||
+    createSecretPatterns().some((p) => p.test(value))
+  );
 }
 
 function parseSubject(raw: unknown, recipientCount: number): SentFact['subject'] | 'unlisted' | null {
@@ -153,7 +160,7 @@ function parseSubject(raw: unknown, recipientCount: number): SentFact['subject']
   if (typeof s.name !== 'string' || typeof s.type !== 'string') return null;
   const label = clip(s.name, MAX_LABEL_TEXT);
   const type = NODE_TYPES.find((t) => t === s.type);
-  return label === '' || !type ? null : { kind: 'named', label, type };
+  return label === '' || !type || looksSensitive(label) ? null : { kind: 'named', label, type };
 }
 
 /** `S3` → 2 when 3 is within 1..count; null otherwise. */

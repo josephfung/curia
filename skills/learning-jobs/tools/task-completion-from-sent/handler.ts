@@ -26,6 +26,13 @@ import { grantSafeErrorFields, mayCarryGrantId } from '../../../../src/principal
 import { resolveStateScopes } from '../../../_shared/mailbox-state.js';
 import { composeChangeNote } from '../../../_shared/learning-digest.js';
 import type { TaskChange } from '../../../_shared/sent-observe-judge.js';
+import { DateTime } from 'luxon';
+
+// The send's day in the principal's timezone, as composeChangeNote renders it: a 9 pm send must
+// not read as the next day because sentAt is UTC.
+function sentDay(iso: string, timezone: string | undefined): string {
+  return DateTime.fromISO(iso, { zone: timezone ?? 'UTC' }).toISODate() ?? iso.slice(0, 10);
+}
 
 // Active (non-terminal) task statuses eligible for sent-mail completion. Mirrors the
 // active-status set used by the scheduler/backlog queries (src/db/queries/tasks.ts).
@@ -305,7 +312,7 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
           after: change,
           messageId: candidate.messageId,
         });
-        const sentDate = candidate.sentAt.slice(0, 10);
+        const sentDate = sentDay(candidate.sentAt, ctx.timezone);
         toChange.push({
           taskId: task.id,
           candidateTaskId: candidate.taskId,
@@ -455,7 +462,7 @@ export class TaskCompletionFromSentHandler implements ToolHandler {
           await ctx.taskRepo.completeTask(
             pending.taskId,
             // No subject: on a reply it was written by the other party.
-            `Auto-completed from sent mail (${pending.sentAt.slice(0, 10)})${pending.reason ? `: ${pending.reason}` : ''}`,
+            `Auto-completed from sent mail (${sentDay(pending.sentAt, ctx.timezone)})${pending.reason ? `: ${pending.reason}` : ''}`,
             ctx.agentId,
           );
           delete remaining[pending.candidateTaskId];

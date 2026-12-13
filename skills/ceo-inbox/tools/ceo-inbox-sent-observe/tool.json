@@ -1,6 +1,6 @@
 {
   "name": "ceo-inbox-sent-observe",
-  "description": "Poll the principal's Sent folder since a stored watermark, match new sends to Curia draft snapshots, have a judge decide which of the principal's active tasks and Curia's inbox follow-ups each send finished or changed, queue those for task-completion-from-sent, append evidence to OKF, and advance the watermark. Read-only against Nylas; never drafts or archives. Do not fold into triage.",
+  "description": "Poll the principal's Sent folder since a stored watermark, match new sends to Curia draft snapshots, have a judge decide which of the principal's active tasks and Curia's inbox follow-ups each send finished or changed, queue those for task-completion-from-sent, append evidence to OKF, store durable facts the principal stated (in memory or on contact records, with conflicts put on the learning digest), and advance the watermark. Read-only against Nylas; never drafts or archives. Do not fold into triage.",
   "version": "0.3.2",
   "sensitivity": "normal",
   "action_risk": "low",
@@ -40,5 +40,6 @@
   "permissions": [],
   "secrets": [],
   "timeout": 60000,
-  "capabilities": ["entityMemory", "workingDocs", "taskRepo", "actionLogRepo", "infraLlm", "principalMailboxes"]
+  "capabilities": ["entityMemory", "workingDocs", "taskRepo", "actionLogRepo", "infraLlm", "principalMailboxes"],
+  "allowed_callers": ["ceo-inbox"]
 }

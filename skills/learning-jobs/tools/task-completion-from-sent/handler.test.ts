@@ -236,6 +236,18 @@ describe('TaskCompletionFromSentHandler', () => {
     );
   });
 
+  it("dates the completion note in the principal's timezone, so a 9 pm send is not the next day", async () => {
+    const ctx = Object.assign(makeCtx(), { timezone: 'America/Toronto' });
+    const id = '11111111-1111-4111-8111-111111111111';
+    ctx.__mem.__values.set(
+      COMPLETION_CANDIDATES_KEY,
+      // 01:30 UTC on 2 July is 9:30 pm on 1 July in Toronto.
+      JSON.stringify({ [id]: { ...CANDIDATE_MAP[id]!, sentAt: '2026-07-02T01:30:00.000Z', reason: 'judge:done: x' } }),
+    );
+    await handler.execute(ctx);
+    expect(ctx.taskRepo!.completeTask).toHaveBeenCalledWith(id, 'Auto-completed from sent mail (2026-07-01): x', 'ceo-inbox');
+  });
+
   it('numbers a new item around the numbers already in the digest and keeps a retried item number', async () => {
     const ctx = makeCtx();
     const taskId = '33333333-3333-4333-8333-333333333333';

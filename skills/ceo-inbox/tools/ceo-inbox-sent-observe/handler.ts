@@ -1409,7 +1409,7 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     // Not after a failed judge either: the held watermark retries the same mail, and a task already asked
     // about (or a draft ref already dropped) would make that retry skip the send.
     // The same goes for an unreadable candidate queue: it skips the judge and holds the watermark too.
-    const scanTasks = truncated || ledgerUnreadable || queuedUnreadable || !judgeOk ? [] : [
+    const scanTasks = truncated || ledgerUnreadable || queuedUnreadable || settledUnreadable || !judgeOk ? [] : [
       ...activeTasks.filter((t) => !alreadyAskedTaskIds.has(t.id)),
       ...activeTasks.filter((t) => alreadyAskedTaskIds.has(t.id)),
     ];

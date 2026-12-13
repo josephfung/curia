@@ -88,6 +88,16 @@ describe('parseSentJudge', () => {
     }
   });
 
+  it.each(['2027-02-30T09:00:00Z', '2027-04-31T09:00:00-05:00', '2027-13-01T09:00:00Z'])(
+    'drops the entry for the impossible day %s while a sibling verdict survives',
+    (value) => {
+      const text = reply([changed({ due_at: value }), done('T2')]);
+      const out = parseSentJudge(text, 1, [curiaOwned, curiaOwned]);
+      expect(out?.dropped).toBe(1);
+      expect(out?.verdicts).toHaveLength(1);
+    },
+  );
+
   it('accepts an explicit offset and normalises it to UTC', () => {
     const text = reply([changed({ due_at: '2027-03-01T17:00:00-05:00' })]);
     expect(parseSentJudge(text, 1, [curiaOwned])?.verdicts[0]).toMatchObject({ change: { dueAt: '2027-03-01T22:00:00.000Z' } });

@@ -3440,10 +3440,16 @@ describe('CeoInboxSentObserveHandler task refs, judge and draft-gone (#2920, #29
     it.each([
       ['unreadable', (ctx: ReturnType<typeof buildCtx>) => { void ctx; learningStateFaults.readSettledThrows = true; }],
       ['corrupt', (ctx: ReturnType<typeof buildCtx>) => { ctx.__mem.__values.set(scopedKey(WORK, GLOBAL_SETTLED_SENDS_KEY), 'nope'); }],
-    ])('an %s record skips the judge and facts and holds the watermark', async (_name, breakIt) => {
-      route([sent('msg-m', 't-m', 'Quarterly numbers', 'cfo@example.com', 'Attached are the Q3 figures.')]);
+    ])('an %s record skips the judge, facts and draft-gone scan and holds the watermark', async (_name, breakIt) => {
+      route([sent('msg-m', 't-m', 'Quarterly numbers', 'cfo@example.com', 'Attached are the Q3 figures.')], { 'draft-gone': 404 });
       const { infraLlm, extract } = doneFor('Get finance their Q3 data');
-      const ctx = buildCtx({ force: true, nowMs: 1_720_100_000_000, infraLlm, tasks: [q3()] });
+      const ctx = buildCtx({
+        force: true, nowMs: 1_720_100_000_000, infraLlm,
+        tasks: [
+          q3(),
+          { id: 'task-pay', title: 'Pay the contractor', description: null, tags: [], priority: 50, refs: [{ kind: 'draft', id: 'draft-gone' }] },
+        ],
+      });
       breakIt(ctx);
       let result;
       try {
@@ -3454,7 +3460,7 @@ describe('CeoInboxSentObserveHandler task refs, judge and draft-gone (#2920, #29
 
       expect(extract).not.toHaveBeenCalled();
       expect(ctx.__factPrompts).toHaveLength(0);
-      expect(data(result)).toMatchObject({ watermark_held: true, watermark_advanced_to: null });
+      expect(data(result)).toMatchObject({ drafts_gone: 0, watermark_held: true, watermark_advanced_to: null });
       expect(ctx.log.error).toHaveBeenCalledWith(expect.anything(), expect.stringContaining('settled-sends record'));
     });
   });

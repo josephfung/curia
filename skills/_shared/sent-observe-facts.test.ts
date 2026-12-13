@@ -103,6 +103,20 @@ describe('parseSentFacts', () => {
     },
   );
 
+  it('drops a recognised API key as a value and a sensitive identifier as a named label, keeping the rest', () => {
+    const out = parseSentFacts(
+      wrap([
+        { subject: { recipient: 'R1' }, attribute: 'api_key', value: 'sk-ant-abcdefghijklmnopqrstuvwx', decay: 'permanent' },
+        { subject: { name: 'acct 000123456789012', type: 'organization' }, attribute: 'city', value: 'Oslo', decay: 'permanent' },
+        { subject: { name: 'sk-abcdefghijklmnopqrstuv', type: 'project' }, attribute: 'city', value: 'Oslo', decay: 'permanent' },
+        { subject: { recipient: 'R1' }, attribute: 'phone', value: '416-555-1234', decay: 'permanent' },
+      ]),
+      sends,
+    );
+    expect(out!.dropped).toBe(3);
+    expect(out!.facts.map((f) => f.attribute)).toEqual(['phone']);
+  });
+
   it('clips long values', () => {
     const out = parseSentFacts(
       wrap([{ subject: { recipient: 'R1' }, attribute: 'bio', value: 'x'.repeat(500), decay: 'permanent' }]),
