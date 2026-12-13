@@ -885,6 +885,38 @@ describe('ExecutionLayer', () => {
       expect(JSON.stringify((obj as { runtimeData: unknown }).runtimeData)).toContain('482913');
     });
 
+    it('masks a tracked code that YAML escaping or line wrapping would hide from the tracker', async () => {
+      const { CodeTracker } = await import('../../../src/verification/code-tracker.js');
+      const tracker = new CodeTracker({ ttlMinutesAfterClose: 120 });
+      tracker.register('v1', 'accounts.example.com', '482913', 's1');
+      const create = vi.fn(async (params: { path: string }) => ({ path: params.path }));
+      // A tab makes js-yaml write the field as one quoted line, so the code follows a `\n` escape.
+      const tabbed = `${words(300)}\t\n482913\n${words(1_500)}`;
+      registry.register(makeManifest({ name: 'tab-skill' }), {
+        execute: async () => ({ success: true, data: { mailbox: 'box-1', body: tabbed } }),
+      });
+      registry.register(makeManifest({ name: 'wrap-skill' }), {
+        // A long unbroken line is cut every 4,000 characters; the code sits across the first cut.
+        execute: async () => ({ success: true, data: `${'z'.repeat(3_996)} 482913 ${'z'.repeat(5_000)}` }),
+      });
+      const exec = new ExecutionLayer(registry, logger, {
+        workingDocsRepo: makeDocsRepo(create),
+        skillOutputSaveThreshold: 100,
+        skillOutputInlineMaxLength: 1_000,
+        skillOutputMaxLength: 5_000,
+        verification: { tracker } as unknown as import('../../../src/verification/index.js').VerificationRuntime,
+      });
+      for (const name of ['tab-skill', 'wrap-skill']) {
+        const result = await exec.invoke(name, {}, undefined, readable);
+        if (!result.success) throw new Error(result.error);
+      }
+      expect(create).toHaveBeenCalledTimes(2);
+      for (const call of create.mock.calls) {
+        const body = (call[0] as unknown as { body: string }).body;
+        expect(body.replace(/\\n|\n/g, '')).not.toMatch(/482-?913/);
+      }
+    });
+
     it('still caps an unsaved result at maxLength when saveThreshold is above it', async () => {
       registry.register(makeManifest({ name: 'mid-skill' }), { execute: async () => ({ success: true, data: words(7_000) }) });
       const exec = new ExecutionLayer(registry, logger, {

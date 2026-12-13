@@ -116,7 +116,7 @@ describe('saved-outputs block in the runtime (#2877)', () => {
   describe('a large tool output saved mid-turn', () => {
     const DOWNLOAD = { ...DOC_READ, name: 'ceo-inbox-download-attachment' };
 
-    async function runToolTurn(opts: { toolAllowlist?: string[] }) {
+    async function runToolTurn(opts: { toolAllowlist?: string[]; bundleTools?: string[] }) {
       const logger = createLogger('error');
       const bus = new EventBus(logger);
       bus.subscribe('agent.response', 'dispatch', () => {});
@@ -144,7 +144,7 @@ describe('saved-outputs block in the runtime (#2877)', () => {
       const executionLayer = {
         invoke,
         resolveSkillActivationForAgent: vi.fn(() => ({
-          skill: 'documents', tools: ['doc-read'], instructions: '', references: [], assets: [],
+          skill: 'documents', tools: opts.bundleTools ?? ['doc-read'], instructions: '', references: [], assets: [],
         })),
         getToolDefinitions: vi.fn((names: string[]) => names.map(name => ({ ...DOC_READ, name }))),
       };
@@ -179,6 +179,12 @@ describe('saved-outputs block in the runtime (#2877)', () => {
       expect(canRead).toBe(true);
       expect(toolNames[0]).not.toContain('doc-read');
       expect(toolNames[1]).toContain('doc-read');
+    });
+
+    it('does not offer saving when the documents bundle has doc-read disabled', async () => {
+      const { toolNames, canRead } = await runToolTurn({ bundleTools: ['doc-write'] });
+      expect(canRead).toBe(false);
+      expect(toolNames.flat()).not.toContain('doc-read');
     });
 
     it('does not offer saving or activate anything under a tool allowlist', async () => {

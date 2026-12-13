@@ -1007,8 +1007,12 @@ export class ExecutionLayer {
     // the conversation, so a tracked sign-in code is masked in it like in documents (ADR-050).
     // The live result the runtime uses stays unscrubbed so the authorized sign-in still works.
     const tracker = this.verification?.tracker;
-    const savedBase = savedForm(sanitized, isString);
-    const saved = tracker ? { ...savedBase, text: tracker.scrubText(savedBase.text) } : savedBase;
+    // Scrub the value before it is serialized: the tracker needs a code's boundaries intact, and
+    // YAML escaping (`\n482913`) or line wrapping would hide or split a code in the finished text.
+    const saved = savedForm(
+      tracker ? (isString ? tracker.scrubText(sanitized as string) : tracker.scrubDeep(sanitized)) : sanitized,
+      isString,
+    );
     const savedInput = tracker ? tracker.scrubDeep(input) : input;
     let ref: Awaited<ReturnType<typeof saveToolOutput>>;
     try {

@@ -780,7 +780,9 @@ export class AgentRuntime {
     if (!executionLayer || !(skillList ?? []).some((s) => s.name === DOCUMENTS_SKILL_NAME)) return false;
     // Unit mocks often omit resolveSkillActivationForAgent.
     if (typeof executionLayer.resolveSkillActivationForAgent !== 'function') return false;
-    return !('error' in executionLayer.resolveSkillActivationForAgent(DOCUMENTS_SKILL_NAME, agentId));
+    // Same rule as addDocReadTool: a bundle with doc-read disabled cannot read a saved output back.
+    const resolved = executionLayer.resolveSkillActivationForAgent(DOCUMENTS_SKILL_NAME, agentId);
+    return !('error' in resolved) && resolved.tools.includes('doc-read');
   }
 
   /**
