@@ -54,6 +54,12 @@ describe('createOperatorLookup — email()', () => {
     expect(c.getIdentitiesForContact).toHaveBeenCalledWith(OPERATOR_ID);
   });
 
+  it('answers null, not undefined, for a linked operator with no deliverable address', async () => {
+    const c = contacts([identity({ id: 'a', channelIdentifier: 'gone@example.com', status: 'inactive' })]);
+    const lookup = createOperatorLookup(dbReturning({ contactId: OPERATOR_ID }) as never, c as never, logger());
+    expect(await lookup.email()).toBeNull();
+  });
+
   it('does not let a read that started before a clear restore the cleared operator (#2710 review)', async () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });

@@ -17,8 +17,11 @@ export interface OperatorLookup {
    * unreadable setting is "no operator", never the last one. Never throws.
    */
   contactId(): Promise<string | undefined>;
-  /** The operator's notification address, or undefined when there is none. Never throws. */
-  email(): Promise<string | undefined>;
+  /**
+   * The operator's notification address: undefined when there is no operator, null when there is
+   * one with no deliverable address (their last verified email was retired). Never throws.
+   */
+  email(): Promise<string | null | undefined>;
   /**
    * Record a value just written, without reading the database. The console, Setup, the boot
    * link and the merge subscriber call this after a write so a later failing read cannot answer
@@ -33,8 +36,8 @@ export interface OperatorLookup {
 type EmailContacts = { getIdentitiesForContact(contactId: string): Promise<ChannelIdentity[]> };
 
 /** The first verified, active email identity: the address a linked operator is reached at. */
-function verifiedEmail(identities: readonly ChannelIdentity[]): string | undefined {
-  return identities.find((i) => i.channel === 'email' && i.verified && i.status === 'active')?.channelIdentifier;
+function verifiedEmail(identities: readonly ChannelIdentity[]): string | null {
+  return identities.find((i) => i.channel === 'email' && i.verified && i.status === 'active')?.channelIdentifier ?? null;
 }
 
 /**
@@ -59,7 +62,7 @@ export function createOperatorLookup(
 ): OperatorLookup {
   /** The setting as last read or remembered; `undefined` until one of those happens. */
   let setting: OperatorSetting | null | undefined;
-  let lastKnownEmail: string | undefined;
+  let lastKnownEmail: string | null | undefined;
   /** Whether any address read has succeeded, so `undefined` means "no operator" rather than "unknown". */
   let everReadEmail = false;
   /** Bumped by `remember`, so a read that started before a save or clear cannot overwrite it. */
@@ -69,7 +72,7 @@ export function createOperatorLookup(
     return (await getSetting(db, 'operator', logger)) ?? null;
   }
 
-  async function emailFor(value: OperatorSetting | null): Promise<string | undefined> {
+  async function emailFor(value: OperatorSetting | null): Promise<string | null | undefined> {
     if (value === null) return undefined;
     if (!isLinkedOperator(value)) return value.email;
     return verifiedEmail(await contacts.getIdentitiesForContact(value.contactId));

@@ -6031,7 +6031,7 @@ export class OutboundGateway {
     } else if (this.piiRedactor && draftReviewable) {
       const redactor = this.piiRedactor;
       try {
-        const ctx = { recipientId: recipientEmail, principalIsSoleRecipient: draftPrivateAudience };
+        const ctx = { recipientId: recipientEmail, principalIsSoleRecipient: !draftReviewable };
         // Everything detected is redacted in the copies the filter and the audit events see.
         const bodyFound = redactor.detect(body, 'email', ctx);
         const subjectFound = draftMeta.subject ? redactor.detect(draftMeta.subject, 'email', ctx) : [];

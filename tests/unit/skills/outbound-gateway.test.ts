@@ -6415,9 +6415,10 @@ describe('sendPrincipalDraft (#2474)', () => {
   /** A Gmail reply quote of a message from Dana, open at its <blockquote> (final review S2). */
   const GMAIL_QUOTE_FROM_DANA = '<div class="gmail_quote"><div class="gmail_attr">On Thu, Dana &lt;<a href="mailto:dana@example.org">dana@example.org</a>&gt; wrote:<br></div><blockquote class="gmail_quote">';
 
-  /** A redactor that detects each listed text wherever it occurs in what it is given. */
+  /** A redactor that detects each listed text wherever it occurs in what it is given. Like the
+   *  real one, it detects nothing when the context says the principal is the sole recipient. */
   function redactorFor(found: Array<{ label: string; text: string }>): PiiRedactor & { detect: ReturnType<typeof vi.fn> } {
-    const detect = vi.fn((content: string) => found
+    const detect = vi.fn((content: string, _channel?: string, ctx?: { principalIsSoleRecipient?: boolean }) => (ctx?.principalIsSoleRecipient === true ? [] : found)
       .filter((f) => content.includes(f.text))
       .map((f) => ({ label: f.label, matched: f.text, start: content.indexOf(f.text), end: content.indexOf(f.text) + f.text.length })));
     return {
