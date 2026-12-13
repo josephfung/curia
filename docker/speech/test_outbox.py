@@ -17,9 +17,11 @@ class FakeSocket:
     def __init__(self) -> None:
         self.gone = False
         self.sent: list[dict[str, Any]] = []
+        self.attempts: list[dict[str, Any]] = []
         self.failure: Exception | None = None
 
     async def send(self, event: dict[str, Any]) -> None:
+        self.attempts.append(event)
         if self.failure is not None:
             raise self.failure
         self.sent.append(event)
@@ -49,14 +51,15 @@ class ForwardEventsTests(unittest.TestCase):
         socket = FakeSocket()
         socket.gone = True
         run(socket, TAIL)
-        self.assertEqual(socket.sent, [])
+        self.assertEqual(socket.attempts, [])
 
     def test_a_hangup_mid_send_ends_quietly(self) -> None:
         # The client closed before the receive loop noticed, so the send itself fails.
         socket = FakeSocket()
         socket.failure = Hangup()
         run(socket, TAIL)
-        self.assertEqual(socket.sent, [])
+        # Only the first send is attempted: `continue` instead of `return` would try Closed too.
+        self.assertEqual(socket.attempts, TAIL[:1])
 
     def test_a_send_failure_on_an_open_socket_propagates(self) -> None:
         socket = FakeSocket()
