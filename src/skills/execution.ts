@@ -949,7 +949,7 @@ export class ExecutionLayer {
   }
 
   /**
-   * Sanitize a successful result and fit it for the model (#2877, ADR-074).
+   * Sanitize a successful result and fit it for the model (#2877, ADR-075).
    *
    * For an agent that can call doc-read, a result of at least `saveThreshold` characters
    * is saved in full to the conversation's scratch folder; above `inlineMaxLength` the

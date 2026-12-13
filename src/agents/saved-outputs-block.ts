@@ -1,4 +1,4 @@
-// saved-outputs-block.ts — list a conversation's saved tool outputs each turn (#2877, ADR-074).
+// saved-outputs-block.ts — list a conversation's saved tool outputs each turn (#2877, ADR-075).
 //
 // Large tool outputs are saved to /scratch/<conversation>/tool-output/ by the execution
 // layer (src/skills/saved-output.ts). This block lists the newest ones, so a later turn

@@ -174,7 +174,7 @@ skillOutput:
   # Raise this if you routinely hit the limit on large-payload skills; lower it
   # to reduce LLM context pressure on installations with many concurrent agents.
   maxLength: 200000  # 200k characters (~50k tokens at 4 chars/token)
-  # Saved outputs (#2877, ADR-074). A successful result of at least saveThreshold
+  # Saved outputs (#2877, ADR-075). A successful result of at least saveThreshold
   # characters is saved in full to /scratch/<conversation>/tool-output/, for agents
   # that can call doc-read. Above inlineMaxLength the model gets the first
   # inlineMaxLength characters plus the saved path, and reads the rest by range.

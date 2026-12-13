@@ -74,7 +74,7 @@ like `ls` on a folder.
   of inactivity (§9). The reserved shape is `/scratch/<conversation-id>/<leaf>`
   (`SCRATCH_CONVERSATION_PATH_RE`, `src/agents/document-workspace.ts`).
 - **`/scratch/<conversation segment>/tool-output/…`** — saved tool outputs (#2877,
-  ADR-074). The execution layer writes one `tool-output` document per large result, named
+  ADR-075). The execution layer writes one `tool-output` document per large result, named
   `<UTC yyyymmdd-hhmmss>-<tool>-<random>.md`, with frontmatter `tool`, `saved_at`,
   `task_event_id`, `total_chars`, `total_lines`, `format` (`text` or `yaml`) and `label` (a
   quoted, redacted description built from the call's input, or the tool name). The body is the

@@ -1,4 +1,4 @@
-// saved-output.ts — save large tool outputs to the conversation's scratch folder (#2877, ADR-074).
+// saved-output.ts — save large tool outputs to the conversation's scratch folder (#2877, ADR-075).
 //
 // A large successful result is stored in full as a `tool-output` document under
 // `/scratch/<conversation segment>/tool-output/`. The model gets the result unchanged

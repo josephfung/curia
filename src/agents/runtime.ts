@@ -773,7 +773,7 @@ export class AgentRuntime {
   /**
    * True when this agent lists the documents bundle for on-demand loading and may activate it,
    * so a saved tool output can be read back with doc-read after the runtime loads the bundle
-   * (#2877, ADR-074). The caller rules out a turn with a tool allowlist: its tools are fixed.
+   * (#2877, ADR-075). The caller rules out a turn with a tool allowlist: its tools are fixed.
    */
   private canLoadDocumentsBundle(): boolean {
     const { executionLayer, agentId, skillList } = this.config;
@@ -2229,7 +2229,7 @@ export class AgentRuntime {
       }
     }
 
-    // Saved tool outputs of this conversation (#2877, ADR-074): charged before history,
+    // Saved tool outputs of this conversation (#2877, ADR-075): charged before history,
     // like resolved entities, so a long transcript cannot push the list out. Only for an
     // agent that can read them back with doc-read.
     const savedOutputsRepo = this.config.workingDocsRepo;
