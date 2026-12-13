@@ -93,7 +93,7 @@ PY
 RUN python -m pip uninstall -y pip
 COPY docker/speech/decode.py docker/speech/download.py docker/speech/engine.py \
      docker/speech/entrypoint.py docker/speech/limits.py docker/speech/normalize.py \
-     docker/speech/progress.py \
+     docker/speech/outbox.py docker/speech/progress.py \
      docker/speech/server.py docker/speech/voices.py ./
 
 RUN groupadd --gid 10001 speech \
