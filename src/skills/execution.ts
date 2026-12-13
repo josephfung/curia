@@ -311,6 +311,8 @@ export interface InvokeOptions {
    * outputs saved and returned as head + pointer; otherwise the plain size cut applies.
    */
   canReadSavedOutputs?: boolean;
+  /** Awaited once a large output is saved, before its pointer is returned (#2877). */
+  onOutputSaved?: () => Promise<void>;
   /** Live-principal-turn signal (#1126) — forwarded from agent.task.payload.liveTurn, distinct
    *  from taskMetadata so it can never be swept into a persisted row. The elevated-skill gate
    *  requires it (plus principal lineage). Stamped only on fresh principal inbounds and forwarded
@@ -1027,6 +1029,7 @@ export class ExecutionLayer {
       );
       return this.capOutput(toolName, data, skipSecretRedaction, log);
     }
+    await options?.onOutputSaved?.();
     if (inline.length <= inlineMax) return sanitized;
     if (isString) return stringHeadWithPointer(saved.text, ref, inlineMax);
     full.data = sanitized;

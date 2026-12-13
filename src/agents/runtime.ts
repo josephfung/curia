@@ -228,6 +228,8 @@ import {
 import type { ConversationEntityState } from '../entity-context/conversation-entities.js';
 
 const SKILL_ACTIVATION_BATCH_PROTOCOL = 'skill_activation_batch';
+/** The bundle that carries doc-read, which saved tool outputs are read back with (#2877). */
+const DOCUMENTS_SKILL_NAME = 'documents';
 
 /** Declared + learned skills for a scheduler-fired turn (#2764). */
 function collectJobSkillNames(
@@ -766,6 +768,19 @@ export class AgentRuntime {
       }
     }
     return instructionBlocks;
+  }
+
+  /**
+   * True when this agent lists the documents bundle for on-demand loading and may activate it,
+   * so a saved tool output can be read back with doc-read after the runtime loads the bundle
+   * (#2877, ADR-074). The caller rules out a turn with a tool allowlist: its tools are fixed.
+   */
+  private canLoadDocumentsBundle(): boolean {
+    const { executionLayer, agentId, skillList } = this.config;
+    if (!executionLayer || !(skillList ?? []).some((s) => s.name === DOCUMENTS_SKILL_NAME)) return false;
+    // Unit mocks often omit resolveSkillActivationForAgent.
+    if (typeof executionLayer.resolveSkillActivationForAgent !== 'function') return false;
+    return !('error' in executionLayer.resolveSkillActivationForAgent(DOCUMENTS_SKILL_NAME, agentId));
   }
 
   /** Apply one activation protocol into tools + append-only tool_result content. */
@@ -2200,7 +2215,10 @@ export class AgentRuntime {
     // like resolved entities, so a long transcript cannot push the list out. Only for an
     // agent that can read them back with doc-read.
     const savedOutputsRepo = this.config.workingDocsRepo;
-    if (savedOutputsRepo && workingToolDefs?.some((t) => t.name === 'doc-read')) {
+    if (
+      savedOutputsRepo
+      && (workingToolDefs?.some((t) => t.name === 'doc-read') || (!toolAllowlist && this.canLoadDocumentsBundle()))
+    ) {
       let savedBlock: string | null = null;
       try {
         savedBlock = await loadSavedOutputsBlock(savedOutputsRepo, conversationId, this.config.timezone);
@@ -2209,6 +2227,18 @@ export class AgentRuntime {
           { err, agentId, conversationId },
           'Failed to load saved tool outputs — this turn does not list them',
         );
+      }
+      // The list points at doc-read: load the documents bundle first when it is not there yet.
+      if (savedBlock && !workingToolDefs?.some((t) => t.name === 'doc-read')) {
+        if (!workingToolDefs) workingToolDefs = [];
+        await this.preActivateSkills(
+          [DOCUMENTS_SKILL_NAME],
+          workingToolDefs,
+          'Documents bundle could not be loaded for saved outputs',
+          'trigger',
+          preActCtx,
+        );
+        if (!workingToolDefs.some((t) => t.name === 'doc-read')) savedBlock = null;
       }
       if (savedBlock && ctxBudget.allocate(SAVED_OUTPUTS_TIER, [{ role: 'system', content: savedBlock }])) {
         perTurnSystemMessages.push({ role: 'system', content: savedBlock });
@@ -3259,6 +3289,7 @@ export class AgentRuntime {
           });
           await bus.publish('agent', invokeEvent);
 
+          const hasDocRead = workingToolDefs?.some((t) => t.name === 'doc-read') ?? false;
           const invokeOptions = {
             taskEventId: taskEvent.id,
             agentId,
@@ -3267,7 +3298,18 @@ export class AgentRuntime {
             parentEventId: invokeEvent.id,
             taskMetadata: taskEvent.payload.metadata,
             // Large outputs are saved and pointed at only when this agent can read them back (#2877).
-            canReadSavedOutputs: workingToolDefs?.some((t) => t.name === 'doc-read') ?? false,
+            canReadSavedOutputs: hasDocRead || (!toolAllowlist && this.canLoadDocumentsBundle()),
+            // A save the agent cannot read back yet loads the documents bundle before the model sees the pointer.
+            onOutputSaved: async () => {
+              if (!workingToolDefs || workingToolDefs.some((t) => t.name === 'doc-read')) return;
+              await this.preActivateSkills(
+                [DOCUMENTS_SKILL_NAME],
+                workingToolDefs,
+                'Documents bundle could not be loaded for a saved output',
+                'trigger',
+                preActCtx,
+              );
+            },
             liveTurn: turnState.liveTurn,
             ...(turnState.liveTurnGrantId !== undefined ? { liveTurnGrantId: turnState.liveTurnGrantId } : {}),
             delegationGuard,

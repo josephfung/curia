@@ -916,6 +916,17 @@ describe('ExecutionLayer', () => {
       expect(noDocRead.data as string).toContain('[truncated — output exceeded limit]');
     });
 
+    it('calls onOutputSaved after a save, and not for a result under saveThreshold', async () => {
+      const onOutputSaved = vi.fn(async () => {});
+      registry.register(makeManifest({ name: 'tiny-skill' }), { execute: async () => ({ success: true, data: 'short' }) });
+      registry.register(makeManifest({ name: 'big-skill' }), { execute: async () => ({ success: true, data: words(3_000) }) });
+      const exec = layer(makeDocsRepo());
+      await exec.invoke('tiny-skill', {}, undefined, { ...readable, onOutputSaved });
+      expect(onOutputSaved).not.toHaveBeenCalled();
+      await exec.invoke('big-skill', {}, undefined, { ...readable, onOutputSaved });
+      expect(onOutputSaved).toHaveBeenCalledOnce();
+    });
+
     it('does not save an elevated tool output', async () => {
       const create = vi.fn(async (params: { path: string }) => ({ path: params.path }));
       registry.register(makeManifest({ name: 'elevated-big', sensitivity: 'elevated' }), { execute: async () => ({ success: true, data: words(2_000) }) });

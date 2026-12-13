@@ -25,7 +25,10 @@ function provider(): LLMProvider & { chat: ReturnType<typeof vi.fn> } {
   };
 }
 
-async function runTurn(skillToolDefs: ToolDefinition[]) {
+async function runTurn(
+  skillToolDefs: ToolDefinition[],
+  loading?: { executionLayer: unknown; skillList: Array<{ name: string; description: string }> },
+) {
   const logger = createLogger('error');
   const bus = new EventBus(logger);
   const budgets: ContextBudgetEvent[] = [];
@@ -51,6 +54,7 @@ async function runTurn(skillToolDefs: ToolDefinition[]) {
     timezone: 'America/Toronto',
     skillToolDefs,
     workingDocsRepo: { listRecentMetadataByPrefix } as unknown as WorkingDocsRepo,
+    ...(loading ? { executionLayer: loading.executionLayer as never, skillList: loading.skillList } : {}),
   });
   runtime.register();
   await bus.publish('dispatch', createAgentTask({
@@ -79,6 +83,26 @@ describe('saved-outputs block in the runtime (#2877)', () => {
     const historyAt = tiers.findIndex(t => t.name === 'conversation_history');
     expect(tiers[savedAt]!.included).toBe(true);
     expect(historyAt).toBeGreaterThan(savedAt);
+  });
+
+  it('loads the documents bundle for the list when doc-read is on demand, and offers doc-read', async () => {
+    const executionLayer = {
+      resolveSkillActivationForAgent: vi.fn(() => ({
+        skill: 'documents', tools: ['doc-read'], instructions: '', references: [], assets: [],
+      })),
+      getToolDefinitions: vi.fn(() => [DOC_READ]),
+    };
+    const { messages } = await runTurn([], { executionLayer, skillList: [{ name: 'documents', description: 'Docs' }] });
+    expect(executionLayer.resolveSkillActivationForAgent).toHaveBeenCalledWith('documents', 'coordinator');
+    expect(messages.some(m => typeof m.content === 'string' && m.content.startsWith(SAVED_OUTPUTS_HEADING))).toBe(true);
+  });
+
+  it('does not load documents for an agent that does not list the bundle', async () => {
+    const executionLayer = { resolveSkillActivationForAgent: vi.fn(), getToolDefinitions: vi.fn(() => []) };
+    const { messages, listRecentMetadataByPrefix } = await runTurn([], { executionLayer, skillList: [] });
+    expect(executionLayer.resolveSkillActivationForAgent).not.toHaveBeenCalled();
+    expect(listRecentMetadataByPrefix).not.toHaveBeenCalled();
+    expect(messages.some(m => typeof m.content === 'string' && m.content.startsWith(SAVED_OUTPUTS_HEADING))).toBe(false);
   });
 
   it('skips the block for an agent without doc-read', async () => {
