@@ -370,7 +370,25 @@ describe('CeoInboxDraftReplyHandler', () => {
     expect(draftBody.subject).toBe('Re: Checking Account & Credit Card');
   });
 
-  it('Case 6: getMessage fails — returns { success: false }', async () => {
+  it('Case 6b: message found, then gone when read for the reply — also says to compose instead', async () => {
+    let reads = 0;
+    mockFetch.mockImplementation(async (url: Parameters<typeof fetch>[0]) => {
+      const urlStr = String(url);
+      if (urlStr.includes('/messages/msg-001')) {
+        reads += 1;
+        if (reads === 1) return new Response(JSON.stringify(buildNylasMessage({ from: [{ email: 'alice@external.com' }], to: [] })), { status: 200 });
+        return new Response('Not Found', { status: 404 });
+      }
+      throw new Error(`Unexpected fetch: ${urlStr}`);
+    });
+
+    const result = await handler.execute(buildCtx());
+
+    expect(result).toMatchObject({ success: false, errorType: 'NOT_FOUND' });
+    if (!result.success) expect(result.error).toContain('ceo-inbox-draft-compose');
+  });
+
+  it('Case 6: source message not found — says to compose a new draft to the sender instead', async () => {
     mockFetch.mockImplementation(async (url: Parameters<typeof fetch>[0]) => {
       const urlStr = String(url);
       if (urlStr.includes('/messages/msg-001')) {
@@ -384,8 +402,16 @@ describe('CeoInboxDraftReplyHandler', () => {
 
     expect(result.success).toBe(false);
     if (!result.success) {
-      expect(result.error).toBeTruthy();
-      expect(result.error.length).toBeGreaterThan(0);
+      expect(result.errorType).toBe('NOT_FOUND');
+      expect(result.error).toMatch(/^Message not found/);
+      expect(result.error).toContain('ceo-inbox-draft-compose');
+      // Both lines take a sourced address for a non-contact, as compose does, and a requested CC is reported.
+      expect(result.error).toContain('`to_addresses`');
+      expect(result.error).toContain('`cc_addresses`');
+      // Either line's raw address may come from earlier mail, not only from the principal (#2968).
+      expect(result.error).toContain("copied exactly from the principal's mail (an earlier ceo-inbox-read or ceo-inbox-search)");
+      expect(result.error).not.toContain('principal gave the exact address');
+      expect(result.error).toMatch(/name who it copies, or that it copies no one else when it has no CC/);
     }
   });
 
@@ -872,6 +898,19 @@ describe('CeoInboxDraftReplyHandler', () => {
       (ctx as { principalMailboxes: unknown }).principalMailboxes = twoMailboxes();
       await handler.execute(ctx);
       expect(posts[0]!.body.cc.map((p) => p.email)).toEqual(['dana@example.org']);
+    });
+
+    it('a miss in the named mailbox says to omit mailbox, not to compose', async () => {
+      twoBoxFetch('work');
+      const ctx = buildCtx();
+      (ctx as { principalMailboxes: unknown }).principalMailboxes = twoMailboxes();
+      (ctx.input as Record<string, unknown>).mailbox = 'personal';
+      const result = await handler.execute(ctx);
+      expect(result).toMatchObject({ success: false, errorType: 'NOT_FOUND' });
+      if (!result.success) {
+        expect(result.error).toContain('omit mailbox');
+        expect(result.error).not.toContain('ceo-inbox-draft-compose');
+      }
     });
 
     it('result carries mailbox and mailbox_label', async () => {

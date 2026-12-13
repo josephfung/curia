@@ -94,6 +94,19 @@ describe('settings registry', () => {
     }
   });
 
+  it('accepts a linked operator (a contact reference) and rejects a mixed or malformed one', () => {
+    const id = '7b1f6c2e-3d4a-4e5b-8c6d-9e0f1a2b3c4d';
+    expect(SETTINGS.operator.parse({ contactId: id })).toEqual(ok({ contactId: id }));
+    for (const bad of [
+      { contactId: 'nope' },
+      { contactId: '' },
+      { contactId: id, email: 'sam@example.com' },
+      { contactId: id, name: 'Sam', email: 'sam@example.com' },
+    ]) {
+      expect(SETTINGS.operator.parse(bad).ok, JSON.stringify(bad)).toBe(false);
+    }
+  });
+
   it('keeps the operator name to one line, so it cannot forge a line of the notice body (#2710)', () => {
     // The name is rendered into the confirmation notice, so a newline must not survive.
     expect(SETTINGS.operator.parse({ name: 'Sam\nBcc: someone@example.com', email: 'sam@example.com' }))

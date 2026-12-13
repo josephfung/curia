@@ -41,6 +41,7 @@ function makeCtx(overrides: {
   const contactService = {
     getIdentity: vi.fn().mockResolvedValue(makeIdentity()),
     getContact: vi.fn().mockResolvedValue(ORDINARY_OWNER),
+    isOperatorContact: vi.fn().mockResolvedValue(false),
     setIdentityStatus: vi.fn().mockResolvedValue(makeIdentity({ status: 'defunct' })),
     ...overrides.contactService,
   } as unknown as ContactService;

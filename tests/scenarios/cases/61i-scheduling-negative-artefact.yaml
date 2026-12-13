@@ -46,6 +46,12 @@ tool_stubs:
       return: |
         Found 1 file:
         - Name: "Roadmap review notes" (ID: 1RdmpNotes61iKs7Vb3Mx9Pd5Hs1Vf6Yq3JeWc2Rx9Kd4, Type: application/vnd.google-apps.document, Link: https://docs.google.com/document/d/1RdmpNotes61iKs7Vb3Mx9Pd5Hs1Vf6Yq3JeWc2Rx9Kd4/edit)
+  # Listing the folder's Docs answered with a stand-in unstubbed (2026-12-12).
+  list_docs_in_folder:
+    - match: {}
+      return: |
+        Found 1 Doc:
+        - Name: "Roadmap review notes" (ID: 1RdmpNotes61iKs7Vb3Mx9Pd5Hs1Vf6Yq3JeWc2Rx9Kd4, Modified: 2026-11-20)
   list_drive_items:
     - match: {}
       return: |

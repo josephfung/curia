@@ -74,6 +74,7 @@ import {
 } from './prompts/sender-line.js';
 import { isLateDelegationWake, renderLateWakeSenderBlock } from './prompts/late-wake-sender.js';
 import { isLivePrincipalTurn, isUnauthenticatedPrincipal, hasUnauthenticatedPrincipalLineage } from '../contacts/principal.js';
+import { operatorStanding } from '../contacts/stamp-originator.js';
 import { isLiveTurnGrantActive } from '../autonomy/live-turn-grants.js';
 import type { OnboardingTurnContextSource } from '../onboarding/turn-context.js';
 import { MAX_RECIPIENTS, type RecipientContextSource } from '../drafting/recipient-context.js';
@@ -1902,6 +1903,8 @@ export class AgentRuntime {
         messageAuthentication: taskEvent.payload.metadata?.senderAuthentication,
         // From the dispatcher-stamped originator, never a channel-supplied one (GHSA-p49r-jqh2-v668).
         principalUnauthenticated: isUnauthenticatedPrincipal(taskEvent.payload.metadata),
+        // Likewise only the dispatcher-stamped originator says who the operator is.
+        operator: operatorStanding(taskEvent.payload.metadata?.originator),
       })}`;
 
       if (ctxBudget.allocate('sender_context', [{ role: 'system', content: senderInfo }])) {
@@ -1965,6 +1968,7 @@ export class AgentRuntime {
           tier: evidence.tier,
           tierPresent: evidence.tierPresent,
           delegatedAddendumApplied: evidence.delegatedAddendumApplied,
+          isOperator: evidence.isOperator,
           parentEventId: taskEvent.id,
         }));
       } else if (taskEvent.payload.channelId === 'internal' && identity) {

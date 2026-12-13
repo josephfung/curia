@@ -40,6 +40,8 @@ export const PRINCIPAL_NOTE_MARKUP_DETAIL =
 export interface FilterRecipient {
   email: string;
   isPrincipal: boolean;
+  /** One of the operator's verified, active identities (operator conversations design §8). */
+  isOperator?: boolean;
 }
 
 export interface FilterCheckInput {
@@ -86,6 +88,12 @@ export interface FilterCheckInput {
    * skips it: the operator is the audience for Curia's own status. Every other stage still runs.
    */
   operatorNotice?: boolean;
+  /**
+   * Every recipient is the principal or the operator (operator conversations design §8), as the
+   * gateway decided it. Treated like `principalIsSoleRecipient` by the internal-content rules and
+   * the judge; secrets still block.
+   */
+  privilegedSoleAudience?: boolean;
 }
 
 export interface FilterFinding {
@@ -250,7 +258,9 @@ export class OutboundContentFilter {
     // between letters). All deterministic checks run on the normalized copy.
     const normalizedContent = normalizeForMatching(input.content);
 
-    const principalIsSoleRecipient = input.principalIsSoleRecipient ?? false;
+    // The internal-content rules treat the operator-only audience like the principal alone
+    // (operator conversations design §8). Secret patterns ignore both.
+    const principalIsSoleRecipient = (input.principalIsSoleRecipient ?? false) || input.privilegedSoleAudience === true;
 
     // Stage 1: deterministic rules
     const findings: FilterFinding[] = [
@@ -534,6 +544,7 @@ export class OutboundContentFilter {
       principalIncluded: input.principalIncluded ?? false,
       principalIsSoleRecipient: input.principalIsSoleRecipient ?? false,
       operatorNotice: input.operatorNotice === true,
+      privilegedSoleAudience: input.privilegedSoleAudience === true,
       // Scenario 34d: the principal's directing message, only on a principal-directed send
       // (both flags must agree, so a stray directive alone releases nothing). Lets Stage 2
       // pass identifiers that message asks to share; secrets and (a)-(c) still block.

@@ -42,7 +42,7 @@ import {
   takenError,
   uncoveredCandidates,
 } from '../../../../src/skills/_shared/duplicate-refusal.js';
-import { structuralContactRefusal } from '../../../../src/skills/_shared/structural-contact-guard.js';
+import { contactAddressRefusal } from '../../../../src/skills/_shared/structural-contact-guard.js';
 import { identifierHasSource, unsourcedIdentifierError } from '../../../../src/skills/_shared/identifier-source.js';
 // Moved to the shared module so contact-update applies the same rule to the principal's timezone.
 import { principalVouchesNow } from '../../../../src/skills/_shared/principal-directed.js';
@@ -173,7 +173,7 @@ export class ContactLinkIdentityHandler implements ToolHandler {
       // (or verifying) one of the principal's would be able to impersonate the principal.
       // This covers a new address, a re-statement, and verifying an outbound_recipient
       // one. The same rule guards merge, unlink and set-identity-status.
-      const structural = structuralContactRefusal(target.contact, NOT_LINKED, ctx.log, 'contact-link-identity');
+      const structural = await contactAddressRefusal(ctx.contactService, target.contact, NOT_LINKED, ctx.log, 'contact-link-identity');
       if (structural) return { success: false, error: structural };
 
       // Re-statement: the address is already on this contact.

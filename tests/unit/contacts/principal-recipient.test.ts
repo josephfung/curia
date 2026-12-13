@@ -6,6 +6,7 @@ import {
   resolvePrincipalIsSoleRecipientFromSkillInput,
   GATE_C_PRINCIPAL_CARVEOUT_SKILLS,
 } from '../../../src/contacts/principal-recipient.js';
+import { isOperatorIdentity, computePrivilegedSoleAudience } from '../../../src/contacts/principal-recipient.js';
 import {
   PRINCIPAL_CHANNEL_RULES,
   assertPrincipalChannelRegistryUnique,
@@ -371,5 +372,36 @@ describe('principal-recipient', () => {
         null,
       )).toBe(false);
     });
+  });
+});
+
+// Operator conversations design §8: the operator's verified, active identities only, and never
+// on the web channel (the phone app is the principal's).
+describe('isOperatorIdentity / computePrivilegedSoleAudience', () => {
+  const ident = (overrides: Record<string, unknown>) => ({
+    id: 'i', contactId: 'op', channel: 'signal', channelIdentifier: '+15555550100', label: null,
+    verified: true, verifiedAt: null, status: 'active', source: 'signal_participant',
+    createdAt: new Date(), updatedAt: new Date(), ...overrides,
+  }) as never;
+
+  it('matches a verified, active identity on the same channel', () => {
+    expect(isOperatorIdentity('signal', '+15555550100', [ident({})])).toBe(true);
+    expect(isOperatorIdentity('email', '+15555550100', [ident({})])).toBe(false);
+  });
+
+  it('ignores unverified and inactive identities', () => {
+    expect(isOperatorIdentity('signal', '+15555550100', [ident({ verified: false })])).toBe(false);
+    expect(isOperatorIdentity('signal', '+15555550100', [ident({ status: 'inactive' })])).toBe(false);
+  });
+
+  it('never matches on web', () => {
+    expect(isOperatorIdentity('web', 'principal', [ident({ channel: 'web', channelIdentifier: 'principal' })])).toBe(false);
+  });
+
+  it('is true only when every recipient is the principal or the operator', () => {
+    expect(computePrivilegedSoleAudience([{ isPrincipal: false, isOperator: true }])).toBe(true);
+    expect(computePrivilegedSoleAudience([{ isPrincipal: true, isOperator: false }, { isPrincipal: false, isOperator: true }])).toBe(true);
+    expect(computePrivilegedSoleAudience([{ isPrincipal: false, isOperator: true }, { isPrincipal: false, isOperator: false }])).toBe(false);
+    expect(computePrivilegedSoleAudience([])).toBe(false);
   });
 });
