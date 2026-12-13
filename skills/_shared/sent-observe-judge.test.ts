@@ -98,6 +98,11 @@ describe('parseSentJudge', () => {
     },
   );
 
+  it('accepts a real day in a year below 100 (no two-digit-year mapping)', () => {
+    const text = reply([changed({ due_at: '0001-01-01T00:00:00Z' })]);
+    expect(parseSentJudge(text, 1, [curiaOwned])?.verdicts[0]).toMatchObject({ change: { dueAt: '0001-01-01T00:00:00.000Z' } });
+  });
+
   it('accepts an explicit offset and normalises it to UTC', () => {
     const text = reply([changed({ due_at: '2027-03-01T17:00:00-05:00' })]);
     expect(parseSentJudge(text, 1, [curiaOwned])?.verdicts[0]).toMatchObject({ change: { dueAt: '2027-03-01T22:00:00.000Z' } });
