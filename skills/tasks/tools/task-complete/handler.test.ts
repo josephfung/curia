@@ -55,7 +55,7 @@ function makeTaskRepo(overrides: Partial<TaskRepo> = {}): TaskRepo {
     getTask: vi.fn().mockResolvedValue(openTask),
     listTasks: vi.fn(),
     updateTask: vi.fn(),
-    completeTask: vi.fn().mockResolvedValue(makeTaskRow()),
+    completeTask: vi.fn().mockResolvedValue({ ...makeTaskRow(), cancelledChildren: [] }),
     cancelWakeUpJobs: vi.fn(),
     ...overrides,
   } as unknown as TaskRepo;
@@ -137,6 +137,23 @@ describe('TaskCompleteHandler', () => {
     const data = (result as { success: true; data: { status: string; task_id: string } }).data;
     expect(data.status).toBe('done');
     expect(data.task_id).toBe(VALID_UUID);
+  });
+
+  it('names every subtask the completion cancelled (#2953)', async () => {
+    const cancelledChildren = [
+      { id: '00000000-0000-0000-0000-000000000011', title: 'Book follow-up with Acme' },
+      { id: '00000000-0000-0000-0000-000000000012', title: 'Call David' },
+    ];
+    const taskRepo = makeTaskRepo({
+      completeTask: vi.fn().mockResolvedValue({ ...makeTaskRow(), cancelledChildren }),
+    });
+    const ctx = makeCtx({ input: { task_id: VALID_UUID }, taskRepo });
+
+    const result = await new TaskCompleteHandler().execute(ctx);
+
+    expect(result.success).toBe(true);
+    const data = (result as { success: true; data: { cancelled_subtasks: unknown } }).data;
+    expect(data.cancelled_subtasks).toEqual(cancelledChildren);
   });
 
   it('passes completion_note to TaskRepo.completeTask', async () => {

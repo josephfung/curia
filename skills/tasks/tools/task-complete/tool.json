@@ -1,6 +1,6 @@
 {
   "name": "task-complete",
-  "description": "Mark a task as done. Optionally provide a completion_note to record what was accomplished. Auto-cancels any pending wake-up jobs for this task. Tasks already in 'done' or 'cancelled' state will return an error.",
+  "description": "Mark a task as done, optionally with a completion_note recording what was accomplished. Cancels its pending wake-ups, and its open subtasks with theirs (listed in cancelled_subtasks). Fails on a task already 'done' or 'cancelled'.",
   "version": "0.1.0",
   "sensitivity": "normal",
   "action_risk": "low",
@@ -13,7 +13,8 @@
     "title": "string",
     "status": "string",
     "completed_at": "string",
-    "displayTimezone": "string"
+    "displayTimezone": "string",
+    "cancelled_subtasks": "array"
   },
   "permissions": [],
   "secrets": [],

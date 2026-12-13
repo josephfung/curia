@@ -259,8 +259,17 @@ type DbQueryable = Pick<Pool, 'query'>;
 
 interface ReconciledChildRow {
   id: string;
+  title: string;
   previous_status: string;
 }
+
+/**
+ * completeTask's result: the task, plus the open descendants the completion cancelled
+ * (#1239), so the caller sees that side effect in the same turn (#2953).
+ */
+export type CompletedTaskRow = TaskRow & {
+  cancelledChildren: { id: string; title: string }[];
+};
 
 export class TaskRepo {
   constructor(
@@ -1070,7 +1079,7 @@ export class TaskRepo {
     taskId: string,
     completionNote?: string,
     callerAgentId?: string,
-  ): Promise<TaskRow | null> {
+  ): Promise<CompletedTaskRow | null> {
     const current = await this.getTask(taskId);
     if (!current) return null;
 
@@ -1175,7 +1184,10 @@ export class TaskRepo {
     await this.closeOutreach([taskId, ...reconciledChildren.map((c) => c.id)]);
 
     this.logger.info({ taskId: updated.id }, 'task-repo: completed task');
-    return updated;
+    return {
+      ...updated,
+      cancelledChildren: reconciledChildren.map((c) => ({ id: c.id, title: c.title })),
+    };
   }
 
   /**
@@ -1312,7 +1324,7 @@ export class TaskRepo {
                 updated_at = now()
           WHERE id IN (SELECT id FROM to_reconcile)
             AND status = ANY($2::text[])
-          RETURNING id
+          RETURNING id, title
        ),
        _cancel_wakes AS (
          UPDATE scheduled_jobs
@@ -1320,7 +1332,7 @@ export class TaskRepo {
           WHERE task_id IN (SELECT id FROM to_reconcile)
             AND status IN ('pending', 'running', 'suspended', 'paused')
        )
-       SELECT c.id, tr.previous_status
+       SELECT c.id, c.title, tr.previous_status
          FROM cancelled c
          JOIN to_reconcile tr ON tr.id = c.id`,
       [taskId, RECONCILABLE_CHILD_STATUSES, JSON.stringify([noteEntry])],
