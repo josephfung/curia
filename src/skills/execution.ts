@@ -2618,6 +2618,7 @@ export class ExecutionLayer {
             return {
               success: false,
               error: this.wrapSkillError(gateAError),
+              gate: 'autonomy',
             };
           }
 
@@ -2650,6 +2651,7 @@ export class ExecutionLayer {
             return {
               success: false,
               error: this.wrapSkillError(gateBError),
+              gate: 'autonomy',
             };
           }
 

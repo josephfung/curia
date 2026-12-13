@@ -100,10 +100,11 @@ export interface InboxHeartbeatOptions {
   held?: () => Promise<boolean>;
   /**
    * Runs one sent-observe pass for a mailbox (#2960); the heartbeat calls it each cadence slot,
-   * in code, with no model turn. `backfillActive` means the history backfill is still draining, so
-   * the pass is not recorded and runs again next tick. Absent: no sent passes.
+   * in code, with no model turn. Each attempt is recorded, a failed one too (it retries at the next
+   * slot). `backfillActive` means the history backfill is still draining, so the pass is not
+   * recorded and runs again next tick. Absent: no sent passes.
    */
-  runSentPass?: (mailboxId: string) => Promise<{ ok: boolean; backfillActive: boolean }>;
+  runSentPass?: (mailboxId: string) => Promise<{ ok: boolean; backfillActive: boolean; skipped?: boolean }>;
   /**
    * Completes the tasks the observers queued; called once after all due mailboxes were observed,
    * and only when at least one observe succeeded (#2960). Its failures are its own to log.
@@ -373,11 +374,26 @@ export class InboxHeartbeat {
         return 'quiet';
       }
     }
-    // TriageState gates on TRIAGE_DAILY_CEILING, the one value the list tool also reads (BR-M2).
-    const atCeiling = await this.o.state.ceilingReached(now);
+    // The sent pass runs whatever the inbound work does, once the mailbox list is read: every
+    // outcome, a failed setup step (ceiling read, settle, health refresh) and a persistent wake or
+    // create failure too, so a broken drain cannot starve it. runSentPasses never throws, so an
+    // inbound error still propagates afterwards.
+    const live: { ids: string[] | null } = { ids: null };
+    try {
+      return await this.tickInbound(now, (ids) => { live.ids = ids; });
+    } finally {
+      if (live.ids !== null) await this.runSentPasses(live.ids, now);
+    }
+  }
 
+  /** The tick after the hold check: setup, health refresh and the inbound work. Hands the live
+   *  mailbox ids to `onIds` as soon as they are read, for the sent pass. */
+  private async tickInbound(now: Date, onIds: (ids: string[]) => void): Promise<InboxHeartbeatResult> {
     const mailboxes = await this.o.mailboxes.list();
     const ids = mailboxes.map((m) => m.id);
+    onIds(ids);
+    // TriageState gates on TRIAGE_DAILY_CEILING, the one value the list tool also reads (BR-M2).
+    const atCeiling = await this.o.state.ceilingReached(now);
     let ownMemo: Promise<TaskListRow[]> | undefined;
     const ownOpenDrains = (): Promise<TaskListRow[]> => (ownMemo ??= this.ownOpenDrains());
 
@@ -409,25 +425,19 @@ export class InboxHeartbeat {
     if (atCeiling) {
       this.o.logger.info({ dailyCeiling: TRIAGE_DAILY_CEILING }, 'InboxHeartbeat: daily batch ceiling reached; not waking triage');
       await this.noticeCeiling(now);
-      // The ceiling bounds inbound triage only; the sent pass makes no triage batch (#2960).
-      await this.runSentPasses(ids, now);
+      // The ceiling bounds inbound triage only; the sent pass (run by tickOnce) makes no triage batch (#2960).
       return 'ceiling';
     }
 
-    // The sent pass runs whatever the inbound work does: every outcome, and a persistent wake or
-    // create failure too, so a broken drain wake cannot starve it. runSentPasses never throws, so
-    // an inbound error still propagates afterwards.
-    try {
-      return await this.inboundWork(now, mailboxes, ids, ownOpenDrains);
-    } finally {
-      await this.runSentPasses(ids, now);
-    }
+    return this.inboundWork(now, mailboxes, ids, ownOpenDrains);
   }
 
   /**
-   * The sent-observe pass for each mailbox due this cadence slot (#2960), one after another. A
-   * pass is recorded only when it succeeds and no backfill is still draining. A failure of one
-   * mailbox is logged and never stops the others or the tick.
+   * The sent-observe pass for each mailbox due this cadence slot (#2960), one after another. Every
+   * attempt is recorded, failed ones too, so a failing pass retries on the mailbox's cadence rather
+   * than every tick (and SENT_OBSERVE_FAILED_RUNS_LIMIT counts runs, not 15-minute ticks). The one
+   * exception is a backfill still draining: that runs again next tick. A failure of one mailbox is
+   * logged and never stops the others or the tick.
    */
   private async runSentPasses(ids: string[], now: Date): Promise<void> {
     const run = this.o.runSentPass;
@@ -441,18 +451,32 @@ export class InboxHeartbeat {
     }
     let anyObserved = false;
     for (const id of due) {
+      let backfillActive = false;
       try {
         const r = await run(id);
-        if (!r.ok) {
-          this.o.logger.error({ mailboxId: id }, 'InboxHeartbeat: the sent-mail pass reported a failure; retrying next tick');
-        } else {
-          anyObserved = true;
-          if (!r.backfillActive) await this.o.state.markSentPass(id, now);
+        backfillActive = r.backfillActive;
+        // skipped: the autonomy gate refused the pass (restricted mode). Not a failure: the run
+        // already logged it at info, and the slot is recorded below so Sent is not re-polled every tick.
+        if (!r.skipped) {
+          if (!r.ok) {
+            this.o.logger.error({ mailboxId: id }, 'InboxHeartbeat: the sent-mail pass reported a failure; retrying at the mailbox\'s next sent-pass slot');
+          } else {
+            anyObserved = true;
+          }
         }
       } catch (err) {
         // Grant-safe: SDK errors can carry the grant id (R20).
         const message = mayCarryGrantId(err) ? {} : { errMessage: blankQuotedValues((err as Error).message) };
-        this.o.logger.error({ mailboxId: id, ...grantSafeErrorFields(err), ...message }, 'InboxHeartbeat: the sent-mail pass failed; retrying next tick');
+        this.o.logger.error({ mailboxId: id, ...grantSafeErrorFields(err), ...message }, 'InboxHeartbeat: the sent-mail pass failed; retrying at the mailbox\'s next sent-pass slot');
+      }
+      if (backfillActive) continue;
+      try {
+        if (!(await this.o.state.markSentPass(id, now))) {
+          this.o.logger.error({ mailboxId: id }, 'InboxHeartbeat: the store rejected the sent-pass record; the pass runs again next tick');
+        }
+      } catch (err) {
+        const message = mayCarryGrantId(err) ? {} : { errMessage: blankQuotedValues((err as Error).message) };
+        this.o.logger.error({ mailboxId: id, ...grantSafeErrorFields(err), ...message }, 'InboxHeartbeat: could not record the sent pass; it runs again next tick');
       }
     }
     // Once, after every mailbox: the completion handler picks the newest send among the

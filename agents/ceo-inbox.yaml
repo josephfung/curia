@@ -58,13 +58,14 @@ pinned_skills:
   - ceo-inbox-label
   - ceo-inbox-mark-read
   - ceo-inbox-mark-starred
-  - ceo-inbox-sent-observe
   - ceo-inbox-shadow-draft
   - file-parse
   - archive-extract
-  # Email-observation learning producers (#1419) — polymorphic tool pins so the
-  # digest review tools stay with the coordinator (ADR-032 / #1494).
-  - task-completion-from-sent
+  # Email-observation learning producer (#1419) — a tool pin so the digest review
+  # tools stay with the coordinator (ADR-032 / #1494). ceo-inbox-sent-observe and
+  # task-completion-from-sent are not pinned (#2960): the inbox heartbeat calls them
+  # in code (src/scheduler/run-sent-pass.ts), and a turn on untrusted mail must not
+  # reach their test inputs. Their bundles (ceo-inbox, learning-jobs) still load them.
   - voice-learn
   - config-store
   - config-store-write
@@ -99,6 +100,7 @@ schedule:
     skills: [learning-jobs]
     expectedDurationSeconds: 180
 
+# The sent-mail facts prompt (skills/_shared/sent-observe-facts.ts) mirrors "Storing facts" below; change both together.
 system_prompt: |
   ## Operating Mode
 

@@ -215,6 +215,10 @@ describeIf('TaskRepo.updateTask wake row reuse (#1415)', () => {
 
     expect(updated!.description).toBe('new scope');
     expect((await repo.getTask(task.id))!.description).toBe('new scope');
+
+    // Undo of a change to a task that had no description clears it again.
+    await repo.updateTask(task.id, { description: null }, 'coordinator');
+    expect((await repo.getTask(task.id))!.description).toBeNull();
   });
 
   it('reopens a cancelled task only when the caller allows cancelled', async () => {

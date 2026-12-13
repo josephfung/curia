@@ -134,7 +134,7 @@ describe('sent-pass cadence state', () => {
     const { st, cfg } = make();
     expect(await st.lastSentPassAt('home')).toBeNull();
     const at = new Date('2026-06-11T14:00:00Z');
-    await st.markSentPass('home', at);
+    expect(await st.markSentPass('home', at)).toBe(true);
     expect(cfg.m.get('ceo_inbox/triage.home.last_sent_pass_at')).toBe(at.toISOString());
     expect(await st.lastSentPassAt('home')).toEqual(at);
     cfg.m.set('ceo_inbox/triage.home.last_sent_pass_at', 'garbage');

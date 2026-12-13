@@ -499,8 +499,10 @@ export type ToolResult =
 /**
  * An execution-layer gate that refused a call (#2494). `live_principal_turn`: an elevated
  * tool outside a live principal turn. `allowed_callers`: an agent the manifest does not list.
+ * `autonomy`: Gate A or B refused the call on the autonomy score (restricted mode or below the
+ * skill's action_risk threshold).
  */
-export type ToolGate = 'live_principal_turn' | 'allowed_callers';
+export type ToolGate = 'live_principal_turn' | 'allowed_callers' | 'autonomy';
 
 /**
  * Interface that all skill handlers implement.

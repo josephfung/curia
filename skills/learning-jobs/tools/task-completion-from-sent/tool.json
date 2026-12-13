@@ -15,5 +15,6 @@
   "secrets": [],
   "timeout": 30000,
   "capabilities": ["taskRepo", "entityMemory"],
-  "optional_capabilities": ["principalMailboxes"]
+  "optional_capabilities": ["principalMailboxes"],
+  "allowed_callers": ["ceo-inbox"]
 }
