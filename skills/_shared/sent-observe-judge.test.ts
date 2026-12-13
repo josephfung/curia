@@ -251,6 +251,17 @@ describe('buildSentJudgePrompt', () => {
     expect(prompt).toContain('base every verdict on the text, not the subject');
   });
 
+  it('blanks a credential in the subject before the model reads it', () => {
+    const p = buildSentJudgePrompt(
+      [{ subject: 'Reset: password is Hunter2!x key sk-abcdefghijklmnopqrstuvwxyz1234', recipients: ['a@example.com'], text: 'hi', hints: [] }],
+      tasks,
+      '2026-12-11',
+      'UTC',
+    );
+    expect(p).not.toContain('Hunter2');
+    expect(p).not.toContain('sk-abcdefghijklmnopqrstuvwxyz1234');
+  });
+
   it('renders hints as one-based task labels, only when present', () => {
     expect(prompt).toContain('likely related: T2, T5');
     expect(prompt.match(/likely related/g)).toHaveLength(1);

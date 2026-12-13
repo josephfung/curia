@@ -61,7 +61,7 @@ import {
   type SentFact,
 } from '../../../_shared/sent-observe-facts.js';
 import { storeSentFacts, type FactStoreOutcome } from '../../../_shared/sent-observe-fact-store.js';
-import { ownText, stripQuotedText } from '../../../../src/onboarding/deep-dive/voice-sample.js';
+import { htmlScanCut, ownText, stripQuotedText } from '../../../../src/onboarding/deep-dive/voice-sample.js';
 import { ACTIVE_TASK_STATUSES, type TaskRef } from '../../../../src/db/task-refs.js';
 import { nylasStatus } from '../../../../src/channels/email/nylas-message-id.js';
 import {
@@ -218,14 +218,20 @@ function isoOrNull(value: string | null, timezone: string): string | null {
 function bodyTexts(
   full: { body: string; snippet?: string; attachments?: ReadonlyArray<{ filename: string }> },
   fallback: string,
-): { plain: string; own: string; attachments: string[] } {
+): { plain: string; own: string; attachments: string[]; scanCut: boolean } {
   const attachments = attachmentNames(full);
   if (full.body.trim() === '') {
     const snippet = full.snippet || fallback;
     // A snippet is one flattened line, so a quote is also cut at its inline marker.
-    return { plain: snippet, own: cutInlineQuote(stripQuotedText(snippet)), attachments };
+    return { plain: snippet, own: cutInlineQuote(stripQuotedText(snippet)), attachments, scanCut: false };
   }
-  return { plain: htmlToPlainText(full.body) || full.snippet || fallback, own: cutInlineQuote(ownText(full.body)), attachments };
+  return {
+    plain: htmlToPlainText(full.body) || full.snippet || fallback,
+    own: cutInlineQuote(ownText(full.body)),
+    attachments,
+    // Cut at the HTML scan cap: `own` is only the start, so no verdict or fact may rest on it.
+    scanCut: htmlScanCut(full.body),
+  };
 }
 
 /** The last progress note's text, or null. */
@@ -919,6 +925,8 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     const fetchedBodies = new Map<string, string>();
     // What the principal wrote in each fetched send (quoted history cut), for the judge and facts.
     const ownTexts = new Map<string, string>();
+    // Sends whose HTML body ran past the scan cap: judged and read for facts as clipped (nothing written).
+    const scanCutIds = new Set<string>();
     // The attachment names of the same fetch: a send carrying a file has something to judge with no text.
     const judgeAttachments = new Map<string, string[]>();
     const hasAuthoredContent = (id: string): boolean =>
@@ -957,6 +965,7 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
           sentBody = texts.plain;
           fetchedBodies.set(msg.id, sentBody);
           ownTexts.set(msg.id, texts.own);
+          if (texts.scanCut) scanCutIds.add(msg.id);
           judgeAttachments.set(msg.id, texts.attachments);
           // Only persist the diff and count the match once the full body is in hand — a diff
           // built from the truncated snippet would poison the voice proposal and, once written +
@@ -1164,6 +1173,7 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
           const texts = bodyTexts(await client.getMessage(msg.id), msg.snippet ?? '');
           fetchedBodies.set(msg.id, texts.plain);
           ownTexts.set(msg.id, texts.own);
+          if (texts.scanCut) scanCutIds.add(msg.id);
           judgeAttachments.set(msg.id, texts.attachments);
         } catch (err) {
           bodiesOk = false;
@@ -1205,6 +1215,7 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
           recipients: [...msg.to, ...msg.cc].map((p) => ({ email: p.email, name: p.name ?? null })),
           // Only what the principal wrote: quoted history is other people's words.
           text: ownTexts.get(msg.id) ?? '',
+          scanCut: scanCutIds.has(msg.id),
         }));
         const chunkStarts: number[] = [];
         for (let i = 0; i < sends.length; i += FACT_SEND_CHUNK) chunkStarts.push(i);
@@ -1328,7 +1339,7 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
             res.text,
             chunk.length,
             judgeTasks,
-            chunk.map(({ msg }) => textClipped(redactSecrets(ownTexts.get(msg.id) ?? ''),SEND_TEXT_BUDGET)),
+            chunk.map(({ msg }) => scanCutIds.has(msg.id) || textClipped(redactSecrets(ownTexts.get(msg.id) ?? ''), SEND_TEXT_BUDGET)),
           );
           // Length only: the reply paraphrases email content.
           if (parsed === null) return { chunk, verdicts: fail({ responseChars: res.text.length }, 'sent judge returned an unusable answer') };

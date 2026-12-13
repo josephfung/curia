@@ -162,6 +162,23 @@ describe('parseSentFacts', () => {
     expect(p).toContain('password is [redacted]');
   });
 
+  it('stores nothing from a send whose HTML body was cut at the scan cap, but keeps the others', () => {
+    const cut: FactSend = { ...sends[0]!, scanCut: true };
+    const fact = [{ subject: { recipient: 'R1' }, attribute: 'job_title', value: 'CFO', decay: 'permanent' }];
+    const out = parseSentFacts(JSON.stringify([{ email: 'S1', facts: fact }, { email: 'S2', facts: fact }]), [cut, sends[0]!]);
+    expect(out!.facts.map((f) => f.send)).toEqual([1]);
+    expect(out!.dropped).toBe(0);
+  });
+
+  it('blanks a credential in the subject before the model reads it', () => {
+    const p = buildSentFactsPrompt(
+      [{ ...sends[0]!, subject: 'Reset: password is Hunter2!x key sk-abcdefghijklmnopqrstuvwxyz1234' }],
+      '2026-12-11',
+    );
+    expect(p).not.toContain('Hunter2');
+    expect(p).not.toContain('sk-abcdefghijklmnopqrstuvwxyz1234');
+  });
+
   it('drops a recipient fact the send cannot support, keeping named facts', () => {
     const none: FactSend[] = [{ subject: 'Bcc', recipients: [], text: 'Offsite moves.' }];
     const out = parseSentFacts(

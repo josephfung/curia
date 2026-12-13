@@ -25,6 +25,9 @@ export interface FactSend {
   recipients: readonly { email: string; name: string | null }[];
   /** What the principal wrote: the full body with quoted history cut. */
   text: string;
+  /** The HTML body was cut at the scan cap before any quote marker: what follows was never read, so
+   *  nothing is stored from this send (same rule as a body clipped at the prompt budget). */
+  scanCut?: boolean;
 }
 
 export interface SentFact {
@@ -38,7 +41,7 @@ export interface SentFact {
 
 export function buildSentFactsPrompt(sends: readonly FactSend[], today: string): string {
   const sendLines = sends.flatMap((s, i) => [
-    `S${i + 1}: ${s.sentAt ? `sent ${data(s.sentAt)}, ` : ''}subject ${data(clip(s.subject, MAX_SUBJECT_TEXT))}, text ${data(clip(redactSecrets(s.text), SEND_TEXT_BUDGET))}`,
+    `S${i + 1}: ${s.sentAt ? `sent ${data(s.sentAt)}, ` : ''}subject ${data(clip(redactSecrets(s.subject), MAX_SUBJECT_TEXT))}, text ${data(clip(redactSecrets(s.text), SEND_TEXT_BUDGET))}`,
     ...s.recipients.map(
       (r, j) => `  R${j + 1}: name ${data(r.name ?? '')}, email ${data(r.email)}`,
     ),
@@ -100,7 +103,7 @@ export function parseSentFacts(text: string, sends: readonly FactSend[]): { fact
     seenSends.add(send);
     // The model saw only the start of a longer body, and a closing paragraph may have reversed the
     // plan: store nothing from it (withheld, not counted as a model mistake).
-    if (textClipped(redactSecrets(sends[send]!.text),SEND_TEXT_BUDGET)) continue;
+    if (sends[send]!.scanCut || textClipped(redactSecrets(sends[send]!.text), SEND_TEXT_BUDGET)) continue;
 
     for (const entry of entries) {
       if (!entry || typeof entry !== 'object') {

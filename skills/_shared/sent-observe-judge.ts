@@ -121,7 +121,7 @@ export function buildSentJudgePrompt(
     const files = s.attachments && s.attachments.length > 0
       ? `, attached files ${data(clip(s.attachments.join(', '), MAX_TASK_TEXT))}`
       : ', no attachments';
-    return `S${i + 1}: ${sent}subject ${data(clip(s.subject, MAX_TASK_TEXT))}, to ${data(s.recipients.join(', '))}, text ${data(clip(redactSecrets(s.text), SEND_TEXT_BUDGET))}${files}${hint}`;
+    return `S${i + 1}: ${sent}subject ${data(clip(redactSecrets(s.subject), MAX_TASK_TEXT))}, to ${data(s.recipients.join(', '))}, text ${data(clip(redactSecrets(s.text), SEND_TEXT_BUDGET))}${files}${hint}`;
   });
   return [
     'An executive sent the emails below. Their assistant keeps a list of open tasks for them.',

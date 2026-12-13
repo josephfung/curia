@@ -165,6 +165,12 @@ export function cutHtmlQuote(html: string): string {
   return capped;
 }
 
+/** True when an HTML body ran past MAX_QUOTE_SCAN_HTML with no quote marker in the part read: the
+ *  rest was never seen, so `ownText` is a prefix of what the principal wrote, not all of it. */
+export function htmlScanCut(html: string): boolean {
+  return html.length > MAX_QUOTE_SCAN_HTML && cutHtmlQuote(html).length === MAX_QUOTE_SCAN_HTML;
+}
+
 /** What the principal wrote in a sent HTML body: quoted HTML cut, converted to text, quoted lines removed. */
 export function ownText(html: string): string {
   return stripQuotedText(htmlToPlainText(cutHtmlQuote(html)));

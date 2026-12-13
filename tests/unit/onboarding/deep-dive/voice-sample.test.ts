@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { NylasMessageSummary } from '../../../../src/channels/email/ceo-nylas-client.js';
 import { VOICE_PRE_AI_CUTOFF } from '../../../../src/onboarding/deep-dive/limits.js';
-import { cutHtmlQuote, ownText, pickPreAiVoiceSample, pickVoiceCandidates, stripQuotedText } from '../../../../src/onboarding/deep-dive/voice-sample.js';
+import { cutHtmlQuote, htmlScanCut, ownText, pickPreAiVoiceSample, pickVoiceCandidates, stripQuotedText } from '../../../../src/onboarding/deep-dive/voice-sample.js';
 
 const principal = new Set(['ceo@acme.example.com']);
 
@@ -113,6 +113,12 @@ describe('cutHtmlQuote / ownText', () => {
 
   it('reads at most the first 200,000 characters', () => {
     expect(cutHtmlQuote('a'.repeat(300_000))).toHaveLength(200_000);
+  });
+
+  it('flags a body cut at the cap with no quote marker, not one that fits or was cut at a quote', () => {
+    expect(htmlScanCut('a'.repeat(300_000))).toBe(true);
+    expect(htmlScanCut('a'.repeat(200_000))).toBe(false);
+    expect(htmlScanCut(`<p>a</p><blockquote>b</blockquote>${'a'.repeat(300_000)}`)).toBe(false);
   });
 
   it('cuts at the earliest marker', () => {
