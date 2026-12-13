@@ -79,6 +79,7 @@ describe('ContactMergeHandler', () => {
     };
     const contactService = {
       getContact: vi.fn().mockResolvedValue(ORDINARY),
+      isOperatorContact: vi.fn().mockResolvedValue(false),
       mergeContacts: vi.fn().mockResolvedValue({
         primaryContactId: VALID_UUID_A,
         secondaryContactId: VALID_UUID_B,
@@ -101,6 +102,7 @@ describe('ContactMergeHandler', () => {
     };
     const contactService = {
       getContact: vi.fn().mockResolvedValue(ORDINARY),
+      isOperatorContact: vi.fn().mockResolvedValue(false),
       mergeContacts: vi.fn().mockResolvedValue({
         primaryContactId: VALID_UUID_A,
         secondaryContactId: VALID_UUID_B,
@@ -123,6 +125,7 @@ describe('ContactMergeHandler', () => {
   it('calls mergeContacts with dry_run: false when specified', async () => {
     const contactService = {
       getContact: vi.fn().mockResolvedValue(ORDINARY),
+      isOperatorContact: vi.fn().mockResolvedValue(false),
       mergeContacts: vi.fn().mockResolvedValue({
         primaryContactId: VALID_UUID_A,
         secondaryContactId: VALID_UUID_B,
@@ -148,6 +151,7 @@ describe('ContactMergeHandler', () => {
     const contactService = {
       // A missing contact passes the structural guard; mergeContacts reports it.
       getContact: vi.fn().mockResolvedValue(undefined),
+      isOperatorContact: vi.fn().mockResolvedValue(false),
       mergeContacts: vi.fn().mockRejectedValue(new ContactNotFoundError(VALID_UUID_A)),
     };
     const result = await handler.execute(makeCtx(
@@ -206,6 +210,21 @@ describe('ContactMergeHandler — structural contacts', () => {
     const identities = (await contacts.getContactWithIdentities(primary.id))!.identities;
     expect(identities.map((i) => i.channelIdentifier)).toEqual(['pat@home.example']);
   }
+
+  // Operator conversations (maintainer decision 2026-12-12): merging the operator's contact either
+  // way would move "who the operator is" onto another contact, so agents may not.
+  it.each(['primary', 'secondary'] as const)("refuses a merge with the operator's contact as the %s", async (side) => {
+    const operator = await contacts.createContact({ displayName: 'Avery Park', source: 'operator_setup' });
+    contacts.setOperatorCheck(async (id) => id === operator.id);
+    const ids = side === 'primary'
+      ? { primary_contact_id: operator.id, secondary_contact_id: eve.id }
+      : { primary_contact_id: eve.id, secondary_contact_id: operator.id };
+    const result = await handler.execute(ctxFor({ ...ids, dry_run: false }));
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toBe("This is the operator's contact; its addresses are managed in the console. Nothing was merged.");
+    expect(await contacts.getContact(operator.id)).toBeDefined();
+    expect(await contacts.getContact(eve.id)).toBeDefined();
+  });
 
   it('refuses a merge into the principal, naming no contact, and changes nothing', async () => {
     const principal = await structural({ systemRole: 'principal' });
@@ -274,6 +293,7 @@ describe('ContactMergeHandler — structural contacts', () => {
     function setup(dryRun: boolean) {
       const contactService = {
         getContact: vi.fn().mockResolvedValue(ORDINARY),
+        isOperatorContact: vi.fn().mockResolvedValue(false),
         mergeContacts: vi.fn().mockResolvedValue({
           primaryContactId: VALID_UUID_A, secondaryContactId: VALID_UUID_B, goldenRecord, dryRun,
           ...(dryRun ? {} : { mergedAt: new Date() }),

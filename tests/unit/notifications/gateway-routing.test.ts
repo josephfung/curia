@@ -36,6 +36,14 @@ describe('resolveNotificationRecipient', () => {
       .resolves.toEqual({ email: PRINCIPAL, audience: 'operator' });
   });
 
+  it('operator-routed with an operator who has no deliverable address: no recipient, never the principal', async () => {
+    await expect(resolveNotificationRecipient('schedule_suspended', { ...withOperator, operatorEmail: async () => null }))
+      .resolves.toBeNull();
+    // A principal-routed notice is unaffected.
+    await expect(resolveNotificationRecipient('approval_requested',{ ...withOperator, operatorEmail: async () => null }))
+      .resolves.not.toBeNull();
+  });
+
   it('principal-routed: the principal even when an operator is set', async () => {
     await expect(resolveNotificationRecipient('inbox_triage_paused', withOperator))
       .resolves.toEqual({ email: PRINCIPAL, audience: 'principal' });

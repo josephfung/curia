@@ -275,7 +275,14 @@ import { inMemoryTriageConfig, TriageState, TRIAGE_NAMESPACE } from './principal
 import { isTriageHeld } from './onboarding/triage-hold.js';
 import { OnboardingService } from './onboarding/onboarding-service.js';
 import { OnboardingSubscribers } from './onboarding/subscribers.js';
-import { createOperatorEmailLookup } from './notifications/operator-setting.js';
+import { createOperatorLookup } from './notifications/operator-setting.js';
+import { getSetting } from './settings/store.js';
+import { isLinkedOperator } from './settings/registry.js';
+import { bootEnableOperatorEntry, createOperatorContactPort } from './contacts/operator-contact.js';
+import { linkLegacyOperatorAtBoot } from './contacts/operator-boot-link.js';
+import { subscribeOperatorMerge } from './contacts/operator-merge-subscriber.js';
+import { createOperatorIdentities } from './contacts/operator-identities.js';
+
 import { createOperatorNotifier } from './onboarding/notify-operator.js';
 import { isNextSessionBooked, OnboardingWatcher } from './onboarding/watcher.js';
 import { readCurrentInvitationTiming } from './channels/http/pairing-invitations.js';
@@ -334,6 +341,9 @@ import { HealthService } from './health/health-service.js';
 import { checkSpeech } from './health/health-checks.js';
 import { CanarySchedule } from './health/canary-schedule.js';
 import { MailboxOutageNotifier } from './health/mailbox-outage-notifier.js';
+
+/** The registry actor when linking an operator turns on diagnostics. */
+const OPERATOR_LINK_ACTOR = 'operator-link';
 
 async function main(): Promise<void> {
   // Captured at the very start of main() so the wizard's post-setup polling
@@ -831,6 +841,11 @@ async function main(): Promise<void> {
   // contact is resolved below; ContactService callbacks close over this object so
   // agent-skill identity writes (link/unlink/merge) refresh the shared cache without
   // a process restart.
+  // Refreshes the operator's identities when a contact's identities change (operator
+  // conversations design §8); wired once the operator lookup exists.
+  const operatorIdentityHotReload: { onChanged: (contactId: string) => Promise<void> } = {
+    onChanged: async () => { /* wired after the operator lookup */ },
+  };
   const principalIdentityHotReload: {
     contactId: string | null;
     refresh: () => Promise<void>;
@@ -873,6 +888,7 @@ async function main(): Promise<void> {
       ) {
         await principalIdentityHotReload.refresh();
       }
+      await operatorIdentityHotReload.onChanged(contactId);
     },
     onContactMerged: (primaryContactId, secondaryContactId, mergedAt, details) => {
       const event = createContactMerged({
@@ -1021,11 +1037,35 @@ async function main(): Promise<void> {
   const principalNotificationEmail = (): string | undefined =>
     findPrimaryEmailIdentity(principalIdentities, principalPrimaryEmail.current)?.channelIdentifier
     ?? (principalEmail.current || undefined);
-  // The operator's notification address (#2710), read from the settings store on use. Warmed
+  // The operator (#2710): their contact, and their notification address read on use. Warmed
   // here so the database_unavailable notice — the one raised while the settings read is
   // failing — still knows who the operator is (the lookup keeps the last address it read).
-  const operatorEmail = createOperatorEmailLookup(pool, logger);
-  void operatorEmail.read();
+  const operatorLookup = createOperatorLookup(pool, contactService, logger);
+  void operatorLookup.email();
+  // The agent contact skills refuse to change the operator's contact, as they refuse the
+  // principal's (maintainer decision 2026-12-12). Read from the setting itself, not the cache:
+  // a failed read throws, and the skills refuse rather than guess.
+  contactService.setOperatorCheck(async (contactId) => {
+    const stored = await getSetting(pool, 'operator', logger);
+    return stored !== undefined && isLinkedOperator(stored) && stored.contactId === contactId;
+  });
+
+  // The operator's verified, active identities (operator conversations design §8): a shared array
+  // the outbound gateway reads to treat a reply to the operator alone like one to the principal
+  // alone. Refreshed when the operator or their identities change, and retried after a failed read.
+  const operatorIdentityState = createOperatorIdentities({ lookup: operatorLookup, contacts: contactService, logger });
+  const operatorIdentities = operatorIdentityState.identities;
+  const refreshOperatorIdentities = operatorIdentityState.refresh;
+  operatorIdentityHotReload.onChanged = operatorIdentityState.onContactIdentitiesChanged;
+  /** remember() plus an identity refresh: every operator write goes through this. */
+  const operatorWrites = {
+    contactId: () => operatorLookup.contactId(),
+    email: () => operatorLookup.email(),
+    remember: (setting: Parameters<typeof operatorLookup.remember>[0], email?: string) => {
+      operatorLookup.remember(setting, email);
+      void refreshOperatorIdentities();
+    },
+  };
 
   // Monotonic guard against overlapping refreshes (#1514). onIdentitiesChanged is
   // fire-and-forget, so two mutations in quick succession (e.g. add + verify, or a
@@ -1642,6 +1682,31 @@ async function main(): Promise<void> {
     logger.fatal({ err }, 'Failed to read config/registry-defaults.yaml');
     process.exit(1);
   }
+
+  // An install set up before the operator was a contact holds { name, email }: link it once,
+  // before the registries reconcile, so diagnostics (enabled by the link) loads on this boot.
+  // Non-fatal: until it succeeds, notices still reach the stored address and nobody is treated
+  // as the operator. It retries on the next boot.
+  try {
+    await linkLegacyOperatorAtBoot({
+      pool,
+      operators: createOperatorContactPort({
+        contacts: contactService,
+        enable: bootEnableOperatorEntry({
+          bundleMembers: bundleMembersFromDiscovery(skillBundleDiscovery),
+          enableBundle: (name, members) => new BundleCascadeRepo(pool, logger).enableBundle(name, members, OPERATOR_LINK_ACTOR),
+          enableAgent: async (name) => (await agentRegistryRepo.installAndEnable(name, OPERATOR_LINK_ACTOR)) ?? agentRegistryRepo.enable(name, OPERATOR_LINK_ACTOR),
+        }),
+        logger,
+      }),
+      lookup: operatorWrites,
+      logger,
+    });
+  } catch (err) {
+    logger.error({ err }, 'operator: linking the operator to a contact failed at boot; it retries on the next boot');
+  }
+  await refreshOperatorIdentities();
+  subscribeOperatorMerge(bus, { pool, lookup: operatorWrites, logger });
 
   // A Tavily key saved under the old checklist name reaches web-search on this boot (#2409).
   // Non-fatal: a vault hiccup leaves the old key unused (#2445), not Curia down.
@@ -2363,6 +2428,8 @@ async function main(): Promise<void> {
       // principalIdentities loaded from the DB at startup — used by isPrincipalRecipient()
       // to bypass the autonomy gate for agent-to-principal communications.
       principalIdentities,
+      // The operator's verified identities (operator conversations design §8), refreshed in place.
+      operatorIdentities,
       conversationEntities,
       identityGate: resolveIdentityGateMode(yamlConfig.filter),
       logger,
@@ -2399,7 +2466,7 @@ async function main(): Promise<void> {
       // the notification type decides which (#2710).
       notificationRecipients: {
         principalEmail: principalNotificationEmail,
-        operatorEmail: operatorEmail.read,
+        operatorEmail: operatorLookup.email,
         // Deliverable only once the primary ('curia') adapter has subscribed (its start() runs
         // after the health service). Checked in the gateway, so every caller gets the same answer.
         canDeliver: () => emailAdapters.some((a) => a.deliversNotifications()),
@@ -3045,7 +3112,7 @@ async function main(): Promise<void> {
           // A "someone else" install also tells the operator, with no reconnect link. The
           // gateway addresses both notices from their notification types (#2710), and checks
           // that an adapter can deliver them before reporting a notice as published.
-          hasOperator: async () => (await operatorEmail.read()) !== undefined,
+          hasOperator: async () => (await operatorLookup.email()) !== undefined,
           // A 7-day sign-in link for the failing mailbox (#2361). mailboxSignInService is built
           // later in boot; the canary only calls this after boot, so the reference is live then.
           mintReconnectLink: async (mailboxId, label) => {
@@ -4289,6 +4356,8 @@ async function main(): Promise<void> {
   const dispatcher = new Dispatcher({
     bus,
     logger,
+    // Operator conversations design §2: who the operator is, cached; fails closed.
+    operatorContactId: () => operatorLookup.contactId(),
     contactResolver,
     channelPolicies: authConfig?.channelPolicies,
     injectionScanner,
@@ -4658,8 +4727,15 @@ async function main(): Promise<void> {
     mcpRegistryService,
     secretsService,
     secretCaptureService,
-    // Keep the gateway's cached operator address current after a console or Setup save (#2710).
-    onOperatorChanged: (operator) => operatorEmail.remember(operator),
+    // Keep the cached operator current after a console or Setup save (#2710).
+    onOperatorChanged: (operator, email) => operatorWrites.remember(operator, email),
+    // Setup and the console link the operator to a contact and turn on diagnostics, which loads
+    // at the next restart (agents load at boot).
+    operatorContacts: createOperatorContactPort({
+      contacts: contactService,
+      enable: (kind, name) => registryService.installAndEnable(kind, name, OPERATOR_LINK_ACTOR),
+      logger,
+    }),
     mailboxSignIn: {
       service: mailboxSignInService,
       readiness: nylasSignInReadiness,

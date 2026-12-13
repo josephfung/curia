@@ -4,6 +4,8 @@
 // /api/kg/grant-recommendations) — contacts-adjacent, not a graph primitive.
 // Auth: session cookie or x-web-bootstrap-secret via assertSecret.
 
+import { getSetting } from '../../../settings/store.js';
+import { isLinkedOperator } from '../../../settings/registry.js';
 import type { FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
 import type { Logger } from '../../../logger.js';
@@ -424,6 +426,12 @@ export async function contactRoutes(
     const contact = await contactService.getContact(id);
     if (!contact) {
       return reply.status(404).send({ error: 'Contact not found.' });
+    }
+    // Deleting the operator's contact would quietly send operator alerts to the principal and
+    // leave a dangling reference (operator conversations design §1): change the operator first.
+    const operator = await getSetting(pool, 'operator', logger);
+    if (operator && isLinkedOperator(operator) && operator.contactId === id) {
+      return reply.status(409).send({ error: 'This contact is the operator. Change the operator first (Settings → System → Operator).' });
     }
     await pool.query('DELETE FROM contacts WHERE id = $1', [id]);
     return reply.status(204).send();

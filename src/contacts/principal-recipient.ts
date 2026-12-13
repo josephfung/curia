@@ -90,3 +90,33 @@ export function resolvePrincipalIsSoleRecipientFromSkillInput(
   }));
   return computePrincipalIsSoleRecipient(tagged);
 }
+
+/**
+ * Whether an identifier is one of the operator's verified, active identities on that channel
+ * (operator conversations design §8). Never on `web`: the phone app is the principal's.
+ */
+export function isOperatorIdentity(
+  channel: string,
+  identifier: string | undefined | null,
+  operatorIdentities: readonly ChannelIdentity[],
+): boolean {
+  if (channel === 'web' || !identifier || operatorIdentities.length === 0) return false;
+  const rules = findPrincipalChannelRules(channel);
+  if (!rules) return false;
+  return operatorIdentities.some(
+    (id) => id.channel === channel && id.verified && id.status === 'active'
+      && rules.identifiersEqual(id.channelIdentifier, identifier),
+  );
+}
+
+/**
+ * True when every recipient is the principal or the operator, and there is at least one: the
+ * private audience the content filter, judge, band review and redactor treat like the principal
+ * alone (operator conversations design §8). Not a principal-alone signal: autonomy and the
+ * principal carve-outs keep using computePrincipalIsSoleRecipient.
+ */
+export function computePrivilegedSoleAudience(
+  recipients: readonly { isPrincipal: boolean; isOperator?: boolean }[],
+): boolean {
+  return recipients.length > 0 && recipients.every((r) => r.isPrincipal || r.isOperator === true);
+}

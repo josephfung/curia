@@ -103,6 +103,16 @@ describe('late-delegation wake: sender block from the stored originator (#2811)'
     expect(block).not.toContain(UNRESOLVED_SENDER_HEAD);
   });
 
+  // Operator conversations design §2: a late follow-up for the operator says so, with the same
+  // proven / unproven split as the live turn.
+  it('renders an operator originator with the operator line, or the unproven line when not authenticated', async () => {
+    const proven = await wakeSystemMessages({ originator: originator({ contactId: 'contact-o', systemRole: null, tier: 'known', operator: true, authenticated: true }) });
+    expect(proven).toContain('This sender is the operator');
+    const unproven = await wakeSystemMessages({ originator: originator({ contactId: 'contact-o', systemRole: null, tier: 'known', operator: true, authenticated: false }) });
+    expect(unproven).toContain('This message matches the operator\'s address, but its channel did not prove they sent it.');
+    expect(unproven).not.toContain('This sender is the operator');
+  });
+
   it('renders a trusted-tier contact originator report-only, like known', async () => {
     const block = await wakeSystemMessages({
       originator: originator({ contactId: 'contact-t', systemRole: null, tier: 'trusted' }),

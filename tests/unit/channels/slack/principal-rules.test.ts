@@ -15,6 +15,20 @@ describe('slackPrincipalRules.extractRecipients', () => {
     ]);
   });
 
+  it('projects the user id as eligible when the destination is the user id itself (slack-send, approvals)', () => {
+    expect(slackPrincipalRules.extractRecipients({
+      channel: 'slack', slackChannelId: 'U_CEO', slackUserId: 'U_CEO', message: 'hi',
+    })).toEqual([{ identifier: 'U_CEO', principalEligible: true }]);
+  });
+
+  it('marks the channel never-principal for a reply in a shared channel or thread, even with a user id', () => {
+    for (const slackChannelId of ['C456', 'G789']) {
+      expect(slackPrincipalRules.extractRecipients({
+        channel: 'slack', slackChannelId, threadTs: '1.2', slackUserId: 'U_OPERATOR', message: 'hi',
+      })).toEqual([{ identifier: slackChannelId, principalEligible: false }]);
+    }
+  });
+
   it('marks slackChannelId (D…/C…) as never-principal when no user id', () => {
     const dm: SlackOutboundRequest = {
       channel: 'slack',
