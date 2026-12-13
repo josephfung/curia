@@ -6001,6 +6001,9 @@ export class OutboundGateway {
     // The principal alone or the verified operator alone: the same private audience the direct-send
     // path uses. The autonomy and principal-mailbox checks stay on draftPrincipalSole.
     const draftPrivateAudience = draftPrincipalSole || draftPrivilegedSole;
+    // An autonomous principal-mailbox send is reviewed unless it is to the principal alone, so
+    // the operator alone does not lift its review (the fail-closed hold below relies on it).
+    const draftReviewable = autonomousMailbox ? !draftPrincipalSole : !draftPrivateAudience;
     const draftRequest: EmailSendRequest = {
       channel: 'email',
       to: recipientEmail,
@@ -6025,7 +6028,7 @@ export class OutboundGateway {
       // Sent as written, but the content filter and the audit events still get redacted copies.
       redactedBody = this.redactedCopy(body, 'email', recipientEmail);
       if (draftMeta.subject) redactedSubject = this.redactedCopy(draftMeta.subject, 'email', recipientEmail);
-    } else if (this.piiRedactor && !draftPrivateAudience) {
+    } else if (this.piiRedactor && draftReviewable) {
       const redactor = this.piiRedactor;
       try {
         const ctx = { recipientId: recipientEmail, principalIsSoleRecipient: draftPrivateAudience };
@@ -6068,7 +6071,7 @@ export class OutboundGateway {
         return { result: await this.blockForRedactorError(err, draftRequest, body, recipientEmail, options) };
       }
     }
-    const bandReviewRuns = this.bandReview !== undefined && !draftPrivateAudience;
+    const bandReviewRuns = this.bandReview !== undefined && draftReviewable;
     if (autonomousMailbox && !(this.bandReview !== undefined && !draftPrincipalSole)) {
       // Fail closed: sendPrincipalDraft checks this first; an autonomous send never goes unreviewed.
       const reason = "Held for the principal: the send review isn't running.";

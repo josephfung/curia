@@ -6341,6 +6341,8 @@ describe('sendPrincipalDraft (#2474)', () => {
     mailboxAddresses?: Record<string, string>;
     /** Each mailbox's label (#2475 Task 19). */
     mailboxLabels?: Record<string, string>;
+    /** Verified operator email identities (operator conversations §8). */
+    operatorIdentities?: unknown[];
   } = {}) {
     const client = o.client === undefined ? mailboxClient() : o.client;
     const review = o.review ?? vi.fn().mockResolvedValue({ kind: 'send' });
@@ -6387,6 +6389,7 @@ describe('sendPrincipalDraft (#2474)', () => {
       actionLogRepo,
       ...(o.withoutBandReview ? {} : { bandReview: { review: review as unknown as BandSendReview['review'] } }),
       ...(o.piiRedactor ? { piiRedactor: o.piiRedactor } : {}),
+      ...(o.operatorIdentities ? { operatorIdentities: o.operatorIdentities as never } : {}),
       ...(o.conversationEntities ? { conversationEntities: o.conversationEntities } : {}),
       principalMailbox: resolveMailbox,
       ...(o.mailboxIds ? { principalMailboxIds: o.mailboxIds } : {}),
@@ -8045,6 +8048,23 @@ describe('sendPrincipalDraft (#2474)', () => {
       const { gw, review } = makeAuto({ piiRedactor, client: autoClient(autoDraft({ body })) });
       await gw.sendPrincipalDraft('d1', auto);
       // The phone is reviewed; the sending mailbox's own address is not a disclosure.
+      expect(review).toHaveBeenCalledWith(expect.objectContaining({
+        detectedItems: [expect.objectContaining({ label: 'PHONE_NUMBER', field: 'body' })],
+      }));
+    });
+
+    it('still band-reviews an autonomous principal-mailbox draft to the verified operator alone', async () => {
+      const operator = { ...makePrincipalIdentity('ops@example.com'), id: 'op-email-1', contactId: 'operator-contact-id' };
+      const piiRedactor = redactorFor([{ label: 'PHONE_NUMBER', text: '+1 (416) 555-0100' }]);
+      const body = '<p>Call me at +1 (416) 555-0100.</p>';
+      const thread = [inbound({ from: [{ email: 'ops@example.com' }] })];
+      const { gw, review } = makeAuto({
+        operatorIdentities: [operator],
+        piiRedactor,
+        client: autoClient(autoDraft({ to: [{ email: 'ops@example.com' }], body }), thread),
+      });
+      await gw.sendPrincipalDraft('d1', auto);
+      // The operator-only audience lifts the review for a direct send, not for an autonomous mailbox send.
       expect(review).toHaveBeenCalledWith(expect.objectContaining({
         detectedItems: [expect.objectContaining({ label: 'PHONE_NUMBER', field: 'body' })],
       }));

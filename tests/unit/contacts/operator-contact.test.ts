@@ -5,7 +5,7 @@
 // identity becomes verified, an unknown contact becomes known, and the principal or a blocked
 // contact can never become the operator.
 import { describe, it, expect, vi } from 'vitest';
-import { linkOperatorContact, enableOperatorDiagnostics } from '../../../src/contacts/operator-contact.js';
+import { linkOperatorContact, enableOperatorDiagnostics, bootEnableOperatorEntry } from '../../../src/contacts/operator-contact.js';
 
 const ID = '7b1f6c2e-3d4a-4e5b-8c6d-9e0f1a2b3c4d';
 const INPUT = { name: 'Avery Park', email: 'avery@example.com' };
@@ -132,5 +132,36 @@ describe('enableOperatorDiagnostics', () => {
     await enableOperatorDiagnostics(enable, log as never);
     expect(enable).toHaveBeenCalledTimes(2);
     expect(log.error).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('bootEnableOperatorEntry', () => {
+  const make = (members: Map<string, string[] | null>) => {
+    const enableBundle = vi.fn().mockResolvedValue(undefined);
+    const enableAgent = vi.fn().mockResolvedValue(undefined);
+    return { enableBundle, enableAgent, enable: bootEnableOperatorEntry({ bundleMembers: members, enableBundle, enableAgent }) };
+  };
+
+  it('enables the bundle together with every member tool', async () => {
+    const { enable, enableBundle, enableAgent } = make(new Map([['diagnostics', ['diag-a', 'diag-b']]]));
+    await enable('skill', 'diagnostics');
+    expect(enableBundle).toHaveBeenCalledWith('diagnostics', ['diag-a', 'diag-b']);
+    expect(enableAgent).not.toHaveBeenCalled();
+  });
+
+  it('enables an agent by name', async () => {
+    const { enable, enableBundle, enableAgent } = make(new Map());
+    await enable('agent', 'diagnostics');
+    expect(enableAgent).toHaveBeenCalledWith('diagnostics');
+    expect(enableBundle).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['unknown bundle', new Map<string, string[] | null>()],
+    ['unreadable member list', new Map<string, string[] | null>([['diagnostics', null]])],
+  ])('throws, enabling nothing, for an %s', async (_label, members) => {
+    const { enable, enableBundle } = make(members);
+    await expect(enable('skill', 'diagnostics')).rejects.toThrow(/member tool list cannot be read/);
+    expect(enableBundle).not.toHaveBeenCalled();
   });
 });

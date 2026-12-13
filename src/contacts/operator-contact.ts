@@ -109,6 +109,27 @@ export async function enableOperatorDiagnostics(
   }
 }
 
+/**
+ * The boot-time enable: a skill bundle is enabled together with its member tools in one call, as
+ * the console's enable does (a bundle disabled earlier left its member rows disabled, and
+ * reconcile keeps rows). Throws when the bundle's member list cannot be read, which
+ * enableOperatorDiagnostics logs.
+ */
+export function bootEnableOperatorEntry(deps: {
+  bundleMembers: ReadonlyMap<string, string[] | null>;
+  enableBundle: (name: string, members: string[]) => Promise<unknown>;
+  enableAgent: (name: string) => Promise<unknown>;
+}): (kind: 'agent' | 'skill', name: string) => Promise<unknown> {
+  return async (kind, name) => {
+    if (kind === 'skill') {
+      const members = deps.bundleMembers.get(name);
+      if (!members) throw new Error(`Cannot enable bundle '${name}': its member tool list cannot be read`);
+      return deps.enableBundle(name, members);
+    }
+    return deps.enableAgent(name);
+  };
+}
+
 /** What Setup and the console show for the operator: their name and notification address. */
 export interface OperatorDescription {
   name: string;

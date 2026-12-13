@@ -278,7 +278,7 @@ import { OnboardingSubscribers } from './onboarding/subscribers.js';
 import { createOperatorLookup } from './notifications/operator-setting.js';
 import { getSetting } from './settings/store.js';
 import { isLinkedOperator } from './settings/registry.js';
-import { createOperatorContactPort } from './contacts/operator-contact.js';
+import { bootEnableOperatorEntry, createOperatorContactPort } from './contacts/operator-contact.js';
 import { linkLegacyOperatorAtBoot } from './contacts/operator-boot-link.js';
 import { subscribeOperatorMerge } from './contacts/operator-merge-subscriber.js';
 import { createOperatorIdentities } from './contacts/operator-identities.js';
@@ -1692,16 +1692,11 @@ async function main(): Promise<void> {
       pool,
       operators: createOperatorContactPort({
         contacts: contactService,
-        enable: async (kind, name) => {
-          if (kind === 'skill') {
-            // The bundle and its member tools in one transaction, as the console's enable does:
-            // a bundle disabled earlier left its member rows disabled, and reconcile keeps rows.
-            const members = bundleMembersFromDiscovery(skillBundleDiscovery).get(name);
-            if (!members) throw new Error(`Cannot enable bundle '${name}': its member tool list cannot be read`);
-            return new BundleCascadeRepo(pool, logger).enableBundle(name, members, OPERATOR_LINK_ACTOR);
-          }
-          return (await agentRegistryRepo.installAndEnable(name, OPERATOR_LINK_ACTOR)) ?? agentRegistryRepo.enable(name, OPERATOR_LINK_ACTOR);
-        },
+        enable: bootEnableOperatorEntry({
+          bundleMembers: bundleMembersFromDiscovery(skillBundleDiscovery),
+          enableBundle: (name, members) => new BundleCascadeRepo(pool, logger).enableBundle(name, members, OPERATOR_LINK_ACTOR),
+          enableAgent: async (name) => (await agentRegistryRepo.installAndEnable(name, OPERATOR_LINK_ACTOR)) ?? agentRegistryRepo.enable(name, OPERATOR_LINK_ACTOR),
+        }),
         logger,
       }),
       lookup: operatorWrites,
