@@ -194,7 +194,9 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "maxLength": { "type": "integer", "minimum": 1 }
+        "maxLength": { "type": "integer", "minimum": 1 },
+        "saveThreshold": { "type": "integer", "minimum": 1 },
+        "inlineMaxLength": { "type": "integer", "minimum": 1 }
       }
     },
     "security": {

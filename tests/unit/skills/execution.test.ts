@@ -791,6 +791,233 @@ describe('ExecutionLayer', () => {
     });
   });
 
+  describe('saved tool outputs (#2877)', () => {
+    const CONV = 'email:thread-abc';
+    /** Plain words: a long run of one character reads as a secret and is redacted. */
+    const words = (n: number) => 'lorem ipsum dolor '.repeat(Math.ceil(n / 18)).slice(0, n);
+    function makeDocsRepo(create = vi.fn(async (params: { path: string }) => ({ path: params.path }))) {
+      return { create } as unknown as import('../../../src/db/working-docs-repo.js').WorkingDocsRepo;
+    }
+    const readable = { conversationId: CONV, canReadSavedOutputs: true, taskEventId: 'task-1', agentId: 'coordinator' };
+    const layer = (repo: ReturnType<typeof makeDocsRepo>) => new ExecutionLayer(registry, logger, {
+      workingDocsRepo: repo,
+      skillOutputSaveThreshold: 100,
+      skillOutputInlineMaxLength: 1_000,
+      skillOutputMaxLength: 5_000,
+    });
+
+    it('saves a result at or above saveThreshold and returns it unchanged up to inlineMaxLength', async () => {
+      const create = vi.fn(async (params: { path: string }) => ({ path: params.path }));
+      registry.register(makeManifest({ name: 'mid-skill' }), { execute: async () => ({ success: true, data: words(500) }) });
+      const result = await layer(makeDocsRepo(create)).invoke('mid-skill', { query: 'quarterly numbers' }, undefined, readable);
+      expect(result).toEqual({ success: true, data: words(500) });
+      expect(create).toHaveBeenCalledOnce();
+      const params = create.mock.calls[0]![0] as unknown as { path: string; type: string; body: string; frontmatter: Record<string, unknown>; conversationId: string };
+      expect(params.path).toMatch(/^\/scratch\/email:thread-abc\/tool-output\/\d{8}-\d{6}-mid-skill-[0-9a-f]{6}\.md$/);
+      expect(params).toMatchObject({ type: 'tool-output', body: words(500), conversationId: CONV });
+      expect(params.frontmatter).toMatchObject({ tool: 'mid-skill', task_event_id: 'task-1', total_chars: 500, total_lines: 1, label: '"quarterly numbers"' });
+    });
+
+    it('returns head plus pointer above inlineMaxLength, with no truncation marker', async () => {
+      registry.register(makeManifest({ name: 'big-skill' }), { execute: async () => ({ success: true, data: words(3_000) }) });
+      const str = await layer(makeDocsRepo()).invoke('big-skill', {}, undefined, readable);
+      if (!str.success) throw new Error(str.error);
+      expect((str.data as string).startsWith(words(1_000))).toBe(true);
+      expect(str.data as string).toMatch(/\n\n\[Showing the first 1000 of 3000 characters \(1 lines\)\. Full output saved to \/scratch\/email:thread-abc\/tool-output\//);
+      expect(str.data as string).not.toContain('[truncated');
+
+      // An object with a multi-line field (a fetched page) is saved as YAML: its lines stay lines.
+      const create = vi.fn(async (params: { path: string }) => ({ path: params.path }));
+      const page = Array.from({ length: 300 }, (_, i) => `paragraph ${i + 1} lorem ipsum`).join('\n');
+      registry.register(makeManifest({ name: 'big-object-skill' }), { execute: async () => ({ success: true, data: { status: 200, body: page } }) });
+      const obj = await layer(makeDocsRepo(create)).invoke('big-object-skill', {}, undefined, readable);
+      if (!obj.success) throw new Error(obj.error);
+      const data = obj.data as { saved_output: { path: string; total_lines: number; note: string }; head: string };
+      expect(data.saved_output.path).toContain('/tool-output/');
+      expect(data.saved_output.total_lines).toBeGreaterThan(300);
+      expect(data.head).toHaveLength(1_000);
+      const saved = (create.mock.calls[0] as unknown as [{ body: string; frontmatter: Record<string, unknown> }])[0];
+      expect(saved.frontmatter['format']).toBe('yaml');
+      expect(saved.body.split('\n').some((line) => line.trim() === 'paragraph 300 lorem ipsum')).toBe(true);
+    });
+
+    it('hands the runtime the full result beside the preview, and keeps the mailbox for the audit', async () => {
+      const messages = Array.from({ length: 40 }, (_, i) => ({ id: `m${i}`, mailbox: 'box-1', from: 'a@b.test', body: words(100) }));
+      registry.register(makeManifest({ name: 'inbox-big' }), { execute: async () => ({ success: true, data: { mailbox: 'box-1', messages } }) });
+      const result = await layer(makeDocsRepo()).invoke('inbox-big', {}, undefined, readable);
+      if (!result.success) throw new Error(result.error);
+      const preview = result.data as { saved_output: unknown; head: string; mailbox: string; messages: unknown };
+      expect(preview.saved_output).toBeDefined();
+      expect(preview.mailbox).toBe('box-1');
+      expect(preview.messages).toEqual([{ mailbox: 'box-1' }]);
+      // The structured result is what provenance and skill activation read.
+      expect((result as { runtimeData: { messages: unknown[] } }).runtimeData.messages).toHaveLength(40);
+    });
+
+    it('masks a tracked sign-in code in the saved copy and preview, not in the live result (ADR-050)', async () => {
+      const { CodeTracker } = await import('../../../src/verification/code-tracker.js');
+      const tracker = new CodeTracker({ ttlMinutesAfterClose: 120 });
+      tracker.register('v1', 'accounts.example.com', '482913', 's1');
+      const create = vi.fn(async (params: { path: string }) => ({ path: params.path }));
+      const text = `${words(300)} your code is 482913 ${words(1_500)}`;
+      registry.register(makeManifest({ name: 'code-skill' }), { execute: async () => ({ success: true, data: text }) });
+      registry.register(makeManifest({ name: 'code-object-skill' }), {
+        execute: async () => ({ success: true, data: { mailbox: 'box-1', body: text, subject: 'Code 482-913' } }),
+      });
+      const exec = new ExecutionLayer(registry, logger, {
+        workingDocsRepo: makeDocsRepo(create),
+        skillOutputSaveThreshold: 100,
+        skillOutputInlineMaxLength: 1_000,
+        skillOutputMaxLength: 5_000,
+        verification: { tracker } as unknown as import('../../../src/verification/index.js').VerificationRuntime,
+      });
+      const str = await exec.invoke('code-skill', {}, undefined, readable);
+      const obj = await exec.invoke('code-object-skill', {}, undefined, readable);
+      if (!str.success || !obj.success) throw new Error('invoke failed');
+      for (const call of create.mock.calls) {
+        const body = (call[0] as unknown as { body: string }).body;
+        expect(body).not.toMatch(/482-?913/);
+        expect(body).toContain('[sign-in code]');
+      }
+      expect(JSON.stringify(str.data)).not.toContain('482913');
+      expect(JSON.stringify(obj.data)).not.toMatch(/482-?913/);
+      // The live result the runtime reads still carries the real code.
+      expect(JSON.stringify((obj as { runtimeData: unknown }).runtimeData)).toContain('482913');
+    });
+
+    it('masks a tracked code that YAML escaping or line wrapping would hide from the tracker', async () => {
+      const { CodeTracker } = await import('../../../src/verification/code-tracker.js');
+      const tracker = new CodeTracker({ ttlMinutesAfterClose: 120 });
+      tracker.register('v1', 'accounts.example.com', '482913', 's1');
+      const create = vi.fn(async (params: { path: string }) => ({ path: params.path }));
+      // A tab makes js-yaml write the field as one quoted line, so the code follows a `\n` escape.
+      const tabbed = `${words(300)}\t\n482913\n${words(1_500)}`;
+      registry.register(makeManifest({ name: 'tab-skill' }), {
+        execute: async () => ({ success: true, data: { mailbox: 'box-1', body: tabbed } }),
+      });
+      registry.register(makeManifest({ name: 'wrap-skill' }), {
+        // A long unbroken line is cut every 4,000 characters; the code sits across the first cut.
+        execute: async () => ({ success: true, data: `${'z'.repeat(3_996)} 482913 ${'z'.repeat(5_000)}` }),
+      });
+      const exec = new ExecutionLayer(registry, logger, {
+        workingDocsRepo: makeDocsRepo(create),
+        skillOutputSaveThreshold: 100,
+        skillOutputInlineMaxLength: 1_000,
+        skillOutputMaxLength: 5_000,
+        verification: { tracker } as unknown as import('../../../src/verification/index.js').VerificationRuntime,
+      });
+      for (const name of ['tab-skill', 'wrap-skill']) {
+        const result = await exec.invoke(name, {}, undefined, readable);
+        if (!result.success) throw new Error(result.error);
+      }
+      expect(create).toHaveBeenCalledTimes(2);
+      for (const call of create.mock.calls) {
+        const body = (call[0] as unknown as { body: string }).body;
+        expect(body.replace(/\\n|\n/g, '')).not.toMatch(/482-?913/);
+      }
+    });
+
+    it('still caps an unsaved result at maxLength when saveThreshold is above it', async () => {
+      registry.register(makeManifest({ name: 'mid-skill' }), { execute: async () => ({ success: true, data: words(7_000) }) });
+      const exec = new ExecutionLayer(registry, logger, {
+        workingDocsRepo: makeDocsRepo(),
+        skillOutputSaveThreshold: 8_000,
+        skillOutputInlineMaxLength: 40_000,
+        skillOutputMaxLength: 5_000,
+      });
+      const result = await exec.invoke('mid-skill', {}, undefined, readable);
+      if (!result.success) throw new Error(result.error);
+      expect((result.data as string).length).toBeLessThan(5_100);
+      expect(result.data as string).toContain('[truncated');
+    });
+
+    it('does not save results under saveThreshold, failed results, document reads, or for an agent without doc-read', async () => {
+      const create = vi.fn(async (params: { path: string }) => ({ path: params.path }));
+      const exec = layer(makeDocsRepo(create));
+      registry.register(makeManifest({ name: 'tiny-skill' }), { execute: async () => ({ success: true, data: 'short' }) });
+      registry.register(makeManifest({ name: 'fail-skill' }), { execute: async () => ({ success: false, error: words(2_000) }) });
+      registry.register(makeManifest({ name: 'doc-search' }), { execute: async () => ({ success: true, data: words(2_000) }) });
+      registry.register(makeManifest({ name: 'big-skill' }), { execute: async () => ({ success: true, data: words(8_000) }) });
+      await exec.invoke('tiny-skill', {}, undefined, readable);
+      await exec.invoke('fail-skill', {}, undefined, readable);
+      await exec.invoke('doc-search', {}, undefined, readable);
+      const noDocRead = await exec.invoke('big-skill', {}, undefined, { ...readable, canReadSavedOutputs: false });
+      expect(create).not.toHaveBeenCalled();
+      // Without doc-read the plain size cut applies.
+      if (!noDocRead.success) throw new Error(noDocRead.error);
+      expect(noDocRead.data as string).toContain('[truncated — output exceeded limit]');
+    });
+
+    it('calls onOutputSaved after a save, and not for a result under saveThreshold', async () => {
+      const onOutputSaved = vi.fn(async () => {});
+      registry.register(makeManifest({ name: 'tiny-skill' }), { execute: async () => ({ success: true, data: 'short' }) });
+      registry.register(makeManifest({ name: 'big-skill' }), { execute: async () => ({ success: true, data: words(3_000) }) });
+      const exec = layer(makeDocsRepo());
+      await exec.invoke('tiny-skill', {}, undefined, { ...readable, onOutputSaved });
+      expect(onOutputSaved).not.toHaveBeenCalled();
+      await exec.invoke('big-skill', {}, undefined, { ...readable, onOutputSaved });
+      expect(onOutputSaved).toHaveBeenCalledOnce();
+    });
+
+    it('does not save an elevated tool output', async () => {
+      const create = vi.fn(async (params: { path: string }) => ({ path: params.path }));
+      registry.register(makeManifest({ name: 'elevated-big', sensitivity: 'elevated' }), { execute: async () => ({ success: true, data: words(2_000) }) });
+      const result = await layer(makeDocsRepo(create)).invoke('elevated-big', {}, { contactId: 'primary-user', role: 'ceo', channel: 'cli' }, {
+        ...readable,
+        liveTurn: true,
+        taskMetadata: { originator: { contactId: 'primary-user', systemRole: 'principal' as const, authenticated: true, channel: 'cli', initiatedAt: new Date().toISOString() } },
+      });
+      expect(result).toEqual({ success: true, data: words(2_000) });
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    it('points a large doc-read at the original document instead of copying it', async () => {
+      const create = vi.fn(async (params: { path: string }) => ({ path: params.path }));
+      const body = Array.from({ length: 400 }, (_, i) => `line ${i + 1}`).join('\n');
+      registry.register(makeManifest({ name: 'doc-read' }), { execute: async () => ({ success: true, data: { found: true, path: '/projects/x/long.md', body } }) });
+      const result = await layer(makeDocsRepo(create)).invoke('doc-read', { path: '/projects/x/long.md' }, undefined, readable);
+      if (!result.success) throw new Error(result.error);
+      const data = result.data as { document_pointer: { path: string; total_lines: number; next_offset: number }; head: string };
+      // The head is body text, and next_offset is the body line it ends on.
+      expect(data.head).toBe(body.slice(0, 1_000));
+      expect(data.document_pointer).toMatchObject({
+        path: '/projects/x/long.md', total_lines: 400, next_offset: body.slice(0, 1_000).split('\n').length,
+      });
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    it('keeps a whole doc-read whole once its duplicate okf copy is dropped, and keeps version on a preview', async () => {
+      const small = 'ab '.repeat(230);
+      const big = Array.from({ length: 400 }, (_, i) => `line ${i + 1}`).join('\n');
+      let data: Record<string, unknown> = { found: true, path: '/p.md', version: 4, body: small, okf: small };
+      registry.register(makeManifest({ name: 'doc-read' }), { execute: async () => ({ success: true, data }) });
+      const fits = await layer(makeDocsRepo()).invoke('doc-read', { path: '/p.md' }, undefined, readable);
+      if (!fits.success) throw new Error(fits.error);
+      expect(fits.data).toEqual({ found: true, path: '/p.md', version: 4, body: small });
+
+      data = { found: true, path: '/p.md', version: 9, section_versions: { s: 1 }, body: big, okf: big };
+      const preview = await layer(makeDocsRepo()).invoke('doc-read', { path: '/p.md' }, undefined, readable);
+      if (!preview.success) throw new Error(preview.error);
+      expect(preview.data).toMatchObject({ version: 9, section_versions: { s: 1 }, document_pointer: { path: '/p.md' } });
+    });
+
+    it('falls back to the size cut with a warn when saving fails, and the call still succeeds', async () => {
+      const warn = vi.fn();
+      const spyLogger = { ...logger, warn, child: () => ({ ...logger, warn, child: () => logger }) } as unknown as typeof logger;
+      const exec = new ExecutionLayer(registry, spyLogger, {
+        workingDocsRepo: makeDocsRepo(vi.fn(async () => { throw new Error('db down'); })),
+        skillOutputSaveThreshold: 100,
+        skillOutputInlineMaxLength: 1_000,
+        skillOutputMaxLength: 5_000,
+      });
+      registry.register(makeManifest({ name: 'big-skill' }), { execute: async () => ({ success: true, data: words(8_000) }) });
+      const result = await exec.invoke('big-skill', {}, undefined, readable);
+      if (!result.success) throw new Error(result.error);
+      expect(result.data as string).toContain('[truncated — output exceeded limit]');
+      expect(warn).toHaveBeenCalledWith(expect.objectContaining({ toolName: 'big-skill' }), expect.stringContaining('Saving a large tool output failed'));
+    });
+  });
+
   describe('skill error wrapping', () => {
     it('wraps handler-thrown error in <skill_error> tags', async () => {
       const handler: ToolHandler = {

@@ -253,10 +253,14 @@ Controls truncation of skill results before they're included in LLM context.
 
 ```yaml
 skillOutput:
-  maxLength: 200000  # Default: 200,000 characters (~50k tokens at 4 chars/token)
+  maxLength: 200000      # Default: 200,000 characters (~50k tokens at 4 chars/token)
+  saveThreshold: 8000    # Default: results this long or longer are saved in full (#2877)
+  inlineMaxLength: 40000 # Default: most characters of a saved result returned inline
 ```
 
-Skills that return large payloads (web search results, long calendar lists, crawled pages) are clipped to this length with a truncation note appended. Raise the limit if skills are cutting off important results. Lower it on installations with tight context budgets or many concurrent agents.
+For an agent that can call `doc-read`, a result of at least `saveThreshold` characters is saved in full to `/scratch/<conversation>/tool-output/`. Above `inlineMaxLength` the agent gets the first part plus the saved path, and reads the rest with `doc-read` `offset`/`limit` — nothing is lost. `saveThreshold` must not exceed `inlineMaxLength`, and `maxLength` still caps what is returned inline. `inlineMaxLength` is the one setting that depends on the model: a weaker model may do better with more inline.
+
+Results that are not saved (elevated tools, document reads, agents without `doc-read`, or a save that failed) are clipped to `maxLength` with a truncation note appended. Raise the limit if skills are cutting off important results. Lower it on installations with tight context budgets or many concurrent agents.
 
 ---
 

@@ -73,6 +73,18 @@ like `ls` on a folder.
 - **`/scratch/<conversation-id>/…`** — ephemeral. Swept by the nightly purge after a period
   of inactivity (§9). The reserved shape is `/scratch/<conversation-id>/<leaf>`
   (`SCRATCH_CONVERSATION_PATH_RE`, `src/agents/document-workspace.ts`).
+- **`/scratch/<conversation segment>/tool-output/…`** — saved tool outputs (#2877,
+  ADR-075). The execution layer writes one `tool-output` document per large result, named
+  `<UTC yyyymmdd-hhmmss>-<tool>-<random>.md`, with frontmatter `tool`, `saved_at`,
+  `task_event_id`, `total_chars`, `total_lines`, `format` (`text` or `yaml`) and `label` (a
+  quoted, redacted description built from the call's input, or the tool name). The body is the
+  full sanitized output; objects are stored as YAML so multi-line strings keep their lines, and
+  lines over 4,000 characters are wrapped (`long_lines_wrapped_at`) so `doc-read` can reach
+  every part by line. Saved outputs record no backlinks. The segment is the conversation id
+  with characters outside a safe set replaced (`scratchSegmentForConversation`). They follow
+  the normal scratch TTL. Each turn of an agent with `doc-read` lists the ten newest saved
+  outputs of its conversation ([spec 01](01-memory-system.md)). The workspace is global to
+  agents, as for every other document.
 - **Reserved leaves.** Every directory has an `index.md` (a navigation catalog) and a
   `log.md` (an append-only change history). These names are reserved — generic
   create/replace will not overwrite them (`RESERVED_LEAF_NAMES`).

@@ -3550,6 +3550,82 @@ describe('AgentRuntime skill-activate (#1495)', () => {
     input_schema: { type: 'object' as const, properties: {}, required: [] as string[] },
   };
 
+  it('activates from the full result when the model-facing data is a saved-output preview (#2877)', async () => {
+    const logger = createLogger('error');
+    const bus = new EventBus(logger);
+    bus.subscribe('agent.response', 'dispatch', () => {});
+
+    const chatCalls: Array<{ messages: unknown[]; tools?: Array<{ name: string }> }> = [];
+    let callCount = 0;
+    const provider: LLMProvider = {
+      id: 'mock',
+      chat: async (params) => {
+        callCount++;
+        chatCalls.push({ messages: params.messages as unknown[], tools: params.tools?.map((t) => ({ name: t.name })) });
+        if (callCount === 1) {
+          return {
+            type: 'tool_use' as const,
+            toolCalls: [{ id: 'call-1', name: 'skill-activate', input: { skill: 'tasks' } }],
+            usage: { inputTokens: 100, outputTokens: 50, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 },
+            provenance: MOCK_PROVENANCE,
+          };
+        }
+        return {
+          type: 'text' as const,
+          content: 'Done.',
+          usage: { inputTokens: 200, outputTokens: 60, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 },
+          provenance: MOCK_PROVENANCE,
+        };
+      },
+    };
+
+    // The preview hides _curia_protocol; the full sanitized result carries it.
+    const preview = { saved_output: { path: '/saved/x.md' }, head: 'PREVIEW-HEAD-ONLY' };
+    const full = {
+      _curia_protocol: 'skill_activation',
+      skill: 'tasks',
+      tools: ['task-create', 'task-list'],
+      skippedTools: [],
+      instructions: '## Task Management\nDecide, don\'t drop.',
+      instructionsLoaded: true,
+    };
+    const mockExecution = {
+      invoke: vi.fn().mockResolvedValue({ success: true, data: preview, runtimeData: full }),
+      getToolDefinitions: vi.fn((names: string[]) => [taskCreateToolDef, taskListToolDef].filter((d) => names.includes(d.name))),
+    } as unknown as ExecutionLayer;
+
+    const agent = new AgentRuntime({
+      agentId: 'coordinator',
+      systemPrompt: 'You are an assistant.',
+      provider,
+      resolvedModel: 'mock-model',
+      bus,
+      logger,
+      executionLayer: mockExecution,
+      skillToolDefs: [skillActivateToolDef],
+    });
+    agent.register();
+
+    await bus.publish('dispatch', createAgentTask({
+      agentId: 'coordinator',
+      conversationId: 'conv-activate-preview',
+      channelId: 'cli',
+      senderId: 'user',
+      content: 'Track this work',
+      senderContext: CONFIRMED_SENDER_CONTEXT,
+      parentEventId: 'parent-activate-preview',
+    }));
+
+    const secondTools = chatCalls[1]!.tools?.map((t) => t.name) ?? [];
+    expect(secondTools).toContain('task-create');
+    expect(secondTools).toContain('task-list');
+    const secondMessages = chatCalls[1]!.messages as Array<{ role: string; content: unknown }>;
+    const toolResults = secondMessages.flatMap((m) => (m.role === 'user' && Array.isArray(m.content)
+      ? (m.content as Array<{ type?: string; content?: string }>).filter((b) => b.type === 'tool_result')
+      : []));
+    expect(toolResults.some((b) => typeof b.content === 'string' && b.content.includes('Task Management'))).toBe(true);
+  });
+
   it('delivers instruction block append-only in the tool result so the next LLM round sees it (#1563, #2764)', async () => {
     // skill-activate no longer splices a system message; bodies ride in the tool_result
     // (ADR-070). This test fails if applySkillActivationToTurn does not append them.
