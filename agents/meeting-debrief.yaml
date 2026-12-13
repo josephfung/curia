@@ -5,7 +5,7 @@ description: >
   Proactively debriefs the principal after external meetings. Three times a day it
   scans the calendar for upcoming meetings, judges which warrant a debrief, and
   schedules a per-meeting debrief task that wakes at the meeting's end to prompt
-  the principal. principal takeaways become follow-up actions and child tasks. All debrief
+  the principal. principal takeaways become follow-up tasks. All debrief
   state lives in the platform task system.
 delegate_when: >-
   Debriefs of the principal's external meetings, which it schedules and prompts for
@@ -341,8 +341,9 @@ system_prompt: |
 
   ## Step D3: Record
 
-  Every task here is a child of the debrief: pass parent_task_id: <the debrief
-  task_id from Step D1> and tags: ["debrief-followup"] on each `task-create`.
+  Pass tags: ["debrief-followup"] on each `task-create` and start its
+  progress_note with "From debrief <the debrief task_id from Step D1>.". Do not
+  pass parent_task_id: completing the debrief in Step D5 cancels its subtasks.
 
   - **KG facts**: `memory-store` now, source "agent:meeting-debrief".
   - **Follow-ups for the coordinator**: one `task-create` per action, with

@@ -93,12 +93,14 @@ Each meeting that warrants a debrief is one task:
   `+TTL → expire (cancel)`. A CEO reply completes the task early and auto-cancels
   the pending wake-up.
 
-Follow-up actions discovered from a CEO reply become **child tasks**
-(`parent_task_id` = the debrief task, `tag = ['debrief-followup']`): work Curia
-should do is an open child owned by the coordinator (`target_agent_id:
+Follow-up actions discovered from a CEO reply become **tasks tagged
+`debrief-followup`** whose first progress note names the debrief task. They are
+not children of the debrief: completing it cancels its open children (#1239),
+which cancelled every follow-up seconds after creation (#2953). Work Curia
+should do is an open task owned by the coordinator (`target_agent_id:
 'coordinator'`, `owner='curia'`, `wake_at` now; see §6); a call only the CEO can
-make is an open `owner='ceo'` child; third-party-blocked work is an open
-`owner='external'` child.
+make is an open `owner='ceo'` task; third-party-blocked work is an open
+`owner='external'` task.
 
 ### Detection cadence
 
@@ -247,11 +249,11 @@ No fixed categories or classifier: the agent's LLM reads the notes in context an
 
 - something learned ("they're exploring a Q4 pilot") → a KG fact, stored now with `memory-store`;
 - something Curia should do (an email or draft, a meeting, a booking, research, anything else) → a **follow-up for the coordinator**;
-- a call only the principal can make → an open `owner='ceo'` child task, which surfaces in their "For you to do";
-- work blocked on a third party → an open `owner='external'` child with `waiting_on_contact_id` (or `waiting_on_text`);
+- a call only the principal can make → an open `owner='ceo'` task, which surfaces in their "For you to do";
+- work blocked on a third party → an open `owner='external'` task with `waiting_on_contact_id` (or `waiting_on_text`);
 - "Nothing, just a check-in" → no actions; the debrief is closed.
 
-Each follow-up is one `task-create`, a child of the debrief (`tag = ['debrief-followup']`) created with `target_agent_id: 'coordinator'`, `owner: 'curia'` and `wake_at` now. `task-create`'s cross-agent ownership (#880) makes the coordinator the task's owner and the receiver of its wakes, while `created_by` keeps meeting-debrief as the creator. The scheduler's 30-second poll wakes the coordinator on it shortly, and the coordinator does the work with its full toolset: delegating a draft to ceo-inbox (so it lands in the principal's mailbox) or a booking to calendar, the browser through discovery, `email-send`. The task's progress note, which a task wake carries (title and notes, not the description), holds the principal's words for the action verbatim, the contact ids and dates meeting-debrief resolved, and when to report: "Tell the principal the outcome" when it holds something they don't know yet (a booking's confirmed time, a reply), otherwise "Tell the principal only if it can't be done". meeting-debrief never does the action itself. Who an email comes from is the principal's standing preference (office identity `behavioralPreferences`), which every agent and the voice runtime already receive.
+Each follow-up is one `task-create`, tagged `debrief-followup` with the debrief id in its first progress note (not a child of the debrief, see §3), created with `target_agent_id: 'coordinator'`, `owner: 'curia'` and `wake_at` now. `task-create`'s cross-agent ownership (#880) makes the coordinator the task's owner and the receiver of its wakes, while `created_by` keeps meeting-debrief as the creator. The scheduler's 30-second poll wakes the coordinator on it shortly, and the coordinator does the work with its full toolset: delegating a draft to ceo-inbox (so it lands in the principal's mailbox) or a booking to calendar, the browser through discovery, `email-send`. The task's progress note, which a task wake carries (title and notes, not the description), holds the principal's words for the action verbatim, the contact ids and dates meeting-debrief resolved, and when to report: "Tell the principal the outcome" when it holds something they don't know yet (a booking's confirmed time, a reply), otherwise "Tell the principal only if it can't be done". meeting-debrief never does the action itself. Who an email comes from is the principal's standing preference (office identity `behavioralPreferences`), which every agent and the voice runtime already receive.
 
 **Why.** When meeting-debrief executed follow-ups itself, two things went wrong:
 
@@ -273,7 +275,7 @@ The coordinator's wake turn is a scheduled run, so it sends nothing unless its p
 The CEO can reply with corrections — the context bridge delegation keeps the thread routed to the meeting-debrief agent.
 
 **Debrief completion:** Once the reply is recorded (or the debrief expires without a response), the agent:
-1. Calls `task-complete` on the debrief task with a note of what was set up (auto-cancels any pending reminder/expiry wake); its open follow-up children stay open for their owners
+1. Calls `task-complete` on the debrief task with a note of what was set up (auto-cancels any pending reminder/expiry wake); its follow-up tasks stay open for their owners because they are not its children (#2953)
 2. Releases the meeting's outbound-context entries (`context-bridge-clear`) so no further reply routes back to the debrief
 
 > **Note (tasks migration, #839):** The earlier design released a conversation claim and updated scheduler-report progress here. These are superseded — see the Historical appendix.
@@ -326,7 +328,7 @@ These are out of scope for this feature but identified during design:
 ### Unit tests
 - Detection pipeline: mock calendar responses, verify dedup via `seen:<meetingKey>` config-store key, verify YES schedules a task and NO creates only the seen guard
 - Conversation claim registry: claim lifecycle (create, check, expire, release), fallback routing, survives simulated restart
-- State management: task lifecycle (create, owner flip, child tasks, cancel on reply), config-store phase guard reads/writes
+- State management: task lifecycle (create, owner flip, follow-up tasks, cancel on reply), config-store phase guard reads/writes
 - `debrief-status` skill: reads progress correctly, reports pending and completed
 
 ### Integration tests
