@@ -72,6 +72,27 @@ export function cutText(text: string, max: number): string {
   return text.slice(0, safeCut(text, max));
 }
 
+/** Room kept inside a result's size cap for the pointer object around a head. */
+const POINTER_ROOM_CHARS = 1_000;
+
+/** Indentation and markers YAML adds to a wrapped line. */
+const YAML_INDENT_SLACK = 100;
+
+/**
+ * `text` cut so its JSON encoding (quotes, backslashes and newlines grow it) is at most
+ * `budget` characters, as capOutput bounds a serialized result.
+ */
+function cutToEncodedLength(text: string, budget: number): string {
+  let end = Math.max(budget, 0);
+  for (;;) {
+    const head = cutText(text, end);
+    const encoded = JSON.stringify(head).length;
+    if (encoded <= budget || head.length === 0) return head;
+    // Shrink in proportion to the overshoot; at least one unit, so the loop always ends.
+    end = Math.min(head.length - 1, Math.floor((head.length * budget) / encoded));
+  }
+}
+
 /** Pieces of at most SAVED_LINE_MAX_CHARS code units, none starting or ending inside a pair. */
 function splitLongLine(line: string): string[] {
   const parts: string[] = [];
@@ -102,7 +123,8 @@ function wrapLongLines(text: string): { text: string; wrapped: boolean } {
  */
 function wrapStringLeaves(value: unknown, state: { wrapped: boolean }): unknown {
   if (typeof value === 'string') {
-    const wrappedText = wrapLongLines(value);
+    // CRLF and lone CR become LF: a CR makes js-yaml quote the whole string on one line.
+    const wrappedText = wrapLongLines(value.replace(/\r\n?/g, '\n'));
     if (wrappedText.wrapped) state.wrapped = true;
     return wrappedText.text;
   }
@@ -125,6 +147,12 @@ export function savedForm(sanitized: unknown, isString: boolean): SavedForm {
   }
   const state = { wrapped: false };
   const text = yaml.dump(wrapStringLeaves(sanitized, state), { lineWidth: -1, noRefs: true, skipInvalid: true });
+  // js-yaml writes a multi-line string holding a character it cannot print raw (a tab, a CR,
+  // other control characters) as one double-quoted line with the breaks escaped. If any line
+  // is still too long, wrap the dumped text itself: it is then plain text, not parseable YAML.
+  if (text.split('\n').some((line) => line.length > SAVED_LINE_MAX_CHARS + YAML_INDENT_SLACK)) {
+    return { text: wrapLongLines(text).text, format: 'text', wrappedAt: SAVED_LINE_MAX_CHARS };
+  }
   return { text, format: 'yaml', ...(state.wrapped ? { wrappedAt: SAVED_LINE_MAX_CHARS } : {}) };
 }
 
@@ -263,9 +291,24 @@ export function stringHeadWithPointer(text: string, ref: SavedOutputRef, inlineM
  * (`data.mailbox`, `data.messages[*].mailbox`; AuditLogRepo mailbox attribution, #2475),
  * so a preview keeps attributing the call to its mailbox.
  */
-function mailboxAttribution(sanitized: unknown): { mailbox?: string; messages?: Array<{ mailbox: string }> } {
+function mailboxAttribution(sanitized: unknown): Record<string, unknown> {
   if (sanitized === null || typeof sanitized !== 'object' || Array.isArray(sanitized)) return {};
   const fields = sanitized as Record<string, unknown>;
+  // The fields DraftProvenance reads off a draft tool's audit row (draft-provenance.ts
+  // parseResult): without them a previewed draft would read as the principal's own and
+  // skip the send path's identity check.
+  const draftFields: Record<string, unknown> = {};
+  if (typeof fields['draft_id'] === 'string') draftFields['draft_id'] = fields['draft_id'];
+  if (typeof fields['already_exists'] === 'boolean') draftFields['already_exists'] = fields['already_exists'];
+  if (typeof fields['reply_to_message_id'] === 'string') draftFields['reply_to_message_id'] = fields['reply_to_message_id'];
+  const movedFrom = fields['moved_from'];
+  if (movedFrom !== null && typeof movedFrom === 'object' && !Array.isArray(movedFrom)) {
+    const from = movedFrom as Record<string, unknown>;
+    draftFields['moved_from'] = {
+      ...(typeof from['draft_id'] === 'string' ? { draft_id: from['draft_id'] } : {}),
+      ...(typeof from['mailbox'] === 'string' ? { mailbox: from['mailbox'] } : {}),
+    };
+  }
   const ids = new Set<string>();
   if (Array.isArray(fields['messages'])) {
     for (const message of fields['messages'] as unknown[]) {
@@ -274,6 +317,7 @@ function mailboxAttribution(sanitized: unknown): { mailbox?: string; messages?: 
     }
   }
   return {
+    ...draftFields,
     ...(typeof fields['mailbox'] === 'string' ? { mailbox: fields['mailbox'] } : {}),
     ...(ids.size > 0 ? { messages: [...ids].map((mailbox) => ({ mailbox })) } : {}),
   };
@@ -285,7 +329,7 @@ export function objectHeadWithPointer(
   ref: SavedOutputRef,
   inlineMaxLength: number,
   sanitized?: unknown,
-): { saved_output: { path: string; total_chars: number; total_lines: number; note: string }; head: string; mailbox?: string; messages?: Array<{ mailbox: string }> } {
+): { saved_output: { path: string; total_chars: number; total_lines: number; note: string }; head: string } & Record<string, unknown> {
   const head = cutText(savedText, inlineMaxLength);
   return {
     ...mailboxAttribution(sanitized),
@@ -318,7 +362,7 @@ export function documentHeadWithPointer(
   // The first line alone is longer than the head: a continuation by line would repeat this
   // head forever. Give that read the wider maxLength cut, and skip the line if it still doesn't fit.
   const firstLineTooLong = !head.includes('\n') && head.length < text.length;
-  if (firstLineTooLong) head = cutText(text, maxLength);
+  if (firstLineTooLong) head = cutToEncodedLength(text, maxLength - Math.min(POINTER_ROOM_CHARS, Math.floor(maxLength / 10)));
   const bodyLines = typeof fields['total_lines'] === 'number'
     ? fields['total_lines']
     : typeof fields['body'] === 'string' ? textSize(fields['body']).total_lines : undefined;

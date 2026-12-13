@@ -68,6 +68,41 @@ describe('saved tool outputs (#2877)', () => {
     expect(parsed.items[0]!.replace(/\n/g, '')).toBe(doc.items[0]);
   });
 
+  it('keeps lines short when a string holds tabs or CRs, which js-yaml would double-quote on one line', () => {
+    const tabbed = { body: `<div>\n\t${'word\t'.repeat(3_000)}\n</div>` };
+    const crlf = { body: `line one\r\n${'word '.repeat(3_000)}\r\nlast` };
+    for (const doc of [tabbed, crlf]) {
+      const form = savedForm(doc, false);
+      expect(form.wrappedAt).toBe(4_000);
+      expect(form.text.split('\n').every((line) => line.length <= 4_100)).toBe(true);
+    }
+    // CRLF normalizes to LF, so the YAML form survives; the tab case falls back to plain text.
+    expect(savedForm(crlf, false).format).toBe('yaml');
+    expect(savedForm(tabbed, false).format).toBe('text');
+  });
+
+  it('keeps the fields DraftProvenance reads on a previewed draft result', () => {
+    const ref = { path: '/scratch/c/tool-output/x.md', total_chars: 100, total_lines: 1 };
+    const draft = {
+      draft_id: 'd1', already_exists: false, reply_to_message_id: 'm1', mailbox: 'mb', body: 'x'.repeat(50),
+      moved_from: { draft_id: 'd0', mailbox: 'mb0', junk: 'z' },
+    };
+    const preview = objectHeadWithPointer('yaml', ref, 10, draft);
+    expect(preview).toMatchObject({
+      draft_id: 'd1', already_exists: false, reply_to_message_id: 'm1', mailbox: 'mb',
+      moved_from: { draft_id: 'd0', mailbox: 'mb0' },
+    });
+    expect(preview).not.toHaveProperty('body');
+    expect((preview['moved_from'] as Record<string, unknown>)['junk']).toBeUndefined();
+  });
+
+  it('bounds a widened doc-read head by its JSON-encoded size', () => {
+    const quoted = '"'.repeat(2_000); // each quote encodes to two characters
+    const result = documentHeadWithPointer({ path: '/p.md', body: quoted, total_lines: 1 }, undefined, 100, 1_000) as { head: string };
+    expect(JSON.stringify(result.head).length).toBeLessThanOrEqual(900);
+    expect(result.head.length).toBeGreaterThan(0);
+  });
+
   it('never cuts a surrogate pair, in a head or a wrapped line', () => {
     const ref = { path: '/scratch/c/tool-output/x.md', total_chars: 100, total_lines: 1 };
     // Boundary at 5 falls between the two halves of the emoji at index 4.
@@ -91,7 +126,7 @@ describe('saved tool outputs (#2877)', () => {
     const tooLong = documentHeadWithPointer({ path: '/p.md', content: long, total_lines: 5 }, 3, 100, 200) as {
       head: string; document_pointer: { next_offset: number; note: string };
     };
-    expect(tooLong.head).toHaveLength(200);
+    expect(tooLong.head).toHaveLength(178); // maxLength less the pointer room and the JSON quotes
     expect(tooLong.document_pointer.next_offset).toBe(4);
     expect(tooLong.document_pointer.note).toContain('very long line');
     // The widened head holds the whole text (one long last line): the cursor goes past it.
