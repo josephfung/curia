@@ -607,3 +607,169 @@ describe('InboxHeartbeat re-review fixes (M1-M3)', () => {
     expect(t.log.error.mock.calls.filter((c) => String(c[0]).includes('triage-paused notice') || String(c[1]).includes('triage-paused notice'))).toHaveLength(1);
   });
 });
+
+describe('InboxHeartbeat sent pass', () => {
+  type Pass = NonNullable<InboxHeartbeatOptions['runSentPass']>;
+  const okPass = (): ReturnType<typeof vi.fn<Pass>> => vi.fn<Pass>(async () => ({ ok: true, backfillActive: false }));
+
+  it('runs once for a due mailbox on a quiet inbox and records it; not again within the interval', async () => {
+    const runSentPass = okPass();
+    const t = make({ hasUnread: vi.fn(async () => false), extra: { runSentPass } });
+    expect(await t.hb.tick(NOW)).toBe('quiet');
+    expect(runSentPass).toHaveBeenCalledTimes(1);
+    expect(runSentPass).toHaveBeenCalledWith('work');
+    expect(await t.state.lastSentPassAt('work')).toEqual(NOW);
+    await t.hb.tick(new Date(NOW.getTime() + 15 * 60_000));
+    expect(runSentPass).toHaveBeenCalledTimes(1);
+    await t.hb.tick(new Date(NOW.getTime() + 61 * 60_000));
+    expect(runSentPass).toHaveBeenCalledTimes(2);
+  });
+
+  it('completes tasks once after every due mailbox is observed, only if one observe succeeded', async () => {
+    const order: string[] = [];
+    const runSentPass = vi.fn<Pass>(async (id) => { order.push(`observe:${id}`); return { ok: true, backfillActive: false }; });
+    const runSentCompletion = vi.fn(async () => { order.push('complete'); });
+    const t = make({ mailboxes: [{ id: 'a' }, { id: 'b' }], hasUnread: vi.fn(async () => false), extra: { runSentPass, runSentCompletion } });
+    await t.hb.tick(NOW);
+    expect(order).toEqual(['observe:a', 'observe:b', 'complete']);
+
+    const failing = vi.fn<Pass>(async () => ({ ok: false, backfillActive: false }));
+    const never = vi.fn(async () => undefined);
+    const t2 = make({ mailboxes: [{ id: 'a' }, { id: 'b' }], hasUnread: vi.fn(async () => false), extra: { runSentPass: failing, runSentCompletion: never } });
+    await t2.hb.tick(NOW);
+    expect(never).not.toHaveBeenCalled();
+  });
+
+  it('treats an autonomy-refused pass as skipped: no error, slot recorded, no completion, no re-poll next tick', async () => {
+    const skipped = vi.fn<Pass>(async () => ({ ok: false, backfillActive: false, skipped: true }));
+    const completion = vi.fn(async () => undefined);
+    const t = make({ hasUnread: vi.fn(async () => false), extra: { runSentPass: skipped, runSentCompletion: completion } });
+    await t.hb.tick(NOW);
+    expect(t.log.error).not.toHaveBeenCalled();
+    expect(await t.state.lastSentPassAt('work')).toEqual(NOW);
+    expect(completion).not.toHaveBeenCalled();
+    await t.hb.tick(new Date(NOW.getTime() + 15 * 60_000));
+    expect(skipped).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the tick result unchanged (woke) and runs the pass after the inbound work', async () => {
+    const order: string[] = [];
+    const runSentPass = vi.fn<Pass>(async () => { order.push('sent'); return { ok: true, backfillActive: false }; });
+    const hasUnread = vi.fn(async () => { order.push('probe'); return true; });
+    const t = make({ hasUnread, extra: { runSentPass } });
+    t.createTask.mockImplementation(async () => { order.push('wake'); return { id: 'new-task' } as never; });
+    expect(await t.hb.tick(NOW)).toBe('woke');
+    expect(order).toEqual(['probe', 'wake', 'sent']);
+  });
+
+  it('runs on every normal-path return (drain running)', async () => {
+    const runSentPass = okPass();
+    const t = make({ tasks: [taskRow({ wakeState: 'running' })], extra: { runSentPass } });
+    expect(await t.hb.tick(NOW)).toBe('drain_running');
+    expect(runSentPass).toHaveBeenCalledTimes(1);
+  });
+
+  it('runs when no inbound mailbox is due (outside its window is the cadence, so use a backed-off one)', async () => {
+    const runSentPass = okPass();
+    // Inbound not due (drained 10 minutes ago, hourly), sent never run -> still runs.
+    const t = make({ seed: { 'triage.work.last_drained_at': new Date(NOW.getTime() - 10 * 60_000).toISOString() }, extra: { runSentPass } });
+    expect(await t.hb.tick(NOW)).toBe('quiet');
+    expect(runSentPass).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not record the pass while a backfill drains, so the next tick runs it again', async () => {
+    const runSentPass = vi.fn<Pass>(async () => ({ ok: true, backfillActive: true }));
+    const t = make({ hasUnread: vi.fn(async () => false), extra: { runSentPass } });
+    await t.hb.tick(NOW);
+    expect(await t.state.lastSentPassAt('work')).toBeNull();
+    await t.hb.tick(new Date(NOW.getTime() + 15 * 60_000));
+    expect(runSentPass).toHaveBeenCalledTimes(2);
+  });
+
+  // I: a failing pass retries on the mailbox's cadence, as the old daily cron did, not every tick:
+  // otherwise SENT_OBSERVE_FAILED_RUNS_LIMIT (3) trips in 45 minutes.
+  it('logs ok:false and a throw at error, records them, and carries on with the other mailboxes and the inbound work', async () => {
+    const runSentPass = vi.fn<Pass>(async (id) => {
+      if (id === 'a') return { ok: false, backfillActive: false };
+      if (id === 'b') throw Object.assign(new Error('GET /v3/grants/grant-abc/messages failed'), { statusCode: 500 });
+      return { ok: true, backfillActive: false };
+    });
+    const t = make({ mailboxes: [{ id: 'a' }, { id: 'b' }, { id: 'c' }], extra: { runSentPass } });
+    expect(await t.hb.tick(NOW)).toBe('woke');
+    expect(runSentPass.mock.calls.map((c) => c[0])).toEqual(['a', 'b', 'c']);
+    expect(await t.state.lastSentPassAt('a')).toEqual(NOW);
+    expect(await t.state.lastSentPassAt('b')).toEqual(NOW);
+    expect(await t.state.lastSentPassAt('c')).toEqual(NOW);
+    expect(t.log.error).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(t.log.error.mock.calls)).not.toContain('grant-abc');
+    // Not again on the next tick: the failed attempts wait for their next slot.
+    await t.hb.tick(new Date(NOW.getTime() + 15 * 60_000));
+    expect(runSentPass).toHaveBeenCalledTimes(3);
+  });
+
+  it('logs at error when the store rejects the sent-pass record, or the write throws', async () => {
+    const runSentPass = okPass();
+    const t = make({ hasUnread: vi.fn(async () => false), extra: { runSentPass } });
+    vi.spyOn(t.state, 'markSentPass').mockResolvedValueOnce(false);
+    await t.hb.tick(NOW);
+    expect(t.log.error).toHaveBeenCalledWith({ mailboxId: 'work' }, expect.stringContaining('store rejected the sent-pass record'));
+    vi.spyOn(t.state, 'markSentPass').mockRejectedValueOnce(new Error('db down'));
+    await t.hb.tick(new Date(NOW.getTime() + 15 * 60_000));
+    expect(t.log.error).toHaveBeenCalledWith(expect.objectContaining({ mailboxId: 'work' }), expect.stringContaining('could not record the sent pass'));
+  });
+
+  // S: the sent pass covers the setup steps too, not just the inbound work.
+  it('still runs when a setup step (the ceiling read) throws, and the tick still rejects', async () => {
+    const runSentPass = okPass();
+    const t = make({ extra: { runSentPass } });
+    vi.spyOn(t.state, 'ceilingReached').mockRejectedValue(new Error('store down'));
+    await expect(t.hb.tick(NOW)).rejects.toThrow('store down');
+    expect(runSentPass).toHaveBeenCalledTimes(1);
+  });
+
+  it('still runs when the inbound work throws, and the tick still rejects', async () => {
+    const runSentPass = okPass();
+    const t = make({ extra: { runSentPass } });
+    t.createTask.mockRejectedValue(new Error('db down'));
+    await expect(t.hb.tick(NOW)).rejects.toThrow('db down');
+    expect(runSentPass).toHaveBeenCalledTimes(1);
+    expect(await t.state.lastSentPassAt('work')).toEqual(NOW);
+  });
+
+  it('does not run while the onboarding hold is set', async () => {
+    const runSentPass = okPass();
+    const t = make({ extra: { held: async () => true, runSentPass } });
+    await t.hb.tick(NOW);
+    expect(runSentPass).not.toHaveBeenCalled();
+  });
+
+  it('still runs at the daily batch ceiling (the ceiling is inbound-only)', async () => {
+    const runSentPass = okPass();
+    const t = make({ seed: { 'triage.batches.2026-11-12': '120' }, extra: { runSentPass } });
+    expect(await t.hb.tick(NOW)).toBe('ceiling');
+    expect(runSentPass).toHaveBeenCalledTimes(1);
+    expect(t.hasUnreadSince).not.toHaveBeenCalled();
+  });
+
+  it('a slow pass does not let the next interval fire overlap the tick', async () => {
+    vi.useFakeTimers();
+    // The fixture cadence is a Toronto daytime window; an unpinned clock fails overnight.
+    vi.setSystemTime(NOW);
+    try {
+      let release!: () => void;
+      const gate = new Promise<void>((r) => { release = r; });
+      const runSentPass = vi.fn<Pass>(async () => { await gate; return { ok: true, backfillActive: false }; });
+      const t = make({ hasUnread: vi.fn(async () => false), extra: { runSentPass } });
+      t.hb.start();
+      await vi.advanceTimersByTimeAsync(61_000);
+      expect(runSentPass).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(15 * 60_000);
+      expect(runSentPass).toHaveBeenCalledTimes(1);
+      expect(t.log.warn).toHaveBeenCalledWith(expect.stringContaining('previous tick still in flight'));
+      release();
+      t.hb.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

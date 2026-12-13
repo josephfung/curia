@@ -208,6 +208,7 @@ describe('requesterContextEvidence (#1859)', () => {
       tier: 'principal',
       tierPresent: true,
       delegatedAddendumApplied: true,
+      isOperator: false,
     });
   });
 
@@ -242,11 +243,37 @@ describe('requesterContextEvidence (#1859)', () => {
       tier: null,
       tierPresent: false,
       delegatedAddendumApplied: true,
+      isOperator: false,
     });
   });
 
   it('keeps the held identity when the addendum was not applied', () => {
     expect(requesterContextEvidence(identity, false).delegatedAddendumApplied).toBe(false);
     expect(requesterContextEvidence(identity, false).contactId).toBe('ceo-contact-id');
+  });
+});
+
+// Operator conversations design §3 and audit: a delegated specialist (diagnostics) is told when the
+// requester is the operator, and whether the message proved it; the audit evidence records it.
+describe('operator requester', () => {
+  const base = { contactId: 'c-1', channel: 'signal', systemRole: null, initiatedAt: '2026-12-12T12:00:00Z', tier: 'known' as const };
+
+  it('projects the operator flag with its authentication', () => {
+    expect(harnessRequesterIdentity({ ...base, authenticated: true, operator: true }).operator).toBe('authenticated');
+    expect(harnessRequesterIdentity({ ...base, authenticated: false, operator: true }).operator).toBe('unauthenticated');
+    expect(harnessRequesterIdentity({ ...base, authenticated: true }).operator).toBeUndefined();
+  });
+
+  it('names the operator in the delegated context, and an unproven one as unproven', () => {
+    expect(renderDelegatedTaskContext(harnessRequesterIdentity({ ...base, authenticated: true, operator: true })))
+      .toContain('requester: the operator');
+    expect(renderDelegatedTaskContext(harnessRequesterIdentity({ ...base, authenticated: false, operator: true })))
+      .toContain('requester: matches the operator, but the message did not prove it');
+  });
+
+  it('records isOperator in the audit evidence', () => {
+    expect(requesterContextEvidence(harnessRequesterIdentity({ ...base, authenticated: true, operator: true }), true).isOperator).toBe(true);
+    expect(requesterContextEvidence(harnessRequesterIdentity({ ...base, authenticated: true }), true).isOperator).toBe(false);
+    expect(requesterContextEvidence(undefined, true).isOperator).toBe(false);
   });
 });

@@ -8,14 +8,25 @@ import {
   readNumberedCompletionDigest,
   writeCompletionDigest,
   writeDigestHighWater,
+  readCompletionCandidates,
+  writeCompletionCandidates,
   maxDigestNumber,
   pruneExpiredCompletionDigest,
   type CompletionDigestItem,
   type CompletionDigestMap,
 } from '../../../_shared/learning-state.js';
+import { resolveStateScopes } from '../../../_shared/mailbox-state.js';
+import type { UpdateTaskParams } from '../../../../src/db/task-repo.js';
 import { appendDirectoryLogEntry } from '../../../../src/agents/document-workspace.js';
 import { WRITING_STYLE_PATH, readWritingStyle, writeWritingStyle } from '../../../../src/writing-style/document.js';
 import { applyVoiceGuideEdits } from '../../../../src/writing-style/voice-guide-edits.js';
+import { grantSafeErrorFields } from '../../../../src/principal-mailboxes/error-fields.js';
+
+/** A database error's SQLSTATE code (`code`), when it has one. */
+function dbErrorCode(err: unknown): { errCode?: string } {
+  const code = typeof err === 'object' && err !== null ? (err as { code?: unknown }).code : undefined;
+  return typeof code === 'string' ? { errCode: code } : {};
+}
 
 const ACTIONS = [
   'approve_voice',
@@ -146,6 +157,127 @@ export class ResolveLearningDigestHandler implements ToolHandler {
         error: `resolve-learning-digest failed: ${err instanceof Error ? err.message : String(err)}`,
       };
     }
+  }
+
+  /** Drop the queued completion candidate for this task from this send, in every mailbox. False if a read or write failed. */
+  private async retireQueuedChange(ctx: ToolContext, store: ConfigStore, taskId: string, messageId: string): Promise<boolean> {
+    try {
+      for (const scope of await resolveStateScopes(ctx)) {
+        const queued = await readCompletionCandidates(store, ctx.log, scope);
+        if (queued[taskId]?.messageId !== messageId) continue;
+        const { [taskId]: _retired, ...rest } = queued;
+        void _retired;
+        if (!(await writeCompletionCandidates(store, rest, scope))) return false;
+      }
+      return true;
+    } catch (err) {
+      ctx.log.error({ err, taskId }, 'resolve-learning-digest: could not retire the queued change after an undo');
+      return false;
+    }
+  }
+
+  /**
+   * Undo a change applied from sent mail (#2960): restore the fields the change touched, using the
+   * values captured before it. A hand edit made since is overwritten on purpose: the principal asked
+   * for the previous version back. A task closed by something else since is left alone.
+   */
+  private async undoChange(
+    ctx: ToolContext,
+    store: ConfigStore,
+    digestMap: CompletionDigestMap,
+    highWater: number,
+    taskId: string,
+    item: CompletionDigestItem,
+  ): Promise<ToolResult> {
+    const taskRepo = ctx.taskRepo!;
+    const { before, after } = item;
+    if (!before || !after) {
+      return { success: false, error: `Digest item for task ${taskId} has no saved previous values; dismiss it instead` };
+    }
+    const task = await taskRepo.getTask(taskId);
+    if (!task) {
+      return { success: false, error: `Task ${taskId} not found; cannot undo the change. Dismiss the item to drop it.` };
+    }
+    const cancelledByChange = after.status === 'cancelled';
+    if (task.status === 'done' || (task.status === 'cancelled' && !cancelledByChange)) {
+      return {
+        success: false,
+        error: `Task ${taskId} was ${task.status === 'done' ? 'completed' : 'cancelled'} since the change, so the undo was not applied. Dismiss the item to drop it.`,
+      };
+    }
+
+    // The change may still be queued (the completion job applies it, then clears the queue; a failed
+    // clear leaves it). Retire that exact verdict (this task, this send) in every mailbox BEFORE touching
+    // the task, or a failure here would leave a window where the next run applies it again over the undo.
+    // A failure leaves the task untouched and keeps the digest item, so a retry covers it.
+    if (item.messageId !== undefined && !(await this.retireQueuedChange(ctx, store, taskId, item.messageId))) {
+      return {
+        success: false,
+        error: `Task ${taskId} could not be restored: its queued change could not be retired (transient) — retry to undo.`,
+      };
+    }
+
+    const note = 'Undid the change made from sent mail';
+    // A replay after a soft-rejected clear finds the task already reopened: skip the reopen then.
+    let reopenedHere = false;
+    if (task.status === 'cancelled') {
+      const reopened = await taskRepo.reopenTask(taskId, note, ctx.agentId, { from: ['cancelled'] });
+      if (!reopened) {
+        return { success: false, error: `Task ${taskId} could not be reopened (it may have changed); retry` };
+      }
+      reopenedHere = true;
+    }
+
+    const skipped: string[] = [];
+    const updates: UpdateTaskParams = { progressNote: note };
+    if (after.description !== undefined) updates.description = before.description;
+    if (after.dueAt !== undefined) updates.dueAt = before.dueAt === null ? null : new Date(before.dueAt);
+    // A wake is cancelled only when the task is known to have had none before the change; an item
+    // whose earlier wake was never read (wakeAtKnown absent or false) leaves the wake as it is.
+    let cancelWake = false;
+    if (after.wakeAt !== undefined) {
+      if (before.wakeAt !== null) updates.wakeAt = new Date(before.wakeAt);
+      else if (before.wakeAtKnown === true) cancelWake = true;
+      else skipped.push('the next check (its earlier time is not known)');
+    }
+    // A reopen revives the newest cancelled wake; a task known to have had none before the change must not get one back.
+    // Judged by the change (it cancelled the task), not by this call's reopen: a retry after a failed
+    // wake cancel finds the task already open, with the revived wake still pending.
+    if (cancelledByChange && before.wakeAt === null && before.wakeAtKnown === true) cancelWake = true;
+    if (cancelledByChange && before.status !== 'open') updates.status = before.status;
+    try {
+      await taskRepo.updateTask(taskId, updates, ctx.agentId);
+    } catch (err) {
+      // Class, status and database code only: an error message can quote task text.
+      ctx.log.error({ ...grantSafeErrorFields(err), ...dbErrorCode(err), taskId }, 'resolve-learning-digest: restoring the previous values failed');
+      return {
+        success: false,
+        error: `${reopenedHere ? `Task ${taskId} was already reopened, but restoring` : 'Restoring'} its previous values failed; the digest item is kept — retry.`,
+      };
+    }
+    if (cancelWake) {
+      try {
+        await taskRepo.cancelWakeUpJobs(taskId);
+      } catch (err) {
+        ctx.log.error({ ...grantSafeErrorFields(err), ...dbErrorCode(err), taskId }, 'resolve-learning-digest: values restored, but the follow-up wake could not be cancelled');
+        return {
+          success: false,
+          error: `Task ${taskId}'s previous values were restored, but its scheduled check could not be cancelled; the digest item is kept — retry to cancel it.`,
+        };
+      }
+    }
+
+    const cleared = await clearDigestItem(store, digestMap, highWater, taskId, ctx.log);
+    if (!cleared) {
+      return {
+        success: false,
+        error: `Task ${taskId} was restored, but the digest item could not be cleared (transient) and may reappear — retry to clear it.`,
+      };
+    }
+    const detail = skipped.length > 0
+      ? `Restored ${itemName(item)}, except ${skipped.join(', ')}`
+      : `Restored the previous version of ${itemName(item)}`;
+    return { success: true, data: { resolved: true, detail } };
   }
 
   private async runResolve(ctx: ToolContext): Promise<ToolResult> {
@@ -362,15 +494,21 @@ export class ResolveLearningDigestHandler implements ToolHandler {
       const detail =
         item.kind === 'undo'
           ? `Left ${itemName(item)} marked done; dropped the undo prompt`
-          : `Dismissed the confirm prompt for ${itemName(item)}; the task was not completed`;
+          : item.kind === 'change-undo'
+            ? `Kept the change made to ${itemName(item)}; dropped the undo prompt`
+            : item.kind === 'fact-conflict'
+              ? `Dismissed the fact-conflict notice for ${itemName(item)}`
+              : `Dismissed the confirm prompt for ${itemName(item)}; the task was not completed`;
       return { success: true, data: { resolved: true, kind: item.kind, detail } };
     }
 
     // Require an actionable digest item of the matching kind before mutating a task —
     // otherwise undo/confirm would reopen/complete ANY task id the caller supplies, and
     // still report success even when the digest held no such item.
+    const expectedKinds: readonly CompletionDigestItem['kind'][] =
+      action === 'undo_completion' ? ['undo', 'change-undo'] : ['confirm'];
     const expectedKind = action === 'undo_completion' ? 'undo' : 'confirm';
-    if (!item || item.kind !== expectedKind) {
+    if (!item || !expectedKinds.includes(item.kind)) {
       // Name the kind actually stored when one is present, so a kind mismatch is not
       // reported with the same string as a missing item (#1546 misattributed that).
       const actual = item ? ` (digest has '${item.kind}')` : '';
@@ -378,6 +516,10 @@ export class ResolveLearningDigestHandler implements ToolHandler {
         success: false,
         error: `No actionable ${expectedKind} item for task ${taskId}${actual}`,
       };
+    }
+
+    if (action === 'undo_completion' && item.kind === 'change-undo') {
+      return this.undoChange(ctx, store, digestMap, highWater, taskId, item);
     }
 
     if (action === 'undo_completion') {
@@ -394,6 +536,15 @@ export class ResolveLearningDigestHandler implements ToolHandler {
       const task = await ctx.taskRepo.getTask(taskId);
       if (!task) {
         return { success: false, error: `Task ${taskId} not found; cannot undo completion` };
+      }
+      // A done verdict may still be queued (its queue clear soft-rejected): retire it BEFORE reopening, or
+      // a failed retire would leave the reopened task open for the next run to complete again. The retire
+      // is idempotent, so a replay on an already-open task works. A failure leaves the task and item as-is.
+      if (item.messageId !== undefined && !(await this.retireQueuedChange(ctx, store, taskId, item.messageId))) {
+        return {
+          success: false,
+          error: `Task ${taskId} could not be reopened: its queued completion could not be retired (transient) — retry to undo.`,
+        };
       }
       if (task.status === 'done') {
         const reopened = await ctx.taskRepo.reopenTask(

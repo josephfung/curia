@@ -83,10 +83,10 @@ function makeFakePool(): Pool {
 
 const stubLogger = { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() } as unknown as Logger;
 
-async function build(service: ContactService): Promise<FastifyInstance> {
+async function build(service: ContactService, pool: Pool = makeFakePool()): Promise<FastifyInstance> {
   const app = Fastify();
   await app.register(contactRoutes, {
-    pool: makeFakePool(),
+    pool,
     logger: stubLogger,
     webAppBootstrapSecret: BOOTSTRAP,
     contactService: service,
@@ -551,6 +551,41 @@ describe('DELETE /api/contacts/:id/identities/:identityId — unlink (#1514)', (
       headers: auth,
     });
     expect(res.statusCode).toBe(404);
+  });
+});
+
+describe('DELETE /api/contacts/:id — the operator contact (operator conversations design §1)', () => {
+  let app: FastifyInstance;
+  const OPERATOR_ID = '44444444-4444-4444-8444-444444444444';
+  afterEach(async () => {
+    await app?.close();
+  });
+
+  function poolWithOperator(operatorId: string) {
+    const query = vi.fn(async (sql: string) => (
+      sql.includes('FROM settings')
+        ? { rows: [{ key: 'operator', value: { contactId: operatorId }, updated_by: 'console' }] }
+        : { rows: [], rowCount: 1 }
+    ));
+    return { query, pool: { query, connect: vi.fn() } as unknown as Pool };
+  }
+
+  it("refuses to delete the operator's contact, so alerts never silently fall back to the principal", async () => {
+    const { query, pool } = poolWithOperator(OPERATOR_ID);
+    app = await build(fakeContactService({ getContact: vi.fn().mockResolvedValue({ ...BASE_CONTACT, id: OPERATOR_ID }) }), pool);
+    const res = await app.inject({ method: 'DELETE', url: `/api/contacts/${OPERATOR_ID}`, headers: auth });
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toEqual({ error: 'This contact is the operator. Change the operator first (Settings → System → Operator).' });
+    expect(query.mock.calls.some(([sql]) => String(sql).startsWith('DELETE FROM contacts'))).toBe(false);
+  });
+
+  it('deletes any other contact as before', async () => {
+    const other = '55555555-5555-4555-8555-555555555555';
+    const { query, pool } = poolWithOperator(OPERATOR_ID);
+    app = await build(fakeContactService({ getContact: vi.fn().mockResolvedValue({ ...BASE_CONTACT, id: other }) }), pool);
+    const res = await app.inject({ method: 'DELETE', url: `/api/contacts/${other}`, headers: auth });
+    expect(res.statusCode).toBe(204);
+    expect(query).toHaveBeenCalledWith('DELETE FROM contacts WHERE id = $1', [other]);
   });
 });
 

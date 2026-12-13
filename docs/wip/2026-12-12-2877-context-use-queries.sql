@@ -1,4 +1,4 @@
--- #2877 re-measure queries (ADR-074). Read-only aggregates over prod: no message
+-- #2877 re-measure queries (ADR-075). Read-only aggregates over prod: no message
 -- content is returned. Run before and after deploying the #2877 PRs and compare.
 -- Recipe: ssh to the prod host and pipe this file into psql over stdin.
 -- #2877 evidence: aggregate shape of context use in prod. Read-only, no message content returned.

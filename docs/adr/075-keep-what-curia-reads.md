@@ -1,4 +1,4 @@
-# ADR-074: Keep what Curia reads instead of letting the agent manage its context
+# ADR-075: Keep what Curia reads instead of letting the agent manage its context
 
 Date: 2026-12-12
 Status: Accepted

@@ -10,7 +10,7 @@
 import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skills/types.js';
 import type { IdentityStatus } from '../../../../src/contacts/types.js';
 import { IdentityNotFoundError } from '../../../../src/contacts/types.js';
-import { structuralContactRefusal } from '../../../../src/skills/_shared/structural-contact-guard.js';
+import { contactAddressRefusal } from '../../../../src/skills/_shared/structural-contact-guard.js';
 import { isUuid } from '../../../../src/util/uuid.js';
 
 const VALID_STATUSES = new Set<string>(['active', 'defunct', 'bounced']);
@@ -69,7 +69,7 @@ export class ContactSetIdentityStatusHandler implements ToolHandler {
         ctx.log.error({ identity_id }, 'contact-set-identity-status: identity has no contact — refusing');
         return { success: false, error: 'Failed to set identity status. See logs for details.' };
       }
-      const structural = structuralContactRefusal(owner, 'Nothing was changed.', ctx.log, 'contact-set-identity-status');
+      const structural = await contactAddressRefusal(ctx.contactService, owner, 'Nothing was changed.', ctx.log, 'contact-set-identity-status');
       if (structural) return { success: false, error: structural };
 
       ctx.log.info({ identity_id, status }, 'Setting identity status');

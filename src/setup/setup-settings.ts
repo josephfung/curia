@@ -17,6 +17,7 @@
 // signal counts every task on a pre-Setup install, and the dashboard alert is for the page.
 
 import type { Logger } from '../logger.js';
+import { describeOperator, type OperatorContactPort } from '../contacts/operator-contact.js';
 import {
   getSetting,
   getSettingRecords,
@@ -26,7 +27,7 @@ import {
   type SettingsPool,
   type SettingsQueryable,
 } from '../settings/store.js';
-import { MESSAGING_ROUTES, VOICE_ROUTES, type MessagingRoute, type VoiceRoute } from '../settings/registry.js';
+import { MESSAGING_ROUTES, VOICE_ROUTES, isLinkedOperator, type MessagingRoute, type VoiceRoute } from '../settings/registry.js';
 
 export { MESSAGING_ROUTES, VOICE_ROUTES };
 export type { MessagingRoute, VoiceRoute };
@@ -49,6 +50,8 @@ export interface SetupState {
   setupFor: SetupFor;
   operatorName: string | null;
   operatorEmail: string | null;
+  /** The operator's contact, once linked (operator conversations design §1). Not shown to the console. */
+  operatorContactId: string | null;
   messagingRoute: MessagingRoute | null;
   voiceRoute: VoiceRoute | null;
   /** When Setup finished, or null while it runs. */
@@ -75,6 +78,12 @@ export interface SetupWriteOptions {
   logger: Pick<Logger, 'error'>;
 }
 
+/** A Setup state save also links the operator it names (operator conversations design §1). */
+export interface SetupStateWriteOptions extends SetupWriteOptions {
+  /** Links the operator's typed name and email to a contact, and enables diagnostics for a new one. */
+  operators: OperatorContactPort;
+}
+
 /** A combination of Setup fields that is valid on its own but not as a whole. */
 export class SetupSettingsError extends Error {
   constructor(message: string) {
@@ -89,6 +98,7 @@ export const EMPTY_SETUP_STATE: SetupState = {
   setupFor: 'self',
   operatorName: null,
   operatorEmail: null,
+  operatorContactId: null,
   messagingRoute: null,
   voiceRoute: null,
   completedAt: null,
@@ -103,13 +113,17 @@ export async function readSetupState(
   logger: Pick<Logger, 'error'>,
 ): Promise<SetupState> {
   const records = await getSettingRecords(db, SETUP_KEYS, logger);
-  const operator = records.operator?.value;
+  const stored = records.operator?.value;
+  // A linked operator's name and address are the contact's; a contact that no longer exists
+  // reads as no details, which the console shows as "someone else" with blank fields.
+  const operator = stored ? await describeOperator(db, stored) : null;
   const completed = records['setup.completed_at'];
   return {
     phase: completed ? 'complete' : 'in_progress',
-    setupFor: operator ? 'other' : 'self',
+    setupFor: stored ? 'other' : 'self',
     operatorName: operator?.name ?? null,
     operatorEmail: operator?.email ?? null,
+    operatorContactId: stored && isLinkedOperator(stored) ? stored.contactId : null,
     messagingRoute: records.messaging_route?.value ?? null,
     voiceRoute: records.voice_route?.value ?? null,
     completedAt: completed ? new Date(completed.value) : null,
@@ -133,7 +147,7 @@ export async function readSetupPhase(
 export async function updateSetupState(
   pool: SettingsPool,
   update: SetupStateUpdate,
-  options: SetupWriteOptions,
+  options: SetupStateWriteOptions,
 ): Promise<SetupState> {
   const current = await readSetupState(pool, options.logger);
   const changes: SettingsChange[] = [];
@@ -167,8 +181,18 @@ export async function updateSetupState(
       ? null
       : { name: update.operatorName as string, email: update.operatorEmail as string };
   }
-  if (operator !== undefined) {
-    changes.push(operator === null ? { key: 'operator', value: null } : { key: 'operator', value: operator });
+  let linkedNew = false;
+  if (operator === null) {
+    changes.push({ key: 'operator', value: null });
+  } else if (operator !== undefined) {
+    const linked = await options.operators.link(operator);
+    if (!linked.ok) throw new SetupSettingsError(linked.message);
+    // The same contact again writes nothing (no history row) and does not re-enable
+    // diagnostics, so a deliberate disable after the first link sticks.
+    if (linked.contactId !== current.operatorContactId) {
+      changes.push({ key: 'operator', value: { contactId: linked.contactId } });
+      linkedNew = true;
+    }
   }
 
   if (update.messagingRoute !== undefined) {
@@ -189,6 +213,7 @@ export async function updateSetupState(
   // A body of only nulls that were already absent writes nothing, but still answers with
   // the state the console should show.
   if (changes.length > 0) await writeSettings(pool, changes, options.updatedBy, options.logger);
+  if (linkedNew) await options.operators.enableDiagnostics();
   return readSetupState(pool, options.logger);
 }
 

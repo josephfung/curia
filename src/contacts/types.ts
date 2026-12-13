@@ -257,6 +257,13 @@ export interface TaskOriginator {
    */
   authenticated?: boolean;
   /**
+   * The sender is the operator: the dispatcher stamps it when the resolved contact is the one the
+   * `operator` setting references (operator conversations design §2), never from inbound input.
+   * Absent otherwise. Read together with `authenticated`: an unproven operator match gets no
+   * diagnostics.
+   */
+  operator?: true;
+  /**
    * Set only by the bypass ladder (computeEffectiveTaskMetadata) on the effective copy: the
    * systemRole the lineage had before it was downgraded to 'agent'. Lets a gate tell a laddered
    * system/principal lineage from a genuine 'agent' one. Never stamped at task creation.

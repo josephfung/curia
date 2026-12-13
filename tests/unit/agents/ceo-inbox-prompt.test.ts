@@ -425,7 +425,7 @@ describe('ceo-inbox prompt — inbox heartbeat replaces the triage cron (#2475)'
     const config = loadAgentConfig(path.join(agentsDir, 'ceo-inbox.yaml'));
     const crons = (config.schedule ?? []).map((s) => s.cron);
     expect(crons).not.toContain('0 6-23 * * *');
-    expect(crons).toEqual(['0 7 * * *', '0 8 * * 1']);
+    expect(crons).toEqual(['0 8 * * 1']);
   });
 
   it('no longer describes an hourly cron or fixed operating hours', () => {

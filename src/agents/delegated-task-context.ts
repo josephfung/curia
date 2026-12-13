@@ -31,6 +31,8 @@ export interface HarnessRequesterIdentity {
   /** Absent when the originator predates tier stamping. Null when explicitly unset. */
   tier?: ContactTier | null;
   initiatedAt: string | null;
+  /** The requester is the operator, and whether their message proved it (operator conversations design §3). */
+  operator?: 'authenticated' | 'unauthenticated';
 }
 
 /**
@@ -60,6 +62,9 @@ export function harnessRequesterIdentity(originator: TaskOriginator): HarnessReq
     systemRole,
     initiatedAt: typeof originator.initiatedAt === 'string' ? originator.initiatedAt : null,
   };
+  if (originator.operator === true) {
+    identity.operator = originator.authenticated === true ? 'authenticated' : 'unauthenticated';
+  }
   if (originator.tier === null) {
     identity.tier = null;
   } else if (originator.tier !== undefined && TIERS.has(originator.tier)) {
@@ -160,6 +165,11 @@ export function renderRequesterIdentity(identity: HarnessRequesterIdentity): str
   if (identity.initiatedAt) {
     lines.push(identityLine('initiatedAt', identity.initiatedAt, 64));
   }
+  if (identity.operator === 'authenticated') {
+    lines.push('requester: the operator (set Curia up for the principal and runs it)');
+  } else if (identity.operator === 'unauthenticated') {
+    lines.push('requester: matches the operator, but the message did not prove it');
+  }
   return lines.join('\n');
 }
 
@@ -190,6 +200,8 @@ export interface RequesterContextEvidence {
    * fields above are what the harness held, not what the model saw.
    */
   delegatedAddendumApplied: boolean;
+  /** The requester was flagged as the operator, proven or not (operator conversations design, audit). */
+  isOperator: boolean;
 }
 
 /** Project prompt identity into the audit shape. Does not include routing ids. */
@@ -205,6 +217,7 @@ export function requesterContextEvidence(
       tier: null,
       tierPresent: false,
       delegatedAddendumApplied,
+      isOperator: false,
     };
   }
   const tierPresent = identity.tier !== undefined;
@@ -215,6 +228,7 @@ export function requesterContextEvidence(
     tier: tierPresent ? identity.tier ?? null : null,
     tierPresent,
     delegatedAddendumApplied,
+    isOperator: identity.operator !== undefined,
   };
 }
 
