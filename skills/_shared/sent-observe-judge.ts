@@ -119,7 +119,7 @@ export function buildSentJudgePrompt(
     const hint = s.hints.length > 0 ? `; likely related: ${s.hints.map((h) => `T${h + 1}`).join(', ')}` : '';
     const sent = s.sentAt ? `sent ${data(s.sentAt)}, ` : '';
     const files = s.attachments && s.attachments.length > 0
-      ? `, attached files ${data(clip(s.attachments.join(', '), MAX_TASK_TEXT))}`
+      ? `, attached files ${data(clip(redactSecrets(s.attachments.join(', ')), MAX_TASK_TEXT))}`
       : ', no attachments';
     return `S${i + 1}: ${sent}subject ${data(clip(redactSecrets(s.subject), MAX_TASK_TEXT))}, to ${data(s.recipients.join(', '))}, text ${data(clip(redactSecrets(s.text), SEND_TEXT_BUDGET))}${files}${hint}`;
   });

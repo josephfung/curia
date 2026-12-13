@@ -262,6 +262,18 @@ describe('buildSentJudgePrompt', () => {
     expect(p).not.toContain('sk-abcdefghijklmnopqrstuvwxyz1234');
   });
 
+  it('blanks a credential in an attachment file name before the model reads it', () => {
+    const p = buildSentJudgePrompt(
+      [{ subject: 's', recipients: ['a@example.com'], text: 'hi', hints: [], attachments: ['vpn password is Hunter2.txt', 'sk-abcdefghijklmnopqrstuvwxyz1234.pdf', 'Q3.xlsx'] }],
+      tasks,
+      '2026-12-11',
+      'UTC',
+    );
+    expect(p).not.toContain('Hunter2');
+    expect(p).not.toContain('sk-abcdefghijklmnopqrstuvwxyz1234');
+    expect(p).toContain('Q3.xlsx');
+  });
+
   it('renders hints as one-based task labels, only when present', () => {
     expect(prompt).toContain('likely related: T2, T5');
     expect(prompt.match(/likely related/g)).toHaveLength(1);

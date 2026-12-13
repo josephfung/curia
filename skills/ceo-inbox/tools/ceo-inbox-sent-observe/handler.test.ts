@@ -3346,6 +3346,26 @@ describe('CeoInboxSentObserveHandler task refs, judge and draft-gone (#2920, #29
     expect(reads).toEqual(['msg-m']);
   });
 
+  // A body the HTML scan cap cut off was read incomplete: a closing paragraph may have reversed the
+  // plan, so neither a confident judge verdict nor a fact may be written from it.
+  it('writes no candidate and no fact from a body cut at the HTML scan cap, and still advances', async () => {
+    const overCap = `<p>Attached are the Q3 figures; done.</p><img src="data:image/png;base64,${'A'.repeat(200_000)}">`;
+    routeBodies([sent('msg-m', 't-m', 'Quarterly numbers', 'cfo@example.com', 'Attached are the Q3 figures.')], { 'msg-m': overCap });
+    const { infraLlm } = doneFor('Get finance their Q3 data');
+    const fact = { subject: { name: 'finance', type: 'organization' }, attribute: 'q3_status', value: 'sent', decay: 'slow_decay' };
+    const ctx = buildCtx({
+      force: true, nowMs: 1_720_100_000_000, infraLlm,
+      tasks: [{ id: 'task-q3', title: 'Get finance their Q3 data', description: null, tags: [], priority: 50 }],
+      facts: (p) => factsAnswer(p, () => [fact]),
+    });
+
+    const result = await handler.execute(ctx);
+
+    expect(candidates(ctx)).toEqual({});
+    expect(vi.mocked(ctx.__mem.storeFact).mock.calls.filter((c) => (c[0] as { properties?: { attribute?: string } }).properties?.attribute !== undefined)).toHaveLength(0);
+    expect(data(result)).toMatchObject({ watermark_held: false, watermark_advanced_to: SENT_AT + 1 });
+  });
+
   it('a failed body read skips the judge and facts and holds the watermark', async () => {
     routeBodies([sent('msg-m', 't-m', 'Quarterly numbers', 'cfo@example.com', 'Attached are the Q3 figures.')], { 'msg-m': 'fail' });
     const { infraLlm, extract } = doneFor('Get finance their Q3 data');
