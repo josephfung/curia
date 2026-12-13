@@ -994,7 +994,8 @@ export class ExecutionLayer {
       // A whole-body read repeats the body in `okf`; without that copy the document may fit,
       // and the agent keeps the `version` doc-write needs.
       if (typeof fields['body'] === 'string' && 'okf' in fields) {
-        const { okf: _okf, ...lean } = fields;
+        const lean = { ...fields };
+        delete lean['okf'];
         if (JSON.stringify(lean).length <= inlineMax) return lean;
       }
       const inputOffset = (input as { offset?: unknown } | null)?.offset;
