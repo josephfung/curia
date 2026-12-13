@@ -625,6 +625,21 @@ describe('InboxHeartbeat sent pass', () => {
     expect(runSentPass).toHaveBeenCalledTimes(2);
   });
 
+  it('completes tasks once after every due mailbox is observed, only if one observe succeeded', async () => {
+    const order: string[] = [];
+    const runSentPass = vi.fn<Pass>(async (id) => { order.push(`observe:${id}`); return { ok: true, backfillActive: false }; });
+    const runSentCompletion = vi.fn(async () => { order.push('complete'); });
+    const t = make({ mailboxes: [{ id: 'a' }, { id: 'b' }], hasUnread: vi.fn(async () => false), extra: { runSentPass, runSentCompletion } });
+    await t.hb.tick(NOW);
+    expect(order).toEqual(['observe:a', 'observe:b', 'complete']);
+
+    const failing = vi.fn<Pass>(async () => ({ ok: false, backfillActive: false }));
+    const never = vi.fn(async () => undefined);
+    const t2 = make({ mailboxes: [{ id: 'a' }, { id: 'b' }], hasUnread: vi.fn(async () => false), extra: { runSentPass: failing, runSentCompletion: never } });
+    await t2.hb.tick(NOW);
+    expect(never).not.toHaveBeenCalled();
+  });
+
   it('keeps the tick result unchanged (woke) and runs the pass after the inbound work', async () => {
     const order: string[] = [];
     const runSentPass = vi.fn<Pass>(async () => { order.push('sent'); return { ok: true, backfillActive: false }; });
@@ -726,6 +741,8 @@ describe('InboxHeartbeat sent pass', () => {
 
   it('a slow pass does not let the next interval fire overlap the tick', async () => {
     vi.useFakeTimers();
+    // The fixture cadence is a Toronto daytime window; an unpinned clock fails overnight.
+    vi.setSystemTime(NOW);
     try {
       let release!: () => void;
       const gate = new Promise<void>((r) => { release = r; });

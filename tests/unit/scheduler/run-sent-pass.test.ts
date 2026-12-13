@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { makeRunSentPass } from '../../../src/scheduler/run-sent-pass.js';
+import { makeRunSentPass, makeRunSentCompletion } from '../../../src/scheduler/run-sent-pass.js';
 import type { Logger } from '../../../src/logger.js';
 
 function setup(results: Record<string, unknown>) {
@@ -7,49 +7,50 @@ function setup(results: Record<string, unknown>) {
   const error = vi.fn();
   const logger = { error } as unknown as Logger;
   const run = makeRunSentPass({ invoke } as never, logger);
-  return { invoke, error, run };
+  const complete = makeRunSentCompletion({ invoke } as never, logger);
+  return { invoke, error, run, complete };
 }
 
+// wakeContext: execution.ts fails closed on an unreadable autonomy score for a woken task (#1125).
+const opts = { agentId: 'ceo-inbox', taskMetadata: { wakeContext: { derived: true } } };
+const caller = { contactId: 'system', role: null, channel: 'system' };
+
 describe('makeRunSentPass (#2960)', () => {
-  it('observes then completes as a system caller and reports backfill_active', async () => {
-    const { invoke, run } = setup({
-      'ceo-inbox-sent-observe': { success: true, data: { backfill_active: true } },
-      'task-completion-from-sent': { success: true, data: {} },
-    });
+  it('observes as a system caller with force (the cadence, not the idle backoff, sets the rate) and reports backfill_active', async () => {
+    const { invoke, run } = setup({ 'ceo-inbox-sent-observe': { success: true, data: { backfill_active: true } } });
     expect(await run('mb1')).toEqual({ ok: true, backfillActive: true });
-    const opts = { agentId: 'ceo-inbox' };
-    const caller = { contactId: 'system', role: null, channel: 'system' };
     expect(invoke.mock.calls.map((c) => [c[0], c[1], c[2], c[3]])).toEqual([
-      ['ceo-inbox-sent-observe', { mailbox: 'mb1' }, caller, opts],
-      ['task-completion-from-sent', {}, caller, opts],
+      ['ceo-inbox-sent-observe', { mailbox: 'mb1', force: true }, caller, opts],
     ]);
   });
 
   it('treats a missing backfill_active as false', async () => {
-    const { run } = setup({
-      'ceo-inbox-sent-observe': { success: true, data: {} },
-      'task-completion-from-sent': { success: true, data: {} },
-    });
+    const { run } = setup({ 'ceo-inbox-sent-observe': { success: true, data: {} } });
     expect(await run('mb1')).toEqual({ ok: true, backfillActive: false });
   });
 
-  it('skips task-completion and logs a grant-safe error when sent-observe fails', async () => {
-    const { invoke, error, run } = setup({
-      'ceo-inbox-sent-observe': { success: false, error: 'Nylas said "grant-abc-123" is gone' },
+  it('logs only the tool, mailbox and classification when sent-observe fails, never the error text', async () => {
+    const { error, run } = setup({
+      'ceo-inbox-sent-observe': { success: false, error: 'Mailbox removed (Jane Doe <jane@x.com>) "grant-abc-123"', errorType: 'permanent' },
     });
     expect(await run('mb1')).toEqual({ ok: false, backfillActive: false });
-    expect(invoke).toHaveBeenCalledTimes(1);
     expect(error).toHaveBeenCalledTimes(1);
-    const fields = error.mock.calls[0]![0] as { errMessage: string };
-    expect(fields.errMessage).toBe('Nylas said "…" is gone');
+    expect(error.mock.calls[0]![0]).toEqual({ mailboxId: 'mb1', tool: 'ceo-inbox-sent-observe', errorType: 'permanent', gate: undefined });
+    expect(JSON.stringify(error.mock.calls)).not.toContain('Jane');
+  });
+});
+
+describe('makeRunSentCompletion (#2960)', () => {
+  it('invokes task-completion-from-sent as a system caller', async () => {
+    const { invoke, complete } = setup({ 'task-completion-from-sent': { success: true, data: {} } });
+    await complete();
+    expect(invoke.mock.calls.map((c) => [c[0], c[1], c[2], c[3]])).toEqual([['task-completion-from-sent', {}, caller, opts]]);
   });
 
-  it('still reports ok when only task-completion fails (restricted mode), logging the error', async () => {
-    const { error, run } = setup({
-      'ceo-inbox-sent-observe': { success: true, data: { backfill_active: true } },
-      'task-completion-from-sent': { success: false, error: 'boom' },
-    });
-    expect(await run('mb1')).toEqual({ ok: true, backfillActive: true });
+  it('logs a failure (restricted mode) without throwing or leaking the error text', async () => {
+    const { error, complete } = setup({ 'task-completion-from-sent': { success: false, error: 'boom "secret"', gate: 'allowed_callers' } });
+    await expect(complete()).resolves.toBeUndefined();
     expect(error).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(error.mock.calls)).not.toContain('secret');
   });
 });

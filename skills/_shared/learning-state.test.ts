@@ -142,9 +142,9 @@ describe('learning-state config accessors', () => {
     // C: whatever the judge's parser emits must survive the queue, or a valid candidate is dropped on read.
     it('round-trips every change the judge parser can emit', async () => {
       const reply = JSON.stringify([{ email: 'S1', tasks: [
-        { task: 'T1', verdict: 'changed', confident: true, reason: 'r', change: { description: 'd'.repeat(2000), due_at: '2027-03-01' } },
+        { task: 'T1', verdict: 'changed', confident: true, reason: 'r', change: { description: 'd'.repeat(2000), due_at: '2027-03-01T00:00:00Z' } },
         { task: 'T2', verdict: 'changed', confident: true, reason: 'r', change: { due_at: null, wake_at: '2027-01-05T10:00:00-05:00', status: 'cancelled' } },
-        { task: 'T3', verdict: 'changed', confident: true, reason: 'r', change: { due_at: '0001-01-01' } },
+        { task: 'T3', verdict: 'changed', confident: true, reason: 'r', change: { due_at: '0001-01-01T00:00:00Z' } },
       ] }]);
       const parsed = parseSentJudge(reply, 1, [
         { owner: 'ceo', description: null }, { owner: 'curia', description: null }, { owner: 'ceo', description: null },

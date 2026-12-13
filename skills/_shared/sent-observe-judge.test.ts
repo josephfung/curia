@@ -45,11 +45,6 @@ describe('parseSentJudge', () => {
     expect(parseSentJudge(past, 1, [curiaOwned])?.verdicts[0]).toMatchObject({ change: { dueAt: '2001-01-01T00:00:00.000Z' } });
   });
 
-  it('accepts a bare ISO date', () => {
-    expect(parseSentJudge(reply([changed({ due_at: '2027-03-01' })]), 1, [curiaOwned])?.verdicts[0])
-      .toMatchObject({ change: { dueAt: '2027-03-01T00:00:00.000Z' } });
-  });
-
   it('treats due_at null as a valid clear', () => {
     expect(parseSentJudge(reply([changed({ due_at: null })]), 1, [curiaOwned])?.verdicts[0]).toMatchObject({ change: { dueAt: null } });
   });
@@ -87,6 +82,17 @@ describe('parseSentJudge', () => {
     expect(parseSentJudge(text, 1, [curiaOwned, curiaOwned, curiaOwned])).toEqual({ verdicts: [], dropped: 3 });
   });
 
+  it.each(['2027-03-01', '2027-03-01T09:00:00', '2027-03-01 09:00:00Z'])('drops the entry for %s, which has no offset or no time', (value) => {
+    for (const change of [{ due_at: value }, { wake_at: value }]) {
+      expect(parseSentJudge(reply([changed(change)]), 1, [curiaOwned])).toEqual({ verdicts: [], dropped: 1 });
+    }
+  });
+
+  it('accepts an explicit offset and normalises it to UTC', () => {
+    const text = reply([changed({ due_at: '2027-03-01T17:00:00-05:00' })]);
+    expect(parseSentJudge(text, 1, [curiaOwned])?.verdicts[0]).toMatchObject({ change: { dueAt: '2027-03-01T22:00:00.000Z' } });
+  });
+
   it('drops wake_at on a ceo-owned task but keeps the verdict', () => {
     const text = reply([changed({ due_at: '2027-03-01T00:00:00Z', wake_at: '2027-02-01T00:00:00Z' })]);
     expect(parseSentJudge(text, 1, [ceoOwned])?.verdicts).toEqual([
@@ -94,8 +100,12 @@ describe('parseSentJudge', () => {
     ]);
   });
 
-  it('drops the entry when dropping wake_at leaves an empty change', () => {
-    expect(parseSentJudge(reply([changed({ wake_at: '2027-02-01T00:00:00Z' })]), 1, [ceoOwned])).toEqual({ verdicts: [], dropped: 1 });
+  it('skips a verdict without counting it when dropping wake_at leaves an empty change', () => {
+    const text = reply([changed({ wake_at: '2027-02-01T00:00:00Z' }), done('T2')]);
+    expect(parseSentJudge(text, 1, [ceoOwned, curiaOwned])).toEqual({
+      verdicts: [{ send: 0, task: 1, verdict: 'done', reason: 'r' }],
+      dropped: 0,
+    });
   });
 
   describe('description changes (H)', () => {

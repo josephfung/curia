@@ -176,6 +176,28 @@ function tasksWaitingOnOtherDraft(
   );
 }
 
+/**
+ * Cut a flattened snippet where a quoted or forwarded earlier message starts; stripQuotedText only sees
+ * line-anchored markers. Same marker set: "On … wrote:", Original Message / Forwarded message dashes,
+ * and an Outlook "From: … Sent:" or "From: … Date:" header.
+ */
+const INLINE_QUOTE_START =
+  /(?:^|\s)On\s.{0,300}?wrote:|-{2,}\s*(?:Original Message|Forwarded message)\s*-{2,}|(?:^|\s)From:\s.{0,300}?\s(?:Sent|Date):/i;
+function cutInlineQuote(snippet: string): string {
+  const at = snippet.search(INLINE_QUOTE_START);
+  return at < 0 ? snippet : snippet.slice(0, at);
+}
+
+/** Attachment names the judge sees per send, and the longest name kept. Metadata only: no file is fetched. */
+const MAX_JUDGE_ATTACHMENTS = 5;
+const MAX_ATTACHMENT_NAME = 80;
+
+/** The file names of a fetched send's non-inline attachments, bounded; a message with none gives []. */
+function attachmentNames(full: { attachments?: ReadonlyArray<{ filename: string }> }): string[] {
+  const list = Array.isArray(full.attachments) ? full.attachments : [];
+  return list.slice(0, MAX_JUDGE_ATTACHMENTS).map((a) => String(a.filename ?? '').slice(0, MAX_ATTACHMENT_NAME));
+}
+
 /** A stored due date as an ISO instant in the principal's timezone (the model reads local wall-clock
  *  digits correctly; it does not convert from UTC reliably), or null when unset or unparseable. */
 function isoOrNull(value: string | null, timezone: string): string | null {
@@ -188,12 +210,17 @@ function isoOrNull(value: string | null, timezone: string): string | null {
 /** A sent message's text twice: the whole body as plain text (draft diffs, shadow reconcile) and
  *  only what the principal wrote (judge, facts). The snippet stands in only for an empty body: a
  *  body that is all quote has no text of the principal's, and its snippet would be the quote. */
-function bodyTexts(full: { body: string; snippet?: string }, fallback: string): { plain: string; own: string } {
+function bodyTexts(
+  full: { body: string; snippet?: string; attachments?: ReadonlyArray<{ filename: string }> },
+  fallback: string,
+): { plain: string; own: string; attachments: string[] } {
+  const attachments = attachmentNames(full);
   if (full.body.trim() === '') {
     const snippet = full.snippet || fallback;
-    return { plain: snippet, own: stripQuotedText(snippet) };
+    // A snippet is one flattened line, so a quote is also cut at its inline marker.
+    return { plain: snippet, own: cutInlineQuote(stripQuotedText(snippet)), attachments };
   }
-  return { plain: htmlToPlainText(full.body) || full.snippet || fallback, own: ownText(full.body) };
+  return { plain: htmlToPlainText(full.body) || full.snippet || fallback, own: cutInlineQuote(ownText(full.body)), attachments };
 }
 
 /** The last progress note's text, or null. */
@@ -644,7 +671,9 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     }
 
     const watermarkRaw = await readScoped(store, scope, WATERMARK_KEY);
-    const watermark = watermarkRaw && Number.isFinite(Number(watermarkRaw))
+    // Only a finite positive Unix-second value is a real watermark; negative, zero, Infinity and
+    // garbage all read as 0, so they reseed (below) instead of scanning Sent with no lower bound.
+    const watermark = watermarkRaw && Number.isFinite(Number(watermarkRaw)) && Number(watermarkRaw) > 0
       ? Number(watermarkRaw)
       : 0;
 
@@ -672,7 +701,7 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
       const seeded = Math.floor(nowMs / 1000);
       // A stored value that is present but not a positive number (e.g. '0' or garbage) is not a
       // first pass: mail since the last good watermark gets skipped, so say so loudly.
-      if (watermarkRaw !== null && watermarkRaw !== '' && !(Number(watermarkRaw) > 0)) {
+      if (watermarkRaw !== null && watermarkRaw !== '') {
         ctx.log.error(
           { mailbox: scope.id, storedLength: watermarkRaw.length, seeded },
           'ceo-inbox-sent-observe: stored watermark is present but not a positive number — reseeding to now; unobserved sent mail since the last good watermark may be skipped',
@@ -885,6 +914,10 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     const fetchedBodies = new Map<string, string>();
     // What the principal wrote in each fetched send (quoted history cut), for the judge and facts.
     const ownTexts = new Map<string, string>();
+    // The attachment names of the same fetch: a send carrying a file has something to judge with no text.
+    const judgeAttachments = new Map<string, string[]>();
+    const hasAuthoredContent = (id: string): boolean =>
+      (ownTexts.get(id) ?? '').trim() !== '' || (judgeAttachments.get(id)?.length ?? 0) > 0;
     // Sends whose full body read failed in the draft path; the facts step does not retry them.
     const failedBodyIds = new Set<string>();
 
@@ -919,6 +952,7 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
           sentBody = texts.plain;
           fetchedBodies.set(msg.id, sentBody);
           ownTexts.set(msg.id, texts.own);
+          judgeAttachments.set(msg.id, texts.attachments);
           // Only persist the diff and count the match once the full body is in hand — a diff
           // built from the truncated snippet would poison the voice proposal and, once written +
           // watermark-advanced, never be repaired.
@@ -950,6 +984,9 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     // related one, which would be applied. If the queue can't be read we can't tell which sends
     // those are, so the judge is skipped and the watermark held (fail closed, like the ledger).
     let queuedMessageIds = new Set<string>();
+    // Tasks with a confident (judge) candidate already persisted, e.g. a change held for an unknown wake.
+    // The draft-gone scan leaves them alone: its low candidate would overwrite the queued entry.
+    let queuedActionableTaskIds = new Set<string>();
     let queuedUnreadable = false;
     // Sends already settled (#2960): judged, or read for facts, on an earlier run whose results were
     // saved. A held watermark re-reads them, and by then a candidate may be consumed and its task
@@ -957,7 +994,7 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     // If the record can't be read, neither loop runs and the watermark holds (fail closed).
     let settled: SettledSendMap = {};
     let settledUnreadable = false;
-    if (!ledgerUnreadable && sentWithDraft.length > 0) {
+    if (!ledgerUnreadable && (sentWithDraft.length > 0 || activeTasks.length > 0)) {
       try {
         const queue = await readCompletionCandidatesChecked(store, ctx.log, scope);
         if (queue.corrupt) {
@@ -965,6 +1002,7 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
           ctx.log.error({}, 'ceo-inbox-sent-observe: the queued candidates are corrupt — sent judge skipped, holding watermark');
         } else {
           queuedMessageIds = new Set(Object.values(queue.map).map((c) => c.messageId));
+          queuedActionableTaskIds = new Set(Object.entries(queue.map).filter(([, c]) => c.confidence === 'high').map(([id]) => id));
         }
       } catch (err) {
         queuedUnreadable = true;
@@ -1040,16 +1078,15 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
         judgeHeldBack += 1;
         continue;
       }
+      // A fetched body with nothing of the principal's left once the quote is cut (a quote-only send)
+      // has nothing to judge: leave it out rather than judge the sender's words.
+      if (ownTexts.has(msg.id) && !hasAuthoredContent(msg.id)) continue;
       const refIds = new Set(matchTasksByRef(msg, draftId, refTasks, sentDraftIds).map((tm) => tm.taskId));
-      // A send that points by ref (its draft or thread) at an already-asked task is not judged: that
-      // task is left off the list, and the judge must not see the send with its own task missing (it
-      // would pick a related one). A word overlap is too loose to hold a send back.
-      if ([...refIds].some((id) => alreadyAskedTaskIds.has(id))) {
-        judgeHeldBack += 1;
-        continue;
-      }
       const wordIds = matchTasksToSent(msg, wordTasks).map((tm) => tm.taskId);
-      judgeQueue.push({ msg, refIds, hintIds: new Set([...refIds, ...wordIds]) });
+      const hintIds = new Set([...refIds, ...wordIds]);
+      // A send that points at an already-asked task is still judged, with that task listed so the judge
+      // does not pick a related one in its place; any verdict on an asked task is dropped below.
+      judgeQueue.push({ msg, refIds, hintIds });
     }
 
     const timezone = ctx.timezone ?? 'UTC';
@@ -1061,12 +1098,14 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     // Past the limit, plus any too old to read safely (MAX_LEARN_SEND_AGE_SEC).
     const judgeSkipped = judgeQueue.length - judgeSends.length + judgeTooOld;
     // One task list per run: the principal's tasks first (activeTasks is ordered so), capped, then
-    // any task a send hints at past the cap. A task already asked about is not listed.
+    // any task a send hints at past the cap. A task already asked about is listed only when a send hints
+    // at it (so the judge can match it), and gets no verdict applied.
     const eligibleTasks = activeTasks.filter((t) => !alreadyAskedTaskIds.has(t.id));
     const hintedIds = new Set(judgeSends.flatMap((s) => [...s.hintIds]));
     const listedTasks = [
       ...eligibleTasks.slice(0, MAX_JUDGE_TASKS),
       ...eligibleTasks.slice(MAX_JUDGE_TASKS).filter((t) => hintedIds.has(t.id)),
+      ...activeTasks.filter((t) => alreadyAskedTaskIds.has(t.id) && hintedIds.has(t.id)),
     ];
     const position = new Map(listedTasks.map((t, i) => [t.id, i]));
     const judgeTasks: JudgeTask[] = listedTasks.map((t) => ({
@@ -1120,6 +1159,7 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
           const texts = bodyTexts(await client.getMessage(msg.id), msg.snippet ?? '');
           fetchedBodies.set(msg.id, texts.plain);
           ownTexts.set(msg.id, texts.own);
+          judgeAttachments.set(msg.id, texts.attachments);
         } catch (err) {
           bodiesOk = false;
           ctx.log.warn(
@@ -1217,7 +1257,9 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     // and every send is judged again next run.
     const chunks: Array<typeof judgeSends> = [];
     if (listedTasks.length > 0) {
-      for (let i = 0; i < judgeSends.length; i += JUDGE_SEND_CHUNK) chunks.push(judgeSends.slice(i, i + JUDGE_SEND_CHUNK));
+      // A send with nothing of the principal's left once the quote is cut (and no attachment) has nothing to judge.
+      const readable = judgeSends.filter(({ msg }) => !ownTexts.has(msg.id) || hasAuthoredContent(msg.id));
+      for (let i = 0; i < readable.length; i += JUDGE_SEND_CHUNK) chunks.push(readable.slice(i, i + JUDGE_SEND_CHUNK));
     }
     if (chunks.length > 0 && !bodiesOk) {
       // Logged where the read failed; the sends are judged again next run.
@@ -1234,11 +1276,15 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
       const judged = await Promise.all(chunks.map(async (chunk, chunkIndex) => {
         const prompt = buildSentJudgePrompt(
           chunk.map(({ msg, hintIds }) => ({
-            subject: msg.subject,
+            // A reply's subject is whatever the outside sender wrote: leave it out so it cannot steer a
+            // silently applied verdict. The body is the principal's own text.
+            subject: /^\s*(re|fwd?)\s*:/i.test(msg.subject) ? '(reply)' : msg.subject,
             recipients: [...msg.to, ...msg.cc].map((p) => p.email),
             // Quoted history and forwards are other people's words: only what the principal wrote,
             // so text injected into a quoted reply cannot steer an applied verdict.
             text: ownTexts.get(msg.id) ?? '',
+            attachments: judgeAttachments.get(msg.id) ?? [],
+            sentAt: DateTime.fromMillis(msg.date * 1000, { zone: timezone }).toISO({ suppressMilliseconds: true }) ?? undefined,
             hints: [...hintIds].flatMap((id) => {
               const at = position.get(id);
               return at === undefined ? [] : [at];
@@ -1293,6 +1339,7 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
         for (const { chunk, verdicts } of judged) {
           for (const verdict of verdicts ?? []) {
             const task = listedTasks[verdict.task]!;
+            if (alreadyAskedTaskIds.has(task.id)) continue;
             const send = chunk[verdict.send]!;
             const current = best.get(task.id);
             const wins = !current
@@ -1357,7 +1404,10 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
     // of the cap): a gone-draft ref whose cleanup failed or timed out last run is dropped now, with
     // no second question. The ask guard must not decide whether the cleanup is retried.
     // Not while the send ledger is unreadable either: a draft Curia sent would look deleted.
-    const scanTasks = truncated || ledgerUnreadable ? [] : [
+    // Not after a failed judge either: the held watermark retries the same mail, and a task already asked
+    // about (or a draft ref already dropped) would make that retry skip the send.
+    // The same goes for an unreadable candidate queue: it skips the judge and holds the watermark too.
+    const scanTasks = truncated || ledgerUnreadable || queuedUnreadable || !judgeOk ? [] : [
       ...activeTasks.filter((t) => !alreadyAskedTaskIds.has(t.id)),
       ...activeTasks.filter((t) => alreadyAskedTaskIds.has(t.id)),
     ];
@@ -1391,7 +1441,7 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
       }
       // A changed candidate queued this run keeps its slot (candidates are keyed by task); the
       // gone draft is checked again next run.
-      if (newCandidates[task.id]) continue;
+      if (newCandidates[task.id] || queuedActionableTaskIds.has(task.id)) continue;
       addCandidate(task.id, {
         messageId: `draft:${ref.id}`,
         confidence: 'low',

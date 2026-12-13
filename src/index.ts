@@ -270,7 +270,7 @@ import {
 } from './startup/agent-assembly.js';
 import { BacklogHeartbeat } from './scheduler/backlog-heartbeat.js';
 import { closeLegacyInboxDrains, InboxHeartbeat, type InboxTriageHealth } from './scheduler/inbox-heartbeat.js';
-import { makeRunSentPass } from './scheduler/run-sent-pass.js';
+import { makeRunSentPass, makeRunSentCompletion } from './scheduler/run-sent-pass.js';
 import { readTriageCadences, type Cadence } from './principal-mailboxes/triage-cadence.js';
 import { inMemoryTriageConfig, TriageState, TRIAGE_NAMESPACE } from './principal-mailboxes/triage-state.js';
 import { isTriageHeld } from './onboarding/triage-hold.js';
@@ -4081,6 +4081,7 @@ async function main(): Promise<void> {
       },
       // The sent pass runs as two direct skill calls, no agent turn (#2960).
       runSentPass: makeRunSentPass(executionLayer, logger),
+      runSentCompletion: makeRunSentCompletion(executionLayer, logger),
       // One email a day when triage pauses at the ceiling (R67); the same path as the outage alert.
       notifyCeiling: async (batches) => {
         // The gateway resolves the address and checks that an adapter can deliver it, returning

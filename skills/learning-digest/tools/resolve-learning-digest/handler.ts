@@ -8,11 +8,14 @@ import {
   readNumberedCompletionDigest,
   writeCompletionDigest,
   writeDigestHighWater,
+  readCompletionCandidates,
+  writeCompletionCandidates,
   maxDigestNumber,
   pruneExpiredCompletionDigest,
   type CompletionDigestItem,
   type CompletionDigestMap,
 } from '../../../_shared/learning-state.js';
+import { resolveStateScopes } from '../../../_shared/mailbox-state.js';
 import type { UpdateTaskParams } from '../../../../src/db/task-repo.js';
 import { appendDirectoryLogEntry } from '../../../../src/agents/document-workspace.js';
 import { WRITING_STYLE_PATH, readWritingStyle, writeWritingStyle } from '../../../../src/writing-style/document.js';
@@ -156,6 +159,23 @@ export class ResolveLearningDigestHandler implements ToolHandler {
     }
   }
 
+  /** Drop the queued completion candidate for this task from this send, in every mailbox. False if a read or write failed. */
+  private async retireQueuedChange(ctx: ToolContext, store: ConfigStore, taskId: string, messageId: string): Promise<boolean> {
+    try {
+      for (const scope of await resolveStateScopes(ctx)) {
+        const queued = await readCompletionCandidates(store, ctx.log, scope);
+        if (queued[taskId]?.messageId !== messageId) continue;
+        const { [taskId]: _retired, ...rest } = queued;
+        void _retired;
+        if (!(await writeCompletionCandidates(store, rest, scope))) return false;
+      }
+      return true;
+    } catch (err) {
+      ctx.log.error({ err, taskId }, 'resolve-learning-digest: could not retire the queued change after an undo');
+      return false;
+    }
+  }
+
   /**
    * Undo a change applied from sent mail (#2960): restore the fields the change touched, using the
    * values captured before it. A hand edit made since is overwritten on purpose: the principal asked
@@ -186,6 +206,17 @@ export class ResolveLearningDigestHandler implements ToolHandler {
       };
     }
 
+    // The change may still be queued (the completion job applies it, then clears the queue; a failed
+    // clear leaves it). Retire that exact verdict (this task, this send) in every mailbox BEFORE touching
+    // the task, or a failure here would leave a window where the next run applies it again over the undo.
+    // A failure leaves the task untouched and keeps the digest item, so a retry covers it.
+    if (item.messageId !== undefined && !(await this.retireQueuedChange(ctx, store, taskId, item.messageId))) {
+      return {
+        success: false,
+        error: `Task ${taskId} could not be restored: its queued change could not be retired (transient) — retry to undo.`,
+      };
+    }
+
     const note = 'Undid the change made from sent mail';
     // A replay after a soft-rejected clear finds the task already reopened: skip the reopen then.
     let reopenedHere = false;
@@ -209,6 +240,8 @@ export class ResolveLearningDigestHandler implements ToolHandler {
       else if (before.wakeAtKnown === true) cancelWake = true;
       else skipped.push('the next check (its earlier time is not known)');
     }
+    // A reopen revives the newest cancelled wake; a task known to have had none before the change must not get one back.
+    if (reopenedHere && before.wakeAt === null && before.wakeAtKnown === true) cancelWake = true;
     if (cancelledByChange && before.status !== 'open') updates.status = before.status;
     try {
       await taskRepo.updateTask(taskId, updates, ctx.agentId);
@@ -501,6 +534,15 @@ export class ResolveLearningDigestHandler implements ToolHandler {
       const task = await ctx.taskRepo.getTask(taskId);
       if (!task) {
         return { success: false, error: `Task ${taskId} not found; cannot undo completion` };
+      }
+      // A done verdict may still be queued (its queue clear soft-rejected): retire it BEFORE reopening, or
+      // a failed retire would leave the reopened task open for the next run to complete again. The retire
+      // is idempotent, so a replay on an already-open task works. A failure leaves the task and item as-is.
+      if (item.messageId !== undefined && !(await this.retireQueuedChange(ctx, store, taskId, item.messageId))) {
+        return {
+          success: false,
+          error: `Task ${taskId} could not be reopened: its queued completion could not be retired (transient) — retry to undo.`,
+        };
       }
       if (task.status === 'done') {
         const reopened = await ctx.taskRepo.reopenTask(
