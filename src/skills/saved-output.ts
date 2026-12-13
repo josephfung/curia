@@ -308,6 +308,7 @@ function clipMiddle(text: string, max: number): string {
 const DELEGATE_PREVIEW_FACT_KEYS = [
   'declined', 'failed', 'blocked', 'possibly_succeeded', 'in_flight', 'in_progress', 'paused',
   'needs_clarification', 'reason', 'cause', 'message', 'question', 'done', 'total', 'next',
+  'work_product',
 ] as const;
 
 /** The delegate result fields the prior-turn rewrite reads, bounded, so a preview keeps them. */
@@ -327,7 +328,10 @@ function delegateAttribution(fields: Record<string, unknown>): Record<string, un
   for (const key of DELEGATE_PREVIEW_FACT_KEYS) {
     const value = fields[key];
     if (typeof value === 'boolean' || typeof value === 'number') out[key] = value;
-    else if (typeof value === 'string') out[key] = cutText(value, PREVIEW_FIELD_CHARS);
+    else if (typeof value === 'string') {
+      // The finished draft of a declined delegation: long like `response`, so clipped alike.
+      out[key] = key === 'work_product' ? clipMiddle(value, PREVIEW_RESPONSE_CHARS) : cutText(value, PREVIEW_FIELD_CHARS);
+    }
   }
   return out;
 }

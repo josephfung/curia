@@ -854,6 +854,37 @@ describe('ExecutionLayer', () => {
       expect((result as { runtimeData: { messages: unknown[] } }).runtimeData.messages).toHaveLength(40);
     });
 
+    it('masks a tracked sign-in code in the saved copy and preview, not in the live result (ADR-050)', async () => {
+      const { CodeTracker } = await import('../../../src/verification/code-tracker.js');
+      const tracker = new CodeTracker({ ttlMinutesAfterClose: 120 });
+      tracker.register('v1', 'accounts.example.com', '482913', 's1');
+      const create = vi.fn(async (params: { path: string }) => ({ path: params.path }));
+      const text = `${words(300)} your code is 482913 ${words(1_500)}`;
+      registry.register(makeManifest({ name: 'code-skill' }), { execute: async () => ({ success: true, data: text }) });
+      registry.register(makeManifest({ name: 'code-object-skill' }), {
+        execute: async () => ({ success: true, data: { mailbox: 'box-1', body: text, subject: 'Code 482-913' } }),
+      });
+      const exec = new ExecutionLayer(registry, logger, {
+        workingDocsRepo: makeDocsRepo(create),
+        skillOutputSaveThreshold: 100,
+        skillOutputInlineMaxLength: 1_000,
+        skillOutputMaxLength: 5_000,
+        verification: { tracker } as unknown as import('../../../src/verification/index.js').VerificationRuntime,
+      });
+      const str = await exec.invoke('code-skill', {}, undefined, readable);
+      const obj = await exec.invoke('code-object-skill', {}, undefined, readable);
+      if (!str.success || !obj.success) throw new Error('invoke failed');
+      for (const call of create.mock.calls) {
+        const body = (call[0] as unknown as { body: string }).body;
+        expect(body).not.toMatch(/482-?913/);
+        expect(body).toContain('[sign-in code]');
+      }
+      expect(JSON.stringify(str.data)).not.toContain('482913');
+      expect(JSON.stringify(obj.data)).not.toMatch(/482-?913/);
+      // The live result the runtime reads still carries the real code.
+      expect(JSON.stringify((obj as { runtimeData: unknown }).runtimeData)).toContain('482913');
+    });
+
     it('still caps an unsaved result at maxLength when saveThreshold is above it', async () => {
       registry.register(makeManifest({ name: 'mid-skill' }), { execute: async () => ({ success: true, data: words(7_000) }) });
       const exec = new ExecutionLayer(registry, logger, {

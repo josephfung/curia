@@ -1001,14 +1001,20 @@ export class ExecutionLayer {
         : this.capOutput(toolName, data, skipSecretRedaction, log);
     }
 
-    const saved = savedForm(sanitized, isString);
+    // The saved copy (and its label, which comes from the input) is readable by every agent in
+    // the conversation, so a tracked sign-in code is masked in it like in documents (ADR-050).
+    // The live result the runtime uses stays unscrubbed so the authorized sign-in still works.
+    const tracker = this.verification?.tracker;
+    const savedBase = savedForm(sanitized, isString);
+    const saved = tracker ? { ...savedBase, text: tracker.scrubText(savedBase.text) } : savedBase;
+    const savedInput = tracker ? tracker.scrubDeep(input) : input;
     let ref: Awaited<ReturnType<typeof saveToolOutput>>;
     try {
       ref = await saveToolOutput({
         repo: this.workingDocsRepo!,
         conversationId: options!.conversationId!,
         toolName,
-        input,
+        input: savedInput,
         saved,
         ...(options?.taskEventId ? { taskEventId: options.taskEventId } : {}),
         ...(options?.agentId ? { agentId: options.agentId } : {}),

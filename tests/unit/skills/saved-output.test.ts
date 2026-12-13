@@ -128,6 +128,13 @@ describe('saved tool outputs (#2877)', () => {
     // A fact-only result (no answer text) keeps its flags too.
     expect(from(objectHeadWithPointer('yaml', ref, 10, { agent: 'a', failed: true, reason: 'declined' }, 200_000)))
       .toMatchObject({ agent: 'a', outcome: 'failed' });
+    // A declined delegation with a long finished work product keeps it, clipped, like the full result.
+    const declined = { agent: 'writer', declined: true, work_product: `Start.\n${'draft '.repeat(10_000)}\nEnd.` };
+    const declinedPreview = objectHeadWithPointer('yaml', ref, 10, declined, 200_000);
+    expect(from(declinedPreview)).toMatchObject({ agent: 'writer', outcome: from(declined).outcome });
+    expect(JSON.stringify(declinedPreview)).toContain('Start.');
+    expect(JSON.stringify(declinedPreview)).toContain('End.');
+    expect(JSON.stringify(declinedPreview).length).toBeLessThan(10_000);
   });
 
   it('words the preview note by the saved format, and bounds the head by encoded size', () => {
