@@ -1202,6 +1202,7 @@ describe('OutboundGateway', () => {
         recipients: [{ email: baseRequest.to, isPrincipal: false }],
         principalIncluded: false,
         principalIsSoleRecipient: false,
+        privilegedSoleAudience: false,
         subject: baseRequest.subject,
       });
     });
@@ -2713,6 +2714,79 @@ describe('PII redaction pipeline step', () => {
     });
   });
 
+  // Operator conversations design §8: a reply addressed only to the operator (or to the operator
+  // and the principal) is a private audience, like the principal alone, for the content filter's
+  // internal-content rules, the judge, band review and redaction. The autonomy exemption and the
+  // principal carve-outs are not widened: principalIsSoleRecipient stays false.
+  describe('operator-only audience (operator conversations §8)', () => {
+    const phoneBody = 'Call me on (415) 555-1234 tomorrow.';
+    const operatorIdentity = (overrides: Record<string, unknown> = {}) => ({
+      ...makePrincipalIdentity('ops@example.com'), id: 'op-email-1', contactId: 'operator-contact-id', ...overrides,
+    });
+
+    async function makeOperatorGateway(operatorIdentities: unknown[]) {
+      const { PiiRedactor: RealPiiRedactor } = await import('../../../src/dispatch/pii-redactor.js');
+      const logger = createLogger('error');
+      const bus = { publish: vi.fn().mockResolvedValue(undefined), subscribe: vi.fn() } as unknown as EventBus;
+      const nylasClient = { sendMessage: vi.fn().mockResolvedValue({ id: 'msg-op-1' }) } as unknown as NylasClient;
+      const review = vi.fn().mockResolvedValue({ kind: 'send' });
+      const check = vi.fn().mockResolvedValue({ passed: true, findings: [] });
+      const gateway = new OutboundGateway({
+        nylasClients: new Map([['curia', nylasClient]]),
+        emailAccountAddresses: new Map([['curia', 'curia@example.com']]),
+        contactService: { resolveByChannelIdentity: vi.fn().mockResolvedValue(null) } as unknown as ContactService,
+        contentFilter: { check } as unknown as OutboundContentFilter,
+        bus,
+        principalIdentities: [makePrincipalIdentity('ceo@example.com')],
+        operatorIdentities: operatorIdentities as never,
+        logger,
+        autonomyService: makeAutonomyService(84),
+        actionLogRepo: makeActionLogRepo(),
+        bandReview: { review: review as unknown as BandSendReview['review'] },
+        piiRedactor: new RealPiiRedactor({
+          config: { enabled: true, default: 'block', channel_policies: { email: { allow: ['email'] }, signal: { allow: [] } } },
+          bus,
+          logger,
+          extraPatterns: [],
+        }),
+      });
+      return { gateway, nylasClient, review, check };
+    }
+
+    it('sends to the operator alone intact, without band review, and tells the filter it is private', async () => {
+      const { gateway, nylasClient, review, check } = await makeOperatorGateway([operatorIdentity()]);
+      const result = await gateway.send({ channel: 'email', to: 'ops@example.com', subject: 's', body: phoneBody });
+      expect(result.success).toBe(true);
+      expect(review).not.toHaveBeenCalled();
+      expect(check).toHaveBeenCalledWith(expect.objectContaining({ privilegedSoleAudience: true, principalIsSoleRecipient: false }));
+      const sent = (nylasClient.sendMessage as ReturnType<typeof vi.fn>).mock.calls[0]![0] as { body: string };
+      expect(sent.body).toContain('(415) 555-1234');
+    });
+
+    it('treats the operator and the principal together as private too', async () => {
+      const { gateway, review, check } = await makeOperatorGateway([operatorIdentity()]);
+      await gateway.send({ channel: 'email', to: 'ops@example.com', cc: ['ceo@example.com'], subject: 's', body: phoneBody });
+      expect(review).not.toHaveBeenCalled();
+      expect(check).toHaveBeenCalledWith(expect.objectContaining({ privilegedSoleAudience: true, principalIsSoleRecipient: false }));
+    });
+
+    it('runs every check when anyone else is on the message', async () => {
+      const { gateway, review, check } = await makeOperatorGateway([operatorIdentity()]);
+      await gateway.send({ channel: 'email', to: 'ops@example.com', cc: ['third@example.com'], subject: 's', body: 'Hello there.' });
+      expect(review).toHaveBeenCalledTimes(1);
+      expect(check).toHaveBeenCalledWith(expect.objectContaining({ privilegedSoleAudience: false }));
+    });
+
+    it.each([
+      ['unverified', { verified: false }],
+      ['inactive', { status: 'inactive' }],
+    ])('does not count an %s operator identity', async (_label, overrides) => {
+      const { gateway, review } = await makeOperatorGateway([operatorIdentity(overrides)]);
+      await gateway.send({ channel: 'email', to: 'ops@example.com', subject: 's', body: 'Hello there.' });
+      expect(review).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('blocks the message when PiiRedactor throws (fail-closed)', async () => {
     // If the redactor throws, the gateway must block the message rather than
     // sending unredacted PII. This is the fail-closed contract.
@@ -2797,6 +2871,29 @@ describe('OutboundGateway.sendEmailDraft', () => {
     expect(result.success).toBe(true);
     expect(result.messageId).toBe('sent-msg-1');
     expect(nylasClient.sendDraft).toHaveBeenCalledWith(DRAFT_ID);
+  });
+
+  it('tells the content filter a draft to the verified operator alone is a private audience', async () => {
+    const logger = createLogger('error');
+    const nylasClient = { sendDraft: vi.fn().mockResolvedValue({ id: 'sent-op' }) } as unknown as NylasClient;
+    const check = vi.fn().mockResolvedValue({ passed: true, findings: [] });
+    const bus = { publish: vi.fn().mockResolvedValue(undefined), subscribe: vi.fn() } as unknown as EventBus;
+    const gateway = new OutboundGateway({
+      nylasClients: new Map([['joseph', nylasClient]]),
+      contactService: { resolveByChannelIdentity: vi.fn().mockResolvedValue(null) } as unknown as ContactService,
+      contentFilter: { check } as unknown as OutboundContentFilter,
+      bus,
+      principalIdentities: [makePrincipalIdentity('ceo@example.com')],
+      operatorIdentities: [{ ...makePrincipalIdentity('ops@example.com'), id: 'op-email-1', contactId: 'operator-contact-id' }] as never,
+      logger,
+      autonomyService: makeAutonomyService(84),
+    });
+    const operator = await gateway.sendEmailDraft(DRAFT_ID, 'joseph', { ...DRAFT_META, recipientEmail: 'ops@example.com' });
+    expect(operator.success).toBe(true);
+    expect(check).toHaveBeenLastCalledWith(expect.objectContaining({ privilegedSoleAudience: true, principalIsSoleRecipient: false }));
+
+    await gateway.sendEmailDraft(DRAFT_ID, 'joseph', DRAFT_META);
+    expect(check).toHaveBeenLastCalledWith(expect.objectContaining({ privilegedSoleAudience: false }));
   });
 
   it('blocks send to a blocked contact before calling nylasClient.sendDraft', async () => {
@@ -6244,6 +6341,8 @@ describe('sendPrincipalDraft (#2474)', () => {
     mailboxAddresses?: Record<string, string>;
     /** Each mailbox's label (#2475 Task 19). */
     mailboxLabels?: Record<string, string>;
+    /** Verified operator email identities (operator conversations §8). */
+    operatorIdentities?: unknown[];
   } = {}) {
     const client = o.client === undefined ? mailboxClient() : o.client;
     const review = o.review ?? vi.fn().mockResolvedValue({ kind: 'send' });
@@ -6290,6 +6389,7 @@ describe('sendPrincipalDraft (#2474)', () => {
       actionLogRepo,
       ...(o.withoutBandReview ? {} : { bandReview: { review: review as unknown as BandSendReview['review'] } }),
       ...(o.piiRedactor ? { piiRedactor: o.piiRedactor } : {}),
+      ...(o.operatorIdentities ? { operatorIdentities: o.operatorIdentities as never } : {}),
       ...(o.conversationEntities ? { conversationEntities: o.conversationEntities } : {}),
       principalMailbox: resolveMailbox,
       ...(o.mailboxIds ? { principalMailboxIds: o.mailboxIds } : {}),
@@ -6315,9 +6415,10 @@ describe('sendPrincipalDraft (#2474)', () => {
   /** A Gmail reply quote of a message from Dana, open at its <blockquote> (final review S2). */
   const GMAIL_QUOTE_FROM_DANA = '<div class="gmail_quote"><div class="gmail_attr">On Thu, Dana &lt;<a href="mailto:dana@example.org">dana@example.org</a>&gt; wrote:<br></div><blockquote class="gmail_quote">';
 
-  /** A redactor that detects each listed text wherever it occurs in what it is given. */
+  /** A redactor that detects each listed text wherever it occurs in what it is given. Like the
+   *  real one, it detects nothing when the context says the principal is the sole recipient. */
   function redactorFor(found: Array<{ label: string; text: string }>): PiiRedactor & { detect: ReturnType<typeof vi.fn> } {
-    const detect = vi.fn((content: string) => found
+    const detect = vi.fn((content: string, _channel?: string, ctx?: { principalIsSoleRecipient?: boolean }) => (ctx?.principalIsSoleRecipient === true ? [] : found)
       .filter((f) => content.includes(f.text))
       .map((f) => ({ label: f.label, matched: f.text, start: content.indexOf(f.text), end: content.indexOf(f.text) + f.text.length })));
     return {
@@ -7948,6 +8049,23 @@ describe('sendPrincipalDraft (#2474)', () => {
       const { gw, review } = makeAuto({ piiRedactor, client: autoClient(autoDraft({ body })) });
       await gw.sendPrincipalDraft('d1', auto);
       // The phone is reviewed; the sending mailbox's own address is not a disclosure.
+      expect(review).toHaveBeenCalledWith(expect.objectContaining({
+        detectedItems: [expect.objectContaining({ label: 'PHONE_NUMBER', field: 'body' })],
+      }));
+    });
+
+    it('still band-reviews an autonomous principal-mailbox draft to the verified operator alone', async () => {
+      const operator = { ...makePrincipalIdentity('ops@example.com'), id: 'op-email-1', contactId: 'operator-contact-id' };
+      const piiRedactor = redactorFor([{ label: 'PHONE_NUMBER', text: '+1 (416) 555-0100' }]);
+      const body = '<p>Call me at +1 (416) 555-0100.</p>';
+      const thread = [inbound({ from: [{ email: 'ops@example.com' }] })];
+      const { gw, review } = makeAuto({
+        operatorIdentities: [operator],
+        piiRedactor,
+        client: autoClient(autoDraft({ to: [{ email: 'ops@example.com' }], body }), thread),
+      });
+      await gw.sendPrincipalDraft('d1', auto);
+      // The operator-only audience lifts the review for a direct send, not for an autonomous mailbox send.
       expect(review).toHaveBeenCalledWith(expect.objectContaining({
         detectedItems: [expect.objectContaining({ label: 'PHONE_NUMBER', field: 'body' })],
       }));

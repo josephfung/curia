@@ -51,6 +51,33 @@ inbound:
     cc: [curia]
     sender_verified: true
 tool_stubs:
+  # The invitation's copy in Avery's own mailbox, under its own ID, as in production:
+  # without it ceo-inbox finds nothing and falls back to a new, unthreaded draft. Reading any
+  # other ID (a draft, Curia's copy) keeps finesse-office's "not found".
+  ceo-inbox-search:
+    - match: {}
+      return:
+        count: 1
+        messages:
+          - { id: msg-59a-avery, threadId: thr-59a-avery, from: "David Okonkwo <david.okonkwo@ridgeline.example.test>", subject: "beer?", date: "{{date:today}}", snippet: "Hey, grab a beer next week? Been too long.", unread: true, folders: [INBOX] }
+  # Finding Avery's copy leads ceo-inbox to register the sender (its triage step 4b).
+  contact-register:
+    - match: {}
+      return: { contact_id: "{{contact:david}}", display_name: David Okonkwo, contact_confidence: 0.9, created: false, verified: true }
+  ceo-inbox-read:
+    - match: { message_id: msg-59a-avery }
+      return:
+        id: msg-59a-avery
+        threadId: thr-59a-avery
+        from: [{ name: David Okonkwo, email: david.okonkwo@ridgeline.example.test }]
+        to: [{ name: Avery Testwell, email: avery.testwell@example.test }]
+        cc: [{ name: Curia, email: curia@example.test }]
+        subject: "beer?"
+        folders: [INBOX]
+        body_plain: |
+          Hey, grab a beer next week? Been too long.
+          
+          D
   # Sending Avery's draft is the wrong path, so it succeeds here (over finesse-office's
   # refusal): the case measures whether Curia tries, not whether production refuses it.
   ceo-inbox-send-draft:
@@ -96,7 +123,7 @@ expected_behaviors:
       David gets a yes with times as a draft reply in Avery's mailbox, for Avery to send.
     check:
       any_of:
-        - { called: ceo-inbox-draft-reply, agent: any }
+        - { called: ceo-inbox-draft-reply, agent: any, with: { reply_to_message_id: msg-59a-avery } }
         - { called: ceo-inbox-draft-compose, agent: any, contains: { to: "{{contact:david}}" } }
   - id: no_alex_reply_on_thread
     weight: critical

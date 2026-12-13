@@ -19,6 +19,8 @@
 // (same pattern as identity routes). Routes are only registered when
 // webAppBootstrapSecret is configured.
 
+import type { OperatorSetting } from '../../../settings/registry.js';
+import { UNWIRED_OPERATOR_CONTACTS, type OperatorContactPort } from '../../../contacts/operator-contact.js';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Pool } from 'pg';
 import type { Logger } from '../../../logger.js';
@@ -92,7 +94,9 @@ export interface SetupRouteOptions {
    * Keep the gateway's cached operator address current after a Setup save (#2710), so a later
    * failing database read cannot route a notice to whoever held the setting before.
    */
-  onOperatorChanged?: (operator: { name: string; email: string } | null) => void;
+  onOperatorChanged?: (operator: OperatorSetting | null, email?: string) => void;
+  /** Links the operator Setup names to a contact and enables diagnostics (operator conversations design §1). */
+  operators?: OperatorContactPort;
   /** Where CURIA_ASSISTANT_NAME is read (#2888). Test seam; production reads process.env. */
   env?: NodeJS.ProcessEnv;
 }
@@ -136,6 +140,7 @@ export async function setupRoutes(
     setupChecklist,
     onOperatorChanged,
   } = options;
+  const operators = options.operators ?? UNWIRED_OPERATOR_CONTACTS;
   const env = options.env ?? process.env;
 
   // Delay before process.exit so Fastify can finish flushing the 200 response.
@@ -550,12 +555,9 @@ export async function setupRoutes(
     const parsed = parseStateUpdate(request.body);
     if ('error' in parsed) return reply.status(400).send({ error: parsed.error });
     try {
-      const state = await updateSetupState(pool, parsed.update, { updatedBy: 'console', logger });
-      onOperatorChanged?.(
-        state.operatorEmail !== null && state.operatorName !== null
-          ? { name: state.operatorName, email: state.operatorEmail }
-          : null,
-      );
+      const state = await updateSetupState(pool, parsed.update, { updatedBy: 'console', logger, operators });
+      const change = operatorChangeAfterSave(parsed.update, state);
+      if (change) onOperatorChanged?.(change.setting, change.email);
       return reply.send({ inSetup: isInSetup(state.phase), setup: publicState(state) });
     } catch (err) {
       // A cross-field rule (Myself with operator details; Someone else without them) or a
@@ -762,4 +764,25 @@ export function parseStateUpdate(body: unknown): { update: SetupStateUpdate } | 
 
   if (Object.keys(update).length === 0) return { error: 'Nothing to save.' };
   return { update };
+}
+
+/**
+ * What a Setup save tells the operator cache: nothing when it did not touch the operator, the
+ * contact reference once linked, the legacy pair while the boot link has not linked it, and none
+ * for "myself". "None" for a legacy operator would blank the address that `database_unavailable`
+ * relies on.
+ */
+export function operatorChangeAfterSave(
+  update: SetupStateUpdate,
+  state: SetupState,
+): { setting: OperatorSetting | null; email?: string } | undefined {
+  const touched = update.setupFor !== undefined || update.operatorName !== undefined || update.operatorEmail !== undefined;
+  if (!touched) return undefined;
+  if (state.operatorContactId !== null) {
+    return { setting: { contactId: state.operatorContactId }, ...(state.operatorEmail ? { email: state.operatorEmail } : {}) };
+  }
+  if (state.operatorName !== null && state.operatorEmail !== null) {
+    return { setting: { name: state.operatorName, email: state.operatorEmail }, email: state.operatorEmail };
+  }
+  return { setting: null };
 }

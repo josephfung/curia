@@ -284,6 +284,7 @@ const EXTRACTORS: Readonly<Record<string, Extractor>> = {
         case 'judged_pass':
         case 'skipped_principal_sole':
         case 'skipped_operator_notice':
+        case 'skipped_operator_sole':
           return 'success';
         case 'judged_block':
           return 'denied';

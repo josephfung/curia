@@ -1,7 +1,7 @@
 import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skills/types.js';
 import { locateInMailbox, mailboxFields, mailboxClient, readMailboxInput, type MailboxClient } from '../../../_shared/principal-mailbox-client.js';
 import { type NylasParticipant, type DraftAttachment, type NylasMessageFull, type NylasDraftSummary, type NylasMessageSummary } from '../../../_shared/ceo-nylas-client.js';
-import { nylasMessageFailure, validateNylasMessageId } from '../../../../src/channels/email/nylas-message-id.js';
+import { isMessageNotFound, nylasMessageFailure, validateNylasMessageId } from '../../../../src/channels/email/nylas-message-id.js';
 import { buildReplyQuote } from '../../../../src/skills/_shared/reply-quote.js';
 import { markdownToHtml } from '../../../../src/format/markdown-to-html.js';
 import { parseAttachmentInputs } from '../../../_shared/parse-attachments.js';
@@ -21,6 +21,24 @@ const DRAFT_SCAN_LIMIT = 500;
 // The whole redirect lookup (every read) gets this long, then counts as unreachable and falls
 // back; the tool's own timeout is 30 s, so the rest is left for drafting.
 const REDIRECT_TIMEOUT_MS = 8_000;
+
+// A missing source message is no reason to stop or decline: the reply still goes out, as a new
+// draft to the sender, to the intended recipients only.
+const COMPOSE_INSTEAD =
+  ' Search the mail from the sender with ceo-inbox-search (query "in:anywhere from:<sender>", ' +
+  'include_spam_and_trash true); if it finds the message and its recipients are the ones the reply ' +
+  'is meant for, reply to that ID. If the only match is in Spam or Trash, say that no draft was ' +
+  'saved. Otherwise draft the reply anyway as a new email with ceo-inbox-draft-compose (the ' +
+  "sender's contact ID in `to`, with the #label of the identity the invitation came from when it " +
+  'is not their primary one, or their address in `to_addresses` when they are not a contact; ' +
+  'subject "Re: <their subject>"). If the principal asked to reply to others too, put them in ' +
+  '`cc` by contact ID, or in `cc_addresses` when they are not a contact. A raw address must be ' +
+  "copied exactly from the principal's mail (an earlier ceo-inbox-read or ceo-inbox-search) or " +
+  "from the principal's own message. If any recipient cannot be added either way, say that no draft was " +
+  'saved. Otherwise say in your result that it is not threaded, and name who it copies, or that ' +
+  'it copies no one else when it has no CC. If you ' +
+  'cannot tell which identity the invitation came from, say that no draft was saved. Do not ask ' +
+  'whether to.';
 
 const EXCLUDED_COPY_FOLDERS = new Set(['SENT', 'DRAFT', 'DRAFTS', 'SPAM', 'TRASH']);
 // A conservative subset of RFC 5322 atext plus '.', '@'. No space, quote, angle bracket, brace,
@@ -232,6 +250,11 @@ export class CeoInboxDraftReplyHandler implements ToolHandler {
     // Draft in the mailbox the message is in (#2475).
     const picked = await locateInMailbox(ctx, input, 'ceo-inbox-draft-reply', 'message', replyToMessageId);
     if (!picked.ok) {
+      // A miss in only the mailbox the caller named is not "gone": its error already says to retry
+      // without `mailbox`, so it gets no compose guidance.
+      const mailboxInput = readMailboxInput(input);
+      const searchedEverywhere = mailboxInput.ok && mailboxInput.mailbox === undefined;
+      if (picked.errorType === 'NOT_FOUND' && searchedEverywhere) return { success: false, error: picked.error + COMPOSE_INSTEAD, errorType: 'NOT_FOUND' };
       return { success: false, error: picked.error, ...(picked.errorType ? { errorType: picked.errorType } : {}) };
     }
     let client = picked.at.client;
@@ -499,7 +522,10 @@ export class CeoInboxDraftReplyHandler implements ToolHandler {
         { ...grantSafeErrorFields(err), replyToMessageId },
         'ceo-inbox-draft-reply: failed to create draft',
       );
-      return { success: false, ...nylasMessageFailure(err, replyToMessageId, 'Failed to create draft reply in principal inbox') };
+      const failure = nylasMessageFailure(err, replyToMessageId, 'Failed to create draft reply in principal inbox');
+      // Only a 404 on the message itself: another 404 (a folder or draft request) says nothing about the source.
+      if (isMessageNotFound(err)) return { success: false, error: failure.error + COMPOSE_INSTEAD, errorType: 'NOT_FOUND' };
+      return { success: false, ...failure };
     }
   }
 }

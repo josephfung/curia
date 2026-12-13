@@ -3,6 +3,7 @@
 Date: 2026-11-22
 Status: Accepted
 Amended: 2026-11-23 — the deep dive adds `deep_dive_failed` (the scan or drafting failed) and `deep_dive_delivery_failed` (drafts written, hand-off lost), both operator-routed (#2362)
+Amended: 2026-12-12 — the operator is a contact Curia talks with, not only a notice address; see "Amendment: operator conversations" below. It supersedes "The operator is told, never talked with" and the deferral of a contact model.
 
 ## Context
 
@@ -135,6 +136,36 @@ unnoticed until someone looks, as it would for any mail setting.
 has subscribed reaches no one, so `sendNotification` checks `canDeliver` first and audits the miss
 as `delivery_unavailable`. Callers that do work before publishing (the outage notifier mints a
 single-use sign-in link) ask `gateway.canDeliverNotifications()` first.
+
+### Amendment: operator conversations (2026-12-12)
+
+The operator is often the principal's EA or the head of IT, and already has the host and the
+database. Keeping them to one-way email protected nothing and cost them the convenient path: their
+email to Curia was an unknown sender, Curia's reply was held for the principal, and diagnostics
+refused them. Design: `docs/wip/2026-12-12-operator-conversations-design.md`.
+
+- **The setting references a contact.** `operator` holds `{ contactId }`. Setup, the console's
+  Operator page and a one-time boot link (for installs that hold the old `{ name, email }`) find or
+  create that contact from the typed name and email: tier `known` at least, email identity
+  verified; the principal and a blocked contact are refused. A merge moves the reference to the
+  surviving contact; the console refuses to delete the operator's contact. Notices go to the
+  contact's verified email. The agent contact skills refuse to change or merge the operator's
+  contact, as they refuse the principal's: its addresses are managed in the console, since an
+  address an agent added there would be recognized as the operator.
+- **Curia talks with them through the coordinator.** The dispatcher stamps `originator.operator`
+  when the resolved sender is that contact, never from inbound input. The sender facts carry the
+  operator line, with the guidance, when the channel proved the sender, and a line that withholds
+  diagnostics when it did not: the principal's "identity yes, authority no" rule, reused.
+- **They get diagnostics.** Linking an operator enables the diagnostics agent and its skills once;
+  the agent answers the principal or the operator, named in its delegated requester identity.
+- **Replies to them alone are private.** A send whose every recipient is the principal or the
+  operator skips the content filter's internal-content rules, the judge (`skipped_operator_sole`),
+  band review and redaction, like a send to the principal alone. Secrets still block; any third
+  party brings every check back; the autonomy exemption and the principal carve-outs still need
+  the principal alone.
+- **Still not a principal.** No tier of their own, no approval rights, no autonomy bypass. Notices
+  stay one-way and carry no principal content. ADR-063's classifier (#2569, unbuilt) must take the
+  operator fact as input when it lands.
 
 ## Consequences
 

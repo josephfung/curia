@@ -19,7 +19,7 @@ export interface NotificationRecipientDeps {
   /** The operator's email from the settings store, or undefined when there is no operator.
    *  Must not throw: the `createOperatorEmailLookup` factory in ./operator-setting.ts logs a
    *  read failure and answers with the last address it read. */
-  operatorEmail: () => Promise<string | undefined>;
+  operatorEmail: () => Promise<string | null | undefined>;
   /**
    * Whether a channel adapter that delivers notifications is subscribed right now (the primary
    * email adapter's `deliversNotifications`). A publish before that reaches no one, so the
@@ -50,6 +50,8 @@ export async function resolveNotificationRecipient(
   if (audience === 'operator') {
     const operator = await deps.operatorEmail();
     if (operator) return { email: operator, audience };
+    // null: an operator is configured but has no deliverable address. Not the principal's.
+    if (operator === null) return null;
   }
   const principal = deps.principalEmail();
   return principal ? { email: principal, audience } : null;

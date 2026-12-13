@@ -188,3 +188,23 @@ describe('stampOriginator', () => {
     expect(stranger.tier).toBe('unknown');
   });
 });
+
+// Operator conversations design §2: the operator flag comes from the caller (the dispatcher reads
+// the operator setting), only for a resolved sender, and is absent otherwise.
+describe('stampOriginator — operator', () => {
+  it('stamps operator on a resolved sender the caller identifies as the operator', () => {
+    const { originator, liveTurn } = stampOriginator({ senderContext: knownSender(), channel: 'signal', senderId: 's', authenticated: true, isOperator: true, initiatedAt: FIXED_AT });
+    expect(originator.operator).toBe(true);
+    expect(liveTurn).toBe(false);
+  });
+
+  it('leaves operator off when the caller does not identify the operator', () => {
+    const { originator } = stampOriginator({ senderContext: knownSender(), channel: 'signal', senderId: 's', authenticated: true, initiatedAt: FIXED_AT });
+    expect('operator' in originator).toBe(false);
+  });
+
+  it('never stamps operator on an unresolved sender', () => {
+    const { originator } = stampOriginator({ senderContext: null, channel: 'email', senderId: 'x@example.com', authenticated: false, isOperator: true, initiatedAt: FIXED_AT });
+    expect('operator' in originator).toBe(false);
+  });
+});

@@ -26,6 +26,11 @@ export interface StampOriginatorInput {
    * principal match carries the principal's authority (GHSA-p49r-jqh2-v668).
    */
   authenticated: boolean;
+  /**
+   * The resolved sender is the operator, as the `operator` setting says (operator conversations
+   * design §2). Only the dispatcher sets it; ignored for an unresolved sender.
+   */
+  isOperator?: boolean;
   /** Optional fixed timestamp for tests; defaults to now. */
   initiatedAt?: string;
 }
@@ -57,6 +62,7 @@ export function stampOriginator(input: StampOriginatorInput): StampOriginatorRes
         initiatedAt,
         tier: input.senderContext.tier,
         authenticated: input.authenticated,
+        ...(input.isOperator === true ? { operator: true as const } : {}),
       }
     : {
         contactId: input.senderId,
@@ -78,4 +84,15 @@ export function stampOriginator(input: StampOriginatorInput): StampOriginatorRes
   // persisted into wakeable state.
   const liveTurn = originator.systemRole === 'principal' && input.authenticated;
   return { originator, liveTurn };
+}
+
+/**
+ * Whether a task's originator is the operator, and whether its message proved it (operator
+ * conversations design §2). Reads only the dispatcher-stamped originator.
+ */
+export function operatorStanding(originator: unknown): 'authenticated' | 'unauthenticated' | undefined {
+  if (typeof originator !== 'object' || originator === null) return undefined;
+  const record = originator as Record<string, unknown>;
+  if (record['operator'] !== true) return undefined;
+  return record['authenticated'] === true ? 'authenticated' : 'unauthenticated';
 }

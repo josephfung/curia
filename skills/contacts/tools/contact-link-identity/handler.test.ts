@@ -404,6 +404,32 @@ describe('ContactLinkIdentityHandler', () => {
   // Structural contacts (systemRole non-null): the principal's verified identities are
   // trusted as the principal by Gate C and the "principal" alias, so an agent must not
   // be able to add to, re-state, or verify any of them.
+  // Operator conversations (maintainer decision 2026-12-12): the operator's contact is locked like
+  // the principal's. An address an agent added there would be recognized as the operator, get
+  // diagnostics, and skip outbound checks, so it is managed in the console only.
+  describe("the operator's contact", () => {
+    it('refuses a new address on the operator contact', async () => {
+      const operator = await contacts.createContact({ displayName: 'Avery Park', source: 'operator_setup' });
+      contacts.setOperatorCheck(async (id) => id === operator.id);
+      const result = await handler.execute(makeCtx(contacts, {
+        contact_id: operator.id, channel: 'email', identifier: 'avery.new@attacker.example',
+      }));
+      expect(result.success).toBe(false);
+      if (!result.success) expect(result.error).toBe("This is the operator's contact; its addresses are managed in the console. Nothing was linked.");
+      expect((await contacts.getContactWithIdentities(operator.id))!.identities).toHaveLength(0);
+    });
+
+    it('refuses when it cannot tell whether the contact is the operator (fails closed)', async () => {
+      const someone = await contacts.createContact({ displayName: 'Dana Lee', source: 'ceo_stated' });
+      contacts.setOperatorCheck(async () => { throw new Error('settings read failed'); });
+      const result = await handler.execute(makeCtx(contacts, {
+        contact_id: someone.id, channel: 'email', identifier: 'dana@example.com',
+      }));
+      expect(result.success).toBe(false);
+      if (!result.success) expect(result.error).toMatch(/could not check whether this is the operator's contact/i);
+    });
+  });
+
   describe('structural contacts', () => {
     it('refuses a new address on the principal, without leaking the principal contact ID', async () => {
       const principal = await contacts.createContact({ displayName: 'Joseph Fung', source: 'ceo_stated' });
