@@ -1024,7 +1024,7 @@ export class ExecutionLayer {
     if (inline.length <= inlineMax) return sanitized;
     if (isString) return stringHeadWithPointer(saved.text, ref, inlineMax);
     full.data = sanitized;
-    return objectHeadWithPointer(saved.text, ref, inlineMax, sanitized);
+    return objectHeadWithPointer(saved.text, ref, inlineMax, sanitized, this.skillOutputMaxLength, saved.format);
   }
 
   /**

@@ -75,6 +75,9 @@ export function cutText(text: string, max: number): string {
 /** Room kept inside a result's size cap for the pointer object around a head. */
 const POINTER_ROOM_CHARS = 1_000;
 
+/** Room kept for an object preview's pointer and copied fields (agent, sent, response, ...). */
+const PREVIEW_ROOM_CHARS = 10_000;
+
 /** Indentation and markers YAML adds to a wrapped line. */
 const YAML_INDENT_SLACK = 100;
 
@@ -286,10 +289,54 @@ export function stringHeadWithPointer(text: string, ref: SavedOutputRef, inlineM
   return `${head}\n\n[Showing the first ${head.length} of ${ref.total_chars} characters (${ref.total_lines} lines). Full output saved to ${ref.path}. ${readMoreNote(ref.path, nextOffsetAfterHead(head), ref.saved_chars)}]`;
 }
 
+/** Longest delegate field copied onto a preview (content-block-relay's own caps are tighter). */
+const PREVIEW_FIELD_CHARS = 500;
+const PREVIEW_RESPONSE_CHARS = 1_500;
+const PREVIEW_SENT_MAX = 40;
+
+/** `text` cut to about `max` code units, keeping both ends when it is longer. */
+function clipMiddle(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const half = Math.floor(max / 2);
+  let tailStart = text.length - half;
+  const first = text.charCodeAt(tailStart);
+  if (first >= 0xdc00 && first <= 0xdfff) tailStart += 1;
+  return `${cutText(text, half)}\n[…]\n${text.slice(tailStart)}`;
+}
+
+/** Scalar delegate fields content-block-relay reads off the audit row (DELEGATE_FACT_KEYS). */
+const DELEGATE_PREVIEW_FACT_KEYS = [
+  'declined', 'failed', 'blocked', 'possibly_succeeded', 'in_flight', 'in_progress', 'paused',
+  'needs_clarification', 'reason', 'cause', 'message', 'question', 'done', 'total', 'next',
+] as const;
+
+/** The delegate result fields the prior-turn rewrite reads, bounded, so a preview keeps them. */
+function delegateAttribution(fields: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (typeof fields['agent'] === 'string') out['agent'] = cutText(fields['agent'], PREVIEW_FIELD_CHARS);
+  if (Array.isArray(fields['sent'])) {
+    out['sent'] = (fields['sent'] as unknown[])
+      .filter((item): item is string => typeof item === 'string')
+      .slice(0, PREVIEW_SENT_MAX)
+      .map((item) => cutText(item, PREVIEW_FIELD_CHARS));
+  }
+  // Only whether drafts exist is read; their content stays in the saved copy.
+  if (Array.isArray(fields['draft_emails']) && fields['draft_emails'].length > 0) out['draft_emails'] = [{}];
+  if (typeof fields['next_step'] === 'string') out['next_step'] = cutText(fields['next_step'], PREVIEW_FIELD_CHARS);
+  if (typeof fields['response'] === 'string') out['response'] = clipMiddle(fields['response'], PREVIEW_RESPONSE_CHARS);
+  for (const key of DELEGATE_PREVIEW_FACT_KEYS) {
+    const value = fields[key];
+    if (typeof value === 'boolean' || typeof value === 'number') out[key] = value;
+    else if (typeof value === 'string') out[key] = cutText(value, PREVIEW_FIELD_CHARS);
+  }
+  return out;
+}
+
 /**
- * The mailbox ids of a result, in the two places the tool.result audit reads them
- * (`data.mailbox`, `data.messages[*].mailbox`; AuditLogRepo mailbox attribution, #2475),
- * so a preview keeps attributing the call to its mailbox.
+ * What the tool.result audit row reads off a result's fields, so a preview keeps them:
+ * the mailbox ids (`data.mailbox`, `data.messages[*].mailbox`; AuditLogRepo mailbox
+ * attribution, #2475), DraftProvenance's draft fields, and the delegate fields the
+ * prior-turn rewrite reads (content-block-relay), bounded.
  */
 function mailboxAttribution(sanitized: unknown): Record<string, unknown> {
   if (sanitized === null || typeof sanitized !== 'object' || Array.isArray(sanitized)) return {};
@@ -318,26 +365,41 @@ function mailboxAttribution(sanitized: unknown): Record<string, unknown> {
   }
   return {
     ...draftFields,
+    ...delegateAttribution(fields),
     ...(typeof fields['mailbox'] === 'string' ? { mailbox: fields['mailbox'] } : {}),
     ...(ids.size > 0 ? { messages: [...ids].map((mailbox) => ({ mailbox })) } : {}),
   };
 }
 
-/** An object result too large to inline, as a pointer plus the head of its saved YAML. */
+/**
+ * A head of `text` cut to `inlineMaxLength` and, when the result's `maxLength` is known,
+ * also so its JSON encoding leaves room for the pointer and copied fields under it
+ * (quotes, backslashes and newlines grow it; capOutput bounds the same way, #1487).
+ */
+function boundedHead(text: string, inlineMaxLength: number, maxLength?: number): string {
+  const head = cutText(text, inlineMaxLength);
+  if (maxLength === undefined) return head;
+  const room = Math.min(PREVIEW_ROOM_CHARS, Math.floor(maxLength / 2));
+  return cutToEncodedLength(head, maxLength - room);
+}
+
+/** An object result too large to inline, as a pointer plus the head of its saved copy. */
 export function objectHeadWithPointer(
   savedText: string,
   ref: SavedOutputRef,
   inlineMaxLength: number,
   sanitized?: unknown,
+  maxLength?: number,
+  format: SavedForm['format'] = 'yaml',
 ): { saved_output: { path: string; total_chars: number; total_lines: number; note: string }; head: string } & Record<string, unknown> {
-  const head = cutText(savedText, inlineMaxLength);
+  const head = boundedHead(savedText, inlineMaxLength, maxLength);
   return {
     ...mailboxAttribution(sanitized),
     saved_output: {
       path: ref.path,
       total_chars: ref.total_chars,
       total_lines: ref.total_lines,
-      note: `head holds the first ${head.length} characters of the result, saved as YAML. ${readMoreNote(ref.path, nextOffsetAfterHead(head), ref.saved_chars)}`,
+      note: `head holds the first ${head.length} characters of the result, saved as ${format === 'yaml' ? 'YAML' : 'plain text (long lines wrapped)'}.${readMoreNote(ref.path, nextOffsetAfterHead(head), ref.saved_chars)}`,
     },
     head,
   };
@@ -358,7 +420,7 @@ export function documentHeadWithPointer(
   const text = typeof fields['content'] === 'string'
     ? fields['content']
     : typeof fields['body'] === 'string' ? fields['body'] : JSON.stringify(fields);
-  let head = cutText(text, inlineMaxLength);
+  let head = boundedHead(text, inlineMaxLength, maxLength);
   // The first line alone is longer than the head: a continuation by line would repeat this
   // head forever. Give that read the wider maxLength cut, and skip the line if it still doesn't fit.
   const firstLineTooLong = !head.includes('\n') && head.length < text.length;

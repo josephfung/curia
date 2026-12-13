@@ -15,6 +15,9 @@ import {
 import { scratchSegmentForConversation } from '../../../src/agents/document-workspace.js';
 import type { WorkingDocsRepo } from '../../../src/db/working-docs-repo.js';
 
+import { priorTurnActionsFromRows } from '../../../src/dispatch/content-block-relay.js';
+import type { AuditLogRow } from '../../../src/audit/audit-log-repo.js';
+
 const logger = pino({ level: 'silent' });
 
 describe('saved tool outputs (#2877)', () => {
@@ -94,6 +97,48 @@ describe('saved tool outputs (#2877)', () => {
     });
     expect(preview).not.toHaveProperty('body');
     expect((preview['moved_from'] as Record<string, unknown>)['junk']).toBeUndefined();
+  });
+
+  it('keeps what the prior-turn rewrite reads off a previewed delegate result', () => {
+    const ref = { path: '/scratch/c/tool-output/x.md', total_chars: 100_000, total_lines: 10 };
+    const answer = `Headline.\n${'detail '.repeat(20_000)}\nConclusion.`;
+    const delegate = {
+      agent: 'research', response: answer, sent: ['mail to ann'], draft_emails: [{ body: 'x'.repeat(5_000) }],
+      next_step: 'n'.repeat(5_000), possibly_succeeded: true,
+    };
+    const preview = objectHeadWithPointer('yaml', ref, 10, delegate, 200_000);
+    const rowOf = (data: unknown): AuditLogRow => ({
+      id: 'r', timestamp: new Date(0), eventType: 'tool.result', sourceLayer: 'execution', sourceId: 'coordinator',
+      conversationId: 'c', taskId: null, parentEventId: 'p', payload: { toolName: 'delegate', result: { success: true, data } },
+      action: null, outcome: 'success', targetType: null, targetId: null, initiatorType: null, initiatorId: null, entryHash: null,
+    });
+    const from = (data: unknown) => {
+      const actions = priorTurnActionsFromRows([rowOf(data)]);
+      if (actions.status !== 'read') throw new Error('expected a read account');
+      return actions.calls[0]!;
+    };
+    const previewed = from(preview);
+    expect(previewed).toMatchObject({ agent: 'research', outcome: 'unknown', notSent: 'draft', sent: ['mail to ann'] });
+    expect(previewed.excerpt).toContain('Headline.');
+    expect(previewed.excerpt).toContain('Conclusion.');
+    // Same account as the full result gives.
+    const full = from(delegate);
+    expect({ ...previewed, excerpt: '' }).toEqual({ ...full, excerpt: '' });
+    expect(JSON.stringify(preview).length).toBeLessThan(10_000);
+    // A fact-only result (no answer text) keeps its flags too.
+    expect(from(objectHeadWithPointer('yaml', ref, 10, { agent: 'a', failed: true, reason: 'declined' }, 200_000)))
+      .toMatchObject({ agent: 'a', outcome: 'failed' });
+  });
+
+  it('words the preview note by the saved format, and bounds the head by encoded size', () => {
+    const ref = { path: '/scratch/c/tool-output/x.md', total_chars: 100_000, total_lines: 10 };
+    expect(objectHeadWithPointer('abc', ref, 10, undefined, undefined, 'text').saved_output.note).toContain('plain text');
+    expect(objectHeadWithPointer('abc', ref, 10).saved_output.note).toContain('YAML');
+    const quoted = '"'.repeat(5_000);
+    const preview = objectHeadWithPointer(quoted, ref, 5_000, undefined, 6_000);
+    expect(JSON.stringify(preview).length).toBeLessThanOrEqual(6_000);
+    const doc = documentHeadWithPointer({ path: '/p.md', body: `${quoted}\nx`, total_lines: 2 }, undefined, 5_000, 6_000);
+    expect(JSON.stringify(doc).length).toBeLessThanOrEqual(6_000);
   });
 
   it('bounds a widened doc-read head by its JSON-encoded size', () => {
