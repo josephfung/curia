@@ -7,6 +7,8 @@
 // answers with list positions (S1, T3), never ids, so it can only pick from what it was shown.
 // Pure helpers here; the handler does the I/O and decides what to apply.
 
+import { createSecretPatterns } from '../../src/security/secret-patterns.js';
+
 /** Most sends judged per run. The oldest past this are skipped and never judged (counted in judge_skipped). */
 export const MAX_JUDGE_SENDS = 40;
 /** Sends per model call. A bad response loses only this chunk. */
@@ -14,7 +16,6 @@ export const JUDGE_SEND_CHUNK = 8;
 /** Most tasks listed in a call. */
 export const MAX_JUDGE_TASKS = 50;
 
-const MAX_SEND_TEXT = 500;
 const MAX_TASK_TEXT = 200;
 const MAX_REASON_TEXT = 300;
 
@@ -64,7 +65,31 @@ export function descriptionClipped(description: string | null): boolean {
 
 export function clip(value: string, max: number): string {
   const flat = value.replace(/\s+/g, ' ').trim();
-  return flat.length > max ? `${flat.slice(0, max)}…` : flat;
+  if (flat.length <= max) return flat;
+  // Never cut between the halves of a surrogate pair: a lone high surrogate serialises as "\ud83d",
+  // which Postgres jsonb refuses, and the write would fail on every retry.
+  const cut = /[\uD800-\uDBFF]/.test(flat.charAt(max - 1)) ? max - 1 : max;
+  return `${flat.slice(0, cut)}…`;
+}
+
+/** Whether `clip(value, max)` would cut text off. */
+export function textClipped(value: string, max: number): boolean {
+  return value.replace(/\s+/g, ' ').trim().length > max;
+}
+
+/** What the model may read of one sent email's body. A send longer than this was shown incomplete,
+ *  so nothing is written automatically from it (a closing paragraph may have reversed the plan). */
+export const SEND_TEXT_BUDGET = 3000;
+
+// A password written in prose has no format a pattern can know, so a "password is X" phrase is
+// blanked along with the recognised credential formats before a body reaches the model (and the
+// call archive). A backstop, not a guarantee: the prompts also tell the model to extract none.
+const PASSWORD_PHRASE = /\b(pass(?:word|code|phrase)|passwd|pwd)(\s*(?:is|was|:|=)\s*)(?:"[^"]*"|'[^']*'|\S+)/gi;
+
+export function redactSecrets(value: string): string {
+  let out = value.replace(PASSWORD_PHRASE, '$1$2[redacted]');
+  for (const p of createSecretPatterns()) out = out.replace(p, '[redacted]');
+  return out;
 }
 
 /** JSON-encode for the prompt, escaping angle brackets as the other judge prompts do. */
@@ -91,7 +116,7 @@ export function buildSentJudgePrompt(
     const files = s.attachments && s.attachments.length > 0
       ? `, attached files ${data(clip(s.attachments.join(', '), MAX_TASK_TEXT))}`
       : ', no attachments';
-    return `S${i + 1}: ${sent}subject ${data(clip(s.subject, MAX_TASK_TEXT))}, to ${data(s.recipients.join(', '))}, text ${data(clip(s.text, MAX_SEND_TEXT))}${files}${hint}`;
+    return `S${i + 1}: ${sent}subject ${data(clip(s.subject, MAX_TASK_TEXT))}, to ${data(s.recipients.join(', '))}, text ${data(clip(redactSecrets(s.text), SEND_TEXT_BUDGET))}${files}${hint}`;
   });
   return [
     'An executive sent the emails below. Their assistant keeps a list of open tasks for them.',
@@ -139,6 +164,8 @@ export function parseSentJudge(
   text: string,
   sendCount: number,
   tasks: readonly Pick<JudgeTask, 'owner' | 'description'>[],
+  /** Per send: its text reached the prompt clipped, so the model never saw all of it and nothing is applied from it. */
+  clippedSends: readonly boolean[] = [],
 ): { verdicts: JudgeVerdict[]; dropped: number } | null {
   const arr = extractArray(text);
   if (!arr || arr.length !== sendCount) return null;
@@ -156,6 +183,10 @@ export function parseSentJudge(
 
     const seenTasks = new Set<number>();
     for (const entry of entries) {
+      if (clippedSends[send]) {
+        // Structure is still checked above; the verdicts are withheld, not counted as model mistakes.
+        continue;
+      }
       if (!entry || typeof entry !== 'object') {
         dropped += 1;
         continue;

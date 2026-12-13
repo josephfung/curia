@@ -125,6 +125,43 @@ describe('parseSentFacts', () => {
     expect(out!.facts[0]!.value.length).toBeLessThanOrEqual(301);
   });
 
+  it('never leaves a lone surrogate when a value or a label is clipped inside an emoji', () => {
+    // Index 299 holds the emoji's high surrogate; a raw slice(0, 300) would keep it alone.
+    const out = parseSentFacts(
+      wrap([
+        { subject: { recipient: 'R1' }, attribute: 'bio', value: `${'x'.repeat(299)}😀tail`, decay: 'permanent' },
+        { subject: { name: `${'y'.repeat(199)}😀tail`, type: 'event' }, attribute: 'bio', value: 'v', decay: 'permanent' },
+      ]),
+      sends,
+    );
+    const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+    expect(out!.facts).toHaveLength(2);
+    expect(out!.facts[0]!.value).toBe(`${'x'.repeat(299)}…`);
+    for (const f of out!.facts) {
+      expect(lone.test(f.value)).toBe(false);
+      if (f.subject.kind === 'named') expect(lone.test(f.subject.label)).toBe(false);
+    }
+  });
+
+  it('stores nothing from a send whose body outran the prompt budget, but keeps the others', () => {
+    const long: FactSend = { ...sends[0]!, text: `${'Plan A. '.repeat(500)}Correction: scrap all of that.` };
+    const two = [long, sends[0]!];
+    const fact = [{ subject: { recipient: 'R1' }, attribute: 'job_title', value: 'CFO', decay: 'permanent' }];
+    const out = parseSentFacts(JSON.stringify([{ email: 'S1', facts: fact }, { email: 'S2', facts: fact }]), two);
+    expect(out!.facts.map((f) => f.send)).toEqual([1]);
+    expect(out!.dropped).toBe(0);
+  });
+
+  it('blanks a password written in prose and a known credential format before the model reads the body', () => {
+    const p = buildSentFactsPrompt(
+      [{ ...sends[0]!, text: 'Your temporary password is Hunter2!x and key sk-abcdefghijklmnopqrstuvwxyz1234.' }],
+      '2026-12-11',
+    );
+    expect(p).not.toContain('Hunter2');
+    expect(p).not.toContain('sk-abcdefghijklmnopqrstuvwxyz1234');
+    expect(p).toContain('password is [redacted]');
+  });
+
   it('drops a recipient fact the send cannot support, keeping named facts', () => {
     const none: FactSend[] = [{ subject: 'Bcc', recipients: [], text: 'Offsite moves.' }];
     const out = parseSentFacts(

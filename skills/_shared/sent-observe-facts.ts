@@ -7,13 +7,11 @@
 import type { NodeType } from '../../src/memory/types.js';
 import { NODE_TYPES } from '../../src/memory/types.js';
 import { createSecretPatterns } from '../../src/security/secret-patterns.js';
-import { clip, data, extractArray } from './sent-observe-judge.js';
+import { SEND_TEXT_BUDGET, clip, data, extractArray, redactSecrets, textClipped } from './sent-observe-judge.js';
 
 /** Sends per model call. A bad response loses only this chunk. */
 export const FACT_SEND_CHUNK = 8;
 
-// Facts need more context than the judge's 500 chars.
-const MAX_SEND_TEXT = 1500;
 const MAX_SUBJECT_TEXT = 200;
 const MAX_LABEL_TEXT = 200;
 const MAX_VALUE_TEXT = 300;
@@ -40,7 +38,7 @@ export interface SentFact {
 
 export function buildSentFactsPrompt(sends: readonly FactSend[], today: string): string {
   const sendLines = sends.flatMap((s, i) => [
-    `S${i + 1}: ${s.sentAt ? `sent ${data(s.sentAt)}, ` : ''}subject ${data(clip(s.subject, MAX_SUBJECT_TEXT))}, text ${data(clip(s.text, MAX_SEND_TEXT))}`,
+    `S${i + 1}: ${s.sentAt ? `sent ${data(s.sentAt)}, ` : ''}subject ${data(clip(s.subject, MAX_SUBJECT_TEXT))}, text ${data(clip(redactSecrets(s.text), SEND_TEXT_BUDGET))}`,
     ...s.recipients.map(
       (r, j) => `  R${j + 1}: name ${data(r.name ?? '')}, email ${data(r.email)}`,
     ),
@@ -100,6 +98,9 @@ export function parseSentFacts(text: string, sends: readonly FactSend[]): { fact
     const send = typeof email === 'string' ? position(email, 'S', sends.length) : null;
     if (send === null || seenSends.has(send) || !Array.isArray(entries)) return null;
     seenSends.add(send);
+    // The model saw only the start of a longer body, and a closing paragraph may have reversed the
+    // plan: store nothing from it (withheld, not counted as a model mistake).
+    if (textClipped(sends[send]!.text, SEND_TEXT_BUDGET)) continue;
 
     for (const entry of entries) {
       if (!entry || typeof entry !== 'object') {

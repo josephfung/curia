@@ -26,6 +26,14 @@ describe('parseSentJudge', () => {
     });
   });
 
+  it('applies nothing from a send whose text reached the prompt clipped, keeping the other sends', () => {
+    const text = JSON.stringify([{ email: 'S1', tasks: [done('T1')] }, { email: 'S2', tasks: [done('T1')] }]);
+    expect(parseSentJudge(text, 2, [curiaOwned], [true, false])).toEqual({
+      verdicts: [{ send: 1, task: 0, verdict: 'done', reason: 'r' }],
+      dropped: 0,
+    });
+  });
+
   it('omits a send with no tasks (unrelated)', () => {
     const text = JSON.stringify([{ email: 'S1', tasks: [] }, { email: 'S2', tasks: [done('T1')] }]);
     expect(parseSentJudge(text, 2, [curiaOwned])).toEqual({ verdicts: [{ send: 1, task: 0, verdict: 'done', reason: 'r' }], dropped: 0 });

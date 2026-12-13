@@ -44,8 +44,10 @@ import {
   MAX_JUDGE_SENDS,
   MAX_JUDGE_TASKS,
   JUDGE_SEND_CHUNK,
+  SEND_TEXT_BUDGET,
   buildSentJudgePrompt,
   parseSentJudge,
+  textClipped,
   type JudgeTask,
   type JudgeVerdict,
 } from '../../../_shared/sent-observe-judge.js';
@@ -1320,7 +1322,12 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
             return { chunk, verdicts: fail({}, 'sent judge call ran past its time budget') };
           }
           if (!res.ok) return { chunk, verdicts: fail({ error: res.error }, 'sent judge call failed') };
-          const parsed = parseSentJudge(res.text, chunk.length, judgeTasks);
+          const parsed = parseSentJudge(
+            res.text,
+            chunk.length,
+            judgeTasks,
+            chunk.map(({ msg }) => textClipped(ownTexts.get(msg.id) ?? '', SEND_TEXT_BUDGET)),
+          );
           // Length only: the reply paraphrases email content.
           if (parsed === null) return { chunk, verdicts: fail({ responseChars: res.text.length }, 'sent judge returned an unusable answer') };
           judgeDropped += parsed.dropped;
