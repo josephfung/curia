@@ -3,9 +3,38 @@ import {
   buildSentJudgePrompt,
   parseSentJudge,
   MAX_CHANGE_DESCRIPTION,
+  SEND_TEXT_BUDGET,
+  redactSecrets,
+  safeSlice,
+  textClipped,
   type JudgeSend,
   type JudgeTask,
 } from './sent-observe-judge.js';
+
+describe('safeSlice', () => {
+  it('never leaves a lone high surrogate at the cut', () => {
+    // 'judge:done: ' is 12 chars; 187 x's put the emoji's high surrogate on index 199.
+    const s = `judge:done: ${'x'.repeat(187)}😀tail`;
+    const out = safeSlice(s, 200);
+    expect(out.length).toBe(199);
+    expect(() => JSON.parse(JSON.stringify(out))).not.toThrow();
+    expect(out.endsWith('x')).toBe(true);
+    expect(safeSlice('abc', 200)).toBe('abc');
+  });
+});
+
+describe('redactSecrets and the clipped check', () => {
+  it('does not redact words that merely start with "is"', () => {
+    expect(redactSecrets('password issue with the portal')).toBe('password issue with the portal');
+    expect(redactSecrets('the password is hunter2')).toBe('the password is [redacted]');
+  });
+
+  it('measures a body after redaction, which can grow it past the budget', () => {
+    const body = `${'x'.repeat(SEND_TEXT_BUDGET - 8)} pwd=ab`;
+    expect(textClipped(body, SEND_TEXT_BUDGET)).toBe(false);
+    expect(textClipped(redactSecrets(body), SEND_TEXT_BUDGET)).toBe(true);
+  });
+});
 
 const curiaOwned = { owner: 'curia' as const, description: null };
 const ceoOwned = { owner: 'ceo' as const, description: null };

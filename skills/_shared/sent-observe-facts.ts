@@ -100,7 +100,7 @@ export function parseSentFacts(text: string, sends: readonly FactSend[]): { fact
     seenSends.add(send);
     // The model saw only the start of a longer body, and a closing paragraph may have reversed the
     // plan: store nothing from it (withheld, not counted as a model mistake).
-    if (textClipped(sends[send]!.text, SEND_TEXT_BUDGET)) continue;
+    if (textClipped(redactSecrets(sends[send]!.text),SEND_TEXT_BUDGET)) continue;
 
     for (const entry of entries) {
       if (!entry || typeof entry !== 'object') {

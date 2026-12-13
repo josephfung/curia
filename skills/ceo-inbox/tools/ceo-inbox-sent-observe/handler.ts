@@ -47,6 +47,8 @@ import {
   SEND_TEXT_BUDGET,
   buildSentJudgePrompt,
   parseSentJudge,
+  redactSecrets,
+  safeSlice,
   textClipped,
   type JudgeTask,
   type JudgeVerdict,
@@ -198,7 +200,7 @@ const MAX_ATTACHMENT_NAME = 80;
 /** The file names of a fetched send's non-inline attachments, bounded; a message with none gives []. */
 function attachmentNames(full: { attachments?: ReadonlyArray<{ filename: string }> }): string[] {
   const list = Array.isArray(full.attachments) ? full.attachments : [];
-  return list.slice(0, MAX_JUDGE_ATTACHMENTS).map((a) => String(a.filename ?? '').slice(0, MAX_ATTACHMENT_NAME));
+  return list.slice(0, MAX_JUDGE_ATTACHMENTS).map((a) => safeSlice(String(a.filename ?? ''), MAX_ATTACHMENT_NAME));
 }
 
 /** A stored due date as an ISO instant in the principal's timezone (the model reads local wall-clock
@@ -1326,7 +1328,7 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
             res.text,
             chunk.length,
             judgeTasks,
-            chunk.map(({ msg }) => textClipped(ownTexts.get(msg.id) ?? '', SEND_TEXT_BUDGET)),
+            chunk.map(({ msg }) => textClipped(redactSecrets(ownTexts.get(msg.id) ?? ''),SEND_TEXT_BUDGET)),
           );
           // Length only: the reply paraphrases email content.
           if (parsed === null) return { chunk, verdicts: fail({ responseChars: res.text.length }, 'sent judge returned an unusable answer') };
@@ -1364,7 +1366,7 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
           addCandidate(task.id, {
             messageId: msg.id,
             confidence: 'high',
-            reason: `judge:${verdict.verdict}: ${verdict.reason}`.slice(0, MAX_CANDIDATE_REASON),
+            reason: safeSlice(`judge:${verdict.verdict}: ${verdict.reason}`, MAX_CANDIDATE_REASON),
             sentAt: new Date(msg.date * 1000).toISOString(),
             subject: msg.subject,
             recipients: [...new Set([...msg.to, ...msg.cc].map((p) => p.email.trim().toLowerCase()))],

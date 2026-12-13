@@ -63,13 +63,18 @@ export function descriptionClipped(description: string | null): boolean {
   return description !== null && description.replace(/\s+/g, ' ').trim().length > MAX_TASK_TEXT;
 }
 
+/** Cut at `max` UTF-16 units without splitting a surrogate pair: a lone high surrogate serialises
+ *  as "\ud83d", which Postgres jsonb refuses, and the write would fail on every retry. */
+export function safeSlice(value: string, max: number): string {
+  if (value.length <= max) return value;
+  const cut = /[\uD800-\uDBFF]/.test(value.charAt(max - 1)) ? max - 1 : max;
+  return value.slice(0, cut);
+}
+
 export function clip(value: string, max: number): string {
   const flat = value.replace(/\s+/g, ' ').trim();
   if (flat.length <= max) return flat;
-  // Never cut between the halves of a surrogate pair: a lone high surrogate serialises as "\ud83d",
-  // which Postgres jsonb refuses, and the write would fail on every retry.
-  const cut = /[\uD800-\uDBFF]/.test(flat.charAt(max - 1)) ? max - 1 : max;
-  return `${flat.slice(0, cut)}…`;
+  return `${safeSlice(flat, max)}…`;
 }
 
 /** Whether `clip(value, max)` would cut text off. */
@@ -84,7 +89,7 @@ export const SEND_TEXT_BUDGET = 3000;
 // A password written in prose has no format a pattern can know, so a "password is X" phrase is
 // blanked along with the recognised credential formats before a body reaches the model (and the
 // call archive). A backstop, not a guarantee: the prompts also tell the model to extract none.
-const PASSWORD_PHRASE = /\b(pass(?:word|code|phrase)|passwd|pwd)(\s*(?:is|was|:|=)\s*)(?:"[^"]*"|'[^']*'|\S+)/gi;
+const PASSWORD_PHRASE = /\b(pass(?:word|code|phrase)|passwd|pwd)(\s*(?:(?:is|was)\b|:|=)\s*)(?:"[^"]*"|'[^']*'|\S+)/gi;
 
 export function redactSecrets(value: string): string {
   let out = value.replace(PASSWORD_PHRASE, '$1$2[redacted]');
