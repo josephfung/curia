@@ -149,7 +149,7 @@ const AGENT_BUDGETS: AgentBudget[] = [
   // Tools raised for #2833: config-store-write (396 B) enforces the write's required fields
   // in its schema, the top rung of ADR-046, and calendar needs it for the holds toggle.
   { agent: 'calendar', alwaysOnPromptTokens: 5_850, localToolDefinitionBytes: 31_100, skillListTokens: 115, allowMcpPins: false },
-  // ceo-inbox: prompt 12,964; tools 34,821 B / 29; skill list 244.
+  // ceo-inbox: prompt 13,004; tools 35,403 B / 29; skill list 244.
   { agent: 'ceo-inbox', alwaysOnPromptTokens: 13_400, localToolDefinitionBytes: 35_900, skillListTokens: 280, allowMcpPins: false },
   // contacts: prompt 2,926; tools 16,930 B / 16; skill list 289.
   // #2765: a brief for acting toward someone researches who they are and records it (finesse 53c):

@@ -23,6 +23,7 @@
     "shadow_fetch_failed": "number (shadow pairs whose sent body could not be fetched; they retry next run)",
     "shadow_record_failed": "number (judged shadow pairs whose row insert or reconciled mark failed; they retry next run)",
     "watermark_advanced_to": "number|null (unix seconds)",
+    "watermark_seeded": "boolean (true when this was the mailbox's first pass: the watermark was set to now and no Sent history was read)",
     "watermark_held": "boolean (true when this run saw mail but kept the watermark so the same mail is re-observed next run)",
     "backfill_active": "boolean (true when an oldest-first backlog drain is still underway after this run — the watermark stays pinned to its floor until the drain completes)",
     "tasks_truncated": "boolean (true when the active task set — principal tasks plus Curia follow-ups — exceeded the pagination safety ceiling, so task matching ran against a partial set)",
