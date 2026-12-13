@@ -139,10 +139,11 @@ export const CURIA_FOLLOW_UP_TAG = 'inbox-follow-up';
 
 /**
  * Oldest send the judge and the facts step read (#2960). Curia's own sends are told apart by the
- * principal-send ledger, whose docs live in /scratch and expire after
- * `documentWorkspace.scratchTtlDays` (7 by default, config/default.yaml). Past that a Curia send
- * would look like the principal's, so older sends (a long hold, a backfill) are skipped, a day
- * inside the TTL. Voice and shadow are unaffected.
+ * principal-send ledger, whose markers live in /scratch and keep themselves
+ * PRINCIPAL_SEND_MARKER_TTL_DAYS (14), whatever `documentWorkspace.scratchTtlDays` says. Past that
+ * a Curia send would look like the principal's, so older sends (a long hold, a backfill) are
+ * skipped, well inside the retention. Markers written before that field existed keep the
+ * configured TTL. Voice and shadow are unaffected.
  */
 export const MAX_LEARN_SEND_AGE_SEC = 6 * 86_400;
 
@@ -1195,6 +1196,7 @@ export class CeoInboxSentObserveHandler implements ToolHandler {
       const infraLlm = ctx.infraLlm;
       try {
         const sends: FactSend[] = factMsgs.map((msg) => ({
+          sentAt: DateTime.fromMillis(msg.date * 1000, { zone: timezone }).toISO({ suppressMilliseconds: true }) ?? undefined,
           subject: msg.subject,
           recipients: [...msg.to, ...msg.cc].map((p) => ({ email: p.email, name: p.name ?? null })),
           // Only what the principal wrote: quoted history is other people's words.

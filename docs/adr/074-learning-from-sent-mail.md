@@ -78,30 +78,22 @@ outside the lists it was shown. Anything else wrong in it (an unsure or unrelate
 invalid change or date, a malformed fact) drops that one entry, counted in the result, and the
 rest stands. Holding for those would stall a mailbox on normal model output, with no cap.
 
-**A send is judged, and read for facts, once.** A per-mailbox record of settled sends is written
-once their verdicts or facts are saved, and pruned as the watermark passes them. A held watermark
-re-reads the window; without the record, a send whose candidate was already consumed and whose
-task was closed would be judged again without its own task (so a related task could take a
-confident wrong verdict), and its facts re-extracted. If the record can't be read, the judge and
-facts don't run and the watermark holds.
+**A send is judged, and read for facts, once.** A held watermark re-reads its window, and a
+re-judged send would lose its own (since closed) task. The record of settled sends and its
+failure rule (unreadable: neither loop runs, the watermark holds) are in `learning-state.ts`.
 
-**Sends older than six days are not judged or read for facts.** The send ledger lives in scratch
-documents that expire after seven days (`documentWorkspace.scratchTtlDays`); past that, Curia's
-own sends would look like the principal's. A long hold or a backfill can reach such sends; they
-are counted as skipped and logged at error. Voice and shadow are unaffected.
+**Sends older than six days are not judged or read for facts.** Past the send ledger's
+retention, Curia's own sends would look like the principal's. They are counted and logged.
 
-**Sends past the per-run cap are counted and logged, and the watermark advances.** Holding the
-watermark for volume would re-read the same newest sends every tick. A rare heavy hour leaves some sends
-unjudged, visibly.
+**Volume past the per-run cap is counted and logged, and the watermark advances**, so a heavy hour
+leaves some sends unjudged, visibly, rather than re-reading the same newest sends every tick.
 
-**The send ledger fails closed for the task and fact loops.** If the ledger read that tells
-Curia's own sends from the principal's fails, neither loop runs. Treating Curia's own mail as the
-principal's would write Curia's words into memory as the principal's decisions.
+**The send ledger fails closed for the task and fact loops.** Curia's own mail must not be
+written into memory as the principal's decisions.
 
-**A task-completion refusal does not fail the pass.** A refusal (for example, restricted
-autonomy blocks the write) is logged at error, queued candidates persist, and the pass reports
-success. Failing the pass would re-run the whole judge every tick for a condition that will not
-clear on retry.
+**A task-completion refusal does not fail the pass.** It is logged at error and the queue
+persists: failing would re-run the whole judge every tick for a condition that retrying will not
+clear.
 
 **Quoted reply text is stripped before the model sees it.** The quoted part of a reply is other
 people's text, including forwards. Stripping it keeps instructions inside quoted mail from
@@ -115,9 +107,13 @@ mention, which is when the principal usually says the most.
 **Canonical person facts redirect to the contact record, as memory-store does.** That includes
 email and phone, under the contact layer's own validation (a primary email must be one of the
 contact's verified identities); a refused write keeps the fact in the graph. Principal-locked
-fields (such as the principal's timezone) stay in the graph. A recipient with no contact is
-matched by address, and a node matched only by name never redirects canonical fields, since a
-same-name match can hit another person.
+fields (such as the principal's timezone) stay in the graph. Only a contact found by a
+recipient's address takes a redirect: a node matched only by name (an unknown recipient, or any
+named subject) never does, since a same-name match can hit another person.
+
+**Sensitive identifiers are never extracted.** The facts prompt excludes credentials, card and
+bank numbers and government identifiers (they live in the vault, ADR-020), and the parser drops a
+value that looks like one.
 
 **Fact rules are deliberately not shared with the triage prompt.** Triage reads inbound mail,
 where the content is evidence about the sender. Sent mail is evidence about the principal, who

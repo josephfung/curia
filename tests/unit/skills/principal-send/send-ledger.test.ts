@@ -52,6 +52,15 @@ describe('PrincipalSendLedger', () => {
     expect(listed).toEqual([{ ...entry, outcome: 'sending' }]);
   });
 
+  it('every marker carries its own retention, so a short scratch TTL cannot sweep it early', async () => {
+    const docs = makeDocs();
+    const ledger = new PrincipalSendLedger(docs, logger);
+    await ledger.recordSending(entry);
+    await ledger.recordHeld({ ...entry, draftId: 'd2', reasonCode: 'cap' });
+    await ledger.recordLimitStop({ draftId: 'd3', mailbox: 'mb1', reason: 'daily_cap' as never, at: entry.at });
+    for (const [params] of docs.create.mock.calls) expect(params.frontmatter?.ttl_days).toBe(14);
+  });
+
   it('recordSent sets the message id and outcome sent', async () => {
     const docs = makeDocs();
     const ledger = new PrincipalSendLedger(docs, logger);

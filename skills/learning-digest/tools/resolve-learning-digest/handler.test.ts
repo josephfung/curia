@@ -1371,6 +1371,20 @@ describe('undo_completion on a change-undo item (#2960)', () => {
     expect(taskRepo.cancelWakeUpJobs).toHaveBeenCalledWith('t1');
   });
 
+  it('a retry on the already-reopened task still cancels the revived wake', async () => {
+    // The first call reopened the task, then the wake cancel failed; the retry finds it open.
+    const { ctx, taskRepo } = changeCtx(
+      {
+        before: { status: 'open', description: 'D', dueAt: null, wakeAt: null, wakeAtKnown: true },
+        after: { status: 'cancelled' },
+      },
+      { status: 'open' },
+    );
+    await new ResolveLearningDigestHandler().execute(ctx);
+    expect(taskRepo.reopenTask).not.toHaveBeenCalled();
+    expect(taskRepo.cancelWakeUpJobs).toHaveBeenCalledWith('t1');
+  });
+
   it('keeps the revived wake when undoing a cancellation of a follow-up that had one', async () => {
     const { ctx, taskRepo } = changeCtx(
       {

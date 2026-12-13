@@ -241,7 +241,9 @@ export class ResolveLearningDigestHandler implements ToolHandler {
       else skipped.push('the next check (its earlier time is not known)');
     }
     // A reopen revives the newest cancelled wake; a task known to have had none before the change must not get one back.
-    if (reopenedHere && before.wakeAt === null && before.wakeAtKnown === true) cancelWake = true;
+    // Judged by the change (it cancelled the task), not by this call's reopen: a retry after a failed
+    // wake cancel finds the task already open, with the revived wake still pending.
+    if (cancelledByChange && before.wakeAt === null && before.wakeAtKnown === true) cancelWake = true;
     if (cancelledByChange && before.status !== 'open') updates.status = before.status;
     try {
       await taskRepo.updateTask(taskId, updates, ctx.agentId);

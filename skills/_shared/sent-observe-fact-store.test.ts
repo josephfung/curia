@@ -96,15 +96,33 @@ describe('storeSentFacts', () => {
     expect(out).toMatchObject({ stored: 1, redirected: 0 });
   });
 
-  it('a named subject on the principal\'s node follows the normal path: redirected unless the field is locked', async () => {
-    const { ctx, contactService } = setup({
-      entity: { resolveOrCreate: vi.fn().mockResolvedValue({ kind: 'found', node: { id: 'p0', type: 'person' } }) },
-      contact: { findContactByKgNodeId: vi.fn().mockResolvedValue({ id: 'c0', systemRole: 'principal' }) },
+  // A name is not an address: "Dana is now CFO" about a new Dana must not retitle the contact Dana.
+  it.each([['job_title', 'CFO'], ['phone', '416-555-1234']])(
+    'never redirects %s of a named subject found by name, whoever the contact is',
+    async (attribute, value) => {
+      const { ctx, entityMemory, contactService } = setup({
+        entity: { resolveOrCreate: vi.fn().mockResolvedValue({ kind: 'found', node: { id: 'p0', type: 'person' } }) },
+        contact: { findContactByKgNodeId: vi.fn().mockResolvedValue({ id: 'c0', systemRole: null }) },
+      });
+      const fact: SentFact = { ...named, subject: { kind: 'named', label: 'Dana', type: 'person' }, attribute, value };
+      const out = await storeSentFacts(ctx, [fact], sends, SOURCE);
+      expect(contactService.updateContactFields).not.toHaveBeenCalled();
+      expect(entityMemory.storeFact).toHaveBeenCalledWith(expect.objectContaining({ entityNodeId: 'p0' }));
+      expect(out).toMatchObject({ stored: 1, redirected: 0 });
+    },
+  );
+
+  it('keys ambiguous conflicts per fact, not per send position', async () => {
+    const { ctx } = setup({
+      entity: { resolveOrCreate: vi.fn().mockResolvedValue({ kind: 'ambiguous', candidates: [{}, {}] }) },
     });
-    const fact: SentFact = { ...named, subject: { kind: 'named', label: 'the CEO', type: 'person' }, attribute: 'job_title', value: 'CEO' };
-    const out = await storeSentFacts(ctx, [fact], sends, SOURCE);
-    expect(contactService.updateContactFields).toHaveBeenCalledWith('c0', expect.objectContaining({ title: 'CEO' }));
-    expect(out).toMatchObject({ redirected: 1 });
+    const a: SentFact = { ...named, value: '2027-03-01' };
+    const b: SentFact = { ...named, value: '2027-04-01' };
+    const out = await storeSentFacts(ctx, [a, b], sends, SOURCE);
+    const keys = out.conflicts.map((c) => c.key);
+    expect(new Set(keys).size).toBe(2);
+    const again = await storeSentFacts(ctx, [a], sends, SOURCE);
+    expect(again.conflicts[0]!.key).toBe(keys[0]);
   });
 
   it('redirects a canonical attribute to the contact record', async () => {
@@ -183,7 +201,7 @@ describe('storeSentFacts', () => {
     const out = await storeSentFacts(ctx, [named], sends, SOURCE);
     expect(entityMemory.storeFact).not.toHaveBeenCalled();
     expect(out.conflicts).toEqual([
-      { key: 'fact-conflict:ambiguous:date:0', label: 'date: 2027-03-01', reason: 'ambiguous entity' },
+      { key: expect.stringMatching(/^fact-conflict:ambiguous:date:[0-9a-f]{12}$/), label: 'date: 2027-03-01', reason: 'ambiguous entity' },
     ]);
   });
 

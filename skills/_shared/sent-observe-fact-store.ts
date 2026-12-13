@@ -5,6 +5,7 @@
 // Logging hygiene matches memory-store: never log entity names, labels or values. Node ids,
 // attribute keys and counts only.
 
+import { createHash } from 'node:crypto';
 import type { ToolContext } from '../../src/skills/types.js';
 import type { KgNode } from '../../src/memory/types.js';
 import { buildCanonicalPatch, principalLockedFields } from '../../src/contacts/canonical-attribute-guard.js';
@@ -39,8 +40,9 @@ export async function storeSentFacts(
       // --- Resolve the entity ---
       let entityNodeId: string;
       let entityType: KgNode['type'];
-      // True when the node was not found through a contact (a recipient with no contact by email):
-      // it is not tied to a contact record, so it never redirects to one.
+      // True when the node was not found through a contact's email address (a recipient with no
+      // contact by email, or any named subject): it is not tied to a contact record, so it never
+      // redirects to one.
       let nameMatched = false;
       if (fact.subject.kind === 'recipient') {
         const recipient = sends[fact.send]?.recipients[fact.subject.index];
@@ -64,7 +66,7 @@ export async function storeSentFacts(
             confidence: 0.6,
           });
           if (r.kind === 'ambiguous') {
-            recordAmbiguous(outcome, fact, label, r.candidates.length, ctx);
+            recordAmbiguous(outcome, fact, label, email, r.candidates.length, ctx);
             continue;
           }
           entityNodeId = r.node.id;
@@ -79,11 +81,14 @@ export async function storeSentFacts(
           confidence: 0.6,
         });
         if (r.kind === 'ambiguous') {
-          recordAmbiguous(outcome, fact, label, r.candidates.length, ctx);
+          recordAmbiguous(outcome, fact, label, `${fact.subject.type}:${fact.subject.label}`, r.candidates.length, ctx);
           continue;
         }
         entityNodeId = r.node.id;
         entityType = r.node.type;
+        // A named subject is found by its name alone, so it never redirects to a contact record:
+        // "Dana is now CFO" about a new Dana must not retitle the contact already called Dana.
+        nameMatched = true;
       }
 
       // --- Canonical contact attribute redirect ---
@@ -161,12 +166,14 @@ function recordAmbiguous(
   outcome: FactStoreOutcome,
   fact: SentFact,
   label: string,
+  subjectKey: string,
   candidateCount: number,
   ctx: ToolContext,
 ): void {
   ctx.log.debug({ candidateCount, attribute: fact.attribute }, 'sent-observe facts: ambiguous entity');
   outcome.conflicts.push({
-    key: `fact-conflict:ambiguous:${fact.attribute}:${fact.send}`,
+    // Per subject and fact, not per send position (0 is the newest send in every run): a short hash.
+    key: `fact-conflict:ambiguous:${fact.attribute}:${createHash('sha256').update(`${subjectKey}\n${label}`).digest('hex').slice(0, 12)}`,
     label,
     reason: 'ambiguous entity',
   });
