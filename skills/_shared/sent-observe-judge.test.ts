@@ -29,6 +29,13 @@ describe('redactSecrets and the clipped check', () => {
     expect(redactSecrets('the password is hunter2')).toBe('the password is [redacted]');
   });
 
+  it('redacts the value when "is"/"was" is followed by a colon or equals sign', () => {
+    expect(redactSecrets('Your password is: Hunter2!x')).not.toContain('Hunter2');
+    expect(redactSecrets('password is = Hunter2')).not.toContain('Hunter2');
+    expect(redactSecrets('the passcode was: "blue horse"')).not.toContain('blue');
+    expect(redactSecrets('pwd: Hunter2 ok')).toBe('pwd: [redacted] ok');
+  });
+
   it('measures a body after redaction, which can grow it past the budget', () => {
     const body = `${'x'.repeat(SEND_TEXT_BUDGET - 8)} pwd=ab`;
     expect(textClipped(body, SEND_TEXT_BUDGET)).toBe(false);

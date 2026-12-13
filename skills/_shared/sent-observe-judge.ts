@@ -89,7 +89,7 @@ export const SEND_TEXT_BUDGET = 3000;
 // A password written in prose has no format a pattern can know, so a "password is X" phrase is
 // blanked along with the recognised credential formats before a body reaches the model (and the
 // call archive). A backstop, not a guarantee: the prompts also tell the model to extract none.
-const PASSWORD_PHRASE = /\b(pass(?:word|code|phrase)|passwd|pwd)(\s*(?:(?:is|was)\b|:|=)\s*)(?:"[^"]*"|'[^']*'|\S+)/gi;
+const PASSWORD_PHRASE = /\b(pass(?:word|code|phrase)|passwd|pwd)(\s*(?:(?:is|was)\b\s*[:=]?\s*|[:=]\s*))(?:"[^"]*"|'[^']*'|\S+)/gi;
 
 export function redactSecrets(value: string): string {
   let out = value.replace(PASSWORD_PHRASE, '$1$2[redacted]');
