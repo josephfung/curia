@@ -2873,6 +2873,29 @@ describe('OutboundGateway.sendEmailDraft', () => {
     expect(nylasClient.sendDraft).toHaveBeenCalledWith(DRAFT_ID);
   });
 
+  it('tells the content filter a draft to the verified operator alone is a private audience', async () => {
+    const logger = createLogger('error');
+    const nylasClient = { sendDraft: vi.fn().mockResolvedValue({ id: 'sent-op' }) } as unknown as NylasClient;
+    const check = vi.fn().mockResolvedValue({ passed: true, findings: [] });
+    const bus = { publish: vi.fn().mockResolvedValue(undefined), subscribe: vi.fn() } as unknown as EventBus;
+    const gateway = new OutboundGateway({
+      nylasClients: new Map([['joseph', nylasClient]]),
+      contactService: { resolveByChannelIdentity: vi.fn().mockResolvedValue(null) } as unknown as ContactService,
+      contentFilter: { check } as unknown as OutboundContentFilter,
+      bus,
+      principalIdentities: [makePrincipalIdentity('ceo@example.com')],
+      operatorIdentities: [{ ...makePrincipalIdentity('ops@example.com'), id: 'op-email-1', contactId: 'operator-contact-id' }] as never,
+      logger,
+      autonomyService: makeAutonomyService(84),
+    });
+    const operator = await gateway.sendEmailDraft(DRAFT_ID, 'joseph', { ...DRAFT_META, recipientEmail: 'ops@example.com' });
+    expect(operator.success).toBe(true);
+    expect(check).toHaveBeenLastCalledWith(expect.objectContaining({ privilegedSoleAudience: true, principalIsSoleRecipient: false }));
+
+    await gateway.sendEmailDraft(DRAFT_ID, 'joseph', DRAFT_META);
+    expect(check).toHaveBeenLastCalledWith(expect.objectContaining({ privilegedSoleAudience: false }));
+  });
+
   it('blocks send to a blocked contact before calling nylasClient.sendDraft', async () => {
     const { gateway, nylasClient } = makeGateway({
       contactService: {

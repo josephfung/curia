@@ -1693,8 +1693,14 @@ async function main(): Promise<void> {
       operators: createOperatorContactPort({
         contacts: contactService,
         enable: async (kind, name) => {
-          const repo = kind === 'agent' ? agentRegistryRepo : skillRegistryRepo;
-          return (await repo.installAndEnable(name, OPERATOR_LINK_ACTOR)) ?? repo.enable(name, OPERATOR_LINK_ACTOR);
+          if (kind === 'skill') {
+            // The bundle and its member tools in one transaction, as the console's enable does:
+            // a bundle disabled earlier left its member rows disabled, and reconcile keeps rows.
+            const members = bundleMembersFromDiscovery(skillBundleDiscovery).get(name);
+            if (!members) throw new Error(`Cannot enable bundle '${name}': its member tool list cannot be read`);
+            return new BundleCascadeRepo(pool, logger).enableBundle(name, members, OPERATOR_LINK_ACTOR);
+          }
+          return (await agentRegistryRepo.installAndEnable(name, OPERATOR_LINK_ACTOR)) ?? agentRegistryRepo.enable(name, OPERATOR_LINK_ACTOR);
         },
         logger,
       }),

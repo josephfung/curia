@@ -5997,7 +5997,10 @@ export class OutboundGateway {
       };
     }
 
-    const { recipients: draftRecipients, principalIncluded: draftPrincipalIncluded, principalIsSoleRecipient: draftPrincipalSole } = this.buildRecipientSet(draftEnvelope);
+    const { recipients: draftRecipients, principalIncluded: draftPrincipalIncluded, principalIsSoleRecipient: draftPrincipalSole, privilegedSoleAudience: draftPrivilegedSole } = this.buildRecipientSet(draftEnvelope);
+    // The principal alone or the verified operator alone: the same private audience the direct-send
+    // path uses. The autonomy and principal-mailbox checks stay on draftPrincipalSole.
+    const draftPrivateAudience = draftPrincipalSole || draftPrivilegedSole;
     const draftRequest: EmailSendRequest = {
       channel: 'email',
       to: recipientEmail,
@@ -6022,10 +6025,10 @@ export class OutboundGateway {
       // Sent as written, but the content filter and the audit events still get redacted copies.
       redactedBody = this.redactedCopy(body, 'email', recipientEmail);
       if (draftMeta.subject) redactedSubject = this.redactedCopy(draftMeta.subject, 'email', recipientEmail);
-    } else if (this.piiRedactor && !draftPrincipalSole) {
+    } else if (this.piiRedactor && !draftPrivateAudience) {
       const redactor = this.piiRedactor;
       try {
-        const ctx = { recipientId: recipientEmail, principalIsSoleRecipient: draftPrincipalSole };
+        const ctx = { recipientId: recipientEmail, principalIsSoleRecipient: draftPrivateAudience };
         // Everything detected is redacted in the copies the filter and the audit events see.
         const bodyFound = redactor.detect(body, 'email', ctx);
         const subjectFound = draftMeta.subject ? redactor.detect(draftMeta.subject, 'email', ctx) : [];
@@ -6065,8 +6068,8 @@ export class OutboundGateway {
         return { result: await this.blockForRedactorError(err, draftRequest, body, recipientEmail, options) };
       }
     }
-    const bandReviewRuns = this.bandReview !== undefined && !draftPrincipalSole;
-    if (autonomousMailbox && !bandReviewRuns) {
+    const bandReviewRuns = this.bandReview !== undefined && !draftPrivateAudience;
+    if (autonomousMailbox && !(this.bandReview !== undefined && !draftPrincipalSole)) {
       // Fail closed: sendPrincipalDraft checks this first; an autonomous send never goes unreviewed.
       const reason = "Held for the principal: the send review isn't running.";
       this.log.warn({ draftId }, 'outbound-gateway: autonomous principal-mailbox send with no band review — left as a draft');
@@ -6107,6 +6110,7 @@ export class OutboundGateway {
         recipients: draftRecipients,
         principalIncluded: draftPrincipalIncluded,
         principalIsSoleRecipient: draftPrincipalSole,
+        privilegedSoleAudience: draftPrivilegedSole,
       });
       filterPassed = filterResult.passed;
       filterFindings = filterResult.findings;

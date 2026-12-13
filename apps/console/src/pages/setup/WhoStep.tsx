@@ -41,7 +41,14 @@ export function WhoStep({ fields, principal, onSaved, onContinue, onHelp }: Prop
     const nameError = validatePrincipalName(name);
     if (nameError) return setupFor === 'other' ? nameError.replace('Your name', 'Their name') : nameError;
     if (!email.trim()) return setupFor === 'other' ? 'Add their email.' : 'Add your email.';
-    return validateProfileEmail(email) ?? (timezone.trim() ? null : 'Choose a timezone.');
+    const emailError = validateProfileEmail(email);
+    if (emailError) return emailError;
+    // Checked before anything is saved: the operator's contact is created first, and one holding
+    // the principal's address would make every retry of the principal's profile fail.
+    if (setupFor === 'other' && operatorEmail.trim().toLowerCase() === email.trim().toLowerCase()) {
+      return 'Your email and theirs must differ. Choose "Myself" if this is your own Curia.';
+    }
+    return timezone.trim() ? null : 'Choose a timezone.';
   }
 
   async function save(e: FormEvent): Promise<void> {
