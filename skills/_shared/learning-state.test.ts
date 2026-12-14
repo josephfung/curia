@@ -8,7 +8,11 @@ import {
   VOICE_PROPOSAL_KEY,
   ASKED_TASK_IDS_KEY,
   readCompletionCandidates,
+  readCompletionCandidatesChecked,
   writeCompletionCandidates,
+  readSettledSends,
+  writeSettledSends,
+  SETTLED_SENDS_KEY,
   readCompletionDigest,
   writeCompletionDigest,
   readDigestHighWater,
@@ -31,6 +35,7 @@ import {
   type CompletionDigestItem,
   type CompletionDigestMap,
 } from './learning-state.js';
+import { parseSentJudge } from './sent-observe-judge.js';
 
 // Minimal in-memory ConfigStore double: only get/set, keyed by config key (namespace fixed).
 // set() mirrors the real ConfigStore.set()'s `{ stored: boolean }` return shape — the write
@@ -121,6 +126,102 @@ describe('learning-state config accessors', () => {
     expect(items.find((i) => i.taskId === 't2')!.kind).toBe('confirm');
   });
 
+  describe('changed candidates and change-undo items (#2960)', () => {
+    const base = { messageId: 'm1', confidence: 'high' as const, reason: 'r', sentAt: 's', subject: 'sub', recipients: ['a@x'], taskTitle: 'T1' };
+
+    it('round-trips a changed candidate', async () => {
+      const { store } = fakeStore();
+      const map: CompletionCandidateMap = {
+        t1: { ...base, kind: 'changed', change: { description: 'New text', dueAt: null, wakeAt: '2026-12-20T15:00:00.000Z' } },
+        t2: { ...base, kind: 'changed', change: { status: 'cancelled' } },
+      };
+      await writeCompletionCandidates(store, map);
+      expect(await readCompletionCandidates(store)).toEqual(map);
+    });
+
+    // C: whatever the judge's parser emits must survive the queue, or a valid candidate is dropped on read.
+    it('round-trips every change the judge parser can emit', async () => {
+      const reply = JSON.stringify([{ email: 'S1', tasks: [
+        { task: 'T1', verdict: 'changed', confident: true, reason: 'r', change: { description: 'd'.repeat(2000), due_at: '2027-03-01T00:00:00Z' } },
+        { task: 'T2', verdict: 'changed', confident: true, reason: 'r', change: { due_at: null, wake_at: '2027-01-05T10:00:00-05:00', status: 'cancelled' } },
+        { task: 'T3', verdict: 'changed', confident: true, reason: 'r', change: { due_at: '0001-01-01T00:00:00Z' } },
+      ] }]);
+      const parsed = parseSentJudge(reply, 1, [
+        { owner: 'ceo', description: null }, { owner: 'curia', description: null }, { owner: 'ceo', description: null },
+      ]);
+      const map: CompletionCandidateMap = {};
+      for (const v of parsed!.verdicts) {
+        if (v.verdict === 'changed') map[`t${v.task}`] = { ...base, kind: 'changed', change: v.change };
+      }
+      expect(Object.keys(map)).toHaveLength(3);
+      const { store } = fakeStore();
+      await writeCompletionCandidates(store, map);
+      expect(await readCompletionCandidates(store)).toEqual(map);
+    });
+
+    it("reads a stored candidate without kind as kind 'done'", async () => {
+      const { store } = fakeStore({ [COMPLETION_CANDIDATES_KEY]: JSON.stringify({ t1: base }) });
+      expect((await readCompletionCandidates(store)).t1!.kind).toBe('done');
+    });
+
+    it('drops a candidate with an unknown kind, or a changed one with a missing or malformed change', async () => {
+      const bad = {
+        unknown: { ...base, kind: 'moved' },
+        noChange: { ...base, kind: 'changed' },
+        emptyChange: { ...base, kind: 'changed', change: {} },
+        badStatus: { ...base, kind: 'changed', change: { status: 'done' } },
+        badDue: { ...base, kind: 'changed', change: { dueAt: 'tomorrow' } },
+        badDesc: { ...base, kind: 'changed', change: { description: 5 } },
+        ok: { ...base, kind: 'changed', change: { dueAt: '2026-12-20T15:00:00.000Z' } },
+      };
+      const { store } = fakeStore({ [COMPLETION_CANDIDATES_KEY]: JSON.stringify(bad) });
+      const { logger, warnCalls } = fakeLogger();
+      const result = await readCompletionCandidates(store, logger);
+      expect(Object.keys(result)).toEqual(['ok']);
+      expect(warnCalls[0]![0]).toMatchObject({ dropped: 6 });
+    });
+
+    const snapshot = { status: 'open', description: 'Old', dueAt: '2026-12-15T15:00:00.000Z', wakeAt: null };
+
+    it('round-trips a change-undo digest item with before and after', async () => {
+      const { store } = fakeStore();
+      const map: CompletionDigestMap = {
+        t1: { kind: 'change-undo', taskId: 't1', taskTitle: 'T', note: 'n', before: snapshot, after: { description: 'New', dueAt: null } },
+      };
+      await writeCompletionDigest(store, map);
+      expect(await readCompletionDigest(store)).toEqual(map);
+    });
+
+    it('round-trips wakeAtKnown on a snapshot, reads an item without it unchanged, and drops a non-boolean one', async () => {
+      const item = { kind: 'change-undo' as const, taskId: 't', taskTitle: 'T', note: 'n', after: { wakeAt: '2026-12-20T15:00:00.000Z' } };
+      const stored = {
+        known: { ...item, before: { ...snapshot, wakeAtKnown: true } },
+        legacy: { ...item, before: snapshot },
+        bad: { ...item, before: { ...snapshot, wakeAtKnown: 'yes' } },
+      };
+      const result = await readCompletionDigest(fakeStore({ [COMPLETION_DIGEST_KEY]: JSON.stringify(stored) }).store);
+      expect(result.known!.before).toEqual({ ...snapshot, wakeAtKnown: true });
+      expect(result.legacy!.before).toEqual(snapshot);
+      expect(result.bad).toBeUndefined();
+    });
+
+    it('accepts a fact-conflict item and drops unknown kinds and malformed before/after', async () => {
+      const item = { taskId: 't', taskTitle: 'T', note: 'n' };
+      const stored = {
+        fact: { kind: 'fact-conflict', ...item },
+        unknown: { kind: 'other', ...item },
+        noBefore: { kind: 'change-undo', ...item, after: { dueAt: null } },
+        badBefore: { kind: 'change-undo', ...item, before: { status: 'open' }, after: { dueAt: null } },
+        badAfter: { kind: 'change-undo', ...item, before: snapshot, after: { status: 'done' } },
+      };
+      const { store } = fakeStore({ [COMPLETION_DIGEST_KEY]: JSON.stringify(stored) });
+      const { logger, warnCalls } = fakeLogger();
+      const result = await readCompletionDigest(store, logger);
+      expect(Object.keys(result)).toEqual(['fact']);
+      expect(warnCalls[0]![0]).toMatchObject({ dropped: 4 });
+    });
+  });
+
   it('logs corruption via the provided logger when a stored value fails to parse, and still degrades to empty', async () => {
     // Finding 4: a corrupt stored value used to silently reset to empty with zero
     // observability. readCompletionCandidates must still degrade to {} (skill contract) but
@@ -159,6 +260,34 @@ describe('learning-state config accessors', () => {
     expect(warnCalls[0]![0]).toMatchObject({ key: VOICE_PROPOSAL_KEY });
   });
 
+  it('readCompletionCandidatesChecked reports a corrupt or wrong-shape value, not an unset or entry-level one', async () => {
+    expect((await readCompletionCandidatesChecked(fakeStore({ [COMPLETION_CANDIDATES_KEY]: 'not json' }).store)).corrupt).toBe(true);
+    expect((await readCompletionCandidatesChecked(fakeStore({ [COMPLETION_CANDIDATES_KEY]: '[]' }).store)).corrupt).toBe(true);
+    expect(await readCompletionCandidatesChecked(fakeStore().store)).toEqual({ map: {}, corrupt: false });
+    expect(await readCompletionCandidatesChecked(fakeStore({ [COMPLETION_CANDIDATES_KEY]: '{"bad":{}}' }).store)).toEqual({ map: {}, corrupt: false });
+  });
+
+  describe('settled sends (#2960)', () => {
+    it('round-trips, and reads unset as empty', async () => {
+      const { store } = fakeStore();
+      expect(await readSettledSends(store)).toEqual({ map: {}, corrupt: false });
+      const map = { m1: { sentAt: 100, judged: true as const }, m2: { sentAt: 200, facts: true as const } };
+      await writeSettledSends(store, map);
+      expect(await readSettledSends(store)).toEqual({ map, corrupt: false });
+    });
+
+    it.each([
+      ['unparseable', 'nope'],
+      ['an array', '[]'],
+      ['an entry without a sent date', '{"m1":{"judged":true}}'],
+      ['an entry with a bad flag', '{"m1":{"sentAt":1,"judged":"yes"}}'],
+    ])('reports %s as corrupt (the caller fails closed)', async (_name, raw) => {
+      const { logger, warnCalls } = fakeLogger();
+      expect(await readSettledSends(fakeStore({ [SETTLED_SENDS_KEY]: raw }).store, logger)).toEqual({ map: {}, corrupt: true });
+      expect(warnCalls[0]![0]).toEqual({ key: SETTLED_SENDS_KEY, rawLength: raw.length });
+    });
+  });
+
   it('does not log corruption for an unset (null) value — absence is not corruption', async () => {
     const { store } = fakeStore();
     const { logger, warnCalls } = fakeLogger();
@@ -177,7 +306,7 @@ describe('learning-state config accessors', () => {
     });
     const { logger, warnCalls } = fakeLogger();
     const result = await readCompletionCandidates(store, logger);
-    expect(result.good).toEqual(good);
+    expect(result.good).toEqual({ ...good, kind: 'done' });
     expect(result.bad).toBeUndefined();
     expect(warnCalls).toHaveLength(1);
     expect(warnCalls[0]![0]).toEqual({ key: COMPLETION_CANDIDATES_KEY, dropped: 1 });
@@ -365,12 +494,15 @@ describe('learning-state config accessors', () => {
       debug: () => {},
     } as unknown as Parameters<typeof readCompletionDigest>[1];
 
-    const pruned = pruneExpiredCompletionDigest({ oldUndo, oldConfirm, young }, now, logger);
+    const oldChange: CompletionDigestItem = { ...oldUndo, kind: 'change-undo', taskId: 'old-change' };
+    const oldConflict: CompletionDigestItem = { ...oldUndo, kind: 'fact-conflict', taskId: 'old-conflict' };
+    const pruned = pruneExpiredCompletionDigest({ oldUndo, oldConfirm, oldChange, oldConflict, young }, now, logger);
     expect(pruned.oldUndo).toBeUndefined();
     expect(pruned.oldConfirm).toBeUndefined();
     expect(pruned.young).toEqual(young);
     expect(infoCalls).toHaveLength(1);
-    expect(infoCalls[0]![0]).toEqual({ key: COMPLETION_DIGEST_KEY, pruned: 2, undo: 1, confirm: 1 });
+    // change-undo counts with undo; fact-conflict is its own count.
+    expect(infoCalls[0]![0]).toEqual({ key: COMPLETION_DIGEST_KEY, pruned: 4, undo: 2, confirm: 1, factConflict: 1 });
     expect(infoCalls[0]![1]).toMatch(/90-day/);
     const serialized = JSON.stringify(infoCalls);
     expect(serialized).not.toContain('Secret title');

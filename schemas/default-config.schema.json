@@ -67,6 +67,10 @@
               "maximum": 50,
               "description": "Words a reply's first chunk needs before it is spoken at a clause boundary instead of a sentence end. Absent: the runtime default. 0: off."
             },
+            "speculative_turn_start": {
+              "type": "boolean",
+              "description": "Start the reply's model call at end-of-speech, during the turn hold; nothing is said or saved until the hold closes (#2831). Absent: true."
+            },
             "barge_in_on_speech_start": {
               "type": "boolean",
               "description": "Interrupt Curia on the STT's speech-onset event, before any words. Absent: true."
@@ -159,8 +163,11 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "threshold": { "type": "integer", "minimum": 2 },
-            "keepWindow": { "type": "integer", "minimum": 1 }
+            "triggerTokens": { "type": "integer", "minimum": 2 },
+            "keepTokens": { "type": "integer", "minimum": 1 },
+            "maxActiveRows": { "type": "integer", "minimum": 2 },
+            "threshold": { "description": "Removed in #2877: ignored, with a boot warning." },
+            "keepWindow": { "description": "Removed in #2877: ignored, with a boot warning." }
           }
         }
       }
@@ -187,7 +194,9 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "maxLength": { "type": "integer", "minimum": 1 }
+        "maxLength": { "type": "integer", "minimum": 1 },
+        "saveThreshold": { "type": "integer", "minimum": 1 },
+        "inlineMaxLength": { "type": "integer", "minimum": 1 }
       }
     },
     "security": {

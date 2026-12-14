@@ -31,6 +31,16 @@ export const MAX_SCRATCH_DOC_TTL_DAYS = 36500;
  */
 export const SCRATCH_CONVERSATION_PATH_RE = /^\/scratch\/[^/]+\/.+/;
 
+/**
+ * One path segment for a conversation's scratch folder (#2877). Conversation ids are
+ * channel keys (`email:<thread>`, `slack:C…:<ts>`); a character outside a safe set
+ * (a `/` above all) is replaced so the id stays one segment.
+ */
+export function scratchSegmentForConversation(conversationId: string): string {
+  const segment = conversationId.replace(/[^A-Za-z0-9._:@+=-]/g, '_').slice(0, 160);
+  return segment.length > 0 && segment !== '.' && segment !== '..' ? segment : '_';
+}
+
 /** Normalize a directory prefix — always ends with `/`, never bare `/` unless root. */
 export function normalizeDirectoryPrefix(prefix: string): string {
   const normalized = normalizeDocPath(prefix);

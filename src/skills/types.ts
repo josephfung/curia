@@ -482,7 +482,17 @@ export interface ToolContext {
  * error budget. Handlers may omit it — absence means a generic SKILL_ERROR.
  */
 export type ToolResult =
-  | { success: true; data: unknown }
+  | {
+      success: true;
+      data: unknown;
+      /**
+       * Set by the execution layer when `data` is a head-plus-pointer preview of a large
+       * result (#2877): the full sanitized result, for the runtime's own consumers
+       * (provenance, skill activation, audit attribution). Never sent to the model.
+       * Handlers do not set it.
+       */
+      runtimeData?: unknown;
+    }
   | {
       success: false;
       error: string;
@@ -499,8 +509,10 @@ export type ToolResult =
 /**
  * An execution-layer gate that refused a call (#2494). `live_principal_turn`: an elevated
  * tool outside a live principal turn. `allowed_callers`: an agent the manifest does not list.
+ * `autonomy`: Gate A or B refused the call on the autonomy score (restricted mode or below the
+ * skill's action_risk threshold).
  */
-export type ToolGate = 'live_principal_turn' | 'allowed_callers';
+export type ToolGate = 'live_principal_turn' | 'allowed_callers' | 'autonomy';
 
 /**
  * Interface that all skill handlers implement.

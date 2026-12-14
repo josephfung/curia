@@ -2,6 +2,7 @@ import type { DbPool } from '../db/connection.js';
 import type { Logger } from '../logger.js';
 import type { LLMProvider } from '../agents/llm/provider.js';
 import { NO_REASONING } from '../agents/llm/sampling-options.js';
+import { CHARS_PER_TOKEN, estimateTokens } from '../agents/llm/token-estimator.js';
 import {
   createDbUnavailableAgentError,
   isDbUnavailableError,
@@ -95,15 +96,18 @@ export interface GetHistoryOptions {
 }
 
 /**
- * Configuration for rolling context summarization.
- * When the active turn count exceeds `threshold`, the oldest (count - keepWindow) turns
- * are condensed into a single synthetic system turn and marked archived in the DB.
+ * Configuration for rolling context summarization (#2877).
+ * A pass runs when the active rows' estimated tokens exceed `triggerTokens`, or
+ * when there are more than `maxActiveRows` of them. It keeps the newest rows that
+ * fit in `keepTokens` and condenses the rest into one synthetic system turn.
  */
 export interface SummarizationConfig {
-  /** Number of active turns that triggers a summarization pass. Default: 20. */
-  threshold: number;
-  /** Number of most-recent turns to retain as active after summarization. Default: 10. */
-  keepWindow: number;
+  /** Estimated tokens of active rows (content plus action lines) that trigger a pass. */
+  triggerTokens: number;
+  /** Estimated tokens of newest rows kept word for word after a pass. */
+  keepTokens: number;
+  /** Active row count that also triggers a pass, so many short rows still compact. */
+  maxActiveRows: number;
   /** LLM provider used for the condensation call — same provider the agent uses. */
   provider: LLMProvider;
   /** Model identifier to pass explicitly to provider.chat() for the summarization call. */
@@ -144,7 +148,7 @@ interface StorageBackend {
  * while production uses Postgres.
  *
  * When a `SummarizationConfig` is provided, the Postgres backend automatically
- * summarizes old turns once the active count exceeds `threshold`. A write that
+ * summarizes old turns once the active rows exceed its token or row trigger. A write that
  * passes `summarize: 'background'` returns after the insert and
  * runs that pass in the background; other writes wait for it. Passes for one
  * conversation and agent are serialized. Summarized turns are marked
@@ -251,6 +255,66 @@ export class WorkingMemory {
   async drainSummarization(timeoutMs = 5_000): Promise<void> {
     await this.backend.drainSummarization(timeoutMs);
   }
+}
+
+/** Defaults for {@link SummarizationConfig}'s thresholds (#2877). */
+export const DEFAULT_SUMMARIZATION_LIMITS = {
+  triggerTokens: 40_000,
+  keepTokens: 20_000,
+  maxActiveRows: 200,
+} as const;
+
+/**
+ * Row-count keys replaced by token keys in #2877. Returns the ones a config
+ * still sets, so boot can warn that they are ignored.
+ */
+export function staleSummarizationKeys(cfg: object | undefined): string[] {
+  if (!cfg) return [];
+  return ['threshold', 'keepWindow'].filter((key) => key in cfg);
+}
+
+/** One active row as the summarizer reads it. */
+export interface SummarizationRow {
+  id: string;
+  role: string;
+  content: string;
+  created_at: Date;
+  actions: string[] | null;
+}
+
+/** Estimated tokens a row costs in history: its text plus its action lines. */
+function rowTokens(row: Pick<SummarizationRow, 'content' | 'actions'>): number {
+  const actionText = row.actions && row.actions.length > 0 ? row.actions.join('\n') : '';
+  return estimateTokens(row.content) + estimateTokens(actionText);
+}
+
+/**
+ * Pick the rows a summarization pass archives, given every active row oldest
+ * first (#2877). Returns [] when neither trigger fires.
+ *
+ * Kept rows are the newest ones whose tokens fit in `keepTokens`, and at most
+ * half of `maxActiveRows`, so a pass fired by the row count always archives
+ * something. The newest row is always kept, even when it alone is over
+ * `keepTokens`: the summary is anchored just before the oldest kept row.
+ */
+export function selectRowsToArchive<T extends Pick<SummarizationRow, 'content' | 'actions'>>(
+  rows: readonly T[],
+  limits: Pick<SummarizationConfig, 'triggerTokens' | 'keepTokens' | 'maxActiveRows'>,
+): T[] {
+  const tokens = rows.map(rowTokens);
+  const total = tokens.reduce((sum, t) => sum + t, 0);
+  if (total <= limits.triggerTokens && rows.length <= limits.maxActiveRows) return [];
+
+  const maxKeptRows = Math.max(1, Math.floor(limits.maxActiveRows / 2));
+  let kept = 0;
+  let keptTokens = 0;
+  for (let i = rows.length - 1; i >= 0; i -= 1) {
+    const t = tokens[i]!;
+    if (kept > 0 && (keptTokens + t > limits.keepTokens || kept >= maxKeptRows)) break;
+    kept += 1;
+    keptTokens += t;
+  }
+  return rows.slice(0, rows.length - kept);
 }
 
 /** Column value for a turn's action record: null when it has none (#2914). */
@@ -606,13 +670,17 @@ class PostgresBackend implements StorageBackend {
   }
 
   async get(conversationId: string, agentId: string, maxTurns?: number): Promise<ConversationTurn[]> {
-    const limit = maxTurns ?? 50;
+    // Summarizing bounds the active rows, so the default reads all of them (#2877).
+    const limit = maxTurns ?? this.summarization?.maxActiveRows ?? DEFAULT_SUMMARIZATION_LIMITS.maxActiveRows;
 
     // Critical path: history load must fail fast on DB outage (#1381).
     try {
       // Subquery gets the most recent N active (non-archived) rows (newest first),
       // then the outer query reverses to chronological order for LLM context.
       // Archived rows are excluded — they're represented by the synthetic summary turn.
+      // The newest summary (role = 'system') is always included, even when it is older
+      // than the newest N rows: a capped read (voice reads 20) would otherwise drop the
+      // only record of the turns summarization archived (#2877).
       const result = await this.pool.query<{
         role: string;
         content: string;
@@ -620,13 +688,22 @@ class PostgresBackend implements StorageBackend {
         actions: string[] | null;
       }>(
         `SELECT role, content, injected_into_task_id, actions FROM (
-           SELECT role, content, injected_into_task_id, actions, created_at
-           FROM working_memory
-           WHERE conversation_id = $1
-             AND agent_id = $2
-             AND archived = false
-           ORDER BY created_at DESC
-           LIMIT $3
+           (SELECT id, role, content, injected_into_task_id, actions, created_at
+            FROM working_memory
+            WHERE conversation_id = $1
+              AND agent_id = $2
+              AND archived = false
+            ORDER BY created_at DESC
+            LIMIT $3)
+           UNION
+           (SELECT id, role, content, injected_into_task_id, actions, created_at
+            FROM working_memory
+            WHERE conversation_id = $1
+              AND agent_id = $2
+              AND archived = false
+              AND role = 'system'
+            ORDER BY created_at DESC
+            LIMIT 1)
          ) sub ORDER BY created_at ASC`,
         [conversationId, agentId, limit],
       );
@@ -770,9 +847,10 @@ class PostgresBackend implements StorageBackend {
   }
 
   /**
-   * Check whether the active turn count has crossed the summarization threshold.
-   * If so, archive the oldest (count - keepWindow) turns and replace them with
-   * a condensed synthetic system turn at the head of the kept window.
+   * Check whether the active rows have crossed a summarization trigger
+   * (estimated tokens or row count, #2877). If so, archive the oldest rows
+   * and replace them with a condensed synthetic system turn at the head of
+   * the kept window. See {@link selectRowsToArchive}.
    *
    * Failures propagate to {@link scheduleSummarization}. An inline caller logs
    * them and continues; a background caller has already returned, and the chain
@@ -784,66 +862,65 @@ class PostgresBackend implements StorageBackend {
     agentId: string,
     config: SummarizationConfig,
   ): Promise<void> {
-    const { threshold, keepWindow, provider, model } = config;
+    const { provider, model } = config;
 
-    // Count active (non-archived) turns for this conversation+agent
-    const countResult = await this.pool.query<{ count: string }>(
-      `SELECT COUNT(*) AS count
+    // Cheap pre-check, so a write under both triggers does not read every row's
+    // content. Bytes / CHARS_PER_TOKEN plus two per row (ceil slack) is an upper
+    // bound on selectRowsToArchive's per-row estimate. octet_length, not length():
+    // Postgres counts code points but estimateTokens counts UTF-16 code units, and
+    // UTF-8 bytes are never fewer than either (an emoji is 4 bytes, 2 units, 1 point).
+    const sizeResult = await this.pool.query<{ n: string; chars: string }>(
+      `SELECT COUNT(*) AS n,
+              COALESCE(SUM(octet_length(content) + COALESCE(octet_length(array_to_string(actions, E'\\n')), 0)), 0) AS chars
        FROM working_memory
        WHERE conversation_id = $1
          AND agent_id = $2
          AND archived = false`,
       [conversationId, agentId],
     );
-
-    // COUNT(*) always returns exactly one row — if it doesn't, something is structurally wrong.
-    const countRow = countResult.rows[0];
-    if (!countRow) {
-      throw new Error('working_memory: COUNT(*) returned no rows — unexpected database driver behavior');
+    const size = sizeResult.rows[0];
+    if (!size) {
+      throw new Error('working_memory: size aggregate returned no rows — unexpected database driver behavior');
     }
-    const activeCount = parseInt(countRow.count, 10);
-    if (isNaN(activeCount)) {
-      throw new Error(`working_memory: COUNT(*) returned non-numeric value: ${countRow.count}`);
+    const activeRows = Number(size.n);
+    const upperBoundTokens = Number(size.chars) / CHARS_PER_TOKEN + 2 * activeRows;
+    if (!Number.isFinite(activeRows) || !Number.isFinite(upperBoundTokens)) {
+      throw new Error(`working_memory: size aggregate returned non-numeric values: ${size.n}, ${size.chars}`);
     }
-
-    if (activeCount <= threshold) {
-      return; // Below threshold — nothing to do
-    }
-
-    const toArchiveCount = activeCount - keepWindow;
-    if (toArchiveCount <= 0) {
+    if (activeRows <= config.maxActiveRows && upperBoundTokens <= config.triggerTokens) {
       return;
     }
 
-    this.logger.info(
-      { conversationId, agentId, activeCount, toArchiveCount, keepWindow },
-      'working_memory: threshold exceeded, summarizing oldest turns',
-    );
-
-    // Fetch the oldest toArchiveCount active rows in chronological order.
-    // Existing synthetic summary turns (role = 'system') are included so the new
-    // summary absorbs prior summaries rather than leaving orphaned ones behind.
-    const turnsResult = await this.pool.query<{
-      id: string;
-      role: string;
-      content: string;
-      created_at: Date;
-      actions: string[] | null;
-    }>(
+    // Every active row, oldest first. Existing synthetic summary turns
+    // (role = 'system') are included so the new summary absorbs prior summaries
+    // rather than leaving orphaned ones behind. The row-count trigger keeps
+    // this set bounded.
+    const activeResult = await this.pool.query<SummarizationRow>(
       `SELECT id, role, content, created_at, actions
        FROM working_memory
        WHERE conversation_id = $1
          AND agent_id = $2
          AND archived = false
-       ORDER BY created_at ASC
-       LIMIT $3`,
-      [conversationId, agentId, toArchiveCount],
+       ORDER BY created_at ASC`,
+      [conversationId, agentId],
     );
 
-    const turnsToArchive = turnsResult.rows;
+    const turnsToArchive = selectRowsToArchive(activeResult.rows, config);
     if (turnsToArchive.length === 0) {
       return;
     }
+
+    this.logger.info(
+      {
+        conversationId,
+        agentId,
+        activeCount: activeResult.rows.length,
+        toArchiveCount: turnsToArchive.length,
+        triggerTokens: config.triggerTokens,
+        keepTokens: config.keepTokens,
+      },
+      'working_memory: summarization trigger crossed, summarizing oldest turns',
+    );
 
     // Action records are carried forward in code, not left to the summarizer,
     // so a task or wake created many turns ago is still visible (#2914). Prior
@@ -884,7 +961,8 @@ class PostgresBackend implements StorageBackend {
     const summaryPrompt = [
       'You are a precise summarizer. Condense the following conversation excerpt into a concise narrative.',
       'Preserve: key decisions made, entities discussed (people, projects, companies), and any commitments or action items.',
-      'Omit: small talk, repeated questions, verbatim tool outputs.',
+      'Keep exactly: numbers, dates, amounts, names, addresses, and anything the assistant said it would do or has done.',
+      'Omit: small talk and repeated questions.',
       'Output only the summary — no preamble, no meta-commentary.',
       '',
       transcript,

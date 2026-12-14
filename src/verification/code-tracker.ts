@@ -207,6 +207,13 @@ export class CodeTracker {
 
   private scrubNode(node: unknown, seen: WeakMap<object, unknown>): unknown {
     if (typeof node === 'string') return this.scrubWith(node);
+    if (typeof node === 'number' || typeof node === 'bigint') {
+      // A code extracted as a JSON number (482913) is still the code: mask it as text. Numbers
+      // that hold no tracked value are returned as they are.
+      const text = String(node);
+      const masked = this.scrubWith(text);
+      return masked === text ? node : masked;
+    }
     if (node === null || typeof node !== 'object') return node;
     if (seen.has(node)) return seen.get(node);
     if (Array.isArray(node)) {
@@ -218,7 +225,7 @@ export class CodeTracker {
     if (!isPlainObject(node)) return node;
     const copy: Record<string, unknown> = {};
     seen.set(node, copy);
-    for (const [key, item] of Object.entries(node)) copy[key] = this.scrubNode(item, seen);
+    for (const [key, item] of Object.entries(node)) copy[this.scrubWith(key)] = this.scrubNode(item, seen);
     return copy;
   }
 

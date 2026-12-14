@@ -74,6 +74,7 @@ import {
 } from './prompts/sender-line.js';
 import { isLateDelegationWake, renderLateWakeSenderBlock } from './prompts/late-wake-sender.js';
 import { isLivePrincipalTurn, isUnauthenticatedPrincipal, hasUnauthenticatedPrincipalLineage } from '../contacts/principal.js';
+import { operatorStanding } from '../contacts/stamp-originator.js';
 import { isLiveTurnGrantActive } from '../autonomy/live-turn-grants.js';
 import type { OnboardingTurnContextSource } from '../onboarding/turn-context.js';
 import { MAX_RECIPIENTS, type RecipientContextSource } from '../drafting/recipient-context.js';
@@ -199,6 +200,7 @@ import {
   readDelegationRetryAttempt,
 } from './deferred-delegation.js';
 import type { WorkingDocsRepo } from '../db/working-docs-repo.js';
+import { loadSavedOutputsBlock, SAVED_OUTPUTS_TIER } from './saved-outputs-block.js';
 import type { TaskRepo } from '../db/task-repo.js';
 import {
   buildIndexProjection,
@@ -226,6 +228,8 @@ import {
 import type { ConversationEntityState } from '../entity-context/conversation-entities.js';
 
 const SKILL_ACTIVATION_BATCH_PROTOCOL = 'skill_activation_batch';
+/** The bundle that carries doc-read, which saved tool outputs are read back with (#2877). */
+const DOCUMENTS_SKILL_NAME = 'documents';
 
 /** Declared + learned skills for a scheduler-fired turn (#2764). */
 function collectJobSkillNames(
@@ -764,6 +768,37 @@ export class AgentRuntime {
       }
     }
     return instructionBlocks;
+  }
+
+  /**
+   * True when this agent lists the documents bundle for on-demand loading and may activate it,
+   * so a saved tool output can be read back with doc-read after the runtime loads the bundle
+   * (#2877, ADR-075). The caller rules out a turn with a tool allowlist: its tools are fixed.
+   */
+  private canLoadDocumentsBundle(): boolean {
+    const { executionLayer, agentId, skillList } = this.config;
+    if (!executionLayer || !(skillList ?? []).some((s) => s.name === DOCUMENTS_SKILL_NAME)) return false;
+    // Unit mocks often omit resolveSkillActivationForAgent.
+    if (typeof executionLayer.resolveSkillActivationForAgent !== 'function') return false;
+    // Same rule as addDocReadTool: a bundle with doc-read disabled cannot read a saved output back.
+    const resolved = executionLayer.resolveSkillActivationForAgent(DOCUMENTS_SKILL_NAME, agentId);
+    return !('error' in resolved) && resolved.tools.includes('doc-read');
+  }
+
+  /**
+   * Add only the doc-read tool definition for a saved-output pointer (#2877). The rest of the
+   * documents bundle (write tools, SKILL.md rules) is not loaded: reading needs none of it.
+   */
+  private addDocReadTool(workingToolDefs: ToolDefinition[], skipMessage: string): void {
+    const { executionLayer, agentId, logger } = this.config;
+    if (!executionLayer || workingToolDefs.some((t) => t.name === 'doc-read')) return;
+    const resolved = executionLayer.resolveSkillActivationForAgent(DOCUMENTS_SKILL_NAME, agentId);
+    if ('error' in resolved) {
+      logger.warn({ agentId, skill: DOCUMENTS_SKILL_NAME, error: resolved.error }, skipMessage);
+      return;
+    }
+    if (!resolved.tools.includes('doc-read')) return;
+    workingToolDefs.push(...executionLayer.getToolDefinitions(['doc-read']));
   }
 
   /** Apply one activation protocol into tools + append-only tool_result content. */
@@ -1902,6 +1937,8 @@ export class AgentRuntime {
         messageAuthentication: taskEvent.payload.metadata?.senderAuthentication,
         // From the dispatcher-stamped originator, never a channel-supplied one (GHSA-p49r-jqh2-v668).
         principalUnauthenticated: isUnauthenticatedPrincipal(taskEvent.payload.metadata),
+        // Likewise only the dispatcher-stamped originator says who the operator is.
+        operator: operatorStanding(taskEvent.payload.metadata?.originator),
       })}`;
 
       if (ctxBudget.allocate('sender_context', [{ role: 'system', content: senderInfo }])) {
@@ -1965,6 +2002,7 @@ export class AgentRuntime {
           tier: evidence.tier,
           tierPresent: evidence.tierPresent,
           delegatedAddendumApplied: evidence.delegatedAddendumApplied,
+          isOperator: evidence.isOperator,
           parentEventId: taskEvent.id,
         }));
       } else if (taskEvent.payload.channelId === 'internal' && identity) {
@@ -2191,6 +2229,38 @@ export class AgentRuntime {
       }
     }
 
+    // Saved tool outputs of this conversation (#2877, ADR-075): charged before history,
+    // like resolved entities, so a long transcript cannot push the list out. Only for an
+    // agent that can read them back with doc-read.
+    const savedOutputsRepo = this.config.workingDocsRepo;
+    if (
+      savedOutputsRepo
+      && (workingToolDefs?.some((t) => t.name === 'doc-read') || (!toolAllowlist && this.canLoadDocumentsBundle()))
+    ) {
+      let savedBlock: string | null = null;
+      try {
+        savedBlock = await loadSavedOutputsBlock(savedOutputsRepo, conversationId, this.config.timezone);
+      } catch (err) {
+        logger.warn(
+          { err, agentId, conversationId },
+          'Failed to load saved tool outputs — this turn does not list them',
+        );
+      }
+      // The list points at doc-read: add that tool first when it is not there yet.
+      if (savedBlock && !workingToolDefs?.some((t) => t.name === 'doc-read')) {
+        if (!workingToolDefs) workingToolDefs = [];
+        this.addDocReadTool(workingToolDefs, 'doc-read could not be loaded for saved outputs');
+        if (!workingToolDefs.some((t) => t.name === 'doc-read')) savedBlock = null;
+      }
+      if (savedBlock && ctxBudget.allocate(SAVED_OUTPUTS_TIER, [{ role: 'system', content: savedBlock }])) {
+        perTurnSystemMessages.push({ role: 'system', content: savedBlock });
+      } else if (!savedBlock) {
+        ctxBudget.allocate(SAVED_OUTPUTS_TIER, []);
+      } else {
+        logger.warn({ agentId, conversationId }, 'Saved-outputs block dropped by context budget');
+      }
+    }
+
     // Recipient context (#2753). Known ids are injected before history so a long
     // transcript cannot push the block out. A later tool call that names a
     // recipient refreshes the block in beforeRound from stored facts. That
@@ -2403,7 +2473,7 @@ export class AgentRuntime {
 
     // Append history, then per-turn system messages, then the latest user message.
     // Final order: stable system → history → sender → bullpen → resolved entities
-    // → contact recent → pre-activated skill bodies → (turn context +) user message
+    // → saved outputs → recipient context → contact recent → pre-activated skill bodies → (turn context +) user message
     // (#2774 option a; skill bodies as system per 2026-11-27 decision).
     messages.push(...budgetedHistory);
     // Skill bodies last among after-history system rows — just before the user
@@ -3231,6 +3301,7 @@ export class AgentRuntime {
           });
           await bus.publish('agent', invokeEvent);
 
+          const hasDocRead = workingToolDefs?.some((t) => t.name === 'doc-read') ?? false;
           const invokeOptions = {
             taskEventId: taskEvent.id,
             agentId,
@@ -3238,6 +3309,13 @@ export class AgentRuntime {
             conversationId,
             parentEventId: invokeEvent.id,
             taskMetadata: taskEvent.payload.metadata,
+            // Large outputs are saved and pointed at only when this agent can read them back (#2877).
+            canReadSavedOutputs: hasDocRead || (!toolAllowlist && this.canLoadDocumentsBundle()),
+            // A save the agent cannot read back yet gets doc-read before the model sees the pointer.
+            onOutputSaved: async () => {
+              if (!workingToolDefs) return;
+              this.addDocReadTool(workingToolDefs, 'doc-read could not be loaded for a saved output');
+            },
             liveTurn: turnState.liveTurn,
             ...(turnState.liveTurnGrantId !== undefined ? { liveTurnGrantId: turnState.liveTurnGrantId } : {}),
             delegationGuard,
@@ -3364,10 +3442,12 @@ export class AgentRuntime {
                 const holdsDeclineRetry = delegationGuard.hasDeclined(delegateAgent);
                 result = await executionLayer.invoke(toolCall.name, skillInput, caller, invokeOptions);
                 if (holdsDeclineRetry && result.success) {
-                  const ranFailure = parseDelegateFailureData(result.data);
-                  const ran = parseDelegateSuccessAgent(result.data) !== null
+                  // Read the full result: a large one's `data` is only a head-plus-pointer preview (#2877).
+                  const fullData = result.runtimeData ?? result.data;
+                  const ranFailure = parseDelegateFailureData(fullData);
+                  const ran = parseDelegateSuccessAgent(fullData) !== null
                     || (ranFailure !== null && ranFailure.blocked !== true
-                      && parseDelegateInFlightData(result.data) === null);
+                      && parseDelegateInFlightData(fullData) === null);
                   if (ran) delegationGuard.consumeDeclineRetry(delegateAgent);
                 }
               }
@@ -3378,6 +3458,15 @@ export class AgentRuntime {
             result = await executionLayer.invoke(toolCall.name, skillInput, caller, invokeOptions);
           }
           const durationMs = Date.now() - startTime;
+
+          // A large result reaches the model (and the audit row) as a head-plus-pointer
+          // preview (#2877). Everything below that reads the result (provenance, skill
+          // activation, delegation parsing) reads the full sanitized one.
+          let previewData: { value: unknown } | undefined;
+          if (result.success && result.runtimeData !== undefined) {
+            previewData = { value: result.data };
+            result = { success: true, data: result.runtimeData };
+          }
 
           // An already_in_flight refusal (#1858) did not dispatch: queue its brief for a later
           // wake and stamp whether that worked as `queued`, which the refusal's next_step
@@ -3447,7 +3536,7 @@ export class AgentRuntime {
             agentId,
             conversationId,
             toolName: toolCall.name,
-            result,
+            result: previewData ? { success: true, data: previewData.value } : result,
             durationMs,
             parentEventId: invokeEvent.id,
             routingTaskId,
@@ -3951,7 +4040,10 @@ export class AgentRuntime {
             }
 
             const resultContent = toolResultOverride
-              ?? (typeof result.data === 'string' ? result.data : JSON.stringify(result.data));
+              ?? (() => {
+                const modelData = previewData ? previewData.value : result.data;
+                return typeof modelData === 'string' ? modelData : JSON.stringify(modelData);
+              })();
             // Best effort: a recording failure only means a later contact write is refused
             // and the agent asks again. It must not turn this successful call into an error.
             try {

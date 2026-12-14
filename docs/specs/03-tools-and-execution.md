@@ -316,7 +316,8 @@ Invocation flow:
 
 All skill results are sanitized before being included in the agent's LLM context:
 - Strip any XML/HTML tags that could be interpreted as system instructions
-- Truncate excessively long outputs (default: 200,000 chars) with a `[truncated]` marker
+- Truncate excessively long outputs (default: 200,000 chars) with a `[truncated]` marker. Saved outputs (below) are not cut
+- **Saved outputs (#2877, ADR-075).** For an agent that can call `doc-read`, a successful result of at least `skillOutput.saveThreshold` characters (default 8,000; objects measured as compact JSON, as the model receives them) is saved in full, after sanitizing, as a `tool-output` document under `/scratch/<conversation segment>/tool-output/` ([spec 20](20-agent-document-workspace.md)). A result up to `skillOutput.inlineMaxLength` (default 40,000, and never more than `maxLength`) is returned unchanged. Above it the model gets the first part of the saved text plus the saved path and the line to continue from with `doc-read` `offset`/`limit`; an object result becomes `{ saved_output, head }`. Objects are saved as YAML, so a multi-line string field (a fetched page) keeps its lines, and any saved line over 4,000 characters is wrapped so every part is reachable by line. Elevated tools, failed results and `doc-read`/`doc-search`/`doc-list` are never saved; a large `doc-read` result returns the head of its text with a pointer to the document it read and the body line to continue from. A save that fails or takes more than 500 ms logs a warning and falls back to the `maxLength` cut; the call still succeeds. The saved copy is capped at 5,000,000 characters
 - Redact patterns matching known secret formats (API keys, tokens) using a configurable regex list
 - Error strings are wrapped in a structured format (`<tool_error>...</tool_error>`) to prevent them from being interpreted as instructions
 

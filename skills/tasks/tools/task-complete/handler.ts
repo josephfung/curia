@@ -76,6 +76,9 @@ export class TaskCompleteHandler implements ToolHandler {
           status: completed.status,
           completed_at: toLocalIso(Math.floor(new Date(completed.updatedAt).getTime() / 1000), tz) ?? completed.updatedAt,
           displayTimezone: tz ? formatDisplayTimezone(tz, new Date()) : 'UTC',
+          // Completing a task cancels its open subtasks (#1239). Name them so the agent
+          // sees the side effect now rather than finding the tasks gone later (#2953).
+          cancelled_subtasks: completed.cancelledChildren,
         },
       };
     } catch (err) {

@@ -630,6 +630,11 @@ export interface YamlConfig {
        */
       turn_hold_ms?: number;
       /**
+       * Start the reply's model call when the caller stops speaking, during the
+       * hold; nothing is said or saved until the hold closes (#2831). Absent → true.
+       */
+      speculative_turn_start?: boolean;
+      /**
        * Words a reply's first chunk needs before it goes to TTS at a clause
        * boundary rather than a sentence end (#2831). Absent → VoiceRuntime's default; 0 → off.
        */
@@ -680,10 +685,16 @@ export interface YamlConfig {
     /** Days before a working memory turn expires and is purged by the nightly DreamEngine pass. Default: 30. */
     ttlDays?: number;
     summarization?: {
-      /** Active turn count that triggers a summarization pass. Default: 20. Must be >= 2. */
-      threshold?: number;
-      /** Most-recent turns to retain as active after summarization. Default: 10. Must be < threshold. */
-      keepWindow?: number;
+      /** Estimated tokens of active rows that trigger a summarization pass. Default: 40000. */
+      triggerTokens?: number;
+      /** Estimated tokens of newest rows kept word for word after a pass. Default: 20000. Must be < triggerTokens. */
+      keepTokens?: number;
+      /** Active row count that also triggers a pass. Default: 200. Must be >= 2. */
+      maxActiveRows?: number;
+      /** Removed in #2877 (row-count trigger). Ignored, with a boot warning. */
+      threshold?: unknown;
+      /** Removed in #2877 (row-count trigger). Ignored, with a boot warning. */
+      keepWindow?: unknown;
     };
   };
   documentWorkspace?: {
@@ -710,6 +721,10 @@ export interface YamlConfig {
   skillOutput?: {
     /** Max character length for skill results before truncation. Default: 200_000. */
     maxLength?: number;
+    /** Results at or above this many characters are saved in full to scratch (#2877). Default: 8000. */
+    saveThreshold?: number;
+    /** Most characters returned inline; a saved result above it returns head + pointer. Default: 40000. */
+    inlineMaxLength?: number;
   };
   dispatch?: {
     /** Milliseconds of inactivity before a conversation.checkpoint event is published.
@@ -1317,6 +1332,21 @@ export function loadYamlConfig(configDir: string): YamlConfig {
   if (maxLength !== undefined && (!Number.isInteger(maxLength) || maxLength <= 0)) {
     throw new Error(`skillOutput.maxLength must be a positive integer, got: ${maxLength}`);
   }
+  for (const key of ['saveThreshold', 'inlineMaxLength'] as const) {
+    const value = config.skillOutput?.[key];
+    if (value !== undefined && (!Number.isInteger(value) || value <= 0)) {
+      throw new Error(`skillOutput.${key} must be a positive integer, got: ${value}`);
+    }
+  }
+  // Same defaults as src/skills/saved-output.ts. A save threshold above the inline
+  // limit would return head + pointer for results that were never saved.
+  const effectiveSaveThreshold = config.skillOutput?.saveThreshold ?? 8_000;
+  const effectiveInlineMax = config.skillOutput?.inlineMaxLength ?? 40_000;
+  if (effectiveSaveThreshold > effectiveInlineMax) {
+    throw new Error(
+      `skillOutput.saveThreshold (${effectiveSaveThreshold}) must not exceed inlineMaxLength (${effectiveInlineMax})`,
+    );
+  }
 
   resolveIdentityGateMode(config.filter);
 
@@ -1348,6 +1378,11 @@ export function loadYamlConfig(configDir: string): YamlConfig {
   if (firstClauseMinWords !== undefined
     && (!Number.isInteger(firstClauseMinWords) || (firstClauseMinWords as number) < 0 || (firstClauseMinWords as number) > 50)) {
     throw new Error(`channels.voice.first_clause_min_words must be an integer from 0 to 50, got: ${String(firstClauseMinWords)}`);
+  }
+  // Same local.yaml path (#2831). A string "false" would read as enabled.
+  const speculativeTurnStart: unknown = config.channels?.voice?.speculative_turn_start;
+  if (speculativeTurnStart !== undefined && typeof speculativeTurnStart !== 'boolean') {
+    throw new Error(`channels.voice.speculative_turn_start must be true or false, got: ${String(speculativeTurnStart)}`);
   }
   // Same local.yaml path (#2401). A string "false" would read as enabled.
   const bargeInOnSpeechStart: unknown = config.channels?.voice?.barge_in_on_speech_start;
@@ -1475,24 +1510,24 @@ export function loadYamlConfig(configDir: string): YamlConfig {
     }
 
     if (workingMemory.summarization !== undefined) {
-      const summarizationThreshold = workingMemory.summarization.threshold;
-      if (summarizationThreshold !== undefined && (!Number.isInteger(summarizationThreshold) || summarizationThreshold < 2)) {
-        throw new Error(`workingMemory.summarization.threshold must be an integer >= 2, got: ${summarizationThreshold}`);
-      }
+      const { triggerTokens, keepTokens, maxActiveRows } = workingMemory.summarization;
+      const positiveInt = (name: string, value: number | undefined, min: number): void => {
+        if (value !== undefined && (!Number.isInteger(value) || value < min)) {
+          throw new Error(`workingMemory.summarization.${name} must be an integer >= ${min}, got: ${value}`);
+        }
+      };
+      positiveInt('triggerTokens', triggerTokens, 2);
+      positiveInt('keepTokens', keepTokens, 1);
+      positiveInt('maxActiveRows', maxActiveRows, 2);
 
-      const summarizationKeepWindow = workingMemory.summarization.keepWindow;
-      if (summarizationKeepWindow !== undefined && (!Number.isInteger(summarizationKeepWindow) || summarizationKeepWindow < 1)) {
-        throw new Error(`workingMemory.summarization.keepWindow must be a positive integer, got: ${summarizationKeepWindow}`);
-      }
-
-      // Cross-validate using effective values (same defaults as index.ts bootstrap) so a
-      // config like { keepWindow: 25 } (no explicit threshold) is caught here rather than
-      // silently passing validation and failing at runtime.
-      const effectiveThreshold = summarizationThreshold ?? 20;
-      const effectiveKeepWindow = summarizationKeepWindow ?? 10;
-      if (effectiveKeepWindow >= effectiveThreshold) {
+      // Cross-validate using effective values (same defaults as
+      // DEFAULT_SUMMARIZATION_LIMITS in src/memory/working-memory.ts) so a config
+      // like { keepTokens: 50000 } alone is caught here rather than at runtime.
+      const effectiveTrigger = triggerTokens ?? 40_000;
+      const effectiveKeep = keepTokens ?? 20_000;
+      if (effectiveKeep >= effectiveTrigger) {
         throw new Error(
-          `workingMemory.summarization.keepWindow (${effectiveKeepWindow}) must be less than threshold (${effectiveThreshold})`,
+          `workingMemory.summarization.keepTokens (${effectiveKeep}) must be less than triggerTokens (${effectiveTrigger})`,
         );
       }
     }

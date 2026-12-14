@@ -61,8 +61,10 @@ describeIf('working memory action records (Postgres, #2914)', () => {
       chat: vi.fn().mockResolvedValue({ type: 'text', content: 'They will share a drive later.', usage: { inputTokens: 1, outputTokens: 1 } }),
     };
     const memory = WorkingMemory.createWithPostgres(pool, createLogger('error'), {
-      threshold: 4,
-      keepWindow: 2,
+      // Row-count trigger: tokens stay far under triggerTokens.
+      triggerTokens: 100_000,
+      keepTokens: 50_000,
+      maxActiveRows: 4,
       provider,
       model: 'mock-model',
     });
@@ -75,7 +77,7 @@ describeIf('working memory action records (Postgres, #2914)', () => {
     }, at(1));
     await memory.addTurn(CONVERSATION, AGENT, { role: 'user', content: 'thanks' }, at(2));
     await memory.addTurn(CONVERSATION, AGENT, { role: 'assistant', content: 'Any time.' }, at(3));
-    // Fifth active row crosses the threshold: the oldest three are summarized.
+    // Fifth active row crosses maxActiveRows: the newest two are kept, the oldest three summarized.
     await memory.addTurn(CONVERSATION, AGENT, { role: 'user', content: 'one more thing' }, at(4));
 
     expect(provider.chat).toHaveBeenCalledOnce();
@@ -86,5 +88,55 @@ describeIf('working memory action records (Postgres, #2914)', () => {
       content: `${SUMMARY_ACTIONS_HEADER}\n- created task t1 "Follow up", wake 16:00`,
       actionRecord: true,
     });
+  });
+
+  it('fires the token trigger on emoji-heavy rows that SQL length() undercounts (#2877)', async () => {
+    const provider: LLMProvider = {
+      id: 'mock',
+      chat: vi.fn().mockResolvedValue({ type: 'text', content: 'Summary.', usage: { inputTokens: 1, outputTokens: 1 } }),
+    };
+    const memory = WorkingMemory.createWithPostgres(pool, createLogger('error'), {
+      // Two rows of 1700 chars + 40 emoji: 1018 tokens by UTF-16 length, but 998 by code points.
+      triggerTokens: 1000,
+      keepTokens: 600,
+      maxActiveRows: 200,
+      provider,
+      model: 'mock-model',
+    });
+    const text = 'a'.repeat(1700) + '😀'.repeat(40);
+    const at = (s: number) => ({ createdAt: new Date(Date.UTC(2026, 11, 7, 16, 40, s)) });
+    await memory.addTurn(CONVERSATION, AGENT, { role: 'user', content: text }, at(0));
+    await memory.addTurn(CONVERSATION, AGENT, { role: 'assistant', content: text }, at(1));
+
+    expect(provider.chat).toHaveBeenCalledOnce();
+  });
+
+  it('adds the newest summary to a capped history read, even when older than the cap (#2877)', async () => {
+    const provider: LLMProvider = {
+      id: 'mock',
+      chat: vi.fn().mockResolvedValue({ type: 'text', content: 'Early decision: use plan B.', usage: { inputTokens: 1, outputTokens: 1 } }),
+    };
+    const memory = WorkingMemory.createWithPostgres(pool, createLogger('error'), {
+      triggerTokens: 100_000,
+      keepTokens: 50_000,
+      maxActiveRows: 8,
+      provider,
+      model: 'mock-model',
+    });
+    const at = (s: number) => ({ createdAt: new Date(Date.UTC(2026, 11, 7, 16, 41, s)) });
+    // The 9th row crosses maxActiveRows: the newest 4 are kept, the oldest 5 summarized.
+    for (let i = 0; i < 9; i += 1) {
+      await memory.addTurn(CONVERSATION, AGENT, { role: i % 2 === 0 ? 'user' : 'assistant', content: `turn ${i}` }, at(i));
+    }
+    // Rows added after the pass push the summary out of the newest 2.
+    await memory.addTurn(CONVERSATION, AGENT, { role: 'assistant', content: 'turn 9' }, at(10));
+    await memory.addTurn(CONVERSATION, AGENT, { role: 'user', content: 'turn 10' }, at(11));
+
+    const history = await memory.getHistory(CONVERSATION, AGENT, { maxTurns: 2 });
+    expect(history.map(t => t.content)).toEqual([
+      expect.stringContaining('Early decision: use plan B.'),
+      'turn 9',
+      'turn 10',
+    ]);
   });
 });

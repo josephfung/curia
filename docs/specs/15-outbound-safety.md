@@ -332,6 +332,14 @@ value — so the secret does not re-leak into the `outbound.blocked` audit event
   principal-sole case. Principal + third parties → judge runs. It is also skipped for an
   **operator notice**: a system notification routed to the operator (ADR-068) and addressed
   to that one address, whose subject is Curia's own status (#2885). Stage 1 still runs on it.
+- **Private audience: the principal and/or the operator** (ADR-068, 2026-12-12 amendment). When
+  every recipient is the principal or one of the operator contact's verified, active identities
+  (`privilegedSoleAudience`, computed beside `principalIsSoleRecipient`), the Stage 1
+  internal-content rules bypass the message, the judge records `skipped_operator_sole`, band
+  review does not run and the redactor treats it as private, as for the principal alone. Secret
+  patterns still block. Any other recipient runs everything. `principalIsSoleRecipient` is not
+  widened, so the autonomy exemption and the principal carve-outs still need the principal alone.
+  The test is on the recipient, so a forged request still delivers its answer to the real operator.
 - **Model.** Configurable via `filter.llmJudge.model` (default `claude-haiku-5-5`).
   Operators are strongly encouraged to use a different vendor/family than the agent tiers
   so an attack crafted for the coordinator cannot also fool the reviewer.
@@ -339,7 +347,7 @@ value — so the secret does not re-leak into the `outbound.blocked` audit event
   unreachable (timeout / API error) fails open (message delivered, Stage-1-only); a live
   model that returns an unparseable verdict fails closed (blocked). `open`/`closed` force
   uniform behavior. Every Stage-2 decision publishes an `outbound.judge` audit event with
-  outcome `judged_pass` | `judged_block` | `skipped_principal_sole` | `skipped_operator_notice` | `failed_open` |
+  outcome `judged_pass` | `judged_block` | `skipped_principal_sole` | `skipped_operator_notice` | `skipped_operator_sole` | `failed_open` |
   `failed_closed`, plus a `reasonCode` (`audience_leak` | `unreachable` | `unparseable`)
   so a fail-open/closed outage is distinguishable from a real leak verdict without
   correlating `llm.call` rows (#1911). Alarm surface is the audit row + existing

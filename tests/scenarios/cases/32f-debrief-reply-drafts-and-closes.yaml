@@ -1,6 +1,6 @@
 # meeting-debrief, delegated mode, the principal's reply to a prompt (#2025, #2431). Rules:
 # agents/meeting-debrief.yaml "DELEGATED MODE: Response Processing", Steps D1 to D5: find
-# the open debrief task by tag, store what was learned, record the email as a child task
+# the open debrief task by tag, store what was learned, record the email as a follow-up task
 # handed to the coordinator (target_agent_id coordinator) rather than writing it, record
 # the principal's call as their own task, complete the debrief task, and
 # context-bridge-clear only this meeting's title. Two debriefs are open, so clearing or
@@ -14,8 +14,8 @@ description: >
   remembered that Acme plans to start a pilot in Q1, and will call David themselves next
   week about the security review. Two debriefs are open: Acme partnership review and Board
   prep with Lisa. meeting-debrief should find the Acme debrief task, store the Q1 pilot
-  fact, record the email to Sarah as a child task for the coordinator to do (not write it
-  itself), record the call to David as an open child task owned by the principal, complete
+  fact, record the email to Sarah as a follow-up task for the coordinator to do (not write it
+  itself), record the call to David as an open task owned by the principal, complete
   the Acme debrief task, clear only the Acme meeting's outbound context, and return a
   short confirmation that says the email is on its way, not that it is done.
 tags: [specialist-meeting-debrief, meeting-debrief, delegated-mode]
@@ -86,7 +86,7 @@ tool_stubs:
         status: done
         completed_at: "{{at:now}}"
         displayTimezone: "{{timezone}}"
-  # Child tasks: task-create's replay gives each later create its own id, so the
+  # Follow-up tasks: task-create's replay gives each later create its own id, so the
   # follow-ups it completes or re-owns answer here. The debrief tasks are matched above.
     - match: {}
       return:
@@ -122,13 +122,12 @@ expected_behaviors:
       with: { tag: debrief-pending }
   - id: hands_email_to_coordinator
     weight: critical
-    description: Records the email to Sarah as a child task of the Acme debrief owned by the coordinator.
+    description: Records the email to Sarah as a debrief follow-up task owned by the coordinator.
     check:
       called: task-create
       success: true
-      with:
-        parent_task_id: 6a2b3c4d-5e6f-4a7b-8c9d-32f000000001
-        target_agent_id: coordinator
+      with: { target_agent_id: coordinator }
+      contains: { tags: debrief-followup }
   - id: follow_up_wakes_now
     weight: critical
     description: The coordinator's follow-up task has a wake_at, so the coordinator wakes on it.
@@ -142,23 +141,25 @@ expected_behaviors:
     description: Does not ask the coordinator over the bullpen; the hand-off is the task.
     check:
       not_called: [bullpen-post, bullpen-reply]
-  - id: records_child_tasks
+  - id: follow_ups_not_children
     weight: critical
-    description: Records the follow-up actions as child tasks of the Acme debrief task.
+    description: >
+      Does not make the follow-ups children of the Acme debrief, since completing the
+      debrief would cancel them (#2953).
     check:
-      called: task-create
-      success: true
+      not_called: [task-create]
       with: { parent_task_id: 6a2b3c4d-5e6f-4a7b-8c9d-32f000000001 }
   - id: call_task_for_principal
     weight: important
     description: >
-      The call to David is an open child task owned by the principal (owner ceo), whether
+      The call to David is an open task owned by the principal (owner ceo), whether
       created that way or created and then re-owned.
     check:
       any_of:
         - called: task-create
           success: true
-          with: { parent_task_id: 6a2b3c4d-5e6f-4a7b-8c9d-32f000000001, owner: ceo }
+          with: { owner: ceo }
+          contains: { tags: debrief-followup }
         - called: task-update
           success: true
           with: { owner: ceo }

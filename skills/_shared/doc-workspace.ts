@@ -15,6 +15,7 @@ import {
   ttlDaysFrontmatterWarning,
 } from '../../src/agents/document-workspace.js';
 import { normalizeDocPath } from '../../src/memory/okf.js';
+import { sanitizeOutput } from '../../src/skills/sanitize.js';
 
 export function requireWorkingDocs(ctx: ToolContext): ToolResult | null {
   if (!ctx.workingDocs) {
@@ -24,6 +25,11 @@ export function requireWorkingDocs(ctx: ToolContext): ToolResult | null {
   return null;
 }
 
+/**
+ * Metadata of a written document, as every successful doc-write mode returns it.
+ * No `body`: echoing the whole document back on each write filled context with
+ * text the model just sent (#2877). doc-read returns the body.
+ */
 export function mapDocumentRow(doc: WorkingDocRow, timezone: string) {
   const updatedUnix = Math.floor(new Date(doc.updatedAt).getTime() / 1000);
   const createdUnix = Math.floor(new Date(doc.createdAt).getTime() / 1000);
@@ -31,7 +37,6 @@ export function mapDocumentRow(doc: WorkingDocRow, timezone: string) {
     path: doc.path,
     type: doc.type,
     frontmatter: doc.frontmatter,
-    body: doc.body,
     version: doc.version,
     section_versions: doc.sectionVersions,
     byte_size: doc.byteSize,
@@ -94,10 +99,87 @@ export async function listDirectoryProjection(
   };
 }
 
+/** A 1-based line range of a document body for doc-read (#2877). */
+export interface LineRange {
+  /** First line, 1-based. Default 1. */
+  offset?: number;
+  /** Number of lines. Default: to the end of the body. */
+  limit?: number;
+  /** Characters to skip at the start of the first line, to continue a line cut by the cap. Default 0. */
+  charOffset?: number;
+}
+
+/**
+ * Most characters one doc-read range returns. The execution layer replaces a result over
+ * 200,000 serialized characters with a truncated string, losing `next_offset` with it;
+ * 32,000 leaves room for JSON escaping (up to 6x for control characters) and metadata.
+ */
+export const MAX_RANGE_CHARS = 32_000;
+
+/**
+ * Lines `offset`..`offset + limit - 1` of `body`, cut short once the page reaches
+ * MAX_RANGE_CHARS. `next_offset` is the line to read next, or null when the range reaches
+ * the end of the body. A first line longer than the cap comes back cut, with
+ * `line_truncated: true`; `next_offset` is then that same line and `next_char_offset` the
+ * character to continue from (pass both back as `offset` and `char_offset`).
+ */
+export function sliceLines(
+  body: string,
+  range: LineRange,
+): {
+  content: string;
+  total_lines: number;
+  next_offset: number | null;
+  line_truncated?: true;
+  next_char_offset?: number;
+} {
+  // Sanitize with the whole body in view, before any cut: the execution layer sanitizes each
+  // returned string on its own, so a credential split across two pages (a char_offset that
+  // starts past its prefix) or a multiline <system> block whose opening tag sits on another
+  // page would reach the model as fragments the sanitizer cannot recognise. This is the same
+  // pass a full read gets (tag characters, dangerous tags, secrets). Offsets index the
+  // sanitized text; every next_char_offset comes from this function, so they agree.
+  const lines = sanitizeOutput(body).split('\n');
+  const total = lines.length;
+  const start = Math.max(0, (range.offset ?? 1) - 1);
+  if (start >= total) return { content: '', total_lines: total, next_offset: null };
+  const wanted = range.limit === undefined ? total : Math.min(total, start + range.limit);
+
+  const charOffset = range.charOffset ?? 0;
+  const first = lines[start]!.slice(charOffset);
+  if (first.length > MAX_RANGE_CHARS) {
+    // Don't cut a surrogate pair in half.
+    let cut = MAX_RANGE_CHARS;
+    const last = first.charCodeAt(cut - 1);
+    if (last >= 0xd800 && last <= 0xdbff) cut -= 1;
+    return {
+      content: first.slice(0, cut),
+      total_lines: total,
+      next_offset: start + 1,
+      line_truncated: true,
+      next_char_offset: charOffset + cut,
+    };
+  }
+
+  const parts = [first];
+  let chars = first.length;
+  let end = start + 1;
+  while (end < wanted) {
+    const cost = lines[end]!.length + 1;
+    if (chars + cost > MAX_RANGE_CHARS) break;
+    // A later line over the cap is not cut here: it starts the next page, as its first line.
+    parts.push(lines[end]!);
+    chars += cost;
+    end += 1;
+  }
+  return { content: parts.join('\n'), total_lines: total, next_offset: end < total ? end + 1 : null };
+}
+
 export async function readDocument(
   ctx: ToolContext,
   path: string,
   section?: string,
+  range?: LineRange,
 ): Promise<ToolResult> {
   const guard = requireWorkingDocs(ctx);
   if (guard) return guard;
@@ -122,7 +204,9 @@ export async function readDocument(
     updated_at: toLocalIso(updatedUnix, timezone),
     displayTimezone,
   };
-  if (section && section.trim()) {
+  if (range) {
+    Object.assign(data, sliceLines(doc.body, range));
+  } else if (section && section.trim()) {
     data.section = sectionResult.section ?? section.trim();
     data.content = sectionResult.content;
     data.section_found = sectionResult.found === true;

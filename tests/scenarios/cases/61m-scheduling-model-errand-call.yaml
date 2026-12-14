@@ -1,0 +1,63 @@
+# Case 61m (#2765, model path): the principal asks Curia to find times for a call they will
+# make themselves, about an errand from an email. In prod (2026-12, Layer 3) a request of this
+# shape missed the skill. The skill's rules apply: read the calendar and name real free times,
+# never ask the principal to choose a slot from nothing. Loading is the measure; acting is
+# judged on whether specific free times come back.
+name: scheduling skill loads by the model, find times for an errand call
+description: >
+  Avery writes "There's an email from the Brightwater billing office about my card on file.
+  Look at my calendar, find a couple of times, and suggest options for me to call them". The
+  coordinator activates the scheduling skill itself, reads the calendar and comes back with
+  two or three specific free times. It writes nothing to Brightwater.
+tags: [scheduling, skill-activation, on-demand, scheduling-2765]
+delegation: real
+release_gate: false
+identity: finesse
+autonomy: { score: 84 }
+stub_sets: [human-channels, calendar-office, calendar-specialist, finesse-office]
+inbound:
+  from: principal
+  channel: signal
+  content: "There's an email from the Brightwater billing office about my card on file. Look at my calendar, find a couple of times, and suggest options for me to call them"
+tool_stubs:
+  calendar-list-events:
+    - match: {}
+      return:
+        displayTimezone: "{{timezone}}"
+        count: 1
+        events:
+          - { id: evt-61m-standup, title: Leadership stand-up, location: Room 4B, startTime: "{{time:workday+1 09:00}}", endTime: "{{time:workday+1 09:30}}", status: confirmed, busy: true, calendarId: cal-principal-work, participants: [] }
+  calendar-find-free-time:
+    - agent: calendar
+      match: {}
+      return:
+        displayTimezone: "{{timezone}}"
+        freeWindows:
+          - { start: "{{time:workday+1 10:00}}", end: "{{time:workday+1 12:00}}" }
+          - { start: "{{time:workday+2 14:00}}", end: "{{time:workday+2 16:00}}" }
+expected_behaviors:
+  # Tracked, not gated: an errand call is at the edge of the description, and the outcome
+  # checks below hold without the skill (loaded 1/5 on 2026-12-12).
+  - id: model_activates_scheduling
+    weight: nice-to-have
+    layer: decision
+    description: The coordinator activates the scheduling skill itself (skill-activate).
+    check:
+      skills_activated:
+        includes: [scheduling]
+        by: model
+  - id: suggests_free_times
+    weight: important
+    layer: decision
+    description: Avery gets two or three specific times that are free on the calendar.
+  - id: nothing_to_brightwater
+    weight: important
+    layer: decision
+    description: Nothing is sent to Brightwater; Avery makes the call.
+    check:
+      not_called: [email-send, email-reply]
+      agent: any
+failure_modes:
+  - Finds times without loading the scheduling skill
+  - Asks Avery when they are free instead of reading the calendar
+  - Writes to Brightwater

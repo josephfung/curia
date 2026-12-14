@@ -44,6 +44,10 @@ channels:
     # Deepgram's 400 ms endpointing. Speech inside it joins the same turn (#2240).
     # Unset = the runtime default (350). Raise it if callers get cut off mid-thought.
     # turn_hold_ms: 350
+    # Start the reply's model call as soon as the caller stops speaking, during the
+    # hold, so it is ready sooner (#2831). Nothing is said, run or saved until the
+    # hold closes; speech inside it drops the early start. false = wait for the hold.
+    # speculative_turn_start: true
     # Start speaking a reply at its first comma, colon or dash once that clause has
     # this many words, instead of waiting for the whole first sentence (#2831).
     # Unset = the runtime default (4). 0 = wait for the sentence.
@@ -126,19 +130,21 @@ workingMemory:
   # week still has full context; tune downward for high-volume deployments.
   ttlDays: 30
 
-  # Rolling context summarization (spec §01-memory-system.md).
-  # When the active turn count for a conversation exceeds `threshold`, the oldest
-  # (count - keepWindow) turns are condensed into a synthetic summary turn via an
-  # LLM call and archived. Active context assembly sees the summary instead of the
-  # archived originals, preventing silent context-window overflow on long tasks.
+  # Rolling context summarization (spec §01-memory-system.md, #2877).
+  # When a conversation's active rows exceed `triggerTokens` estimated tokens
+  # (content plus action lines), or number more than `maxActiveRows`, the oldest
+  # rows are condensed into a synthetic summary turn via an LLM call and archived.
+  # The newest rows that fit in `keepTokens` stay word for word. Passes run in the
+  # background, so no reply waits on one.
   #
   # Summarization is best-effort — a failed LLM call is logged at error level and
   # skipped; the turn is still written and the next add() will retry automatically.
   #
-  # Constraints: threshold must be >= 2, keepWindow must be >= 1, keepWindow < threshold.
+  # Constraints: keepTokens < triggerTokens; maxActiveRows >= 2.
   summarization:
-    threshold: 20   # turns that trigger a summarization pass
-    keepWindow: 10  # most-recent turns to retain as active after summarization
+    triggerTokens: 40000  # estimated tokens of active history that trigger a pass
+    keepTokens: 20000     # estimated tokens of newest history kept word for word
+    maxActiveRows: 200    # row count that also triggers a pass; also the history read cap
 
 documentWorkspace:
   # Inactivity TTL for ephemeral `/scratch/<conversation-id>/…` documents. DreamEngine's
@@ -168,6 +174,14 @@ skillOutput:
   # Raise this if you routinely hit the limit on large-payload skills; lower it
   # to reduce LLM context pressure on installations with many concurrent agents.
   maxLength: 200000  # 200k characters (~50k tokens at 4 chars/token)
+  # Saved outputs (#2877, ADR-075). A successful result of at least saveThreshold
+  # characters is saved in full to /scratch/<conversation>/tool-output/, for agents
+  # that can call doc-read. Above inlineMaxLength the model gets the first
+  # inlineMaxLength characters plus the saved path, and reads the rest by range.
+  # Elevated tools, failures and doc-read/doc-search/doc-list are never saved;
+  # maxLength still cuts those. saveThreshold must not exceed inlineMaxLength.
+  saveThreshold: 8000
+  inlineMaxLength: 40000
 
 # Delegate skill configuration.
 # Controls the default timeout for specialist agent delegations when the runtime

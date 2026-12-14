@@ -4,7 +4,7 @@
 // principal's above all) are not an agent's to remove: see structuralContactRefusal.
 
 import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skills/types.js';
-import { structuralContactRefusal } from '../../../../src/skills/_shared/structural-contact-guard.js';
+import { contactAddressRefusal } from '../../../../src/skills/_shared/structural-contact-guard.js';
 
 export class ContactUnlinkIdentityHandler implements ToolHandler {
   async execute(ctx: ToolContext): Promise<ToolResult> {
@@ -31,7 +31,8 @@ export class ContactUnlinkIdentityHandler implements ToolHandler {
       }
       // Before the ownership check, so nothing about a structural contact's identities
       // is reported back (#2041).
-      const structural = structuralContactRefusal(
+      const structural = await contactAddressRefusal(
+        ctx.contactService,
         contactData.contact,
         'Nothing was changed.',
         ctx.log,

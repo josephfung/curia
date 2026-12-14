@@ -30,6 +30,7 @@ import numpy as np
 import samplerate
 from fastapi import FastAPI, HTTPException, Request, WebSocket
 from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.websockets import WebSocketDisconnect, WebSocketState
 
 from decode import DecodeError, decode_to_pcm
 from download import read_ready
@@ -47,6 +48,7 @@ from limits import (
     STT_THREADS,
     VAD_THRESHOLD,
 )
+from outbox import forward_events
 from progress import read_progress
 from voices import CURATED_VOICES, UnknownVoice, resolve_voice
 
@@ -486,14 +488,12 @@ async def stt_socket(socket: WebSocket) -> None:
     def emit(event: dict[str, Any]) -> None:
         loop.call_soon_threadsafe(outgoing.put_nowait, event)
 
-    async def send() -> None:
-        while True:
-            event = await outgoing.get()
-            if event is None:
-                return
-            await socket.send_json(event)
+    def client_gone() -> bool:
+        return socket.client_state == WebSocketState.DISCONNECTED
 
-    sender = asyncio.create_task(send())
+    sender = asyncio.create_task(
+        forward_events(outgoing, socket.send_json, client_gone, WebSocketDisconnect)
+    )
     stop = threading.Event()
     worker = threading.Thread(target=_stt_worker, args=(inbox, emit, rate, stop), daemon=True)
     worker.start()

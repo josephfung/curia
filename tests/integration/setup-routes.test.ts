@@ -20,6 +20,7 @@ import pg from 'pg';
 import { setupRoutes } from '../../src/channels/http/routes/setup.js';
 import { createLogger, createSilentLogger } from '../../src/logger.js';
 import { ContactService } from '../../src/contacts/contact-service.js';
+import { createOperatorContactPort } from '../../src/contacts/operator-contact.js';
 import { EntityMemory } from '../../src/memory/entity-memory.js';
 import { KnowledgeGraphStore } from '../../src/memory/knowledge-graph.js';
 import { EmbeddingService } from '../../src/memory/embedding.js';
@@ -29,7 +30,7 @@ import {
   readSetupState,
   SetupSettingsError,
   updateSetupState,
-  type SetupWriteOptions,
+  type SetupStateWriteOptions,
 } from '../../src/setup/setup-settings.js';
 import type { SetupChecklist } from '../../src/setup/checklist.js';
 import { requireCuriaTestDatabase } from './require-test-db.js';
@@ -132,6 +133,7 @@ describeIf('/api/setup/* routes', () => {
         scheduleProcessExit,
         contactService,
         entityMemory,
+        operators: createOperatorContactPort({ contacts: contactService, enable: async () => undefined, logger }),
       });
       await app.ready();
       return app;
@@ -930,7 +932,22 @@ describeIf('/api/setup/* routes', () => {
   describe('Setup page state', () => {
     let app: FastifyInstance;
     let checklist: SetupChecklist = { setupFor: 'self', tasks: [], setupComplete: false, missing: ['email'] };
-    const TEST_WRITE: SetupWriteOptions = { updatedBy: 'integration-test', logger };
+    // Built on first use: `pool` is assigned in the outer beforeAll, after this block is defined.
+    let setupContacts: ContactService | undefined;
+    const contacts = () => (setupContacts ??= ContactService.createWithPostgres(pool, undefined, logger));
+    const TEST_WRITE: SetupStateWriteOptions = {
+      updatedBy: 'integration-test',
+      logger,
+      operators: {
+        link: (input) => createOperatorContactPort({ contacts: contacts(), enable: async () => undefined, logger }).link(input),
+        enableDiagnostics: async () => undefined,
+      },
+    };
+    // Setup links the operator to a contact: remove the ones these tests create.
+    const deleteOperatorContacts = () => pool.query(
+      `DELETE FROM contacts WHERE system_role IS NULL AND id IN (
+         SELECT contact_id FROM contact_channel_identities WHERE channel = 'email' AND channel_identifier = 'sam@example.com')`,
+    );
     let savedSettings: Array<Record<string, unknown>> = [];
     let savedThread: string | undefined;
     // web-thread.test.ts reads the same rows (#2358, #2709): one suite at a time.
@@ -955,15 +972,17 @@ describeIf('/api/setup/* routes', () => {
         setupRequiredAtBoot: false,
         bootStartedAt: bootStartedAtNormalMode,
         scheduleProcessExit: () => {},
-        contactService: ContactService.createWithPostgres(pool, undefined, logger),
+        contactService: contacts(),
         entityMemory: undefined,
         setupChecklist: async () => checklist,
+        operators: TEST_WRITE.operators,
       });
       await app.ready();
     });
 
     beforeEach(async () => {
       await pool.query('DELETE FROM settings WHERE key = ANY($1::text[])', [SETUP_SETTING_KEYS]);
+      await deleteOperatorContacts();
       checklist = { setupFor: 'self', tasks: [], setupComplete: false, missing: ['email'] };
     });
 
@@ -971,6 +990,7 @@ describeIf('/api/setup/* routes', () => {
       try {
         await app.close();
         await pool.query('DELETE FROM settings WHERE key = ANY($1::text[])', [SETUP_SETTING_KEYS]);
+        await deleteOperatorContacts();
         await pool.query('DELETE FROM web_thread WHERE id = 1');
         if (savedThread) await pool.query('INSERT INTO web_thread (id, conversation_id) VALUES (1, $1)', [savedThread]);
         for (const row of savedSettings) {
@@ -982,6 +1002,19 @@ describeIf('/api/setup/* routes', () => {
       } finally {
         await unlock?.();
       }
+    });
+
+    it('links the operator to a contact and stores only the reference (operator conversations design §1)', async () => {
+      const state = await updateSetupState(
+        pool,
+        { setupFor: 'other', operatorName: 'Sam', operatorEmail: 'sam@example.com' },
+        TEST_WRITE,
+      );
+      const stored = await pool.query<{ value: unknown }>(`SELECT value FROM settings WHERE key = 'operator'`);
+      expect(stored.rows[0]?.value).toEqual({ contactId: state.operatorContactId });
+      const contact = await pool.query<{ tier: string }>('SELECT tier FROM contacts WHERE id = $1', [state.operatorContactId]);
+      expect(contact.rows[0]?.tier).toBe('known');
+      expect(state).toMatchObject({ setupFor: 'other', operatorName: 'Sam', operatorEmail: 'sam@example.com' });
     });
 
     it('the first save creates both keys, and a later save never moves the phase', async () => {

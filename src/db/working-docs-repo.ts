@@ -75,6 +75,12 @@ export interface CreateWorkingDocParams {
   taskId?: string | null;
   conversationId?: string;
   agentId?: string;
+  /**
+   * Skip backlink extraction (#2877). Saved tool outputs are copies of text someone
+   * else wrote, not notes: their links are not workspace links, and one insert per
+   * link would let a large output hold a connection for minutes.
+   */
+  skipLinks?: boolean;
 }
 
 export interface UpdateWorkingDocParams {
@@ -298,7 +304,7 @@ export class WorkingDocsRepo {
     const body = params.body ?? '';
     const frontmatter = stripTypeFromFrontmatter(params.frontmatter);
     const byteSize = okfByteSize({ type: params.type, frontmatter, body });
-    const links = extractLinks(path, body);
+    const links = params.skipLinks ? [] : extractLinks(path, body);
 
     const client = await this.pool.connect();
     try {
@@ -670,6 +676,34 @@ export class WorkingDocsRepo {
       [pattern],
     );
     return rows.map(mapRow);
+  }
+
+  /**
+   * Newest live documents of one `type` under a prefix, without their bodies (#2877):
+   * the saved-outputs block reads only path, frontmatter and time, every turn.
+   */
+  async listRecentMetadataByPrefix(
+    prefix: string,
+    type: string,
+    limit: number,
+  ): Promise<Array<{ path: string; frontmatter: Record<string, unknown>; createdAt: string }>> {
+    const normalized = normalizeDocPath(prefix);
+    const pattern = `${escapeLikePattern(normalized)}%`;
+    const { rows } = await this.pool.query<{ path: string; frontmatter: Record<string, unknown> | null; created_at: Date | string }>(
+      `SELECT path, frontmatter, created_at
+       FROM working_documents
+       WHERE path LIKE $1 ESCAPE '\\'
+         AND type = $2
+         AND archived_at IS NULL
+       ORDER BY created_at DESC
+       LIMIT $3`,
+      [pattern, type, limit],
+    );
+    return rows.map((row) => ({
+      path: row.path,
+      frontmatter: row.frontmatter ?? {},
+      createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at),
+    }));
   }
 
   /** Live documents associated with a task via `task_id` (#1819 placement ownership). */

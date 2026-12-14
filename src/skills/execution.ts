@@ -37,6 +37,16 @@ import type { SkillRegistry } from './skill-registry.js';
 import { unifiedToolSearch, resolveSkillActivation } from './skill-activation.js';
 import { sanitizeOutput, sanitizeObjectOutput } from './sanitize.js';
 import {
+  DEFAULT_INLINE_MAX_LENGTH,
+  DEFAULT_SAVE_THRESHOLD,
+  DOCUMENT_READ_TOOLS,
+  documentHeadWithPointer,
+  objectHeadWithPointer,
+  saveToolOutput,
+  savedForm,
+  stringHeadWithPointer,
+} from './saved-output.js';
+import {
   isHumanReplySkill,
   ORIGIN_TURN_OWNS_REPLY_ERROR,
   ORIGIN_TURN_OWNS_REPLY_KEY,
@@ -296,6 +306,13 @@ export interface InvokeOptions {
   parentEventId?: string;
   /** Task-level metadata forwarded from the agent.task event payload. */
   taskMetadata?: Record<string, unknown>;
+  /**
+   * True when the calling agent can call doc-read this turn (#2877). Only then are large
+   * outputs saved and returned as head + pointer; otherwise the plain size cut applies.
+   */
+  canReadSavedOutputs?: boolean;
+  /** Awaited once a large output is saved, before its pointer is returned (#2877). */
+  onOutputSaved?: () => Promise<void>;
   /** Live-principal-turn signal (#1126) — forwarded from agent.task.payload.liveTurn, distinct
    *  from taskMetadata so it can never be swept into a persisted row. The elevated-skill gate
    *  requires it (plus principal lineage). Stamped only on fresh principal inbounds and forwarded
@@ -467,6 +484,8 @@ export class ExecutionLayer {
   private selfEmails: readonly string[];
   /** Max character length for sanitized skill output before truncation. */
   private skillOutputMaxLength: number;
+  private skillOutputSaveThreshold: number;
+  private skillOutputInlineMaxLength: number;
   /** Configurable fallback timeout for the delegate skill when no timeout_ms is supplied. */
   private defaultDelegateTimeoutMs?: number;
   /** Secret-capture minter — injected post-construction via setSecretCaptureService()
@@ -555,6 +574,10 @@ export class ExecutionLayer {
     /** Every owned mailbox address. When omitted, falls back to `[selfEmail]`. */
     selfEmails?: readonly string[];
     skillOutputMaxLength?: number;
+    /** skillOutput.saveThreshold (#2877). */
+    skillOutputSaveThreshold?: number;
+    /** skillOutput.inlineMaxLength (#2877). */
+    skillOutputInlineMaxLength?: number;
     defaultDelegateTimeoutMs?: number;
     appOrigin?: string;
     httpPort?: number;
@@ -619,6 +642,8 @@ export class ExecutionLayer {
     this.selfEmails = options?.selfEmails
       ?? (options?.selfEmail ? [options.selfEmail] : []);
     this.skillOutputMaxLength = options?.skillOutputMaxLength ?? DEFAULT_SKILL_OUTPUT_MAX_LENGTH;
+    this.skillOutputSaveThreshold = options?.skillOutputSaveThreshold ?? DEFAULT_SAVE_THRESHOLD;
+    this.skillOutputInlineMaxLength = options?.skillOutputInlineMaxLength ?? DEFAULT_INLINE_MAX_LENGTH;
     this.defaultDelegateTimeoutMs = options?.defaultDelegateTimeoutMs;
     this.appOrigin = options?.appOrigin;
     this.httpPort = options?.httpPort;
@@ -921,6 +946,150 @@ export class ExecutionLayer {
   /** Inject the deep-dive service after construction (#2362), alongside the onboarding service. */
   setDeepDiveService(svc: Pick<import('../onboarding/deep-dive/service.js').DeepDiveService, 'startOnce'>): void {
     this.deepDiveService = svc;
+  }
+
+  /**
+   * Sanitize a successful result and fit it for the model (#2877, ADR-075).
+   *
+   * For an agent that can call doc-read, a result of at least `saveThreshold` characters
+   * is saved in full to the conversation's scratch folder; above `inlineMaxLength` the
+   * model gets its head plus a pointer. A large doc-read result points at the document it
+   * read instead. Elevated tools, the other document readers, agents without doc-read and
+   * a failed or slow save keep the plain size cut ({@link capOutput}).
+   */
+  private async shapeSuccessOutput(
+    toolName: string,
+    elevated: boolean,
+    input: unknown,
+    data: unknown,
+    skipSecretRedaction: boolean,
+    options: InvokeOptions | undefined,
+    log: Logger,
+    /** Receives the full sanitized result when the return value is a preview of it. */
+    full: { data?: unknown },
+  ): Promise<unknown> {
+    const isDocRead = toolName === 'doc-read';
+    const saveEligible = options?.canReadSavedOutputs === true
+      && this.workingDocsRepo !== undefined
+      && typeof options.conversationId === 'string'
+      && options.conversationId.length > 0
+      && !elevated
+      // Output that opted out of secret redaction (secret-capture's one-time link) is never stored.
+      && !skipSecretRedaction
+      && !DOCUMENT_READ_TOOLS.has(toolName);
+    if (!saveEligible && !isDocRead) return this.capOutput(toolName, data, skipSecretRedaction, log);
+
+    // Full sanitized output, uncut.
+    const isString = typeof data === 'string';
+    const sanitized = isString
+      ? sanitizeOutput(data, { skipSecretRedaction })
+      : sanitizeObjectOutput(data, { skipSecretRedaction });
+    // Size as the model would receive it. maxLength still bounds what is inlined.
+    const inline = isString ? sanitized as string : JSON.stringify(sanitized);
+    const inlineMax = Math.min(this.skillOutputInlineMaxLength, this.skillOutputMaxLength);
+
+    if (isDocRead) {
+      if (inline.length <= inlineMax) return sanitized;
+      const fields = (sanitized !== null && typeof sanitized === 'object' ? sanitized : {}) as Record<string, unknown>;
+      // A whole-body read repeats the body in `okf`; without that copy the document may fit,
+      // and the agent keeps the `version` doc-write needs.
+      if (typeof fields['body'] === 'string' && 'okf' in fields) {
+        const lean = { ...fields };
+        delete lean['okf'];
+        if (JSON.stringify(lean).length <= inlineMax) return lean;
+      }
+      const inputOffset = (input as { offset?: unknown } | null)?.offset;
+      full.data = sanitized;
+      return documentHeadWithPointer(fields, typeof inputOffset === 'number' ? inputOffset : undefined, inlineMax, this.skillOutputMaxLength);
+    }
+
+    // Below the threshold nothing is saved, and maxLength must still cap what is inlined.
+    if (inline.length < this.skillOutputSaveThreshold) {
+      return inline.length <= this.skillOutputMaxLength
+        ? sanitized
+        : this.capOutput(toolName, data, skipSecretRedaction, log);
+    }
+
+    // The saved copy (and its label, which comes from the input) is readable by every agent in
+    // the conversation, so a tracked sign-in code is masked in it like in documents (ADR-050).
+    // The live result the runtime uses stays unscrubbed so the authorized sign-in still works.
+    const tracker = this.verification?.tracker;
+    // Scrub the value before it is serialized: the tracker needs a code's boundaries intact, and
+    // YAML escaping (`\n482913`) or line wrapping would hide or split a code in the finished text.
+    const saved = savedForm(
+      tracker ? (isString ? tracker.scrubText(sanitized as string) : tracker.scrubDeep(sanitized)) : sanitized,
+      isString,
+    );
+    const savedInput = tracker ? tracker.scrubDeep(input) : input;
+    let ref: Awaited<ReturnType<typeof saveToolOutput>>;
+    try {
+      ref = await saveToolOutput({
+        repo: this.workingDocsRepo!,
+        conversationId: options!.conversationId!,
+        toolName,
+        input: savedInput,
+        saved,
+        ...(options?.taskEventId ? { taskEventId: options.taskEventId } : {}),
+        ...(options?.agentId ? { agentId: options.agentId } : {}),
+        logger: log,
+      });
+    } catch (err) {
+      log.warn(
+        { err, toolName, conversationId: options?.conversationId, outputLength: inline.length },
+        'Saving a large tool output failed — falling back to the size cut',
+      );
+      return this.capOutput(toolName, data, skipSecretRedaction, log);
+    }
+    await options?.onOutputSaved?.();
+    if (inline.length <= inlineMax) return sanitized;
+    if (isString) return stringHeadWithPointer(saved.text, ref, inlineMax);
+    full.data = sanitized;
+    return objectHeadWithPointer(saved.text, ref, inlineMax, sanitized, this.skillOutputMaxLength, saved.format);
+  }
+
+  /**
+   * Sanitize a successful result and cut it to skillOutput.maxLength: the behavior for
+   * results that are not saved. Strips dangerous tags, redacts secrets (unless the
+   * manifest opts out, e.g. secret-capture's one-time link) and truncates.
+   */
+  private capOutput(toolName: string, data: unknown, skipSecretRedaction: boolean, log: Logger): unknown {
+    if (typeof data === 'string') {
+      const sanitized = sanitizeOutput(data, { maxLength: this.skillOutputMaxLength, skipSecretRedaction });
+      // Check the original length — post-sanitize length includes the suffix so >=
+      // would fire a false positive when output is exactly skillOutputMaxLength chars.
+      if (data.length > this.skillOutputMaxLength) {
+        log.warn({ toolName, outputLength: data.length }, 'Skill output truncated to configured limit');
+      }
+      return sanitized;
+    }
+    // Sanitize structurally: walk the object and apply tag-stripping + secret
+    // redaction to each string leaf. JSON structure is never exposed to the HTML
+    // stripper, so it cannot be corrupted. No stringify→parse round-trip needed.
+    // Any unexpected throw is caught by invoke()'s try/catch and returned as
+    // { success: false } — correct behavior that stops agent retry loops.
+    const sanitizedData = sanitizeObjectOutput(data, {
+      maxLength: this.skillOutputMaxLength,
+      skipSecretRedaction,
+    });
+    // Enforce an AGGREGATE size cap, not just per-leaf. sanitizeObjectOutput bounds
+    // every string leaf to skillOutputMaxLength, but a result with many leaves or
+    // array elements (e.g. scheduler-list over a large jobs table) can still serialize
+    // far larger than the limit. Left unbounded, that payload becomes a single oversized
+    // tool_result and overflows the next LLM call's context window — the provider rejects
+    // it with a non-retryable 400 (VALIDATION_ERROR) and the agent falls back to the
+    // generic "unable to process" message. (#1487)
+    const serialized = JSON.stringify(sanitizedData);
+    if (serialized.length > this.skillOutputMaxLength) {
+      log.warn(
+        { toolName, outputLength: serialized.length, limit: this.skillOutputMaxLength },
+        'Object tool output exceeded size limit — truncating to protect the LLM context window',
+      );
+      // Last-resort fallback: collapse to a bounded string form. Structure is lost,
+      // but a truncated, clearly-marked payload is safe to feed back to the model —
+      // an unbounded one is not.
+      return serialized.slice(0, this.skillOutputMaxLength) + OBJECT_OUTPUT_TRUNCATED_MARKER;
+    }
+    return sanitizedData;
   }
 
   /**
@@ -2618,6 +2787,7 @@ export class ExecutionLayer {
             return {
               success: false,
               error: this.wrapSkillError(gateAError),
+              gate: 'autonomy',
             };
           }
 
@@ -2650,6 +2820,7 @@ export class ExecutionLayer {
             return {
               success: false,
               error: this.wrapSkillError(gateBError),
+              gate: 'autonomy',
             };
           }
 
@@ -3581,47 +3752,19 @@ export class ExecutionLayer {
       // scrub (e.g. secret-capture, whose one-time link contains a high-entropy token that
       // would otherwise be falsely redacted). Tag-stripping and truncation still apply.
       const skipSecretRedaction = manifest.skip_secret_redaction === true;
-      if (result.success && typeof result.data === 'string') {
-        const sanitized = sanitizeOutput(result.data, { maxLength: this.skillOutputMaxLength, skipSecretRedaction });
-        // Check the original length — post-sanitize length includes the suffix so >=
-        // would fire a false positive when output is exactly skillOutputMaxLength chars.
-        if (result.data.length > this.skillOutputMaxLength) {
-          skillLogger.warn({ toolName, outputLength: result.data.length }, 'Skill output truncated to configured limit');
-        }
-        return { success: true, data: sanitized };
-      } else if (result.success && result.data !== null && result.data !== undefined) {
-        // Sanitize structurally: walk the object and apply tag-stripping + secret
-        // redaction to each string leaf. JSON structure is never exposed to the HTML
-        // stripper, so it cannot be corrupted. No stringify→parse round-trip needed.
-        // Any unexpected throw is caught by the outer try/catch and returned as
-        // { success: false } — correct behavior that stops agent retry loops.
-        const sanitizedData = sanitizeObjectOutput(result.data, {
-          maxLength: this.skillOutputMaxLength,
+      if (result.success && (typeof result.data === 'string' || (result.data !== null && result.data !== undefined))) {
+        const full: { data?: unknown } = {};
+        const data = await this.shapeSuccessOutput(
+          toolName,
+          manifest.sensitivity === 'elevated',
+          input,
+          result.data,
           skipSecretRedaction,
-        });
-        // Enforce an AGGREGATE size cap, not just per-leaf. sanitizeObjectOutput bounds
-        // every string leaf to skillOutputMaxLength, but a result with many leaves or
-        // array elements (e.g. scheduler-list over a large jobs table) can still serialize
-        // far larger than the limit. Left unbounded, that payload becomes a single oversized
-        // tool_result and overflows the next LLM call's context window — the provider rejects
-        // it with a non-retryable 400 (VALIDATION_ERROR) and the agent falls back to the
-        // generic "unable to process" message. String outputs are hard-capped above; object
-        // outputs must be too. (#1487)
-        const serialized = JSON.stringify(sanitizedData);
-        if (serialized.length > this.skillOutputMaxLength) {
-          skillLogger.warn(
-            { toolName, outputLength: serialized.length, limit: this.skillOutputMaxLength },
-            'Object tool output exceeded size limit — truncating to protect the LLM context window',
-          );
-          // Last-resort fallback: collapse to a bounded string form. Structure is lost,
-          // but a truncated, clearly-marked payload is safe to feed back to the model —
-          // an unbounded one is not. Tools that can legitimately return large results
-          // should page or trim at the source (see scheduler-list) so this never fires.
-          const truncated =
-            serialized.slice(0, this.skillOutputMaxLength) + OBJECT_OUTPUT_TRUNCATED_MARKER;
-          return { success: true, data: truncated };
-        }
-        return { success: true, data: sanitizedData };
+          options,
+          skillLogger,
+          full,
+        );
+        return { success: true, data, ...(full.data !== undefined ? { runtimeData: full.data } : {}) };
       }
 
       // Handler returned { success: false, error } directly (did not throw).

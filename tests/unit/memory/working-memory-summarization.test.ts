@@ -14,7 +14,12 @@
  *   - Failed LLM call: skips summarization without aborting the agent turn
  */
 import { describe, it, expect, vi, type MockedFunction } from 'vitest';
-import { WorkingMemory, type SummarizationConfig } from '../../../src/memory/working-memory.js';
+import {
+  WorkingMemory,
+  selectRowsToArchive,
+  staleSummarizationKeys,
+  type SummarizationConfig,
+} from '../../../src/memory/working-memory.js';
 import { LLM_FAILURE_TURN_CONTENT, LLM_FAILURE_USER_MESSAGE } from '../../../src/memory/llm-failure-turn.js';
 import type { LLMProvider } from '../../../src/agents/llm/provider.js';
 import type { DbPool } from '../../../src/db/connection.js';
@@ -30,9 +35,19 @@ type QueryResult<T> = { rows: T[] };
  * Builds a mock pg.Pool that routes `pool.query()` calls to the supplied handler,
  * and provides a mock client for transaction use via `pool.connect()`.
  */
+/** The summarizer's size pre-check, reported over both triggers unless a test answers it. */
+const OVER_TRIGGER_SIZE = { rows: [{ n: '1000', chars: '1000000' }] };
+
 function buildMockPool(
-  queryHandler: (sql: string, params?: unknown[]) => QueryResult<unknown>,
+  handler: (sql: string, params?: unknown[]) => QueryResult<unknown>,
 ): DbPool {
+  const queryHandler = (sql: string, params?: unknown[]): QueryResult<unknown> => {
+    const result = handler(sql, params);
+    if (sql.replace(/\s+/g, ' ').trim().startsWith('SELECT COUNT(*) AS n') && result.rows.length === 0) {
+      return OVER_TRIGGER_SIZE;
+    }
+    return result;
+  };
   // Mock client used inside transactions (BEGIN/COMMIT/ROLLBACK + DML)
   const mockClient = {
     query: vi.fn().mockImplementation((sql: string, params?: unknown[]) =>
@@ -76,15 +91,23 @@ describe('WorkingMemory — context summarization', () => {
 
   const makeId = (i: number) => `00000000-0000-0000-0000-${String(i).padStart(12, '0')}`;
 
+  /** Limits small enough that any two rows cross the token trigger and only the newest is kept. */
+  const SMALL = { triggerTokens: 2, keepTokens: 1, maxActiveRows: 200 };
+
+  /** The active-row read returns every row, so append the newest row a pass keeps. */
+  const withKept = <T extends object>(rows: T[]): Array<T | Record<string, unknown>> => [
+    ...rows,
+    { id: makeId(999), role: 'user', content: 'Trigger turn', created_at: new Date('2026-01-01T13:00:00Z'), actions: null },
+  ];
+
   /**
    * Build a pool that simulates:
    *  - INSERT of a new turn (no-op returns)
-   *  - COUNT query returning activeCount
-   *  - SELECT of oldest toArchiveCount turns (returns mock rows)
+   *  - SELECT of every active row (the archive candidates plus one kept row)
    *  - SELECT oldest kept turn created_at
    *  - Transaction: UPDATE archived=true, INSERT summary
    */
-  function buildPool(activeCount: number, toArchiveCount: number): { pool: DbPool; mockProvider: LLMProvider } {
+  function buildPool(toArchiveCount: number): { pool: DbPool; mockProvider: LLMProvider } {
     const now = new Date('2026-01-01T12:00:00Z');
     const archivedRows = Array.from({ length: toArchiveCount }, (_, i) => ({
       id: makeId(i),
@@ -102,11 +125,8 @@ describe('WorkingMemory — context summarization', () => {
       if (normalized.startsWith('INSERT INTO working_memory')) {
         return { rows: [] };
       }
-      if (normalized.startsWith('SELECT COUNT(*)')) {
-        return { rows: [{ count: String(activeCount) }] };
-      }
       if (normalized.startsWith('SELECT id, role, content, created_at')) {
-        return { rows: archivedRows };
+        return { rows: withKept(archivedRows) };
       }
       if (normalized.startsWith('SELECT created_at')) {
         return { rows: [{ created_at: oldestKeptAt }] };
@@ -118,10 +138,10 @@ describe('WorkingMemory — context summarization', () => {
     return { pool: buildMockPool(queryHandler), mockProvider };
   }
 
-  it('does not call LLM when active count is at or below threshold', async () => {
+  it('does not call LLM when active rows are under both triggers', async () => {
     const mockProvider = buildMockProvider();
     let insertCount = 0;
-    let countQueried = false;
+    let rowsQueried = false;
 
     const queryHandler = (sql: string): QueryResult<unknown> => {
       const normalized = sql.replace(/\s+/g, ' ').trim();
@@ -129,29 +149,35 @@ describe('WorkingMemory — context summarization', () => {
         insertCount++;
         return { rows: [] };
       }
-      if (normalized.startsWith('SELECT COUNT(*)')) {
-        countQueried = true;
-        // Return exactly at threshold — should NOT trigger summarization
-        return { rows: [{ count: '20' }] };
+      if (normalized.startsWith('SELECT COUNT(*) AS n')) {
+        // 150 short rows: under 40k tokens and under 200 rows.
+        return { rows: [{ n: '150', chars: '3000' }] };
+      }
+      if (normalized.startsWith('SELECT id, role, content, created_at')) {
+        rowsQueried = true;
+        return { rows: [] };
       }
       return { rows: [] };
     };
 
     const pool = buildMockPool(queryHandler);
-    const config: SummarizationConfig = { threshold: 20, keepWindow: 10, provider: mockProvider, model: 'claude-3-5-haiku-20241022' };
+    const config: SummarizationConfig = {
+      triggerTokens: 40_000, keepTokens: 20_000, maxActiveRows: 200, provider: mockProvider, model: 'claude-3-5-haiku-20241022',
+    };
     const memory = WorkingMemory.createWithPostgres(pool, { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never, config);
 
     await memory.addTurn(CONV, AGENT, { role: 'user', content: 'Hello' });
 
     expect(insertCount).toBe(1);
-    expect(countQueried).toBe(true);
+    // The size pre-check answers it; row content is never read.
+    expect(rowsQueried).toBe(false);
     expect(mockProvider.chat).not.toHaveBeenCalled();
   });
 
-  it('calls LLM when active count exceeds threshold', async () => {
-    const { pool, mockProvider } = buildPool(21, 11); // 21 active, keep 10, archive 11
+  it('calls LLM when active rows exceed triggerTokens', async () => {
+    const { pool, mockProvider } = buildPool(11); // 12 active, keep the newest, archive 11
     const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never;
-    const config: SummarizationConfig = { threshold: 20, keepWindow: 10, provider: mockProvider, model: 'claude-3-5-haiku-20241022' };
+    const config: SummarizationConfig = { ...SMALL, provider: mockProvider, model: 'claude-3-5-haiku-20241022' };
 
     const memory = WorkingMemory.createWithPostgres(pool, logger, config);
     await memory.addTurn(CONV, AGENT, { role: 'user', content: 'Trigger turn' });
@@ -181,8 +207,7 @@ describe('WorkingMemory — context summarization', () => {
     const queryHandler = (sql: string): QueryResult<unknown> => {
       const normalized = sql.replace(/\s+/g, ' ').trim();
       if (normalized.startsWith('INSERT INTO working_memory')) return { rows: [] };
-      if (normalized.startsWith('SELECT COUNT(*)')) return { rows: [{ count: '21' }] };
-      if (normalized.startsWith('SELECT id, role, content, created_at')) return { rows: archivedRows };
+      if (normalized.startsWith('SELECT id, role, content, created_at')) return { rows: withKept(archivedRows) };
       if (normalized.startsWith('SELECT created_at')) {
         return { rows: [{ created_at: new Date(now.getTime() + 2000) }] };
       }
@@ -191,8 +216,7 @@ describe('WorkingMemory — context summarization', () => {
     const pool = buildMockPool(queryHandler);
     const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never;
     const config: SummarizationConfig = {
-      threshold: 20,
-      keepWindow: 10,
+      ...SMALL,
       provider: mockProvider,
       model: 'claude-3-5-haiku-20241022',
     };
@@ -222,14 +246,13 @@ describe('WorkingMemory — context summarization', () => {
     ];
     const queryHandler = (sql: string): QueryResult<unknown> => {
       const normalized = sql.replace(/\s+/g, ' ').trim();
-      if (normalized.startsWith('SELECT COUNT(*)')) return { rows: [{ count: '21' }] };
-      if (normalized.startsWith('SELECT id, role, content, created_at')) return { rows: archivedRows };
+      if (normalized.startsWith('SELECT id, role, content, created_at')) return { rows: withKept(archivedRows) };
       if (normalized.startsWith('SELECT created_at')) return { rows: [{ created_at: new Date(now.getTime() + 3000) }] };
       return { rows: [] };
     };
     const pool = buildMockPool(queryHandler);
     const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never;
-    const config: SummarizationConfig = { threshold: 20, keepWindow: 10, provider: buildMockProvider(), model: 'm' };
+    const config: SummarizationConfig = { ...SMALL, provider: buildMockProvider(), model: 'm' };
     const memory = WorkingMemory.createWithPostgres(pool, logger, config);
     await memory.addTurn(CONV, AGENT, { role: 'user', content: 'Trigger turn' });
 
@@ -243,9 +266,9 @@ describe('WorkingMemory — context summarization', () => {
 
   it('archives old turns and inserts synthetic summary in a transaction', async () => {
     const toArchiveCount = 11;
-    const { pool, mockProvider } = buildPool(21, toArchiveCount);
+    const { pool, mockProvider } = buildPool(toArchiveCount);
     const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never;
-    const config: SummarizationConfig = { threshold: 20, keepWindow: 10, provider: mockProvider, model: 'claude-3-5-haiku-20241022' };
+    const config: SummarizationConfig = { ...SMALL, provider: mockProvider, model: 'claude-3-5-haiku-20241022' };
 
     const memory = WorkingMemory.createWithPostgres(pool, logger, config);
     await memory.addTurn(CONV, AGENT, { role: 'user', content: 'Trigger turn' });
@@ -296,6 +319,11 @@ describe('WorkingMemory — context summarization', () => {
 
     const history = await memory.getHistory(CONV, AGENT);
 
+    // The default read covers every active row the row-count trigger allows (#2877).
+    const getCall = (pool.query as unknown as MockedFunction<() => unknown>).mock.calls
+      .find((c) => ((c as unknown[])[0] as string).includes('SELECT role, content')) as unknown as [string, unknown[]];
+    expect(getCall[1][2]).toBe(200);
+
     // get() must filter by archived = false
     expect(getQuery).toContain('archived = false');
     expect(history).toHaveLength(2);
@@ -320,11 +348,8 @@ describe('WorkingMemory — context summarization', () => {
         insertCount++;
         return { rows: [] };
       }
-      if (normalized.startsWith('SELECT COUNT(*)')) {
-        return { rows: [{ count: '21' }] };
-      }
       if (normalized.startsWith('SELECT id, role')) {
-        return { rows: [{ id: makeId(0), role: 'user', content: 'Old', created_at: new Date() }] };
+        return { rows: withKept([{ id: makeId(0), role: 'user', content: 'Old', created_at: new Date() }]) };
       }
       if (normalized.startsWith('SELECT created_at')) {
         return { rows: [{ created_at: new Date() }] };
@@ -334,7 +359,7 @@ describe('WorkingMemory — context summarization', () => {
 
     const pool = buildMockPool(queryHandler);
     const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never;
-    const config: SummarizationConfig = { threshold: 20, keepWindow: 10, provider: errorProvider, model: 'claude-3-5-haiku-20241022' };
+    const config: SummarizationConfig = { ...SMALL, provider: errorProvider, model: 'claude-3-5-haiku-20241022' };
 
     const memory = WorkingMemory.createWithPostgres(pool, logger, config);
 
@@ -353,9 +378,8 @@ describe('WorkingMemory — context summarization', () => {
     const queryHandler = (sql: string): QueryResult<unknown> => {
       const normalized = sql.replace(/\s+/g, ' ').trim();
       if (normalized.startsWith('INSERT INTO working_memory')) return { rows: [] };
-      if (normalized.startsWith('SELECT COUNT(*)')) return { rows: [{ count: '21' }] };
       if (normalized.startsWith('SELECT id, role')) {
-        return { rows: [{ id: makeId(0), role: 'user', content: 'Old', created_at: new Date() }] };
+        return { rows: withKept([{ id: makeId(0), role: 'user', content: 'Old', created_at: new Date() }]) };
       }
       if (normalized.startsWith('SELECT created_at')) return { rows: [{ created_at: new Date() }] };
       return { rows: [] };
@@ -363,7 +387,7 @@ describe('WorkingMemory — context summarization', () => {
 
     const pool = buildMockPool(queryHandler);
     const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never;
-    const config: SummarizationConfig = { threshold: 20, keepWindow: 10, provider: throwingProvider, model: 'claude-3-5-haiku-20241022' };
+    const config: SummarizationConfig = { ...SMALL, provider: throwingProvider, model: 'claude-3-5-haiku-20241022' };
 
     const memory = WorkingMemory.createWithPostgres(pool, logger, config);
     await expect(memory.addTurn(CONV, AGENT, { role: 'user', content: 'Message' })).resolves.toBeUndefined();
@@ -421,15 +445,14 @@ describe('WorkingMemory — context summarization', () => {
       const normalized = sql.replace(/\s+/g, ' ').trim();
       const conversationId = typeof params?.[0] === 'string' ? params[0] : '';
       if (normalized.startsWith('INSERT INTO working_memory')) return { rows: [] };
-      if (normalized.startsWith('SELECT COUNT(*)')) return { rows: [{ count: '21' }] };
       if (normalized.startsWith('SELECT id, role, content, created_at')) {
         return {
-          rows: [{
+          rows: withKept([{
             id: makeId(conversationId === 'conv-b' ? 2 : 1),
             role: 'user',
             content: `archived-${conversationId}`,
             created_at: new Date('2026-01-01T12:00:00Z'),
-          }],
+          }]),
         };
       }
       if (normalized.startsWith('SELECT created_at')) {
@@ -442,7 +465,7 @@ describe('WorkingMemory — context summarization', () => {
     const memory = WorkingMemory.createWithPostgres(
       buildMockPool(queryHandler),
       logger,
-      { threshold: 20, keepWindow: 10, provider, model: 'claude-3-5-haiku-20241022' },
+      { ...SMALL, provider, model: 'claude-3-5-haiku-20241022' },
     );
     const voice = { summarize: 'background' as const };
 
@@ -472,9 +495,8 @@ describe('WorkingMemory — context summarization', () => {
     const queryHandler = (sql: string): QueryResult<unknown> => {
       const normalized = sql.replace(/\s+/g, ' ').trim();
       if (normalized.startsWith('INSERT INTO working_memory')) return { rows: [] };
-      if (normalized.startsWith('SELECT COUNT(*)')) return { rows: [{ count: '21' }] };
       if (normalized.startsWith('SELECT id, role')) {
-        return { rows: [{ id: makeId(0), role: 'user', content: 'Old', created_at: new Date() }] };
+        return { rows: withKept([{ id: makeId(0), role: 'user', content: 'Old', created_at: new Date() }]) };
       }
       return { rows: [] };
     };
@@ -484,7 +506,7 @@ describe('WorkingMemory — context summarization', () => {
     const memory = WorkingMemory.createWithPostgres(
       buildMockPool(queryHandler),
       logger,
-      { threshold: 20, keepWindow: 10, provider, model: 'claude-3-5-haiku-20241022' },
+      { ...SMALL, provider, model: 'claude-3-5-haiku-20241022' },
     );
 
     await expect(
@@ -503,9 +525,8 @@ describe('WorkingMemory — context summarization', () => {
     const queryHandler = (sql: string): QueryResult<unknown> => {
       const normalized = sql.replace(/\s+/g, ' ').trim();
       if (normalized.startsWith('INSERT INTO working_memory')) return { rows: [] };
-      if (normalized.startsWith('SELECT COUNT(*)')) return { rows: [{ count: '21' }] };
       if (normalized.startsWith('SELECT id, role')) {
-        return { rows: [{ id: makeId(0), role: 'user', content: 'Old', created_at: new Date() }] };
+        return { rows: withKept([{ id: makeId(0), role: 'user', content: 'Old', created_at: new Date() }]) };
       }
       if (normalized.startsWith('SELECT created_at')) {
         return { rows: [{ created_at: new Date('2026-01-01T12:00:10Z') }] };
@@ -541,8 +562,7 @@ describe('WorkingMemory — context summarization', () => {
     };
     const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never;
     const memory = WorkingMemory.createWithPostgres(overThresholdPool(), logger, {
-      threshold: 20,
-      keepWindow: 10,
+      ...SMALL,
       provider,
       model: 'claude-3-5-haiku-20241022',
     });
@@ -574,8 +594,7 @@ describe('WorkingMemory — context summarization', () => {
     const info = vi.fn();
     const logger = { debug: vi.fn(), info, warn: vi.fn(), error: vi.fn() } as never;
     const memory = WorkingMemory.createWithPostgres(overThresholdPool(), logger, {
-      threshold: 20,
-      keepWindow: 10,
+      ...SMALL,
       provider,
       model: 'claude-3-5-haiku-20241022',
     });
@@ -608,8 +627,7 @@ describe('WorkingMemory — context summarization', () => {
     const info = vi.fn();
     const logger = { debug: vi.fn(), info, warn, error: vi.fn() } as never;
     const memory = WorkingMemory.createWithPostgres(overThresholdPool(), logger, {
-      threshold: 20,
-      keepWindow: 10,
+      ...SMALL,
       provider,
       model: 'claude-3-5-haiku-20241022',
     });
@@ -624,5 +642,47 @@ describe('WorkingMemory — context summarization', () => {
 
     releaseChat();
     await vi.waitFor(() => expect(info).toHaveBeenCalled());
+  });
+});
+
+describe('selectRowsToArchive (#2877)', () => {
+  const limits = { triggerTokens: 1_000, keepTokens: 500, maxActiveRows: 20 };
+  // estimateTokens is ceil(chars / 3.5): 350 chars ≈ 100 tokens.
+  const row = (chars: number, actions: string[] | null = null) => ({ content: 'x'.repeat(chars), actions });
+
+  it('archives nothing when many short rows stay under both triggers', () => {
+    const rows = Array.from({ length: 20 }, () => row(35)); // 20 rows, ~200 tokens
+    expect(selectRowsToArchive(rows, limits)).toEqual([]);
+  });
+
+  it('archives the oldest rows and keeps about keepTokens of the newest when tokens cross the trigger', () => {
+    const rows = Array.from({ length: 6 }, () => row(700)); // ~200 tokens each, ~1,200 total
+    const archived = selectRowsToArchive(rows, limits);
+    // Two newest rows (~400 tokens) fit in 500; a third would not.
+    expect(archived).toEqual(rows.slice(0, 4));
+  });
+
+  it('counts action lines toward the trigger', () => {
+    const rows = [row(35, ['a'.repeat(3_500)]), row(35)];
+    expect(selectRowsToArchive(rows, limits)).toEqual([rows[0]]);
+  });
+
+  it('fires on maxActiveRows and keeps at most half of it', () => {
+    const rows = Array.from({ length: 21 }, () => row(4)); // tiny rows, far under triggerTokens
+    const archived = selectRowsToArchive(rows, limits);
+    expect(archived).toEqual(rows.slice(0, 11));
+  });
+
+  it('always keeps the newest row, even when it alone is over keepTokens', () => {
+    const rows = [row(35), row(7_000)]; // newest ~2,000 tokens
+    expect(selectRowsToArchive(rows, limits)).toEqual([rows[0]]);
+  });
+});
+
+describe('staleSummarizationKeys (#2877)', () => {
+  it('names the removed row-count keys a config still sets', () => {
+    expect(staleSummarizationKeys({ threshold: 20, keepWindow: 10, triggerTokens: 1 })).toEqual(['threshold', 'keepWindow']);
+    expect(staleSummarizationKeys({ triggerTokens: 1 })).toEqual([]);
+    expect(staleSummarizationKeys(undefined)).toEqual([]);
   });
 });

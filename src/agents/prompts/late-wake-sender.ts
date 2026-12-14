@@ -18,6 +18,8 @@
 import type { ContactTier, TaskOriginator } from '../../contacts/types.js';
 import { harnessRequesterIdentity, identityLine, identityValue } from '../delegated-task-context.js';
 import {
+  OPERATOR_LINE,
+  UNAUTHENTICATED_OPERATOR_LINE,
   BLOCKED_TIER_AUTHORIZATION,
   renderSenderLine,
   UNAUTHENTICATED_PRINCIPAL_LINE,
@@ -101,6 +103,11 @@ export function renderLateWakeSenderBlock(
     if (originator.authenticated !== true) lines.push(UNAUTHENTICATED_PRINCIPAL_LINE);
     return lines.join('\n');
   }
+
+  // Operator conversations design §2: the same proven / unproven split the live turn gives.
+  const operator = identity.operator;
+  if (operator === 'authenticated') lines.push(OPERATOR_LINE);
+  else if (operator === 'unauthenticated') lines.push(UNAUTHENTICATED_OPERATOR_LINE);
 
   lines.push(`tier: ${contactTier}`);
   if (contactTier === 'blocked') {

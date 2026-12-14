@@ -38,7 +38,12 @@ function parseSlackSendRecipients(input: Record<string, unknown>): string[] | nu
  */
 function extractSlackRecipients(request: unknown): ProjectedRecipient[] | null {
   if (!isSlackOutboundRequest(request)) return null;
-  if (request.slackUserId && request.slackUserId.length > 0) {
+  // The U… peer counts as the audience only when the message goes to their DM: a D…
+  // channel, or the user id itself (Slack opens the IM; slack-send and approval delivery
+  // do this). In a shared channel or thread the post reaches everyone in it, so the
+  // channel is the never-principal audience.
+  const toTheirDm = request.slackChannelId.startsWith('D') || request.slackChannelId === request.slackUserId;
+  if (request.slackUserId && request.slackUserId.length > 0 && toTheirDm) {
     return [{ identifier: request.slackUserId, principalEligible: true }];
   }
   if (request.slackChannelId.length > 0) {

@@ -616,8 +616,18 @@ describe('autonomy gates', () => {
       // Gate A now uses buildGateError — message includes score and set-autonomy reference
       expect(result.error).toContain('55');
       expect(result.error).toContain('set-autonomy');
+      expect(result.gate).toBe('autonomy');
     }
     expect(handler.execute).not.toHaveBeenCalled();
+  });
+
+  it('marks a Gate B refusal (score above 60 but below the threshold) with the autonomy gate', async () => {
+    const registry = new ToolRegistry();
+    registry.register(makeRiskyManifest('send-thing', 'high'), makeHandler('should not run'));
+    const layer = new ExecutionLayer(registry, logger, { autonomyService: makeAutonomyService(65) });
+    const result = await layer.invoke('send-thing', {});
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.gate).toBe('autonomy');
   });
 
   it('emits autonomy.tool_blocked event when skill is blocked', async () => {

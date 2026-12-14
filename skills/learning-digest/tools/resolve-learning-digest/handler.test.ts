@@ -6,8 +6,10 @@ import {
   VOICE_PROPOSAL_KEY,
   COMPLETION_DIGEST_KEY,
   COMPLETION_DIGEST_HIGH_WATER_KEY,
+  COMPLETION_CANDIDATES_KEY,
   type CompletionDigestMap,
 } from '../../../_shared/learning-state.js';
+import { scopedKey } from '../../../_shared/mailbox-state.js';
 import type { EntityMemory } from '../../../../src/memory/entity-memory.js';
 
 function makeMem(): EntityMemory & { __values: Map<string, string> } {
@@ -840,7 +842,7 @@ describe('ResolveLearningDigestHandler', () => {
     // Persisted with a number (assigned on this write); everything else is unchanged.
     expect(updated.young).toEqual({ ...young, n: expect.any(Number) });
     expect(info).toHaveBeenCalledWith(
-      { key: COMPLETION_DIGEST_KEY, pruned: 1, undo: 1, confirm: 0 },
+      { key: COMPLETION_DIGEST_KEY, pruned: 1, undo: 1, confirm: 0, factConflict: 0 },
       expect.stringMatching(/90-day/),
     );
   });
@@ -1174,5 +1176,375 @@ describe('ResolveLearningDigestHandler', () => {
       expect(result).toMatchObject({ success: false, error: expect.stringContaining('could not be cleared') });
       expect(mem.__values.get(COMPLETION_DIGEST_KEY)).toBe(original);
     });
+  });
+});
+
+describe('undo_completion on a change-undo item (#2960)', () => {
+  const DUE_BEFORE = '2026-12-20T17:00:00.000Z';
+  const WAKE_BEFORE = '2026-12-18T15:00:00.000Z';
+
+  function changeCtx(
+    item: Partial<CompletionDigestMap[string]>,
+    task: { status: string } | null,
+    input: Record<string, unknown> = { action: 'undo_completion', number: 3 },
+  ) {
+    const mem = makeMem();
+    const digestMap: CompletionDigestMap = {
+      t1: { kind: 'change-undo', taskId: 't1', taskTitle: 'Send quote', note: 'Updated.', n: 3, ...item },
+    };
+    mem.__values.set(COMPLETION_DIGEST_KEY, JSON.stringify(digestMap));
+    const taskRepo = {
+      getTask: vi.fn(async () => (task ? { id: 't1', ...task } : null)),
+      reopenTask: vi.fn(async () => ({ id: 't1', status: 'open' })),
+      updateTask: vi.fn(async () => ({ id: 't1' })),
+      cancelWakeUpJobs: vi.fn(async () => undefined),
+      completeTask: vi.fn(),
+    };
+    const ctx = {
+      input,
+      entityMemory: mem,
+      workingDocs: {},
+      taskRepo,
+      agentId: 'coordinator',
+      log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+    } as unknown as ToolContext;
+    const remaining = () => JSON.parse(mem.__values.get(COMPLETION_DIGEST_KEY)!) as CompletionDigestMap;
+    return { ctx, taskRepo, remaining };
+  }
+
+  it('restores the due date and description a reschedule touched, and clears the item', async () => {
+    const { ctx, taskRepo, remaining } = changeCtx(
+      {
+        before: { status: 'open', description: 'Old scope', dueAt: DUE_BEFORE, wakeAt: null },
+        after: { description: 'New scope', dueAt: '2027-01-05T17:00:00.000Z' },
+      },
+      { status: 'open' },
+    );
+    const result = await new ResolveLearningDigestHandler().execute(ctx);
+    expect(result.success).toBe(true);
+    expect(taskRepo.updateTask).toHaveBeenCalledWith(
+      't1',
+      { description: 'Old scope', dueAt: new Date(DUE_BEFORE), progressNote: 'Undid the change made from sent mail' },
+      'coordinator',
+    );
+    expect(taskRepo.reopenTask).not.toHaveBeenCalled();
+    expect(taskRepo.cancelWakeUpJobs).not.toHaveBeenCalled();
+    expect(remaining().t1).toBeUndefined();
+  });
+
+  it('retires the queued candidate of the undone send, so a later completion run cannot re-apply it', async () => {
+    const queuedFor = (messageId: string) => ({
+      messageId, confidence: 'high', reason: 'judge:changed: moved', sentAt: '2026-12-09T15:00:00.000Z',
+      subject: 's', recipients: [], taskTitle: 'Send quote', kind: 'changed', change: { dueAt: '2027-01-05T17:00:00.000Z' },
+    });
+    const run = async (queuedMessageId: string) => {
+      const { ctx, remaining } = changeCtx(
+        { messageId: 'm-sent', before: { status: 'open', description: 'D', dueAt: DUE_BEFORE, wakeAt: null }, after: { dueAt: '2027-01-05T17:00:00.000Z' } },
+        { status: 'open' },
+      );
+      const mem = (ctx as unknown as { entityMemory: ReturnType<typeof makeMem> }).entityMemory;
+      mem.__values.set('sent_observe.completion_candidates', JSON.stringify({ t1: queuedFor(queuedMessageId), t2: queuedFor('m-other') }));
+      const result = await new ResolveLearningDigestHandler().execute(ctx);
+      return { result, remaining, queue: JSON.parse(mem.__values.get('sent_observe.completion_candidates')!) as Record<string, unknown> };
+    };
+    const same = await run('m-sent');
+    expect(same.result.success).toBe(true);
+    expect(Object.keys(same.queue)).toEqual(['t2']);
+    expect(same.remaining().t1).toBeUndefined();
+    // A newer send's verdict for the same task is a different change: it stays queued.
+    const other = await run('m-newer');
+    expect(Object.keys(other.queue).sort()).toEqual(['t1', 't2']);
+  });
+
+  it('undoing a completion retires its queued done verdict in a mailbox-scoped queue, and only that send', async () => {
+    const queuedFor = (messageId: string) => ({
+      messageId, confidence: 'high', reason: 'judge:done: sent', sentAt: '2026-12-09T15:00:00.000Z',
+      subject: 's', recipients: [], taskTitle: 'Send quote', kind: 'done',
+    });
+    const run = async (queuedMessageId: string) => {
+      const { ctx, remaining } = changeCtx({ kind: 'undo', messageId: 'm-sent' }, { status: 'done' });
+      const mem = (ctx as unknown as { entityMemory: ReturnType<typeof makeMem> }).entityMemory;
+      (ctx as unknown as { principalMailboxes: unknown }).principalMailboxes = {
+        list: async () => [{ id: 'mb1', triageStartAt: null }],
+        isFallbackActive: async () => false,
+      };
+      const key = scopedKey({ id: 'mb1', legacy: true }, COMPLETION_CANDIDATES_KEY);
+      mem.__values.set(key, JSON.stringify({ t1: queuedFor(queuedMessageId), t2: queuedFor('m-other') }));
+      const result = await new ResolveLearningDigestHandler().execute(ctx);
+      return { result, remaining, queue: JSON.parse(mem.__values.get(key)!) as Record<string, unknown> };
+    };
+    const same = await run('m-sent');
+    expect(same.result.success).toBe(true);
+    expect(Object.keys(same.queue)).toEqual(['t2']);
+    expect(same.remaining().t1).toBeUndefined();
+    const other = await run('m-newer');
+    expect(Object.keys(other.queue).sort()).toEqual(['t1', 't2']);
+  });
+
+  it('restores only the fields the change touched, and clears a due date that was unset before', async () => {
+    const { ctx, taskRepo } = changeCtx(
+      {
+        before: { status: 'open', description: 'Keep', dueAt: null, wakeAt: null },
+        after: { dueAt: '2027-01-05T17:00:00.000Z' },
+      },
+      { status: 'open' },
+    );
+    await new ResolveLearningDigestHandler().execute(ctx);
+    expect(taskRepo.updateTask).toHaveBeenCalledWith(
+      't1',
+      { dueAt: null, progressNote: expect.any(String) },
+      'coordinator',
+    );
+  });
+
+  it('reopens a cancelled task from cancelled, then restores its status and wake', async () => {
+    const { ctx, taskRepo, remaining } = changeCtx(
+      {
+        before: { status: 'waiting', description: 'D', dueAt: null, wakeAt: WAKE_BEFORE },
+        after: { status: 'cancelled', wakeAt: '2027-01-02T15:00:00.000Z' },
+      },
+      { status: 'cancelled' },
+    );
+    const result = await new ResolveLearningDigestHandler().execute(ctx);
+    expect(result.success).toBe(true);
+    expect(taskRepo.reopenTask).toHaveBeenCalledWith('t1', expect.any(String), 'coordinator', { from: ['cancelled'] });
+    expect(taskRepo.updateTask).toHaveBeenCalledWith(
+      't1',
+      { status: 'waiting', wakeAt: new Date(WAKE_BEFORE), progressNote: expect.any(String) },
+      'coordinator',
+    );
+    expect(remaining().t1).toBeUndefined();
+  });
+
+  it('cancels the wake when the task is known to have had none before the change', async () => {
+    const { ctx, taskRepo } = changeCtx(
+      {
+        before: { status: 'open', description: 'D', dueAt: null, wakeAt: null, wakeAtKnown: true },
+        after: { wakeAt: '2027-01-02T15:00:00.000Z' },
+      },
+      { status: 'open' },
+    );
+    await new ResolveLearningDigestHandler().execute(ctx);
+    expect(taskRepo.cancelWakeUpJobs).toHaveBeenCalledWith('t1');
+  });
+
+  // B: an item written before the flag (or with an unread wake) may hide a live follow-up.
+  it('leaves the wake alone, and says so, when the earlier wake is not known', async () => {
+    const { ctx, taskRepo } = changeCtx(
+      {
+        before: { status: 'open', description: 'D', dueAt: null, wakeAt: null },
+        after: { wakeAt: '2027-01-02T15:00:00.000Z' },
+      },
+      { status: 'open' },
+    );
+    const result = await new ResolveLearningDigestHandler().execute(ctx);
+    expect(taskRepo.cancelWakeUpJobs).not.toHaveBeenCalled();
+    expect((result as { data: { detail: string } }).data.detail).toContain('the next check (its earlier time is not known)');
+  });
+
+  it('reports a restored task whose wake could not be cancelled apart from a failed restore', async () => {
+    const { ctx, taskRepo, remaining } = changeCtx(
+      {
+        before: { status: 'open', description: 'D', dueAt: null, wakeAt: null, wakeAtKnown: true },
+        after: { wakeAt: '2027-01-02T15:00:00.000Z' },
+      },
+      { status: 'open' },
+    );
+    taskRepo.cancelWakeUpJobs.mockRejectedValueOnce(new Error('db down'));
+    const result = await new ResolveLearningDigestHandler().execute(ctx);
+    expect(taskRepo.updateTask).toHaveBeenCalled();
+    expect(result).toMatchObject({ success: false, error: expect.stringContaining('previous values were restored, but its scheduled check could not be cancelled') });
+    expect(remaining().t1).toBeDefined();
+    expect(ctx.log.error).toHaveBeenCalledWith(expect.objectContaining({ taskId: 't1' }), expect.stringContaining('wake could not be cancelled'));
+  });
+
+  it('cancels a revived wake when undoing a cancellation of a task that had none', async () => {
+    const { ctx, taskRepo } = changeCtx(
+      {
+        before: { status: 'open', description: 'D', dueAt: null, wakeAt: null, wakeAtKnown: true },
+        after: { status: 'cancelled' },
+      },
+      { status: 'cancelled' },
+    );
+    await new ResolveLearningDigestHandler().execute(ctx);
+    expect(taskRepo.reopenTask).toHaveBeenCalled();
+    expect(taskRepo.cancelWakeUpJobs).toHaveBeenCalledWith('t1');
+  });
+
+  it('a retry on the already-reopened task still cancels the revived wake', async () => {
+    // The first call reopened the task, then the wake cancel failed; the retry finds it open.
+    const { ctx, taskRepo } = changeCtx(
+      {
+        before: { status: 'open', description: 'D', dueAt: null, wakeAt: null, wakeAtKnown: true },
+        after: { status: 'cancelled' },
+      },
+      { status: 'open' },
+    );
+    await new ResolveLearningDigestHandler().execute(ctx);
+    expect(taskRepo.reopenTask).not.toHaveBeenCalled();
+    expect(taskRepo.cancelWakeUpJobs).toHaveBeenCalledWith('t1');
+  });
+
+  it('keeps the revived wake when undoing a cancellation of a follow-up that had one', async () => {
+    const { ctx, taskRepo } = changeCtx(
+      {
+        before: { status: 'open', description: 'D', dueAt: null, wakeAt: '2026-12-14T14:00:00.000Z' },
+        after: { status: 'cancelled' },
+      },
+      { status: 'cancelled' },
+    );
+    await new ResolveLearningDigestHandler().execute(ctx);
+    expect(taskRepo.reopenTask).toHaveBeenCalled();
+    expect(taskRepo.cancelWakeUpJobs).not.toHaveBeenCalled();
+  });
+
+  it('still restores when the due date was edited by hand since the change', async () => {
+    // The task's current due date is not read: the principal asked for the previous version.
+    const { ctx, taskRepo, remaining } = changeCtx(
+      {
+        before: { status: 'open', description: 'D', dueAt: DUE_BEFORE, wakeAt: null },
+        after: { dueAt: '2027-01-05T17:00:00.000Z' },
+      },
+      { status: 'open' },
+    );
+    (taskRepo.getTask as ReturnType<typeof vi.fn>).mockResolvedValue({ id: 't1', status: 'open', dueAt: new Date('2027-02-01T00:00:00Z') });
+    const result = await new ResolveLearningDigestHandler().execute(ctx);
+    expect(result.success).toBe(true);
+    expect(taskRepo.updateTask).toHaveBeenCalledWith('t1', expect.objectContaining({ dueAt: new Date(DUE_BEFORE) }), 'coordinator');
+    expect(remaining().t1).toBeUndefined();
+  });
+
+  // M: undo clears a description the task did not have before, rather than leaving the change's text.
+  it('restores an empty description as null', async () => {
+    const { ctx, taskRepo } = changeCtx(
+      {
+        before: { status: 'open', description: null, dueAt: DUE_BEFORE, wakeAt: null },
+        after: { description: 'New', dueAt: '2027-01-05T17:00:00.000Z' },
+      },
+      { status: 'open' },
+    );
+    const result = await new ResolveLearningDigestHandler().execute(ctx);
+    expect(result.success).toBe(true);
+    expect((result as { data: { detail: string } }).data.detail).not.toContain('except');
+    expect(taskRepo.updateTask).toHaveBeenCalledWith('t1', { description: null, dueAt: new Date(DUE_BEFORE), progressNote: expect.any(String) }, 'coordinator');
+  });
+
+  it('keeps the item and changes nothing when the task is gone', async () => {
+    const { ctx, taskRepo, remaining } = changeCtx(
+      { before: { status: 'open', description: 'D', dueAt: null, wakeAt: null }, after: { dueAt: '2027-01-05T17:00:00.000Z' } },
+      null,
+    );
+    const result = await new ResolveLearningDigestHandler().execute(ctx);
+    expect(result.success).toBe(false);
+    expect((result as { error: string }).error).toContain('not found');
+    expect(taskRepo.updateTask).not.toHaveBeenCalled();
+    expect(remaining().t1).toBeDefined();
+  });
+
+  it.each([
+    ['done', { dueAt: '2027-01-05T17:00:00.000Z' }],
+    ['cancelled', { dueAt: '2027-01-05T17:00:00.000Z' }],
+  ])('refuses and keeps the item when the task is %s and the change did not cancel it', async (status, after) => {
+    const { ctx, taskRepo, remaining } = changeCtx(
+      { before: { status: 'open', description: 'D', dueAt: null, wakeAt: null }, after },
+      { status },
+    );
+    const result = await new ResolveLearningDigestHandler().execute(ctx);
+    expect(result.success).toBe(false);
+    expect((result as { error: string }).error).toContain('since the change');
+    expect(taskRepo.updateTask).not.toHaveBeenCalled();
+    expect(taskRepo.reopenTask).not.toHaveBeenCalled();
+    expect(remaining().t1).toBeDefined();
+  });
+
+  it('dismiss_completion drops a change-undo item and a fact-conflict item without touching the task', async () => {
+    for (const kind of ['change-undo', 'fact-conflict'] as const) {
+      const { ctx, taskRepo, remaining } = changeCtx(
+        kind === 'change-undo'
+          ? { before: { status: 'open', description: 'D', dueAt: null, wakeAt: null }, after: { dueAt: '2027-01-05T17:00:00.000Z' } }
+          : { kind, taskId: 'fact-conflict:n1:email', note: 'Conflict' },
+        { status: 'open' },
+        { action: 'dismiss_completion', number: 3 },
+      );
+      const result = await new ResolveLearningDigestHandler().execute(ctx);
+      expect(result.success).toBe(true);
+      expect(taskRepo.updateTask).not.toHaveBeenCalled();
+      expect(remaining().t1).toBeUndefined();
+    }
+  });
+
+  const CANCEL_ITEM = {
+    before: { status: 'waiting', description: 'D', dueAt: null, wakeAt: WAKE_BEFORE },
+    after: { status: 'cancelled' as const },
+  };
+
+  it('keeps the item and errors when reopenTask returns null', async () => {
+    const { ctx, taskRepo, remaining } = changeCtx(CANCEL_ITEM, { status: 'cancelled' });
+    (taskRepo.reopenTask as ReturnType<typeof vi.fn>).mockResolvedValue(null);
+    const result = await new ResolveLearningDigestHandler().execute(ctx);
+    expect(result.success).toBe(false);
+    expect((result as { error: string }).error).toContain('could not be reopened');
+    expect(taskRepo.updateTask).not.toHaveBeenCalled();
+    expect(remaining().t1).toBeDefined();
+  });
+
+  it('keeps the item when updateTask throws after the reopen; a retry on the open task skips the reopen and clears', async () => {
+    const { ctx, taskRepo, remaining } = changeCtx(CANCEL_ITEM, { status: 'cancelled' });
+    (taskRepo.updateTask as ReturnType<typeof vi.fn>).mockRejectedValueOnce(Object.assign(new Error('value "secret task text" too long'), { code: '22001' }));
+    const first = await new ResolveLearningDigestHandler().execute(ctx);
+    expect(first.success).toBe(false);
+    expect((first as { error: string }).error).toContain('already reopened');
+    // R: class and code only, in the log and the result; never the error's text.
+    expect(ctx.log.error).toHaveBeenCalledWith({ errName: 'Error', errCode: '22001', taskId: 't1' }, expect.stringContaining('restoring the previous values failed'));
+    expect((first as { error: string }).error).not.toContain('secret task text');
+    expect(remaining().t1).toBeDefined();
+
+    (taskRepo.getTask as ReturnType<typeof vi.fn>).mockResolvedValue({ id: 't1', status: 'open' });
+    (taskRepo.reopenTask as ReturnType<typeof vi.fn>).mockClear();
+    const retry = await new ResolveLearningDigestHandler().execute(ctx);
+    expect(retry.success).toBe(true);
+    expect(taskRepo.reopenTask).not.toHaveBeenCalled();
+    expect(taskRepo.updateTask).toHaveBeenLastCalledWith('t1', expect.objectContaining({ status: 'waiting' }), 'coordinator');
+    expect(remaining().t1).toBeUndefined();
+  });
+
+  it('reports a failed clear after a restore, and a replay converges and clears', async () => {
+    const { ctx, taskRepo, remaining } = changeCtx(
+      { before: { status: 'open', description: 'D', dueAt: DUE_BEFORE, wakeAt: null }, after: { dueAt: '2027-01-05T17:00:00.000Z' } },
+      { status: 'open' },
+    );
+    const mem = (ctx as unknown as { entityMemory: EntityMemory }).entityMemory;
+    const store = mem.storeFact as ReturnType<typeof vi.fn>;
+    const original = store.getMockImplementation()! as (p: unknown) => Promise<unknown>;
+    store.mockImplementation(async (p: { label: string; properties?: Record<string, unknown> }) =>
+      p.label === COMPLETION_DIGEST_KEY ? { stored: false, action: 'conflict' as const } : original(p));
+    const first = await new ResolveLearningDigestHandler().execute(ctx);
+    expect(first.success).toBe(false);
+    expect((first as { error: string }).error).toMatch(/was restored, but the digest item could not be cleared.*retry/);
+    expect(taskRepo.updateTask).toHaveBeenCalledTimes(1);
+    expect(remaining().t1).toBeDefined();
+
+    store.mockImplementation(original);
+    const replay = await new ResolveLearningDigestHandler().execute(ctx);
+    expect(replay.success).toBe(true);
+    expect(remaining().t1).toBeUndefined();
+  });
+
+  it('errors and keeps the item when the change-undo item has no before or after', async () => {
+    for (const item of [{ after: { dueAt: null } }, { before: { status: 'open', description: 'D', dueAt: null, wakeAt: null } }]) {
+      const { ctx, taskRepo, remaining } = changeCtx(item, { status: 'open' });
+      const result = await new ResolveLearningDigestHandler().execute(ctx);
+      expect(result.success).toBe(false);
+      expect(taskRepo.updateTask).not.toHaveBeenCalled();
+      expect(taskRepo.reopenTask).not.toHaveBeenCalled();
+      expect(JSON.stringify(remaining())).toContain('t1');
+    }
+  });
+
+  it('undo_completion refuses a fact-conflict item', async () => {
+    const { ctx } = changeCtx({ kind: 'fact-conflict', note: 'Conflict' }, { status: 'open' });
+    const result = await new ResolveLearningDigestHandler().execute(ctx);
+    expect(result.success).toBe(false);
+    expect((result as { error: string }).error).toContain("digest has 'fact-conflict'");
   });
 });

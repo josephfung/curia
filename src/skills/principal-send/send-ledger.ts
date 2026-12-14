@@ -14,6 +14,10 @@ import type { Logger } from '../../logger.js';
 export const PRINCIPAL_SEND_LEDGER_PREFIX = '/scratch/principal-mailbox-sends';
 export const PRINCIPAL_SEND_DOC_TYPE = 'principal-mailbox-send';
 
+/** Retention of each marker, set per document so a short `scratchTtlDays` cannot sweep a marker
+ *  before the sent pass stops reading sends that old (#2960, MAX_LEARN_SEND_AGE_SEC is 6 days). */
+export const PRINCIPAL_SEND_MARKER_TTL_DAYS = 14;
+
 export interface PrincipalSendEntry {
   draftId: string;
   threadId: string;
@@ -116,7 +120,7 @@ export class PrincipalSendLedger {
       type: PRINCIPAL_SEND_DOC_TYPE,
       frontmatter: {
         draft_id: e.draftId, thread_id: e.threadId, mailbox: e.mailbox, conversation_ids: e.conversationIds,
-        recipients: e.recipients, mode: e.mode, at: e.at, outcome: 'sending',
+        recipients: e.recipients, mode: e.mode, at: e.at, outcome: 'sending', ttl_days: PRINCIPAL_SEND_MARKER_TTL_DAYS,
       },
       body: '',
       // Unowned: the marker outlives the task that sent it, and /scratch's TTL retires it.
@@ -137,7 +141,7 @@ export class PrincipalSendLedger {
       frontmatter: {
         draft_id: e.draftId, thread_id: e.threadId, mailbox: e.mailbox, conversation_ids: e.conversationIds,
         recipients: e.recipients, mode: e.mode, at: e.at,
-        outcome: 'held', reason_code: e.reasonCode,
+        outcome: 'held', reason_code: e.reasonCode, ttl_days: PRINCIPAL_SEND_MARKER_TTL_DAYS,
       },
       body: '',
       taskId: null,
@@ -158,7 +162,7 @@ export class PrincipalSendLedger {
       frontmatter: {
         draft_id: e.draftId, thread_id: '', mailbox: e.mailbox, conversation_ids: [],
         recipients: [], mode: 'autonomous', at: e.at,
-        outcome: 'limited', reason_code: e.reason,
+        outcome: 'limited', reason_code: e.reason, ttl_days: PRINCIPAL_SEND_MARKER_TTL_DAYS,
       },
       body: '',
       taskId: null,
