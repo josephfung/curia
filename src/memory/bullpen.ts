@@ -118,7 +118,9 @@ interface BullpenBackend {
   closeThread(threadId: string): Promise<void>;
   getThread(threadId: string): Promise<{ thread: BullpenThread; messages: BullpenMessage[] } | null>;
   findThreadBySourceMessageId(sourceMessageId: string): Promise<{ thread: BullpenThread; message: BullpenMessage } | null>;
-  getPendingThreadsForAgent(agentId: string, windowMinutes: number): Promise<PendingThreadContext[]>;
+  // onlyThreadId narrows the result to that thread before the cap, so a bullpen wake always
+  // sees its own thread however many others are pending (#2858).
+  getPendingThreadsForAgent(agentId: string, windowMinutes: number, onlyThreadId?: string): Promise<PendingThreadContext[]>;
   // Advance the per-agent read watermark. Unknown thread ids are ignored.
   // Idempotent and monotonic (#1065). `shownThroughByThread` caps the stamp at the
   // newest message the caller actually showed (#1901); ids absent from the map use
@@ -198,13 +200,14 @@ class InMemoryBullpenBackend implements BullpenBackend {
     return { thread: { ...thread }, messages: [...(this.messages.get(threadId) ?? [])] };
   }
 
-  async getPendingThreadsForAgent(agentId: string, windowMinutes: number): Promise<PendingThreadContext[]> {
+  async getPendingThreadsForAgent(agentId: string, windowMinutes: number, onlyThreadId?: string): Promise<PendingThreadContext[]> {
     // Inclusive of the newest instant, exclusive of the far edge — matches the
     // Postgres predicate `last_message_at > NOW() - window`.
     const cutoffMs = Date.now() - windowMinutes * 60 * 1000;
     const result: PendingThreadContext[] = [];
 
     for (const [threadId, thread] of this.threads) {
+      if (onlyThreadId !== undefined && threadId !== onlyThreadId) continue;
       if (thread.status !== 'open') continue;
       if (!thread.participants.includes(agentId)) continue;
       if (!thread.lastMessageAt || thread.lastMessageAt.getTime() <= cutoffMs) continue;
@@ -459,7 +462,7 @@ class PostgresBullpenBackend implements BullpenBackend {
     return { thread, message };
   }
 
-  async getPendingThreadsForAgent(agentId: string, windowMinutes: number): Promise<PendingThreadContext[]> {
+  async getPendingThreadsForAgent(agentId: string, windowMinutes: number, onlyThreadId?: string): Promise<PendingThreadContext[]> {
     // Minutes in, seconds at the SQL boundary. A millisecond parameter here is
     // what made a 60-minute window look like 60ms (#1899).
     const windowSeconds = windowMinutes * 60;
@@ -478,13 +481,15 @@ class PostgresBullpenBackend implements BullpenBackend {
       // there was already shown, the oldest of them still fills the slot, so a
       // retry gets the second look that watermarks it (#1901). $3 is the newest-slot
       // count (cap - 1); $4 is the cap itself. Both are bound parameters so the SQL
-      // cannot drift from the in-memory cap.
+      // cannot drift from the in-memory cap. $5, when set, keeps only that thread, applied
+      // before ranking so the cap cannot crowd a bullpen wake's own thread out (#2858).
       `WITH eligible AS (
          SELECT t.id, t.topic, t.message_count, t.last_message_at,
            (r.injected_through IS NOT NULL AND t.last_message_at <= r.injected_through) AS already_injected
          FROM bullpen_threads t
          LEFT JOIN bullpen_thread_reads r ON r.thread_id = t.id AND r.agent_id = $1
          WHERE t.status = 'open'
+           AND ($5::text IS NULL OR t.id::text = $5)
            AND t.participants @> ARRAY[$1]::text[]
            AND t.last_message_at > NOW() - ($2::numeric * INTERVAL '1 second')
            AND (r.seen_through IS NULL OR t.last_message_at > r.seen_through)
@@ -511,7 +516,7 @@ class PostgresBullpenBackend implements BullpenBackend {
        WHERE age_rank = 1 OR recency_rank <= $3
        ORDER BY last_message_at DESC, id DESC
        LIMIT $4`,
-      [agentId, windowSeconds, PENDING_THREAD_CAP - 1, PENDING_THREAD_CAP],
+      [agentId, windowSeconds, PENDING_THREAD_CAP - 1, PENDING_THREAD_CAP, onlyThreadId ?? null],
     );
 
     const results: PendingThreadContext[] = [];
@@ -738,8 +743,8 @@ export class BullpenService {
     return this.backend.getThread(threadId);
   }
 
-  async getPendingThreadsForAgent(agentId: string, windowMinutes: number): Promise<PendingThreadContext[]> {
-    return this.backend.getPendingThreadsForAgent(agentId, windowMinutes);
+  async getPendingThreadsForAgent(agentId: string, windowMinutes: number, onlyThreadId?: string): Promise<PendingThreadContext[]> {
+    return this.backend.getPendingThreadsForAgent(agentId, windowMinutes, onlyThreadId);
   }
 
   /**

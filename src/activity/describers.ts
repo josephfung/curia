@@ -251,6 +251,18 @@ const ARCHIVE_LEFT_IN_INBOX: Describer = {
   attempt: () => 'mark an email read',
 };
 
+// Another turn completed the task first (#2858): no tally, so a feed headline never counts a
+// second completion, and no minutes, since this call did no work.
+const TASK_ALREADY_COMPLETED: Describer = {
+  prominence: 'line',
+  minutes: 0,
+  done: (call) => {
+    const title = str(call.data?.title);
+    return title ? `found the task ${quote(title)} already completed` : 'found a task already completed';
+  },
+  attempt: () => 'complete a task',
+};
+
 function draftRecipients(call: ToolCall): string[] {
   const fromData = emailRefs(call.data?.to);
   if (fromData.length > 0) return fromData;
@@ -654,6 +666,7 @@ const DESCRIBERS: Record<string, Describer> = {
       return title ? `completed the task ${quote(title)}` : 'completed a task';
     },
     attempt: () => 'complete a task',
+    forCall: (call) => (call.data?.already_completed === true ? TASK_ALREADY_COMPLETED : undefined),
   },
   'task-update': {
     prominence: 'count',

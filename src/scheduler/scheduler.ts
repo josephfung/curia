@@ -45,6 +45,7 @@ import {
   progressNotesSnapshot,
 } from './wake-disposition.js';
 import { debriefRecapInstruction } from './debrief-recap.js';
+import { TURN_HOLD_KEY, TURN_HOLD_MAX_MS, readTurnHold, wakeVisiblePayload } from './turn-hold.js';
 
 // Poll every 30 seconds for due jobs.
 export const POLL_INTERVAL_MS = 30_000;
@@ -448,6 +449,11 @@ export interface SchedulerConfig {
    * from the run record this class stores (summary, error, failed skills). Absent: no-op.
    */
   verification?: VerificationRuntime;
+  /**
+   * True while a coordinator turn is running in the root of this agent.task id. A task wake
+   * carrying a turn hold waits while it is (#2858). Absent: holds are ignored.
+   */
+  turnRunning?: (taskEventId: string) => boolean;
 }
 
 /** Bookkeeping for an in-flight scheduler agent.task, keyed by that event's id. */
@@ -489,6 +495,7 @@ export class Scheduler {
   private ownsAgent: (agentId: string) => boolean;
   private readonly taskRepo?: TaskRepo;
   private readonly verification?: VerificationRuntime;
+  private readonly turnRunning?: (taskEventId: string) => boolean;
   private readonly maxInFlight: number;
   /** Seeds dispatcher routing for a delegation-retry wake in the original conversation. */
   private externalRoutingRegistrar?: (
@@ -545,6 +552,7 @@ export class Scheduler {
     this.ownsAgent = config.ownsAgent;
     this.taskRepo = config.taskRepo;
     this.verification = config.verification;
+    this.turnRunning = config.turnRunning;
     const maxInFlight = config.maxInFlight ?? DEFAULT_MAX_IN_FLIGHT;
     if (!Number.isInteger(maxInFlight) || maxInFlight < 1) {
       throw new Error(`scheduler maxInFlight must be a positive integer, got: ${String(maxInFlight)}`);
@@ -966,6 +974,8 @@ export class Scheduler {
       return 'skipped';
     }
 
+    if (await this.postponeHeldWake(job)) return 'skipped';
+
     // Atomically claim the job by setting status to 'running' only if it's still
     // in a claimable state. The rowCount check prevents double-firing if another
     // scheduler instance (or overlapping poll) claimed the same job.
@@ -1070,6 +1080,7 @@ export class Scheduler {
                 last_run_summary = NULL
           WHERE sj.id = $2
             AND sj.status IN ('pending', 'failed')
+            AND sj.next_run_at <= now()
             AND NOT (
               COALESCE(sj.task_payload->>'type', '') = 'task-wake'
               AND jsonb_typeof(sj.task_payload->'delegationRetry') IS DISTINCT FROM 'object'
@@ -1149,7 +1160,7 @@ export class Scheduler {
       // contact's words, and nothing in them may be filled in (#2261).
       content = formatTaskWakeContent(
         { taskId: job.agentTaskId, title: job.taskTitle, progress: job.progress, agentId: job.agentId, tags: job.taskTags },
-        job.taskPayload,
+        wakeVisiblePayload(job.taskPayload),
       );
       recordedReplies = await this.recordedRepliesFor(job.agentId, job.agentTaskId, job.originator);
       // A delegation-retry wake replaces this body with its brief below, so it needs none.
@@ -1476,6 +1487,47 @@ export class Scheduler {
         { jobId: job.id, agentId: job.agentId },
         'Unowned-agent fail matched 0 rows — job was not pending',
       );
+    }
+  }
+
+  /**
+   * Push a held task wake back one poll while the turn it waits for is running (#2858).
+   * Returns true when it postponed the row. Fails open: a lookup or write error fires the
+   * wake, since a duplicate turn is preferable to a follow-up that never runs.
+   */
+  private async postponeHeldWake(job: JobRow): Promise<boolean> {
+    if (job.cronExpr || !this.turnRunning || !isTaskWakePayload(job.taskPayload)) return false;
+    const hold = readTurnHold(job.taskPayload);
+    if (!hold) return false;
+    // Capped by the row's own age as well, whatever `until` a payload carries.
+    const lapsesAt = Math.min(Date.parse(hold.until), new Date(job.createdAt).getTime() + TURN_HOLD_MAX_MS);
+    if (!(lapsesAt > Date.now())) return false;
+    try {
+      if (!this.turnRunning(hold.taskEventId)) return false;
+      const result = await this.pool.query(
+        `UPDATE scheduled_jobs
+            SET next_run_at = now() + make_interval(secs => $2)
+          WHERE id = $1
+            AND status IN ('pending', 'failed')
+            AND task_payload ? $3
+            AND next_run_at <= now()`,
+        [job.id, POLL_INTERVAL_MS / 1000, TURN_HOLD_KEY],
+      );
+      // Zero rows: the row was rescheduled or its hold cleared since the poll read it (the
+      // running turn can task-update it). Leave it for the next poll rather than claim it
+      // or overwrite the new schedule.
+      if ((result.rowCount ?? 0) === 0) return true;
+      this.logger.info(
+        { jobId: job.id, taskId: job.agentTaskId, holdForTurn: hold.taskEventId, until: hold.until },
+        'scheduler: task wake held — the delegating turn is still running (#2858)',
+      );
+      return true;
+    } catch (err) {
+      this.logger.error(
+        { err, jobId: job.id, holdForTurn: hold.taskEventId },
+        'scheduler: could not hold a task wake for its delegating turn — firing it now',
+      );
+      return false;
     }
   }
 
