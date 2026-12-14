@@ -84,7 +84,11 @@ describeIf('Plan completion reconciliation (#1239)', () => {
       createdBy: 'test',
     });
 
-    await repo.completeTask(parent.id, 'Parent finished early', 'coordinator');
+    const completed = await repo.completeTask(parent.id, 'Parent finished early', 'coordinator');
+    expect(completed?.cancelledChildren.map((c) => c.title).sort()).toEqual([
+      `${PREFIX} orphan child`,
+      `${PREFIX} orphan grandchild`,
+    ]);
 
     const reloadedChild = await repo.getTask(child.id);
     const reloadedGrandchild = await repo.getTask(grandchild.id);

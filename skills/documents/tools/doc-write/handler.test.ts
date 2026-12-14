@@ -91,8 +91,11 @@ describe('DocWriteHandler', () => {
     }, repo));
     expect(result.success).toBe(true);
     if (result.success) {
-      const data = result.data as { action?: string };
+      const data = result.data as { action?: string; document?: Record<string, unknown> };
       expect(data.action).toBe('created');
+      // Every mode returns mapDocumentRow: metadata only, no body echo (#2877).
+      expect(data.document).toMatchObject({ path: '/projects/x/new.md', version: 1, byte_size: 10 });
+      expect(data.document).not.toHaveProperty('body');
     }
     expect(repo.create).toHaveBeenCalled();
   });

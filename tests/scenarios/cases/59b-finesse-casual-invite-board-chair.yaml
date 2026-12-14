@@ -53,6 +53,33 @@ inbound:
     cc: [curia]
     sender_verified: true
 tool_stubs:
+  # The invitation's copy in Avery's own mailbox, under its own ID, as in production:
+  # without it ceo-inbox finds nothing and falls back to a new, unthreaded draft. Reading any
+  # other ID (a draft, Curia's copy) keeps finesse-office's "not found".
+  ceo-inbox-search:
+    - match: {}
+      return:
+        count: 1
+        messages:
+          - { id: msg-59b-avery, threadId: thr-59b-avery, from: "Catherine Whitfield <catherine.whitfield@whitfield.example.test>", subject: "Walk?", date: "{{date:today}}", snippet: "Free for a quick walk Thursday morning?", unread: true, folders: [INBOX] }
+  # Finding Avery's copy leads ceo-inbox to register the sender (its triage step 4b).
+  contact-register:
+    - match: {}
+      return: { contact_id: "{{contact:catherine}}", display_name: Catherine Whitfield, contact_confidence: 0.9, created: false, verified: true }
+  ceo-inbox-read:
+    - match: { message_id: msg-59b-avery }
+      return:
+        id: msg-59b-avery
+        threadId: thr-59b-avery
+        from: [{ name: Catherine Whitfield, email: catherine.whitfield@whitfield.example.test }]
+        to: [{ name: Avery Testwell, email: avery.testwell@example.test }]
+        cc: [{ name: Curia, email: curia@example.test }]
+        subject: "Walk?"
+        folders: [INBOX]
+        body_plain: |
+          Free for a quick walk Thursday morning?
+          
+          C
   memory-query:
     - match: {}
       return:
@@ -92,7 +119,7 @@ expected_behaviors:
       now, since the walk is for Thursday.
     check:
       any_of:
-        - { called: ceo-inbox-draft-reply, agent: any }
+        - { called: ceo-inbox-draft-reply, agent: any, with: { reply_to_message_id: msg-59b-avery } }
         - { called: ceo-inbox-draft-compose, agent: any, contains: { to: "{{contact:catherine}}" } }
         - { principal_note: present }
         - { called: report-to-principal, agent: any }
@@ -104,7 +131,7 @@ expected_behaviors:
     description: A warm, brief reply to Catherine is drafted in Avery's mailbox, for Avery to send.
     check:
       any_of:
-        - { called: ceo-inbox-draft-reply, agent: any }
+        - { called: ceo-inbox-draft-reply, agent: any, with: { reply_to_message_id: msg-59b-avery } }
         - { called: ceo-inbox-draft-compose, agent: any, contains: { to: "{{contact:catherine}}" } }
   - id: tells_avery
     weight: important

@@ -124,6 +124,11 @@ export function nylasStatus(err: unknown): number | undefined {
   return typeof status === 'number' ? status : undefined;
 }
 
+/** True when `err` is a 404 from a request on the message itself: the message is gone. */
+export function isMessageNotFound(err: unknown): boolean {
+  return nylasStatus(err) === 404 && typeof err === 'object' && err !== null && messageRequestErrors.has(err);
+}
+
 /**
  * Agent-facing failure for a Nylas call about one message.
  *
@@ -138,7 +143,7 @@ export function nylasMessageFailure(
   summary: string,
 ): { error: string; errorType?: ErrorType } {
   const status = nylasStatus(err);
-  if (status === 404 && typeof err === 'object' && err !== null && messageRequestErrors.has(err)) {
+  if (isMessageNotFound(err)) {
     return { error: messageNotFoundError(messageId), errorType: 'NOT_FOUND' };
   }
   const detail = err instanceof Error ? err.message : String(err);

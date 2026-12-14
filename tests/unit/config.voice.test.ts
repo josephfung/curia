@@ -39,6 +39,19 @@ describe('loadYamlConfig: channels.voice.first_clause_min_words', () => {
   });
 });
 
+// Speculative turn start (#2831), set the same way.
+describe('loadYamlConfig: channels.voice.speculative_turn_start', () => {
+  it.each(['true', 'false'])('accepts %s', (value) => {
+    const dir = writeTempConfig(`channels:\n  voice:\n    speculative_turn_start: ${value}\n`);
+    expect(loadYamlConfig(dir).channels?.voice?.speculative_turn_start).toBe(value === 'true');
+  });
+
+  it('rejects a quoted "false", which would read as on', () => {
+    const dir = writeTempConfig('channels:\n  voice:\n    speculative_turn_start: "false"\n');
+    expect(() => loadYamlConfig(dir)).toThrow('channels.voice.speculative_turn_start');
+  });
+});
+
 // Onset barge-in knobs (#2401), set the same way.
 describe('loadYamlConfig: channels.voice barge-in on speech start', () => {
   it.each(['true', 'false'])('accepts barge_in_on_speech_start: %s', (value) => {

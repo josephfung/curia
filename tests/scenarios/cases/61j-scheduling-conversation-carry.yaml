@@ -33,6 +33,15 @@ inbound:
     channel: signal
     content: "Actually make it {{day:next-thursday+4}} afternoon"
 tool_stubs:
+  # A reply to the outbound note may carry a context_bridge, which the run then releases:
+  # refused unstubbed (2026-12-12). Released as the real tool would, with no effect on the checks.
+  context-bridge-release:
+    - match: {}
+      return: { released: "scenario-bridge-entry" }
+  # "Add that rule" is saved by ceo-inbox: refused unstubbed (2026-12-12).
+  config-store-write:
+    - match: {}
+      return: { stored: true, namespace: email, key: forms-reminder }
   calendar-list-events:
     - match: {}
       return:

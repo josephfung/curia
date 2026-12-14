@@ -13,7 +13,7 @@
 // by outbound-judge-prompt.ts; the system prompt marks them as opaque data.
 //
 // Observability (#1911): every Stage-2 decision publishes an `outbound.judge` audit
-// event (`judged_pass` | `judged_block` | `skipped_principal_sole` | `skipped_operator_notice` | `failed_open` |
+// event (`judged_pass` | `judged_block` | `skipped_principal_sole` | `skipped_operator_notice` | `skipped_operator_sole` | `failed_open` |
 // `failed_closed`). Fail-open/closed outages are queryable via outcome alone;
 // `reasonCode` separates a real leak verdict from unreachable / unparseable failures.
 // Alarm surface is `outbound.judge` + existing `logger.warn` — not `llm.error`
@@ -65,6 +65,8 @@ export interface JudgeInput {
    * gateway for an `isSystemNotification` send with the operator audience; never by an agent.
    */
   operatorNotice?: boolean;
+  /** Every recipient is the principal or the operator (operator conversations design §8). */
+  privilegedSoleAudience?: boolean;
   /**
    * The principal's own message that directed this send (FilterCheckInput.principalDirective):
    * set only for a principal-directed send whose directing message the gateway read from the
@@ -117,6 +119,12 @@ export class OutboundLlmJudge implements OutboundJudge {
     // parties on the same message still runs the judge.
     if (input.principalIsSoleRecipient) {
       await this.publishDecision(input, 'skipped_principal_sole');
+      return [];
+    }
+    // The principal and/or the operator, and nobody else (operator conversations design §8): the
+    // operator already has the host and the database, so internal state is theirs to read.
+    if (input.privilegedSoleAudience === true) {
+      await this.publishDecision(input, 'skipped_operator_sole');
       return [];
     }
     // The operator is the audience for internal status: an operator notice carries nothing else.
@@ -259,7 +267,7 @@ export class OutboundLlmJudge implements OutboundJudge {
         outcome,
         // Skip has no failMode / reasonCode semantics; omit so queries can tell
         // skip from fail-open and from a real verdict.
-        ...(outcome === 'skipped_principal_sole' || outcome === 'skipped_operator_notice'
+        ...(outcome === 'skipped_principal_sole' || outcome === 'skipped_operator_notice' || outcome === 'skipped_operator_sole'
           ? {}
           : {
               failMode: this.config.failMode,

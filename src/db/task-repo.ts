@@ -156,6 +156,8 @@ export function buildInitialTaskProgress(opts: {
 
 export interface UpdateTaskParams {
   status?: string;
+  /** Replaces the task's description (e.g. a scope change learned from sent mail, #2960); null clears it. */
+  description?: string | null;
   priority?: number;
   owner?: string;
   dueAt?: Date | null;
@@ -257,8 +259,17 @@ type DbQueryable = Pick<Pool, 'query'>;
 
 interface ReconciledChildRow {
   id: string;
+  title: string;
   previous_status: string;
 }
+
+/**
+ * completeTask's result: the task, plus the open descendants the completion cancelled
+ * (#1239), so the caller sees that side effect in the same turn (#2953).
+ */
+export type CompletedTaskRow = TaskRow & {
+  cancelledChildren: { id: string; title: string }[];
+};
 
 export class TaskRepo {
   constructor(
@@ -777,6 +788,10 @@ export class TaskRepo {
       setClauses.push(`status = $${idx++}`);
       updateParams.push(updates.status);
     }
+    if (updates.description !== undefined) { // null sets the column to NULL
+      setClauses.push(`description = $${idx++}`);
+      updateParams.push(updates.description);
+    }
     if (updates.priority !== undefined) {
       setClauses.push(`priority = $${idx++}`);
       updateParams.push(updates.priority);
@@ -1064,7 +1079,7 @@ export class TaskRepo {
     taskId: string,
     completionNote?: string,
     callerAgentId?: string,
-  ): Promise<TaskRow | null> {
+  ): Promise<CompletedTaskRow | null> {
     const current = await this.getTask(taskId);
     if (!current) return null;
 
@@ -1169,7 +1184,10 @@ export class TaskRepo {
     await this.closeOutreach([taskId, ...reconciledChildren.map((c) => c.id)]);
 
     this.logger.info({ taskId: updated.id }, 'task-repo: completed task');
-    return updated;
+    return {
+      ...updated,
+      cancelledChildren: reconciledChildren.map((c) => ({ id: c.id, title: c.title })),
+    };
   }
 
   /**
@@ -1190,12 +1208,14 @@ export class TaskRepo {
     taskId: string,
     note?: string,
     callerAgentId?: string,
+    options?: { from?: readonly ('done' | 'cancelled')[] },
   ): Promise<TaskRow | null> {
     const current = await this.getTask(taskId);
     if (!current) return null;
-    if (current.status !== 'done') {
+    const reopenableFrom: readonly string[] = options?.from ?? ['done'];
+    if (!reopenableFrom.includes(current.status)) {
       throw new Error(
-        `Cannot reopen task — status is '${current.status}' (only 'done' can be reopened).`,
+        `Cannot reopen task — status is '${current.status}' (only ${reopenableFrom.map((s) => `'${s}'`).join(' or ')} can be reopened).`,
       );
     }
 
@@ -1215,7 +1235,7 @@ export class TaskRepo {
               true
             ),
             updated_at = now()
-        WHERE id = $2 AND status = 'done'
+        WHERE id = $2 AND status = ANY($3::text[])
         RETURNING ${TASK_COLUMNS}
       ),
       _revive_wake AS (
@@ -1241,7 +1261,7 @@ export class TaskRepo {
 
     const { rows } = await this.pool.query(
       cteSql,
-      [JSON.stringify([noteEntry]), taskId],
+      [JSON.stringify([noteEntry]), taskId, [...reopenableFrom]],
     );
     const row = rows[0] as DbTaskRow | undefined;
     if (!row) return null;
@@ -1250,7 +1270,7 @@ export class TaskRepo {
     try {
       await this.bus.publish('execution', createTaskUpdated({
         taskId: updated.id,
-        previousStatus: 'done',
+        previousStatus: current.status,
         newStatus: 'open',
         progressNote: noteEntry.note,
         agentId: callerAgentId ?? null,
@@ -1304,7 +1324,7 @@ export class TaskRepo {
                 updated_at = now()
           WHERE id IN (SELECT id FROM to_reconcile)
             AND status = ANY($2::text[])
-          RETURNING id
+          RETURNING id, title
        ),
        _cancel_wakes AS (
          UPDATE scheduled_jobs
@@ -1312,7 +1332,7 @@ export class TaskRepo {
           WHERE task_id IN (SELECT id FROM to_reconcile)
             AND status IN ('pending', 'running', 'suspended', 'paused')
        )
-       SELECT c.id, tr.previous_status
+       SELECT c.id, c.title, tr.previous_status
          FROM cancelled c
          JOIN to_reconcile tr ON tr.id = c.id`,
       [taskId, RECONCILABLE_CHILD_STATUSES, JSON.stringify([noteEntry])],

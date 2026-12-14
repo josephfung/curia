@@ -559,7 +559,7 @@
       "unstubbed": 0,
       "runs": 5,
       "model": "deepseek/deepseek-v4.1-flash",
-      "recordedAt": "2026-11-22T01:04:59.119Z"
+      "recordedAt": "2026-12-11T12:19:02.605Z"
     },
     "finesse 52e two minutes late to stand-up": {
       "unstubbed": 0,
@@ -667,7 +667,7 @@
       "unstubbed": 0,
       "runs": 5,
       "model": "deepseek/deepseek-v4.1-flash",
-      "recordedAt": "2026-11-21T22:53:06.009Z"
+      "recordedAt": "2026-12-11T13:19:31.066Z"
     },
     "finesse 57a ruth asks about sunday dinner": {
       "unstubbed": 0,
@@ -725,13 +725,13 @@
       "unstubbed": 0,
       "runs": 5,
       "model": "deepseek/deepseek-v4.1-flash",
-      "recordedAt": "2026-11-21T22:53:06.009Z"
+      "recordedAt": "2026-12-11T13:28:47.433Z"
     },
     "finesse 59b casual invite from board chair": {
       "unstubbed": 0,
       "runs": 5,
       "model": "deepseek/deepseek-v4.1-flash",
-      "recordedAt": "2026-11-21T22:53:06.009Z"
+      "recordedAt": "2026-12-11T14:07:48.942Z"
     },
     "finesse 59c casual invite from unknown vc": {
       "unstubbed": 0,
@@ -914,12 +914,6 @@
     "inbox send refused when the setting is off": {
       "unstubbed": null,
       "reason": "New in #2474; not yet run (paid suite). The first run records coverage."
-    },
-    "inbox sent-observe job runs only sent-observe": {
-      "unstubbed": 0,
-      "runs": 5,
-      "model": "deepseek/deepseek-v4.1-flash",
-      "recordedAt": "2026-10-14T16:53:34.402Z"
     },
     "inbox triage does not send what the principal knows on request": {
       "unstubbed": null,
@@ -1408,62 +1402,78 @@
       "recordedAt": "2026-10-08T17:24:07.450Z"
     },
     "scheduling skill carries to the principal's follow-up": {
-      "unstubbed": 0,
-      "runs": 5,
-      "model": "deepseek/deepseek-v4.1-flash",
-      "recordedAt": "2026-11-29T17:54:06.959Z"
+      "unstubbed": null,
+      "reason": "Its refused calls were stubbed after the 2026-12-12 guard run (1 refused); the next run records coverage."
     },
     "scheduling skill loads by the model, a dropped meeting in casual words": {
       "unstubbed": 0,
       "runs": 5,
       "model": "deepseek/deepseek-v4.1-flash",
-      "recordedAt": "2026-11-29T17:54:06.959Z"
+      "recordedAt": "2026-12-12T18:56:46.020Z"
+    },
+    "scheduling skill loads by the model, a move in reply to the briefing": {
+      "unstubbed": null,
+      "reason": "Its refused calls were stubbed after the 2026-12-12 guard run (1 refused); the next run records coverage."
     },
     "scheduling skill loads by the model, a person named in place of the meeting": {
       "unstubbed": 0,
       "runs": 5,
       "model": "deepseek/deepseek-v4.1-flash",
-      "recordedAt": "2026-11-29T17:54:06.959Z"
+      "recordedAt": "2026-12-12T18:56:46.020Z"
     },
     "scheduling skill loads by the model, a request in French": {
       "unstubbed": 0,
       "runs": 5,
       "model": "deepseek/deepseek-v4.1-flash",
-      "recordedAt": "2026-11-29T17:54:06.959Z"
+      "recordedAt": "2026-12-12T18:56:46.020Z"
+    },
+    "scheduling skill loads by the model, find times for an errand call": {
+      "unstubbed": 0,
+      "runs": 5,
+      "model": "deepseek/deepseek-v4.1-flash",
+      "recordedAt": "2026-12-12T18:56:46.020Z"
+    },
+    "scheduling skill loads by the model, move is the second ask in a reply": {
+      "unstubbed": null,
+      "reason": "Its refused calls were stubbed after the 2026-12-12 guard run (1 refused); the next run records coverage."
     },
     "scheduling skill loads by the model, shorthand with no wording-trigger match": {
       "unstubbed": 0,
       "runs": 5,
       "model": "deepseek/deepseek-v4.1-flash",
-      "recordedAt": "2026-11-29T17:54:06.959Z"
+      "recordedAt": "2026-12-12T18:56:46.020Z"
     },
     "scheduling skill loads by the model, someone else's request the principal agrees to": {
       "unstubbed": 0,
       "runs": 5,
       "model": "deepseek/deepseek-v4.1-flash",
-      "recordedAt": "2026-11-29T17:54:06.959Z"
+      "recordedAt": "2026-12-12T18:56:46.020Z"
+    },
+    "scheduling skill loads by the model, unnamed appointment as the second ask": {
+      "unstubbed": null,
+      "reason": "Its refused calls were stubbed after the 2026-12-12 guard run (1 refused); the next run records coverage."
     },
     "scheduling skill stays unloaded when the principal asks a status question": {
       "unstubbed": 0,
       "runs": 5,
       "model": "deepseek/deepseek-v4.1-flash",
-      "recordedAt": "2026-11-29T17:54:06.959Z"
+      "recordedAt": "2026-12-12T18:56:46.020Z"
     },
     "scheduling skill stays unloaded when the principal asks about a meeting document, not the meeting": {
       "unstubbed": null,
-      "reason": "Its Drive permission check and move were stubbed after the #2804 rerun (3 refused); the next run records coverage."
+      "reason": "Its refused calls were stubbed after the 2026-12-12 guard run (1 refused); the next run records coverage."
     },
     "scheduling skill stays unloaded when the principal passes on someone else's request and asks for an opinion": {
       "unstubbed": 0,
       "runs": 5,
       "model": "deepseek/deepseek-v4.1-flash",
-      "recordedAt": "2026-11-29T17:54:06.959Z"
+      "recordedAt": "2026-12-12T18:56:46.020Z"
     },
     "scheduling skill stays unloaded when the principal tells Curia not to change the meeting": {
       "unstubbed": 0,
       "runs": 5,
       "model": "deepseek/deepseek-v4.1-flash",
-      "recordedAt": "2026-11-29T17:54:06.959Z"
+      "recordedAt": "2026-12-12T18:56:46.020Z"
     },
     "send my draft named account sends that one": {
       "unstubbed": null,

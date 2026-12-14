@@ -123,8 +123,16 @@ RUN apt-get -o Acquire::Retries=3 update \
 # UIDs/GIDs are pinned (not dynamic) so docker-compose tmpfs uid= options
 # and any external tooling can reference a stable, known value.
 # --no-create-home: HOME=/tmp is set below; no home dir on disk is needed.
+#
+# /app is created here, owned by curia, and everything written into it below is curia's
+# from the layer that writes it: `COPY --chown` for copied files, and a `chown` inside
+# the same RUN for what the installs write as root. Never a separate `chown -R` over
+# /app: Docker copies every file a chown touches into a new layer, so the image shipped
+# all of node_modules twice, ~650 MB on amd64 (#2631). WORKDIR leaves an existing
+# directory's owner alone.
 RUN groupadd --system --gid 1001 curia \
- && useradd --system --uid 1001 --gid 1001 --no-create-home curia
+ && useradd --system --uid 1001 --gid 1001 --no-create-home curia \
+ && install -d -m 0755 -o curia -g curia /app
 
 WORKDIR /app
 
@@ -216,7 +224,7 @@ RUN set -eu; \
     rm -rf /tmp/workspace-mcp /root/.cache/uv
 
 # Copy manifest and lockfile, then install production deps only
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY --chown=curia:curia package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 # Copy the @curia/shared-types workspace package (source-only: package.json +
 # index.ts) so the workspace graph is internally consistent. The root package.json
 # declares `@curia/shared-types: "workspace:*"` as a prod dependency and
@@ -225,7 +233,7 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 # if the member isn't on disk. (--frozen-lockfile tolerates a dangling link; `pnpm add`
 # does a strict re-resolution.) shared-types is imported type-only (erased at build), so
 # it isn't required at runtime, but shipping the member keeps the manifest honest.
-COPY --from=build /app/packages/shared-types ./packages/shared-types
+COPY --chown=curia:curia --from=build /app/packages/shared-types ./packages/shared-types
 
 # tsx is needed at runtime: skill handlers are .ts files loaded via dynamic
 # import(), and they use ESM .js extension mapping (e.g., import from './foo.js'
@@ -280,13 +288,18 @@ COPY --from=build /app/packages/shared-types ./packages/shared-types
 # +119.5 MB (emulated local build; CI's curia-image job prints the native figure on every
 # build). The weights are
 # 23.7 MB and the new JS dependencies a few MB; the rest is the kept binary (24 MB arm64,
-# 44 MB amd64), which still ships twice: once here, and once more in the
-# `chown -R curia:curia /app` layer below, whose copy-up rewrites every file under /app
-# into its own layer (breaking the hardlink there).
-# TODO(#2631): that chown layer duplicates ALL of node_modules (~611 MB on
-# arm64 before this change), not just this binary. It is the real root cause of the
-# image's size and is out of scope here; `COPY --chown`/`--chmod` or installing as the
-# curia user would remove it, but either touches #1758's store-for-curia-deploy contract.
+# 44 MB amd64). Those figures include a second copy of that binary, and of all of
+# node_modules, made by a later `chown -R curia:curia /app` layer; #2631 removed it (see
+# the end of this RUN).
+#
+# The RUN ends by giving what the install wrote to curia (/app is curia's, see the
+# useradd above). Here, in the RUN that wrote the files, the chown costs nothing: the
+# layer records each file once, already owned by curia. In a later RUN it would copy all
+# of node_modules into a new layer. --from=root:root touches only root-owned files, so
+# the curia-owned manifests copied above stay in their own layers. node_modules files
+# hardlinked into the pnpm store share their inode with the store copy, so those store
+# files become curia-owned too. The store directories stay root's under /root (mode
+# 0700), and curia-deploy's downstream `pnpm add` runs as root, so nothing changes there.
 ARG TARGETARCH
 RUN set -e; \
     pnpm-retry pnpm install --frozen-lockfile --prod; \
@@ -343,7 +356,8 @@ RUN set -e; \
     echo "onnxruntime-node prune: hardlinked $(wc -l < /tmp/ort-keep.sums) kept files to their store copies"; \
     node -e "require('onnxruntime-node')"; \
     echo "onnxruntime-node prune: OK, require('onnxruntime-node') loads on linux/$ort_arch"; \
-    rm -f /tmp/ort-keep.sums /tmp/ort-keep.hashes /tmp/ort-prune.sums /tmp/ort-prune.all /tmp/ort-prune.hashes /tmp/ort-left
+    rm -f /tmp/ort-keep.sums /tmp/ort-keep.hashes /tmp/ort-prune.sums /tmp/ort-prune.all /tmp/ort-prune.hashes /tmp/ort-left; \
+    chown -R --from=root:root curia:curia /app
 
 # Three flags are load-bearing (verified against pnpm 11.7.0, the pinned pkg mgr).
 # Since packages/shared-types made this a real workspace, this dir is now a workspace
@@ -358,7 +372,11 @@ RUN set -e; \
 #   --save-prod: tsx is declared as a *devDependency* in package.json, so --prod alone
 #     would leave it there and never install it — no ./node_modules/.bin/tsx, which the
 #     CMD below invokes. --save-prod promotes tsx into `dependencies` so it installs.
-RUN pnpm-retry pnpm add -w --save-prod --prod tsx
+# The chown hands what this add wrote (tsx, the rewritten manifests) to curia, in this
+# layer, as at the end of the install RUN above.
+RUN set -e; \
+    pnpm-retry pnpm add -w --save-prod --prod tsx; \
+    chown -R --from=root:root curia:curia /app
 
 # Remove build-only artifacts that are unreachable at runtime (CMD invokes
 # ./node_modules/.bin/tsx directly; no install ever runs inside the container):
@@ -424,34 +442,34 @@ RUN set -e; \
     ./node_modules/.bin/tsx --version
 
 # Copy compiled output from build stage
-COPY --from=build /app/dist ./dist
+COPY --chown=curia:curia --from=build /app/dist ./dist
 
 # Copy console static bundle — served by Fastify at runtime
-COPY --from=build /app/apps/console/dist ./apps/console/dist
+COPY --chown=curia:curia --from=build /app/apps/console/dist ./apps/console/dist
 
 # Copy Ant Farm static bundle — served under /antfarm/
-COPY --from=build /app/apps/antfarm/dist ./apps/antfarm/dist
+COPY --chown=curia:curia --from=build /app/apps/antfarm/dist ./apps/antfarm/dist
 
 # Copy licensed LimeZu art — served ONLY behind auth by /api/antfarm/assets/*
 # (never under /antfarm/; the dir sits outside the Vite public/ web root). LimeZu
 # granted redistribution, so the art now lives in-repo (apps/antfarm/assets-licensed/)
 # and ships in the open-core image. Without this the route 404s and the Phaser
 # scene falls back to procedural placeholders.
-COPY --from=build /app/apps/antfarm/assets-licensed ./apps/antfarm/assets-licensed
+COPY --chown=curia:curia --from=build /app/apps/antfarm/assets-licensed ./apps/antfarm/assets-licensed
 
 # Copy runtime data files loaded at startup
 # Full src/ is needed because skill handlers import from src/ (e.g., bus/events.ts)
 # and tsx resolves these at runtime
-COPY agents/ ./agents/
-COPY skills/ ./skills/
-COPY config/ ./config/
+COPY --chown=curia:curia agents/ ./agents/
+COPY --chown=curia:curia skills/ ./skills/
+COPY --chown=curia:curia config/ ./config/
 # JSON Schemas consumed by src/startup/validator.ts at boot. tsup bundles every
 # source file into a single dist/index.js, so the file-relative path that used
 # to compute schemasDir from `import.meta.dirname` would land at /schemas in
 # the container. The validator now takes schemasDir as an explicit parameter
 # computed from src/index.ts (../schemas), which resolves to /app/schemas here.
-COPY schemas/ ./schemas/
-COPY src/ ./src/
+COPY --chown=curia:curia schemas/ ./schemas/
+COPY --chown=curia:curia src/ ./src/
 # Maintenance scripts (e.g. dedup-contacts, backfill-*) are run as one-off commands
 # in the running container via `tsx scripts/<name>.ts`. They import from src/ (copied
 # above) and rely on tsx + prod node_modules, both present at runtime. Without this
@@ -459,19 +477,13 @@ COPY src/ ./src/
 # found" — copy the whole dir so new maintenance scripts are available without a
 # Dockerfile edit each time. (The handful of *.test.ts files here are inert: vitest
 # isn't installed in the prod image, so they can't run; they just ride along.)
-COPY scripts/ ./scripts/
-
-# node_modules were installed as root above, so we chown the entire /app tree
-# to the non-root user before dropping privileges. /usr/local/bin/uv,
-# /usr/local/bin/uvx, and /usr/bin/curl are world-executable (no chown needed).
-RUN chown -R curia:curia /app
+COPY --chown=curia:curia scripts/ ./scripts/
 
 # The bundled embedding model (#2023), fetched and sha256-verified in the build stage:
 # manifest.json plus all-MiniLM-L6-v2/, at /app/models/embedding/all-MiniLM-L6-v2, the
-# directory boot resolves by default (EMBEDDING_MODEL_DIR overrides it). Copied AFTER the
-# chown above on purpose: the chown rewrites every file it touches into its own layer, so
-# copying first would ship the ~23 MB of weights twice. They stay root-owned and
-# world-readable; nothing at runtime writes them, and the curia user should not be able to.
+# directory boot resolves by default (EMBEDDING_MODEL_DIR overrides it). The one thing
+# under /app copied without --chown: the weights stay root-owned and world-readable;
+# nothing at runtime writes them, and the curia user should not be able to.
 COPY --from=build /app/models/embedding ./models/embedding
 
 # Build-time load check (#2023): load the model once, exactly as the bundled backend does
@@ -534,6 +546,26 @@ RUN set -e; \
     });"; \
     fi; \
     rm -rf /tmp/tsx-0 /tmp/.ses /tmp/mat-debug-*.log
+
+# Fail closed on ownership (#2631). The old `chown -R curia:curia /app` covered whatever
+# any earlier step wrote; the per-layer chowns above cover only the steps they sit in.
+# A new COPY without --chown, or a root RUN that writes under /app, would otherwise ship
+# a path the curia user cannot write, found at runtime. models/ is the reverse: root-owned
+# on purpose (see its COPY), and it would turn curia's if its COPY moved above an install
+# RUN's chown, so it is checked the other way. `find` only reads metadata, so this adds
+# no layer content.
+RUN set -e; \
+    find /app -path /app/models -prune -o ! \( -user curia -group curia \) -print > /tmp/not-curia; \
+    if [ -s /tmp/not-curia ]; then \
+      echo "paths under /app not owned by curia:curia (use COPY --chown, or chown in the RUN that writes them):" >&2; \
+      head -50 /tmp/not-curia >&2; exit 1; \
+    fi; \
+    find /app/models ! -user root -print > /tmp/not-curia; \
+    if [ -s /tmp/not-curia ]; then \
+      echo "paths under /app/models not owned by root (the weights must stay read-only to curia):" >&2; \
+      head -50 /tmp/not-curia >&2; exit 1; \
+    fi; \
+    rm -f /tmp/not-curia
 
 # Pre-create the tmpfs mount point so Docker's runtime tmpfs mount inherits
 # curia ownership. Without this, Docker mounts the tmpfs as root:root with

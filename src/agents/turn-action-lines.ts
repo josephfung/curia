@@ -60,6 +60,9 @@ function quoted(value: unknown, maxChars = 80): string | undefined {
   return clean === undefined ? undefined : `"${clean.replace(/"/g, "'")}"`;
 }
 
+/** A value quoted, redacted and capped as action lines do: for labels shown in later prompts (#2877). */
+export const quotedActionText = quoted;
+
 /**
  * Formats for unquoted values. Each one is a timestamp, a word or a cron expression: a
  * value outside its format is left out of the line rather than shown as free text.

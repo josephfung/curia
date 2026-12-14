@@ -13,7 +13,7 @@ import type { ContentBlock, Message, ToolDefinition } from './provider.js';
 import { reasoningBlockChars } from './reasoning-blocks.js';
 
 /** Characters-per-token ratio used for all estimates. */
-const CHARS_PER_TOKEN = 3.5;
+export const CHARS_PER_TOKEN = 3.5;
 
 /**
  * Estimates the token count for a plain string or an array of ContentBlocks.

@@ -398,6 +398,12 @@ describe('parseStoredOriginator (#1799)', () => {
     expect('authenticated' in (parseStoredOriginator(valid) ?? {})).toBe(false);
   });
 
+  it('carries the operator stamp through a save and restore, only for an exact true', () => {
+    expect(parseStoredOriginator({ ...valid, operator: true, authenticated: true })).toMatchObject({ operator: true, authenticated: true });
+    expect('operator' in (parseStoredOriginator({ ...valid, operator: 'true' }) ?? {})).toBe(false);
+    expect('operator' in (parseStoredOriginator(valid) ?? {})).toBe(false);
+  });
+
   it('rejects a bag missing required fields rather than fabricating a lineage', () => {
     // A fabricated lineage would hand the woken turn authority the original never had.
     expect(parseStoredOriginator(null)).toBeUndefined();

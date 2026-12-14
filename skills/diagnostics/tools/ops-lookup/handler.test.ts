@@ -17,6 +17,7 @@ function makeCtx(overrides?: Partial<ToolContext>): ToolContext {
     secret: (name: string) => { throw new Error(`secret '${name}' not configured in test`); },
     log: createSilentLogger(),
     timezone: 'America/New_York',
+    taskMetadata: { originator: { systemRole: 'principal', authenticated: true } },
     ...overrides,
   } as ToolContext;
 }

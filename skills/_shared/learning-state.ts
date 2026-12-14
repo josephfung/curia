@@ -9,6 +9,7 @@
 import type { ConfigStore } from '../../src/memory/config-store.js';
 import type { Logger } from '../../src/logger.js';
 import type { MatchConfidence } from './sent-observe-match.js';
+import type { TaskChange } from './sent-observe-judge.js';
 import { readScoped, writeScoped, scopedKey, type MailboxStateScope } from './mailbox-state.js';
 import { toVoiceGuideEdit, type VoiceGuideEdit } from '../../src/writing-style/voice-guide-edits.js';
 
@@ -19,7 +20,7 @@ export const LEARNING_STATE_NAMESPACE = 'ceo_inbox';
 // MailboxStateScope to a reader/writer to reach `sent_observe.<mailbox>.<name>` instead (the
 // migrated mailbox falls back to the global key until migrateLearningKeys has moved it).
 // Per mailbox (they hold message, draft or task ids tied to one grant): COMPLETION_CANDIDATES_KEY,
-// MATCHED_DRAFT_IDS_KEY, ASKED_TASK_IDS_KEY. Global (not grant-scoped): COMPLETION_DIGEST_KEY,
+// MATCHED_DRAFT_IDS_KEY, ASKED_TASK_IDS_KEY, SETTLED_SENDS_KEY. Global (not grant-scoped): COMPLETION_DIGEST_KEY,
 // COMPLETION_DIGEST_HIGH_WATER_KEY (task ids and a counter) and VOICE_PROPOSAL_KEY (`voice_learn.*`).
 export const COMPLETION_CANDIDATES_KEY = 'sent_observe.completion_candidates';
 export const COMPLETION_DIGEST_KEY = 'sent_observe.completion_digest';
@@ -28,6 +29,8 @@ export const COMPLETION_DIGEST_HIGH_WATER_KEY = 'sent_observe.completion_digest_
 export const VOICE_PROPOSAL_KEY = 'voice_learn.proposal';
 export const MATCHED_DRAFT_IDS_KEY = 'sent_observe.matched_draft_ids';
 export const ASKED_TASK_IDS_KEY = 'sent_observe.asked_task_ids';
+/** Per mailbox (#2960): sends already judged, or already read for facts, with their sent date. */
+export const SETTLED_SENDS_KEY = 'sent_observe.settled_sends';
 
 /** A task-completion candidate queued by sent-observe, consumed by task-completion-from-sent. */
 export interface CompletionCandidate {
@@ -38,6 +41,11 @@ export interface CompletionCandidate {
   subject: string;
   recipients: string[];
   taskTitle: string;
+  /** 'done' completes the task; 'changed' applies `change` to it (#2960). Absent reads as 'done', so
+   *  candidates queued before the field existed stay readable. */
+  kind?: 'done' | 'changed';
+  /** The edit a 'changed' candidate applies. Always present on a stored 'changed' candidate. */
+  change?: TaskChange;
 }
 /** Keyed by taskId — one open task has at most one live candidate, so re-adds are idempotent. */
 export type CompletionCandidateMap = Record<string, CompletionCandidate>;
@@ -70,7 +78,7 @@ export const COMPLETION_DIGEST_MAX_AGE_MS = COMPLETION_DIGEST_MAX_AGE_DAYS * MS_
  *  render helpers (which take a flat array) keep emitting the reply-command per item unchanged.
  *  `createdAt` is optional so entries written before the field existed stay readable (#1936). */
 export interface CompletionDigestItem {
-  kind: 'undo' | 'confirm';
+  kind: 'undo' | 'confirm' | 'change-undo' | 'fact-conflict';
   taskId: string;
   taskTitle: string;
   note: string;
@@ -80,6 +88,24 @@ export interface CompletionDigestItem {
    *  stable for the item's life: resolving another item never renumbers it. Positive integer.
    *  Absent on entries written before numbering (#2159 Phase 3); readers number those on the fly. */
   n?: number;
+  /** A 'change-undo' item: the task as it stood before the applied change (#2960). */
+  before?: TaskSnapshot;
+  /** A 'change-undo' item: the change that was applied. */
+  after?: TaskChange;
+  /** A 'change-undo' item: the send the change came from, so a retry of the same send keeps its snapshot
+   *  but a later send with an equal patch does not. */
+  messageId?: string;
+}
+
+/** A task's editable state captured before a sent-mail change is applied, so undo can restore it. */
+export interface TaskSnapshot {
+  status: string;
+  description: string | null;
+  dueAt: string | null;
+  wakeAt: string | null;
+  /** True when `wakeAt` was read (null then means no pending wake). Absent on items written before
+   *  the flag: their null may mean "could not read", so undo never cancels a wake for them. */
+  wakeAtKnown?: boolean;
 }
 
 /** `Date.toISOString()` form only. Bare `Date.parse` accepts `"0"` and `"2"` and
@@ -130,9 +156,51 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
 // entry can't break the run — and the next write persists the cleaned map (self-healing). This is
 // the persistence-boundary validation the repo guideline requires before casting to a typed shape.
 
+/** A string that is a parseable ISO-8601 instant (what the judge and the task store exchange). */
+function isIsoInstant(v: unknown): v is string {
+  return (
+    typeof v === 'string' &&
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/.test(v) &&
+    !Number.isNaN(Date.parse(v))
+  );
+}
+
+/** A usable `TaskChange`: a plain object with at least one recognised, well-typed field. */
+function isTaskChange(v: unknown): v is TaskChange {
+  if (!isPlainObject(v)) return false;
+  if (v.description !== undefined && (typeof v.description !== 'string' || v.description.trim() === '')) return false;
+  if (v.dueAt !== undefined && v.dueAt !== null && !isIsoInstant(v.dueAt)) return false;
+  if (v.wakeAt !== undefined && !isIsoInstant(v.wakeAt)) return false;
+  if (v.status !== undefined && v.status !== 'cancelled') return false;
+  return v.description !== undefined || v.dueAt !== undefined || v.wakeAt !== undefined || v.status !== undefined;
+}
+
+/** Copy only the recognised fields, so an unexpected stored key is not carried along. */
+function copyTaskChange(c: TaskChange): TaskChange {
+  const out: TaskChange = {};
+  if (c.description !== undefined) out.description = c.description;
+  if (c.dueAt !== undefined) out.dueAt = c.dueAt;
+  if (c.wakeAt !== undefined) out.wakeAt = c.wakeAt;
+  if (c.status !== undefined) out.status = c.status;
+  return out;
+}
+
+function isTaskSnapshot(v: unknown): v is TaskSnapshot {
+  return (
+    isPlainObject(v) &&
+    typeof v.status === 'string' &&
+    (v.description === null || typeof v.description === 'string') &&
+    (v.dueAt === null || isIsoInstant(v.dueAt)) &&
+    (v.wakeAt === null || isIsoInstant(v.wakeAt)) &&
+    (v.wakeAtKnown === undefined || typeof v.wakeAtKnown === 'boolean')
+  );
+}
+
 function isCompletionCandidate(v: unknown): v is CompletionCandidate {
   return (
     isPlainObject(v) &&
+    (v.kind === undefined || v.kind === 'done' || v.kind === 'changed') &&
+    (v.kind !== 'changed' || isTaskChange(v.change)) &&
     typeof v.messageId === 'string' &&
     (v.confidence === 'high' || v.confidence === 'low') &&
     typeof v.reason === 'string' &&
@@ -159,10 +227,15 @@ function isItemNumber(v: unknown): v is number {
 function isCompletionDigestItem(v: unknown): v is StoredCompletionDigestItem {
   return (
     isPlainObject(v) &&
-    (v.kind === 'undo' || v.kind === 'confirm') &&
+    (v.kind === 'undo' || v.kind === 'confirm' || v.kind === 'change-undo' || v.kind === 'fact-conflict') &&
     typeof v.taskId === 'string' &&
     typeof v.taskTitle === 'string' &&
-    typeof v.note === 'string'
+    typeof v.note === 'string' &&
+    // A change-undo item cannot restore anything without both sides; on other kinds the fields
+    // are optional but must be well-formed when present.
+    (v.kind === 'change-undo' ? isTaskSnapshot(v.before) && isTaskChange(v.after) : true) &&
+    (v.before === undefined || isTaskSnapshot(v.before)) &&
+    (v.after === undefined || isTaskChange(v.after))
   );
 }
 
@@ -179,6 +252,17 @@ function copyCompletionDigestItem(raw: StoredCompletionDigestItem): { item: Comp
   if (createdAt !== undefined) item.createdAt = createdAt;
   // A junk `n` is dropped (not the item): assignDigestNumbers hands the item a fresh number.
   if (isItemNumber(raw.n)) item.n = raw.n;
+  if (raw.before !== undefined) {
+    item.before = {
+      status: raw.before.status,
+      description: raw.before.description,
+      dueAt: raw.before.dueAt,
+      wakeAt: raw.before.wakeAt,
+      ...(raw.before.wakeAtKnown !== undefined ? { wakeAtKnown: raw.before.wakeAtKnown } : {}),
+    };
+  }
+  if (raw.after !== undefined) item.after = copyTaskChange(raw.after);
+  if (typeof raw.messageId === 'string') item.messageId = raw.messageId;
   return { item, badClock: raw.createdAt !== undefined && createdAt === undefined };
 }
 
@@ -207,17 +291,19 @@ export function pruneExpiredCompletionDigest(
   const expiredIds: string[] = [];
   let undo = 0;
   let confirm = 0;
+  let factConflict = 0;
   for (const [id, item] of Object.entries(map)) {
     if (!isCompletionDigestItemExpired(item, nowMs)) continue;
     expiredIds.push(id);
-    if (item.kind === 'undo') undo += 1;
+    if (item.kind === 'undo' || item.kind === 'change-undo') undo += 1;
+    else if (item.kind === 'fact-conflict') factConflict += 1;
     else confirm += 1;
   }
   if (expiredIds.length === 0) return map;
   const out: CompletionDigestMap = { ...map };
   for (const id of expiredIds) delete out[id];
   log?.info(
-    { key: COMPLETION_DIGEST_KEY, pruned: expiredIds.length, undo, confirm },
+    { key: COMPLETION_DIGEST_KEY, pruned: expiredIds.length, undo, confirm, factConflict },
     'learning-state: pruned expired completion-digest items past the 90-day backstop',
   );
   return out;
@@ -258,20 +344,44 @@ function corruptionLogger(key: string, raw: string, log?: Logger): () => void {
     );
 }
 
+/**
+ * The candidate queue, with `corrupt` true when the stored value does not parse or is not an object
+ * (logged at warn, length only). Callers that write the queue back, or report on it, must check
+ * `corrupt`: reading it as empty would let a merge write erase every queued candidate. A malformed
+ * entry inside a good map is dropped on its own (and logged), not reported as corruption.
+ */
+export async function readCompletionCandidatesChecked(
+  store: ConfigStore,
+  log?: Logger,
+  scope?: MailboxStateScope,
+): Promise<{ map: CompletionCandidateMap; corrupt: boolean }> {
+  const key = scopedKey(scope, COMPLETION_CANDIDATES_KEY);
+  const raw = await readScoped(store, scope, COMPLETION_CANDIDATES_KEY);
+  const parsed = parseJson<unknown>(raw, raw ? corruptionLogger(key, raw, log) : undefined);
+  if (parsed === null) return { map: {}, corrupt: !!raw };
+  if (!isPlainObject(parsed)) {
+    corruptionLogger(key, raw!, log)();
+    return { map: {}, corrupt: true };
+  }
+  const valid = filterValidEntries(parsed, key, isCompletionCandidate, log);
+  // Normalize: an absent kind reads as 'done', and a 'changed' candidate's change is copied clean.
+  const map: CompletionCandidateMap = {};
+  for (const [taskId, c] of Object.entries(valid)) {
+    map[taskId] =
+      c.kind === 'changed' && c.change
+        ? { ...c, kind: 'changed', change: copyTaskChange(c.change) }
+        : { ...c, kind: 'done' };
+  }
+  return { map, corrupt: false };
+}
+
+/** The candidate queue; a corrupt stored value reads as empty (see readCompletionCandidatesChecked). */
 export async function readCompletionCandidates(
   store: ConfigStore,
   log?: Logger,
   scope?: MailboxStateScope,
 ): Promise<CompletionCandidateMap> {
-  const key = scopedKey(scope, COMPLETION_CANDIDATES_KEY);
-  const raw = await readScoped(store, scope, COMPLETION_CANDIDATES_KEY);
-  const parsed = parseJson<unknown>(raw, raw ? corruptionLogger(key, raw, log) : undefined);
-  if (parsed === null) return {};
-  if (!isPlainObject(parsed)) {
-    corruptionLogger(key, raw!, log)();
-    return {};
-  }
-  return filterValidEntries(parsed, key, isCompletionCandidate, log);
+  return (await readCompletionCandidatesChecked(store, log, scope)).map;
 }
 export async function writeCompletionCandidates(
   store: ConfigStore,
@@ -410,6 +520,60 @@ export async function readIdSet(store: ConfigStore, key: string, log?: Logger, s
 }
 export async function writeIdSet(store: ConfigStore, key: string, ids: Set<string>, scope?: MailboxStateScope): Promise<boolean> {
   return (await writeScoped(store, scope, key, JSON.stringify([...ids]))).stored;
+}
+
+/**
+ * A send sent-observe has finished with (#2960): `judged` once its sent-judge verdicts are durable
+ * (queued or none), `facts` once its facts are stored. A held watermark re-reads the send, and by
+ * then its candidate may be consumed and its task closed, so without this record it would be judged
+ * again without its own task (and a related task could get a confident wrong verdict) and its facts
+ * re-extracted. `sentAt` (Unix seconds) lets the writer prune once the watermark has passed it.
+ */
+export interface SettledSend {
+  sentAt: number;
+  judged?: true;
+  facts?: true;
+}
+export type SettledSendMap = Record<string, SettledSend>;
+
+function isSettledSend(v: unknown): v is SettledSend {
+  return (
+    isPlainObject(v) &&
+    typeof v.sentAt === 'number' &&
+    Number.isFinite(v.sentAt) &&
+    (v.judged === undefined || v.judged === true) &&
+    (v.facts === undefined || v.facts === true)
+  );
+}
+
+/**
+ * Strict read: `corrupt` is true (after a warning naming the key and length only) when the stored
+ * value does not parse, is not an object, or holds any malformed entry. The caller fails closed on
+ * it: a lost entry would let a settled send be judged again. Unset reads as an empty map.
+ */
+export async function readSettledSends(
+  store: ConfigStore,
+  log?: Logger,
+  scope?: MailboxStateScope,
+): Promise<{ map: SettledSendMap; corrupt: boolean }> {
+  const key = scopedKey(scope, SETTLED_SENDS_KEY);
+  const raw = await readScoped(store, scope, SETTLED_SENDS_KEY);
+  if (!raw) return { map: {}, corrupt: false };
+  const report = corruptionLogger(key, raw, log);
+  const parsed = parseJson<unknown>(raw, report);
+  if (parsed === null) return { map: {}, corrupt: true };
+  if (!isPlainObject(parsed) || !Object.values(parsed).every(isSettledSend)) {
+    report();
+    return { map: {}, corrupt: true };
+  }
+  const map: SettledSendMap = {};
+  for (const [id, v] of Object.entries(parsed as Record<string, SettledSend>)) {
+    map[id] = { sentAt: v.sentAt, ...(v.judged ? { judged: true } : {}), ...(v.facts ? { facts: true } : {}) };
+  }
+  return { map, corrupt: false };
+}
+export async function writeSettledSends(store: ConfigStore, map: SettledSendMap, scope?: MailboxStateScope): Promise<boolean> {
+  return (await writeScoped(store, scope, SETTLED_SENDS_KEY, JSON.stringify(map))).stored;
 }
 
 /**

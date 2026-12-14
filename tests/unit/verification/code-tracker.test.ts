@@ -90,13 +90,25 @@ describe('CodeTracker.scrubText', () => {
 });
 
 describe('CodeTracker.scrubDeep', () => {
-  it('rewrites nested progress_note and leaves numbers/booleans alone', () => {
+  it('masks a tracked code held as a number or an object key, and keeps other numbers', () => {
+    const { tracker } = makeTracker();
+    tracker.register('v1', 'a.com', '123456', 's1');
+    expect(tracker.scrubDeep({ code: 123456, other: 42, 'k 123456': 1, list: [123456, 7], '123456': 'v' })).toEqual({
+      code: TOKEN,
+      other: 42,
+      [`k ${TOKEN}`]: 1,
+      list: [TOKEN, 7],
+      [TOKEN]: 'v',
+    });
+  });
+
+  it('rewrites nested progress_note and leaves other numbers/booleans alone', () => {
     const { tracker } = makeTracker();
     tracker.register('v1', 'a.com', '123456', 's1');
     const input = {
       task_id: 'abc',
       progress_note: 'used 123456 to log in',
-      count: 123456,
+      count: 99,
       flag: true,
       none: null,
       nested: { list: ['x 123 456 y', 42, false, { deep: 'a123456' }] },
@@ -105,7 +117,7 @@ describe('CodeTracker.scrubDeep', () => {
     expect(out).toEqual({
       task_id: 'abc',
       progress_note: `used ${TOKEN} to log in`,
-      count: 123456,
+      count: 99,
       flag: true,
       none: null,
       nested: { list: [`x ${TOKEN} y`, 42, false, { deep: 'a123456' }] },

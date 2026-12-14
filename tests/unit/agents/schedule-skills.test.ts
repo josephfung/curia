@@ -22,11 +22,11 @@ describe('agent schedule.skills declarations (#2764)', () => {
     expect(grants?.skills).toEqual(['contact-trust', 'tasks']);
   });
 
-  it('ceo-inbox observation jobs declare learning-jobs', () => {
+  it('ceo-inbox has no sent-observe cron (the heartbeat runs it) and keeps voice-learn on learning-jobs', () => {
     const schedule = loadAgent('ceo-inbox').schedule ?? [];
     const sent = schedule.find((s) => s.task.includes('ceo-inbox-sent-observe'));
     const voice = schedule.find((s) => s.task.includes('voice-learn only'));
-    expect(sent?.skills).toEqual(['learning-jobs', 'tasks']);
+    expect(sent).toBeUndefined();
     expect(voice?.skills).toEqual(['learning-jobs']);
   });
 });

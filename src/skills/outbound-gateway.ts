@@ -45,6 +45,8 @@ import type { ContactTier, ChannelIdentity, TaskOriginator } from '../contacts/t
 import {
   isPrincipalIdentity,
   computePrincipalIsSoleRecipient,
+  computePrivilegedSoleAudience,
+  isOperatorIdentity,
 } from '../contacts/principal-recipient.js';
 import { findPrincipalChannelRules } from '../contacts/principal-channel-registry.js';
 import type { ProjectedRecipient } from '../contacts/principal-channel-rules.js';
@@ -334,6 +336,14 @@ export interface OutboundGatewayConfig {
    * When empty (no principal contact exists), the principal bypass does not fire.
    */
   principalIdentities?: ChannelIdentity[];
+
+  /**
+   * The operator's verified, active channel identities (operator conversations design §8): a
+   * shared array the boot code refreshes when the operator or their identities change. A send
+   * addressed only to these and the principal is a private audience for the content filter,
+   * judge, band review and redactor. Never widens the autonomy exemption.
+   */
+  operatorIdentities?: ChannelIdentity[];
 
   /**
    * Conversation-scoped resolved contacts (#1818). When set, a send to a
@@ -1292,6 +1302,7 @@ export class OutboundGateway {
   private readonly contentFilter: OutboundContentFilter;
   private readonly bus: EventBus;
   private readonly principalIdentities: ChannelIdentity[];
+  private readonly operatorIdentities: ChannelIdentity[];
   private readonly emailAccountAddresses: ReadonlyMap<string, string>;
   private readonly agentPersona?: AgentPersona;
   private readonly conversationEntities?: ConversationEntityState;
@@ -1335,6 +1346,7 @@ export class OutboundGateway {
     this.contentFilter = config.contentFilter;
     this.bus = config.bus;
     this.principalIdentities = config.principalIdentities ?? [];
+    this.operatorIdentities = config.operatorIdentities ?? [];
     this.emailAccountAddresses = config.emailAccountAddresses ?? new Map();
     this.agentPersona = config.agentPersona;
     this.conversationEntities = config.conversationEntities;
@@ -1979,9 +1991,14 @@ export class OutboundGateway {
     // written only if the review authorizes every item. An approved replay (humanApproved)
     // goes out intact: the principal approved this exact message. Otherwise (a system
     // notice, the principal alone, no review wired) the redacted copy is sent.
-    const { recipients, principalIncluded, principalIsSoleRecipient } = this.buildFilterRecipients(request);
+    const { recipients, principalIncluded, principalIsSoleRecipient, privilegedSoleAudience } = this.buildFilterRecipients(request);
+    // The principal and/or the operator, nobody else (operator conversations design §8): band
+    // review and redaction treat it like the principal alone. The operator already reads the
+    // database these replies describe. principalIsSoleRecipient itself is not widened: the
+    // autonomy exemption and the principal carve-outs still need the principal alone.
+    const privateAudience = principalIsSoleRecipient || privilegedSoleAudience;
     const bandReviewRuns = this.bandReview !== undefined
-      && !options?.isSystemNotification && !options?.humanApproved && !principalIsSoleRecipient;
+      && !options?.isSystemNotification && !options?.humanApproved && !privateAudience;
     const sendIntact = options?.humanApproved === true;
     // The redacted copy: what the content filter and the audit events see. When no review
     // runs it is also what is sent; under band review it never goes on the wire.
@@ -2011,7 +2028,7 @@ export class OutboundGateway {
       // Unless everyone it reaches was on the quoted message, as for a reviewed send.
       if (request.channel === 'email' && request.htmlQuote && !(await this.quoteIsExempt(request, recipients))) {
         try {
-          dropIntactQuote = this.piiRedactor.detect(request.htmlQuote, 'email', { recipientId, principalIsSoleRecipient }).length > 0;
+          dropIntactQuote = this.piiRedactor.detect(request.htmlQuote, 'email', { recipientId, principalIsSoleRecipient: privateAudience }).length > 0;
         } catch (err) {
           this.log.warn({ err }, 'outbound-gateway: PII redactor threw scanning an approved reply\'s quote — sending without it');
           dropIntactQuote = true;
@@ -2022,7 +2039,7 @@ export class OutboundGateway {
       const redactor = this.piiRedactor;
       const quoteExempt = request.channel === 'email' && request.htmlQuote ? await this.quoteIsExempt(request, recipients) : false;
       try {
-        const ctx = { recipientId, principalIsSoleRecipient };
+        const ctx = { recipientId, principalIsSoleRecipient: privateAudience };
         const detectIn = (text: string | undefined, field: BriefDetectedItem['field']): DetectedPii[] => {
           if (!text) return [];
           const found = redactor.detect(text, request.channel, ctx);
@@ -2057,7 +2074,7 @@ export class OutboundGateway {
         const redactionResult = await this.piiRedactor.redact(
           messageBody,
           request.channel,
-          { recipientId, principalIsSoleRecipient },
+          { recipientId, principalIsSoleRecipient: privateAudience },
         );
         redactedBody = redactionResult.content;
         for (const r of redactionResult.redactions) {
@@ -2068,7 +2085,7 @@ export class OutboundGateway {
           const subjectResult = await this.piiRedactor.redact(
             request.subject,
             request.channel,
-            { recipientId, principalIsSoleRecipient },
+            { recipientId, principalIsSoleRecipient: privateAudience },
           );
           redactedSubject = subjectResult.content;
           for (const r of subjectResult.redactions) {
@@ -2108,6 +2125,7 @@ export class OutboundGateway {
         recipients,
         principalIncluded,
         principalIsSoleRecipient,
+        privilegedSoleAudience,
         // An operator notice to the operator alone (#2885): Stage 2 skips it, nothing else does.
         ...(options?.isSystemNotification === true && options.systemNoticeAudience === 'operator'
           && request.channel === 'email' && recipients.length === 1 && !principalIncluded
@@ -4253,12 +4271,19 @@ export class OutboundGateway {
     recipients: FilterRecipient[];
     principalIncluded: boolean;
     principalIsSoleRecipient: boolean;
+    /** Every recipient is the principal or the operator (operator conversations design §8). */
+    privilegedSoleAudience: boolean;
   } {
     const tagged: FilterRecipient[] = this.projectRecipients(request).map((r) => ({
       email: r.identifier,
       isPrincipal:
         r.principalEligible
         && this.isPrincipalOnChannel(request.channel, r.identifier),
+      // The same eligibility as the principal: a group or conversation id is never one person.
+      // Set only when true, so every other recipient's shape (and the judge's input) is unchanged.
+      ...(r.principalEligible && isOperatorIdentity(request.channel, r.identifier, this.operatorIdentities)
+        ? { isOperator: true }
+        : {}),
     }));
     return this.finalizeRecipientSet(tagged);
   }
@@ -4273,10 +4298,16 @@ export class OutboundGateway {
     recipients: FilterRecipient[];
     principalIncluded: boolean;
     principalIsSoleRecipient: boolean;
+    /** Every recipient is the principal or the operator (operator conversations design §8). */
+    privilegedSoleAudience: boolean;
   } {
     const tagged: FilterRecipient[] = emails
       .filter((e) => e.length > 0)
-      .map((email) => ({ email, isPrincipal: this.isPrincipalOnChannel('email', email) }));
+      .map((email) => ({
+        email,
+        isPrincipal: this.isPrincipalOnChannel('email', email),
+        ...(isOperatorIdentity('email', email, this.operatorIdentities) ? { isOperator: true } : {}),
+      }));
     return this.finalizeRecipientSet(tagged);
   }
 
@@ -4292,6 +4323,8 @@ export class OutboundGateway {
     recipients: FilterRecipient[];
     principalIncluded: boolean;
     principalIsSoleRecipient: boolean;
+    /** Every recipient is the principal or the operator (operator conversations design §8). */
+    privilegedSoleAudience: boolean;
   } {
     // Curia's own mailboxes and Signal number are not an audience: a status email addressed to
     // Curia with the principal on CC is a principal-only message, not a send to a third party.
@@ -4312,7 +4345,8 @@ export class OutboundGateway {
     const principalIsSoleRecipient = computePrincipalIsSoleRecipient(
       recipients.map((r) => ({ identifier: r.email, isPrincipal: r.isPrincipal })),
     );
-    return { recipients, principalIncluded, principalIsSoleRecipient };
+    const privilegedSoleAudience = computePrivilegedSoleAudience(recipients);
+    return { recipients, principalIncluded, principalIsSoleRecipient, privilegedSoleAudience };
   }
 
   /**
@@ -4804,10 +4838,13 @@ export class OutboundGateway {
    */
   private async quoteNeedsReview(request: EmailSendRequest): Promise<boolean> {
     if (!request.htmlQuote || !this.piiRedactor) return false;
-    const { recipients, principalIsSoleRecipient } = this.buildFilterRecipients(request);
+    const { recipients, principalIsSoleRecipient, privilegedSoleAudience } = this.buildFilterRecipients(request);
     if (await this.quoteIsExempt(request, recipients)) return false;
     try {
-      return this.piiRedactor.detect(request.htmlQuote, 'email', { recipientId: request.to, principalIsSoleRecipient }).length > 0;
+      return this.piiRedactor.detect(request.htmlQuote, 'email', {
+        recipientId: request.to,
+        principalIsSoleRecipient: principalIsSoleRecipient || privilegedSoleAudience,
+      }).length > 0;
     } catch (err) {
       this.log.warn({ err }, 'outbound-gateway: PII redactor threw scanning a quote — leaving the quote out');
       return true;
@@ -5960,7 +5997,13 @@ export class OutboundGateway {
       };
     }
 
-    const { recipients: draftRecipients, principalIncluded: draftPrincipalIncluded, principalIsSoleRecipient: draftPrincipalSole } = this.buildRecipientSet(draftEnvelope);
+    const { recipients: draftRecipients, principalIncluded: draftPrincipalIncluded, principalIsSoleRecipient: draftPrincipalSole, privilegedSoleAudience: draftPrivilegedSole } = this.buildRecipientSet(draftEnvelope);
+    // The principal alone or the verified operator alone: the same private audience the direct-send
+    // path uses. The autonomy and principal-mailbox checks stay on draftPrincipalSole.
+    const draftPrivateAudience = draftPrincipalSole || draftPrivilegedSole;
+    // An autonomous principal-mailbox send is reviewed unless it is to the principal alone, so
+    // the operator alone does not lift its review (the fail-closed hold below relies on it).
+    const draftReviewable = autonomousMailbox ? !draftPrincipalSole : !draftPrivateAudience;
     const draftRequest: EmailSendRequest = {
       channel: 'email',
       to: recipientEmail,
@@ -5985,10 +6028,10 @@ export class OutboundGateway {
       // Sent as written, but the content filter and the audit events still get redacted copies.
       redactedBody = this.redactedCopy(body, 'email', recipientEmail);
       if (draftMeta.subject) redactedSubject = this.redactedCopy(draftMeta.subject, 'email', recipientEmail);
-    } else if (this.piiRedactor && !draftPrincipalSole) {
+    } else if (this.piiRedactor && draftReviewable) {
       const redactor = this.piiRedactor;
       try {
-        const ctx = { recipientId: recipientEmail, principalIsSoleRecipient: draftPrincipalSole };
+        const ctx = { recipientId: recipientEmail, principalIsSoleRecipient: !draftReviewable };
         // Everything detected is redacted in the copies the filter and the audit events see.
         const bodyFound = redactor.detect(body, 'email', ctx);
         const subjectFound = draftMeta.subject ? redactor.detect(draftMeta.subject, 'email', ctx) : [];
@@ -6028,8 +6071,8 @@ export class OutboundGateway {
         return { result: await this.blockForRedactorError(err, draftRequest, body, recipientEmail, options) };
       }
     }
-    const bandReviewRuns = this.bandReview !== undefined && !draftPrincipalSole;
-    if (autonomousMailbox && !bandReviewRuns) {
+    const bandReviewRuns = this.bandReview !== undefined && draftReviewable;
+    if (autonomousMailbox && !(this.bandReview !== undefined && !draftPrincipalSole)) {
       // Fail closed: sendPrincipalDraft checks this first; an autonomous send never goes unreviewed.
       const reason = "Held for the principal: the send review isn't running.";
       this.log.warn({ draftId }, 'outbound-gateway: autonomous principal-mailbox send with no band review — left as a draft');
@@ -6070,6 +6113,7 @@ export class OutboundGateway {
         recipients: draftRecipients,
         principalIncluded: draftPrincipalIncluded,
         principalIsSoleRecipient: draftPrincipalSole,
+        privilegedSoleAudience: draftPrivilegedSole,
       });
       filterPassed = filterResult.passed;
       filterFindings = filterResult.findings;

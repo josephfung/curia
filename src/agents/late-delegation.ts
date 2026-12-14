@@ -120,6 +120,8 @@ export function parseStoredOriginator(
   if (tier !== undefined) result.tier = tier as ContactTier | null;
   // Absent stays absent, like tier; present, only an exact true counts (#2312).
   if (raw['authenticated'] !== undefined) result.authenticated = raw['authenticated'] === true;
+  // The operator stamp survives the save and restore; only an exact true counts, anything else is absent.
+  if (raw['operator'] === true) result.operator = true;
   return result;
 }
 

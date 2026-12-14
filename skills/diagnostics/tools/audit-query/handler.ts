@@ -8,6 +8,7 @@ import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skill
 import type { AuditLogRow } from '../../../../src/audit/audit-log-repo.js';
 import { toEventRecord } from '../../../../src/diagnostics/event-record.js';
 import { formatDisplayTimezone } from '../../../../src/time/timestamp.js';
+import { refuseUnlessDiagnosticsRequester } from '../../../../src/diagnostics/requester-guard.js';
 
 const ISO_DATETIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/;
 
@@ -37,6 +38,8 @@ function parseIso(value: string | undefined, field: string): { date?: Date; erro
 
 export class AuditQueryHandler implements ToolHandler {
   async execute(ctx: ToolContext): Promise<ToolResult> {
+    const refused = refuseUnlessDiagnosticsRequester(ctx.taskMetadata);
+    if (refused) return refused;
     if (!ctx.auditLogRepo) {
       return { success: false, error: 'audit-query requires auditLogRepo capability' };
     }

@@ -749,3 +749,30 @@ describe('after tier gating was removed (#2194)', () => {
     expect(leak.findings.map((f) => f.rule)).toContain('system-prompt-fragment');
   });
 });
+
+// Operator conversations design §8: a reply addressed only to the principal and/or the operator is
+// a private audience. Diagnostics are made of bus event names and trust vocabulary, so the
+// stage-1 internal-content rules bypass it as they do for the principal alone; secrets never.
+describe('privileged sole audience (operator conversations §8)', () => {
+  const diagnostics = 'The reply was held: outbound.blocked fired because the message trust score was low.';
+
+  it('lets internal state through to the operator alone', async () => {
+    const result = await createTestFilter().check({ ...BASE_INPUT, content: diagnostics, privilegedSoleAudience: true });
+    expect(result.passed).toBe(true);
+  });
+
+  it('still blocks the same content to anyone else', async () => {
+    const result = await createTestFilter().check({ ...BASE_INPUT, content: diagnostics });
+    expect(result.passed).toBe(false);
+    expect(result.findings.some((f) => f.rule === 'internal-structure')).toBe(true);
+  });
+
+  it('still blocks a secret to the operator alone', async () => {
+    const result = await createTestFilter().check({
+      ...BASE_INPUT,
+      content: 'The API key is sk-ant-api03-abcdefghijklmnopqrstuvwxyz123456',
+      privilegedSoleAudience: true,
+    });
+    expect(result.passed).toBe(false);
+  });
+});

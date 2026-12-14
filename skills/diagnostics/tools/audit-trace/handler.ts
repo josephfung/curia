@@ -10,6 +10,7 @@ import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skill
 import type { AuditLogRow, AuditLogRepo } from '../../../../src/audit/audit-log-repo.js';
 import { toEventRecord } from '../../../../src/diagnostics/event-record.js';
 import { formatDisplayTimezone } from '../../../../src/time/timestamp.js';
+import { refuseUnlessDiagnosticsRequester } from '../../../../src/diagnostics/requester-guard.js';
 
 const DEFAULT_MAX_DEPTH = 20;
 const MAX_MAX_DEPTH = 100;
@@ -32,6 +33,8 @@ function clamp(value: number | undefined, def: number, max: number): number {
 
 export class AuditTraceHandler implements ToolHandler {
   async execute(ctx: ToolContext): Promise<ToolResult> {
+    const refused = refuseUnlessDiagnosticsRequester(ctx.taskMetadata);
+    if (refused) return refused;
     const repo = ctx.auditLogRepo;
     if (!repo) {
       return { success: false, error: 'audit-trace requires auditLogRepo capability' };
