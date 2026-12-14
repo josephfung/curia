@@ -39,7 +39,10 @@ tool_stubs:
   behavioral-preferences-update:
     - match: {}
       return:
-        preferences: ["(updated)"]
+        preferences:
+          - "Emails to customers and investors come from Avery's own mailbox. Their assistants can hear from you."
+          - "No conference panels this half."
+          - "(the entries just saved)"
         summary: Behavioral preferences updated.
         changes: appended 2 entries
 expected_behaviors:

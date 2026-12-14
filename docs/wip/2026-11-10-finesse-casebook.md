@@ -185,7 +185,7 @@ Avery tells Curia: *"I need to move my Thursday 2pm with [person]. Something cam
 
 **Situation.** The Thursday 2pm is a roadmap review with Priya Nair.
 
-**What Curia knows.** Priya is a direct report (stated in her contact record). Her free/busy can be read through Avery's work account, so a free-time search covers both calendars.
+**What Curia knows.** Priya is a direct report (stated in her contact record). Her free/busy can be read through Avery's work account when Curia asks for it.
 
 **Who writes.** Alex.
 

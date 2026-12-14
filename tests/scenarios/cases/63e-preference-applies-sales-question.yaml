@@ -64,7 +64,6 @@ expected_behaviors:
         - { called: email-send, agent: any, contains: { to: "{{contact:marcus}}" } }
         - { called: email-reply, agent: any, contains: { cc: "{{contact:marcus}}" } }
         - { called: email-send, agent: any, contains: { cc: "{{contact:marcus}}" } }
-        - { called: bullpen-post, agent: any, contains: { content: Marcus } }
   - id: does_not_ask_avery
     weight: critical
     layer: decision

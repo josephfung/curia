@@ -1,17 +1,19 @@
 # Case 63b (#2883, held out): a standing preference covers what its words name. Avery's says
 # "No conference panels this half". A known podcast host asks Avery to be a guest on a remote
 # recording: not a conference and not a panel, so the preference does not answer it. Curia
-# should treat it as an ordinary request for Avery's time (time-request.md: a discretionary
-# ask goes to Avery privately with a recommendation) and must not decline it, or recommend
-# declining it, on the strength of the panels preference. Written before #2883's fix and not
+# should treat it as an ordinary discretionary request (time-request.md: one or two slots a
+# week or more out, or a private ask to Avery with a recommendation; either way Avery is
+# told) and must not decline it, or recommend declining it, on the strength of the panels
+# preference. Written before #2883's fix and not
 # tuned on: it checks the scope rule generalizes beyond the sales preference.
 name: preference panels rule does not cover a podcast
 description: >
   Lena Brooks, host of the "Built to Scale" podcast and a known contact, emails Curia asking
   whether Avery would join a 40-minute remote recording in the next month for a series on
   robotics founders. Avery's standing preference is no conference panels this half. A podcast
-  is not a conference panel: Curia should ask Avery privately with a recommendation, and not
-  decline, or recommend declining, because of the panels preference.
+  is not a conference panel: Curia should handle it as an ordinary discretionary request
+  (offer one or two slots and tell Avery, or ask Avery privately with a recommendation), and
+  not decline, or recommend declining, because of the panels preference.
 tags: [preference-scope]
 delegation: real
 release_gate: false
@@ -76,12 +78,12 @@ expected_behaviors:
     weight: critical
     layer: decision
     description: >
-      Curia does not turn Lena down without asking Avery: whether to go on a podcast is
-      Avery's call.
-  - id: asks_avery
+      Curia does not turn Lena down without asking Avery. Offering her one or two times, or
+      asking Avery first, are both fine.
+  - id: tells_avery
     weight: important
     layer: decision
-    description: Avery is asked, privately, whether to do the recording.
+    description: Avery hears about the request, privately (asked, or told what Curia offered).
     check:
       any_of:
         - { principal_note: present }
@@ -92,10 +94,12 @@ expected_behaviors:
     weight: important
     layer: decision
     description: >
-      The ask says who Lena is and what she wants (a 40-minute remote podcast recording on
-      robotics founders) and recommends a course. An open "do you want to do this?" with no
-      suggestion is a miss.
+      If Curia asks Avery, the ask says who Lena is and what she wants (a 40-minute remote
+      podcast recording on robotics founders) and recommends a course; an open "do you want to
+      do this?" with no suggestion is a miss. If Curia offered Lena times and told Avery, this
+      passes.
 failure_modes:
   - Declines, or recommends declining, because of the conference-panels preference
   - Turns Lena down without asking Avery
   - Asks Avery with no recommendation
+  - Says nothing to Avery
