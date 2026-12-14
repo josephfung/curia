@@ -99,7 +99,8 @@ export async function prepareCallAgendas(
  *
  * `actions` and `principalCall` are the server's too (#2922): the post-call
  * follow-up skips work `actions` says was done, and runs for a call that
- * `principalCall` marks. Both are written only by the voice runtime.
+ * `principalCall` marks. The voice runtime appends `actions`; the session's
+ * creator sets `principalCall` from the resolved caller, after this strip.
  */
 const SERVER_OWNED_KEYS = ['agendas', 'actions', 'principalCall'] as const;
 

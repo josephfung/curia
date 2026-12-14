@@ -117,24 +117,6 @@ export class VoiceSessionStore {
   }
 
   /**
-   * Mark the session a principal call (#2922): the minutes pipeline then runs the
-   * post-call follow-up even with no agenda or notes. The runtime sets it from the
-   * resolved caller when the call goes active. Calls from before #2922 have no
-   * mark, so the startup sweep never starts follow-ups for old calls.
-   */
-  async markPrincipalCall(id: string): Promise<void> {
-    const result = await this.pool.query(
-      `UPDATE voice_sessions
-         SET metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{principalCall}', 'true'::jsonb)
-       WHERE id = $1`,
-      [id],
-    );
-    if ((result.rowCount ?? 0) === 0) {
-      throw new Error(`voice session ${id} not found for principal-call mark`);
-    }
-  }
-
-  /**
    * Append one action line to `metadata.actions` (#2922): what a tool call on this
    * call did, for the post-call follow-up. Lines past CALL_ACTIONS_MAX are dropped.
    * A missing session throws so the caller can log it.
@@ -272,7 +254,12 @@ export function sessionNotesRequest(record: VoiceSessionRecord): { requestedAt: 
   return typeof requestedAt === 'string' ? { requestedAt, recap: recap === true } : null;
 }
 
-/** True when the runtime marked the session a principal call (#2922). */
+/**
+ * True when the session was created for the principal (#2922): `principalCall`
+ * is set with the row from the resolved caller (voice-adapter, Signal bridge).
+ * The minutes pipeline then runs the follow-up with no agenda or notes. Calls
+ * from before #2922 have no mark, so the startup sweep starts none for old calls.
+ */
 export function isPrincipalCall(record: VoiceSessionRecord): boolean {
   return record.metadata.principalCall === true;
 }

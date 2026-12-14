@@ -350,8 +350,8 @@ describeIf('MinutesPipeline (integration, #2322)', () => {
       id: sessionId,
       conversationId: `meetings-2322:${sessionId}`,
       livekitRoom: `meetings-2322:${sessionId}`,
+      metadata: { principalCall: true },
     });
-    await sessions.markPrincipalCall(sessionId);
     await sessions.appendCallAction(sessionId, 'created task t-1 "OKR reminder"');
     if (spoke) {
       await memory.addTurn(`meetings-2322:${sessionId}`, 'coordinator', { role: 'user', content: 'Add the airport run after the call.' }, {

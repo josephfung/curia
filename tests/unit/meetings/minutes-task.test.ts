@@ -46,9 +46,11 @@ describe('withMinutesTaskLock', () => {
 describe('minutesTaskNote call actions (#2922)', () => {
   const base = { minutesRef: '/m.md', minutesUrl: 'https://office.example/m', recap: 'not_earned' as const };
 
-  it('says no action was recorded when the call did nothing', () => {
-    expect(minutesTaskNote({ ...base, callActions: [] }).split('\n').at(-1))
-      .toBe('Done during the call: no action was recorded.');
+  // A tool running at hang-up leaves no line, so an empty record is not proof nothing ran.
+  it('says no action was recorded, and that the record can miss work', () => {
+    const last = minutesTaskNote({ ...base, callActions: [] }).split('\n').at(-1);
+    expect(last).toMatch(/^Done during the call: no action was recorded\. /);
+    expect(last).toContain('check it is not already done');
   });
 
   it('lists the first 30 lines and counts the rest', () => {

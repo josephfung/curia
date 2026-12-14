@@ -221,8 +221,8 @@ describeIf('VoiceSessionStore (integration)', () => {
     const principal = await store.create({
       conversationId: `${PREFIX}recent-principal`,
       livekitRoom: 'room-recent-principal',
+      metadata: { principalCall: true },
     });
-    await store.markPrincipalCall(principal.id);
     await store.endSession(principal.id, 'remote_hangup');
 
     const old = await store.create({

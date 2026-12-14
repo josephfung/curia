@@ -4050,8 +4050,9 @@ async function main(): Promise<void> {
               ...(call.name === 'async-offramp' && ctx.signal ? { inputSignal: ctx.signal } : {}),
             }),
           });
-          // The call's action record (#2922), as a text turn builds it (#2914).
-          const actionLine = turnActionLine(call.name, call.input, result) ?? undefined;
+          // The call's action record (#2922), as a text turn builds it (#2914): from the
+          // input with tracked sign-in codes scrubbed, since only the execution layer's copy was (#2017).
+          const actionLine = turnActionLine(call.name, verificationRuntime.tracker.scrubDeep(call.input), result) ?? undefined;
           if (result.success) {
             const data = result.data;
             try {

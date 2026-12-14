@@ -125,7 +125,7 @@ describe('VoiceAdapter', () => {
       conversationId: result.body.conversationId,
       livekitRoom: result.body.roomName,
       callerContactId: PRINCIPAL_ID,
-      metadata: { source: 'test' },
+      metadata: { source: 'test', principalCall: true },
     }));
     expect(mintVoiceParticipantToken).toHaveBeenCalledWith(
       expect.anything(),
@@ -339,7 +339,8 @@ describe('VoiceAdapter', () => {
       // The lock records this session, so session-ended settles it (pending → in_call → done).
       expect(agendas.lock).toHaveBeenCalledWith(agendaId, sessionId, expect.any(Date));
       expect(create).toHaveBeenCalledWith(expect.objectContaining({
-        metadata: { agendas: [expect.objectContaining({ agendaId })] },
+        // #2922: set from the resolved caller, so the call gets its post-call follow-up.
+        metadata: { agendas: [expect.objectContaining({ agendaId })], principalCall: true },
       }));
       const start = vi.mocked(runtime.startSession).mock.calls[0]![0];
       expect(start.agendas?.loaded).toEqual([expect.objectContaining({ agendaId, title: 'Board prep' })]);
@@ -391,12 +392,15 @@ describe('VoiceAdapter', () => {
       expect(runtime.startSession).not.toHaveBeenCalled();
     });
 
-    it('drops a client-supplied agendas key from a non-principal row', async () => {
+    it('drops client-supplied server-owned keys from a non-principal row (#2922)', async () => {
       const agendas = fakeAgendaStore();
       const { store, create } = fakeStore();
       const { handler } = await startedAdapter(agendas.store, store);
 
-      await handler.createSession({ caller: partnerCaller(), metadata: { source: 'test', agendas: ['forged'] } });
+      await handler.createSession({
+        caller: partnerCaller(),
+        metadata: { source: 'test', agendas: ['forged'], principalCall: true, actions: ['sent an email'] },
+      });
 
       expect(create.mock.calls[0]![0].metadata).toEqual({ source: 'test' });
     });

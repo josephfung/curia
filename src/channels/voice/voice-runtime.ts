@@ -1845,18 +1845,6 @@ export class VoiceRuntime {
         } catch (err) {
           this.log.warn({ sessionId: session.sessionId, err }, 'failed to mark voice session active');
         }
-        // A principal call gets the post-call follow-up even with no agenda or notes
-        // (#2922). liveTurn is the resolved caller's principal signal, not request data.
-        if (session.caller.liveTurn) {
-          try {
-            await this.config.sessionStore.markPrincipalCall(session.sessionId);
-          } catch (err) {
-            this.log.warn(
-              { sessionId: session.sessionId, err },
-              'failed to mark a principal voice call; it gets no post-call follow-up unless it loaded an agenda or notes',
-            );
-          }
-        }
       }
 
       if (session.ending || controller.signal.aborted) return;

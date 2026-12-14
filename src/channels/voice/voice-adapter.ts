@@ -126,7 +126,12 @@ export class VoiceAdapter implements Channel {
         conversationId,
         livekitRoom: roomName,
         callerContactId: persistableCallerContactId(caller.contactId),
-        metadata: withAgendaMetadata(req.metadata, prepared),
+        metadata: {
+          ...withAgendaMetadata(req.metadata, prepared),
+          // Set with the row from the resolved caller, so a principal call always gets
+          // its post-call follow-up (#2922). The client's own copy was stripped above.
+          ...(caller.liveTurn && { principalCall: true }),
+        },
       });
     } catch (err) {
       // No row means no session-ended event to settle the lock; release it so

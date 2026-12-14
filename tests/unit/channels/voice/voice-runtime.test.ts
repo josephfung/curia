@@ -268,13 +268,11 @@ function fakeStore(): {
   statuses: string[];
   ended: string[];
   endReasons: string[];
-  principalCalls: string[];
   callActions: string[];
 } {
   const statuses: string[] = [];
   const ended: string[] = [];
   const endReasons: string[] = [];
-  const principalCalls: string[] = [];
   const callActions: string[] = [];
   const rec = (id: string, status: string, endReason: string | null = null): VoiceSessionRecord => ({
     id,
@@ -298,14 +296,11 @@ function fakeStore(): {
       endReasons.push(reason);
       return rec(id, 'ended', reason);
     },
-    async markPrincipalCall(id: string) {
-      principalCalls.push(id);
-    },
     async appendCallAction(_id: string, line: string) {
       callActions.push(line);
     },
   } as unknown as VoiceSessionStore;
-  return { store, statuses, ended, endReasons, principalCalls, callActions };
+  return { store, statuses, ended, endReasons, callActions };
 }
 
 /** TTS that throws on every synthesize() call (persistent provider failure). */
@@ -4346,9 +4341,9 @@ describe('VoiceRuntime agendas (#2322)', () => {
     expect(appendAgendaLoad).toHaveBeenCalledOnce();
   });
 
-  // #2922: the post-call follow-up needs to know the call was the principal's and
-  // what its tools did; the model never sees the action line.
-  it('marks a principal call and records each tool\'s action line, keeping it from the model', async () => {
+  // #2922: the post-call follow-up needs to know what the call's tools did; the
+  // model never sees the action line.
+  it('records each tool\'s action line on the session, keeping it from the model', async () => {
     const llm = new FakeStreamProvider([
       [{ type: 'tool_use', toolCalls: [{ id: 'c1', name: 'task-create', input: { title: 'OKR reminder' } }], usage, provenance }],
       replyScript('Done.'),
@@ -4371,26 +4366,8 @@ describe('VoiceRuntime agendas (#2322)', () => {
     stt.emit({ text: 'remind me before the OKR call', isFinal: true, speechFinal: true });
     await runtime.awaitIdle('s-actions');
 
-    expect(base.principalCalls).toEqual(['s-actions']);
     expect(base.callActions).toEqual(['created task t-1 "OKR reminder"']);
     expect(JSON.stringify(llm.seenMessages)).not.toContain('created task t-1');
-  });
-
-  it('does not mark a call from someone other than the principal', async () => {
-    const llm = new FakeStreamProvider([replyScript('Hello.')]);
-    const base = fakeStore();
-    const { runtime, stt } = makeRuntime({ llm, tts: new SlowTtsProvider(1, 1), store: base.store });
-    await runtime.startSession({
-      sessionId: 's-partner',
-      conversationId: 'voice:s-partner',
-      roomName: 'voice-s-partner',
-      agentToken: 'tok',
-      caller: partnerCaller(),
-      openingGreeting: false,
-    });
-    stt.emit({ text: 'hi there', isFinal: true, speechFinal: true });
-    await runtime.awaitIdle('s-partner');
-    expect(base.principalCalls).toEqual([]);
   });
 
   // #2428: a hand-off that waits on the call must stop when the turn is cancelled.
