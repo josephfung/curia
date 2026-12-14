@@ -192,6 +192,33 @@ describe('CeoInboxDraftReplyHandler', () => {
     ]);
   });
 
+  // #2969: in a delegation or Bullpen consult, the task it serves arrives as task metadata.
+  it('links the draft to the task the turn carries when the call names none', async () => {
+    mockFetch.mockImplementation(async (url: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      const urlStr = String(url);
+      if (urlStr.includes('/messages/msg-001')) {
+        return new Response(JSON.stringify(buildNylasMessage({ from: [{ email: 'alice@external.com' }], to: [{ email: 'bob@example.com' }] })), { status: 200 });
+      }
+      if (urlStr.includes('/drafts') && (init?.method ?? 'GET').toUpperCase() === 'GET') {
+        return new Response(JSON.stringify({ data: [] }), { status: 200 });
+      }
+      if (urlStr.includes('/drafts')) return new Response(JSON.stringify(DRAFT_RESPONSE), { status: 200 });
+      throw new Error(`Unexpected fetch: ${urlStr}`);
+    });
+
+    const addRefs = vi.fn().mockResolvedValue(true);
+    const taskId = '00000000-0000-4000-8000-0000000000bb';
+    const ctx = { ...buildCtx(), taskMetadata: { servesTaskId: taskId }, taskRepo: { addRefs } } as unknown as ToolContext;
+
+    const result = await handler.execute(ctx);
+
+    expect(result).toMatchObject({ success: true, data: { draft_id: 'draft-1', task_linked: true } });
+    expect(addRefs).toHaveBeenCalledWith(taskId, [
+      expect.objectContaining({ kind: 'draft', id: 'draft-1' }),
+      expect.objectContaining({ kind: 'thread' }),
+    ]);
+  });
+
   it('Case 2: CEO in To of original — filtered from reply CC', async () => {
     const messageResponse = buildNylasMessage({
       from: [{ email: 'alice@external.com' }],

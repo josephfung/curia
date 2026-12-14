@@ -1,6 +1,7 @@
 import type { EventBus } from '../bus/bus.js';
 import type { AgentDiscussEvent } from '../bus/events.js';
 import { createAgentTask } from '../bus/events.js';
+import { SERVES_TASK_ID_KEY } from '../db/task-refs.js';
 import type { AgentRegistry } from '../agents/agent-registry.js';
 import type { Logger } from '../logger.js';
 import type { BullpenService } from '../memory/bullpen.js';
@@ -152,6 +153,8 @@ export class BullpenDispatcher {
             // is NOT a live principal turn and so correctly CANNOT invoke `elevated` skills. Do
             // not "fix" that by forwarding liveTurn here: it would re-open the self-approval hole.
             ...(effectiveOriginator ? { originator: effectiveOriginator } : {}),
+            // The task the thread serves, so drafts made in this wake link to it (#2969).
+            ...(threadRecord.thread.taskId ? { [SERVES_TASK_ID_KEY]: threadRecord.thread.taskId } : {}),
             // Set only for the agent whose own delegation to the sender has not
             // returned. The execution layer refuses a human-channel send from
             // that wake; every other participant is unchanged. (#1917)

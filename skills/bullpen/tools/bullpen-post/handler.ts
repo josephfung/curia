@@ -6,6 +6,7 @@
 import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skills/types.js';
 import { createAgentDiscuss } from '../../../../src/bus/events.js';
 import type { TaskOriginator } from '../../../../src/contacts/types.js';
+import { readOptionalTaskId } from '../../../../src/db/task-refs.js';
 import { isToolResult, requirePublishContext, requiredString, runBullpenTool } from '../../../_shared/bullpen.js';
 
 const DERIVED_TOPIC_MAX = 80;
@@ -25,6 +26,11 @@ export class BullpenPostHandler implements ToolHandler {
 
     return runBullpenTool(ctx, 'bullpen-post', async () => {
       const { input } = ctx;
+      // The task this thread serves (#2969), checked before anything is posted.
+      const served = readOptionalTaskId(input['task_id']);
+      if ('invalid' in served) {
+        return { success: false, error: 'task_id must be the UUID of the task this thread serves. Nothing was posted.' };
+      }
       const participants = input['participants'];
       if (!Array.isArray(participants) || participants.length === 0 || !participants.every(p => typeof p === 'string')) {
         return { success: false, error: "Missing required field: 'participants' (non-empty string array)" };
@@ -79,7 +85,7 @@ export class BullpenPostHandler implements ToolHandler {
       const originator = ctx.taskMetadata?.originator as TaskOriginator | undefined;
 
       const { thread, message, deduplicated } = await bp.service.openThread(
-        topic, bp.agentId, cleanParticipants, content, mentionedAgentIds, originator, sourceMessageId,
+        topic, bp.agentId, cleanParticipants, content, mentionedAgentIds, originator, sourceMessageId, served.taskId,
       );
 
       // Skip publish entirely on dedup hit — the existing thread's participants were

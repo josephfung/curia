@@ -31,6 +31,9 @@ export interface BullpenThread {
   // Used by ceo-inbox to prevent duplicate bullpen threads when the high-water mark
   // save is interrupted and the next run re-processes the same email. (issue #708)
   sourceMessageId: string | null;
+  // The task this thread serves (#2969), from bullpen-post's task_id. The dispatcher puts it
+  // on every wake so drafts made in the thread link to the task. Absent when none was given.
+  taskId?: string | null;
 }
 
 export interface BullpenMessage {
@@ -309,9 +312,9 @@ class PostgresBullpenBackend implements BullpenBackend {
     try {
       await client.query('BEGIN');
       await client.query(
-        `INSERT INTO bullpen_threads (id, topic, creator_agent_id, participants, status, message_count, last_message_at, created_at, originator, source_message_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-        [thread.id, thread.topic, thread.creatorAgentId, thread.participants, thread.status, thread.messageCount, thread.lastMessageAt, thread.createdAt, thread.originator ? JSON.stringify(thread.originator) : null, thread.sourceMessageId ?? null],
+        `INSERT INTO bullpen_threads (id, topic, creator_agent_id, participants, status, message_count, last_message_at, created_at, originator, source_message_id, task_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+        [thread.id, thread.topic, thread.creatorAgentId, thread.participants, thread.status, thread.messageCount, thread.lastMessageAt, thread.createdAt, thread.originator ? JSON.stringify(thread.originator) : null, thread.sourceMessageId ?? null, thread.taskId ?? null],
       );
       await client.query(
         `INSERT INTO bullpen_messages (id, thread_id, sender_type, sender_id, content, mentioned_agent_ids, created_at)
@@ -378,9 +381,9 @@ class PostgresBullpenBackend implements BullpenBackend {
     const threadRes = await this.pool.query<{
       id: string; topic: string; creator_agent_id: string; participants: string[];
       status: string; message_count: number; last_message_at: Date | null; created_at: Date;
-      originator: Record<string, unknown> | null; source_message_id: string | null;
+      originator: Record<string, unknown> | null; source_message_id: string | null; task_id: string | null;
     }>(
-      `SELECT id, topic, creator_agent_id, participants, status, message_count, last_message_at, created_at, originator, source_message_id
+      `SELECT id, topic, creator_agent_id, participants, status, message_count, last_message_at, created_at, originator, source_message_id, task_id
        FROM bullpen_threads WHERE id = $1`,
       [threadId],
     );
@@ -392,6 +395,7 @@ class PostgresBullpenBackend implements BullpenBackend {
       messageCount: row.message_count, lastMessageAt: row.last_message_at, createdAt: row.created_at,
       originator: row.originator as TaskOriginator | null,
       sourceMessageId: row.source_message_id,
+      taskId: row.task_id,
     };
 
     const msgRes = await this.pool.query<{
@@ -420,12 +424,12 @@ class PostgresBullpenBackend implements BullpenBackend {
     const res = await this.pool.query<{
       id: string; topic: string; creator_agent_id: string; participants: string[];
       status: string; message_count: number; last_message_at: Date | null; created_at: Date;
-      originator: Record<string, unknown> | null; source_message_id: string | null;
+      originator: Record<string, unknown> | null; source_message_id: string | null; task_id: string | null;
       msg_id: string; msg_sender_id: string; msg_content: unknown;
       msg_mentioned_agent_ids: string[]; msg_created_at: Date;
     }>(
       `SELECT t.id, t.topic, t.creator_agent_id, t.participants, t.status,
-              t.message_count, t.last_message_at, t.created_at, t.originator, t.source_message_id,
+              t.message_count, t.last_message_at, t.created_at, t.originator, t.source_message_id, t.task_id,
               m.id AS msg_id, m.sender_id AS msg_sender_id, m.content AS msg_content,
               m.mentioned_agent_ids AS msg_mentioned_agent_ids, m.created_at AS msg_created_at
        FROM bullpen_threads t
@@ -443,6 +447,7 @@ class PostgresBullpenBackend implements BullpenBackend {
       messageCount: row.message_count, lastMessageAt: row.last_message_at, createdAt: row.created_at,
       originator: row.originator as TaskOriginator | null,
       sourceMessageId: row.source_message_id,
+      taskId: row.task_id,
     };
     const message: BullpenMessage = {
       id: row.msg_id, threadId: row.id, senderType: 'agent' as const,
@@ -637,6 +642,7 @@ export class BullpenService {
     mentionedAgentIds: string[],
     originator?: TaskOriginator,
     sourceMessageId?: string,
+    taskId?: string,
   ): Promise<{ thread: BullpenThread; message: BullpenMessage; deduplicated: boolean }> {
     // Idempotency: if a sourceMessageId was provided and a thread already exists for
     // that message, return it instead of creating a duplicate. Protects against the
@@ -656,6 +662,7 @@ export class BullpenService {
       // path if the initial agent.discuss event publish fails.
       originator: originator ?? null,
       sourceMessageId: sourceMessageId ?? null,
+      taskId: taskId ?? null,
     };
     const message: BullpenMessage = {
       id: randomUUID(), threadId: thread.id, senderType: 'agent',

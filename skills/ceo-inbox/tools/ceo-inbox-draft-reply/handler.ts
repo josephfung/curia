@@ -205,7 +205,7 @@ async function earlierDraftOnOtherCopy(
 export class CeoInboxDraftReplyHandler implements ToolHandler {
   async execute(ctx: ToolContext): Promise<ToolResult> {
     // Checked before any write, so a malformed task_id saves no draft (#2920).
-    const link = readDraftTaskId(ctx.input);
+    const link = readDraftTaskId(ctx.input, ctx.taskMetadata);
     if ('error' in link) return { success: false, error: link.error };
     const hint: DraftLinkHint = {};
     return linkDraftToTask(ctx, await this.run(ctx, hint), link.taskId, hint);

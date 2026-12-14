@@ -65,6 +65,7 @@ import {
 import { shapeSpecialistAnswer } from '../../src/agents/specialist-answer.js';
 import { buildInboundEmailIdentifierBlock, preambleAccountLabel, sanitizeNylasMessageId } from '../../src/dispatch/email-metadata.js';
 import { CEO_INBOX_AGENT, trackInboxCodes } from '../../src/verification/track-codes.js';
+import { readOptionalTaskId, SERVES_TASK_ID_KEY } from '../../src/db/task-refs.js';
 import {
   parseSpecialistDeclineMarker,
   resolveDeclineCause,
@@ -401,14 +402,19 @@ export class DelegateHandler implements ToolHandler {
     // The outbound-context entry this delegation answers, if any (#1972). Linked
     // before the run so the specialist's brief can name it, settled after from the
     // result shape. See ./outbound-entry.ts.
-    const { agent, task, outbound_entry_id, resume_token } = ctx.input as {
-      agent?: unknown; task?: unknown; outbound_entry_id?: unknown; resume_token?: unknown;
+    const { agent, task, outbound_entry_id, resume_token, task_id } = ctx.input as {
+      agent?: unknown; task?: unknown; outbound_entry_id?: unknown; resume_token?: unknown; task_id?: unknown;
     };
+    // The task this request serves (#2969), checked before anything is linked or delegated.
+    const served = readOptionalTaskId(task_id);
+    if ('invalid' in served) {
+      return { success: false, error: 'task_id must be the UUID of the task this request serves. Nothing was delegated.' };
+    }
     const { link, report: linkReport } = typeof agent === 'string' && typeof task === 'string'
       ? await linkOutboundEntry(ctx, agent, task, outbound_entry_id)
       : { link: null, report: undefined };
     let delegatedTaskId: string | undefined;
-    const result = await this.run(ctx, link, (id) => { delegatedTaskId = id; });
+    const result = await this.run(ctx, link, (id) => { delegatedTaskId = id; }, served.taskId);
     const report = link
       ? await settleOutboundEntry(ctx, link, result, { delegatedTaskId, resumeToken: resume_token })
       : linkReport;
@@ -425,6 +431,7 @@ export class DelegateHandler implements ToolHandler {
     ctx: ToolContext,
     link: LinkedOutboundEntry | null,
     onTaskCreated: (taskEventId: string) => void,
+    servedTaskId?: string,
   ): Promise<ToolResult> {
     const { agent, task: inputTask, conversation_id, timeout_ms, resume_token } = ctx.input as {
       agent?: string;
@@ -713,6 +720,8 @@ export class DelegateHandler implements ToolHandler {
       },
       ...(inboundMessageId.ok ? { inboundNylasMessageId: inboundMessageId.value } : {}),
       ...(accountLabel ? { inboundEmailAccount: accountLabel } : {}),
+      // Structured, so the specialist's drafts link to the task without the id in prose (#2969).
+      ...(servedTaskId ? { [SERVES_TASK_ID_KEY]: servedTaskId } : {}),
     };
     // Preserve the originator forwarding (#972) — without it the specialist loses the chain's
     // TaskOriginator and isPrincipalOriginated() goes false for every skill in its turn.

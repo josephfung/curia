@@ -185,6 +185,28 @@ describe('DelegateHandler relay-context forwarding (#995)', () => {
     });
   });
 
+  // #2969: the task the request serves rides as structured metadata, not prose.
+  it('carries task_id to the specialist as servesTaskId', async () => {
+    const { bus, published } = makeBus();
+    const taskId = '00000000-0000-4000-8000-0000000000aa';
+    const result = await new DelegateHandler().execute(makeCtx(bus, {
+      input: { agent: 'research-analyst', task: 'find the acquisition comps', task_id: taskId },
+    }));
+    expect(result.success).toBe(true);
+    const task = published.find(e => e.type === 'agent.task') as AgentTaskEvent;
+    expect(task.payload.metadata).toMatchObject({ servesTaskId: taskId });
+    expect(task.payload.content).not.toContain(taskId);
+  });
+
+  it('rejects a malformed task_id and delegates nothing', async () => {
+    const { bus, published } = makeBus();
+    const result = await new DelegateHandler().execute(makeCtx(bus, {
+      input: { agent: 'research-analyst', task: 'find the acquisition comps', task_id: 'task-1' },
+    }));
+    expect(result).toEqual({ success: false, error: expect.stringContaining('Nothing was delegated') });
+    expect(published).toHaveLength(0);
+  });
+
   it('forwards delegationOrigin without originator when no originator is in ctx', async () => {
     const { bus, published } = makeBus();
     const result = await new DelegateHandler().execute(

@@ -7,8 +7,7 @@
 // make a second one. The result says whether the link landed.
 
 import type { ToolContext, ToolResult } from '../../src/skills/types.js';
-import { ACTIVE_TASK_STATUSES, type TaskRef } from '../../src/db/task-refs.js';
-import { isUuid } from '../../src/util/uuid.js';
+import { ACTIVE_TASK_STATUSES, readOptionalTaskId, servedTaskId, type TaskRef } from '../../src/db/task-refs.js';
 
 /** Time kept back from the tool's deadline so the saved draft's result can still be returned. */
 const LINK_DEADLINE_RESERVE_MS = 1_000;
@@ -20,15 +19,20 @@ export interface DraftLinkHint {
 
 /**
  * The task id to link, read before the draft is made so a malformed one changes nothing.
- * Absent or blank → no link.
+ * An explicit `task_id` wins; without one, the task the turn's delegation or Bullpen consult
+ * serves (#2969). Neither → no link.
  */
-export function readDraftTaskId(input: unknown): { taskId?: string } | { error: string } {
+export function readDraftTaskId(
+  input: unknown,
+  taskMetadata?: Record<string, unknown>,
+): { taskId?: string } | { error: string } {
   const raw = input && typeof input === 'object' ? (input as Record<string, unknown>).task_id : undefined;
-  if (raw === undefined || raw === null || raw === '') return {};
-  if (typeof raw !== 'string' || !isUuid(raw.trim())) {
+  const parsed = readOptionalTaskId(raw);
+  if ('invalid' in parsed) {
     return { error: 'task_id must be the UUID of the task this draft serves. No draft was saved.' };
   }
-  return { taskId: raw.trim() };
+  const taskId = parsed.taskId ?? servedTaskId(taskMetadata);
+  return taskId ? { taskId } : {};
 }
 
 /**
