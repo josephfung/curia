@@ -42,6 +42,7 @@ import { hasPrincipalAuthority, isUnauthenticatedPrincipal } from '../contacts/p
 import { cutsQuotedText, formatSenderOwnText, hasBookingPageLink, inboundTurnGuidance, looksLikeForward, looksLikeGetTime, looksLikeMakeRoom, looksLikeReschedule, looksLikeRunningLate, looksLikeSpotCheckReply, parseSpotCheckVerdicts, senderOwnParts, senderOwnTextAnyChannel, spotCheckCandidateText, type SenderOwnParts } from './turn-guidance-triggers.js';
 import { hasBacklog, type PrincipalBacklogCounts } from '../agents/prompts/backlog-line.js';
 import type { AwaitingAnswer } from '../agents/prompts/awaiting-answers.js';
+import type { ConversationTask } from '../agents/prompts/conversation-tasks.js';
 import type { PrincipalBacklogSource } from './principal-backlog.js';
 import {
   clipSenderText,
@@ -1483,6 +1484,21 @@ export class Dispatcher {
       }
     }
 
+    // The open tasks this conversation created (#2742), so the turn that finishes one closes it
+    // instead of leaving it for the heartbeat to wake and redo. Best-effort, like the others.
+    let conversationTasks: ConversationTask[] | undefined;
+    if (this.principalBacklog?.conversationTasks && liveTurn && !setupGuide) {
+      try {
+        const list = await this.principalBacklog.conversationTasks(payload.conversationId);
+        if (list.length > 0) conversationTasks = list;
+      } catch (err) {
+        this.logger.error(
+          { err, channelId: payload.channelId, conversationId: payload.conversationId },
+          'Failed to read the conversation\'s open tasks — proceeding without them',
+        );
+      }
+    }
+
     const lanes = this.turnLanes;
     if (lanes?.enabled && !setupGuide) {
       const resolvedContactId = senderContext?.resolved === true ? senderContext.contactId : undefined;
@@ -1541,6 +1557,7 @@ export class Dispatcher {
       ...(turnGuidance.length > 0 && { turnGuidance }),
       ...(principalBacklog && { principalBacklog }),
       ...(awaitingAnswers && { awaitingAnswers }),
+      ...(conversationTasks && { conversationTasks }),
       senderContext,
       messageTrustScore,
       // SECURITY: always strip ceoInitiated (legacy) and originator from channel-supplied

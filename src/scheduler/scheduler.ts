@@ -25,6 +25,7 @@ import { findTemplateTokens } from '../skills/_shared/placeholder-guard.js';
 import { isUuid } from '../util/uuid.js';
 import type { TaskOriginator } from '../contacts/types.js';
 import { outsiderOriginatorContactId } from '../dispatch/outbound-entry-access.js';
+import { readOriginConversation, withOriginConversation, type OriginConversationView } from './origin-conversation.js';
 import {
   formatDelegationRetryWakeContent,
   readDelegationRetryWake,
@@ -743,6 +744,36 @@ export class Scheduler {
   }
 
   /**
+   * What happened in the conversation the woken task was created in (#2742): approvals
+   * resolved there, card fills, and Curia's replies. Without it a wake cannot tell an
+   * approval that was approved and used from one that lapsed. Best-effort: a failed read
+   * means the wake goes without it, not a failed fire.
+   */
+  private async originConversationFor(
+    taskId: string,
+    timezone: string,
+    originator: TaskOriginator | null,
+  ): Promise<OriginConversationView | null> {
+    try {
+      const res = await this.pool.query<{ conversation_id: string | null; created_at: Date }>(
+        'SELECT conversation_id, created_at FROM tasks WHERE id = $1',
+        [taskId],
+      );
+      const task = res.rows[0];
+      if (!task?.conversation_id) return null;
+      return await readOriginConversation(this.pool, {
+        conversationId: task.conversation_id,
+        since: task.created_at,
+        timezone,
+        outsider: outsiderOriginatorContactId({ originator }) !== null,
+      });
+    } catch (err) {
+      this.logger.error({ err, taskId }, 'Failed to read the task\'s origin conversation for a wake — waking without it');
+      return null;
+    }
+  }
+
+  /**
    * Delete expired and released outbound context rows and log the result.
    * Called at startup and then on the daily interval via cleanupHandle.
    *
@@ -1114,6 +1145,7 @@ export class Scheduler {
     const recapInstruction = isTaskWakePayload(job.taskPayload) ? undefined : debriefRecapInstruction(job);
     let content: string;
     let recordedReplies: RecordedReplyView[] = [];
+    let originConversation: OriginConversationView | null = null;
     if (job.agentTaskId && isTaskWakePayload(job.taskPayload)) {
       // An ordinary task wake carries the wake instruction. Delegation-retry content
       // replaces this string below.
@@ -1124,6 +1156,10 @@ export class Scheduler {
         job.taskPayload,
       );
       recordedReplies = await this.recordedRepliesFor(job.agentId, job.agentTaskId, job.originator);
+      // A delegation-retry wake replaces this body with its brief below, so it needs none.
+      if (!readDelegationRetryWake(job.taskPayload)) {
+        originConversation = await this.originConversationFor(job.agentTaskId, job.timezone, job.originator);
+      }
     } else if (job.agentTaskId) {
       // A task-bound job that is not a wake has no disposition contract.
       content = JSON.stringify({
@@ -1176,6 +1212,8 @@ export class Scheduler {
 
     // A contact's recorded words join the wake body only now, after substitution (#2261).
     if (recordedReplies.length > 0) content = withRecordedReplies(content, recordedReplies);
+    // The task's own conversation (#2742) joins after substitution too: it quotes Curia's replies.
+    content = withOriginConversation(content, originConversation);
 
     // Prepend prior-run context so the agent knows what happened last time
     // and can avoid repeating work or adjust its approach accordingly.

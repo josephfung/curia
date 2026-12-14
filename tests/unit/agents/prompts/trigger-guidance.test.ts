@@ -15,6 +15,7 @@ import {
 import { inboundTurnGuidance } from '../../../../src/dispatch/turn-guidance-triggers.js';
 import { BACKLOG_INSTRUCTION_LINES, PRINCIPAL_TASK_ANSWER_LINES, renderBacklogLine } from '../../../../src/agents/prompts/backlog-line.js';
 import { AWAITING_ANSWER_HEADER, AWAITING_ANSWER_LINES } from '../../../../src/agents/prompts/awaiting-answers.js';
+import { CONVERSATION_TASKS_HEADER, CONVERSATION_TASKS_LINES } from '../../../../src/agents/prompts/conversation-tasks.js';
 import { BULLPEN_REPLY_RULE } from '../../../../src/agents/prompts/bullpen-reply-rule.js';
 import {
   CLARIFICATION_NEXT_STEP_LINES,
@@ -276,6 +277,8 @@ describe('prompt-exfiltration markers cover the moved guidance', () => {
     ['backlog line principal-task answer', PRINCIPAL_TASK_ANSWER_LINES.join('\n')],
     ['awaiting answers header (#2333)', AWAITING_ANSWER_HEADER],
     ['awaiting answers instruction (#2333)', AWAITING_ANSWER_LINES.join('\n')],
+    ['conversation tasks header (#2742)', CONVERSATION_TASKS_HEADER],
+    ['conversation tasks instruction (#2742)', CONVERSATION_TASKS_LINES.join('\n')],
     ['bullpen reply rule', BULLPEN_REPLY_RULE],
     ['daily debrief recap', DAILY_DEBRIEF_RECAP_LINES.join('\n')],
     ['weekly debrief recap', WEEKLY_DEBRIEF_RECAP_LINES.join('\n')],

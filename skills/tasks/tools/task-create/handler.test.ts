@@ -182,6 +182,12 @@ describe('TaskCreateHandler', () => {
     expect(data.status).toBe('open');
   });
 
+  it('records the conversation the creating turn runs in (#2742)', async () => {
+    const taskRepo = makeTaskRepo();
+    await new TaskCreateHandler().execute(makeCtx({ input: { title: 'Order from the bakery' }, taskRepo, conversationId: 'signal:+15551234567' }));
+    expect(taskRepo.createTask).toHaveBeenCalledWith(expect.objectContaining({ conversationId: 'signal:+15551234567' }));
+  });
+
   it('passes title, owner, and priority to TaskRepo.createTask', async () => {
     const taskRepo = makeTaskRepo();
     const ctx = makeCtx({

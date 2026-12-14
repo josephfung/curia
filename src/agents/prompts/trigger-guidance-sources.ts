@@ -8,6 +8,7 @@
 
 import { BACKLOG_INSTRUCTION_LINES, PRINCIPAL_TASK_ANSWER_LINES } from './backlog-line.js';
 import { AWAITING_ANSWER_HEADER, AWAITING_ANSWER_LINES } from './awaiting-answers.js';
+import { CONVERSATION_TASKS_HEADER, CONVERSATION_TASKS_LINES } from './conversation-tasks.js';
 import { BULLPEN_REPLY_RULE } from './bullpen-reply-rule.js';
 import { CEO_INBOX_WAKE_GUIDANCE } from './ceo-inbox-wake-guidance.js';
 import { NO_MATCHING_TOOL_NEXT_STEP_LINES, WEB_FETCH_NOT_FOUND_LINES } from './dead-end-guidance.js';
@@ -46,6 +47,8 @@ export const TRIGGER_GUIDANCE_MARKER_SOURCES: readonly string[] = [
   PRINCIPAL_TASK_ANSWER_LINES.join('\n'),
   AWAITING_ANSWER_HEADER,
   AWAITING_ANSWER_LINES.join('\n'),
+  CONVERSATION_TASKS_HEADER,
+  CONVERSATION_TASKS_LINES.join('\n'),
   CLARIFICATION_NEXT_STEP_LINES.join('\n'),
   PAUSED_NEXT_STEP_LINES.join('\n'),
   DRAFT_EMAIL_NEXT_STEP_LINES.join('\n'),

@@ -64,6 +64,7 @@ import { turnLengthReminder } from '../identity/length.js';
 import { plainTextForChannel } from '../format/plain-chat-text.js';
 import { parsePrincipalBacklog, renderBacklogLine } from './prompts/backlog-line.js';
 import { parseAwaitingAnswers, renderAwaitingAnswers } from './prompts/awaiting-answers.js';
+import { parseConversationTasks, renderConversationTasks } from './prompts/conversation-tasks.js';
 import { parsePriorTurnActions, renderPriorTurnActions } from './prompts/prior-turn-actions.js';
 import {
   BLOCKED_TIER_AUTHORIZATION,
@@ -1224,13 +1225,15 @@ export class AgentRuntime {
       : undefined;
     // The approvals the principal may be answering (#2333) lead the closing lines.
     const awaiting = renderAwaitingAnswers(parseAwaitingAnswers(taskEvent.payload.awaitingAnswers));
+    // The open tasks this conversation created (#2742), so a turn that finishes one closes it.
+    const openTasks = renderConversationTasks(parseConversationTasks(taskEvent.payload.conversationTasks));
     const backlogLine = backlog ? renderBacklogLine(backlog) : null;
     const lengthReminder = this.lengthReminder(taskEvent);
     // `extraLine` is system context decided later in the turn (the onboarding block): it joins
     // the guidance's closing lines so it sits under the system header, not above it.
     const renderGuidance = (extraLine: string | null): string | null => renderTurnGuidance(
       turnGuidanceKeys,
-      [awaiting, backlogLine, extraLine].filter((line): line is string => line !== null).join('\n\n') || null,
+      [awaiting, openTasks, backlogLine, extraLine].filter((line): line is string => line !== null).join('\n\n') || null,
       lengthReminder,
       named,
     );

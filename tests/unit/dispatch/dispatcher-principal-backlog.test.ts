@@ -150,3 +150,49 @@ describe('Dispatcher awaiting answers (#2333)', () => {
     expect(errorSpy).toHaveBeenCalledWith(expect.objectContaining({ err: expect.any(Error) }), expect.stringContaining('awaiting'));
   });
 });
+
+// The open tasks a conversation created (#2742).
+describe('Dispatcher conversation tasks (#2742)', () => {
+  const task = { taskId: '11111111-1111-4111-8111-111111111111', title: 'Order from the bakery', status: 'waiting' };
+  const none = { decayWarnings: 0, pendingApprovals: 0, principalTasks: 0 };
+
+  function harness(principal: boolean, read: (conversationId: string) => Promise<typeof task[]>) {
+    const logger = createLogger('error');
+    const errorSpy = vi.spyOn(logger, 'error');
+    const bus = new EventBus(logger);
+    const tasks: AgentTaskEvent[] = [];
+    const source = { counts: vi.fn(async () => none), conversationTasks: vi.fn(read) } satisfies PrincipalBacklogSource;
+    new Dispatcher({ bus, logger, contactResolver: resolverFor(principal), principalBacklog: source }).register();
+    bus.subscribe('agent.task', 'agent', (e) => {
+      tasks.push(e as AgentTaskEvent);
+    });
+    return { tasks, source, errorSpy, bus };
+  }
+  const inbound = () => createInboundMessage({
+    conversationId: 'signal:+15551234567', channelId: 'signal', senderId: '+15551234567', content: 'Approved',
+  });
+
+  it('lists the conversation\'s open tasks on a principal turn', async () => {
+    const { tasks, source, bus } = harness(true, async () => [task]);
+    await bus.publish('channel', inbound());
+    expect(source.conversationTasks).toHaveBeenCalledWith('signal:+15551234567');
+    expect(tasks[0]!.payload.conversationTasks).toEqual([task]);
+  });
+
+  it('never reads them on a turn from anyone else', async () => {
+    const { tasks, source, bus } = harness(false, async () => [task]);
+    await bus.publish('channel', inbound());
+    expect(source.conversationTasks).not.toHaveBeenCalled();
+    expect(tasks[0]!.payload).not.toHaveProperty('conversationTasks');
+  });
+
+  it('routes the turn without them when the read fails, and logs it', async () => {
+    const { tasks, errorSpy, bus } = harness(true, async () => {
+      throw new Error('connection reset');
+    });
+    await bus.publish('channel', inbound());
+    expect(tasks).toHaveLength(1);
+    expect(tasks[0]!.payload).not.toHaveProperty('conversationTasks');
+    expect(errorSpy).toHaveBeenCalledWith(expect.objectContaining({ err: expect.any(Error) }), expect.stringContaining('open tasks'));
+  });
+});
