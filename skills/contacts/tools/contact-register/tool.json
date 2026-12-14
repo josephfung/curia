@@ -8,8 +8,8 @@
     "channel": "string (channel type, e.g. 'email')",
     "identifier": "string (channel identifier, e.g. sender email address)",
     "displayName": "string (sender's display name — used as the contact name if a new contact is created)",
-    "direction": "string? (message direction: 'inbound' | 'outbound'; defaults to 'inbound')",
-    "messageTimestamp": "string (ISO 8601 timestamp of the message)"
+    "messageTimestamp": "string (ISO 8601 timestamp of the message)",
+    "direction": "string? (message direction: 'inbound' | 'outbound'; defaults to 'inbound')"
   },
   "outputs": {
     "contact_id": "string",

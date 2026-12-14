@@ -5,11 +5,11 @@
   "sensitivity": "normal",
   "action_risk": "low",
   "inputs": {
-    "task_id": "string?",
-    "goal": "string?",
     "steps": "object[] (id, title, target_agent_id; optional description, blocked_by_step_id, waiting_on_contact_id, waiting_on_text, materialize=false for lazy, resumable=true for iterate leaf)",
+    "next": "string",
+    "goal": "string?",
     "deliverable_step_id": "string? (null = default child-summary rollup)",
-    "next": "string"
+    "task_id": "string?"
   },
   "outputs": {
     "task_id": "string",
