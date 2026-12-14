@@ -150,8 +150,16 @@ adjacent migration `048_add_contact_canonical_attributes.sql` (see [spec 09](09-
 | `refs` | `JSONB NOT NULL DEFAULT '[]'` | **Artifact links** (migration 138, #2920, [ADR-073](../adr/073-tasks-carry-structured-artifact-refs.md)): `[{ kind: 'thread' \| 'draft' \| 'message', id, mailbox? }]`, the email drafts, threads and messages the task waits on. Written by code from tool results (a draft tool's `task_id`, `task-create`/`task-update` `thread_id`/`message_id`), never parsed from prose. At most 50 per task, newest kept. Read back by sent-observe ([spec 04](04-channels.md)) and by `ceo-inbox-send-draft` / `email-reply`, which return the active tasks on the sent draft, thread or replied message as `open_tasks` so the sender can close or update them. |
 
 Preserved verbatim from `agent_tasks`: `intent_anchor` (durable goal statement),
-`progress` JSONB (multi-burst execution state), `error_budget`, `conversation_id`,
+`progress` JSONB (multi-burst execution state), `error_budget`,
 `agent_id`, timestamps.
+
+`conversation_id` is `TEXT` (migration 139, #2742): the conversation the task was created in
+(`signal:+1…`, `email:<thread>`), written by `task-create`. The per-turn open-tasks block
+(`src/agents/prompts/conversation-tasks.ts`, also on the card-use resume turn) lists a conversation's open
+Curia-owned tasks so the turn that finishes one closes it (the card-use resume turn gets it only with
+principal lineage), and a task's wake reads the same conversation as `origin_conversation`
+(`src/scheduler/origin-conversation.ts`): approvals, card uses (`fill_attempted`: the number was
+released, not proof the order was placed) and the actions of Curia's reply turns, never their draft text.
 
 `progress` keys used by the platform (all optional; absent when unused):
 

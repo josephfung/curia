@@ -5,6 +5,7 @@
 // memory (a long conversation would hold one copy per earlier turn).
 
 import { renderAwaitingAnswers } from '../../../src/agents/prompts/awaiting-answers.js';
+import { renderConversationTasks } from '../../../src/agents/prompts/conversation-tasks.js';
 import { PRIOR_TURN_UNREADABLE_LINE, renderPriorTurnActions, type PriorTurnActions } from '../../../src/agents/prompts/prior-turn-actions.js';
 import { describe, expect, it, vi } from 'vitest';
 import { AgentRuntime } from '../../../src/agents/runtime.js';
@@ -52,6 +53,7 @@ async function runTurn(payload: {
   turnGuidance?: unknown;
   principalBacklog?: unknown;
   awaitingAnswers?: unknown;
+  conversationTasks?: unknown;
   priorTurnActions?: unknown;
   setupStep?: unknown;
   agentId?: string;
@@ -97,6 +99,9 @@ async function runTurn(payload: {
     }),
     ...(payload.awaitingAnswers !== undefined && {
       awaitingAnswers: payload.awaitingAnswers as Parameters<typeof createAgentTask>[0]['awaitingAnswers'],
+    }),
+    ...(payload.conversationTasks !== undefined && {
+      conversationTasks: payload.conversationTasks as Parameters<typeof createAgentTask>[0]['conversationTasks'],
     }),
     ...(payload.priorTurnActions !== undefined && {
       priorTurnActions: payload.priorTurnActions as Parameters<typeof createAgentTask>[0]['priorTurnActions'],
@@ -172,6 +177,20 @@ describe('AgentRuntime turn guidance (#1959)', () => {
       `${renderTurnGuidance([], `${renderAwaitingAnswers(awaiting)}\n\n${renderBacklogLine(counts)}`)}\n\nYes, share it.`,
     );
     expect(history[0]).toEqual({ role: 'user', content: 'Yes, share it.' });
+  });
+
+  it('lists the conversation\'s open tasks after the approvals, kept out of working memory (#2742)', async () => {
+    const counts = { decayWarnings: 0, pendingApprovals: 1, principalTasks: 0 };
+    const awaiting = [{ number: 1, shortRef: 'abcd1234', description: 'Card use at the bakery' }];
+    const open = [{ taskId: 't-1', title: 'Order from the bakery', status: 'waiting' }];
+    const { messages, history } = await runTurn({
+      content: 'Approved', principalBacklog: counts, awaitingAnswers: awaiting, conversationTasks: [...open, { taskId: 'x' }],
+    });
+    expectUserPrompt(
+      messages[messages.length - 1]!.content,
+      `${renderTurnGuidance([], `${renderAwaitingAnswers(awaiting)}\n\n${renderConversationTasks(open)}\n\n${renderBacklogLine(counts)}`)}\n\nApproved`,
+    );
+    expect(history[0]).toEqual({ role: 'user', content: 'Approved' });
   });
 
   // #2615: tool output must not land in working memory, which replays into later turns.

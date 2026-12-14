@@ -24,7 +24,7 @@ import {
   type RecordedReply,
   type SubjectClearResult,
 } from '../../src/dispatch/outbound-context.js';
-import { readAwaitingAnswers, type PrincipalBacklogSource } from '../../src/dispatch/principal-backlog.js';
+import { createPrincipalBacklogSource, readAwaitingAnswers, type PrincipalBacklogSource } from '../../src/dispatch/principal-backlog.js';
 import type { BullpenService } from '../../src/memory/bullpen.js';
 import type { TestModeStack } from '../../src/startup/test-mode-stack.js';
 import { registrableDomain } from '../../src/verification/domain.js';
@@ -719,8 +719,20 @@ const NO_BACKLOG: PrincipalBacklogCounts = { decayWarnings: 0, pendingApprovals:
  * (#2333) are the exception: production's read, narrowed to the run's own conversations,
  * so a held send the run raised is listed as it would be.
  */
-export function scopedPrincipalBacklog(currentScope: CurrentScope, actionLogRepo?: Pick<ActionLogRepo, 'findAwaitingAnswer'>): PrincipalBacklogSource {
+export function scopedPrincipalBacklog(
+  currentScope: CurrentScope,
+  actionLogRepo?: Pick<ActionLogRepo, 'findAwaitingAnswer'>,
+  pool?: DbPool,
+): PrincipalBacklogSource {
+  const production = pool ? createPrincipalBacklogSource(pool) : undefined;
   return {
+    // Production's read of a conversation's open tasks (#2742), for the run's own conversations.
+    ...(production?.conversationTasks ? {
+      conversationTasks: async (conversationId: string) => {
+        const scope = currentScope();
+        return scope && runConversations(scope).includes(conversationId) ? production.conversationTasks!(conversationId) : [];
+      },
+    } : {}),
     counts: async (): Promise<PrincipalBacklogCounts> => currentScope()?.backlog ?? NO_BACKLOG,
     // Production's read (#2333), over the calling run's conversations only.
     ...(actionLogRepo ? {

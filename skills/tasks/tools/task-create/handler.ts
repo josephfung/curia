@@ -359,6 +359,9 @@ export class TaskCreateHandler implements ToolHandler {
         progressNote: seededProgressNote,
         escalation,
         refs,
+        // The conversation this turn runs in (#2742): a later turn there is shown the open
+        // task, so the turn that finishes the work can close it.
+        conversationId: ctx.conversationId ?? null,
       });
 
       const dueAtDisplay = task.dueAt

@@ -151,6 +151,12 @@ export interface AgentTaskPayload {
    */
   awaitingAnswers?: import('../agents/prompts/awaiting-answers.js').AwaitingAnswer[];
   /**
+   * The open Curia-owned tasks created in this conversation (#2742): set by the dispatcher on
+   * a live principal turn when there are any. The runtime renders them with the turn guidance
+   * (src/agents/prompts/conversation-tasks.ts); never part of `content`.
+   */
+  conversationTasks?: import('../agents/prompts/conversation-tasks.js').ConversationTask[];
+  /**
    * What a blocked reply's drafting turn already did (#2615): set by the dispatcher on its
    * content-block rewrite, from that turn's tool results. The runtime renders it into the
    * turn's prompt (src/agents/prompts/prior-turn-actions.ts); never part of `content`, so the

@@ -15,6 +15,9 @@ import { validateTaskErrorBudget } from '../../../tasks/task-error-budget.js';
 import { TaskTerminalStateError, type TaskRepo } from '../../../db/task-repo.js';
 import { OPEN_TASK_STATUSES } from '../../../agents/prompts/backlog-line.js';
 
+/** Longest conversation id a console write accepts. */
+const MAX_CONVERSATION_ID_LENGTH = 512;
+
 export interface TaskRouteOptions {
   pool: Pool;
   logger: Logger;
@@ -216,8 +219,10 @@ export async function taskRoutes(
       typeof body.conversationId === 'string' && body.conversationId.trim().length > 0
         ? body.conversationId.trim()
         : null;
-    if (conversationId && !isUuid(conversationId)) {
-      return reply.status(400).send({ error: 'Invalid conversationId: must be a valid UUID.' });
+    // A conversation id is text ('signal:+1…', 'email:<thread>'), not a UUID (#2742).
+    // PostgreSQL text rejects NUL, which would otherwise fail after a status change committed.
+    if (conversationId && (conversationId.length > MAX_CONVERSATION_ID_LENGTH || conversationId.includes('\u0000'))) {
+      return reply.status(400).send({ error: `Invalid conversationId: at most ${MAX_CONVERSATION_ID_LENGTH} characters, no NUL.` });
     }
 
     const intentAnchor = body.intentAnchor.trim();
@@ -418,8 +423,10 @@ export async function taskRoutes(
         : body.conversationId === null
         ? null
         : row.conversation_id;
-    if (conversationId && !isUuid(conversationId)) {
-      return reply.status(400).send({ error: 'Invalid conversationId: must be a valid UUID.' });
+    // A conversation id is text ('signal:+1…', 'email:<thread>'), not a UUID (#2742).
+    // PostgreSQL text rejects NUL, which would otherwise fail after a status change committed.
+    if (conversationId && (conversationId.length > MAX_CONVERSATION_ID_LENGTH || conversationId.includes('\u0000'))) {
+      return reply.status(400).send({ error: `Invalid conversationId: at most ${MAX_CONVERSATION_ID_LENGTH} characters, no NUL.` });
     }
 
     // Status transitions must go through TaskRepo: a direct UPDATE skips wake-up

@@ -124,6 +124,11 @@ export interface CreateTaskParams {
   activeSkills?: string[];
   /** Drafts, threads and messages the task waits on (#2920). Invalid entries are dropped. */
   refs?: TaskRef[];
+  /**
+   * The conversation the creating turn ran in (#2742). Later turns there are shown the open
+   * task, and a heartbeat wake reads that conversation's approvals and replies.
+   */
+  conversationId?: string | null;
 }
 
 /**
@@ -347,6 +352,7 @@ export class TaskRepo {
       wakePayload,
       activeSkills,
       refs,
+      conversationId,
     } = params;
 
     const resolvedCreatedBy = createdBy ?? agentId;
@@ -374,10 +380,11 @@ export class TaskRepo {
       INSERT INTO tasks (
         agent_id, title, intent_anchor, description, status, progress, error_budget,
         owner, parent_task_id, blocked_by_task_id, priority, due_at, tags,
-        waiting_on_contact_id, waiting_on_text, source, source_agent_id, created_by, originator, refs
+        waiting_on_contact_id, waiting_on_text, source, source_agent_id, created_by, originator, refs,
+        conversation_id
       )
       VALUES ($1, $2, $3, $4, $19, $18::jsonb, $17::jsonb,
-              $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::jsonb, $20::jsonb)
+              $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::jsonb, $20::jsonb, $21)
       RETURNING ${TASK_COLUMNS}
     `;
     const taskParams: unknown[] = [
@@ -401,6 +408,7 @@ export class TaskRepo {
       progressJson, // $18 — seeded progress (notes + optional escalation block)
       status,       // $19 — initial status
       JSON.stringify(refsForWrite(refs)), // $20 — artifact refs (#2920)
+      conversationId ?? null, // $21 — the creating turn's conversation (#2742)
     ];
 
     let row: DbTaskRow;
@@ -422,26 +430,27 @@ export class TaskRepo {
           INSERT INTO tasks (
             agent_id, title, intent_anchor, description, status, progress, error_budget,
             owner, parent_task_id, blocked_by_task_id, priority, due_at, tags,
-            waiting_on_contact_id, waiting_on_text, source, source_agent_id, created_by, originator, refs
+            waiting_on_contact_id, waiting_on_text, source, source_agent_id, created_by, originator, refs,
+            conversation_id
           )
           VALUES ($1, $2, $3, $4, $19, $18::jsonb, $17::jsonb,
-                  $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::jsonb, $20::jsonb)
+                  $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::jsonb, $20::jsonb, $21)
           RETURNING ${TASK_COLUMNS}
         ),
         _wake_job AS (
           INSERT INTO scheduled_jobs (agent_id, run_at, task_payload, status, next_run_at, created_by, timezone, task_id, originator)
-          SELECT $21, $22, $25::jsonb, 'pending', $22, $23, $24, new_task.id, new_task.originator
+          SELECT $22, $23, $26::jsonb, 'pending', $23, $24, $25, new_task.id, new_task.originator
           FROM new_task
         )
         SELECT * FROM new_task
       `;
       const { rows } = await this.pool.query(cteSql, [
-        ...taskParams,     // $1–$20 (taskParams[17] = $18 = seeded progress, $19 = status, $20 = refs)
-        agentId,           // $21 — scheduled_jobs.agent_id
-        wakeAt,            // $22 — run_at / next_run_at
-        resolvedCreatedBy, // $23 — created_by
-        this.timezone,     // $24 — timezone
-        // $25 — default envelope, or a delegation-retry envelope (#1893).
+        ...taskParams,     // $1–$21 (taskParams[17] = $18 = seeded progress, $19 = status, $20 = refs, $21 = conversation)
+        agentId,           // $22 — scheduled_jobs.agent_id
+        wakeAt,            // $23 — run_at / next_run_at
+        resolvedCreatedBy, // $24 — created_by
+        this.timezone,     // $25 — timezone
+        // $26 — default envelope, or a delegation-retry envelope (#1893).
         JSON.stringify(wakePayload ?? { type: 'task-wake' }),
       ]);
       row = rows[0] as DbTaskRow | undefined

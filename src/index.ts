@@ -4500,10 +4500,12 @@ async function main(): Promise<void> {
 
   // Resume-after-card-decision (#1358): re-enters the agent parked mid-checkout when the
   // principal answers a card-use confirmation outside the requesting conversation.
+  const cardUseBacklog = createPrincipalBacklogSource(pool);
   const cardUseResumeSubscriber = new CardUseResumeSubscriber(
     bus,
     logger,
     (taskEventId, routing) => dispatcher.registerExternalTaskRouting(taskEventId, routing),
+    (conversationId) => cardUseBacklog.conversationTasks!(conversationId),
   );
   cardUseResumeSubscriber.start();
 

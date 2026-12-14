@@ -68,6 +68,7 @@ const SCENARIO_ORG_DOMAINS = ['example.test'];
 import { recordedReplyViews } from '../../src/dispatch/outbound-context.js';
 import { inboundSenderAuthenticated } from '../../src/dispatch/outbound-entry-access.js';
 import { formatTaskWakeContent } from '../../src/scheduler/wake-disposition.js';
+import { readTaskOriginConversation, withOriginConversation } from '../../src/scheduler/origin-conversation.js';
 import { autonomyFixtureMismatch, createTestModeStack, runWithAutonomyFixture, type AutonomyFixture, type OfficeIdentityFixture, type TestModeStack, type TierReasoningOverride } from '../../src/startup/test-mode-stack.js';
 import {
   attemptScope,
@@ -688,7 +689,7 @@ export async function createScenarioHarness(
     trustScorerWeights: stack.trustScoring.weights,
     confidencePipeline: stack.trustScoring.confidencePipeline,
     outboundContextService: scopedOutbound,
-    principalBacklog: scopedPrincipalBacklog(currentScope, new ActionLogRepo(stack.pool, logger)),
+    principalBacklog: scopedPrincipalBacklog(currentScope, new ActionLogRepo(stack.pool, logger), stack.pool),
     // As production wires it: a content-block rewrite is shown what its turn did (#2615).
     auditLogRepo: new AuditLogRepo(stack.pool, logger),
     verification: stack.verification,
@@ -1160,6 +1161,13 @@ export async function createScenarioHarness(
             recordedReplyViews(await scopedOutbound.getActiveWithReplies(scenario.agent, { taskId: wakeTask.id }), wakeTask.id),
           )
         : inbound.content;
+      // As Scheduler.originConversationFor reads it (#2742): the task's own conversation.
+      if (wakeTask) {
+        inboundContent = withOriginConversation(
+          inboundContent,
+          await readTaskOriginConversation(stack.pool, wakeTask.id, { timezone: clock.timezone, outsider: false }),
+        );
+      }
 
       const sender = await resolveSender(scenario, stack);
       const envelope = await resolveEnvelope(scenario, stack);

@@ -38,6 +38,7 @@ const ORIGINATOR = {
   channel: 'email',
   initiatedAt: 't',
   tier: 'principal' as const,
+  authenticated: true,
 };
 
 function makeDecided(overrides: Partial<CardUseDecidedPayload> = {}) {
@@ -84,6 +85,35 @@ describe('CardUseResumeSubscriber', () => {
     expect(task.payload.senderId).toBe('ceo');
     expect(task.parentEventId).toBe('task-evt-9');
     expect(registerRouting).toHaveBeenCalledWith(task.id, expect.objectContaining({ channelId: 'email', conversationId: 'conv-1' }));
+  });
+
+  it('attaches the conversation\'s open tasks to the resume task, and resumes without them if the read fails', async () => {
+    const { bus, published, emit } = makeFakeBus();
+    const open = [{ taskId: 't-1', title: 'Order from the bakery', status: 'waiting' }];
+    const read = vi.fn<(id: string) => Promise<typeof open>>().mockResolvedValueOnce(open).mockRejectedValueOnce(new Error('db down'));
+    new CardUseResumeSubscriber(bus, createSilentLogger(), undefined, read).start();
+    await emit(makeDecided());
+    await emit(makeDecided({ requestId: 'req-2' }));
+    const tasks = published.filter((p) => p.event.type === 'agent.task').map((p) => p.event as AgentTaskEvent);
+    expect(read).toHaveBeenCalledWith('conv-1');
+    expect(tasks).toHaveLength(2);
+    expect(tasks[0]!.payload.conversationTasks).toEqual(open);
+    expect(tasks[1]!.payload.conversationTasks).toBeUndefined();
+  });
+
+  it('reads no open tasks for an outside contact\'s turn or a missing originator', async () => {
+    const { bus, published, emit } = makeFakeBus();
+    const read = vi.fn<(id: string) => Promise<{ taskId: string; title: string; status: string }[]>>()
+      .mockResolvedValue([{ taskId: 't-1', title: 'Principal\'s order', status: 'waiting' }]);
+    new CardUseResumeSubscriber(bus, createSilentLogger(), undefined, read).start();
+    const outsider = { contactId: 'c-9', systemRole: null, channel: 'signal', initiatedAt: 't', tier: 'verified' as const };
+    const origin = { conversationId: 'signal:group', agentId: 'coordinator', channelId: 'signal', taskEventId: 'task-evt-9' };
+    await emit(makeDecided({ origin: { ...origin, originator: outsider } }));
+    await emit(makeDecided({ requestId: 'req-2', origin }));
+    const tasks = published.filter((p) => p.event.type === 'agent.task').map((p) => p.event as AgentTaskEvent);
+    expect(tasks).toHaveLength(2);
+    expect(read).not.toHaveBeenCalled();
+    for (const t of tasks) expect(t.payload.conversationTasks).toBeUndefined();
   });
 
   it('persists the task before the handler returns, then delivers it', async () => {

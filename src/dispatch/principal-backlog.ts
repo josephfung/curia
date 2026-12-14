@@ -11,6 +11,7 @@
 
 import { OPEN_TASK_STATUSES, type PrincipalBacklogCounts } from '../agents/prompts/backlog-line.js';
 import { MAX_AWAITING_ANSWERS, type AwaitingAnswer } from '../agents/prompts/awaiting-answers.js';
+import { MAX_CONVERSATION_TASKS, type ConversationTask } from '../agents/prompts/conversation-tasks.js';
 import type { ActionLogRepo } from '../autonomy/action-log-repo.js';
 import { askPreamble } from '../autonomy/disclosure-decisions.js';
 import type { DbPool } from '../db/connection.js';
@@ -23,6 +24,11 @@ export interface PrincipalBacklogSource {
    * awaiting-answers block. `replyThreadId` is the email thread the principal's message is on.
    */
   awaitingAnswers?(options: { replyThreadId?: string }): Promise<AwaitingAnswer[]>;
+  /**
+   * The open Curia-owned tasks created in this conversation (#2742), most recently updated
+   * first, so the turn that finishes one can close it.
+   */
+  conversationTasks?(conversationId: string): Promise<ConversationTask[]>;
 }
 
 /** The repo's rows as the block lists them (#2333). Shared with the scenario harness. */
@@ -43,6 +49,19 @@ export async function readAwaitingAnswers(
 export function createPrincipalBacklogSource(pool: DbPool, actionLogRepo?: Pick<ActionLogRepo, 'findAwaitingAnswer'>): PrincipalBacklogSource {
   return {
     ...(actionLogRepo ? { awaitingAnswers: (options: { replyThreadId?: string }) => readAwaitingAnswers(actionLogRepo, options) } : {}),
+    async conversationTasks(conversationId: string): Promise<ConversationTask[]> {
+      // Served by idx_tasks_conversation_active (migration 139).
+      const result = await pool.query<{ id: string; title: string; status: string }>(
+        `SELECT id, title, status FROM tasks
+          WHERE conversation_id = $1
+            AND owner = 'curia'
+            AND status = ANY($2::text[])
+          ORDER BY updated_at DESC
+          LIMIT $3`,
+        [conversationId, OPEN_TASK_STATUSES, MAX_CONVERSATION_TASKS],
+      );
+      return result.rows.map((row) => ({ taskId: row.id, title: row.title, status: row.status }));
+    },
     async counts(): Promise<PrincipalBacklogCounts> {
       const result = await pool.query<{ decay_warnings: number; pending_approvals: number; principal_tasks: number }>(
         `SELECT
