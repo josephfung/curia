@@ -328,13 +328,11 @@ const DESCRIBERS: Record<string, Describer> = {
     } else if (data['failed'] === true) {
       outcome = 'failed';
     }
-    const coordinator = specialistActions(data?.['actions']);
-    if (coordinator) {
-      notes.push(`coordinator did: ${coordinator}`);
-      if (outcome === 'failed') {
-        if (didSomething(data?.['actions'])) outcome = 'partial';
-        else if (hasOmittedActions(data?.['actions'])) outcome = 'pending';
-      }
+    // The coordinator's own lines are not folded in here: the voice bridge records each as
+    // its own entry, so a long record is never cut to "and N more" (#2922).
+    if (outcome === 'failed') {
+      if (didSomething(data?.['actions'])) outcome = 'partial';
+      else if (hasOmittedActions(data?.['actions'])) outcome = 'pending';
     }
     return {
       past: 'handed off',

@@ -3991,7 +3991,7 @@ describe('VoiceRuntime speculative turn start (#2831)', () => {
     await runtime.endSession('spec-revise-onset', 'test');
   });
 
-  it('writes nothing for a speculative turn when the caller hangs up inside the hold', async () => {
+  it('keeps the finalized words as a user row, with no reply, when the caller hangs up inside the hold', async () => {
     takeOverHoldTimer();
     const { wm, saved } = recordingMemory();
     const llm = new FakeStreamProvider([replyScript('Sure.')]);
@@ -4008,7 +4008,9 @@ describe('VoiceRuntime speculative turn start (#2831)', () => {
 
     expect(tts.requests).toHaveLength(0);
     expect(inboundContents(events)).toEqual([]);
-    expect(saved).toEqual([]);
+    // The speculative turn never happened (no reply), but the principal's words are in the
+    // transcript, so the post-call follow-up sees an instruction given just before hang-up (#2922).
+    expect(saved).toEqual(['user:never mind']);
     expect(endedTurnStats(events)).toMatchObject({ turns: 0, bargeInCancels: 0 });
   });
 
@@ -4353,7 +4355,12 @@ describe('VoiceRuntime agendas (#2322)', () => {
       llm,
       tts: new SlowTtsProvider(1, 1),
       store: base.store,
-      invokeTool: async () => ({ content: '{"task_id":"t-1"}', actionLine: 'created task t-1 "OKR reminder"' }),
+      invokeTool: async () => ({
+        content: '{"task_id":"t-1"}',
+        actionLine: 'created task t-1 "OKR reminder"',
+        // A hand-off's coordinator lines: each is its own entry, none folded into "and N more".
+        moreActionLines: ['coordinator did: created task t-2 "Second reminder"', 'coordinator did: created task t-3 "Third reminder"'],
+      }),
     });
     await runtime.startSession({
       sessionId: 's-actions',
@@ -4366,8 +4373,12 @@ describe('VoiceRuntime agendas (#2322)', () => {
     stt.emit({ text: 'remind me before the OKR call', isFinal: true, speechFinal: true });
     await runtime.awaitIdle('s-actions');
 
-    expect(base.callActions).toEqual(['created task t-1 "OKR reminder"']);
-    expect(JSON.stringify(llm.seenMessages)).not.toContain('created task t-1');
+    expect(base.callActions).toEqual([
+      'created task t-1 "OKR reminder"',
+      'coordinator did: created task t-2 "Second reminder"',
+      'coordinator did: created task t-3 "Third reminder"',
+    ]);
+    expect(JSON.stringify(llm.seenMessages)).not.toContain('created task t-');
   });
 
   // #2428: a hand-off that waits on the call must stop when the turn is cancelled.

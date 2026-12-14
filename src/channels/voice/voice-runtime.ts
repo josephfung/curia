@@ -601,6 +601,8 @@ export interface VoiceToolResult {
    * what the call already did (#2922). Absent for read-only tools.
    */
   actionLine?: string;
+  /** Further lines for the same call, each recorded as its own entry (a hand-off's coordinator record). */
+  moreActionLines?: string[];
 }
 
 /**
@@ -1938,6 +1940,7 @@ export class VoiceRuntime {
               this.noteMeetingNotesStart(session, result);
             }
             if (result.actionLine) await this.recordCallAction(session, result.actionLine);
+            for (const line of result.moreActionLines ?? []) await this.recordCallAction(session, line);
             // The action line is the system's record, never part of what the model reads.
             return { content: result.content, ...(result.is_error && { is_error: true }) };
           }
@@ -3095,8 +3098,13 @@ export class VoiceRuntime {
     // A muted caller never starts the queued turn, so the grace-period
     // hang-up would otherwise drop what they said. Keep it as a user row
     // with no reply.
-    const queued = session.queuedUtterance.trim();
+    // Words the STT finalized but the turn hold has not queued yet belong with it: a
+    // hang-up inside the hold must not lose an after-call instruction (#2922).
+    const queued = joinUtterances(session.queuedUtterance.trim(), session.pendingFinalText.trim());
     session.queuedUtterance = '';
+    session.pendingFinalText = '';
+    session.lastFinalFragment = '';
+    session.pendingFragments = 0;
     session.queuedFragments = 0;
     // A turn started inside the hold never happened. Its controller may not be
     // the current one yet (it can be chained behind another turn).

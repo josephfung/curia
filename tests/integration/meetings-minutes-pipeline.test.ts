@@ -97,6 +97,7 @@ describeIf('MinutesPipeline (integration, #2322)', () => {
       bus,
       timezone: () => TZ,
       hasActiveWake: async (taskId) => activeWakes.has(taskId),
+      scrub: (text) => text.replaceAll('0000-SECRET', '[redacted]'),
       logger,
     });
     const scheduler = {
@@ -354,7 +355,7 @@ describeIf('MinutesPipeline (integration, #2322)', () => {
     });
     await sessions.appendCallAction(sessionId, 'created task t-1 "OKR reminder"');
     if (spoke) {
-      await memory.addTurn(`meetings-2322:${sessionId}`, 'coordinator', { role: 'user', content: 'Add the airport run after the call.' }, {
+      await memory.addTurn(`meetings-2322:${sessionId}`, 'coordinator', { role: 'user', content: 'Add the airport run after the call. My code is 0000-SECRET.' }, {
         createdAt: new Date(session.startedAt.getTime() + 1000),
       });
     }
@@ -369,6 +370,11 @@ describeIf('MinutesPipeline (integration, #2322)', () => {
     const event = ready.find((entry) => entry.payload.sessionId === sessionId);
     expect(event?.payload.recap).toBe('not_earned');
     expect(event?.payload.callActions).toEqual(['created task t-1 "OKR reminder"']);
+    expect(event?.payload.principalCall).toBe(true);
+    // A tracked sign-in code the principal read aloud stays out of the transcript document.
+    const transcript = await repo.read(transcriptPath(sessionId));
+    expect(transcript?.body).toContain('airport run');
+    expect(transcript?.body).not.toContain('0000-SECRET');
     const tagged = await tasks.listTasks({ tag: `meeting-minutes:${sessionId}` });
     expect(tagged).toHaveLength(1);
     expect(JSON.stringify(tagged[0]!.progress)).toContain('created task t-1');

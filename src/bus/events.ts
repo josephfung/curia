@@ -701,6 +701,11 @@ interface MinutesReadyPayload {
    * #2922), oldest first. The follow-up must not redo these. Empty when nothing ran.
    */
   callActions: string[];
+  /**
+   * True when the session's trusted mark says the caller was the verified principal
+   * (#2922). The follow-up acts on after-call requests and promises only then.
+   */
+  principalCall: boolean;
 }
 
 // minutes.pipeline_failed — a transcript, minutes, settle, or structuring step failed (#2322).

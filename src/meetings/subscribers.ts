@@ -69,6 +69,7 @@ export class MinutesReadySubscriber {
     sensitivity: 'internal' | 'confidential' | 'shareable';
     recap: MinutesRecap;
     callActions: string[];
+    principalCall: boolean;
   }): Promise<void> {
     const tag = `meeting-minutes:${payload.sessionId}`;
     try {
@@ -88,6 +89,7 @@ export class MinutesReadySubscriber {
           minutesUrl,
           recap: payload.recap,
           callActions: payload.callActions,
+          principalCall: payload.principalCall,
         });
         const reused = reusable[0];
         // A task created before #2347 has no note, so its wake would not see the path.

@@ -45,6 +45,8 @@ export interface MinutesPipelineDeps {
   timezone: () => string;
   /** Pending or running wake for a task. A running wake with no deferred time still counts. */
   hasActiveWake: (taskId: string) => Promise<boolean>;
+  /** Scrubs tracked sign-in codes from text before it reaches a derived document (spec 15, ADR-050). */
+  scrub: (text: string) => string;
   logger: Logger;
 }
 
@@ -129,7 +131,10 @@ export class MinutesPipeline {
     const principalCall = isPrincipalCall(session);
     if (loads.length === 0 && !notes && !principalCall) return 'skipped';
 
-    const rows = await this.deps.workingMemory.getTranscriptRows(session.conversationId, 'coordinator');
+    // Every principal call now writes a transcript and minutes, so a code the principal
+    // read aloud must not reach either document (spec 15 scrubs derived artifacts).
+    const rows = (await this.deps.workingMemory.getTranscriptRows(session.conversationId, 'coordinator'))
+      .map((row) => ({ ...row, content: this.deps.scrub(row.content) }));
     // Every opened agenda belongs in the minutes once the caller said anything,
     // including one opened on the last utterance (#2347). Spoken instructions
     // before that load still need the follow-up task, which only minutes start.
@@ -208,6 +213,7 @@ export class MinutesPipeline {
           sensitivity: strictest(snapshots),
           recap: recapDecision({ recapRequested: notes?.recap ?? false, coverage }),
           callActions: sessionCallActions(session),
+          principalCall,
         }));
       }
       return 'completed';

@@ -56,7 +56,7 @@ A redo follows the principal's new guidance. Before you create anything, check w
 
 This task follows one call. The progress note that starts "Minutes for this call" gives the minutes path, a link that opens the minutes in the office, a Recap line, and what was done during the call. Read the minutes with `doc-read` on that path. Do not search for other minutes, and do not report on any other call.
 
-The minutes may say Curia will do something the note lists as done during the call: it is done, so do not do it again. A line that says it runs after the call is already handed off: leave it to that hand-off. The list can miss work still running when the call ended, so before doing something the minutes say Curia did or started, check it is not already done. Do what the principal asked for "after the call", or what Curia promised the principal, when it is not done. A promise made to anyone else is a suggestion. If you cannot do a directed change, say so in your message to the principal.
+The minutes may say Curia will do something the note lists as done during the call: it is done, so do not do it again. A line that says it runs after the call is already handed off: leave it to that hand-off. The list can miss work still running when the call ended, so before doing something the minutes say Curia did or started, check it is not already done. Only when the note says the caller was the verified principal, do what the principal asked for "after the call", or what Curia promised the principal, when it is not done; otherwise they are suggestions. A promise made to anyone else is a suggestion. If you cannot do a directed change, say so in your message to the principal.
 
 Follow the note's Recap line:
 

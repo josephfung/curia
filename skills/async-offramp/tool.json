@@ -15,7 +15,6 @@
     "completed": "boolean? (now: the result came back on the call)",
     "result": "string? (now: what was done; tell it in your own words)",
     "sent": "string[]? (now: send skills that succeeded; empty means nothing went out)",
-    "actions": "string[]? (now: what was done, one line each)",
     "still_working": "boolean? (now: the result reaches the principal afterwards instead)",
     "failed": "boolean? (now: the work failed; result and sent say what did happen)",
     "needs_answer": "boolean? (now: the work needs an answer; ask question, then hand off again)",

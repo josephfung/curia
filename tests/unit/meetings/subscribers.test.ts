@@ -85,6 +85,7 @@ describe('MinutesReadySubscriber', () => {
     sensitivity: 'internal' as const,
     recap: 'not_earned' as const,
     callActions: ['created task t-1 "OKR reminder", wake 2026-12-15T13:20:00-05:00'],
+    principalCall: true,
   };
 
   function start(opts: {

@@ -44,7 +44,15 @@ describe('withMinutesTaskLock', () => {
 });
 
 describe('minutesTaskNote call actions (#2922)', () => {
-  const base = { minutesRef: '/m.md', minutesUrl: 'https://office.example/m', recap: 'not_earned' as const };
+  const base = { minutesRef: '/m.md', minutesUrl: 'https://office.example/m', recap: 'not_earned' as const, principalCall: true };
+
+  // The wake is system-originated for every notes call, so the note says who called.
+  it('names the caller as the principal only when the session mark says so', () => {
+    expect(minutesTaskNote({ ...base, callActions: [] })).toContain('Caller: the verified principal.');
+    const outsider = minutesTaskNote({ ...base, principalCall: false, callActions: [] });
+    expect(outsider).toContain('Caller: not verified as the principal.');
+    expect(outsider).not.toContain('verified principal.');
+  });
 
   // A tool running at hang-up leaves no line, so an empty record is not proof nothing ran.
   it('says no action was recorded, and that the record can miss work', () => {

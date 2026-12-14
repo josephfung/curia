@@ -142,6 +142,7 @@ import { VoiceRuntime } from './channels/voice/voice-runtime.js';
 import { VOICE_TOOL_NAMES, withVoiceSpokenNotes } from './channels/voice/voice-tools.js';
 import { invokeVoiceToolAudited } from './channels/voice/voice-tool-audit.js';
 import { turnActionLine } from './agents/turn-action-lines.js';
+import { sanitizeActionText } from './memory/turn-actions.js';
 import { evaluateVoiceModelCapabilities } from './channels/voice/voice-model-capabilities.js';
 import { createSpeechProviders, DEFAULT_SPEECH_SERVICE_URL, SpeechMediaService } from './speech/index.js';
 import { resolveSpeechSelection } from './speech/selection.js';
@@ -4062,10 +4063,30 @@ async function main(): Promise<void> {
             } catch (err) {
               logger.warn({ err, toolName: call.name }, 'identifier provenance: could not record a voice source-tool result');
             }
-            const content = typeof data === 'string'
-              ? data
-              : JSON.stringify(data ?? { ok: true });
-            return { content, ...(actionLine && { actionLine }) };
+            // The coordinator's action record is the system's, not the spoken model's: it can
+            // hold ids, paths and recipients the spoken result leaves out, and the bridge also
+            // serves non-principal callers. Record each line, then keep `actions` out of `content`.
+            let spoken = data;
+            const coordinatorLines: string[] = [];
+            if (call.name === 'async-offramp' && data !== null && typeof data === 'object' && !Array.isArray(data)) {
+              const { actions, ...rest } = data as Record<string, unknown>;
+              spoken = rest;
+              if (Array.isArray(actions)) {
+                for (const line of actions) {
+                  if (typeof line !== 'string') continue;
+                  const clean = sanitizeActionText(verificationRuntime.tracker.scrubDeep(line));
+                  if (clean) coordinatorLines.push(`coordinator did: ${clean}`);
+                }
+              }
+            }
+            const content = typeof spoken === 'string'
+              ? spoken
+              : JSON.stringify(spoken ?? { ok: true });
+            return {
+              content,
+              ...(actionLine && { actionLine }),
+              ...(coordinatorLines.length > 0 && { moreActionLines: coordinatorLines }),
+            };
           }
           return {
             content: result.error ?? `Tool '${call.name}' failed`,
@@ -4292,6 +4313,7 @@ async function main(): Promise<void> {
       bus,
       timezone: principalHomeTz,
       hasActiveWake: (taskId) => taskHasPendingWake(pool, taskId),
+      scrub: (text) => verificationRuntime.tracker.scrubDeep(text),
       logger,
     });
     new MeetingSessionEndedSubscriber({ bus, pipeline: minutesPipeline, logger }).start();

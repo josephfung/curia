@@ -232,12 +232,12 @@ describe('turnActionLine (#2914)', () => {
   });
 
   // #2922: the post-call follow-up reads these to avoid redoing the call's work.
-  it('records a voice hand-off by how far it got, folding in what the coordinator did', () => {
+  it('records a voice hand-off by how far it got; the coordinator lines are recorded by the bridge', () => {
     const brief = { brief: 'Signal a reminder at 1:20 PM Tuesday', mode: 'now' };
     expect(turnActionLine('async-offramp', brief, {
       success: true,
       data: { accepted: true, mode: 'now', completed: true, actions: [`created task ${TASK_ID} "OKR reminder"`] },
-    })).toBe(`handed off "Signal a reminder at 1:20 PM Tuesday" (coordinator did: created task ${TASK_ID} "OKR reminder")`);
+    })).toBe('handed off "Signal a reminder at 1:20 PM Tuesday"');
     // An after-call hand-off has not run yet: the follow-up must not hand it off again.
     expect(turnActionLine('async-offramp', { brief: 'Draft two replies' }, {
       success: true,
