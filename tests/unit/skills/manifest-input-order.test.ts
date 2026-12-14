@@ -106,6 +106,15 @@ describe('tool manifest input order', () => {
     }
   });
 
+  it('leads doc-write with path, mode, content, type, body', () => {
+    // Every field after path and mode is optional, so the generic lint cannot see this order:
+    // `body` before `type` can make create save an empty document, and `content` after other
+    // optionals gets dropped by providers that decode in declared order.
+    const docWrite = all.find((m) => m.name === 'doc-write');
+    expect(docWrite).toBeDefined();
+    expect(docWrite!.inputs.slice(0, 5).map(([k]) => k)).toEqual(['path', 'mode', 'content', 'type', 'body']);
+  });
+
   it('puts mailbox last on every ceo-inbox and calendar tool, as an optional input', () => {
     for (const m of all.filter((x) => x.name.startsWith('ceo-inbox-') || x.name.startsWith('calendar-'))) {
       const keys = m.inputs.map(([k]) => k);
