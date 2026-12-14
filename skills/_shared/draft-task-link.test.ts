@@ -25,6 +25,31 @@ describe('readDraftTaskId (#2920)', () => {
   it.each(['task-1', 42])('rejects %j before any draft is saved', (task_id) => {
     expect(readDraftTaskId({ task_id })).toEqual({ error: expect.stringContaining('No draft was saved') });
   });
+
+  // #2969: the task a delegation or Bullpen consult serves, carried in task metadata.
+  const CARRIED = '00000000-0000-4000-8000-0000000000bb';
+  it('uses the carried task when the call names none', () => {
+    expect(readDraftTaskId({}, { servesTaskId: CARRIED })).toEqual({ taskId: CARRIED });
+  });
+
+  it('lets an explicit task_id win over the carried task', () => {
+    expect(readDraftTaskId({ task_id: TASK_ID }, { servesTaskId: CARRIED })).toEqual({ taskId: TASK_ID });
+  });
+
+  it('still rejects a malformed task_id when a task is carried', () => {
+    expect(readDraftTaskId({ task_id: 'task-1' }, { servesTaskId: CARRIED }))
+      .toEqual({ error: expect.stringContaining('No draft was saved') });
+  });
+
+  it('ignores the carried task when the runtime flagged it ambiguous, but not an explicit one', () => {
+    const meta = { servesTaskId: CARRIED, servesTaskIdAmbiguous: true };
+    expect(readDraftTaskId({}, meta)).toEqual({});
+    expect(readDraftTaskId({ task_id: TASK_ID }, meta)).toEqual({ taskId: TASK_ID });
+  });
+
+  it('ignores a carried value that is not a UUID', () => {
+    expect(readDraftTaskId({}, { servesTaskId: 'task-1' })).toEqual({});
+  });
 });
 
 describe('linkDraftToTask (#2920)', () => {

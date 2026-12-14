@@ -185,6 +185,28 @@ describe('DelegateHandler relay-context forwarding (#995)', () => {
     });
   });
 
+  // #2969: the task the request serves rides as structured metadata, not prose.
+  it('carries task_id to the specialist as servesTaskId', async () => {
+    const { bus, published } = makeBus();
+    const taskId = '00000000-0000-4000-8000-0000000000aa';
+    const result = await new DelegateHandler().execute(makeCtx(bus, {
+      input: { agent: 'research-analyst', task: 'find the acquisition comps', task_id: taskId },
+    }));
+    expect(result.success).toBe(true);
+    const task = published.find(e => e.type === 'agent.task') as AgentTaskEvent;
+    expect(task.payload.metadata).toMatchObject({ servesTaskId: taskId });
+    expect(task.payload.content).not.toContain(taskId);
+  });
+
+  it('rejects a malformed task_id and delegates nothing', async () => {
+    const { bus, published } = makeBus();
+    const result = await new DelegateHandler().execute(makeCtx(bus, {
+      input: { agent: 'research-analyst', task: 'find the acquisition comps', task_id: 'task-1' },
+    }));
+    expect(result).toEqual({ success: false, error: expect.stringContaining('Nothing was delegated') });
+    expect(published).toHaveLength(0);
+  });
+
   it('forwards delegationOrigin without originator when no originator is in ctx', async () => {
     const { bus, published } = makeBus();
     const result = await new DelegateHandler().execute(
@@ -591,6 +613,24 @@ describe('DelegateHandler resume_token decode', () => {
     expect((task as AgentTaskEvent).payload.content).toContain('compile the acquisition comps'); // original_task
     expect((task as AgentTaskEvent).payload.content).toContain('gathered 3 of 5 comps');          // progress/context
     expect((task as AgentTaskEvent).payload.content).toContain('use the public filings only');    // CEO direction (task)
+  });
+
+  // #2969: the resumed run still serves the task the first one did; an explicit task_id wins.
+  it.each([
+    ['the token\'s task when the call names none', undefined, '00000000-0000-4000-8000-0000000000aa'],
+    ['an explicit task_id over the token\'s', '00000000-0000-4000-8000-0000000000bb', '00000000-0000-4000-8000-0000000000bb'],
+  ])('carries %s', async (_label, task_id, expected) => {
+    const { bus, published } = makeBus();
+    const resume_token = encodeResumeToken({
+      agent: 'research-analyst', originalTask: 'book the call', context: 'asked which slot',
+      servesTaskId: '00000000-0000-4000-8000-0000000000aa',
+    });
+    const result = await new DelegateHandler().execute(makeCtx(bus, {
+      input: { agent: 'research-analyst', task: 'the 3pm slot', resume_token, ...(task_id ? { task_id } : {}) },
+    }));
+    expect(result.success).toBe(true);
+    const task = published.find(e => e.type === 'agent.task') as AgentTaskEvent;
+    expect(task.payload.metadata).toMatchObject({ servesTaskId: expected });
   });
 
   it('rejects a malformed resume_token without publishing a task', async () => {

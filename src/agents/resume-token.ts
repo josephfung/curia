@@ -5,6 +5,8 @@
 // JSON round-trips through context_bridge metadata and the secret_capture_tokens row. Versioned
 // for forward-compatible format changes. Holds NO secret material — names and NL only.
 
+import { isUuid } from '../util/uuid.js';
+
 /** Version marker — allows forward-compatible format changes. */
 export const RESUME_TOKEN_VERSION = 1;
 
@@ -18,6 +20,8 @@ export interface ResumeTokenPayload {
   agent: string;
   original_task: string;
   context: string;
+  /** The task the delegation serves (#2969), so a resumed delegation still links its drafts. */
+  serves_task_id?: string;
 }
 
 function truncateToMax(value: string, max: number): string {
@@ -37,12 +41,13 @@ export function resumeTokenOriginalTaskForm(originalTask: string): string {
 }
 
 /** Build a base64 resume token, truncating over-budget fields with an ellipsis. */
-export function encodeResumeToken(args: { agent: string; originalTask: string; context: string }): string {
+export function encodeResumeToken(args: { agent: string; originalTask: string; context: string; servesTaskId?: string }): string {
   const payload: ResumeTokenPayload = {
     v: RESUME_TOKEN_VERSION,
     agent: args.agent,
     original_task: resumeTokenOriginalTaskForm(args.originalTask),
     context: truncateToMax(args.context, MAX_RESUME_CONTEXT_LENGTH),
+    ...(args.servesTaskId ? { serves_task_id: args.servesTaskId } : {}),
   };
   return Buffer.from(JSON.stringify(payload)).toString('base64');
 }
@@ -71,5 +76,10 @@ export function decodeResumeToken(token: string): ResumeTokenPayload | null {
     return null;
   }
   const v = typeof rec.v === 'number' ? rec.v : RESUME_TOKEN_VERSION;
-  return { v, agent: rec.agent, original_task: rec.original_task, context: rec.context };
+  // Dropped unless a UUID: the token passes through the model, which may mangle it.
+  const servesTaskId = typeof rec.serves_task_id === 'string' && isUuid(rec.serves_task_id) ? rec.serves_task_id : undefined;
+  return {
+    v, agent: rec.agent, original_task: rec.original_task, context: rec.context,
+    ...(servesTaskId ? { serves_task_id: servesTaskId } : {}),
+  };
 }

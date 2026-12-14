@@ -4,6 +4,8 @@
 // draft id and thread id, the message a triage turn is handling), never typed by the model
 // from prose, so a send, a deleted draft or a reply on the thread can find the task.
 
+import { isUuid } from '../util/uuid.js';
+
 export const TASK_REF_KINDS = ['thread', 'draft', 'message'] as const;
 export type TaskRefKind = (typeof TASK_REF_KINDS)[number];
 
@@ -84,4 +86,36 @@ export function emailRefsFromInput(input: { thread_id?: unknown; message_id?: un
     refs.push(ref);
   }
   return refs;
+}
+
+/**
+ * Task metadata key for the task a delegation or Bullpen consult serves (#2969). `delegate`
+ * sets it from its `task_id` input; the Bullpen dispatcher sets it on a wake of a thread
+ * opened with one only when that thread is the agent's sole pending thread. The ceo-inbox
+ * draft tools link their draft to it when the call names no task of its own, unless the
+ * runtime flagged it ambiguous (`SERVES_TASK_ID_AMBIGUOUS_KEY`).
+ */
+export const SERVES_TASK_ID_KEY = 'servesTaskId';
+
+/**
+ * An optional task id from a tool input. Absent or blank → no task; anything else must be a
+ * UUID. Callers check it before any write, so a malformed id changes nothing.
+ */
+export function readOptionalTaskId(raw: unknown): { taskId?: string } | { invalid: true } {
+  if (raw === undefined || raw === null || raw === '') return {};
+  if (typeof raw !== 'string' || !isUuid(raw.trim())) return { invalid: true };
+  return { taskId: raw.trim() };
+}
+
+/**
+ * Set by the runtime on a tool call's metadata when another Bullpen thread is pending, so a
+ * draft could be for that one. The id stays (resume tokens still carry it); only the draft
+ * tools stop linking through it.
+ */
+export const SERVES_TASK_ID_AMBIGUOUS_KEY = 'servesTaskIdAmbiguous';
+
+/** The task id a delegation or consult carries in its task metadata, when it is a UUID. */
+export function servedTaskId(metadata: Record<string, unknown> | undefined): string | undefined {
+  const value = metadata?.[SERVES_TASK_ID_KEY];
+  return typeof value === 'string' && isUuid(value) ? value : undefined;
 }

@@ -6361,6 +6361,107 @@ describe('AgentRuntime Bullpen context refresh', () => {
     expect(secondSystemMsgs[0]!.cacheSegment).toBe('extended');
   });
 
+  describe('carried task id vs. ambient Bullpen threads (#2969)', () => {
+    const SERVED = '00000000-0000-4000-8000-0000000000aa';
+    const pending = (threadId: string) => ({
+      threadId,
+      topic: threadId,
+      totalMessages: 1,
+      recentMessages: [{
+        senderAgentId: 'coordinator',
+        content: 'hello',
+        mentionedAgentIds: ['ceo-inbox'],
+        createdAt: new Date('2026-05-09T10:00:00Z'),
+      }],
+    });
+
+    async function runTwoToolRounds(
+      metadata: Record<string, unknown>,
+      pendingByRefresh: string[][],
+    ): Promise<Array<Record<string, unknown> | undefined>> {
+      const logger = createLogger('error');
+      const bus = new EventBus(logger);
+      let chats = 0;
+      const provider: LLMProvider = {
+        id: 'mock',
+        chat: vi.fn(async () => {
+          chats++;
+          if (chats <= 2) {
+            return {
+              type: 'tool_use' as const,
+              toolCalls: [{ id: `call-${chats}`, name: 'web-fetch', input: {} }],
+              usage: { inputTokens: 1, outputTokens: 1, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 },
+              provenance: MOCK_PROVENANCE,
+            };
+          }
+          return {
+            type: 'text' as const,
+            content: 'done',
+            usage: { inputTokens: 1, outputTokens: 1, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 },
+            provenance: MOCK_PROVENANCE,
+          };
+        }),
+      };
+      const mockExecution = {
+        invoke: vi.fn().mockResolvedValue({ success: true, data: 'ok' }),
+      } as unknown as ExecutionLayer;
+      let refreshes = 0;
+      const bullpenService = {
+        getPendingThreadsForAgent: vi.fn(async () => {
+          const ids = pendingByRefresh[Math.min(refreshes++, pendingByRefresh.length - 1)]!;
+          return ids.map(pending);
+        }),
+      };
+      bus.subscribe('agent.response', 'dispatch', () => {});
+      const agent = new AgentRuntime({
+        agentId: 'ceo-inbox',
+        systemPrompt: 'You are an assistant.',
+        provider,
+        resolvedModel: 'mock-model',
+        bus,
+        logger,
+        executionLayer: mockExecution,
+        skillToolDefs: [{ name: 'web-fetch', description: 'Fetch', input_schema: { type: 'object' as const, properties: {}, required: [] as string[] } }],
+        bullpenService: bullpenService as unknown as import('../../../src/memory/bullpen.js').BullpenService,
+      });
+      agent.register();
+      await bus.publish('dispatch', createAgentTask({
+        agentId: 'ceo-inbox',
+        conversationId: 'conv-served',
+        channelId: 'internal',
+        senderId: 'coordinator',
+        content: 'Draft it',
+        parentEventId: 'parent-served',
+        metadata,
+      }));
+      return (mockExecution.invoke as ReturnType<typeof vi.fn>).mock.calls.map(
+        (c) => (c[3] as { taskMetadata?: Record<string, unknown> }).taskMetadata,
+      );
+    }
+
+    it('flags the id ambiguous (keeping it for resume tokens) on a delegated turn that sees another pending thread', async () => {
+      const seen = await runTwoToolRounds({ servesTaskId: SERVED }, [['thread-b'], ['thread-b']]);
+      expect(seen).toHaveLength(2);
+      for (const m of seen) expect(m).toMatchObject({ servesTaskId: SERVED, servesTaskIdAmbiguous: true });
+    });
+
+    it('keeps the id on a delegated turn with no pending threads', async () => {
+      const seen = await runTwoToolRounds({ servesTaskId: SERVED }, [[]]);
+      for (const m of seen) expect(m).toMatchObject({ servesTaskId: SERVED });
+    });
+
+    it('flags the id ambiguous once a second thread appears after the turn started', async () => {
+      const seen = await runTwoToolRounds(
+        { taskOrigin: 'bullpen', threadId: 'thread-a', servesTaskId: SERVED },
+        [['thread-a'], ['thread-a', 'thread-b']],
+      );
+      expect(seen).toHaveLength(2);
+      expect(seen[0]).toMatchObject({ servesTaskId: SERVED });
+      expect(seen[1]).toMatchObject({ servesTaskId: SERVED, servesTaskIdAmbiguous: true });
+      expect(seen[1]).toMatchObject({ threadId: 'thread-a' });
+    });
+  });
+
   // ---------------------------------------------------------------------------
   // Scheduler scoping (#1609). A prod leak: an unread bullpen @mention bled into
   // an unrelated scheduled job (the coordinator's hourly approval-expiry-sweep),

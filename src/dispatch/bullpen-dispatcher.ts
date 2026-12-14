@@ -1,9 +1,10 @@
 import type { EventBus } from '../bus/bus.js';
 import type { AgentDiscussEvent } from '../bus/events.js';
 import { createAgentTask } from '../bus/events.js';
+import { SERVES_TASK_ID_KEY } from '../db/task-refs.js';
 import type { AgentRegistry } from '../agents/agent-registry.js';
 import type { Logger } from '../logger.js';
-import type { BullpenService } from '../memory/bullpen.js';
+import { BULLPEN_PENDING_WINDOW_MINUTES, type BullpenService } from '../memory/bullpen.js';
 import { BULLPEN_REPLY_RULE } from '../agents/prompts/bullpen-reply-rule.js';
 import { THREAD_CREATOR_AGENT_ID_KEY } from './delegation-hint.js';
 import {
@@ -41,6 +42,31 @@ export class BullpenDispatcher {
       await this.handleDiscuss(event as AgentDiscussEvent);
     });
     this.logger.info('BullpenDispatcher registered');
+  }
+
+  /**
+   * The task id a wake may carry on its turn (#2969). The turn also gets every other thread
+   * pending for the agent injected, and a draft made for one of those would inherit this
+   * thread's task. So the id is carried only when this is the agent's one pending thread;
+   * otherwise (or if that cannot be checked) drafts link only through an explicit task_id.
+   */
+  private async taskIdSafeToCarry(
+    agentId: string,
+    threadId: string,
+    taskId: string | null | undefined,
+  ): Promise<string | undefined> {
+    if (!taskId) return undefined;
+    try {
+      const pending = await this.bullpenService.getPendingThreadsForAgent(agentId, BULLPEN_PENDING_WINDOW_MINUTES);
+      if (pending.some((p) => p.threadId !== threadId)) return undefined;
+      return taskId;
+    } catch (err) {
+      this.logger.warn(
+        { err, agentId, threadId },
+        'BullpenDispatcher: could not check the agent\'s other pending threads — not carrying the thread\'s task id',
+      );
+      return undefined;
+    }
   }
 
   private async handleDiscuss(event: AgentDiscussEvent): Promise<void> {
@@ -127,6 +153,8 @@ export class BullpenDispatcher {
         // closed thread takes no reply, and acting on its conclusion may rightly mean a send.
         + (threadClosed ? '' : `\n\n${BULLPEN_REPLY_RULE}`);
 
+      const servedTaskId = await this.taskIdSafeToCarry(agentId, threadId, threadRecord.thread.taskId);
+
       try {
         const task = createAgentTask({
           agentId,
@@ -152,6 +180,8 @@ export class BullpenDispatcher {
             // is NOT a live principal turn and so correctly CANNOT invoke `elevated` skills. Do
             // not "fix" that by forwarding liveTurn here: it would re-open the self-approval hole.
             ...(effectiveOriginator ? { originator: effectiveOriginator } : {}),
+            // The task the thread serves, so drafts made in this wake link to it (#2969).
+            ...(servedTaskId ? { [SERVES_TASK_ID_KEY]: servedTaskId } : {}),
             // Set only for the agent whose own delegation to the sender has not
             // returned. The execution layer refuses a human-channel send from
             // that wake; every other participant is unchanged. (#1917)

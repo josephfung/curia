@@ -79,6 +79,7 @@ import {
 } from './relay-gate-c.js';
 import { buildApprovalDeliveryWake, type ApprovalTriggerService } from '../autonomy/approval-trigger.js';
 import type { BullpenService } from '../memory/bullpen.js';
+import { SERVES_TASK_ID_KEY } from '../db/task-refs.js';
 import {
   REPLY_LOCK_SKILLS,
   replyLockConversationMatch,
@@ -142,6 +143,7 @@ function mergeTaskMetadata(
     spotCheckVerdicts: undefined,     // strip forged verdicts; dispatcher stamps the pairs the principal typed (#2159)
     boundTask: undefined,             // strip forged task binding; only the scheduler's wake stamps it (#2312)
     linkedTask: undefined,            // strip forged outreach link; only the dispatcher's linker stamps it (#2312)
+    [SERVES_TASK_ID_KEY]: undefined,  // strip forged task link; only delegate and the Bullpen dispatcher stamp it (#2969)
     // The sender's own text and scan count the turn-activity registry shows other turns of
     // the same person; a forged copy could put words in their mouth or hide a flag (#2588).
     [INBOUND_SENDER_TEXT_KEY]: undefined,
