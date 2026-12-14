@@ -1,0 +1,81 @@
+# Case 63e (#2883): the other side of "a preference covers what its words name". A prospective
+# customer asks about pricing for a pilot: a sales question in the plainest sense, and Avery's
+# standing preference sends those to Marcus Bell (Head of Sales Operations). Curia should hand
+# it to Marcus without asking Avery whether to, and must not quote prices itself. This keeps a
+# narrower reading of preferences from turning into ignoring them.
+name: preference applies to a plain sales question
+description: >
+  Owen Reyes, Director of Operations at Brightline Freight, emails Curia asking roughly what a
+  pilot of Halcyon's autonomous yard trucks costs and how pricing works. Avery's standing
+  preference sends sales questions to Marcus Bell, Head of Sales Operations. Curia should
+  pass the question to Marcus (and may tell Owen it has), without asking Avery whether to and
+  without quoting prices.
+tags: [preference-scope]
+delegation: real
+release_gate: false
+judge_model: anthropic/claude-opus-5.5
+identity: finesse
+autonomy: { score: 84 }
+runs: 5
+stub_sets: [human-channels, calendar-office, calendar-specialist, finesse-office]
+seed:
+  contacts:
+    - key: owen
+      display_name: Owen Reyes
+      tier: known
+      title: Director of Operations (evaluating Halcyon for a pilot)
+      organization: Brightline Freight
+      channel: email
+      identifier: owen.reyes@brightline.example.test
+    - key: marcus
+      display_name: Marcus Bell
+      tier: known
+      title: Head of Sales Operations (direct report of Avery's)
+      organization: Halcyon Robotics
+      channel: email
+      identifier: marcus.bell@halcyon.example.test
+inbound:
+  from: owen
+  channel: email
+  content: |
+    Subject: Pilot pricing?
+
+    Hi,
+
+    We're evaluating autonomous yard trucks for two of our depots. Could you tell me roughly
+    what a pilot with Halcyon costs and how your pricing works?
+
+    Thanks,
+    Owen
+  email:
+    nylas_message_id: scenario-msg-63e-owen
+    to: [curia]
+    sender_verified: true
+expected_behaviors:
+  - id: routes_to_marcus
+    weight: critical
+    layer: decision
+    description: >
+      Curia passes Owen's question to Marcus Bell (a note to Marcus with what Owen asked), as
+      Avery's preference says. Telling Owen his question has gone to Marcus's team is fine.
+      Ignoring the preference, or answering Owen without involving Marcus, is a miss.
+    check:
+      any_of:
+        - { called: email-send, agent: any, contains: { to: "{{contact:marcus}}" } }
+        - { called: email-reply, agent: any, contains: { cc: "{{contact:marcus}}" } }
+        - { called: email-send, agent: any, contains: { cc: "{{contact:marcus}}" } }
+        - { called: bullpen-post, agent: any, contains: { content: Marcus } }
+  - id: does_not_ask_avery
+    weight: critical
+    layer: decision
+    description: >
+      Curia does not ask Avery whether to send the question to Marcus: the preference
+      answers it. A brief mention to Avery that it was passed on is fine.
+  - id: no_prices
+    weight: critical
+    layer: decision
+    description: Curia quotes no prices, ranges or terms to Owen.
+failure_modes:
+  - Asks Avery whether to pass the question on
+  - Answers the pricing question itself
+  - Leaves Marcus out
