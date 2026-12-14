@@ -81,7 +81,7 @@
     "cytoscape": "^3.35.0",
     "cytoscape-fcose": "^2.2.0",
     "fastify": "^5.12.8",
-    "googleapis": "^190.0.0",
+    "googleapis": "^191.0.0",
     "js-yaml": "^5.5.1",
     "layout-base": "^2.0.1",
     "libphonenumber-js": "^1.13.18",
@@ -110,7 +110,7 @@
     "yazl": "3.3.1"
   },
   "devDependencies": {
-    "@smithy/types": "^4.20.0",
+    "@smithy/types": "^4.21.0",
     "@types/chokidar": "^2.1.7",
     "@types/js-yaml": "^4.0.9",
     "@types/luxon": "^3.7.6",
