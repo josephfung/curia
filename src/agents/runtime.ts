@@ -150,7 +150,7 @@ import {
 import { buildRateLimitSourceKey } from '../memory/rate-limit-key.js';
 import type { AgentRegistry } from './agent-registry.js';
 import { encodeResumeToken } from './resume-token.js';
-import { SERVES_TASK_ID_KEY, servedTaskId } from '../db/task-refs.js';
+import { SERVES_TASK_ID_AMBIGUOUS_KEY, servedTaskId } from '../db/task-refs.js';
 import {
   addPrincipalNoteToReviewTask,
   DelegationGuard,
@@ -4472,8 +4472,9 @@ export class AgentRuntime {
   /**
    * The task metadata a tool call sees (#2969). The carried task id (`servesTaskId`) belongs to
    * this turn's one piece of work. When the Bullpen block injected into the turn holds a thread
-   * other than the turn's own, a draft could be for that one, so the id is withheld and drafts
-   * link only through an explicit `task_id`. Decided per call from what the model was shown,
+   * other than the turn's own, a draft could be for that one, so the id is flagged ambiguous and
+   * drafts link only through an explicit `task_id`. The id itself stays, so resume tokens
+   * minted on this turn still carry it. Decided per call from what the model was shown,
    * since the block is refreshed every round and a consult can arrive after the turn started.
    */
   private metadataForTools(
@@ -4484,9 +4485,7 @@ export class AgentRuntime {
     const ownThreadId = typeof metadata['threadId'] === 'string' ? metadata['threadId'] : undefined;
     for (const threadId of ambient.keys()) {
       if (threadId !== ownThreadId) {
-        const rest = { ...metadata };
-        delete rest[SERVES_TASK_ID_KEY];
-        return rest;
+        return { ...metadata, [SERVES_TASK_ID_AMBIGUOUS_KEY]: true };
       }
     }
     return metadata;

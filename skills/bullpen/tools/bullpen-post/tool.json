@@ -10,7 +10,7 @@
     "content": "string (the opening message)",
     "mentioned_agent_ids": "string[]? (agents expected to answer; default all participants)",
     "source_message_id": "string? (dedup key: returns the thread already opened with it)",
-    "task_id": "string? (UUID of the task this thread serves; drafts made in it are linked to it)"
+    "task_id": "string? (UUID of the task this thread serves; drafts made in it link to it when it is your only open thread; otherwise pass task_id on the draft call)"
   },
   "outputs": {
     "thread_id": "string: the thread ID",

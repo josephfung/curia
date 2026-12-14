@@ -41,6 +41,12 @@ describe('readDraftTaskId (#2920)', () => {
       .toEqual({ error: expect.stringContaining('No draft was saved') });
   });
 
+  it('ignores the carried task when the runtime flagged it ambiguous, but not an explicit one', () => {
+    const meta = { servesTaskId: CARRIED, servesTaskIdAmbiguous: true };
+    expect(readDraftTaskId({}, meta)).toEqual({});
+    expect(readDraftTaskId({ task_id: TASK_ID }, meta)).toEqual({ taskId: TASK_ID });
+  });
+
   it('ignores a carried value that is not a UUID', () => {
     expect(readDraftTaskId({}, { servesTaskId: 'task-1' })).toEqual({});
   });

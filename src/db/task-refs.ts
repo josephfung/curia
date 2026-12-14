@@ -90,9 +90,10 @@ export function emailRefsFromInput(input: { thread_id?: unknown; message_id?: un
 
 /**
  * Task metadata key for the task a delegation or Bullpen consult serves (#2969). `delegate`
- * sets it from its `task_id` input; the Bullpen dispatcher sets it on every wake of a thread
- * opened with one. The ceo-inbox draft tools link their draft to it when the call names no
- * task of its own.
+ * sets it from its `task_id` input; the Bullpen dispatcher sets it on a wake of a thread
+ * opened with one only when that thread is the agent's sole pending thread. The ceo-inbox
+ * draft tools link their draft to it when the call names no task of its own, unless the
+ * runtime flagged it ambiguous (`SERVES_TASK_ID_AMBIGUOUS_KEY`).
  */
 export const SERVES_TASK_ID_KEY = 'servesTaskId';
 
@@ -105,6 +106,13 @@ export function readOptionalTaskId(raw: unknown): { taskId?: string } | { invali
   if (typeof raw !== 'string' || !isUuid(raw.trim())) return { invalid: true };
   return { taskId: raw.trim() };
 }
+
+/**
+ * Set by the runtime on a tool call's metadata when another Bullpen thread is pending, so a
+ * draft could be for that one. The id stays (resume tokens still carry it); only the draft
+ * tools stop linking through it.
+ */
+export const SERVES_TASK_ID_AMBIGUOUS_KEY = 'servesTaskIdAmbiguous';
 
 /** The task id a delegation or consult carries in its task metadata, when it is a UUID. */
 export function servedTaskId(metadata: Record<string, unknown> | undefined): string | undefined {

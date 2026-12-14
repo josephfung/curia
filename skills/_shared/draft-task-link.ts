@@ -7,7 +7,7 @@
 // make a second one. The result says whether the link landed.
 
 import type { ToolContext, ToolResult } from '../../src/skills/types.js';
-import { ACTIVE_TASK_STATUSES, readOptionalTaskId, servedTaskId, type TaskRef } from '../../src/db/task-refs.js';
+import { ACTIVE_TASK_STATUSES, readOptionalTaskId, SERVES_TASK_ID_AMBIGUOUS_KEY, servedTaskId, type TaskRef } from '../../src/db/task-refs.js';
 
 /** Time kept back from the tool's deadline so the saved draft's result can still be returned. */
 const LINK_DEADLINE_RESERVE_MS = 1_000;
@@ -31,7 +31,8 @@ export function readDraftTaskId(
   if ('invalid' in parsed) {
     return { error: 'task_id must be the UUID of the task this draft serves. No draft was saved.' };
   }
-  const taskId = parsed.taskId ?? servedTaskId(taskMetadata);
+  const carried = taskMetadata?.[SERVES_TASK_ID_AMBIGUOUS_KEY] === true ? undefined : servedTaskId(taskMetadata);
+  const taskId = parsed.taskId ?? carried;
   return taskId ? { taskId } : {};
 }
 

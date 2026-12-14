@@ -6439,10 +6439,10 @@ describe('AgentRuntime Bullpen context refresh', () => {
       );
     }
 
-    it('withholds the id on a delegated turn that sees another pending thread', async () => {
+    it('flags the id ambiguous (keeping it for resume tokens) on a delegated turn that sees another pending thread', async () => {
       const seen = await runTwoToolRounds({ servesTaskId: SERVED }, [['thread-b'], ['thread-b']]);
       expect(seen).toHaveLength(2);
-      for (const m of seen) expect(m).not.toHaveProperty('servesTaskId');
+      for (const m of seen) expect(m).toMatchObject({ servesTaskId: SERVED, servesTaskIdAmbiguous: true });
     });
 
     it('keeps the id on a delegated turn with no pending threads', async () => {
@@ -6450,14 +6450,14 @@ describe('AgentRuntime Bullpen context refresh', () => {
       for (const m of seen) expect(m).toMatchObject({ servesTaskId: SERVED });
     });
 
-    it('withholds the id once a second thread appears after the turn started', async () => {
+    it('flags the id ambiguous once a second thread appears after the turn started', async () => {
       const seen = await runTwoToolRounds(
         { taskOrigin: 'bullpen', threadId: 'thread-a', servesTaskId: SERVED },
         [['thread-a'], ['thread-a', 'thread-b']],
       );
       expect(seen).toHaveLength(2);
       expect(seen[0]).toMatchObject({ servesTaskId: SERVED });
-      expect(seen[1]).not.toHaveProperty('servesTaskId');
+      expect(seen[1]).toMatchObject({ servesTaskId: SERVED, servesTaskIdAmbiguous: true });
       expect(seen[1]).toMatchObject({ threadId: 'thread-a' });
     });
   });

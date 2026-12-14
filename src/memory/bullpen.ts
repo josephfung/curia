@@ -32,7 +32,8 @@ export interface BullpenThread {
   // save is interrupted and the next run re-processes the same email. (issue #708)
   sourceMessageId: string | null;
   // The task this thread serves (#2969), from bullpen-post's task_id. The dispatcher puts it
-  // on every wake so drafts made in the thread link to the task. Absent when none was given.
+  // on a wake only when the thread is the agent's sole pending thread; otherwise drafts link
+  // only through an explicit task_id. Absent when none was given.
   taskId?: string | null;
 }
 
