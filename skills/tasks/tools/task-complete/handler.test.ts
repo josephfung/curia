@@ -125,6 +125,21 @@ describe('TaskCompleteHandler', () => {
     expect((result as { success: true; data: { already_completed: boolean } }).data.already_completed).toBe(true);
   });
 
+  it('does not credit its own completion to another turn when a later step throws (#2858)', async () => {
+    const taskRepo = makeTaskRepo({
+      // A re-read would now show done, because this call's commit made it so.
+      getTask: vi.fn().mockResolvedValue(makeTaskRow({ status: 'done' })).mockResolvedValueOnce(makeTaskRow({ status: 'open' })),
+    });
+    const ctx = makeCtx({ input: { task_id: VALID_UUID }, taskRepo });
+    // The write succeeds; building the result then throws.
+    Object.defineProperty(ctx, 'timezone', { get() { throw new Error('format failed'); } });
+
+    const result = await new TaskCompleteHandler().execute(ctx);
+
+    expect(result.success).toBe(false);
+    expect((result as { success: false; error: string }).error).toMatch(/format failed/);
+  });
+
   it('propagates error when trying to complete a cancelled task', async () => {
     const taskRepo = makeTaskRepo({
       getTask: vi.fn().mockResolvedValue(makeTaskRow({ status: 'cancelled' })),

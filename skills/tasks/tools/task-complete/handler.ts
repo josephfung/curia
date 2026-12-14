@@ -78,11 +78,28 @@ export class TaskCompleteHandler implements ToolHandler {
         }
       }
 
-      const completed = await ctx.taskRepo.completeTask(
-        input.task_id,
-        input.completion_note,
-        ctx.agentId,
-      );
+      let completed;
+      try {
+        completed = await ctx.taskRepo.completeTask(
+          input.task_id,
+          input.completion_note,
+          ctx.agentId,
+        );
+      } catch (writeErr) {
+        // Lost the race: another turn committed between our read and the guarded write, so the
+        // repository rejected a task that is now done. Re-read and report it the same way.
+        // Only a throw from the write itself can mean that (completeTask rejects with a plain
+        // Error); anything thrown after our own commit must not be credited to another turn.
+        // A cancelled task keeps its error.
+        let now;
+        try {
+          now = await ctx.taskRepo.getTask(input.task_id);
+        } catch (rereadErr) {
+          ctx.log.warn({ err: rereadErr, taskId: input.task_id }, 'task-complete: re-read after failure failed');
+        }
+        if (now?.status === 'done') return alreadyCompleted(ctx, now);
+        throw writeErr;
+      }
 
       if (!completed) {
         return { success: false, error: `Task not found: ${input.task_id}` };
@@ -103,15 +120,6 @@ export class TaskCompleteHandler implements ToolHandler {
         },
       };
     } catch (err) {
-      // Lost the race: another turn committed between our read and the guarded write, so the
-      // repository rejected a task that is now done. Re-read and report it the same way.
-      // A cancelled task keeps its error.
-      try {
-        const now = await ctx.taskRepo.getTask(input.task_id);
-        if (now?.status === 'done') return alreadyCompleted(ctx, now);
-      } catch (rereadErr) {
-        ctx.log.warn({ err: rereadErr, taskId: input.task_id }, 'task-complete: re-read after failure failed');
-      }
       const message = err instanceof Error ? err.message : String(err);
       ctx.log.error({ err, taskId: input.task_id }, 'Failed to complete task');
       return { success: false, error: `Failed to complete task: ${message}` };
