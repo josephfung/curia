@@ -4,6 +4,7 @@ import {
   WEEKLY_DEBRIEF_RECAP_INSTRUCTION,
 } from '../../../src/agents/prompts/debrief-recap-instruction.js';
 import { WAKE_DISPOSITION_INSTRUCTION } from '../../../src/scheduler/wake-disposition.js';
+import { TURN_HOLD_WAKE_NOTE } from '../../../src/scheduler/turn-hold.js';
 import { Scheduler, POLL_INTERVAL_MS, WATCHDOG_INTERVAL_MS, computeRecoveryTimeout, MAX_PRIOR_SUMMARY_CHARS, MAX_PRIOR_CONTEXT_CHARS, TRUNCATED_MARKER, DEFAULT_MAX_IN_FLIGHT } from '../../../src/scheduler/scheduler.js';
 import type { AgentYamlConfig } from '../../../src/agents/loader.js';
 import { CodeTracker } from '../../../src/verification/code-tracker.js';
@@ -769,11 +770,11 @@ describe('Scheduler', () => {
       const [claimSql] = pool.query.mock.calls[1] as [string, unknown[]];
       expect(claimSql).toContain('last_run_summary = NULL');
       expect(claimSql).not.toContain('last_run_context');
-      expect(claimSql).not.toContain('next_run_at');
+      expect(claimSql).not.toContain('next_run_at =');
       expect(claimSql).toContain('RETURNING run_started_at::text');
     });
 
-    it('does not include next_run_at in claim UPDATE for one-shot jobs', async () => {
+    it('does not write next_run_at in claim UPDATE for one-shot jobs (it only checks it is due)', async () => {
       const row = fakeDbRow({ cron_expr: null, run_at: new Date('2026-06-24T09:00:00.000Z').toISOString() });
 
       pool.query.mockResolvedValueOnce({ rows: [row] });
@@ -783,7 +784,7 @@ describe('Scheduler', () => {
 
       expect(schedulerService.nextRunFromCron).not.toHaveBeenCalled();
       const [claimSql] = pool.query.mock.calls[1] as [string, unknown[]];
-      expect(claimSql).not.toContain('next_run_at');
+      expect(claimSql).not.toContain('next_run_at =');
     });
 
     it('uses a unique conversationId per run (not job ID)', async () => {
@@ -1382,6 +1383,107 @@ describe('Scheduler', () => {
       expect(content.task_id).toBeUndefined();
       expect(content.skill).toBe('morning-brief');
       expect(content.scheduler_job_id).toBeUndefined();
+    });
+  });
+
+  // -- turn hold (#2858) --
+
+  describe('a task wake held for its delegating turn (#2858)', () => {
+    const heldRow = (until: number) => fakeDbRow({
+      agent_id: 'coordinator',
+      cron_expr: null,
+      run_at: new Date().toISOString(),
+      agent_task_id: 'task-followup',
+      task_title: 'Draft follow-up email',
+      progress: { notes: [] },
+      task_payload: {
+        type: 'task-wake',
+        holdForTurn: { taskEventId: 'evt-coordinator-turn', until: new Date(until).toISOString() },
+      },
+    });
+    const withTurn = (running: boolean) => {
+      const turnRunning = vi.fn(() => running);
+      const local = new Scheduler({
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        pool: pool as any,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        bus: bus as any,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        logger: logger as any,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        schedulerService: schedulerService as any,
+        ownsAgent: () => true,
+        turnRunning,
+      });
+      return { local, turnRunning };
+    };
+
+    it('pushes the wake back a poll, without claiming it, while that turn runs', async () => {
+      const { local, turnRunning } = withTurn(true);
+      pool.query.mockResolvedValueOnce({ rows: [heldRow(Date.now() + 60_000)] });
+      pool.query.mockResolvedValueOnce({ rowCount: 1 });
+
+      await local.pollDueJobs();
+
+      expect(turnRunning).toHaveBeenCalledWith('evt-coordinator-turn');
+      expect(pool.query).toHaveBeenCalledTimes(2);
+      const [sql, params] = pool.query.mock.calls[1] as [string, unknown[]];
+      expect(sql).toMatch(/SET next_run_at = now\(\) \+ make_interval/);
+      expect(sql).not.toMatch(/'running'/);
+      expect(params).toEqual(['job-1', POLL_INTERVAL_MS / 1000, 'holdForTurn']);
+      expect(bus.publish).not.toHaveBeenCalled();
+    });
+
+    it('leaves a row alone, unclaimed, when it was rescheduled since the poll read it', async () => {
+      const { local } = withTurn(true);
+      pool.query.mockResolvedValueOnce({ rows: [heldRow(Date.now() + 60_000)] });
+      // The guarded postpone matches nothing: task-update moved next_run_at and reset the payload.
+      pool.query.mockResolvedValueOnce({ rowCount: 0 });
+
+      await local.pollDueJobs();
+
+      const [sql] = pool.query.mock.calls[1] as [string];
+      expect(sql).toMatch(/task_payload \? \$3/);
+      expect(sql).toMatch(/next_run_at <= now\(\)/);
+      expect(pool.query).toHaveBeenCalledTimes(2);
+      expect(bus.publish).not.toHaveBeenCalled();
+    });
+
+    it('fires once the turn has ended, telling the agent to check before acting', async () => {
+      const { local } = withTurn(false);
+      pool.query.mockResolvedValueOnce({ rows: [heldRow(Date.now() + 60_000)] });
+      pool.query.mockResolvedValueOnce(claimed());
+
+      await local.pollDueJobs();
+
+      const [, taskEvent] = bus.publish.mock.calls[1] as [string, { payload: { content: string } }];
+      const content = JSON.parse(taskEvent.payload.content) as Record<string, unknown>;
+      expect(content.task_id).toBe('task-followup');
+      expect(content.task_payload).toEqual({ type: 'task-wake', filed_during_another_turn: TURN_HOLD_WAKE_NOTE });
+    });
+
+    it('fires a wake whose hold has lapsed, even if the turn still looks running', async () => {
+      const { local, turnRunning } = withTurn(true);
+      pool.query.mockResolvedValueOnce({ rows: [heldRow(Date.now() - 1_000)] });
+      pool.query.mockResolvedValueOnce(claimed());
+
+      await local.pollDueJobs();
+
+      expect(turnRunning).not.toHaveBeenCalled();
+      expect(bus.publish).toHaveBeenCalled();
+    });
+
+    it('caps a hold at the row\'s age, whatever until the payload carries', async () => {
+      const { local, turnRunning } = withTurn(true);
+      const row = heldRow(Date.now() + 24 * 60 * 60_000);
+      row.created_at = new Date(Date.now() - 16 * 60_000).toISOString();
+      pool.query.mockResolvedValueOnce({ rows: [row] });
+      pool.query.mockResolvedValueOnce(claimed());
+
+      await local.pollDueJobs();
+
+      expect(turnRunning).not.toHaveBeenCalled();
+      expect(bus.publish).toHaveBeenCalled();
     });
   });
 

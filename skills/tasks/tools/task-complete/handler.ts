@@ -8,6 +8,24 @@ import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skill
 import { toLocalIso, formatDisplayTimezone } from '../../../../src/time/timestamp.js';
 import { isUuid } from '../../../../src/util/uuid.js';
 
+function alreadyCompleted(ctx: ToolContext, task: { id: string; title: string; status: string }): ToolResult {
+  ctx.log.warn(
+    { taskId: task.id, agentId: ctx.agentId },
+    'task-complete: task was already completed by another turn',
+  );
+  return {
+    success: true,
+    data: {
+      task_id: task.id,
+      title: task.title,
+      status: task.status,
+      already_completed: true,
+      note: 'This task was already completed by another turn. Its work may already be done: '
+        + 'check before repeating any of it, and do not tell the principal about it twice.',
+    },
+  };
+}
+
 export class TaskCompleteHandler implements ToolHandler {
   async execute(ctx: ToolContext): Promise<ToolResult> {
     const input = ctx.input as {
@@ -45,6 +63,9 @@ export class TaskCompleteHandler implements ToolHandler {
         return { success: false, error: `Task not found: ${input.task_id}` };
       }
 
+      // Another turn completed it first (#2858). Say so, and leave its completion note in place.
+      if (existing.status === 'done') return alreadyCompleted(ctx, existing);
+
       // Reject skipping past-due milestone subtasks immediately after creation (#1299).
       if (existing.parentTaskId && existing.dueAt) {
         const dueMs = new Date(existing.dueAt).getTime();
@@ -57,11 +78,28 @@ export class TaskCompleteHandler implements ToolHandler {
         }
       }
 
-      const completed = await ctx.taskRepo.completeTask(
-        input.task_id,
-        input.completion_note,
-        ctx.agentId,
-      );
+      let completed;
+      try {
+        completed = await ctx.taskRepo.completeTask(
+          input.task_id,
+          input.completion_note,
+          ctx.agentId,
+        );
+      } catch (writeErr) {
+        // Lost the race: another turn committed between our read and the guarded write, so the
+        // repository rejected a task that is now done. Re-read and report it the same way.
+        // Only a throw from the write itself can mean that (completeTask rejects with a plain
+        // Error); anything thrown after our own commit must not be credited to another turn.
+        // A cancelled task keeps its error.
+        let now;
+        try {
+          now = await ctx.taskRepo.getTask(input.task_id);
+        } catch (rereadErr) {
+          ctx.log.warn({ err: rereadErr, taskId: input.task_id }, 'task-complete: re-read after failure failed');
+        }
+        if (now?.status === 'done') return alreadyCompleted(ctx, now);
+        throw writeErr;
+      }
 
       if (!completed) {
         return { success: false, error: `Task not found: ${input.task_id}` };

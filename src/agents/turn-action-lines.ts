@@ -148,7 +148,12 @@ const DESCRIBERS: Record<string, Describer> = {
       typeof input['progress_note'] === 'string' && 'added a note',
     ),
   }),
-  'task-complete': (input) => ({ past: 'completed task', base: 'complete task', id: idOf(input['task_id']) }),
+  'task-complete': (input, data) => ({
+    // Another turn did the completion (#2858): don't list a second one.
+    past: data?.['already_completed'] === true ? 'found task already completed' : 'completed task',
+    base: 'complete task',
+    id: idOf(input['task_id']),
+  }),
   'scheduler-create': (input, data) => ({
     past: 'scheduled job',
     base: 'schedule job',

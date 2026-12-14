@@ -112,6 +112,13 @@ describe('turnActionLine (#2914)', () => {
     )).toBe(`updated task ${TASK_ID} wake 2026-12-08T09:00, added a note`);
   });
 
+  it('records a task-complete another turn already did as found, not completed (#2858)', () => {
+    expect(turnActionLine('task-complete', { task_id: TASK_ID }, { success: true, data: { task_id: TASK_ID, already_completed: true } }))
+      .toBe(`found task already completed ${TASK_ID}`);
+    expect(turnActionLine('task-complete', { task_id: TASK_ID }, { success: true, data: { task_id: TASK_ID } }))
+      .toBe(`completed task ${TASK_ID}`);
+  });
+
   it('records a draft send by its draft id, on both send paths', () => {
     for (const tool of ['send-draft', 'ceo-inbox-send-draft']) {
       expect(turnActionLine(tool, { draft_id: 'draft-123' }, { success: true, data: {} })).toBe('sent email draft draft-123');

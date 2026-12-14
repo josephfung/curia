@@ -6562,6 +6562,93 @@ describe('AgentRuntime Bullpen context refresh', () => {
     expect(bullpenMsgs.length).toBeGreaterThan(0);
   });
 
+  // #2858: an agent opened two threads mentioning the coordinator a second apart. Each got its
+  // own wake, and each wake saw both threads in the ambient block, so each sent both messages.
+  it('shows a bullpen wake only its own thread, on every LLM call (#2858)', async () => {
+    const logger = createLogger('error');
+    const bus = new EventBus(logger);
+    const snapshots: Array<Array<{ role: string; content: unknown }>> = [];
+    let chatCalls = 0;
+    const provider: LLMProvider = {
+      id: 'mock',
+      chat: vi.fn(async ({ messages }) => {
+        snapshots.push(messages.map((m: { role: string; content: unknown }) => ({ role: m.role, content: m.content })));
+        chatCalls++;
+        if (chatCalls === 1) {
+          return {
+            type: 'tool_use' as const,
+            toolCalls: [{ id: 'call-sib', name: 'web-fetch', input: {} }],
+            usage: { inputTokens: 10, outputTokens: 5, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 },
+            provenance: MOCK_PROVENANCE,
+          };
+        }
+        return {
+          type: 'text' as const,
+          content: 'done',
+          usage: { inputTokens: 10, outputTokens: 5, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 },
+          provenance: MOCK_PROVENANCE,
+        };
+      }),
+    };
+    const thread = (threadId: string, content: string) => ({
+      threadId,
+      topic: `Urgent: ${threadId}`,
+      totalMessages: 1,
+      recentMessages: [{
+        senderAgentId: 'ceo-inbox',
+        content,
+        mentionedAgentIds: ['coordinator'],
+        createdAt: new Date('2026-12-04T14:00:00Z'),
+      }],
+    });
+    const mockBullpenService = {
+      getPendingThreadsForAgent: vi.fn(async (_agentId: string, _window: number, onlyThreadId?: string) => [
+        thread('thread-billing', '@coordinator send the principal the billing alert'),
+        thread('thread-monitoring', '@coordinator send the principal the monitoring alert'),
+      ].filter(t => onlyThreadId === undefined || t.threadId === onlyThreadId)),
+      getThread: vi.fn(async () => null),
+    };
+    bus.subscribe('agent.response', 'dispatch', () => {});
+    const agent = new AgentRuntime({
+      agentId: 'coordinator',
+      systemPrompt: 'You are an assistant.',
+      provider,
+      resolvedModel: 'mock-model',
+      bus,
+      logger,
+      executionLayer: {
+        invoke: vi.fn().mockResolvedValue({ success: true, data: 'ok' }),
+        getToolDefinitions: vi.fn().mockReturnValue([]),
+      } as unknown as ExecutionLayer,
+      skillToolDefs: [{ name: 'web-fetch', description: 'Fetch', input_schema: { type: 'object' as const, properties: {}, required: [] as string[] } }],
+      bullpenService: mockBullpenService as unknown as import('../../../src/memory/bullpen.js').BullpenService,
+    });
+    agent.register();
+    await bus.publish('dispatch', createAgentTask({
+      agentId: 'coordinator',
+      conversationId: 'thread-billing',
+      channelId: 'bullpen',
+      senderId: 'ceo-inbox',
+      content: 'You\'ve been mentioned in Bullpen thread "Urgent: thread-billing" (thread_id: thread-billing).',
+      metadata: { taskOrigin: 'bullpen', threadId: 'thread-billing', mentioned: true },
+      parentEventId: 'parent-sibling',
+    }));
+
+    expect(snapshots).toHaveLength(2);
+    expect(mockBullpenService.getPendingThreadsForAgent).toHaveBeenCalledTimes(2);
+    for (const call of mockBullpenService.getPendingThreadsForAgent.mock.calls) {
+      expect(call[2]).toBe('thread-billing');
+    }
+    for (const snapshot of snapshots) {
+      const block = snapshot
+        .filter(m => m.role === 'system' && typeof m.content === 'string' && (m.content as string).startsWith('[Bullpen'))
+        .map(m => m.content as string);
+      expect(block).toHaveLength(1);
+      expect(block[0]).toContain('billing alert');
+      expect(block[0]).not.toContain('monitoring alert');
+    }
+  });
+
   it('removes stale Bullpen message when no pending threads remain', async () => {
     const logger = createLogger('error');
     const bus = new EventBus(logger);

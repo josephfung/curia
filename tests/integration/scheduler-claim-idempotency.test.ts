@@ -151,6 +151,36 @@ describeIf('Scheduler cron claim idempotency (#1159)', () => {
     }
   });
 
+  it('does not claim a one-shot job whose next_run_at moved into the future since the poll read it (#2858)', async () => {
+    const pastDue = new Date(Date.now() - 60_000).toISOString();
+    const insert = await pool.query(
+      `INSERT INTO scheduled_jobs
+         (agent_id, source_agent_id, run_at, task_payload, status, next_run_at, created_by, timezone)
+       VALUES ($1, $1, $2, $3, 'pending', now() + interval '1 minute', 'system', 'UTC')
+       RETURNING id`,
+      [AGENT_ID, pastDue, JSON.stringify({ task: 'postponed one-shot' })],
+    );
+    const jobId = insert.rows[0]!.id as string;
+    // The poll's stale view: next_run_at still in the past.
+    const staleRow: JobRow = {
+      id: jobId, agentId: AGENT_ID, cronExpr: null, runAt: pastDue,
+      taskPayload: { task: 'postponed one-shot' }, status: 'pending',
+      lastRunAt: null, nextRunAt: pastDue, lastError: null, consecutiveFailures: 0,
+      createdBy: 'system', createdAt: new Date().toISOString(), timezone: 'UTC',
+      agentTaskId: null, intentAnchor: null, progress: null,
+      taskErrorBudget: null, taskTags: null, taskTitle: null,
+      runStartedAt: null, expectedDurationSeconds: null, lastRunOutcome: null,
+      lastRunSummary: null, lastRunContext: null, originator: null,
+    };
+    let fireCount = 0;
+    bus.subscribe('agent.task', 'system', () => { fireCount += 1; });
+    await (scheduler as unknown as { fireJob(j: JobRow): Promise<unknown> }).fireJob(staleRow);
+    await scheduler.drainInFlight();
+    expect(fireCount).toBe(0);
+    const after = await pool.query(`SELECT status FROM scheduled_jobs WHERE id = $1`, [jobId]);
+    expect(after.rows[0]!.status).toBe('pending');
+  });
+
   it('reverts a rejected publish when the claim timestamp has microseconds', async () => {
     const pastDue = new Date(Date.now() - 60_000).toISOString();
     const insert = await pool.query(

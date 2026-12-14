@@ -408,6 +408,19 @@ describe('projectActivity', () => {
     expect(item.headline).toBe('Learn from sent mail: proposed a writing-voice update');
   });
 
+  it('does not count an already-completed task-complete as a completion (#2858)', () => {
+    const jobId = '0b8f2f8e-1f7a-4c3e-9a51-3f0e2a1d4c58';
+    const root = task('t1', { agentId: 'coordinator', channelId: 'scheduler' }, { conversationId: `scheduler:${jobId}:run-1` });
+    const dup = toolCall('t1', 'task-complete', { task_id: 'x' }, { success: true, data: { title: 'Send deck', already_completed: true } });
+    const real = toolCall('t1', 'task-complete', { task_id: 'y' }, { success: true, data: { title: 'File taxes' } });
+    const label = ctx({ jobLabel: () => 'Wake' });
+    const only = projectActivity(rows([root], dup), label)[0]!;
+    expect(only.headline).not.toContain('completed a task');
+    expect(only.details).toEqual(['found the task “Send deck” already completed']);
+    const both = projectActivity(rows([root], [...dup, ...real]), label)[0]!;
+    expect(both.headline).toBe('Wake: found the task “Send deck” already completed, completed a task');
+  });
+
   it('keeps untallied actions in a multi-action headline', () => {
     const root = task('t1');
     const children = [

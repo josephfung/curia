@@ -96,6 +96,17 @@ describe('describeToolCall', () => {
     expect(describeToolCall(draft, ctx())?.text).toBe('drafted a reply to john@example.com');
   });
 
+  it('says a task another turn already completed was found, not completed, with no tally (#2858)', () => {
+    const done = call('task-complete', { task_id: 't' }, { title: 'Send deck' });
+    expect(describeToolCall(done, ctx())).toMatchObject({ text: 'completed the task “Send deck”', tally: { verb: 'completed' } });
+    const dup = call('task-complete', { task_id: 't' }, { title: 'Send deck', already_completed: true });
+    const d = describeToolCall(dup, ctx())!;
+    expect(d.text).toBe('found the task “Send deck” already completed');
+    expect(d.tally).toBeUndefined();
+    expect(describeToolCall(call('task-complete', { task_id: 't' }, { already_completed: true }), ctx())?.text)
+      .toBe('found a task already completed');
+  });
+
   it('writes a calendar event date in the principal timezone', () => {
     // 02:30 UTC on Nov 1 is still Oct 31 in Toronto.
     const create = call('calendar-create-event', { title: 'Board Meeting', start: '2026-11-01T02:30:00Z' }, {

@@ -296,6 +296,61 @@ describe('TaskCreateHandler', () => {
     });
   });
 
+  describe('a wake filed for the delegating agent during its delegation (#2858)', () => {
+    const delegationOrigin = {
+      agentId: 'coordinator',
+      conversationId: 'signal:principal',
+      channelId: 'signal',
+      taskEventId: 'evt-coordinator-turn',
+    };
+    const run = async (opts: { metadata?: Record<string, unknown>; target?: string; wakeAt?: string }) => {
+      const taskRepo = makeTaskRepo();
+      const result = await new TaskCreateHandler().execute(makeCtx({
+        input: {
+          title: 'Draft follow-up email',
+          owner: 'curia',
+          target_agent_id: opts.target ?? 'coordinator',
+          wake_at: opts.wakeAt ?? new Date().toISOString(),
+        },
+        taskRepo,
+        agentId: 'meeting-debrief',
+        agentRegistry: makeRegistry(['coordinator', 'meeting-debrief', 'ceo-inbox']),
+        ...(opts.metadata ? { taskMetadata: opts.metadata } : {}),
+      }));
+      const input = (taskRepo.createTask as ReturnType<typeof vi.fn>).mock.calls[0]![0];
+      return { result, input };
+    };
+
+    it('holds the wake for the delegating turn and tells the specialist to name the task', async () => {
+      const { result, input } = await run({ metadata: { delegationOrigin } });
+      expect(input.wakePayload).toMatchObject({
+        type: 'task-wake',
+        holdForTurn: { taskEventId: 'evt-coordinator-turn' },
+      });
+      expect(Date.parse(input.wakePayload.holdForTurn.until)).toBeGreaterThan(Date.now());
+      expect(result.success && (result.data as { note?: string }).note).toMatch(/Name the task and its id in your reply/);
+    });
+
+    it('leaves the wake immediate when no delegation is running (async debrief)', async () => {
+      const { result, input } = await run({});
+      expect(input.wakePayload).toBeUndefined();
+      expect(result.success && (result.data as { note?: string }).note).toBeUndefined();
+    });
+
+    it('leaves the wake alone when the task is for an agent other than the delegating one', async () => {
+      const { input } = await run({ metadata: { delegationOrigin }, target: 'ceo-inbox' });
+      expect(input.wakePayload).toBeUndefined();
+    });
+
+    it('leaves a wake past the hold window alone', async () => {
+      const { input } = await run({
+        metadata: { delegationOrigin },
+        wakeAt: new Date(Date.now() + 24 * 60 * 60_000).toISOString(),
+      });
+      expect(input.wakePayload).toBeUndefined();
+    });
+  });
+
   it('treats target_agent_id equal to the caller as self-routing (no registry needed)', async () => {
     const taskRepo = makeTaskRepo();
     const ctx = makeCtx({
