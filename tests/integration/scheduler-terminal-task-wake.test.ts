@@ -8,7 +8,7 @@
 // fireJob is private; the cast is deliberate so the production claim SQL is exercised
 // (pollDueJobs would also pick up other tests' due rows in the shared database).
 
-import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import pg from 'pg';
 import pino from 'pino';
 import { EventBus } from '../../src/bus/bus.js';
@@ -38,6 +38,7 @@ describeIf('Scheduler: wakes for finished tasks (#2378)', () => {
   let pool: pg.Pool;
   let bus: EventBus;
   let repo: TaskRepo;
+  let client: pg.PoolClient;
   let scheduler: Scheduler;
   let fired: string[];
 
@@ -45,14 +46,25 @@ describeIf('Scheduler: wakes for finished tasks (#2378)', () => {
     pool = new Pool({ connectionString: DATABASE_URL });
     bus = new EventBus(logger as never);
     repo = new TaskRepo(pool, noopBus, logger as never, 'UTC');
-    const schedulerService = new SchedulerService(pool, bus, logger as never, 'UTC');
-    scheduler = new Scheduler({ pool, bus, logger: logger as never, schedulerService, ownsAgent: () => true });
     bus.subscribe('agent.task', 'system', (event) => {
       fired.push((event as { payload: { agentId: string } }).payload.agentId);
     });
   });
   afterAll(async () => { await cleanup(pool); await pool.end(); });
-  beforeEach(async () => { fired = []; await cleanup(pool); });
+  // The scheduler runs on one transaction client, rolled back after each test, so the
+  // due-making UPDATE is invisible to other files' pollDueJobs in the shared database.
+  beforeEach(async () => {
+    fired = [];
+    await cleanup(pool);
+    client = await pool.connect();
+    await client.query('BEGIN');
+    const clientPool = client as unknown as pg.Pool;
+    const schedulerService = new SchedulerService(clientPool, bus, logger as never, 'UTC');
+    scheduler = new Scheduler({ pool: clientPool, bus, logger: logger as never, schedulerService, ownsAgent: () => true });
+  });
+  afterEach(async () => {
+    try { await client.query('ROLLBACK'); } finally { client.release(); }
+  });
 
   /** A task whose one wake has failed once. Its next_run_at is left in the future so other
    *  test files' pollDueJobs (same database, run in parallel) never pick it up; the fireJob
@@ -89,14 +101,15 @@ describeIf('Scheduler: wakes for finished tasks (#2378)', () => {
     };
   }
 
-  // The one-shot claim requires the row to be due (#2858), so make it due only for the claim.
+  // The one-shot claim requires the row to be due (#2858), so make it due inside the
+  // transaction, where only this test sees it.
   const fireJob = async (job: JobRow) => {
-    await pool.query(`UPDATE scheduled_jobs SET next_run_at = now() - interval '1 second' WHERE id = $1`, [job.id]);
+    await client.query(`UPDATE scheduled_jobs SET next_run_at = now() - interval '1 second' WHERE id = $1`, [job.id]);
     return (scheduler as unknown as { fireJob(j: JobRow): Promise<string> }).fireJob(job);
   };
 
   async function wakeStatus(jobId: string): Promise<string> {
-    const { rows } = await pool.query<{ status: string }>(`SELECT status FROM scheduled_jobs WHERE id = $1`, [jobId]);
+    const { rows } = await client.query<{ status: string }>(`SELECT status FROM scheduled_jobs WHERE id = $1`, [jobId]);
     return rows[0]!.status;
   }
 
