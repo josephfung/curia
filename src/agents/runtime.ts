@@ -4484,7 +4484,8 @@ export class AgentRuntime {
     const ownThreadId = typeof metadata['threadId'] === 'string' ? metadata['threadId'] : undefined;
     for (const threadId of ambient.keys()) {
       if (threadId !== ownThreadId) {
-        const { [SERVES_TASK_ID_KEY]: _withheld, ...rest } = metadata;
+        const rest = { ...metadata };
+        delete rest[SERVES_TASK_ID_KEY];
         return rest;
       }
     }
