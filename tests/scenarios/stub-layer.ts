@@ -51,7 +51,7 @@ import { applyCaseWrites, recordedDraftRead, recordedJobRead, CaseToolState, typ
 import { emailAttachmentRefusal } from './attachment-guard.js';
 import { recipientReferenceRefusal } from '../shared/recipient-guard.js';
 import { matchToolStub } from './stub-matcher.js';
-import { seededMailboxRead, type SeededMailbox } from './seeded-mailbox.js';
+import { isDrainTurn, isStateChangingInboxList, seededMailboxRead, type SeededMailbox } from './seeded-mailbox.js';
 import type { ToolStub } from './types.js';
 
 /**
@@ -445,14 +445,15 @@ export function createStubController(
       return stubAnswer(toolName, input, stub, run);
     }
 
-    const seeded = run?.principalMailbox ? seededMailboxRead(toolName, input, run.principalMailbox()) : undefined;
+    const drainTurn = isDrainTurn(options?.taskMetadata);
+    const seeded = run?.principalMailbox ? seededMailboxRead(toolName, input, run.principalMailbox(), drainTurn) : undefined;
     if (seeded) {
       await note('stubbed');
       return { success: true, data: seeded };
     }
 
     if (stubs === null || mustStub(toolName, registry(), unavailable(), inert(), { realDelegation: run?.realDelegation, throughGateway: run?.throughGateway })) {
-      const readOnly = stubs !== null && isReadHole(toolName, registry());
+      const readOnly = stubs !== null && isReadHole(toolName, registry()) && !isStateChangingInboxList(toolName, input, drainTurn);
       await note('refused', readOnly);
       return {
         success: false,
@@ -469,7 +470,7 @@ export function createStubController(
     }
 
     const canned = inert().has(toolName);
-    await note(canned ? 'canned' : 'passthrough', canned && isReadHole(toolName, registry()));
+    await note(canned ? 'canned' : 'passthrough', canned && isReadHole(toolName, registry()) && !isStateChangingInboxList(toolName, input, drainTurn));
     if (toolName === 'delegate' && run) {
       // Only a real-delegation run gets here: mustStub refuses delegate otherwise.
       const conversationId = specialistConversation(run, input['conversation_id']);

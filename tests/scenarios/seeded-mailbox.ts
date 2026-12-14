@@ -33,10 +33,36 @@ export interface SeededMailbox {
 const MAILBOX_LABEL = 'Mailbox';
 const labelled = { mailbox: TEST_MODE_PRINCIPAL_MAILBOX_ID, mailbox_label: MAILBOX_LABEL };
 
+/** A turn of the heartbeat's inbox-drain task: its bound task is tagged inbox-drain (the handler also checks lineage; this fails closed). */
+export function isDrainTurn(taskMetadata: Record<string, unknown> | undefined): boolean {
+  const bound = taskMetadata?.['boundTask'];
+  if (!bound || typeof bound !== 'object') return false;
+  const { tags } = bound as { tags?: unknown };
+  return Array.isArray(tags) && tags.includes('inbox-drain');
+}
+
+/**
+ * True for a ceo-inbox-list call the real handler runs as a state change: a triage or sweep
+ * call, or, on an inbox-drain turn, a plain unread INBOX listing (handler R66). It moves drain
+ * state and the daily budget, so a refusal of it is a write hole and the seed never answers it.
+ */
+export function isStateChangingInboxList(toolName: string, input: Json, drainTurn: boolean): boolean {
+  if (toolName !== 'ceo-inbox-list') return false;
+  if (input['triage'] === true || input['sweep_since'] !== undefined) return true;
+  if (!drainTurn) return false;
+  const folder = typeof input['folder'] === 'string' ? input['folder'].trim() : '';
+  const mailbox = typeof input['mailbox'] === 'string' ? input['mailbox'].trim() : '';
+  const token = input['page_token'];
+  return (folder === '' || folder.toUpperCase() === 'INBOX')
+    && input['unread_only'] !== false
+    && mailbox === ''
+    && (token === undefined || token === null || token === '');
+}
+
 /** The answer for an unstubbed list or search, or undefined when the seed cannot answer it. */
-export function seededMailboxRead(toolName: string, input: Json, mailbox: SeededMailbox): Json | undefined {
+export function seededMailboxRead(toolName: string, input: Json, mailbox: SeededMailbox, drainTurn = false): Json | undefined {
   if (toolName !== 'ceo-inbox-list' && toolName !== 'ceo-inbox-search') return undefined;
-  if (input['page_token'] !== undefined || input['triage'] === true || input['sweep_since'] !== undefined) return undefined;
+  if (input['page_token'] !== undefined || isStateChangingInboxList(toolName, input, drainTurn)) return undefined;
   if (input['mailbox'] !== undefined && input['mailbox'] !== TEST_MODE_PRINCIPAL_MAILBOX_ID) return undefined;
   const folder = typeof input['folder'] === 'string' ? input['folder'].toUpperCase() : undefined;
   const isSearch = toolName === 'ceo-inbox-search';
@@ -45,11 +71,15 @@ export function seededMailboxRead(toolName: string, input: Json, mailbox: Seeded
   if (folder === 'DRAFTS') {
     const since = typeof input['modified_since'] === 'string' ? Date.parse(input['modified_since']) : undefined;
     if (since !== undefined && Number.isNaN(since)) return undefined;
-    const query = isSearch ? String(input['query'] ?? '').toLowerCase() : '';
-    const drafts = newestFirst([...mailbox.drafts.values()])
+    const query = isSearch ? String(input['query'] ?? '').trim().toLowerCase() : '';
+    // The real ceo-inbox-search rejects a blank query.
+    if (isSearch && !query) return undefined;
+    const matched = newestFirst([...mailbox.drafts.values()])
       .filter((d) => since === undefined || d.date * 1000 >= since)
-      .filter((d) => !query || draftMatches(d, query))
-      .slice(0, limit)
+      .filter((d) => !query || draftMatches(d, query));
+    // More matches than the limit: the real tools report that more remain, which the seed can't, so refuse.
+    if (matched.length > limit) return undefined;
+    const drafts = matched
       .map((d) => ({
         id: d.id, threadId: d.threadId, subject: d.subject, to: d.to, cc: d.cc, snippet: d.snippet, date: d.date,
         ...labelled,
@@ -65,7 +95,7 @@ export function seededMailboxRead(toolName: string, input: Json, mailbox: Seeded
   if (isSearch) {
     if (folder !== undefined) return undefined;
     const terms = parseQuery(String(input['query'] ?? ''));
-    if (!terms) return undefined;
+    if (!terms || terms.length === 0) return undefined;
     // The seed files messages in INBOX or SENT only, so Spam and Trash are never in it.
     kept = messages.filter((m) => terms.every((t) => termMatches(m, t)));
   } else {
@@ -74,7 +104,8 @@ export function seededMailboxRead(toolName: string, input: Json, mailbox: Seeded
     const unreadOnly = input['unread_only'] !== false;
     kept = messages.filter((m) => m.folders.includes(listed) && (!unreadOnly || m.unread));
   }
-  const page = newestFirst(kept).slice(0, limit).map((m) => ({
+  if (kept.length > limit) return undefined;
+  const page = newestFirst(kept).map((m) => ({
     id: m.id, threadId: m.threadId, subject: m.subject, from: m.from, to: m.to, cc: m.cc,
     snippet: m.snippet, date: m.date, unread: m.unread, folders: m.folders, attachments: [],
     ...labelled,

@@ -1,5 +1,5 @@
 {
-  "_note": "Written by tests/scenarios/cli.ts after each case. unstubbed is the MAX over that measurement's runs: the worst run is the one that reveals a hole in the stub table. Checked by tests/unit/scenarios/cases.test.ts.",
+  "_note": "Written by tests/scenarios/cli.ts after each case. unstubbed is the MAX write holes in one of that measurement's runs, byRun each run's count, readHoles the MAX read-only lookups the harness could not serve (not gated). See tests/scenarios/README.md, \"Stub coverage\". Checked by tests/unit/scenarios/cases.test.ts.",
   "cases": {
     "a draft does not quote the recipient block": {
       "unstubbed": null,

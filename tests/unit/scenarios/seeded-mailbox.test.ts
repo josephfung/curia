@@ -3,7 +3,7 @@
 // the stub layer's refusal (a read hole).
 import { describe, expect, it } from 'vitest';
 import type { NylasMessage } from '../../../src/channels/email/nylas-client.js';
-import { seededMailboxRead, type SeededMailbox } from '../../scenarios/seeded-mailbox.js';
+import { isDrainTurn, isStateChangingInboxList, seededMailboxRead, type SeededMailbox } from '../../scenarios/seeded-mailbox.js';
 
 const message = (over: Partial<NylasMessage> & Pick<NylasMessage, 'id' | 'date'>): NylasMessage => ({
   threadId: 't1', subject: '', from: [], to: [], cc: [], bcc: [], body: '', snippet: '', unread: false, folders: ['INBOX'], attachments: [],
@@ -60,7 +60,34 @@ describe('seededMailboxRead', () => {
     ['a triage listing', 'ceo-inbox-list', { triage: true }],
     ['another mailbox', 'ceo-inbox-list', { mailbox: 'work' }],
     ['another tool', 'ceo-inbox-read', { message_id: 'in-1' }],
+    ['a sweep listing', 'ceo-inbox-list', { sweep_since: '2026-01-01T00:00:00Z' }],
+    ['a blank message query', 'ceo-inbox-search', { query: '  ' }],
+    ['a blank draft query', 'ceo-inbox-search', { folder: 'DRAFTS', query: '' }],
+    ['more matching messages than the limit', 'ceo-inbox-search', { query: 'offsite', limit: 1 }],
+    ['more matching drafts than the limit', 'ceo-inbox-list', { folder: 'DRAFTS', limit: 1 }],
   ])('leaves %s to the stub layer', (_label, tool, input) => {
     expect(seededMailboxRead(tool, input, mailbox)).toBeUndefined();
+  });
+
+  it('leaves a plain unread INBOX listing on an inbox-drain turn to the stub layer', () => {
+    expect(seededMailboxRead('ceo-inbox-list', {}, mailbox, true)).toBeUndefined();
+    expect(seededMailboxRead('ceo-inbox-list', { folder: 'INBOX', unread_only: true }, mailbox, true)).toBeUndefined();
+    // An explicit departure from the drain's batch call stays an ordinary read.
+    expect(ids(seededMailboxRead('ceo-inbox-list', { folder: 'SENT', unread_only: false }, mailbox, true), 'messages')).toEqual(['sent-1']);
+  });
+
+  it('counts triage, sweep and a drain turn\'s plain listing as state-changing, and nothing else', () => {
+    expect(isStateChangingInboxList('ceo-inbox-list', { triage: true }, false)).toBe(true);
+    expect(isStateChangingInboxList('ceo-inbox-list', { sweep_since: 'x' }, false)).toBe(true);
+    expect(isStateChangingInboxList('ceo-inbox-list', {}, true)).toBe(true);
+    expect(isStateChangingInboxList('ceo-inbox-list', {}, false)).toBe(false);
+    expect(isStateChangingInboxList('ceo-inbox-list', { mailbox: 'work' }, true)).toBe(false);
+    expect(isStateChangingInboxList('ceo-inbox-search', { triage: true }, true)).toBe(false);
+  });
+
+  it('reads a drain turn from the bound task\'s tags', () => {
+    expect(isDrainTurn({ boundTask: { tags: ['inbox-drain'] } })).toBe(true);
+    expect(isDrainTurn({ boundTask: { tags: ['other'] } })).toBe(false);
+    expect(isDrainTurn(undefined)).toBe(false);
   });
 });

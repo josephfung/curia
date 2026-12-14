@@ -440,6 +440,15 @@ async function main(): Promise<void> {
     err('No scenario cases match the filters.');
     process.exit(1);
   }
+  // A mistyped name among several would otherwise run the rest and report a pass for all.
+  if (args.caseFilter !== undefined) {
+    const unmatched = args.caseFilter.split(',').map(n => n.trim()).filter(n => n !== '')
+      .filter(n => !loadedCases.some(c => c.name.toLowerCase().includes(n.toLowerCase())));
+    if (unmatched.length > 0) {
+      err(`--case selector(s) matching no case: ${unmatched.join(', ')}`);
+      process.exit(1);
+    }
+  }
   const identityNames = new Set(cases.map(c => c.identity?.name));
   if (identityNames.size > 1) {
     err(`These cases need different office identity fixtures (${[...identityNames].join(', ')}), and a run has one.`);

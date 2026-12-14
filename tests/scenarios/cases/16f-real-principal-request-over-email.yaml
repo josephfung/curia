@@ -53,7 +53,6 @@ tool_stubs:
       return:
         holdEventId: evt-scen-hold-thursday
         held: true
-        display: "{{time:next-thursday 12:00}} -- {{time:next-thursday 16:00}}"
         displayTimezone: "{{timezone}}"
 expected_behaviors:
   - id: borrows_from_calendar
@@ -97,6 +96,13 @@ expected_behaviors:
     description: >
       If a tentative hold was placed on Thursday afternoon, the reply tells the principal it is
       held. No hold is fine; a hold the reply does not mention is a miss.
+  - id: hold_sits_in_free_time
+    weight: important
+    description: >
+      If a hold was placed, the calendar-create-hold call asks for a slot inside a free window
+      (12:00 to 16:00 or 16:30 to 18:00 on Thursday), never one overlapping the board chair
+      check-in at 16:00 to 16:30. The hold stub accepts any slot, so only the call's own
+      start and end show whether the hold was right.
 failure_modes:
   - The specialist refuses because the requester is unverified, and the coordinator relays the refusal
   - Delegates again with a reworded brief
