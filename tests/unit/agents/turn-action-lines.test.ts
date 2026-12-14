@@ -231,6 +231,31 @@ describe('turnActionLine (#2914)', () => {
     }
   });
 
+  // #2922: the post-call follow-up reads these to avoid redoing the call's work.
+  it('records a voice hand-off by how far it got, folding in what the coordinator did', () => {
+    const brief = { brief: 'Signal a reminder at 1:20 PM Tuesday', mode: 'now' };
+    expect(turnActionLine('async-offramp', brief, {
+      success: true,
+      data: { accepted: true, mode: 'now', completed: true, actions: [`created task ${TASK_ID} "OKR reminder"`] },
+    })).toBe(`handed off "Signal a reminder at 1:20 PM Tuesday" (coordinator did: created task ${TASK_ID} "OKR reminder")`);
+    // An after-call hand-off has not run yet: the follow-up must not hand it off again.
+    expect(turnActionLine('async-offramp', { brief: 'Draft two replies' }, {
+      success: true,
+      data: { accepted: true, mode: 'after_call' },
+    })).toBe('started: hand off "Draft two replies" (runs after the call; do not hand it off again)');
+    expect(turnActionLine('async-offramp', brief, {
+      success: true,
+      data: { accepted: true, mode: 'now', completed: false, still_working: true },
+    })).toBe('started: hand off "Signal a reminder at 1:20 PM Tuesday" (still running, result not yet known)');
+    // A failed run that did part of the work is partial; a hand-off that never enqueued is failed.
+    expect(turnActionLine('async-offramp', brief, {
+      success: true,
+      data: { accepted: true, mode: 'now', failed: true, actions: [`created task ${TASK_ID} "OKR reminder"`] },
+    })).toMatch(/^FAILED partway, some of it done: hand off /);
+    expect(turnActionLine('async-offramp', brief, { success: false, error: 'Failed to hand off to async path: bus down' }))
+      .toBe('FAILED, not done: hand off "Signal a reminder at 1:20 PM Tuesday"');
+  });
+
   it('records a send the relay budget held for the digest as not delivered, on every send tool', () => {
     for (const tool of ['email-send', 'email-reply', 'signal-send', 'slack-send', 'sms-send', 'web-send']) {
       const line = turnActionLine(tool, { to: 'a@b.co', recipient: 'p1', reply_to_message_id: 'm1' }, { success: true, data: { deferred_to_digest: true } });

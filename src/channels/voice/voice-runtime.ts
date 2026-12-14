@@ -516,7 +516,7 @@ export interface VoiceRuntimeConfig {
       /** Aborted when the turn is cancelled (barge-in, hang-up). A waiting hand-off stops holding the call (#2428). */
       signal?: AbortSignal;
     },
-  ) => Promise<{ content: string; is_error?: boolean }>;
+  ) => Promise<VoiceToolResult>;
   /**
    * Max UTF-8 bytes for an accumulated STT utterance before it is dropped.
    * Mirrors the dispatcher `maxMessageBytes` guard (voice bypasses the dispatcher).
@@ -591,6 +591,18 @@ export interface VoiceRuntimeConfig {
   onPrincipalTurn?: (now: Date) => Promise<void>;
 }
 
+/** A spoken turn's tool result. `content` goes to the model; `actionLine` never does. */
+export interface VoiceToolResult {
+  content: string;
+  is_error?: boolean;
+  /**
+   * The call's action record (#2914 `turnActionLine`), built by the bridge from the
+   * structured result. Kept on the session so the post-call follow-up does not redo
+   * what the call already did (#2922). Absent for read-only tools.
+   */
+  actionLine?: string;
+}
+
 /**
  * Late-bound coordinator wiring — set after coordinator pins + ExecutionLayer
  * exist. Besides tools, the bridge carries the coordinator context providers
@@ -612,7 +624,7 @@ export interface VoiceToolBridge {
       /** Aborted when the turn is cancelled (barge-in, hang-up). A waiting hand-off stops holding the call (#2428). */
       signal?: AbortSignal;
     },
-  ) => Promise<{ content: string; is_error?: boolean }>;
+  ) => Promise<VoiceToolResult>;
   /**
    * Per-turn compiled office identity/persona block (hot-reloadable, same as
    * AgentRuntime's preamble). May throw — the runtime guards and omits.
@@ -1833,6 +1845,18 @@ export class VoiceRuntime {
         } catch (err) {
           this.log.warn({ sessionId: session.sessionId, err }, 'failed to mark voice session active');
         }
+        // A principal call gets the post-call follow-up even with no agenda or notes
+        // (#2922). liveTurn is the resolved caller's principal signal, not request data.
+        if (session.caller.liveTurn) {
+          try {
+            await this.config.sessionStore.markPrincipalCall(session.sessionId);
+          } catch (err) {
+            this.log.warn(
+              { sessionId: session.sessionId, err },
+              'failed to mark a principal voice call; it gets no post-call follow-up unless it loaded an agenda or notes',
+            );
+          }
+        }
       }
 
       if (session.ending || controller.signal.aborted) return;
@@ -1902,10 +1926,13 @@ export class VoiceRuntime {
         : (this.config.resolveVoiceTools ? this.config.resolveVoiceTools() : this.config.tools);
       if (opts.tools === 'callable') {
         const turnDateResolveTracker = new TurnDateResolveTracker();
-        invokeTool = this.toolBridge
+        const invoker = this.toolBridge
+          ? this.toolBridge.invokeTool.bind(this.toolBridge)
+          : this.config.invokeTool;
+        invokeTool = invoker
           ? async (call: ToolCall) => {
             toolInvoked = true;
-            const result = await this.toolBridge!.invokeTool(call, {
+            const result = await invoker(call, {
               conversationId: session.conversationId,
               sessionId: session.sessionId,
               caller: session.caller,
@@ -1922,31 +1949,11 @@ export class VoiceRuntime {
             if (call.name === 'meeting-notes-start') {
               this.noteMeetingNotesStart(session, result);
             }
-            return result;
+            if (result.actionLine) await this.recordCallAction(session, result.actionLine);
+            // The action line is the system's record, never part of what the model reads.
+            return { content: result.content, ...(result.is_error && { is_error: true }) };
           }
-          : this.config.invokeTool
-            ? async (call: ToolCall) => {
-              toolInvoked = true;
-              const result = await this.config.invokeTool!(call, {
-                conversationId: session.conversationId,
-                sessionId: session.sessionId,
-                caller: session.caller,
-                turnDateResolveResults: turnDateResolveTracker.snapshot(),
-                turnEventId: opts.turnEventId?.(),
-                signal: controller.signal,
-              });
-              if (call.name === 'date-resolve') {
-                turnDateResolveTracker.recordFromJsonContent(result.content, result.is_error);
-              }
-              if (call.name === 'meeting-agenda-load') {
-                await this.noteMeetingAgendaLoad(session, result);
-              }
-              if (call.name === 'meeting-notes-start') {
-                this.noteMeetingNotesStart(session, result);
-              }
-              return result;
-            }
-            : undefined;
+          : undefined;
 
         onFiller = async filler => {
           await onSpeechText(filler, { streamId: fillerStreamId });
@@ -2489,6 +2496,24 @@ export class VoiceRuntime {
       this.log.warn(
         { err, sessionId: session.sessionId, agendaId: snapshot.agendaId },
         'failed to record agenda load; startup sweep can recover the in_call agenda',
+      );
+    }
+  }
+
+  /**
+   * Keep a tool call's action line on the session (#2922). The post-call follow-up
+   * reads them so it does not redo work the call already did. Awaited so the line is
+   * stored before the turn goes on. A tool still running at hang-up can finish after
+   * the pipeline read the session: its line is then missing, and the note says only
+   * what was recorded.
+   */
+  private async recordCallAction(session: ActiveSession, line: string): Promise<void> {
+    try {
+      await this.config.sessionStore.appendCallAction(session.sessionId, line);
+    } catch (err) {
+      this.log.warn(
+        { err, sessionId: session.sessionId },
+        'failed to record a voice call action; the post-call follow-up may not see it',
       );
     }
   }

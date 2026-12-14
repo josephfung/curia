@@ -96,18 +96,25 @@ export async function prepareCallAgendas(
  * request-body metadata through) is dropped, prepared or not. The minutes
  * pipeline builds minutes from these snapshots, so the row must only ever name
  * loads this session actually made.
+ *
+ * `actions` and `principalCall` are the server's too (#2922): the post-call
+ * follow-up skips work `actions` says was done, and runs for a call that
+ * `principalCall` marks. Both are written only by the voice runtime.
  */
+const SERVER_OWNED_KEYS = ['agendas', 'actions', 'principalCall'] as const;
+
 export function withAgendaMetadata(
   metadata: Record<string, unknown> | undefined,
   prepared: PreparedSessionAgendas | null,
 ): Record<string, unknown> | undefined {
-  if (!prepared) {
-    if (!metadata || !('agendas' in metadata)) return metadata;
+  let clean = metadata;
+  if (metadata && SERVER_OWNED_KEYS.some((key) => key in metadata)) {
     const rest = { ...metadata };
-    delete rest.agendas;
-    return rest;
+    for (const key of SERVER_OWNED_KEYS) delete rest[key];
+    clean = rest;
   }
-  return { ...metadata, agendas: prepared.preload ? [prepared.preload] : [] };
+  if (!prepared) return clean;
+  return { ...clean, agendas: prepared.preload ? [prepared.preload] : [] };
 }
 
 /**

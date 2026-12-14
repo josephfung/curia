@@ -84,6 +84,7 @@ describe('MinutesReadySubscriber', () => {
     sources: ['principal' as const],
     sensitivity: 'internal' as const,
     recap: 'not_earned' as const,
+    callActions: ['created task t-1 "OKR reminder", wake 2026-12-15T13:20:00-05:00'],
   };
 
   function start(opts: {
@@ -200,16 +201,20 @@ describe('MinutesReadySubscriber', () => {
   });
 
   // #2347: the wake shows progress, not the description, so the path, the office
-  // link and the send decision ride in the first progress note.
-  it('seeds the new task with the minutes path, office link and recap decision', async () => {
+  // link and the send decision ride in the first progress note. #2922: so does what
+  // the call already did, so the follow-up does not do it twice.
+  it('seeds the new task with the minutes path, office link, recap decision and call actions', async () => {
     const { bus, created, createParams } = start({ tasks: [] });
     await bus.publish('system', createMinutesReady(payload));
     expect(created).toEqual(['created-1']);
-    expect(createParams[0]?.progressNote).toBe([
+    const note = createParams[0]?.progressNote ?? '';
+    expect(note.split('\n').slice(0, 3)).toEqual([
       'Minutes for this call (read with doc-read): /meetings/minutes/2026-10-28-sess.md',
       'Link that opens them in the office: https://office.example/documents?path=%2Fmeetings%2Fminutes%2F2026-10-28-sess.md',
       'Recap: not earned. No agenda topic was covered and nobody asked for a recap.',
-    ].join('\n'));
+    ]);
+    expect(note).toContain('Done during the call, recorded by the system.');
+    expect(note).toContain('\n- created task t-1 "OKR reminder", wake 2026-12-15T13:20:00-05:00');
   });
 
   // A task created before #2347 has no note; its wake would not see the path.

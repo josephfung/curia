@@ -60,6 +60,7 @@ describeIf('MinutesReadySubscriber (integration, #2322)', () => {
       sources: ['principal' as const],
       sensitivity: 'internal' as const,
       recap: 'topic_covered' as const,
+      callActions: [],
     };
     await bus.publish('system', createMinutesReady(payload));
     await bus.publish('system', createMinutesReady(payload));

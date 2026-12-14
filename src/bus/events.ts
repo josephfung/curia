@@ -696,6 +696,11 @@ interface MinutesReadyPayload {
   sensitivity: 'internal' | 'confidential' | 'shareable';
   /** Whether the follow-up sends a recap, and why (#2347). See MinutesRecap in src/meetings/types.ts. */
   recap: 'requested' | 'topic_covered' | 'not_earned' | 'unknown';
+  /**
+   * What the call's own tool calls did, one code-built action line each (#2914,
+   * #2922), oldest first. The follow-up must not redo these. Empty when nothing ran.
+   */
+  callActions: string[];
 }
 
 // minutes.pipeline_failed — a transcript, minutes, settle, or structuring step failed (#2322).

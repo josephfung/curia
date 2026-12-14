@@ -54,7 +54,9 @@ A redo follows the principal's new guidance. Before you create anything, check w
 
 ### After a call (the post-call follow-up task)
 
-This task follows one call. The progress note that starts "Minutes for this call" gives the minutes path, a link that opens the minutes in the office, and a Recap line. Read the minutes with `doc-read` on that path. Do not search for other minutes, and do not report on any other call.
+This task follows one call. The progress note that starts "Minutes for this call" gives the minutes path, a link that opens the minutes in the office, a Recap line, and what was done during the call. Read the minutes with `doc-read` on that path. Do not search for other minutes, and do not report on any other call.
+
+The minutes may say Curia will do something the note lists as done during the call: it is done, so do not do it again. Do what the principal asked for "after the call", or that Curia promised and the note does not list. If you cannot do a directed change, say so in your message to the principal.
 
 Follow the note's Recap line:
 

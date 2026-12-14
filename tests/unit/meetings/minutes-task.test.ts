@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Pool } from 'pg';
 import { replaceActiveSkillsBlock } from '../../../src/db/active-skills-progress.js';
-import { minutesTaskNeedsRepair, withMinutesTaskLock } from '../../../src/meetings/minutes-task.js';
+import { minutesTaskNeedsRepair, minutesTaskNote, withMinutesTaskLock } from '../../../src/meetings/minutes-task.js';
 
 function lockingPool(unlock: () => Promise<void>): {
   pool: Pool;
@@ -40,6 +40,23 @@ describe('withMinutesTaskLock', () => {
       throw new Error('task write failed');
     })).rejects.toThrow('task write failed');
     expect((release.mock.calls[0]?.[0] as Error).message).toBe('unlock failed');
+  });
+});
+
+describe('minutesTaskNote call actions (#2922)', () => {
+  const base = { minutesRef: '/m.md', minutesUrl: 'https://office.example/m', recap: 'not_earned' as const };
+
+  it('says no action was recorded when the call did nothing', () => {
+    expect(minutesTaskNote({ ...base, callActions: [] }).split('\n').at(-1))
+      .toBe('Done during the call: no action was recorded.');
+  });
+
+  it('lists the first 30 lines and counts the rest', () => {
+    const lines = Array.from({ length: 32 }, (_, i) => `created task t-${i}`);
+    const note = minutesTaskNote({ ...base, callActions: lines }).split('\n');
+    expect(note).toContain('- created task t-29');
+    expect(note).not.toContain('- created task t-30');
+    expect(note.at(-1)).toBe('- and 2 more not listed');
   });
 });
 

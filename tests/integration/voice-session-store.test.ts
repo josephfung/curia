@@ -4,7 +4,13 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import pg from 'pg';
-import { VoiceSessionStore, sessionAgendaLoads, sessionNotesRequest } from '../../src/channels/voice/session-store.js';
+import {
+  CALL_ACTIONS_MAX,
+  VoiceSessionStore,
+  sessionAgendaLoads,
+  sessionCallActions,
+  sessionNotesRequest,
+} from '../../src/channels/voice/session-store.js';
 import type { AgendaSnapshot, SessionAgendaLoad } from '../../src/meetings/types.js';
 
 const { Pool } = pg;
@@ -155,6 +161,23 @@ describeIf('VoiceSessionStore (integration)', () => {
     expect(sessionAgendaLoads(fetched!)).toEqual([first, second]);
   });
 
+  it('appendCallAction keeps lines in order, other metadata keys, and stops at the cap (#2922)', async () => {
+    const created = await store.create({
+      conversationId: `${PREFIX}actions`,
+      livekitRoom: 'room-actions',
+      metadata: { channel: 'signal' },
+    });
+    for (let i = 0; i < CALL_ACTIONS_MAX + 2; i += 1) {
+      await store.appendCallAction(created.id, `created task t-${i}`);
+    }
+    const fetched = await store.get(created.id);
+    expect(fetched?.metadata.channel).toBe('signal');
+    const lines = sessionCallActions(fetched!);
+    expect(lines).toHaveLength(CALL_ACTIONS_MAX);
+    expect(lines[0]).toBe('created task t-0');
+    await expect(store.appendCallAction('00000000-0000-4000-8000-000000000000', 'x')).rejects.toThrow(/not found/);
+  });
+
   it('listRecentForMinutes returns ended and failed sessions with agendas or a notes request', async () => {
     const since = new Date(Date.now() - 60_000);
     const ended = await store.create({
@@ -194,6 +217,14 @@ describeIf('VoiceSessionStore (integration)', () => {
     await store.markNotesRequested(notes.id, new Date(), false);
     await store.endSession(notes.id, 'remote_hangup');
 
+    // #2922: a principal call is listed with no agenda or notes.
+    const principal = await store.create({
+      conversationId: `${PREFIX}recent-principal`,
+      livekitRoom: 'room-recent-principal',
+    });
+    await store.markPrincipalCall(principal.id);
+    await store.endSession(principal.id, 'remote_hangup');
+
     const old = await store.create({
       conversationId: `${PREFIX}recent-old`,
       livekitRoom: 'room-recent-old',
@@ -210,6 +241,7 @@ describeIf('VoiceSessionStore (integration)', () => {
     expect(ids).toContain(ended.id);
     expect(ids).toContain(failed.id);
     expect(ids).toContain(notes.id);
+    expect(ids).toContain(principal.id);
     expect(ids).not.toContain(active.id);
     expect(ids).not.toContain(bare.id);
     expect(ids).not.toContain(old.id);

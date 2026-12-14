@@ -307,6 +307,43 @@ const DESCRIBERS: Record<string, Describer> = {
       ...(notes.length > 0 && { suffix: notes.join('; ') }),
     };
   },
+  // Voice-only hand-off to the coordinator (#2922). The post-call follow-up reads these
+  // lines, so a hand-off still running says so: the follow-up must not hand it off again.
+  'async-offramp': (input, data) => {
+    const notes: string[] = [];
+    let outcome: ActionOutcome | undefined;
+    if (data === undefined) {
+      // The call failed: turnActionLine marks it so.
+    } else if (data['accepted'] !== true) {
+      outcome = 'failed';
+    } else if (data['mode'] !== 'now') {
+      outcome = 'pending';
+      notes.push('runs after the call; do not hand it off again');
+    } else if (data['needs_answer'] === true) {
+      outcome = 'pending';
+      notes.push("waiting on the caller's answer");
+    } else if (data['still_working'] === true) {
+      outcome = 'pending';
+      notes.push('still running, result not yet known');
+    } else if (data['failed'] === true) {
+      outcome = 'failed';
+    }
+    const coordinator = specialistActions(data?.['actions']);
+    if (coordinator) {
+      notes.push(`coordinator did: ${coordinator}`);
+      if (outcome === 'failed') {
+        if (didSomething(data?.['actions'])) outcome = 'partial';
+        else if (hasOmittedActions(data?.['actions'])) outcome = 'pending';
+      }
+    }
+    return {
+      past: 'handed off',
+      base: 'hand off',
+      detail: quoted(input['brief'], 80),
+      ...(outcome !== undefined && { outcome }),
+      ...(notes.length > 0 && { suffix: notes.join('; ') }),
+    };
+  },
 };
 
 /** True when a specialist's record has a line that reports completed work (not FAILED, not started). */

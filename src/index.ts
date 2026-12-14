@@ -141,6 +141,7 @@ import { VoiceSessionStore } from './channels/voice/session-store.js';
 import { VoiceRuntime } from './channels/voice/voice-runtime.js';
 import { VOICE_TOOL_NAMES, withVoiceSpokenNotes } from './channels/voice/voice-tools.js';
 import { invokeVoiceToolAudited } from './channels/voice/voice-tool-audit.js';
+import { turnActionLine } from './agents/turn-action-lines.js';
 import { evaluateVoiceModelCapabilities } from './channels/voice/voice-model-capabilities.js';
 import { createSpeechProviders, DEFAULT_SPEECH_SERVICE_URL, SpeechMediaService } from './speech/index.js';
 import { resolveSpeechSelection } from './speech/selection.js';
@@ -4049,6 +4050,8 @@ async function main(): Promise<void> {
               ...(call.name === 'async-offramp' && ctx.signal ? { inputSignal: ctx.signal } : {}),
             }),
           });
+          // The call's action record (#2922), as a text turn builds it (#2914).
+          const actionLine = turnActionLine(call.name, call.input, result) ?? undefined;
           if (result.success) {
             const data = result.data;
             try {
@@ -4061,11 +4064,12 @@ async function main(): Promise<void> {
             const content = typeof data === 'string'
               ? data
               : JSON.stringify(data ?? { ok: true });
-            return { content };
+            return { content, ...(actionLine && { actionLine }) };
           }
           return {
             content: result.error ?? `Tool '${call.name}' failed`,
             is_error: true,
+            ...(actionLine && { actionLine }),
           };
         },
       });

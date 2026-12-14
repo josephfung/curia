@@ -505,6 +505,8 @@ export class AsyncOfframpHandler implements ToolHandler {
               failed: true,
               result: payload.content,
               sent: payload.sends ?? [],
+              // The coordinator's code-built action record: the call's own record folds it in (#2922).
+              actions: payload.actions ?? [],
               task_event_id: taskEvent.id,
               note: 'The work failed. Tell the caller plainly what did and did not happen (result, sent); do not redo a send that went out.',
             },
@@ -518,6 +520,7 @@ export class AsyncOfframpHandler implements ToolHandler {
             completed: true,
             result: payload.content,
             sent: payload.sends ?? [],
+            actions: payload.actions ?? [],
             task_event_id: taskEvent.id,
             note: 'Tell the caller the result in your own words. Only messages listed in sent went out. '
               + 'If something is waiting for the principal\'s confirmation, say so plainly; never say it cannot be done.',
