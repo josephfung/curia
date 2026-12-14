@@ -6,5 +6,6 @@
 -- which the draft tool already reports.
 ALTER TABLE bullpen_threads ADD COLUMN task_id UUID;
 
--- Rollback:
--- ALTER TABLE bullpen_threads DROP COLUMN task_id;
+-- Down Migration
+
+ALTER TABLE bullpen_threads DROP COLUMN IF EXISTS task_id;

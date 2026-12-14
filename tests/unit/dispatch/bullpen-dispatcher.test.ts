@@ -103,6 +103,26 @@ describe('BullpenDispatcher', () => {
     expect(task.payload.metadata.servesTaskId).toBe(taskId);
   });
 
+  // The turn is also handed every other pending thread, and a draft for one of those must not
+  // inherit this thread's task.
+  it('does not carry the task id while another thread is pending for the agent', async () => {
+    const taskId = '00000000-0000-4000-8000-0000000000aa';
+    await bullpenService.openThread(
+      'Earlier consult', 'coordinator', ['coordinator', 'ceo-inbox'], 'Which slot?', ['ceo-inbox'],
+    );
+    const { thread } = await bullpenService.openThread(
+      'Book the call', 'coordinator', ['coordinator', 'ceo-inbox'], 'Draft it', ['ceo-inbox'], undefined, undefined, taskId,
+    );
+    await bus._trigger('agent.discuss', createAgentDiscuss({
+      threadId: thread.id, messageId: 'msg-2', topic: 'Book the call',
+      senderAgentId: 'coordinator', participants: ['coordinator', 'ceo-inbox'],
+      mentionedAgentIds: ['ceo-inbox'], content: 'Go ahead', parentEventId: 'task-2',
+    }));
+    const task = (bus.publish as ReturnType<typeof vi.fn>).mock.calls
+      .find(([_l, e]) => (e as { type: string }).type === 'agent.task')?.[1] as { payload: { metadata: Record<string, unknown> } };
+    expect(task.payload.metadata).not.toHaveProperty('servesTaskId');
+  });
+
   it('stamps the agent that opened the thread on every task (#1972)', async () => {
     // A send the coordinator makes on this wake is a relay for the thread's opener,
     // even when a later post in the thread came from someone else.
