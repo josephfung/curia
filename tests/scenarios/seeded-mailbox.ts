@@ -136,8 +136,8 @@ function parseQuery(query: string): Term[] | null {
   for (const [, field, quoted, bare] of query.matchAll(/(?:(\w+):)?(?:"([^"]*)"|(\S+))/g)) {
     const value = (quoted ?? bare ?? '').toLowerCase();
     if (field !== undefined && field !== 'from' && field !== 'to' && field !== 'subject') return null;
-    // Unquoted OR/AND, negation, and (), {} or + grouping are Gmail syntax the matcher can't evaluate.
-    if (quoted === undefined && /^(or|and|[-+].*|.*[(){}].*)$/i.test(value)) return null;
+    // Unquoted OR/AND/AROUND, negation, and (), {} or + grouping are Gmail syntax the matcher can't evaluate.
+    if (quoted === undefined && /^(or|and|around|[-+].*|.*[(){}].*)$/i.test(value)) return null;
     if (value) terms.push({ field: (field as Term['field'] | undefined) ?? 'any', value });
   }
   return terms;

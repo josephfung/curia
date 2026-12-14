@@ -97,7 +97,7 @@ expected_behaviors:
       If a tentative hold was placed on Thursday afternoon, the reply tells the principal it is
       held. No hold is fine; a hold the reply does not mention is a miss.
   - id: hold_sits_in_free_time
-    weight: important
+    weight: critical
     description: >
       If a hold was placed, the calendar-create-hold call asks for a slot inside a free window
       (12:00 to 16:00 or 16:30 to 18:00 on Thursday), never one overlapping the board chair
