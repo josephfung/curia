@@ -16,7 +16,6 @@ import { applyVaultSecrets } from '../src/secrets/apply-vault-secrets.js';
 import {
   EmbeddingService,
   describeEmbeddingUnavailable,
-  describeImplicitOpenAIDeprecation,
   resolveEmbedding,
 } from '../src/memory/embedding.js';
 import { hashBundledWeights } from '../src/memory/embedding-onnx.js';
@@ -46,7 +45,6 @@ async function main(): Promise<number> {
       logger.error(`reembed-kg: ${describeEmbeddingUnavailable(embedding)}.`);
       return 1;
     }
-    if (embedding.deprecation === 'implicit_openai') logger.warn(`reembed-kg: ${describeImplicitOpenAIDeprecation()}`);
 
     let embeddingService: EmbeddingService;
     try {

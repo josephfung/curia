@@ -373,7 +373,7 @@ export async function setupRoutes(
 
       // Working hours → KG fact on the principal's node. Carries properties.attribute so
       // storeFact runs contradiction detection (a wizard re-run updates, not duplicates).
-      // entityMemory is optional (disabled when OPENAI_API_KEY is unset) — skip gracefully
+      // entityMemory is optional (off when the embedding gate fails) — skip gracefully
       // rather than failing the whole profile save; timezone/email/name don't need the KG.
       if (workingHoursValue && principal.kgNodeId) {
         if (entityMemory) {
@@ -386,7 +386,7 @@ export async function setupRoutes(
             source: 'system:setup-wizard',
           });
         } else {
-          // KG is unavailable (no OPENAI_API_KEY) — log and continue. The canonical
+          // KG is unavailable (entity memory off) — log and continue. The canonical
           // contact fields (timezone, email, name) are already persisted above.
           logger.warn(
             { kgNodeId: principal.kgNodeId },

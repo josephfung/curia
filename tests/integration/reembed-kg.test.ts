@@ -149,7 +149,6 @@ describeIf('embedding schema gate, re-embed command and instance lock', () => {
       embeddingBaseUrl: 'http://embed.invalid/v1',
       embeddingModel: model,
       embeddingApiKey: undefined,
-      openaiApiKey: undefined,
       embeddingModelDir: path.resolve(import.meta.dirname, '../../models/embedding/all-MiniLM-L6-v2'),
     });
     // The gate re-embeds stored labels through an endpoint (the drift check): serve the fake

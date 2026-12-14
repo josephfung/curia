@@ -313,7 +313,7 @@ The rest of the shipped file, abridged above:
 }
 ```
 
-An optional top-level `details` object carries machine-readable reasons beside `checks`. `knowledge_graph` and `speech` use it. `details.speech` carries the local speech service's download phase and progress. `checks.knowledge_graph` is `fail` when entity memory is off, and `details.knowledge_graph` says why (`reembed_in_progress`, `model_mismatch`, `bundled_weights_missing`, `weights_changed` and others). A few reasons accompany an `ok` check: `implicit_openai_deprecated`, `weights_shifted` and `drift_unchecked`. Both fields are additive ([ADR-065](../adr/065-bundled-in-process-embedding-model.md)). The console renders the `knowledge_graph` pill but not the reason text. The full reason list is in [../dev/health-monitoring.md](../dev/health-monitoring.md#knowledge_graph-reasons).
+An optional top-level `details` object carries machine-readable reasons beside `checks`. `knowledge_graph` and `speech` use it. `details.speech` carries the local speech service's download phase and progress. `checks.knowledge_graph` is `fail` when entity memory is off, and `details.knowledge_graph` says why (`reembed_in_progress`, `model_mismatch`, `bundled_weights_missing`, `weights_changed` and others). Two reasons accompany an `ok` check: `weights_shifted` and `drift_unchecked`. Both fields are additive ([ADR-065](../adr/065-bundled-in-process-embedding-model.md)). The console renders the `knowledge_graph` pill but not the reason text. The full reason list is in [../dev/health-monitoring.md](../dev/health-monitoring.md#knowledge_graph-reasons).
 
 `status` is one of:
 - `ok` (HTTP 200) — all enabled checks pass.

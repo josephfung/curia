@@ -56,7 +56,6 @@ const NOTHING_SET: EmbeddingConfig = {
   embeddingBaseUrl: undefined,
   embeddingModel: undefined,
   embeddingApiKey: undefined,
-  openaiApiKey: undefined,
   embeddingModelDir: MODEL_DIR,
 };
 
@@ -127,7 +126,6 @@ describeIf('bundled embedding model as the default source', () => {
     if (!result.ok) throw new Error(`expected ok, got ${result.message}`);
 
     expect(result.source).toEqual({ kind: 'bundled', modelDir: MODEL_DIR });
-    expect(result.deprecation).toBeUndefined();
     expect(result.profile.weightsSha256).toMatch(/^[0-9a-f]{64}$/);
     expect((await readEmbeddingSchema(pool)).columnDimensions).toBe(ALL_MINILM_L6_V2.dimensions);
 
@@ -151,31 +149,26 @@ describeIf('bundled embedding model as the default source', () => {
     expect(Object.keys((await readEmbeddingSchema(pool)).vectorsByModel)).toEqual([embeddingStamp(result.profile)]);
   }, 30_000);
 
-  it('keeps an install whose graph holds OpenAI vectors on OpenAI, logging the deprecation with both ways forward', async () => {
+  it('holds an install still on the old implicit OpenAI default off, naming both ways forward (#2628)', async () => {
     await seedNodes(OPENAI, ['a', 'b']);
-    const bootLogger = spyLogger();
+    // The old default's settings: no embedding variables, an OpenAI key in the vault.
+    const config = { ...NOTHING_SET, openaiApiKey: 'sk-vault-test' };
 
-    const result = await resolveKnowledgeGraphEmbedding(
-      pool, { ...NOTHING_SET, openaiApiKey: 'sk-vault-test' }, undefined, bootLogger, {}, { createService },
-    );
+    const result = await resolveKnowledgeGraphEmbedding(pool, config, undefined, logger, {}, { createService });
 
     expect(result).toMatchObject({
-      ok: true,
-      source: { kind: 'endpoint', endpoint: { baseUrl: 'https://api.openai.com/v1', model: OPENAI.model, apiKey: 'sk-vault-test' } },
-      profile: OPENAI,
-      deprecation: 'implicit_openai',
+      ok: false, gate: 'config', reason: 'stored_model_without_endpoint', storedModel: OPENAI.model,
     });
-    expect(created).toEqual([expect.objectContaining({ kind: 'endpoint' })]);
-    expect(bootLogger.warn).toHaveBeenCalledOnce();
-    const warning = String(bootLogger.warn.mock.calls[0]!.at(-1));
-    expect(warning).toContain('EMBEDDING_BASE_URL=https://api.openai.com/v1');
-    expect(warning).toContain('embedding_api_key');
-    expect(warning).toContain('EMBEDDING_MODEL=all-MiniLM-L6-v2 and run pnpm reembed:kg');
+    const message = result.ok ? '' : result.message;
+    expect(message).toContain('EMBEDDING_BASE_URL=https://api.openai.com/v1');
+    expect(message).toContain('embedding_api_key');
+    expect(message).toContain('EMBEDDING_MODEL=all-MiniLM-L6-v2 and run pnpm reembed:kg');
+    expect(created).toEqual([]);
     // The stored vectors were left alone.
     expect((await readEmbeddingSchema(pool)).columnDimensions).toBe(OPENAI.dimensions);
   });
 
-  it('runs the same graph on OpenAI configured explicitly, with no deprecation and no re-embed', async () => {
+  it('runs the same graph on OpenAI configured explicitly, with no re-embed', async () => {
     await seedNodes(OPENAI, ['a', 'b']);
     const bootLogger = spyLogger();
 
@@ -186,7 +179,6 @@ describeIf('bundled embedding model as the default source', () => {
         embeddingBaseUrl: 'https://api.openai.com/v1',
         embeddingModel: OPENAI.model,
         embeddingApiKey: 'sk-embedding-test',
-        openaiApiKey: 'sk-vault-test',
       },
       undefined,
       bootLogger,
@@ -199,7 +191,6 @@ describeIf('bundled embedding model as the default source', () => {
       source: { kind: 'endpoint', endpoint: { apiKey: 'sk-embedding-test' } },
       profile: OPENAI,
     });
-    expect(result.ok && result.deprecation).toBeUndefined();
     expect(bootLogger.warn).not.toHaveBeenCalled();
   });
 
@@ -218,7 +209,7 @@ describeIf('bundled embedding model as the default source', () => {
 
   it('holds an OpenAI graph off after the switch to the bundled model until pnpm reembed:kg runs', async () => {
     await seedNodes(OPENAI, ['a', 'b']);
-    const config = { ...NOTHING_SET, embeddingModel: 'all-MiniLM-L6-v2', openaiApiKey: 'sk-vault-test' };
+    const config = { ...NOTHING_SET, embeddingModel: 'all-MiniLM-L6-v2' };
 
     const before = await resolveKnowledgeGraphEmbedding(pool, config, undefined, logger, {}, { createService });
     // The widths differ (1536 against 384), so the gate reports the width before the model.

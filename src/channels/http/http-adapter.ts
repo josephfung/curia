@@ -232,8 +232,8 @@ export interface HttpAdapterConfig {
    */
   infraLlmService?: import('../../skills/infra-llm.js').InfraLlmService;
   /**
-   * KG fact store for principal profile endpoints (#392). Optional — only available
-   * when OPENAI_API_KEY is configured (entity memory requires embeddings). Passed
+   * KG fact store for principal profile endpoints (#392). Optional — absent when the
+   * boot embedding gate keeps entity memory off (ADR-065). Passed
    * through to setupRoutes; working-hours fact storage is skipped gracefully when absent
    * (timezone/email/name writes still succeed).
    */
