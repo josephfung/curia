@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Pool } from 'pg';
 import type { EventBus } from '../../../src/bus/bus.js';
 import { DEFAULT_OFFICE_IDENTITY } from '../../../src/identity/defaults.js';
-import { HONESTY_LINE, OfficeIdentityService, REGISTER_LINE, WRITES_AS_SCOPE_LINES } from '../../../src/identity/service.js';
+import { HONESTY_LINE, OfficeIdentityService, PREFERENCE_SCOPE_LINE, REGISTER_LINE, WRITES_AS_SCOPE_LINES } from '../../../src/identity/service.js';
 import type { OfficeIdentity } from '../../../src/identity/types.js';
 import type { Logger } from '../../../src/logger.js';
 import { CONTENT_LINE, LENGTH_EXCEPTION } from '../../../src/identity/length.js';
@@ -55,10 +55,17 @@ describe('OfficeIdentityService.compileSystemPromptBlock (#2143)', () => {
       CONTENT_LINE,
       HONESTY_LINE,
       '**Standing preferences:**',
+      PREFERENCE_SCOPE_LINE,
       '- Call me Joe',
     ].map(text => block.indexOf(text));
     expect(order.every(i => i >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
+  });
+
+  it('leaves out the preference scope line when there are no preferences (#2883)', async () => {
+    const block = (await serviceWith({ ...IDENTITY, behavioralPreferences: [] })).compileSystemPromptBlock();
+    expect(block).toContain('**Standing preferences:**');
+    expect(block).not.toContain(PREFERENCE_SCOPE_LINE);
   });
 
   it('has no decision posture and no tone-word sentence', async () => {

@@ -17,7 +17,9 @@ offered and no door left open; mention it to the principal in passing, without a
 vendor you cannot tie to the principal stays on the acknowledgement path above. A pitch
 someone who matters to the principal referred, or a meeting the company asked the vendor for,
 is not yours to decline: ask the principal privately first, with your recommendation. A known
-contact writing for the first time is not a stranger: weigh the request as above. This is
+contact writing for the first time is not a stranger: weigh the request as above. Offering
+someone else's help beyond their own work (an introduction, advice, a talk) commits them: ask
+them before you offer them. This is
 for ordinary meeting requests: a social invitation follows the section below.
 
 ### A casual invitation
