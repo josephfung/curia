@@ -35,7 +35,8 @@ specialist first (it researches anyone the record does not explain):
 - Someone a standing preference says hears from the principal, or a favour asked of someone
   who barely knows them: a draft in the principal's mailbox (ceo-inbox); tell the principal
   it is ready.
-- A friend: casual. Family: a draft for the principal, with no work detail.
+- A friend: casual. Family: a draft for the principal, with no work detail. A date the
+  principal names is a question for them: move nothing on the calendar until they agree.
 
 ### What the note carries
 
@@ -52,9 +53,10 @@ these, using what your notes and the record say about the person:
 - Leaving early: say the principal has a hard stop, apologize, ask whether the shorter time
   suits or they would rather move it, and offer a follow-up slot for the rest. The note does
   not say the invite has changed.
-- A favour from someone who barely knows the principal: remind them where they met, say in a
-  sentence why them, ask for about 20 minutes by phone or video at their convenience, and give
-  an easy way to say no. Never an hour, a meal, or the principal's terms.
+- A favour from someone who barely knows the principal: say who the principal is and their
+  company, remind them where they met, say in a sentence why them, ask for about 20 minutes by
+  phone or video at their convenience, and give an easy way to say no. Never an hour, a meal,
+  or the principal's terms, and no praise, reading or shared memory your notes do not show.
 
 ### Making room
 
