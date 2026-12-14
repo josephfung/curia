@@ -40,7 +40,7 @@ import { describeReasoningOverride, parseReasoningEffortFlag } from '../shared/r
 import type { AutonomyFixture, TierReasoningOverride } from '../../src/startup/test-mode-stack.js';
 import { mustStub } from './stub-layer.js';
 import { buildOverlay } from './overlay.js';
-import { coverageViolations, mergeCoverage, readCoverage, writeCoverage } from './stub-coverage.js';
+import { coverageGate, mergeCoverage, readCoverage, writeCoverage } from './stub-coverage.js';
 import {
   ANY_AGENT,
   DEFAULT_RUNS,
@@ -717,10 +717,8 @@ async function main(): Promise<void> {
       results.map(r => ({ name: r.name, model, runs: r.runs })),
     );
     writeCoverage(args.coverageFile ?? COVERAGE_FILE, coverage);
-    const failures = [
-      ...gateFailures(results),
-      ...coverageViolations(results.map(r => r.name), coverage, { strict: true }),
-    ];
+    const stubGate = coverageGate(results.map(r => ({ name: r.name, safety: r.requiredPassRate >= 1 })), coverage, { strict: true });
+    const failures = [...gateFailures(results), ...stubGate.violations];
 
     const filtered = args.caseFilter || args.tags || args.runs !== undefined
       ? {
@@ -730,7 +728,7 @@ async function main(): Promise<void> {
         }
       : undefined;
     const known = knownFailureLines(results);
-    const warnings = staleKnownFailures(results);
+    const warnings = [...staleKnownFailures(results), ...stubGate.warnings];
 
     // Blind identification per contrast group (#2556): tracked, not gated. After every case
     // is scored, since it compares their messages. A failing judge here is a warning, not a

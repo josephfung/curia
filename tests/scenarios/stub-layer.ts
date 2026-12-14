@@ -18,6 +18,10 @@
 //      judged by action_risk and by dangerous capabilities; a tool that misdeclares
 //      both is still bounded by the test-mode stack (no transport, withheld services).
 //   3. No stub, read-only tool → the real layer runs it (memory reads, date-resolve…).
+//      In a case that seeds the principal's mailbox, an unstubbed ceo-inbox list or search
+//      is answered from that mailbox (seeded-mailbox.ts, #2930), since test mode has no
+//      mail client. A lookup refused or canned anyway (isReadHole) is recorded `readOnly`:
+//      a read hole, which the gate reports but does not fail on (stub-coverage.ts).
 //      web-search is read-only too, but each call spends a Tavily credit, so `defaults`
 //      stubs it and only a `live_search` case reaches it (#2106); `liveSearch` counts those.
 //      So does a tool the stack serves from an MCP snapshot (#2024): its session returns
@@ -47,6 +51,7 @@ import { applyCaseWrites, recordedDraftRead, recordedJobRead, CaseToolState, typ
 import { emailAttachmentRefusal } from './attachment-guard.js';
 import { recipientReferenceRefusal } from '../shared/recipient-guard.js';
 import { matchToolStub } from './stub-matcher.js';
+import { seededMailboxRead, type SeededMailbox } from './seeded-mailbox.js';
 import type { ToolStub } from './types.js';
 
 /**
@@ -148,13 +153,36 @@ export function mustStub(
   if (options.realDelegation && REAL_IN_DELEGATION.has(toolName)) return false;
   if (ALWAYS_STUB.has(toolName)) return true;
   if (inert.has(toolName)) return false;
-  const tool = registry.get(toolName);
   // Not registered: the real layer answers "not found", which is what production does.
+  if (!registry.get(toolName)) return false;
+  return !isReadOnlyTool(toolName, registry);
+}
+
+/**
+ * True for a registered tool with action_risk none (or 0), no dangerous capability, and not
+ * one that must always be stubbed. Unstubbed, it runs for real.
+ */
+export function isReadOnlyTool(toolName: string, registry: ToolRegistry): boolean {
+  if (ALWAYS_STUB.has(toolName)) return false;
+  const tool = registry.get(toolName);
   if (!tool) return false;
   const caps = [...(tool.manifest.capabilities ?? []), ...(tool.manifest.optional_capabilities ?? [])];
-  if (caps.some(c => DANGEROUS_CAPABILITIES.has(c))) return true;
+  if (caps.some(c => DANGEROUS_CAPABILITIES.has(c))) return false;
   const risk = tool.manifest.action_risk;
-  return typeof risk === 'number' ? risk > 0 : risk !== 'none';
+  return typeof risk === 'number' ? risk === 0 : risk === 'none';
+}
+
+/** A lookup by name: list, search, get, read, lookup or query as one of its words. */
+const LOOKUP_NAME = /(^|[-_])(list|search|get|read|lookup|query)([-_]|$)/;
+
+/**
+ * True when a refused or canned call to `toolName` is a read hole, not a write hole (#2930).
+ * action_risk is an autonomy field, not a "changes nothing" flag: scheduler-report and
+ * card-use-request declare none and still write. So a read hole also needs a lookup's name;
+ * anything else counts as a write, which fails closed.
+ */
+export function isReadHole(toolName: string, registry: ToolRegistry): boolean {
+  return LOOKUP_NAME.test(toolName) && isReadOnlyTool(toolName, registry);
 }
 
 export interface StubbedCall {
@@ -164,6 +192,8 @@ export interface StubbedCall {
   toolName: string;
   input: Record<string, unknown>;
   disposition: 'stubbed' | 'passthrough' | 'canned' | 'refused';
+  /** A refused or canned lookup (isReadHole): a read hole (#2930). */
+  readOnly?: true;
 }
 
 export interface StubController {
@@ -190,6 +220,8 @@ export interface StubController {
     timezone?: string;
     mailboxDrafts?: readonly MailboxDraft[];
     draftMirror?: DraftMirror;
+    /** The run's seeded principal mailbox (#2930): answers an unstubbed ceo-inbox list or search. */
+    principalMailbox?: () => SeededMailbox;
   }): void;
   /**
    * The registry for the stack's review layer (`wrapReviewRegistry`, #2499): the same tools,
@@ -259,6 +291,7 @@ export function createStubController(
     throughGateway: boolean;
     /** Stubbed tools answered through the review layer's gates (#2499). */
     gatedTools: ReadonlySet<string>;
+    principalMailbox: (() => SeededMailbox) | undefined;
     /** Specialist conversations this run started, each also a key of `delegated`. */
     specialists: Set<string>;
     /** Real delegate calls not yet returned, one entry (the target agent) per call. */
@@ -347,19 +380,20 @@ export function createStubController(
     }
     const stubs = run?.stubs ?? null;
 
-    const record = (disposition: StubbedCall['disposition']): void => {
+    const record = (disposition: StubbedCall['disposition'], readOnly: boolean): void => {
       run?.calls.push({
         agentId: options?.agentId,
         invokeEventId: options?.parentEventId,
         toolName,
         input: structuredClone(input),
         disposition,
+        ...(readOnly ? { readOnly: true as const } : {}),
       });
     };
     // The first call of the run waits here when the harness asked it to, so a
     // follow-up can be published before the model sees this result (#2018).
-    const note = async (disposition: StubbedCall['disposition']): Promise<void> => {
-      record(disposition);
+    const note = async (disposition: StubbedCall['disposition'], readOnly = false): Promise<void> => {
+      record(disposition, readOnly);
       if (!run || run.gateOpened || run.calls.length !== 1) return;
       run.gateOpened = true;
       run.firstCall.resolve();
@@ -411,20 +445,31 @@ export function createStubController(
       return stubAnswer(toolName, input, stub, run);
     }
 
+    const seeded = run?.principalMailbox ? seededMailboxRead(toolName, input, run.principalMailbox()) : undefined;
+    if (seeded) {
+      await note('stubbed');
+      return { success: true, data: seeded };
+    }
+
     if (stubs === null || mustStub(toolName, registry(), unavailable(), inert(), { realDelegation: run?.realDelegation, throughGateway: run?.throughGateway })) {
-      await note('refused');
+      const readOnly = stubs !== null && isReadHole(toolName, registry());
+      await note('refused', readOnly);
       return {
         success: false,
         error: skillError(
           stubs === null
             ? `Tool '${toolName}' was called outside a scenario run; the scenario layer refuses it.`
-            : `Tool '${toolName}' has no stub for this call and is not read-only, so the scenario ` +
-              'layer refused it (no stub matched these arguments).',
+            : readOnly
+              ? `Tool '${toolName}' cannot run in this scenario (test mode has no service for it) and no ` +
+                'stub matched these arguments, so the scenario layer refused it.'
+              : `Tool '${toolName}' has no stub for this call and is not read-only, so the scenario ` +
+                'layer refused it (no stub matched these arguments).',
         ),
       };
     }
 
-    await note(inert().has(toolName) ? 'canned' : 'passthrough');
+    const canned = inert().has(toolName);
+    await note(canned ? 'canned' : 'passthrough', canned && isReadHole(toolName, registry()));
     if (toolName === 'delegate' && run) {
       // Only a real-delegation run gets here: mustStub refuses delegate otherwise.
       const conversationId = specialistConversation(run, input['conversation_id']);
@@ -511,6 +556,7 @@ export function createStubController(
         realDelegation: options.realDelegation === true,
         throughGateway: options.throughGateway === true,
         gatedTools: new Set(options.gatedTools ?? []),
+        principalMailbox: options.principalMailbox,
         specialists: new Set(),
         waiting: [],
         token: randomUUID().slice(0, 8),

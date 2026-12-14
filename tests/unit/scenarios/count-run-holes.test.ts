@@ -2,7 +2,7 @@
 // canned answer made in it exists only in the stub layer's record. The stub-coverage gate
 // reads this count, so such a hole must still count, once.
 import { describe, it, expect } from 'vitest';
-import { countRunHoles, uncapturedHoles } from '../../scenarios/harness.js';
+import { countRunHoles, splitRunHoles, uncapturedHoles } from '../../scenarios/harness.js';
 import type { CapturedToolCall } from '../../scenarios/types.js';
 import type { StubbedCall } from '../../scenarios/stub-layer.js';
 
@@ -26,6 +26,15 @@ describe('countRunHoles', () => {
 
   it('does not count unobserved stubbed or passthrough calls', () => {
     expect(countRunHoles([], [stub('x', 'stubbed'), stub('y', 'passthrough')])).toBe(0);
+  });
+});
+
+describe('splitRunHoles (#2930)', () => {
+  it('splits the same holes countRunHoles counts into read-only lookups and named writes', () => {
+    const merged = [call('a', 'refused'), { ...call('b', 'refused'), name: 'ceo-inbox-search', readOnly: true as const }, call('c', 'stubbed')];
+    const stubbed = [stub('a', 'refused'), stub('b', 'refused'), { ...stub('d', 'canned'), toolName: 'gmail-search', readOnly: true as const }];
+    expect(countRunHoles(merged, stubbed)).toBe(3);
+    expect(splitRunHoles(merged, stubbed)).toEqual({ readHoles: 2, writeHoles: ['email-send'] });
   });
 });
 

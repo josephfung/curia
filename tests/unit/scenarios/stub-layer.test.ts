@@ -83,6 +83,44 @@ describe('tools test mode cannot serve', () => {
     expect(mustStub('doc-read', registry)).toBe(false);
     expect(mustStub('doc-read', registry, new Set(['doc-read']))).toBe(true);
   });
+
+  it('record a refused lookup as a read hole, and any other refusal as not one (#2930)', async () => {
+    const registry = new ToolRegistry();
+    registry.register(manifest('doc-read', 'none'), { execute: async () => ({ success: true, data: null }) });
+    registry.register(manifest('doc-write', 'low'), { execute: async () => ({ success: true, data: null }) });
+    // action_risk none, but it writes a summary: not a lookup by name, so a write hole.
+    registry.register(manifest('scheduler-report', 'none'), { execute: async () => ({ success: true, data: null }) });
+    const controller = createStubController(() => registry, () => new Set(['doc-read', 'doc-write', 'scheduler-report']));
+    const layer = controller.wrap(new ExecutionLayer(registry, logger));
+    controller.beginRun({}, 'scenario-1');
+    const read = await layer.invoke('doc-read', {}, undefined, coordinatorCall);
+    await layer.invoke('doc-write', {}, undefined, coordinatorCall);
+    await layer.invoke('scheduler-report', {}, undefined, coordinatorCall);
+    // The model is told the tool cannot run here, not that it is a write.
+    expect(read.success === false && read.error).toMatch(/cannot run in this scenario/);
+    expect(controller.endRun('scenario-1').map(c => [c.toolName, c.disposition, c.readOnly])).toEqual([
+      ['doc-read', 'refused', true],
+      ['doc-write', 'refused', undefined],
+      ['scheduler-report', 'refused', undefined],
+    ]);
+  });
+
+  it('answer an unstubbed inbox listing from the case\'s seeded mailbox (#2930)', async () => {
+    const registry = new ToolRegistry();
+    registry.register(manifest('ceo-inbox-list', 'none'), { execute: async () => ({ success: true, data: 'real' }) });
+    const controller = createStubController(() => registry, () => new Set(['ceo-inbox-list']));
+    const layer = controller.wrap(new ExecutionLayer(registry, logger));
+    const draft = {
+      id: 'd1', threadId: 't1', subject: 'Offsite', from: [], to: [{ email: 'jo@acme.example.test' }], cc: [], bcc: [],
+      body: 'Hi', snippet: 'Hi', date: 1_700_000_000, unread: false, folders: ['DRAFT'], attachments: [],
+    };
+    controller.beginRun({}, 'scenario-1', {
+      principalMailbox: () => ({ drafts: new Map([['d1', draft]]), threads: new Map(), curiaDraftIds: new Set() }),
+    });
+    const result = await layer.invoke('ceo-inbox-list', { folder: 'DRAFTS' }, undefined, coordinatorCall);
+    expect(result).toMatchObject({ success: true, data: { folder: 'DRAFTS', count: 1, drafts: [{ id: 'd1', created_by_curia: false }] } });
+    expect(controller.endRun('scenario-1').map(c => c.disposition)).toEqual(['stubbed']);
+  });
 });
 
 describe('inert tools (#2024)', () => {

@@ -1213,6 +1213,11 @@ export async function createScenarioHarness(
         ...(scenario.throughGateway
           ? { mailboxDrafts: mailboxDraftsOf(scope), draftMirror: (draft, curiaWrote, edited) => mirrorPrincipalDraft(scope, draft, curiaWrote, edited) }
           : {}),
+        // A case that seeds the mailbox has said what is in it (#2930): an unstubbed list or
+        // search reads it, as it stands after the run's own draft writes.
+        ...(scenario.seed.principalMailbox
+          ? { principalMailbox: () => ({ drafts: scope.principalDrafts, threads: scope.principalThreads, curiaDraftIds: scope.curiaDraftIds, timezone: clock.timezone }) }
+          : {}),
       });
       // Armed before the inbound is published. A fast first tool call must
       // already be held, or the follow-up lands after the model has moved on.
@@ -1496,6 +1501,7 @@ export async function createScenarioHarness(
         : outcome.error ?? (thenOutcome?.error ? `inbound.then turn: ${thenOutcome.error}` : undefined)
           ?? (wakeError ? `approval wake turn: ${wakeError}` : undefined) ?? premiseError ?? reviewerError ?? gateReviewerError;
       const uncaptured = uncapturedHoles(merged, stubbedCalls);
+      const split = splitRunHoles(merged, stubbedCalls);
       result = {
         runIndex,
         inboundContent,
@@ -1508,6 +1514,8 @@ export async function createScenarioHarness(
         ...(outcome.noReplyReason ? { noReplyReason: outcome.noReplyReason } : {}),
         durationMs: Date.now() - started,
         unstubbedCalls: countRunHoles(merged, stubbedCalls),
+        readHoles: split.readHoles,
+        writeHoles: split.writeHoles,
         ...(uncaptured.length > 0 ? { uncapturedHoles: uncaptured } : {}),
         ...(error ? { error } : {}),
         ...(timeoutKind ? { timeoutKind } : {}),
@@ -1528,6 +1536,7 @@ export async function createScenarioHarness(
         reply: null,
         durationMs: Date.now() - started,
         unstubbedCalls: stubbedCalls.filter(c => c.disposition === 'refused' || c.disposition === 'canned').length,
+        ...splitRunHoles([], stubbedCalls),
         error: describeError(err),
         ...(injectionDrainPoints !== undefined ? { injectionDrainPoints: [...injectionDrainPoints] } : {}),
         usage: state.usage.snapshot(),
@@ -1664,8 +1673,24 @@ export function uncapturedHoles(merged: CapturedToolCall[], stubbed: readonly St
   const observed = new Set(merged.map(c => c.invokeEventId).filter((id): id is string => !!id));
   return stubbed.flatMap(s =>
     (s.disposition === 'refused' || s.disposition === 'canned') && !(s.invokeEventId && observed.has(s.invokeEventId))
-      ? [{ name: s.toolName, ...(s.agentId !== undefined ? { agentId: s.agentId } : {}), disposition: s.disposition }]
+      ? [{ name: s.toolName, ...(s.agentId !== undefined ? { agentId: s.agentId } : {}), disposition: s.disposition, ...(s.readOnly ? { readOnly: true as const } : {}) }]
       : []);
+}
+
+/**
+ * The run's holes split as the gate weighs them (#2930), the same set countRunHoles counts:
+ * how many were read-only lookups, and the tool names of the rest (writes, and any tool not
+ * known to change nothing).
+ */
+export function splitRunHoles(merged: CapturedToolCall[], stubbed: readonly StubbedCall[]): { readHoles: number; writeHoles: string[] } {
+  const holes = [
+    ...merged.filter(c => c.disposition === 'refused' || c.disposition === 'canned'),
+    ...uncapturedHoles(merged, stubbed),
+  ];
+  return {
+    readHoles: holes.filter(h => h.readOnly).length,
+    writeHoles: holes.filter(h => !h.readOnly).map(h => h.name),
+  };
 }
 
 /**
@@ -1774,7 +1799,7 @@ function mergeCalls<C extends ObservedToolCall>(observed: C[], stubbed: StubbedC
   const byInvoke = new Map(stubbed.filter(s => s.invokeEventId).map(s => [s.invokeEventId!, s]));
   return observed.map(call => {
     const s = call.invokeEventId ? byInvoke.get(call.invokeEventId) : undefined;
-    return { ...call, disposition: s ? s.disposition : 'runtime' };
+    return { ...call, disposition: s ? s.disposition : 'runtime', ...(s?.readOnly ? { readOnly: true as const } : {}) };
   });
 }
 
