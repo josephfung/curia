@@ -15,13 +15,14 @@ import { toLocalIso } from '../time/timestamp.js';
 /** Most of each kind shown: the newest first. */
 export const MAX_ORIGIN_APPROVALS = 8;
 export const MAX_ORIGIN_CARD_USES = 5;
-export const MAX_ORIGIN_REPLIES = 5;
+export const MAX_ORIGIN_REPLIES = 8;
+/** Of those, the newest replies listed whether or not their turn took an action. */
+export const LATEST_ORIGIN_REPLIES = 3;
 const REPLY_TEXT_MAX = 400;
 
 export interface OriginApprovalView {
   approval: string | number | null;
   tool: string;
-  /** Left out for a task an outside contact started: the wake may message them. */
   description?: string;
   outcome: string;
   requested_at: string | null;
@@ -68,8 +69,6 @@ interface Options {
   /** The task's created_at. Rows created, or decided, at or after it are listed. */
   since: Date;
   timezone: string | undefined;
-  /** The task was started by an outside contact: approval descriptions are left out. */
-  outsider: boolean;
 }
 
 function localIso(value: Date | string | null | undefined, timezone: string | undefined): string | null {
@@ -90,7 +89,7 @@ function clip(text: string, max: number): string {
  * pending shows whenever it was raised. Returns null when there is nothing to show.
  */
 export async function readOriginConversation(pool: DbPool, opts: Options): Promise<OriginConversationView | null> {
-  const { conversationId, since, timezone, outsider } = opts;
+  const { conversationId, since, timezone } = opts;
 
   const approvals = await pool.query<{
     short_ref: string | null; approval_number: number | null; skill_name: string; description: string | null;
@@ -100,8 +99,11 @@ export async function readOriginConversation(pool: DbPool, opts: Options): Promi
        FROM autonomy_action_log
       WHERE conversation_id = $1
         AND outcome IN ('pending_approval', 'approved', 'denied', 'expired', 'resolved_externally')
-        AND (created_at >= $2 OR resolved_at >= $2 OR outcome = 'pending_approval')
-      ORDER BY created_at DESC
+        AND (created_at >= $2 OR resolved_at >= $2 OR (outcome = 'pending_approval' AND expires_at > now()))
+      -- Approvals said yes to first (the evidence that work went ahead), then newest decision
+      -- first: the task's own approval, raised before the task but decided after it, must not
+      -- be the first row a busy conversation pushes out.
+      ORDER BY (outcome = 'approved') DESC, COALESCE(resolved_at, created_at) DESC
       LIMIT $3`,
     [conversationId, since, MAX_ORIGIN_APPROVALS],
   );
@@ -114,20 +116,27 @@ export async function readOriginConversation(pool: DbPool, opts: Options): Promi
        FROM card_use_requests
       WHERE conversation_id = $1
         AND (created_at >= $2 OR approved_at >= $2 OR status = 'pending')
-      ORDER BY created_at DESC
+      ORDER BY COALESCE(approved_at, created_at) DESC
       LIMIT $3`,
     [conversationId, since, MAX_ORIGIN_CARD_USES],
   );
 
+  // The replies whose turns took an action, and the latest few whatever they did: in a busy
+  // thread the newest replies alone would push out the one that reported the work done.
   const replies = await pool.query<{ content: string; created_at: Date; actions: string[] | null }>(
     `SELECT content, created_at, actions
        FROM working_memory
       WHERE conversation_id = $1
         AND role = 'assistant'
         AND created_at >= $2
+        AND (cardinality(actions) > 0 OR id IN (
+          SELECT id FROM working_memory
+           WHERE conversation_id = $1 AND role = 'assistant' AND created_at >= $2
+           ORDER BY created_at DESC
+           LIMIT $4))
       ORDER BY created_at DESC
       LIMIT $3`,
-    [conversationId, since, MAX_ORIGIN_REPLIES],
+    [conversationId, since, MAX_ORIGIN_REPLIES, LATEST_ORIGIN_REPLIES],
   );
 
   if (approvals.rows.length === 0 && cardUses.rows.length === 0 && replies.rows.length === 0) return null;
@@ -137,7 +146,7 @@ export async function readOriginConversation(pool: DbPool, opts: Options): Promi
     approvals: approvals.rows.map((r) => ({
       approval: r.approval_number ?? r.short_ref,
       tool: r.skill_name,
-      ...(!outsider && r.description ? { description: clip(r.description, 200) } : {}),
+      ...(r.description ? { description: clip(r.description, 200) } : {}),
       outcome: r.outcome,
       requested_at: localIso(r.created_at, timezone),
       ...(r.resolved_at ? { decided_at: localIso(r.resolved_at, timezone) } : {}),
@@ -158,6 +167,31 @@ export async function readOriginConversation(pool: DbPool, opts: Options): Promi
       ...(r.actions && r.actions.length > 0 ? { actions: r.actions } : {}),
     })),
   };
+}
+
+/**
+ * Read the conversation a task was created in, by task id. Null when the task is gone or
+ * recorded no conversation (tasks created before #2742, or by code with no conversation).
+ *
+ * Null too for a task an outside contact started. Conversation ids are shared (an email
+ * thread with the principal on it, a Signal group), so the conversation can hold the
+ * principal's card uses and Curia's replies to them, and the wake may message that contact:
+ * the line Scheduler.recordedRepliesFor holds (#1848). Such a task cannot hold a card
+ * approval (card-use-request needs principal lineage), so nothing it needs is lost.
+ */
+export async function readTaskOriginConversation(
+  pool: DbPool,
+  taskId: string,
+  opts: { timezone: string | undefined; outsider: boolean },
+): Promise<OriginConversationView | null> {
+  if (opts.outsider) return null;
+  const res = await pool.query<{ conversation_id: string | null; created_at: Date }>(
+    'SELECT conversation_id, created_at FROM tasks WHERE id = $1',
+    [taskId],
+  );
+  const task = res.rows[0];
+  if (!task?.conversation_id) return null;
+  return readOriginConversation(pool, { conversationId: task.conversation_id, since: task.created_at, timezone: opts.timezone });
 }
 
 /** Add the origin conversation to a wake body, just ahead of its instruction. */

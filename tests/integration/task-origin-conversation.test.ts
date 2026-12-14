@@ -18,7 +18,13 @@ import type { AgentTaskEvent } from '../../src/bus/events.js';
 import { selectHeartbeatCandidates } from '../../src/db/queries/tasks.js';
 import { TaskRepo } from '../../src/db/task-repo.js';
 import { createPrincipalBacklogSource } from '../../src/dispatch/principal-backlog.js';
-import { readOriginConversation, ORIGIN_CONVERSATION_NOTE } from '../../src/scheduler/origin-conversation.js';
+import {
+  MAX_ORIGIN_APPROVALS,
+  MAX_ORIGIN_REPLIES,
+  ORIGIN_CONVERSATION_NOTE,
+  readOriginConversation,
+  readTaskOriginConversation,
+} from '../../src/scheduler/origin-conversation.js';
 import { Scheduler } from '../../src/scheduler/scheduler.js';
 import { SchedulerService, type JobRow } from '../../src/scheduler/scheduler-service.js';
 import { requireCuriaTestDatabase } from './require-test-db.js';
@@ -176,20 +182,42 @@ describeIf('a task finished in a later turn of its conversation (#2742)', () => 
     expect(Object.keys(body).at(-1)).toBe('instruction');
   });
 
-  it('leaves approval descriptions out for a task an outside contact started', async () => {
+  it('shows nothing to a wake of a task an outside contact started', async () => {
     const c = await createTrackedPurchase();
-    const task = await tasks.getTask(c.taskId);
-    const view = await readOriginConversation(pool, {
-      conversationId: c.conversationId, since: new Date(task!.createdAt), timezone: 'UTC', outsider: true,
-    });
-    expect(view!.approvals).toHaveLength(1);
-    expect(view!.approvals[0]).not.toHaveProperty('description');
-    // Still pending: a pending approval shows however long before the task it was raised.
-    expect(view!.approvals[0]!.outcome).toBe('pending_approval');
+    await completePurchase(c);
+    expect(await readTaskOriginConversation(pool, c.taskId, { timezone: 'UTC', outsider: true })).toBeNull();
+    expect(await readTaskOriginConversation(pool, c.taskId, { timezone: 'UTC', outsider: false })).not.toBeNull();
+  });
+
+  it('keeps the task\'s own outcome in a busy conversation', async () => {
+    const c = await createTrackedPurchase();
+    await completePurchase(c);
+    // Later chatter in the same thread: newer approvals and replies that took no action.
+    for (let i = 0; i < MAX_ORIGIN_APPROVALS + 2; i++) {
+      await pool.query(
+        `INSERT INTO autonomy_action_log (task_id, conversation_id, skill_name, action_risk, outcome, created_at, resolved_at)
+         VALUES ($1, $2, 'email-send', 'medium', 'denied', now(), now())`,
+        [randomUUID(), c.conversationId],
+      );
+    }
+    for (let i = 0; i < MAX_ORIGIN_REPLIES + 2; i++) {
+      await pool.query(
+        `INSERT INTO working_memory (conversation_id, agent_id, role, content) VALUES ($1, 'coordinator', 'assistant', $2)`,
+        [c.conversationId, `Chat ${i}`],
+      );
+    }
+    const view = (await readTaskOriginConversation(pool, c.taskId, { timezone: 'UTC', outsider: false }))!;
+    // The reply that took an action stays, beside the latest replies.
+    expect(view.curia_replies.map((r) => r.text)).toContain('Order\'s through: #8812. Pickup Saturday.');
+    expect(view.curia_replies.length).toBeLessThanOrEqual(MAX_ORIGIN_REPLIES);
+    expect(view.card_uses).toEqual([expect.objectContaining({ status: 'approved', card_filled: true })]);
+    // Decided before all of them, the approved card use still leads the capped list.
+    expect(view.approvals).toHaveLength(MAX_ORIGIN_APPROVALS);
+    expect(view.approvals[0]).toEqual(expect.objectContaining({ tool: 'card-use-confirm', outcome: 'approved' }));
   });
 
   it('shows nothing for a conversation with no approvals or replies since the task', async () => {
     const conversationId = `signal:+1555${randomUUID().slice(0, 7)}`;
-    expect(await readOriginConversation(pool, { conversationId, since: new Date(Date.now() - HOUR), timezone: 'UTC', outsider: false })).toBeNull();
+    expect(await readOriginConversation(pool, { conversationId, since: new Date(Date.now() - HOUR), timezone: 'UTC' })).toBeNull();
   });
 });

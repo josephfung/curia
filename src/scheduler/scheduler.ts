@@ -25,7 +25,7 @@ import { findTemplateTokens } from '../skills/_shared/placeholder-guard.js';
 import { isUuid } from '../util/uuid.js';
 import type { TaskOriginator } from '../contacts/types.js';
 import { outsiderOriginatorContactId } from '../dispatch/outbound-entry-access.js';
-import { readOriginConversation, withOriginConversation, type OriginConversationView } from './origin-conversation.js';
+import { readTaskOriginConversation, withOriginConversation, type OriginConversationView } from './origin-conversation.js';
 import {
   formatDelegationRetryWakeContent,
   readDelegationRetryWake,
@@ -755,15 +755,7 @@ export class Scheduler {
     originator: TaskOriginator | null,
   ): Promise<OriginConversationView | null> {
     try {
-      const res = await this.pool.query<{ conversation_id: string | null; created_at: Date }>(
-        'SELECT conversation_id, created_at FROM tasks WHERE id = $1',
-        [taskId],
-      );
-      const task = res.rows[0];
-      if (!task?.conversation_id) return null;
-      return await readOriginConversation(this.pool, {
-        conversationId: task.conversation_id,
-        since: task.created_at,
+      return await readTaskOriginConversation(this.pool, taskId, {
         timezone,
         outsider: outsiderOriginatorContactId({ originator }) !== null,
       });

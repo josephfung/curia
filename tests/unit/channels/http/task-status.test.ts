@@ -38,9 +38,9 @@ const EXISTING = {
 
 let app: FastifyInstance | undefined;
 
-function pool(): Pool {
+function pool(existing: typeof EXISTING | (Omit<typeof EXISTING, 'conversation_id'> & { conversation_id: string }) = EXISTING): Pool {
   const query = vi.fn(async (sql: string) => {
-    if (sql.includes('FROM tasks WHERE id')) return { rows: [EXISTING], rowCount: 1 };
+    if (sql.includes('FROM tasks WHERE id')) return { rows: [existing], rowCount: 1 };
     if (sql.includes('UPDATE tasks')) return { rows: [{ ...EXISTING, status: 'cancelled' }], rowCount: 1 };
     if (sql.includes('LEFT JOIN contacts')) return { rows: [{ ...EXISTING, status: 'cancelled', waiting_on_contact_name: null, next_wake_at: null }], rowCount: 1 };
     return { rows: [], rowCount: 0 };
@@ -73,6 +73,27 @@ describe('taskRoutes — PATCH /api/tasks/:id status', () => {
     });
     expect(res.statusCode).toBe(200);
     expect(updateTask).toHaveBeenCalledWith(TASK_ID, { status: 'cancelled' }, 'console');
+  });
+
+  it('accepts a task whose stored conversation id is not a UUID (#2742)', async () => {
+    const updateTask = vi.fn().mockResolvedValue({ id: TASK_ID, status: 'cancelled' });
+    app = Fastify();
+    await app.register(taskRoutes, {
+      pool: pool({ ...EXISTING, conversation_id: 'signal:+15551234567' }),
+      logger: createSilentLogger(),
+      webAppBootstrapSecret: SECRET,
+      contactService: {} as ContactService,
+      sessions: new Map(),
+      taskRepo: { updateTask },
+    });
+    const res = await app.inject({
+      method: 'PATCH',
+      url: `/api/tasks/${TASK_ID}`,
+      headers: AUTH,
+      payload: { status: 'cancelled' },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(updateTask).toHaveBeenCalled();
   });
 
   it('returns 400 for a typed terminal-state error and 500 for other failures', async () => {
