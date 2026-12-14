@@ -16,9 +16,6 @@ import { toLocalIso } from '../time/timestamp.js';
 export const MAX_ORIGIN_APPROVALS = 8;
 export const MAX_ORIGIN_CARD_USES = 5;
 export const MAX_ORIGIN_REPLIES = 8;
-/** Of those, the newest replies listed whether or not their turn took an action. */
-export const LATEST_ORIGIN_REPLIES = 3;
-const REPLY_TEXT_MAX = 400;
 
 export interface OriginApprovalView {
   approval: string | number | null;
@@ -34,17 +31,23 @@ export interface OriginCardUseView {
   amount: string;
   purpose: string;
   status: string;
-  /** The card number was filled into the site at least once under this approval. */
-  card_filled: boolean;
+  /**
+   * The approval was spent: the number was released to the browser at least once. Not proof
+   * the site accepted it or that the order was placed.
+   */
+  fill_attempted: boolean;
   requested_at: string | null;
   approved_at?: string | null;
 }
 
+/**
+ * A reply turn that took side-effecting actions, built in code from its tool calls (#2914).
+ * The draft text is not shown: it is stored before the dispatcher's sign-in code scrub, and
+ * the code tracker forgets a code long before a heartbeat wake.
+ */
 export interface OriginReplyView {
   at: string | null;
-  text: string;
-  /** Side-effecting actions that turn took, built in code from its tool calls (#2914). */
-  actions?: string[];
+  actions: string[];
 }
 
 export interface OriginConversationView {
@@ -58,13 +61,15 @@ export interface OriginConversationView {
 export const ORIGIN_CONVERSATION_NOTE =
   'origin_conversation: what happened in the conversation this task was created in, since it ' +
   'was created. approvals lists the approvals raised there and how each ended: approved means ' +
-  'the principal said yes, and an approved card use with card_filled true was used. ' +
+  'the principal said yes, and an approved card use with fill_attempted true was spent: the card ' +
+  'number was released to the browser, which does not show the site accepted it. ' +
   'list-pending-actions shows only pending approvals, so an approval missing from it may have ' +
-  'been approved and used, not lapsed. curia_replies are drafts of your own replies there ' +
-  '(one may not have been sent), with the actions each turn took. The evidence that work is done ' +
-  'is an approved approval that was used (card_filled true) or a recorded action; a reply alone ' +
-  'is not proof. If the evidence shows the work is done (an order placed, a message sent), do ' +
-  'not redo it or ask for approval again: complete the task with a note saying so.';
+  'been approved and used, not lapsed. curia_replies lists the actions your own reply turns ' +
+  'there took. A recorded action, such as a message sent, is evidence of that action only. ' +
+  'An order or payment is done only when you have seen its confirmation: when the outcome ' +
+  'is unclear, check it (the site, the confirmation email) before closing the task or asking ' +
+  'for approval again. If the evidence shows the work is done, do not redo it: complete the ' +
+  'task with a note saying so.';
 
 interface Options {
   conversationId: string;
@@ -123,22 +128,18 @@ export async function readOriginConversation(pool: DbPool, opts: Options): Promi
     [conversationId, since, MAX_ORIGIN_CARD_USES],
   );
 
-  // The replies whose turns took an action, and the latest few whatever they did: in a busy
-  // thread the newest replies alone would push out the one that reported the work done.
-  const replies = await pool.query<{ content: string; created_at: Date; actions: string[] | null }>(
-    `SELECT content, created_at, actions
+  // Only the turns that took an action. The actions are built in code, so unlike the reply
+  // draft they hold no raw sign-in code.
+  const replies = await pool.query<{ created_at: Date; actions: string[] }>(
+    `SELECT created_at, actions
        FROM working_memory
       WHERE conversation_id = $1
         AND role = 'assistant'
         AND created_at >= $2
-        AND (cardinality(actions) > 0 OR id IN (
-          SELECT id FROM working_memory
-           WHERE conversation_id = $1 AND role = 'assistant' AND created_at >= $2
-           ORDER BY created_at DESC
-           LIMIT $4))
+        AND cardinality(actions) > 0
       ORDER BY created_at DESC
       LIMIT $3`,
-    [conversationId, since, MAX_ORIGIN_REPLIES, LATEST_ORIGIN_REPLIES],
+    [conversationId, since, MAX_ORIGIN_REPLIES],
   );
 
   if (approvals.rows.length === 0 && cardUses.rows.length === 0 && replies.rows.length === 0) return null;
@@ -158,15 +159,14 @@ export async function readOriginConversation(pool: DbPool, opts: Options): Promi
       amount: r.amount,
       purpose: clip(r.purpose, 200),
       status: r.status,
-      card_filled: r.number_fills > 0,
+      fill_attempted: r.number_fills > 0,
       requested_at: localIso(r.created_at, timezone),
       ...(r.approved_at ? { approved_at: localIso(r.approved_at, timezone) } : {}),
     })),
     // Oldest first, so the latest outcome reads last.
     curia_replies: replies.rows.reverse().map((r) => ({
       at: localIso(r.created_at, timezone),
-      text: clip(r.content, REPLY_TEXT_MAX),
-      ...(r.actions && r.actions.length > 0 ? { actions: r.actions } : {}),
+      actions: r.actions,
     })),
   };
 }

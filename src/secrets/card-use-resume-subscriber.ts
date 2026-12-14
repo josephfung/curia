@@ -17,6 +17,7 @@ import type { BusEvent, CardUseDecidedEvent } from '../bus/events.js';
 import { createAgentTask } from '../bus/events.js';
 import type { ConversationTask } from '../agents/prompts/conversation-tasks.js';
 import { decodeResumeToken } from '../agents/resume-token.js';
+import { outsiderOriginatorContactId } from '../dispatch/outbound-entry-access.js';
 import {
   NON_DELIVERABLE_CHANNELS,
   parseOriginator,
@@ -133,8 +134,11 @@ export class CardUseResumeSubscriber {
 
     // The open tasks this conversation created (#2742): the resumed turn completes the checkout,
     // so it must see them to close the task, as a live principal turn does. Best-effort.
+    // Only a turn with principal lineage gets them: the conversation id can be a shared Signal
+    // group, and an outside contact's turn must not see the principal's task titles. A missing
+    // or malformed originator is the fail-closed unresolved one, so it gets none.
     let conversationTasks: ConversationTask[] = [];
-    if (this.readConversationTasks) {
+    if (this.readConversationTasks && outsiderOriginatorContactId({ originator: routingOriginator }) === null) {
       try {
         conversationTasks = await this.readConversationTasks(conversationId);
       } catch (err) {

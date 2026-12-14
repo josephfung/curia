@@ -168,15 +168,15 @@ describeIf('a task finished in a later turn of its conversation (#2742)', () => 
     const body = JSON.parse(wake.payload.content) as Record<string, unknown>;
     const origin = body['origin_conversation'] as {
       approvals: Array<{ tool: string; outcome: string; description?: string }>;
-      card_uses: Array<{ status: string; card_filled: boolean }>;
-      curia_replies: Array<{ text: string; actions?: string[] }>;
+      card_uses: Array<{ status: string; fill_attempted: boolean }>;
+      curia_replies: Array<{ actions: string[]; text?: string }>;
     };
-    // The card approval reads as approved, and its card as used. The older send is left out.
+    // The card approval reads as approved, and its card as spent. The older send is left out.
     expect(origin.approvals).toEqual([expect.objectContaining({ tool: 'card-use-confirm', outcome: 'approved' })]);
-    expect(origin.card_uses).toEqual([expect.objectContaining({ status: 'approved', card_filled: true })]);
-    expect(origin.curia_replies).toEqual([
-      expect.objectContaining({ text: 'Order\'s through: #8812. Pickup Saturday.', actions: ['Filled the card at bakery.example'] }),
-    ]);
+    expect(origin.card_uses).toEqual([expect.objectContaining({ status: 'approved', fill_attempted: true })]);
+    // Only the turn's recorded actions: the reply draft text is not replayed.
+    expect(origin.curia_replies).toEqual([expect.objectContaining({ actions: ['Filled the card at bakery.example'] })]);
+    expect(origin.curia_replies[0]!.text).toBeUndefined();
     expect(body['origin_note']).toBe(ORIGIN_CONVERSATION_NOTE);
     // The wake instruction still closes the body.
     expect(Object.keys(body).at(-1)).toBe('instruction');
@@ -213,12 +213,10 @@ describeIf('a task finished in a later turn of its conversation (#2742)', () => 
       );
     }
     const view = (await readTaskOriginConversation(pool, c.taskId, { timezone: 'UTC', outsider: false }))!;
-    // A reply that took an action stays, beside the latest replies. The plain confirmation
-    // falls out; the approval and card rows below are the evidence the wake relies on then.
-    expect(view.curia_replies.map((r) => r.text)).toContain('Order\'s through: #8812. Pickup Saturday.');
-    expect(view.curia_replies.map((r) => r.text)).not.toContain('Order confirmed: #8813.');
+    // Replies that took no action are not listed, however many there are; the one that did stays.
+    expect(view.curia_replies).toEqual([expect.objectContaining({ actions: ['Filled the card at bakery.example'] })]);
     expect(view.curia_replies.length).toBeLessThanOrEqual(MAX_ORIGIN_REPLIES);
-    expect(view.card_uses).toEqual([expect.objectContaining({ status: 'approved', card_filled: true })]);
+    expect(view.card_uses).toEqual([expect.objectContaining({ status: 'approved', fill_attempted: true })]);
     // Decided before all of them, the approved card use still leads the capped list.
     expect(view.approvals).toHaveLength(MAX_ORIGIN_APPROVALS);
     expect(view.approvals[0]).toEqual(expect.objectContaining({ tool: 'card-use-confirm', outcome: 'approved' }));

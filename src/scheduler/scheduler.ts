@@ -759,8 +759,9 @@ export class Scheduler {
         timezone,
         outsider: outsiderOriginatorContactId({ originator }) !== null,
       });
-      // Reply drafts are stored before the dispatcher's scrub, so tracked sign-in codes
-      // can still be in them (#2017).
+      // Reply drafts are not read (stored before the dispatcher's scrub, and the tracker
+      // forgets codes by wake time); the action lines are built in code, scrubbed here as
+      // a backstop (#2017).
       return view === null ? null : this.scrubStored(view);
     } catch (err) {
       this.logger.error({ err, taskId }, 'Failed to read the task\'s origin conversation for a wake — waking without it');

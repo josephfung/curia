@@ -1855,7 +1855,7 @@ describe('Scheduler', () => {
         pool.query.mockImplementation(async (sql: string) => {
           if (sql.includes('FROM tasks WHERE id')) return { rows: [{ conversation_id: 'conv-1', created_at: created }] };
           if (sql.includes('FROM working_memory')) {
-            return { rows: [{ content: 'Signed in with code 482913, ready to book.', created_at: created, actions: null }] };
+            return { rows: [{ created_at: created, actions: ['Typed code 482913 into the sign-in form'] }] };
           }
           return { rows: [] };
         });
@@ -1864,10 +1864,10 @@ describe('Scheduler', () => {
 
         const [, taskEvent] = bus.publish.mock.calls[1] as [string, { payload: { content: string } }];
         const content = JSON.parse(taskEvent.payload.content) as {
-          origin_conversation?: { conversation_id: string; curia_replies: { text: string }[] };
+          origin_conversation?: { conversation_id: string; curia_replies: { actions: string[] }[] };
         };
         expect(content.origin_conversation?.conversation_id).toBe('conv-1');
-        expect(content.origin_conversation?.curia_replies[0]?.text).toBe('Signed in with code [sign-in code], ready to book.');
+        expect(content.origin_conversation?.curia_replies[0]?.actions).toEqual(['Typed code [sign-in code] into the sign-in form']);
         expect(taskEvent.payload.content).not.toContain('482913');
       });
     });
