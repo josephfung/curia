@@ -150,6 +150,7 @@ import {
 import { buildRateLimitSourceKey } from '../memory/rate-limit-key.js';
 import type { AgentRegistry } from './agent-registry.js';
 import { encodeResumeToken } from './resume-token.js';
+import { servedTaskId } from '../db/task-refs.js';
 import {
   addPrincipalNoteToReviewTask,
   DelegationGuard,
@@ -3007,6 +3008,7 @@ export class AgentRuntime {
                 agent: agentId,
                 originalTask: taskEvent.payload.content,
                 context: pendingClarification.context,
+                servesTaskId: servedTaskId(taskEvent.payload.metadata),
               });
 
               const clarificationContent = JSON.stringify({

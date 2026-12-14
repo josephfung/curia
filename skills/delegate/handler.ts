@@ -614,6 +614,10 @@ export class DelegateHandler implements ToolHandler {
         );
       }
 
+      // A resumed delegation keeps serving the task the first one served (#2969); an explicit
+      // task_id on this call wins.
+      servedTaskId ??= payload.serves_task_id;
+
       // Even with valid types, empty original_task/context can't form a usable brief — reject so a
       // corrupted token never yields a degenerate task.
       if (!payload.original_task || !payload.context) {
