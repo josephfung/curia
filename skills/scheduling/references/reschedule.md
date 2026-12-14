@@ -4,7 +4,8 @@ The principal asked you to move a meeting, cut one short, cancel one, get them t
 someone, or make room for a meeting by moving other things. Leaving early: keep the meeting,
 write to the others now (see "What the note carries"), and only once that note is sent shorten
 the invite (this order wins over the general update-first one). If the principal already told
-everyone affected where they see it, that is the note: send none, and shorten the invite. If the
+everyone affected where they see it, that is the note: send none, and shorten the invite, unless
+the principal asked for a separate note: then send it first, as above. If the
 note is a draft for the principal, leave the invite and tell them it still needs shortening once
 they send it. Someone dropping out
 of a meeting that still works without them, with no change asked by the principal, is not this:
