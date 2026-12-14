@@ -755,10 +755,13 @@ export class Scheduler {
     originator: TaskOriginator | null,
   ): Promise<OriginConversationView | null> {
     try {
-      return await readTaskOriginConversation(this.pool, taskId, {
+      const view = await readTaskOriginConversation(this.pool, taskId, {
         timezone,
         outsider: outsiderOriginatorContactId({ originator }) !== null,
       });
+      // Reply drafts are stored before the dispatcher's scrub, so tracked sign-in codes
+      // can still be in them (#2017).
+      return view === null ? null : this.scrubStored(view);
     } catch (err) {
       this.logger.error({ err, taskId }, 'Failed to read the task\'s origin conversation for a wake — waking without it');
       return null;

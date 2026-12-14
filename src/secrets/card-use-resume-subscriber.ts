@@ -15,6 +15,7 @@ import type { EventBus } from '../bus/bus.js';
 import type { Logger } from '../logger.js';
 import type { BusEvent, CardUseDecidedEvent } from '../bus/events.js';
 import { createAgentTask } from '../bus/events.js';
+import type { ConversationTask } from '../agents/prompts/conversation-tasks.js';
 import { decodeResumeToken } from '../agents/resume-token.js';
 import {
   NON_DELIVERABLE_CHANNELS,
@@ -56,6 +57,8 @@ export class CardUseResumeSubscriber {
     private readonly logger: Logger,
     /** When provided, routing is registered before publish so the resumed reply reaches the user. */
     private readonly registerRouting?: ResumeRoutingRegistrar,
+    /** The conversation's open tasks (#2742), shown to the resumed turn so it can close one. */
+    private readonly readConversationTasks?: (conversationId: string) => Promise<ConversationTask[]>,
   ) {}
 
   /** Subscribe to card_use.decided. Call once at startup. */
@@ -128,12 +131,24 @@ export class CardUseResumeSubscriber {
     // validation so skipped events stay replayable.
     this.markDispatched(event.id);
 
+    // The open tasks this conversation created (#2742): the resumed turn completes the checkout,
+    // so it must see them to close the task, as a live principal turn does. Best-effort.
+    let conversationTasks: ConversationTask[] = [];
+    if (this.readConversationTasks) {
+      try {
+        conversationTasks = await this.readConversationTasks(conversationId);
+      } catch (err) {
+        this.logger.error({ err, eventId: event.id, conversationId }, 'Failed to read the conversation\'s open tasks for the card-use resume — resuming without them');
+      }
+    }
+
     const task = createAgentTask({
       agentId,
       conversationId,
       channelId,
       senderId,
       content,
+      ...(conversationTasks.length > 0 && { conversationTasks }),
       // Curia telling the agent the decision, not something the principal said (#1892).
       syntheticTurn: true,
       metadata: { originator: routingOriginator },

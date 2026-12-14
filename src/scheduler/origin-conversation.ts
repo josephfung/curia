@@ -60,8 +60,10 @@ export const ORIGIN_CONVERSATION_NOTE =
   'was created. approvals lists the approvals raised there and how each ended: approved means ' +
   'the principal said yes, and an approved card use with card_filled true was used. ' +
   'list-pending-actions shows only pending approvals, so an approval missing from it may have ' +
-  'been approved and used, not lapsed. curia_replies are your own messages there, with the ' +
-  'actions each turn took. If they show the work is done (an order placed, a message sent), do ' +
+  'been approved and used, not lapsed. curia_replies are drafts of your own replies there ' +
+  '(one may not have been sent), with the actions each turn took. The evidence that work is done ' +
+  'is an approved approval that was used (card_filled true) or a recorded action; a reply alone ' +
+  'is not proof. If the evidence shows the work is done (an order placed, a message sent), do ' +
   'not redo it or ask for approval again: complete the task with a note saying so.';
 
 interface Options {

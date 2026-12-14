@@ -86,6 +86,20 @@ describe('CardUseResumeSubscriber', () => {
     expect(registerRouting).toHaveBeenCalledWith(task.id, expect.objectContaining({ channelId: 'email', conversationId: 'conv-1' }));
   });
 
+  it('attaches the conversation\'s open tasks to the resume task, and resumes without them if the read fails', async () => {
+    const { bus, published, emit } = makeFakeBus();
+    const open = [{ taskId: 't-1', title: 'Order from the bakery', status: 'waiting' }];
+    const read = vi.fn<(id: string) => Promise<typeof open>>().mockResolvedValueOnce(open).mockRejectedValueOnce(new Error('db down'));
+    new CardUseResumeSubscriber(bus, createSilentLogger(), undefined, read).start();
+    await emit(makeDecided());
+    await emit(makeDecided({ requestId: 'req-2' }));
+    const tasks = published.filter((p) => p.event.type === 'agent.task').map((p) => p.event as AgentTaskEvent);
+    expect(read).toHaveBeenCalledWith('conv-1');
+    expect(tasks).toHaveLength(2);
+    expect(tasks[0]!.payload.conversationTasks).toEqual(open);
+    expect(tasks[1]!.payload.conversationTasks).toBeUndefined();
+  });
+
   it('persists the task before the handler returns, then delivers it', async () => {
     const { emit, tasks, delivered } = setup();
     await emit(makeDecided());

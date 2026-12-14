@@ -192,6 +192,12 @@ describeIf('a task finished in a later turn of its conversation (#2742)', () => 
   it('keeps the task\'s own outcome in a busy conversation', async () => {
     const c = await createTrackedPurchase();
     await completePurchase(c);
+    // A checkout turn may record no action line (checkout tools have no describer), so its
+    // confirmation is a plain reply that the chatter below can push out of the cap.
+    await pool.query(
+      `INSERT INTO working_memory (conversation_id, agent_id, role, content) VALUES ($1, 'coordinator', 'assistant', 'Order confirmed: #8813.')`,
+      [c.conversationId],
+    );
     // Later chatter in the same thread: newer approvals and replies that took no action.
     for (let i = 0; i < MAX_ORIGIN_APPROVALS + 2; i++) {
       await pool.query(
@@ -207,8 +213,10 @@ describeIf('a task finished in a later turn of its conversation (#2742)', () => 
       );
     }
     const view = (await readTaskOriginConversation(pool, c.taskId, { timezone: 'UTC', outsider: false }))!;
-    // The reply that took an action stays, beside the latest replies.
+    // A reply that took an action stays, beside the latest replies. The plain confirmation
+    // falls out; the approval and card rows below are the evidence the wake relies on then.
     expect(view.curia_replies.map((r) => r.text)).toContain('Order\'s through: #8812. Pickup Saturday.');
+    expect(view.curia_replies.map((r) => r.text)).not.toContain('Order confirmed: #8813.');
     expect(view.curia_replies.length).toBeLessThanOrEqual(MAX_ORIGIN_REPLIES);
     expect(view.card_uses).toEqual([expect.objectContaining({ status: 'approved', card_filled: true })]);
     // Decided before all of them, the approved card use still leads the capped list.

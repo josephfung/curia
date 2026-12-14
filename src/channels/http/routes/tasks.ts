@@ -220,8 +220,9 @@ export async function taskRoutes(
         ? body.conversationId.trim()
         : null;
     // A conversation id is text ('signal:+1…', 'email:<thread>'), not a UUID (#2742).
-    if (conversationId && conversationId.length > MAX_CONVERSATION_ID_LENGTH) {
-      return reply.status(400).send({ error: `Invalid conversationId: at most ${MAX_CONVERSATION_ID_LENGTH} characters.` });
+    // PostgreSQL text rejects NUL, which would otherwise fail after a status change committed.
+    if (conversationId && (conversationId.length > MAX_CONVERSATION_ID_LENGTH || conversationId.includes('\u0000'))) {
+      return reply.status(400).send({ error: `Invalid conversationId: at most ${MAX_CONVERSATION_ID_LENGTH} characters, no NUL.` });
     }
 
     const intentAnchor = body.intentAnchor.trim();
@@ -423,8 +424,9 @@ export async function taskRoutes(
         ? null
         : row.conversation_id;
     // A conversation id is text ('signal:+1…', 'email:<thread>'), not a UUID (#2742).
-    if (conversationId && conversationId.length > MAX_CONVERSATION_ID_LENGTH) {
-      return reply.status(400).send({ error: `Invalid conversationId: at most ${MAX_CONVERSATION_ID_LENGTH} characters.` });
+    // PostgreSQL text rejects NUL, which would otherwise fail after a status change committed.
+    if (conversationId && (conversationId.length > MAX_CONVERSATION_ID_LENGTH || conversationId.includes('\u0000'))) {
+      return reply.status(400).send({ error: `Invalid conversationId: at most ${MAX_CONVERSATION_ID_LENGTH} characters, no NUL.` });
     }
 
     // Status transitions must go through TaskRepo: a direct UPDATE skips wake-up

@@ -96,6 +96,27 @@ describe('taskRoutes — PATCH /api/tasks/:id status', () => {
     expect(updateTask).toHaveBeenCalled();
   });
 
+  it('rejects a conversation id with a NUL before any status write', async () => {
+    const updateTask = vi.fn();
+    app = Fastify();
+    await app.register(taskRoutes, {
+      pool: pool(),
+      logger: createSilentLogger(),
+      webAppBootstrapSecret: SECRET,
+      contactService: {} as ContactService,
+      sessions: new Map(),
+      taskRepo: { updateTask },
+    });
+    const res = await app.inject({
+      method: 'PATCH',
+      url: `/api/tasks/${TASK_ID}`,
+      headers: AUTH,
+      payload: { status: 'cancelled', conversationId: 'signal:+1\u0000555' },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(updateTask).not.toHaveBeenCalled();
+  });
+
   it('returns 400 for a typed terminal-state error and 500 for other failures', async () => {
     const updateTask = vi.fn().mockRejectedValue(new TaskTerminalStateError('done'));
     app = Fastify();
