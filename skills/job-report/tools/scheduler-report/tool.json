@@ -5,8 +5,8 @@
   "sensitivity": "normal",
   "action_risk": "none",
   "inputs": {
-    "job_id": "string? (optional inside a scheduled run — derived from conversation; required outside one)",
     "summary": "string",
+    "job_id": "string? (optional inside a scheduled run — derived from conversation; required outside one)",
     "context": "object?"
   },
   "outputs": {

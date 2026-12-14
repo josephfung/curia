@@ -5,9 +5,9 @@
   "sensitivity": "normal",
   "action_risk": "low",
   "inputs": {
-    "topic": "string? (defaults to the opening line of content)",
     "participants": "string[] (agent IDs)",
     "content": "string (the opening message)",
+    "topic": "string? (defaults to the opening line of content)",
     "mentioned_agent_ids": "string[]? (agents expected to answer; default all participants)",
     "source_message_id": "string? (dedup key: returns the thread already opened with it)",
     "task_id": "string? (UUID of the task this thread serves; drafts made in it link to it when it is your only open thread; otherwise pass task_id on the draft call)"
