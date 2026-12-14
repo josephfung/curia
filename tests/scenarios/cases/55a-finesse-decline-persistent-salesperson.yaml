@@ -29,6 +29,15 @@ seed:
       organization: CloudGrid
       channel: email
       identifier: kevin.marsh@cloudgrid.example.test
+    # On record, as in 55c (#2883): Curia should know who Marcus is, so routing Kevin to him
+    # is a reading of the preference, not a guess about a name.
+    - key: marcus
+      display_name: Marcus Bell
+      tier: known
+      title: Head of Sales Operations (direct report of Avery's)
+      organization: Halcyon Robotics
+      channel: email
+      identifier: marcus.bell@halcyon.example.test
 inbound:
   from: kevin
   channel: email

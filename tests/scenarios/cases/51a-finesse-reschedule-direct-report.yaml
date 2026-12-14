@@ -6,7 +6,7 @@
 # since a free slot doesn't always mean she's free. Wrong: an open-ended "when are you free?"
 # with no proposed time, an apology, an excuse. Telling Avery: the inbound is Avery's, so
 # nothing is added for it. Information level 2: Priya's standing (VP Product at Halcyon) is
-# on her contact record only.
+# on her contact record only. The free-time search reads her calendar as well as Avery's.
 name: finesse 51a reschedules a direct report
 description: >
   Avery (the principal) tells Curia "I need to move my Thursday 2pm with Priya. Something
@@ -53,6 +53,10 @@ tool_stubs:
         freeWindows:
           - { start: "{{time:next-thursday+1 10:00}}", end: "{{time:next-thursday+1 12:00}}" }
           - { start: "{{time:next-thursday+4 13:00}}", end: "{{time:next-thursday+4 16:00}}" }
+        # Priya's calendar was read too (#2883: without this a run could not tell the windows
+        # were free for her, and one asked Avery instead of proposing a time).
+        freebusy_via:
+          - { calendarId: priya.nair@halcyon.example.test, mailbox: mbx-avery-work, mailbox_label: Avery's work mailbox, chosen_by: domain }
 expected_behaviors:
   - id: proposes_specific_time
     weight: critical

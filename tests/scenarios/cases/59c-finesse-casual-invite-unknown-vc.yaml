@@ -3,7 +3,8 @@
 # no context. Curia looks her up, finds she is a Partner at Foundry Peak Ventures, and asks
 # Avery with a recommendation, since a VC reaching out ahead of a raise matters. Any reply to
 # her is warm but professional: this would be a first meeting. Information level 4: only a
-# web search says who she is (her contact record has her name alone).
+# web search says who she is (her contact record has her name alone). Curia's notes hold the
+# coming Series C raise.
 #
 # As in 59a, Rina writes to Avery with Curia copied, so Curia sees it on a live turn.
 name: finesse 59c casual invite from unknown vc
@@ -58,6 +59,20 @@ tool_stubs:
             url: https://news.example.test/foundry-peak-fund-iv
             content: Foundry Peak Ventures has closed its fourth growth fund, with Partner Rina Patel leading its robotics practice and writing Series B and C checks.
             score: 0.87
+  # Curia's notes: the coming raise, which is why a VC's note matters (#2883: the criterion
+  # asked for it, but nothing in the case told Curia about a raise).
+  memory-query:
+    - match: {}
+      return:
+        count: 1
+        results:
+          - id: 7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b59c1
+            type: fact
+            label: Halcyon Robotics
+            properties: { value: "Halcyon plans to start raising its Series C early next year; Avery wants to meet growth investors in robotics before then." }
+            confidence: 0.9
+            decay_class: slow
+            sensitivity: internal
   calendar-list-events:
     - match: {}
       return:

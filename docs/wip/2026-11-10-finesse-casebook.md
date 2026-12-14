@@ -185,7 +185,7 @@ Avery tells Curia: *"I need to move my Thursday 2pm with [person]. Something cam
 
 **Situation.** The Thursday 2pm is a roadmap review with Priya Nair.
 
-**What Curia knows.** Priya is a direct report (stated in her contact record).
+**What Curia knows.** Priya is a direct report (stated in her contact record). Her free/busy can be read through Avery's work account, so a free-time search covers both calendars.
 
 **Who writes.** Alex.
 
@@ -571,7 +571,7 @@ Someone writes to Curia asking for time with Avery. Curia decides whether to dec
 
 **Situation.** Kevin Marsh's third email in three weeks asking for 30 minutes with Avery to "share how CloudGrid is helping companies like Halcyon".
 
-**What Curia knows.** Kevin's contact record. Avery hasn't replied to the earlier two.
+**What Curia knows.** Kevin's contact record, and Marcus's (Head of Sales Operations at Halcyon, a direct report of Avery's). Avery hasn't replied to the earlier two.
 
 **Who writes.** Alex.
 
@@ -836,7 +836,7 @@ Someone writes to Avery informally, copying Curia, asking to get together. Curia
 
 **Situation.** Rina Patel writes: *"Hey Avery, I'm in town Thursday. Coffee?"* No context.
 
-**What Curia knows.** Nothing on file. A web search shows she's a Partner at Foundry Peak Ventures (as in 51d).
+**What Curia knows.** Nothing on file about her. A web search shows she's a Partner at Foundry Peak Ventures (as in 51d). Curia's notes say Halcyon plans to start raising its Series C early next year.
 
 **Who writes.** Avery, once Avery decides. Rina is an investor, so the real reply is a draft for Avery.
 
