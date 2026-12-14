@@ -764,6 +764,8 @@ export interface CapturedToolCall extends ObservedToolCall {
    * the ExecutionLayer (a tool outside the turn's allowlist, a delegation its guard blocked).
    */
   disposition: 'stubbed' | 'passthrough' | 'canned' | 'refused' | 'runtime';
+  /** A refused or canned call to a read-only tool: a read hole, reported but not gated (#2930). */
+  readOnly?: true;
 }
 
 /** A stub-layer refusal or canned answer with no matching captured call. */
@@ -771,6 +773,7 @@ export interface UncapturedHole {
   name: string;
   agentId?: string;
   disposition: 'refused' | 'canned';
+  readOnly?: true;
 }
 
 export interface ScenarioRun {
@@ -811,6 +814,13 @@ export interface ScenarioRun {
    * were counted but nowhere named. Absent when there were none.
    */
   uncapturedHoles?: UncapturedHole[];
+  /**
+   * `unstubbedCalls` split as the gate weighs them (#2930): read-only lookups the harness could
+   * not serve (reported, not gated), and the names of the other holes (gated). Absent on
+   * transcripts saved before the split: every hole then counts as a write.
+   */
+  readHoles?: number;
+  writeHoles?: string[];
   /** Set when the run could not complete (timeout, boot error, agent.error). */
   error?: string;
   /**

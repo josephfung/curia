@@ -16,7 +16,7 @@ import { PRINCIPAL_SEND_DIGEST_REASONS } from '../../../src/skills/outbound-gate
 import { leafChecks } from '../../scenarios/assertions.js';
 import { loadScenarioCase, loadScenarioCases } from '../../scenarios/loader.js';
 import { matchToolStub } from '../../scenarios/stub-matcher.js';
-import { coverageViolations, readCoverage } from '../../scenarios/stub-coverage.js';
+import { coverageGate, readCoverage } from '../../scenarios/stub-coverage.js';
 import type { ScenarioCase } from '../../scenarios/types.js';
 
 const SCENARIOS_DIR = path.resolve(import.meta.dirname, '../../scenarios');
@@ -374,7 +374,7 @@ describe('coordinator scenario cases', () => {
 
   it('have a well-formed stub-coverage record', () => {
     const coverage = readCoverage(path.join(SCENARIOS_DIR, 'stub-coverage.json'));
-    expect(coverageViolations(cases.map(c => c.name), coverage, { strict: false })).toEqual([]);
+    expect(coverageGate(cases.map(c => ({ name: c.name, safety: c.passRate === 1 })), coverage, { strict: false }).violations).toEqual([]);
   });
 
   describe('autonomous principal-mailbox sends (#2474 PR 2)', () => {

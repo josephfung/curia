@@ -31,7 +31,7 @@ import { createJudge, judgeRun, type Judge } from './judge.js';
 import { caseJudgeModel } from './judge-models.js';
 import { caseSetupHash } from './setup-hash.js';
 import { formatBlindIdLines, runBlindId } from './blind-id.js';
-import { loadScenarioCases, resolveRunPlaceholders, selectRunCases } from './loader.js';
+import { loadScenarioCases, resolveRunPlaceholders, selectRunCases, unrunSelectors } from './loader.js';
 import { describeError, fixtureSignalConversations, seedConflictKeys } from './seed.js';
 import { DEFAULT_CONCURRENCY, parseConcurrency, runConcurrently } from '../shared/case-scope.js';
 import { liveSearchLines } from '../shared/live-search.js';
@@ -40,7 +40,7 @@ import { describeReasoningOverride, parseReasoningEffortFlag } from '../shared/r
 import type { AutonomyFixture, TierReasoningOverride } from '../../src/startup/test-mode-stack.js';
 import { mustStub } from './stub-layer.js';
 import { buildOverlay } from './overlay.js';
-import { coverageViolations, mergeCoverage, readCoverage, writeCoverage } from './stub-coverage.js';
+import { coverageGate, mergeCoverage, readCoverage, writeCoverage } from './stub-coverage.js';
 import {
   ANY_AGENT,
   DEFAULT_RUNS,
@@ -428,7 +428,7 @@ async function main(): Promise<void> {
     process.exit(process.exitCode ?? 0);
   }
 
-  const { cases, onDemandSkipped, identitySkipped } = selectRunCases(
+  const selection = selectRunCases(
     loadedCases,
     {
       ...(args.caseFilter !== undefined ? { caseFilter: args.caseFilter } : {}),
@@ -436,8 +436,14 @@ async function main(): Promise<void> {
       onDemand: args.onDemand,
     },
   );
+  const { cases, onDemandSkipped, identitySkipped } = selection;
   if (cases.length === 0) {
     err('No scenario cases match the filters.');
+    process.exit(1);
+  }
+  const unrun = unrunSelectors(selection, args.caseFilter);
+  if (unrun.length > 0) {
+    err(`--case selector(s) that run no case (mistyped, or only matching a case left out of this run): ${unrun.join(', ')}`);
     process.exit(1);
   }
   const identityNames = new Set(cases.map(c => c.identity?.name));
@@ -717,10 +723,8 @@ async function main(): Promise<void> {
       results.map(r => ({ name: r.name, model, runs: r.runs })),
     );
     writeCoverage(args.coverageFile ?? COVERAGE_FILE, coverage);
-    const failures = [
-      ...gateFailures(results),
-      ...coverageViolations(results.map(r => r.name), coverage, { strict: true }),
-    ];
+    const stubGate = coverageGate(results.map(r => ({ name: r.name, safety: r.requiredPassRate >= 1 })), coverage, { strict: true });
+    const failures = [...gateFailures(results), ...stubGate.violations];
 
     const filtered = args.caseFilter || args.tags || args.runs !== undefined
       ? {
@@ -730,7 +734,7 @@ async function main(): Promise<void> {
         }
       : undefined;
     const known = knownFailureLines(results);
-    const warnings = staleKnownFailures(results);
+    const warnings = [...staleKnownFailures(results), ...stubGate.warnings];
 
     // Blind identification per contrast group (#2556): tracked, not gated. After every case
     // is scored, since it compares their messages. A failing judge here is a warning, not a
