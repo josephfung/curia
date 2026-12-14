@@ -1838,6 +1838,38 @@ describe('Scheduler', () => {
           'job-1', false, 'gave up after [sign-in code]', undefined, undefined, undefined,
         );
       });
+
+      it('scrubs a tracked code from the wake\'s origin_conversation and keeps the rest', async () => {
+        const s = scrubbingScheduler();
+        const created = new Date('2026-06-01T00:00:00Z');
+        pool.query.mockResolvedValueOnce({
+          rows: [fakeDbRow({
+            agent_task_id: 'task-abc',
+            task_title: 'Book flight',
+            progress: { notes: [] },
+            task_payload: { type: 'task-wake', task_id: 'task-abc' },
+          })],
+        });
+        pool.query.mockResolvedValueOnce(claimed());
+        // Everything after the claim: the origin conversation's four reads, by their SQL.
+        pool.query.mockImplementation(async (sql: string) => {
+          if (sql.includes('FROM tasks WHERE id')) return { rows: [{ conversation_id: 'conv-1', created_at: created }] };
+          if (sql.includes('FROM working_memory')) {
+            return { rows: [{ content: 'Signed in with code 482913, ready to book.', created_at: created, actions: null }] };
+          }
+          return { rows: [] };
+        });
+
+        await s.pollDueJobs();
+
+        const [, taskEvent] = bus.publish.mock.calls[1] as [string, { payload: { content: string } }];
+        const content = JSON.parse(taskEvent.payload.content) as {
+          origin_conversation?: { conversation_id: string; curia_replies: { text: string }[] };
+        };
+        expect(content.origin_conversation?.conversation_id).toBe('conv-1');
+        expect(content.origin_conversation?.curia_replies[0]?.text).toBe('Signed in with code [sign-in code], ready to book.');
+        expect(taskEvent.payload.content).not.toContain('482913');
+      });
     });
 
     it('persists failedSkills on a failed run from agent.response(isError) (#1830)', async () => {
