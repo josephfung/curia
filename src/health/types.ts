@@ -68,7 +68,7 @@ export interface HealthResponse {
    * Machine-readable reasons behind a check, keyed by check name. Optional and absent
    * when there is nothing to say. Kept out of `checks` so consumers that iterate
    * `Object.entries(checks)` as pass/fail pills never see it. A reason can accompany an
-   * `ok` check (a deprecation notice).
+   * `ok` check (a drift finding such as `weights_shifted`).
    */
   details?: {
     knowledge_graph?: KnowledgeGraphReason;

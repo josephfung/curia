@@ -82,20 +82,12 @@ describe('resolveEmbedding', () => {
     embeddingBaseUrl: undefined,
     embeddingModel: undefined,
     embeddingApiKey: undefined,
-    openaiApiKey: undefined,
     embeddingModelDir: MODEL_DIR,
   };
+  // Config carries openai_api_key for image-generate; resolution must not read it (#2628).
+  const withOpenAIKey = { ...nothingSet, openaiApiKey: 'sk-vault' };
   const empty: StoredEmbeddingState = { stamps: [] };
   const storedOpenAI: StoredEmbeddingState = { stamps: ['text-embedding-3-small'] };
-  const OPENAI_COMPAT: EmbeddingResolution = {
-    ok: true,
-    source: {
-      kind: 'endpoint',
-      endpoint: { baseUrl: 'https://api.openai.com/v1', model: 'text-embedding-3-small', apiKey: 'sk-vault' },
-    },
-    profile: OPENAI_TEXT_EMBEDDING_3_SMALL,
-    deprecation: 'implicit_openai',
-  };
   const BUNDLED: EmbeddingResolution = {
     ok: true,
     source: { kind: 'bundled', modelDir: MODEL_DIR },
@@ -119,14 +111,9 @@ describe('resolveEmbedding', () => {
     });
   });
 
-  it('treats OpenAI as an ordinary endpoint: embedding_api_key, never openai_api_key, and no deprecation', () => {
+  it('treats OpenAI as an ordinary endpoint: embedding_api_key, never openai_api_key', () => {
     const resolution = resolveEmbedding(
-      {
-        ...nothingSet,
-        embeddingBaseUrl: 'https://api.openai.com/v1',
-        embeddingModel: 'text-embedding-3-small',
-        openaiApiKey: 'sk-vault',
-      },
+      { ...withOpenAIKey, embeddingBaseUrl: 'https://api.openai.com/v1', embeddingModel: 'text-embedding-3-small' },
       undefined,
       storedOpenAI,
     );
@@ -143,52 +130,41 @@ describe('resolveEmbedding', () => {
     expect(describeEmbeddingUnavailable(resolution)).toContain('EMBEDDING_MODEL');
   });
 
-  it('defaults to the bundled model on an empty graph', () => {
+  it('defaults to the bundled model on an empty graph, OpenAI key or not', () => {
     expect(resolveEmbedding(nothingSet, undefined, empty)).toEqual(BUNDLED);
+    expect(resolveEmbedding(withOpenAIKey, undefined, empty)).toEqual(BUNDLED);
   });
 
-  it('defaults to the bundled model on an empty graph even with an OpenAI key in the vault', () => {
-    expect(resolveEmbedding({ ...nothingSet, openaiApiKey: 'sk-vault' }, undefined, empty)).toEqual(BUNDLED);
-  });
-
-  it('keeps an install whose graph holds OpenAI vectors on OpenAI, deprecated', () => {
-    expect(resolveEmbedding({ ...nothingSet, openaiApiKey: 'sk-vault' }, undefined, storedOpenAI)).toEqual(OPENAI_COMPAT);
-  });
-
-  it('applies the compatibility rule when EMBEDDING_MODEL names OpenAI without a base URL', () => {
-    expect(resolveEmbedding(
-      { ...nothingSet, embeddingModel: 'text-embedding-3-small', openaiApiKey: 'sk-vault' },
-      undefined,
-      storedOpenAI,
-    )).toEqual(OPENAI_COMPAT);
-  });
-
-  it('turns the knowledge graph off when the compatibility rule applies but the vault has no OpenAI key', () => {
-    const resolution = failure(resolveEmbedding(nothingSet, undefined, storedOpenAI));
-    expect(resolution).toEqual({ ok: false, reason: 'implicit_openai_without_key' });
+  it('turns the knowledge graph off for a graph from the old implicit OpenAI default, naming both ways forward (#2628)', () => {
+    const resolution = failure(resolveEmbedding(withOpenAIKey, undefined, storedOpenAI));
+    expect(resolution).toEqual({ ok: false, reason: 'stored_model_without_endpoint', storedModel: 'text-embedding-3-small' });
     const message = describeEmbeddingUnavailable(resolution);
-    expect(message).toContain('openai_api_key');
-    expect(message).toContain('EMBEDDING_BASE_URL=https://api.openai.com/v1');
+    expect(message).toContain(
+      'configure OpenAI explicitly (EMBEDDING_BASE_URL=https://api.openai.com/v1, EMBEDDING_MODEL=text-embedding-3-small ' +
+      'and the key in the vault as embedding_api_key) (no re-embed needed)',
+    );
+    expect(message).toContain('set EMBEDDING_MODEL=all-MiniLM-L6-v2 and run pnpm reembed:kg');
   });
 
-  it('counts an unfinished re-embed toward OpenAI as OpenAI vectors', () => {
-    expect(resolveEmbedding(
-      { ...nothingSet, openaiApiKey: 'sk-vault' },
-      undefined,
-      { stamps: [], openRunTarget: 'text-embedding-3-small' },
-    )).toEqual(OPENAI_COMPAT);
+  it('turns the knowledge graph off when EMBEDDING_MODEL names OpenAI without a base URL, naming the explicit config', () => {
+    for (const stored of [empty, storedOpenAI]) {
+      const resolution = failure(resolveEmbedding({ ...withOpenAIKey, embeddingModel: 'text-embedding-3-small' }, undefined, stored));
+      expect(resolution).toEqual({ ok: false, reason: 'non_bundled_model_without_base_url', model: 'text-embedding-3-small' });
+      expect(describeEmbeddingUnavailable(resolution)).toContain('EMBEDDING_BASE_URL=https://api.openai.com/v1');
+    }
   });
 
   it('never switches a graph holding another model\'s vectors to the bundled model (Review Focus 1)', () => {
-    const resolution = failure(resolveEmbedding(
-      { ...nothingSet, openaiApiKey: 'sk-vault' },
-      undefined,
-      { stamps: ['Qwen3-Embedding-4B'] },
-    ));
+    const resolution = failure(resolveEmbedding(nothingSet, undefined, { stamps: ['Qwen3-Embedding-4B'] }));
     expect(resolution).toEqual({ ok: false, reason: 'stored_model_without_endpoint', storedModel: 'Qwen3-Embedding-4B' });
     const message = describeEmbeddingUnavailable(resolution);
-    expect(message).toContain('restore EMBEDDING_BASE_URL/EMBEDDING_MODEL for Qwen3-Embedding-4B');
+    expect(message).toContain('set EMBEDDING_BASE_URL and EMBEDDING_MODEL for the server that runs Qwen3-Embedding-4B');
     expect(message).toContain('set EMBEDDING_MODEL=all-MiniLM-L6-v2 and run pnpm reembed:kg');
+  });
+
+  it('names the same model for a mixed graph on every boot', () => {
+    expect(resolveEmbedding(nothingSet, undefined, { stamps: ['text-embedding-3-small', 'Qwen3-Embedding-4B'] }))
+      .toMatchObject({ reason: 'stored_model_without_endpoint', storedModel: 'Qwen3-Embedding-4B' });
   });
 
   it('reads a stamp with a document-prefix hash as its model', () => {
@@ -201,16 +177,12 @@ describe('resolveEmbedding', () => {
   });
 
   it('counts an unfinished re-embed toward another model, so a cleared graph never looks fresh', () => {
-    expect(resolveEmbedding(nothingSet, undefined, { stamps: [], openRunTarget: 'Qwen3-Embedding-4B' }))
-      .toMatchObject({ ok: false, reason: 'stored_model_without_endpoint', storedModel: 'Qwen3-Embedding-4B' });
+    expect(resolveEmbedding(nothingSet, undefined, { stamps: [], openRunTarget: 'text-embedding-3-small' }))
+      .toMatchObject({ ok: false, reason: 'stored_model_without_endpoint', storedModel: 'text-embedding-3-small' });
   });
 
   it('takes EMBEDDING_MODEL naming the bundled model as the switch signal, whatever the graph holds', () => {
-    expect(resolveEmbedding(
-      { ...nothingSet, embeddingModel: 'all-MiniLM-L6-v2', openaiApiKey: 'sk-vault' },
-      undefined,
-      storedOpenAI,
-    )).toEqual(BUNDLED);
+    expect(resolveEmbedding({ ...nothingSet, embeddingModel: 'all-MiniLM-L6-v2' }, undefined, storedOpenAI)).toEqual(BUNDLED);
   });
 
   it('turns the knowledge graph off for a non-bundled model without a base URL', () => {
@@ -219,20 +191,8 @@ describe('resolveEmbedding', () => {
     expect(describeEmbeddingUnavailable(resolution)).toContain('a non-bundled model needs EMBEDDING_BASE_URL');
   });
 
-  it('does not take the compatibility rule on an empty graph when EMBEDDING_MODEL names OpenAI', () => {
-    expect(resolveEmbedding(
-      { ...nothingSet, embeddingModel: 'text-embedding-3-small', openaiApiKey: 'sk-vault' },
-      undefined,
-      empty,
-    )).toEqual({ ok: false, reason: 'non_bundled_model_without_base_url', model: 'text-embedding-3-small' });
-  });
-
   it('keeps a graph of bundled vectors on the bundled model', () => {
-    expect(resolveEmbedding(
-      { ...nothingSet, openaiApiKey: 'sk-vault' },
-      undefined,
-      { stamps: ['all-MiniLM-L6-v2#weights:afdb6f1a0e45'] },
-    )).toEqual(BUNDLED);
+    expect(resolveEmbedding(nothingSet, undefined, { stamps: ['all-MiniLM-L6-v2#weights:afdb6f1a0e45'] })).toEqual(BUNDLED);
   });
 
   it('serves MiniLM through an endpoint with its thresholds and pooling but no weights hash (design §3)', () => {

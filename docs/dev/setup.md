@@ -314,10 +314,7 @@ SEED_VAULT_ONLY=embedding_api_key EMBEDDING_API_KEY=... pnpm run seed-vault
 ```
 
 For OpenAI, use `EMBEDDING_BASE_URL=https://api.openai.com/v1`,
-`EMBEDDING_MODEL=text-embedding-3-small`, and the OpenAI key as `embedding_api_key`. A
-database whose graph already holds `text-embedding-3-small` vectors keeps using OpenAI with
-`openai_api_key` and no variables, but that path is deprecated (#2628); see
-[configuration.md](configuration.md#embedding-source).
+`EMBEDDING_MODEL=text-embedding-3-small`, and the OpenAI key as `embedding_api_key`.
 
 Set `EMBEDDING_MODEL` even when the server ignores the field, because Curia picks the profile by that name. The model needs a profile: `text-embedding-3-small`, `Qwen3-Embedding-4B` and `all-MiniLM-L6-v2` are built in, and [`embedding.profiles`](configuration.md#embeddingprofiles) adds others. Restart Curia after a change. On a fresh database the first boot sizes the vector column to the profile. To switch models later on a graph that already holds vectors, stop Curia and run `pnpm reembed:kg` once (ADR-051). To switch back to the bundled model, unset `EMBEDDING_BASE_URL` and set `EMBEDDING_MODEL=all-MiniLM-L6-v2` before re-embedding; the explicit name is the switch signal.
 

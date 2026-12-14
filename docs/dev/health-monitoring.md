@@ -108,8 +108,7 @@ so `fail` degrades the status, including during an operator's own `pnpm reembed:
 | `no_model` | `fail` | `EMBEDDING_BASE_URL` is set but `EMBEDDING_MODEL` is not. Set it. |
 | `no_profile` | `fail` | The model has no embedding profile. Add one under `embedding.profiles`. |
 | `non_bundled_model_without_base_url` | `fail` | `EMBEDDING_MODEL` names a model other than the bundled one, with no `EMBEDDING_BASE_URL`. Set the base URL, or unset the model. |
-| `stored_model_without_endpoint` | `fail` | The graph holds another model's vectors and no endpoint is configured for it. Restore its endpoint settings, or set `EMBEDDING_MODEL=all-MiniLM-L6-v2` and run `pnpm reembed:kg`. |
-| `implicit_openai_without_key` | `fail` | The graph holds `text-embedding-3-small` vectors from the old implicit default, and the vault has no `openai_api_key`. Configure OpenAI explicitly, or switch to the bundled model. |
+| `stored_model_without_endpoint` | `fail` | The graph holds another model's vectors and no endpoint is configured for it. Restore its endpoint settings (no re-embed needed), or set `EMBEDDING_MODEL=all-MiniLM-L6-v2` and run `pnpm reembed:kg`. An install from before v0.46.0 that ran OpenAI with no embedding variables lands here: configure OpenAI explicitly (`EMBEDDING_BASE_URL=https://api.openai.com/v1`, `EMBEDDING_MODEL=text-embedding-3-small`, key as `embedding_api_key`). |
 | `bundled_weights_missing` | `fail` | The bundled model's files are not in `EMBEDDING_MODEL_DIR`. Run `pnpm fetch:embedder` (source checkout). |
 | `bundled_load_failed` | `fail` | The files are there but would not load (corrupt file, native runtime failure). |
 | `width_mismatch` | `fail` | The column width differs from the profile and the table holds vectors. Run `pnpm reembed:kg`. |
@@ -117,7 +116,6 @@ so `fail` degrades the status, including during an operator's own `pnpm reembed:
 | `reembed_in_progress` | `fail` | `pnpm reembed:kg` holds the instance lock, or an interrupted run is still open. Finish the run, then restart Curia. |
 | `schema_check_failed` | `fail` | The boot schema check itself errored. See the boot log. |
 | `weights_changed` | `fail` | An endpoint now serves different weights under the same model name (the median sampled cosine is below 0.9, or the vectors have another width). Run `pnpm reembed:kg --force`. Found at boot it keeps entity memory off; found by a later canary, entity memory keeps running but health fails. |
-| `implicit_openai_deprecated` | `ok` | Embeddings use OpenAI through the deprecated implicit default (#2628). Configure OpenAI explicitly (no re-embed) or switch to the bundled model. |
 | `weights_shifted` | `ok` | An endpoint's weights shifted under the same name, e.g. re-quantised (a sampled cosine below 0.995 with the median at or above 0.9). Entity memory stays on. A sampled row below 0.9 is logged at warn by id: usually a row whose vector no longer matches its label. Re-embed with `pnpm reembed:kg --force`; it is never cleared silently. |
 | `drift_unchecked` | `ok` | The drift check could not reach the endpoint. It retries on the canary schedule. |
 
