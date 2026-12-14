@@ -150,7 +150,7 @@ import {
 import { buildRateLimitSourceKey } from '../memory/rate-limit-key.js';
 import type { AgentRegistry } from './agent-registry.js';
 import { encodeResumeToken } from './resume-token.js';
-import { servedTaskId } from '../db/task-refs.js';
+import { SERVES_TASK_ID_KEY, servedTaskId } from '../db/task-refs.js';
 import {
   addPrincipalNoteToReviewTask,
   DelegationGuard,
@@ -3310,7 +3310,7 @@ export class AgentRuntime {
             channelId: taskEvent.payload.channelId,
             conversationId,
             parentEventId: invokeEvent.id,
-            taskMetadata: taskEvent.payload.metadata,
+            taskMetadata: this.metadataForTools(taskEvent.payload.metadata, ambientBullpenThreads),
             // Large outputs are saved and pointed at only when this agent can read them back (#2877).
             canReadSavedOutputs: hasDocRead || (!toolAllowlist && this.canLoadDocumentsBundle()),
             // A save the agent cannot read back yet gets doc-read before the model sees the pointer.
@@ -4467,6 +4467,28 @@ export class AgentRuntime {
         );
       }
     }
+  }
+
+  /**
+   * The task metadata a tool call sees (#2969). The carried task id (`servesTaskId`) belongs to
+   * this turn's one piece of work. When the Bullpen block injected into the turn holds a thread
+   * other than the turn's own, a draft could be for that one, so the id is withheld and drafts
+   * link only through an explicit `task_id`. Decided per call from what the model was shown,
+   * since the block is refreshed every round and a consult can arrive after the turn started.
+   */
+  private metadataForTools(
+    metadata: Record<string, unknown> | undefined,
+    ambient: ReadonlyMap<string, unknown>,
+  ): Record<string, unknown> | undefined {
+    if (!metadata || servedTaskId(metadata) === undefined) return metadata;
+    const ownThreadId = typeof metadata['threadId'] === 'string' ? metadata['threadId'] : undefined;
+    for (const threadId of ambient.keys()) {
+      if (threadId !== ownThreadId) {
+        const { [SERVES_TASK_ID_KEY]: _withheld, ...rest } = metadata;
+        return rest;
+      }
+    }
+    return metadata;
   }
 
   /**
