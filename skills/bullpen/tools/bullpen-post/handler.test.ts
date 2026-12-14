@@ -50,6 +50,23 @@ describe('bullpen-post', () => {
     expect(ctx.bus!.publish).not.toHaveBeenCalled();
   });
 
+  // #2969: the dispatcher reads the thread's task id onto every wake.
+  it('stores task_id on the thread', async () => {
+    const taskId = '00000000-0000-4000-8000-0000000000aa';
+    const ctx = makeCtx({ participants: ['ceo-inbox'], content: 'Draft the reply to the provider', task_id: taskId });
+    const data = dataOf(await handler.execute(ctx));
+    const stored = await ctx.bullpenService!.getThread(data.thread_id as string);
+    expect(stored?.thread.taskId).toBe(taskId);
+  });
+
+  it('rejects a malformed task_id and posts nothing', async () => {
+    const ctx = makeCtx({ participants: ['ceo-inbox'], content: 'Draft the reply', task_id: 'task-1' });
+    const openThread = vi.spyOn(ctx.bullpenService!, 'openThread');
+    expect(errorOf(await handler.execute(ctx))).toContain('Nothing was posted');
+    expect(openThread).not.toHaveBeenCalled();
+    expect(ctx.bus!.publish).not.toHaveBeenCalled();
+  });
+
   it('defaults mentionedAgentIds to all participants when omitted', async () => {
     const ctx = makeCtx({
       topic: 'Broadcast',

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { CeoInboxSendDraftHandler, SEND_DEADLINE_RESERVE_MS, SEND_OUTCOME_UNKNOWN } from './handler.js';
 import { stubPrincipalMailboxes } from '../../../_shared/principal-mailboxes-test-helpers.js';
+import { linkDraftToTask, readDraftTaskId } from '../../../_shared/draft-task-link.js';
 import type { ToolContext } from '../../../../src/skills/types.js';
 import {
   PRINCIPAL_SEND_REFUSALS,
@@ -210,6 +211,32 @@ describe('CeoInboxSendDraftHandler — limit cue (#2475 R47)', () => {
 });
 
 describe('CeoInboxSendDraftHandler open tasks (#2920)', () => {
+  // #2969: a draft made in a consult that carries the coordinator's task links to it, so
+  // sending that draft reports the task. The draft tools call these two helpers.
+  it('reports the task a delegation or consult carried into the draft', async () => {
+    const taskId = '00000000-0000-4000-8000-0000000000cc';
+    const coordinatorTask = { id: taskId, title: 'Book the call', owner: 'coordinator', status: 'waiting', progress: { notes: [] }, refs: [] as Array<{ kind: string; id: string }> };
+    const taskRepo = {
+      addRefs: vi.fn(async (id: string, refs: Array<{ kind: string; id: string }>) => {
+        if (id !== taskId) return false;
+        coordinatorTask.refs.push(...refs);
+        return true;
+      }),
+      listTasks: vi.fn(async ({ ref }: { ref: { kind: string; id: string } }) =>
+        (coordinatorTask.refs.some((r) => r.kind === ref.kind && r.id === ref.id) ? [coordinatorTask] : [])),
+    } as unknown as ToolContext['taskRepo'];
+
+    const consultCtx = buildCtx({ input: {}, taskMetadata: { servesTaskId: taskId }, taskRepo });
+    const link = readDraftTaskId(consultCtx.input, consultCtx.taskMetadata);
+    if ('error' in link) throw new Error(link.error);
+    const drafted = await linkDraftToTask(consultCtx, { success: true, data: { draft_id: 'draft-1' } }, link.taskId, { threadId: 't-1' });
+    expect(drafted).toMatchObject({ data: { task_linked: true } });
+
+    const { gateway } = gatewayReturning({ success: true, messageId: 'm-1', threadId: 't-1', to: ['a@example.com'], subject: 'Re: Call' });
+    const result = await new CeoInboxSendDraftHandler().execute(buildCtx({ outboundGateway: gateway, taskRepo }));
+    expect(result).toMatchObject({ success: true, data: { open_tasks: [{ task_id: taskId, title: 'Book the call' }] } });
+  });
+
   it('reports another agent\'s open task that references the sent draft\'s thread', async () => {
     const { gateway } = gatewayReturning({ success: true, messageId: 'm-1', threadId: 't-9', to: ['a@example.com'], subject: 'Re: Call' });
     const coordinatorTask = { id: 'task-c', title: 'Book the call', owner: 'ceo', status: 'waiting', progress: { notes: [] }, refs: [{ kind: 'thread', id: 't-9' }] };

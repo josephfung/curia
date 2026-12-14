@@ -15,6 +15,15 @@ describe('resume-token', () => {
     expect(decoded).toEqual({ v: RESUME_TOKEN_VERSION, agent: 'research-analyst', original_task: 'do X', context: 'progress so far' });
   });
 
+  // #2969: a resumed delegation keeps the task it serves.
+  it('carries the served task id when it is a UUID, and drops a mangled one', () => {
+    const taskId = '00000000-0000-4000-8000-0000000000aa';
+    expect(decodeResumeToken(encodeResumeToken({ agent: 'a', originalTask: 'x', context: 'y', servesTaskId: taskId }))?.serves_task_id)
+      .toBe(taskId);
+    const mangled = Buffer.from(JSON.stringify({ v: 1, agent: 'a', original_task: 'x', context: 'y', serves_task_id: 'task-1' })).toString('base64');
+    expect(decodeResumeToken(mangled)).not.toHaveProperty('serves_task_id');
+  });
+
   it('truncates over-budget fields with an ellipsis', () => {
     const token = encodeResumeToken({
       agent: 'a',

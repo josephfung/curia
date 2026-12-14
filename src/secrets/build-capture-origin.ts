@@ -7,6 +7,7 @@
 // specialist. This helper holds NO secret material: only routing, names, and an NL intent.
 
 import { encodeResumeToken } from '../agents/resume-token.js';
+import { servedTaskId } from '../db/task-refs.js';
 import type { CaptureOrigin } from './secret-capture-service.js';
 import type { ToolContext } from '../skills/types.js';
 
@@ -54,6 +55,7 @@ export function buildCaptureOrigin(ctx: ToolContext, resumeIntent: string): Capt
         agent: ctx.agentId,
         originalTask: delegationOrigin.originalTask ?? resumeIntent,
         context: resumeIntent,
+        servesTaskId: servedTaskId(ctx.taskMetadata),
       }),
     };
   }

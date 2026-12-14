@@ -270,6 +270,13 @@ describe('Dispatcher outreach link (#2312)', () => {
     expect(h.updateTask).not.toHaveBeenCalled();
   });
 
+  // #2969: only delegate and the Bullpen dispatcher say which task a turn's drafts serve.
+  it('strips a channel-supplied servesTaskId', async () => {
+    const h = harness({ match: async () => null });
+    await sendEmail(h, { metadata: { servesTaskId: TASK_ID } });
+    expect(h.tasks[0]!.payload.metadata?.['servesTaskId']).toBeUndefined();
+  });
+
   // #2615: the send review follows a rewrite's audit chain for evidence; only the dispatcher's
   // rewrite scheduling may mark a turn as one.
   it('strips a channel-supplied content-block rewrite flag', async () => {

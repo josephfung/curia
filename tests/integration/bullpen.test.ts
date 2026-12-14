@@ -37,6 +37,16 @@ describeIf('BullpenService integration (Postgres)', () => {
     await pool.end();
   });
 
+  // #2969: the dispatcher reads the task a thread serves from the stored row.
+  it('persists the task a thread serves', async () => {
+    const taskId = randomUUID();
+    const { thread } = await service.openThread(
+      `${runId} — Task thread`, 'coordinator', ['coordinator', 'ceo-inbox'], 'Draft it', ['ceo-inbox'],
+      undefined, undefined, taskId,
+    );
+    expect((await service.getThread(thread.id))?.thread.taskId).toBe(taskId);
+  });
+
   it('opens a thread and persists to Postgres', async () => {
     const { thread, message } = await service.openThread(
       `${runId} — Integration test thread`,
