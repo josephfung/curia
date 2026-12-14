@@ -55,6 +55,8 @@ describe('seededMailboxRead', () => {
     ['an operator it cannot apply', 'ceo-inbox-search', { query: 'has:attachment' }],
     ['an OR query', 'ceo-inbox-search', { query: 'jo OR sam' }],
     ['a grouped operator value', 'ceo-inbox-search', { query: 'from:(jo)' }],
+    ['a brace group', 'ceo-inbox-search', { query: '{from:jo from:sam}' }],
+    ['a plus term', 'ceo-inbox-search', { query: '+jo' }],
     ['a folder the seed files nothing in', 'ceo-inbox-list', { folder: 'IMPORTANT' }],
     ['a page token', 'ceo-inbox-list', { page_token: 'x' }],
     ['a triage listing', 'ceo-inbox-list', { triage: true }],
