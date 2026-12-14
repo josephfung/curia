@@ -2149,8 +2149,8 @@ export class AgentRuntime {
     // bullpen ack ("@meeting-debrief Noted…") on the principal's Signal. Bullpen
     // mentions are already delivered in-thread by the dedicated Bullpen dispatch
     // path, so ambient injection into a scheduler task is both redundant and
-    // unsafe. Interactive channel conversations and bullpen-origin tasks
-    // (channelId 'bullpen') keep the tier.
+    // unsafe. Interactive channel conversations keep the tier; bullpen-origin tasks
+    // (channelId 'bullpen') keep it for their own thread only (below).
     const suppressAmbientBullpen = taskEvent.payload.channelId === 'scheduler';
     if (suppressAmbientBullpen) {
       // Observability parity with the adjacent system-channel sender-context skip
@@ -2167,12 +2167,17 @@ export class AgentRuntime {
     // priority order — and placed after history on the wire (#2774).
     // Refreshed before every chatWithRetry call so the model sees current thread
     // state, not a stale snapshot from the start of the task (#213).
+    // A bullpen wake for thread X sees only X (#2858). Every other pending thread got its
+    // own wake from BullpenDispatcher; shown here too, two concurrent wakes each acted on
+    // both threads and the principal got every message twice.
+    const ambientBullpenOnlyThreadId = taskEvent.payload.channelId === 'bullpen' ? wokeBullpenThreadId : undefined;
     if (!suppressAmbientBullpen) {
       await this.refreshBullpenContext(
         perTurnSystemMessages,
         perTurnSystemMessages.length,
         agentId,
         ambientBullpenThreads,
+        ambientBullpenOnlyThreadId,
       );
     }
 
@@ -2944,6 +2949,7 @@ export class AgentRuntime {
                 bullpenInsertAt,
                 agentId,
                 ambientBullpenThreads,
+                ambientBullpenOnlyThreadId,
               );
             }
             maybeAppendCheckpointBudgetNudge(workingMessages);
@@ -4516,6 +4522,8 @@ export class AgentRuntime {
     // Threads actually inserted into context. Completion decides which of these to
     // watermark (#1901); a budget drop clears the map so an unseen block is not stamped.
     ambient?: Map<string, BullpenWatermarkThread>,
+    // Set on a bullpen wake: show only that thread (#2858).
+    onlyThreadId?: string,
   ): Promise<void> {
     if (!this.config.bullpenService) return;
 
@@ -4527,10 +4535,13 @@ export class AgentRuntime {
     );
 
     try {
-      const pendingThreads = await this.config.bullpenService.getPendingThreadsForAgent(
+      const allPending = await this.config.bullpenService.getPendingThreadsForAgent(
         agentId,
         this.config.bullpenWindowMinutes ?? BULLPEN_PENDING_WINDOW_MINUTES,
       );
+      const pendingThreads = onlyThreadId
+        ? allPending.filter(t => t.threadId === onlyThreadId)
+        : allPending;
 
       // Build the replacement message BEFORE mutating the array, so that a
       // formatBullpenContext failure preserves the stale message rather than

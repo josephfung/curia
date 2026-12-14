@@ -45,6 +45,25 @@ export class TaskCompleteHandler implements ToolHandler {
         return { success: false, error: `Task not found: ${input.task_id}` };
       }
 
+      // Another turn completed it first (#2858). Say so, and leave its completion note in place.
+      if (existing.status === 'done') {
+        ctx.log.warn(
+          { taskId: existing.id, agentId: ctx.agentId },
+          'task-complete: task was already completed by another turn',
+        );
+        return {
+          success: true,
+          data: {
+            task_id: existing.id,
+            title: existing.title,
+            status: existing.status,
+            already_completed: true,
+            note: 'This task was already completed by another turn. Its work may already be done: '
+              + 'check before repeating any of it, and do not tell the principal about it twice.',
+          },
+        };
+      }
+
       // Reject skipping past-due milestone subtasks immediately after creation (#1299).
       if (existing.parentTaskId && existing.dueAt) {
         const dueMs = new Date(existing.dueAt).getTime();

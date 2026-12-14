@@ -95,19 +95,19 @@ describe('TaskCompleteHandler', () => {
 
   // ── Status transition guards ──────────────────────────────────────────────
 
-  it('propagates already-terminal error when trying to complete a done task', async () => {
+  it('says a done task was already completed by another turn, and leaves it as it is (#2858)', async () => {
     const taskRepo = makeTaskRepo({
       getTask: vi.fn().mockResolvedValue(makeTaskRow({ status: 'done' })),
-      completeTask: vi.fn().mockRejectedValue(
-        new Error("Cannot complete task — it is already in terminal state 'done'."),
-      ),
     });
-    const ctx = makeCtx({ input: { task_id: VALID_UUID }, taskRepo });
+    const ctx = makeCtx({ input: { task_id: VALID_UUID, completion_note: 'Drafted it' }, taskRepo });
 
     const result = await new TaskCompleteHandler().execute(ctx);
 
-    expect(result.success).toBe(false);
-    expect((result as { success: false; error: string }).error).toMatch(/terminal state/);
+    expect(result.success).toBe(true);
+    const data = (result as { success: true; data: { already_completed: boolean; note: string } }).data;
+    expect(data.already_completed).toBe(true);
+    expect(data.note).toMatch(/already completed by another turn/);
+    expect(taskRepo.completeTask).not.toHaveBeenCalled();
   });
 
   it('propagates error when trying to complete a cancelled task', async () => {

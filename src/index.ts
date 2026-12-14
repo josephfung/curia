@@ -192,6 +192,7 @@ import { setErrorPiiPatterns } from './errors/classify.js';
 import type { TrustScorerWeights } from './dispatch/trust-scorer.js';
 import { SchedulerService } from './scheduler/scheduler-service.js';
 import { Scheduler } from './scheduler/scheduler.js';
+import { coordinatorTurnRunning } from './scheduler/turn-hold.js';
 import { DriftDetector } from './scheduler/drift-detector.js';
 import { SuspensionNotifier } from './scheduler/suspension-notifier.js';
 import { RecoveryNotifier } from './scheduler/recovery-notifier.js';
@@ -2991,6 +2992,8 @@ async function main(): Promise<void> {
     ownsAgent: (agentId) => agentRegistry.has(agentId),
     taskRepo,
     verification: verificationRuntime,
+    // A wake filed for the coordinator from inside its own delegation waits for that turn (#2858).
+    turnRunning: (taskEventId) => coordinatorTurnRunning(turnActivity, taskEventId),
   });
 
   // SuspensionNotifier — emails the principal when a scheduled job is auto-suspended.

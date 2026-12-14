@@ -25,6 +25,11 @@ import type { TaskEscalation } from '../../../../src/agents/task-escalation.js';
 import { toLocalIso, formatDisplayTimezone } from '../../../../src/time/timestamp.js';
 import { ACTIVE_TASK_STATUSES, emailRefsFromInput } from '../../../../src/db/task-refs.js';
 import {
+  delegationOriginAgentId,
+  delegationOriginTaskEventId,
+} from '../../../../src/agents/delegated-task-context.js';
+import { TURN_HOLD_KEY, TURN_HOLD_MAX_MS, buildTurnHold } from '../../../../src/scheduler/turn-hold.js';
+import {
   BLOCKED_BY_TASK_ID_ERROR,
   PARENT_TASK_ID_ERROR,
   WAITING_ON_CONTACT_ID_ERROR,
@@ -227,6 +232,18 @@ export class TaskCreateHandler implements ToolHandler {
 
     const seededProgressNote = [input.progress_note, pastDueNote].filter(Boolean).join(' ').trim() || undefined;
 
+    // A task filed for the agent that delegated to this caller, while that delegation is
+    // running (#2858). The delegating turn receives this caller's return and may do the work
+    // itself, so its wake waits for that turn to end. Completing the task cancels it.
+    const delegatingTaskEventId = ctx.agentId !== owningAgentId
+      && delegationOriginAgentId(ctx.taskMetadata) === owningAgentId
+      ? delegationOriginTaskEventId(ctx.taskMetadata)
+      : undefined;
+    const turnHold = wakeAt && delegatingTaskEventId
+      && wakeAt.getTime() < Date.now() + TURN_HOLD_MAX_MS
+      ? buildTurnHold(delegatingTaskEventId, new Date())
+      : undefined;
+
     try {
       // The three lookups are independent. Run them together, then report the
       // first missing row in a stable field order.
@@ -341,6 +358,7 @@ export class TaskCreateHandler implements ToolHandler {
         priority: input.priority,
         dueAt,
         wakeAt,
+        ...(turnHold ? { wakePayload: { type: 'task-wake', [TURN_HOLD_KEY]: turnHold } } : {}),
         tags: extraTags,
         waitingOnContactId: waitingRef.id,
         waitingOnText: input.waiting_on_text,
@@ -384,6 +402,13 @@ export class TaskCreateHandler implements ToolHandler {
           tags: task.tags,
           created_at: createdAtDisplay,
           displayTimezone,
+          ...(turnHold
+            ? {
+                note: `${owningAgentId} delegated this work to you and is still waiting for your reply, so this task `
+                  + `does not wake it until that turn ends. Name the task and its id in your reply. The task wakes `
+                  + `afterwards only if it is still open.`,
+              }
+            : {}),
         },
       };
     } catch (err) {
