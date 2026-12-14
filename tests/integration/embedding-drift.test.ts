@@ -28,7 +28,6 @@ const ENDPOINT: EmbeddingConfig = {
   embeddingBaseUrl: 'https://api.openai.com/v1',
   embeddingModel: PROFILE.model,
   embeddingApiKey: 'sk-embedding-test',
-  openaiApiKey: undefined,
   embeddingModelDir: '/nonexistent',
 };
 

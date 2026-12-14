@@ -1139,7 +1139,6 @@ export async function createTestModeStack(options: TestModeStackOptions = {}): P
   let openrouterApiKey = config.openrouterApiKey;
   let awsAccessKeyId = config.awsAccessKeyId;
   let awsSecretAccessKey = config.awsSecretAccessKey;
-  let openaiApiKey = config.openaiApiKey;
   let embeddingApiKey = config.embeddingApiKey;
   let signalPhoneNumber = config.signalPhoneNumber;
   let smsFromNumber = config.smsFromNumber;
@@ -1214,7 +1213,6 @@ export async function createTestModeStack(options: TestModeStackOptions = {}): P
       openrouterApiKey = resolved.openrouterApiKey;
       awsAccessKeyId = resolved.awsAccessKeyId;
       awsSecretAccessKey = resolved.awsSecretAccessKey;
-      openaiApiKey = resolved.openaiApiKey;
       embeddingApiKey = resolved.embeddingApiKey;
       signalPhoneNumber = resolved.signalPhoneNumber;
       smsFromNumber = resolved.smsFromNumber;
@@ -1266,7 +1264,7 @@ export async function createTestModeStack(options: TestModeStackOptions = {}): P
     // The same gate as production boot, so the suites never run the knowledge graph on a
     // database production would refuse.
     const embedding = await resolveKnowledgeGraphEmbedding(
-      pool, { ...config, openaiApiKey, embeddingApiKey }, yamlConfig.embedding?.profiles, logger, { bus, modelRegistry },
+      pool, { ...config, embeddingApiKey }, yamlConfig.embedding?.profiles, logger, { bus, modelRegistry },
     );
     // Every gate goes in the run summary. A config gate included: the default now resolves
     // to the bundled model, so a config failure is always an operator misconfiguration (an

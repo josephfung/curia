@@ -485,13 +485,9 @@ what the graph already holds ([ADR-065](../adr/065-bundled-in-process-embedding-
    `EMBEDDING_MODEL_DIR` (default `models/embedding/all-MiniLM-L6-v2`, relative to the
    working directory; `/app/models/...` in the image). No key, no network call. Exceptions:
    - The graph holds another model's vectors (or an unfinished `pnpm reembed:kg` run targets
-     one) and `EMBEDDING_MODEL` doesn't name `all-MiniLM-L6-v2`: Curia does not switch. A
-     non-OpenAI stored model leaves entity memory off, and the log names the two ways out.
-   - **Deprecated (#2628):** the graph holds `text-embedding-3-small` vectors and
-     `EMBEDDING_MODEL` is unset or `text-embedding-3-small`: OpenAI at its standard URL with
-     the vault's `openai_api_key`, as before this release. Boot logs a deprecation warning,
-     and health carries `implicit_openai_deprecated`. A later release removes this rule;
-     configure OpenAI explicitly (step 1, no re-embed needed) or switch to the bundled model.
+     one) and `EMBEDDING_MODEL` doesn't name `all-MiniLM-L6-v2`: Curia does not switch.
+     Entity memory stays off, and the log names the two ways out: configure that model's
+     server (step 1, no re-embed needed) or switch to the bundled model.
    - `EMBEDDING_MODEL=all-MiniLM-L6-v2` is the switch signal toward the bundled model: the
      boot gate then holds entity memory off until `pnpm reembed:kg` has run.
    - Any other `EMBEDDING_MODEL` without a base URL leaves entity memory off.
@@ -849,7 +845,7 @@ from `.env`.
 | `ANTHROPIC_API_KEY` | Yes¹ | vault | Powers the agents on the default tiers. ¹ No provider is mandatory: boot requires a credential only for each provider a tier is actually mapped to, and fails naming the tier, model and provider if one is missing. |
 | `API_TOKEN` | Yes | vault | Authenticates HTTP API requests |
 | `WEB_APP_BOOTSTRAP_SECRET` | Yes | vault | Web app login secret |
-| `OPENAI_API_KEY` | Optional | vault | Used by `image-generate`. For embeddings it is read only by the deprecated compatibility rule (#2628): no `EMBEDDING_BASE_URL` and a graph that already holds `text-embedding-3-small` vectors. See [Embedding source](#embedding-source). |
+| `OPENAI_API_KEY` | Optional | vault | Used by `image-generate`. Never read for embeddings: OpenAI embeddings take their key from `embedding_api_key`. See [Embedding source](#embedding-source). |
 | `EMBEDDING_BASE_URL` | Optional | `.env` | Base URL of an OpenAI-compatible `/embeddings` server (llama.cpp, Ollama, vLLM, OpenAI at `https://api.openai.com/v1`), e.g. `http://localhost:8080/v1`. Unset means the bundled in-process model (ADR-065). |
 | `EMBEDDING_MODEL` | With `EMBEDDING_BASE_URL` | `.env` | Model name sent to the embedding server, and the key of its profile. Required when `EMBEDDING_BASE_URL` is set: without it entity memory stays off. With no base URL, leave it unset (the bundled model) or set `all-MiniLM-L6-v2` to switch a graph holding another model's vectors to the bundled model. A model with no profile leaves entity memory off; see [`embedding.profiles`](#embeddingprofiles). |
 | `EMBEDDING_API_KEY` | Optional | vault | Vault key `embedding_api_key`. Sent as a Bearer token to `EMBEDDING_BASE_URL` when the server checks one, OpenAI included. |

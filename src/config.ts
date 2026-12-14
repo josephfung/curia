@@ -42,8 +42,7 @@ export interface Config {
   awsBedrockTimeoutMs: number;
   // OpenAI-compatible embeddings endpoint (EMBEDDING_BASE_URL: OpenAI, a local llama.cpp
   // server, Ollama...). Unset means the bundled model, run in-process from
-  // embeddingModelDir; resolveEmbedding() decides, including the deprecated OpenAI
-  // compatibility rule. embeddingApiKey comes from the vault.
+  // embeddingModelDir; resolveEmbedding() decides. embeddingApiKey comes from the vault.
   embeddingBaseUrl: string | undefined;
   embeddingModel: string | undefined;
   embeddingApiKey: string | undefined;

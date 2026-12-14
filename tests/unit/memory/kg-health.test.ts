@@ -12,7 +12,6 @@ describe('knowledgeGraphReasonFrom', () => {
     'no_profile',
     'non_bundled_model_without_base_url',
     'stored_model_without_endpoint',
-    'implicit_openai_without_key',
   ])('maps config gate reason %s', (reason) => {
     expect(knowledgeGraphReasonFrom(fail({ gate: 'config', reason }))).toEqual({ result: 'fail', reason });
   });
@@ -42,22 +41,11 @@ describe('knowledgeGraphReasonFrom', () => {
       .toEqual({ result: 'fail', reason: 'weights_changed' });
   });
 
-  it('maps a drift finding on an ok graph to ok with a reason, ahead of the deprecation', () => {
+  it('maps ok to ok, and a drift finding on an ok graph to ok with a reason', () => {
     const ok = (f: Record<string, unknown>) => ({ ok: true, ...f }) as unknown as KnowledgeGraphEmbedding;
+    expect(knowledgeGraphReasonFrom(ok({}))).toEqual({ result: 'ok' });
     expect(knowledgeGraphReasonFrom(ok({ drift: 'shifted' }))).toEqual({ result: 'ok', reason: 'weights_shifted' });
     expect(knowledgeGraphReasonFrom(ok({ drift: 'unchecked' }))).toEqual({ result: 'ok', reason: 'drift_unchecked' });
-    // One reason fits: the drift finding is the one an operator must act on.
-    // The deprecation it hides is kept as the base reason, for the canary to restore.
-    expect(knowledgeGraphReasonFrom(ok({ drift: 'shifted', deprecation: 'implicit_openai' })))
-      .toEqual({ result: 'ok', reason: 'weights_shifted', baseReason: 'implicit_openai_deprecated' });
-    expect(knowledgeGraphReasonFrom(ok({ drift: 'unchecked', deprecation: 'implicit_openai' })))
-      .toEqual({ result: 'ok', reason: 'drift_unchecked', baseReason: 'implicit_openai_deprecated' });
-  });
-
-  it('maps ok to ok, and the implicit OpenAI deprecation to ok with a reason', () => {
-    expect(knowledgeGraphReasonFrom({ ok: true } as unknown as KnowledgeGraphEmbedding)).toEqual({ result: 'ok' });
-    expect(knowledgeGraphReasonFrom({ ok: true, deprecation: 'implicit_openai' } as unknown as KnowledgeGraphEmbedding))
-      .toEqual({ result: 'ok', reason: 'implicit_openai_deprecated' });
   });
 });
 
@@ -80,7 +68,7 @@ describe('KnowledgeGraphHealth.recordDrift (the canary re-running the check)', (
   };
 
   it('fails the graph on changed, whatever it said before', () => {
-    for (const h of [at('ok'), at('ok', 'drift_unchecked'), at('ok', 'weights_shifted'), at('ok', 'implicit_openai_deprecated')]) {
+    for (const h of [at('ok'), at('ok', 'drift_unchecked'), at('ok', 'weights_shifted')]) {
       h.recordDrift('changed');
       expect(h.get()).toEqual({ result: 'fail', reason: 'weights_changed' });
     }
@@ -104,25 +92,6 @@ describe('KnowledgeGraphHealth.recordDrift (the canary re-running the check)', (
     const clean = at('ok');
     clean.recordDrift('same');
     expect(clean.get()).toEqual({ result: 'ok' });
-  });
-
-  it('restores the reason drift_unchecked replaced once the check passes', () => {
-    const h = at('ok', 'implicit_openai_deprecated');
-    h.recordDrift('unchecked');
-    expect(h.get()).toEqual({ result: 'ok', reason: 'drift_unchecked' });
-    h.recordDrift('same');
-    expect(h.get()).toEqual({ result: 'ok', reason: 'implicit_openai_deprecated' });
-  });
-
-  it('restores the deprecation after a boot drift_unchecked once the canary sees same', () => {
-    // Boot: the endpoint was unreachable for the drift check, and the OpenAI default applied
-    // implicitly. Health reports drift_unchecked; the deprecation must not be lost.
-    const ok = { ok: true, drift: 'unchecked', deprecation: 'implicit_openai' } as unknown as KnowledgeGraphEmbedding;
-    const h = new KnowledgeGraphHealth();
-    h.setVerdict(knowledgeGraphReasonFrom(ok));
-    expect(h.get()).toEqual({ result: 'ok', reason: 'drift_unchecked' });
-    h.recordDrift('same');
-    expect(h.get()).toEqual({ result: 'ok', reason: 'implicit_openai_deprecated' });
   });
 
   it('never accepts a found shift or change silently: a later same, shifted or unchecked keeps it', () => {

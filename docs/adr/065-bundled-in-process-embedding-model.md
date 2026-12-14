@@ -51,6 +51,8 @@ One rule for every provider: **no `EMBEDDING_BASE_URL` means the bundled in-proc
 
 **Phase-out.** A later release removes the rule (#2628, `TODO(#2628)` at the rule). An install still relying on it then gets `stored_model_without_endpoint` like any other stored model, with both ways forward in the reason. At least one release ships the warning first, and the removing release says so in its notes.
 
+**Update (#2628):** the rule is removed. v0.46.0 shipped the warning; the release after it holds such an install off with `stored_model_without_endpoint`, and `openai_api_key` is no longer read for embeddings.
+
 ### The bundled backend and profile
 
 - `OnnxEmbeddingBackend` (`src/memory/embedding-onnx.ts`) loads eagerly at boot, so a missing or corrupt file shows in the boot log and in health, not on the first write. It runs on the CPU execution provider with `intraOpNumThreads: 1` and `interOpNumThreads: 1`, truncates at 256 tokens, applies mean pooling over the attention mask and L2 normalisation, and serialises calls through an in-process queue. `onnxruntime-node` is imported dynamically on the bundled path only, so an endpoint-only install never loads the native binding.

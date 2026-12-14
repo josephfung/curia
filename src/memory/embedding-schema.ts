@@ -12,7 +12,6 @@ import type { ModelRegistry } from '../agents/llm/model-registry.js';
 import {
   EmbeddingService,
   describeEmbeddingUnavailable,
-  describeImplicitOpenAIDeprecation,
   resolveEmbedding,
   type EmbeddingConfig,
   type EmbeddingResolutionFailure,
@@ -228,7 +227,6 @@ export type KnowledgeGraphEmbedding =
     profile: EmbeddingProfile;
     /** Built and, for the bundled model, loaded: the bundled load is where a bad file shows up. */
     service: EmbeddingService;
-    deprecation?: 'implicit_openai';
     /**
      * Endpoint sources only: what the boot drift check found when it was not `same`. The
      * knowledge graph runs either way; health reports the reason.
@@ -263,8 +261,7 @@ function bundledFailure(err: unknown): Extract<KnowledgeGraphEmbedding, { gate: 
 /**
  * Whether entity memory may run, and the service it runs on. In order:
  * 1. reads the stored state (the same snapshot the schema check reads) and resolves the
- *    source from it (design §1), logging the deprecation when the OpenAI compatibility
- *    rule applied;
+ *    source from it (design §1);
  * 2. for the bundled model, hashes the weight file it will load into the profile, so the
  *    stamp the schema check compares names those weights;
  * 3. refuses while `pnpm reembed:kg` holds the instance lock, since the command takes it
@@ -302,7 +299,6 @@ export async function resolveKnowledgeGraphEmbedding(
 
   const embedding = resolveEmbedding(config, profileOverrides, storedStateFromSnapshot(snapshot));
   if (!embedding.ok) return { ...embedding, gate: 'config', message: `${describeEmbeddingUnavailable(embedding)}.` };
-  if (embedding.deprecation === 'implicit_openai') logger.warn(describeImplicitOpenAIDeprecation());
 
   let profile = embedding.profile;
   if (embedding.source.kind === 'bundled') {
@@ -354,7 +350,7 @@ export async function resolveKnowledgeGraphEmbedding(
     };
   }
   if (drift === 'shifted') {
-    // Logged here, beside the deprecation warn, so every caller reports it: boot,
+    // Logged here, not by each caller, so every caller reports it: boot,
     // dedup-contacts, test-mode and the smoke script alike.
     logger.warn(
       `The embedding endpoint's weights shifted (e.g. re-quantised) under the model name ${embeddingStamp(profile)}. ` +
@@ -367,7 +363,6 @@ export async function resolveKnowledgeGraphEmbedding(
     source: embedding.source,
     profile,
     service,
-    ...(embedding.deprecation ? { deprecation: embedding.deprecation } : {}),
     ...(drift === 'same' ? {} : { drift }),
   };
 }

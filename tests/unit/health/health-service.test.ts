@@ -66,11 +66,11 @@ describe('HealthService.getStatus()', () => {
     expect(failed.details).toEqual({ knowledge_graph: 'bundled_weights_missing' });
 
     // ok with a reason keeps the status ok but still reports the reason.
-    kg.set('ok', 'implicit_openai_deprecated');
+    kg.set('ok', 'weights_shifted');
     const okWithReason = await new HealthService(makeDeps({ knowledgeGraphHealth: kg }) as never).getStatus();
     expect(okWithReason.checks.knowledge_graph).toBe('ok');
     expect(okWithReason.status).toBe('ok');
-    expect(okWithReason.details).toEqual({ knowledge_graph: 'implicit_openai_deprecated' });
+    expect(okWithReason.details).toEqual({ knowledge_graph: 'weights_shifted' });
 
     kg.set('ok');
     const clean = await new HealthService(makeDeps({ knowledgeGraphHealth: kg }) as never).getStatus();

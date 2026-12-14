@@ -11,10 +11,7 @@ import {
   type EmbeddingPurpose,
 } from './embedding-profiles.js';
 
-/**
- * OpenAI's API, used without configuration only by the deprecated compatibility rule in
- * `resolveEmbedding()`. Configured explicitly, OpenAI is an ordinary endpoint.
- */
+/** OpenAI's API base URL, named in the fix hints. OpenAI is an ordinary configured endpoint. */
 export const OPENAI_EMBEDDING_BASE_URL = 'https://api.openai.com/v1';
 // A local server that is busy or still loading its model can hold a request open, and a
 // knowledge-graph write waits on this call.
@@ -42,8 +39,6 @@ export interface EmbeddingConfig {
   embeddingModel: string | undefined;
   /** Vault `embedding_api_key`: the key for a configured endpoint, OpenAI included. */
   embeddingApiKey: string | undefined;
-  /** Vault `openai_api_key`: read for embeddings only by the deprecated compatibility rule. */
-  openaiApiKey: string | undefined;
   /** Where the bundled model's files are (`EMBEDDING_MODEL_DIR`). */
   embeddingModelDir: string;
 }
@@ -67,12 +62,11 @@ export function stampModel(stamp: string): string {
 }
 
 export type EmbeddingResolution =
-  | { ok: true; source: EmbeddingSource; profile: EmbeddingProfile; deprecation?: 'implicit_openai' }
+  | { ok: true; source: EmbeddingSource; profile: EmbeddingProfile }
   | { ok: false; reason: 'no_model' }
   | { ok: false; reason: 'no_profile'; model: string }
   | { ok: false; reason: 'non_bundled_model_without_base_url'; model: string }
-  | { ok: false; reason: 'stored_model_without_endpoint'; storedModel: string }
-  | { ok: false; reason: 'implicit_openai_without_key' };
+  | { ok: false; reason: 'stored_model_without_endpoint'; storedModel: string };
 
 export type EmbeddingResolutionFailure = Exclude<EmbeddingResolution, { ok: true }>;
 
@@ -114,11 +108,7 @@ export function resolveEmbedding(
   // 2. No base URL: the bundled model, unless the graph already belongs to another model.
   const explicit = config.embeddingModel;
   if (explicit === BUNDLED_EMBEDDING_MODEL) return bundled(config, profileOverrides);
-  // #2225 allowed naming OpenAI's model without a base URL, so that name alone still
-  // reaches the compatibility rule below; any other non-bundled name needs a base URL.
-  if (explicit !== undefined && explicit !== OPENAI_TEXT_EMBEDDING_3_SMALL.model) {
-    return { ok: false, reason: 'non_bundled_model_without_base_url', model: explicit };
-  }
+  if (explicit !== undefined) return { ok: false, reason: 'non_bundled_model_without_base_url', model: explicit };
 
   // An unfinished run's target counts too: a re-embed that stopped after clearing
   // vectors must not leave the install looking fresh and switch it silently.
@@ -126,33 +116,13 @@ export function resolveEmbedding(
     [...stored.stamps, ...(stored.openRunTarget !== undefined ? [stored.openRunTarget] : [])].map(stampModel),
   );
   storedModels.delete(BUNDLED_EMBEDDING_MODEL);
-  if (storedModels.size === 0) {
-    // A fresh install or empty graph gets OpenAI only through step 1, key or no key.
-    if (explicit !== undefined) return { ok: false, reason: 'non_bundled_model_without_base_url', model: explicit };
-    return bundled(config, profileOverrides);
-  }
+  if (storedModels.size === 0) return bundled(config, profileOverrides);
 
-  // The graph holds a model other than OpenAI's (alone or beside OpenAI's): its endpoint
-  // settings are gone. Sorted, so a mixed graph names the same model on every boot.
-  const notOpenAI = [...storedModels].filter(m => m !== OPENAI_TEXT_EMBEDDING_3_SMALL.model).sort();
-  if (notOpenAI.length > 0) return { ok: false, reason: 'stored_model_without_endpoint', storedModel: notOpenAI[0]! };
-
-  // TODO(#2628): remove the implicit OpenAI compatibility rule (phase-out after #2023)
-  // Before the bundled model, no base URL plus an openai_api_key meant OpenAI. An install
-  // whose graph holds OpenAI vectors keeps that, deprecated, so nobody's model changes
-  // under them on upgrade. The only place openai_api_key is read for embeddings.
-  if (!config.openaiApiKey) return { ok: false, reason: 'implicit_openai_without_key' };
-  const profile = lookupEmbeddingProfile(OPENAI_TEXT_EMBEDDING_3_SMALL.model, profileOverrides);
-  if (!profile) return { ok: false, reason: 'no_profile', model: OPENAI_TEXT_EMBEDDING_3_SMALL.model };
-  return {
-    ok: true,
-    source: {
-      kind: 'endpoint',
-      endpoint: { baseUrl: OPENAI_EMBEDDING_BASE_URL, model: OPENAI_TEXT_EMBEDDING_3_SMALL.model, apiKey: config.openaiApiKey },
-    },
-    profile,
-    deprecation: 'implicit_openai',
-  };
+  // The graph holds another model's vectors, and its endpoint settings are gone. That
+  // includes an install still on the old implicit OpenAI default (#2628), which OpenAI
+  // configured explicitly runs again with no re-embed. Sorted, so a mixed graph names
+  // the same model on every boot.
+  return { ok: false, reason: 'stored_model_without_endpoint', storedModel: [...storedModels].sort()[0]! };
 }
 
 /** The bundled model's resolution. Its profile gains `weightsSha256` once the weights are hashed. */
@@ -179,26 +149,21 @@ export function describeEmbeddingUnavailable(resolution: EmbeddingResolutionFail
       return `No embedding profile for model "${resolution.model}". Add one under embedding.profiles in config/local.yaml (dimensions, prefixes, thresholds) to enable it`;
     case 'non_bundled_model_without_base_url':
       return `EMBEDDING_MODEL is "${resolution.model}" but EMBEDDING_BASE_URL is not set, and a non-bundled model needs EMBEDDING_BASE_URL. ` +
-        `Set EMBEDDING_BASE_URL to the server that runs it, or unset EMBEDDING_MODEL to use the bundled model (${BUNDLED_EMBEDDING_MODEL})`;
+        `To fix it, ${configureEndpoint(resolution.model)}, or set EMBEDDING_MODEL=${BUNDLED_EMBEDDING_MODEL} to use the bundled model ` +
+        '(then run pnpm reembed:kg if the knowledge graph already holds vectors)';
     case 'stored_model_without_endpoint':
       return `The knowledge graph holds vectors made by ${resolution.storedModel}, and no endpoint is configured for it. ` +
-        `To keep it, restore EMBEDDING_BASE_URL/EMBEDDING_MODEL for ${resolution.storedModel}, or ${SWITCH_TO_BUNDLED}`;
-    case 'implicit_openai_without_key':
-      return `The knowledge graph holds ${OPENAI_TEXT_EMBEDDING_3_SMALL.model} vectors from the old implicit OpenAI default, ` +
-        'but the vault has no openai_api_key. Seed openai_api_key in the vault, or configure OpenAI explicitly ' +
-        `(${EXPLICIT_OPENAI}), or ${SWITCH_TO_BUNDLED}`;
+        `To keep it, ${configureEndpoint(resolution.storedModel)} (no re-embed needed), or ${SWITCH_TO_BUNDLED}`;
   }
 }
 
 /**
- * The warn line boot logs each time the compatibility rule applies (design §1). It names
- * both ways forward, since the rule goes away in a later release (#2628).
+ * How to point Curia at the server for `model`. Spelled out for OpenAI's model, which
+ * installs from before #2023 ran with no variables at all (the implicit default, #2628).
  */
-export function describeImplicitOpenAIDeprecation(): string {
-  return 'Embeddings use OpenAI through the implicit default (no EMBEDDING_BASE_URL, openai_api_key in the vault, ' +
-    `and ${OPENAI_TEXT_EMBEDDING_3_SMALL.model} vectors in the knowledge graph). This default is deprecated and goes away in a later release. ` +
-    `To keep OpenAI, configure it explicitly: ${EXPLICIT_OPENAI} (no re-embed needed). ` +
-    `Or switch to the bundled model: ${SWITCH_TO_BUNDLED}`;
+function configureEndpoint(model: string): string {
+  if (model === OPENAI_TEXT_EMBEDDING_3_SMALL.model) return `configure OpenAI explicitly (${EXPLICIT_OPENAI})`;
+  return `set EMBEDDING_BASE_URL and EMBEDDING_MODEL for the server that runs ${model}`;
 }
 
 // Internal interface separating the transport/mock concern from the service API.
