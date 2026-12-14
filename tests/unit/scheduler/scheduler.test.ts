@@ -1457,6 +1457,19 @@ describe('Scheduler', () => {
       expect(turnRunning).not.toHaveBeenCalled();
       expect(bus.publish).toHaveBeenCalled();
     });
+
+    it('caps a hold at the row\'s age, whatever until the payload carries', async () => {
+      const { local, turnRunning } = withTurn(true);
+      const row = heldRow(Date.now() + 24 * 60 * 60_000);
+      row.created_at = new Date(Date.now() - 16 * 60_000).toISOString();
+      pool.query.mockResolvedValueOnce({ rows: [row] });
+      pool.query.mockResolvedValueOnce(claimed());
+
+      await local.pollDueJobs();
+
+      expect(turnRunning).not.toHaveBeenCalled();
+      expect(bus.publish).toHaveBeenCalled();
+    });
   });
 
   // -- originator propagation --

@@ -4535,13 +4535,16 @@ export class AgentRuntime {
     );
 
     try {
-      const allPending = await this.config.bullpenService.getPendingThreadsForAgent(
+      const pendingThreads = await this.config.bullpenService.getPendingThreadsForAgent(
         agentId,
         this.config.bullpenWindowMinutes ?? BULLPEN_PENDING_WINDOW_MINUTES,
+        onlyThreadId,
       );
-      const pendingThreads = onlyThreadId
-        ? allPending.filter(t => t.threadId === onlyThreadId)
-        : allPending;
+      if (onlyThreadId && pendingThreads.length === 0) {
+        // Closed, already seen, or last posted by this agent: the wake's own text points it
+        // at bullpen-read. Logged so an empty block is not mistaken for a dropped thread.
+        logger.debug({ agentId, threadId: onlyThreadId }, 'Bullpen wake: its thread is not pending — no ambient block');
+      }
 
       // Build the replacement message BEFORE mutating the array, so that a
       // formatBullpenContext failure preserves the stale message rather than

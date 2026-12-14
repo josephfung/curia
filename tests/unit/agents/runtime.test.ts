@@ -6602,10 +6602,10 @@ describe('AgentRuntime Bullpen context refresh', () => {
       }],
     });
     const mockBullpenService = {
-      getPendingThreadsForAgent: vi.fn(async () => [
+      getPendingThreadsForAgent: vi.fn(async (_agentId: string, _window: number, onlyThreadId?: string) => [
         thread('thread-billing', '@coordinator send the principal the billing alert'),
         thread('thread-monitoring', '@coordinator send the principal the monitoring alert'),
-      ]),
+      ].filter(t => onlyThreadId === undefined || t.threadId === onlyThreadId)),
       getThread: vi.fn(async () => null),
     };
     bus.subscribe('agent.response', 'dispatch', () => {});
@@ -6635,6 +6635,10 @@ describe('AgentRuntime Bullpen context refresh', () => {
     }));
 
     expect(snapshots).toHaveLength(2);
+    expect(mockBullpenService.getPendingThreadsForAgent).toHaveBeenCalledTimes(2);
+    for (const call of mockBullpenService.getPendingThreadsForAgent.mock.calls) {
+      expect(call[2]).toBe('thread-billing');
+    }
     for (const snapshot of snapshots) {
       const block = snapshot
         .filter(m => m.role === 'system' && typeof m.content === 'string' && (m.content as string).startsWith('[Bullpen'))

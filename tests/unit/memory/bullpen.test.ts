@@ -167,15 +167,17 @@ describe('BullpenService (in-memory)', () => {
     vi.useFakeTimers();
     const queryAt = new Date('2026-09-24T12:00:00Z');
     try {
+      const idsByAge = new Map<number, string>();
       for (let ageDays = 6; ageDays >= 1; ageDays--) {
         vi.setSystemTime(new Date(queryAt.getTime() - ageDays * 24 * 60 * 60 * 1000));
-        await service.openThread(
+        const { thread } = await service.openThread(
           `age-${ageDays}`,
           'coordinator',
           ['coordinator', 'agent-b'],
           `message ${ageDays}`,
           [],
         );
+        idsByAge.set(ageDays, thread.id);
       }
       vi.setSystemTime(queryAt);
       const topics = (await service.getPendingThreadsForAgent('agent-b', BULLPEN_PENDING_WINDOW_MINUTES)).map(t => t.topic);
@@ -183,6 +185,10 @@ describe('BullpenService (in-memory)', () => {
       expect(topics).toEqual(expect.arrayContaining(['age-6', 'age-1', 'age-2', 'age-3', 'age-4']));
       expect(topics).not.toContain('age-5');
       expect(topics).toHaveLength(5);
+
+      // A bullpen wake asks for its own thread by id, so the cap cannot crowd it out (#2858).
+      const own = await service.getPendingThreadsForAgent('agent-b', BULLPEN_PENDING_WINDOW_MINUTES, idsByAge.get(5));
+      expect(own.map(t => t.topic)).toEqual(['age-5']);
     } finally {
       vi.useRealTimers();
     }

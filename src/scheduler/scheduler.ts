@@ -45,7 +45,7 @@ import {
   progressNotesSnapshot,
 } from './wake-disposition.js';
 import { debriefRecapInstruction } from './debrief-recap.js';
-import { readTurnHold, wakeVisiblePayload } from './turn-hold.js';
+import { TURN_HOLD_MAX_MS, readTurnHold, wakeVisiblePayload } from './turn-hold.js';
 
 // Poll every 30 seconds for due jobs.
 export const POLL_INTERVAL_MS = 30_000;
@@ -1497,7 +1497,10 @@ export class Scheduler {
   private async postponeHeldWake(job: JobRow): Promise<boolean> {
     if (job.cronExpr || !this.turnRunning || !isTaskWakePayload(job.taskPayload)) return false;
     const hold = readTurnHold(job.taskPayload);
-    if (!hold || Date.parse(hold.until) <= Date.now()) return false;
+    if (!hold) return false;
+    // Capped by the row's own age as well, whatever `until` a payload carries.
+    const lapsesAt = Math.min(Date.parse(hold.until), new Date(job.createdAt).getTime() + TURN_HOLD_MAX_MS);
+    if (!(lapsesAt > Date.now())) return false;
     try {
       if (!this.turnRunning(hold.taskEventId)) return false;
       const result = await this.pool.query(

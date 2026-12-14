@@ -186,6 +186,10 @@ describeIf('BullpenService integration (Postgres)', () => {
     expect(ids).toContain(idsByAge.get(4));
     expect(ids).not.toContain(idsByAge.get(5));
     expect(ids).toHaveLength(5);
+
+    // A bullpen wake asks for its own thread by id, so the cap cannot crowd it out (#2858).
+    const own = await service.getPendingThreadsForAgent(agentId, BULLPEN_PENDING_WINDOW_MINUTES, idsByAge.get(5));
+    expect(own.map(p => p.threadId)).toEqual([idsByAge.get(5)]);
   });
 
   it('closeThread prevents further posts', async () => {
@@ -332,8 +336,23 @@ describeIf('BullpenService integration (Postgres)', () => {
     });
     ids = await pendingIds();
     expect(ids).not.toContain(origin.id);
-    // This wake is the second look at the ignored mention, so the bounded retry
-    // marks it seen. The handled thread's newer message is a new state and stays.
+    // A bullpen wake sees only its own thread (#2858), so it is no look at all at the
+    // ignored mention or the handled thread: both stay pending.
+    expect(ids).toContain(ignored.id);
+    expect(ids).toContain(handled.id);
+
+    // The next interactive turn is the second look at the ignored mention, so the
+    // bounded retry marks it seen. The handled thread's newer message is a new state
+    // shown for the first time, and stays.
+    await runBullpenWake({
+      agentId,
+      service,
+      provider: textProvider('nothing to add'),
+      content: 'anything else?',
+      conversationId: `conv-${runId}-2`,
+      channelId: 'signal',
+    });
+    ids = await pendingIds();
     expect(ids).not.toContain(ignored.id);
     expect(ids).toContain(handled.id);
   });
