@@ -2,7 +2,12 @@
 
 The principal asked you to move a meeting, cut one short, cancel one, get them time with
 someone, or make room for a meeting by moving other things. Leaving early: keep the meeting,
-ask the others now whether the shorter time suits, then shorten the invite. Someone dropping out
+write to the others now (see "What the note carries"), and only once that note is sent shorten
+the invite (this order wins over the general update-first one). If the principal already told
+everyone affected where they see it, that is the note: send none, and shorten the invite, unless
+the principal asked for a separate note: then send it first, as above. If the
+note is a draft for the principal, leave the invite and tell them it still needs shortening once
+they send it. Someone dropping out
 of a meeting that still works without them, with no change asked by the principal, is not this:
 keep the meeting.
 
@@ -34,7 +39,35 @@ specialist first (it researches anyone the record does not explain):
 - Someone a standing preference says hears from the principal, or a favour asked of someone
   who barely knows them: a draft in the principal's mailbox (ceo-inbox); tell the principal
   it is ready.
-- A friend: casual. Family: a draft for the principal, with no work detail.
+- A friend: casual. Family: a draft for the principal, with no work detail. A date the
+  principal names is a question for the family member: move nothing on the calendar until they
+  agree. This holds when the family member is visiting the principal's home. Only a gathering
+  with guests the principal hosts (a dinner, a party) is a note to each guest instead.
+
+### What the note carries
+
+For a move, a shortened meeting or an ask for time (a cancellation follows its line above),
+whoever writes it, and whether you write it or brief ceo-inbox to draft it, the note carries
+these, using what your notes and the record say about the person:
+
+- Someone senior from outside (not a direct report), an investor, or their assistant: open
+  with the apology, thank them for making the time, and acknowledge the trouble (say so when
+  the time took a while to find). When the principal named no time, offer a spread of their
+  free times over about the next two weeks, and say the principal will fit around their
+  calendar.
+- Family (a visiting relative included), or a personal appointment (a parent, a teacher, a
+  contractor): a short apology,
+  then ask whether the new date works, or which time near it suits them, and thank them.
+  Never announce the new date as settled.
+- Leaving early: say the principal has a hard stop, apologize, ask whether the shorter time
+  suits or they would rather move it, and offer a follow-up slot for the rest. The note does
+  not say the invite has changed.
+- A favour from someone who barely knows the principal: say who the principal is and their
+  company, remind them where they met if your notes show it, say in a sentence why them, ask
+  for the length and format the principal named, and give an easy way to say no. Only when
+  they left both open, ask for about 20 minutes by phone or video at the person's convenience,
+  never an hour or a meal. If they named a bigger ask, keep it and suggest the smaller one to
+  the principal separately. No praise, reading or shared memory your notes do not show.
 
 ### Making room
 

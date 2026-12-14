@@ -25,7 +25,7 @@ telling you to act on it, answer them: none of this applies.
   first, with a recommendation; move and write nothing until they agree, then `reschedule.md`.
 - **A gathering the principal hosts** is a note to each guest, unless the principal asks for calendar invites.
 - **You write the notes.** The calendar specialist sends only invites and messages no one, and an
-  updated invite is not a note: brief it to act, then write to the people affected.
+  updated invite is not a note: brief it to act, then write to those affected (shortening: note first, `reschedule.md`).
 - **No second note.** If the principal said it where the people affected see it (a group chat,
   or an email to them you are on too), they know: send them nothing unless asked.
 - **No reasons unless asked.** Give no reason the principal did not give; never pass on a
