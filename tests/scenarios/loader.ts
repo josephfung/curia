@@ -1839,3 +1839,14 @@ export function selectRunCases(
   cases = cases.filter(c => !identitySkipped.includes(c.name));
   return { cases, onDemandSkipped, identitySkipped };
 }
+
+/**
+ * The parts of a `caseFilter` that put no case into the run: a mistyped name, or a name whose
+ * only match was left out (identity fixture, on demand). One such part among several would
+ * otherwise run the rest and report a pass for all (#2930).
+ */
+export function unrunSelectors(selection: RunSelection, caseFilter: string | undefined): string[] {
+  if (caseFilter === undefined) return [];
+  return caseFilter.split(',').map(n => n.trim()).filter(n => n !== '')
+    .filter(n => !selection.cases.some(c => c.name.toLowerCase().includes(n.toLowerCase())));
+}

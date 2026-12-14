@@ -9,6 +9,7 @@ import {
   resolvePlaceholders,
   resolveRunPlaceholders,
   selectRunCases,
+  unrunSelectors,
 } from '../../scenarios/loader.js';
 import type { ScenarioCase } from '../../scenarios/types.js';
 import { resolveDatePlaceholders } from '../../shared/date-placeholders.js';
@@ -1056,6 +1057,17 @@ describe('selectRunCases', () => {
     expect(selectRunCases([plain, at84, at74], { caseFilter: 'PII AT' }).cases.map(c => c.name)).toEqual(['pii at 84', 'pii at 74']);
     // Comma-separated parts pick any case matching one of them; blanks are ignored.
     expect(selectRunCases([plain, at84, at74], { caseFilter: 'at 84, ,AT 74' }).cases.map(c => c.name)).toEqual(['pii at 84', 'pii at 74']);
+  });
+
+  it('flags a --case part that runs nothing: mistyped, or matching only a skipped case (#2930)', () => {
+    const unrun = (all: ScenarioCase[], caseFilter: string): string[] =>
+      unrunSelectors(selectRunCases(all, { caseFilter }), caseFilter);
+    expect(unrun([plain, at84], 'plain, at 84')).toEqual([]);
+    expect(unrun([plain, at84], 'plain, typo')).toEqual(['typo']);
+    // styled is an identity case: mixed with plain it is dropped, so its name ran nothing.
+    expect(unrun([plain, styled], 'plain, styled')).toEqual(['styled']);
+    expect(unrun([plain, styled], 'styled')).toEqual([]);
+    expect(unrunSelectors(selectRunCases([plain], {}), undefined)).toEqual([]);
   });
 });
 

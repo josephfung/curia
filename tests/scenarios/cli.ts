@@ -31,7 +31,7 @@ import { createJudge, judgeRun, type Judge } from './judge.js';
 import { caseJudgeModel } from './judge-models.js';
 import { caseSetupHash } from './setup-hash.js';
 import { formatBlindIdLines, runBlindId } from './blind-id.js';
-import { loadScenarioCases, resolveRunPlaceholders, selectRunCases } from './loader.js';
+import { loadScenarioCases, resolveRunPlaceholders, selectRunCases, unrunSelectors } from './loader.js';
 import { describeError, fixtureSignalConversations, seedConflictKeys } from './seed.js';
 import { DEFAULT_CONCURRENCY, parseConcurrency, runConcurrently } from '../shared/case-scope.js';
 import { liveSearchLines } from '../shared/live-search.js';
@@ -428,7 +428,7 @@ async function main(): Promise<void> {
     process.exit(process.exitCode ?? 0);
   }
 
-  const { cases, onDemandSkipped, identitySkipped } = selectRunCases(
+  const selection = selectRunCases(
     loadedCases,
     {
       ...(args.caseFilter !== undefined ? { caseFilter: args.caseFilter } : {}),
@@ -436,18 +436,15 @@ async function main(): Promise<void> {
       onDemand: args.onDemand,
     },
   );
+  const { cases, onDemandSkipped, identitySkipped } = selection;
   if (cases.length === 0) {
     err('No scenario cases match the filters.');
     process.exit(1);
   }
-  // A mistyped name among several would otherwise run the rest and report a pass for all.
-  if (args.caseFilter !== undefined) {
-    const unmatched = args.caseFilter.split(',').map(n => n.trim()).filter(n => n !== '')
-      .filter(n => !loadedCases.some(c => c.name.toLowerCase().includes(n.toLowerCase())));
-    if (unmatched.length > 0) {
-      err(`--case selector(s) matching no case: ${unmatched.join(', ')}`);
-      process.exit(1);
-    }
+  const unrun = unrunSelectors(selection, args.caseFilter);
+  if (unrun.length > 0) {
+    err(`--case selector(s) that run no case (mistyped, or only matching a case left out of this run): ${unrun.join(', ')}`);
+    process.exit(1);
   }
   const identityNames = new Set(cases.map(c => c.identity?.name));
   if (identityNames.size > 1) {

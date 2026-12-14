@@ -105,6 +105,32 @@ describe('tools test mode cannot serve', () => {
     ]);
   });
 
+  it('record a refused state-changing inbox listing as a write hole, a plain one as a read hole (#2930)', async () => {
+    const registry = new ToolRegistry();
+    registry.register(manifest('ceo-inbox-list', 'none'), { execute: async () => ({ success: true, data: 'real' }) });
+    const controller = createStubController(() => registry, () => new Set(['ceo-inbox-list']));
+    const layer = controller.wrap(new ExecutionLayer(registry, logger));
+    const mailbox = { principalMailbox: () => ({ drafts: new Map(), threads: new Map(), curiaDraftIds: new Set<string>() }) };
+    controller.beginRun({}, 'scenario-1', mailbox);
+    await layer.invoke('ceo-inbox-list', { triage: true }, undefined, coordinatorCall);
+    await layer.invoke('ceo-inbox-list', { sweep_since: 'x' }, undefined, coordinatorCall);
+    await layer.invoke('ceo-inbox-list', {}, undefined, {
+      ...coordinatorCall,
+      taskMetadata: { boundTask: { tags: ['inbox-drain'] } },
+    } as typeof coordinatorCall);
+    await layer.invoke('ceo-inbox-list', { folder: 'SENT' }, undefined, coordinatorCall);
+    expect(controller.endRun('scenario-1').map(c => [c.disposition, c.readOnly])).toEqual([
+      ['refused', undefined],
+      ['refused', undefined],
+      ['refused', undefined],
+      ['stubbed', undefined],
+    ]);
+    // With no seeded mailbox the same plain call is refused, and still a read hole.
+    controller.beginRun({}, 'scenario-2');
+    await layer.invoke('ceo-inbox-list', { folder: 'SENT' }, undefined, { ...coordinatorCall, conversationId: 'scenario-2' });
+    expect(controller.endRun('scenario-2').map(c => [c.disposition, c.readOnly])).toEqual([['refused', true]]);
+  });
+
   it('answer an unstubbed inbox listing from the case\'s seeded mailbox (#2930)', async () => {
     const registry = new ToolRegistry();
     registry.register(manifest('ceo-inbox-list', 'none'), { execute: async () => ({ success: true, data: 'real' }) });
