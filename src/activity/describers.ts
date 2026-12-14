@@ -651,6 +651,10 @@ const DESCRIBERS: Record<string, Describer> = {
     tally: { verb: 'completed', one: 'a task', many: 'tasks' },
     done: (call) => {
       const title = str(call.data?.title);
+      // Another turn did the completion (#2858): don't report a second one.
+      if (call.data?.already_completed === true) {
+        return title ? `found the task ${quote(title)} already completed` : 'found a task already completed';
+      }
       return title ? `completed the task ${quote(title)}` : 'completed a task';
     },
     attempt: () => 'complete a task',

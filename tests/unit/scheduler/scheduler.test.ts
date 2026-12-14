@@ -1430,7 +1430,22 @@ describe('Scheduler', () => {
       const [sql, params] = pool.query.mock.calls[1] as [string, unknown[]];
       expect(sql).toMatch(/SET next_run_at = now\(\) \+ make_interval/);
       expect(sql).not.toMatch(/'running'/);
-      expect(params).toEqual(['job-1', POLL_INTERVAL_MS / 1000]);
+      expect(params).toEqual(['job-1', POLL_INTERVAL_MS / 1000, 'holdForTurn']);
+      expect(bus.publish).not.toHaveBeenCalled();
+    });
+
+    it('leaves a row alone, unclaimed, when it was rescheduled since the poll read it', async () => {
+      const { local } = withTurn(true);
+      pool.query.mockResolvedValueOnce({ rows: [heldRow(Date.now() + 60_000)] });
+      // The guarded postpone matches nothing: task-update moved next_run_at and reset the payload.
+      pool.query.mockResolvedValueOnce({ rowCount: 0 });
+
+      await local.pollDueJobs();
+
+      const [sql] = pool.query.mock.calls[1] as [string];
+      expect(sql).toMatch(/task_payload \? \$3/);
+      expect(sql).toMatch(/next_run_at <= now\(\)/);
+      expect(pool.query).toHaveBeenCalledTimes(2);
       expect(bus.publish).not.toHaveBeenCalled();
     });
 

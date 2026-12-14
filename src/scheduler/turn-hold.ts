@@ -44,6 +44,11 @@ export function readTurnHold(payload: unknown): TurnHold | undefined {
  * True while a coordinator turn is running in the root of `taskEventId`: the delegating
  * turn itself, or a late-delegation wake continuing it. A detached specialist still working
  * after that turn ended does not count. Unknown ids are not running.
+ *
+ * Out of scope, failing open to the behaviour before #2858: a voice delegation is rooted at
+ * the voice session with no coordinator agent.task, and a late-result continuation joins its
+ * root by parentEventId. Neither shows a running coordinator turn here, so a wake filed
+ * during one fires at once. Follow-up: extend the hold to those roots.
  */
 export function coordinatorTurnRunning(registry: TurnActivityRegistry, taskEventId: string): boolean {
   return registry.rootOf(taskEventId)?.runningCoordinatorTaskId != null;

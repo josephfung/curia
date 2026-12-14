@@ -110,6 +110,21 @@ describe('TaskCompleteHandler', () => {
     expect(taskRepo.completeTask).not.toHaveBeenCalled();
   });
 
+  it('reports already completed when another turn commits between the read and the write (#2858)', async () => {
+    const taskRepo = makeTaskRepo({
+      getTask: vi.fn()
+        .mockResolvedValueOnce(makeTaskRow({ status: 'in_progress' }))
+        .mockResolvedValueOnce(makeTaskRow({ status: 'done' })),
+      completeTask: vi.fn().mockRejectedValue(new Error("Cannot complete task — it is already in terminal state 'done'.")),
+    });
+    const ctx = makeCtx({ input: { task_id: VALID_UUID }, taskRepo });
+
+    const result = await new TaskCompleteHandler().execute(ctx);
+
+    expect(result.success).toBe(true);
+    expect((result as { success: true; data: { already_completed: boolean } }).data.already_completed).toBe(true);
+  });
+
   it('propagates error when trying to complete a cancelled task', async () => {
     const taskRepo = makeTaskRepo({
       getTask: vi.fn().mockResolvedValue(makeTaskRow({ status: 'cancelled' })),

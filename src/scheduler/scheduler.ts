@@ -45,7 +45,7 @@ import {
   progressNotesSnapshot,
 } from './wake-disposition.js';
 import { debriefRecapInstruction } from './debrief-recap.js';
-import { TURN_HOLD_MAX_MS, readTurnHold, wakeVisiblePayload } from './turn-hold.js';
+import { TURN_HOLD_KEY, TURN_HOLD_MAX_MS, readTurnHold, wakeVisiblePayload } from './turn-hold.js';
 
 // Poll every 30 seconds for due jobs.
 export const POLL_INTERVAL_MS = 30_000;
@@ -1507,10 +1507,15 @@ export class Scheduler {
         `UPDATE scheduled_jobs
             SET next_run_at = now() + make_interval(secs => $2)
           WHERE id = $1
-            AND status IN ('pending', 'failed')`,
-        [job.id, POLL_INTERVAL_MS / 1000],
+            AND status IN ('pending', 'failed')
+            AND task_payload ? $3
+            AND next_run_at <= now()`,
+        [job.id, POLL_INTERVAL_MS / 1000, TURN_HOLD_KEY],
       );
-      if ((result.rowCount ?? 0) === 0) return false;
+      // Zero rows: the row was rescheduled or its hold cleared since the poll read it (the
+      // running turn can task-update it). Leave it for the next poll rather than claim it
+      // or overwrite the new schedule.
+      if ((result.rowCount ?? 0) === 0) return true;
       this.logger.info(
         { jobId: job.id, taskId: job.agentTaskId, holdForTurn: hold.taskEventId, until: hold.until },
         'scheduler: task wake held — the delegating turn is still running (#2858)',

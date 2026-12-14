@@ -8,6 +8,24 @@ import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skill
 import { toLocalIso, formatDisplayTimezone } from '../../../../src/time/timestamp.js';
 import { isUuid } from '../../../../src/util/uuid.js';
 
+function alreadyCompleted(ctx: ToolContext, task: { id: string; title: string; status: string }): ToolResult {
+  ctx.log.warn(
+    { taskId: task.id, agentId: ctx.agentId },
+    'task-complete: task was already completed by another turn',
+  );
+  return {
+    success: true,
+    data: {
+      task_id: task.id,
+      title: task.title,
+      status: task.status,
+      already_completed: true,
+      note: 'This task was already completed by another turn. Its work may already be done: '
+        + 'check before repeating any of it, and do not tell the principal about it twice.',
+    },
+  };
+}
+
 export class TaskCompleteHandler implements ToolHandler {
   async execute(ctx: ToolContext): Promise<ToolResult> {
     const input = ctx.input as {
@@ -46,23 +64,7 @@ export class TaskCompleteHandler implements ToolHandler {
       }
 
       // Another turn completed it first (#2858). Say so, and leave its completion note in place.
-      if (existing.status === 'done') {
-        ctx.log.warn(
-          { taskId: existing.id, agentId: ctx.agentId },
-          'task-complete: task was already completed by another turn',
-        );
-        return {
-          success: true,
-          data: {
-            task_id: existing.id,
-            title: existing.title,
-            status: existing.status,
-            already_completed: true,
-            note: 'This task was already completed by another turn. Its work may already be done: '
-              + 'check before repeating any of it, and do not tell the principal about it twice.',
-          },
-        };
-      }
+      if (existing.status === 'done') return alreadyCompleted(ctx, existing);
 
       // Reject skipping past-due milestone subtasks immediately after creation (#1299).
       if (existing.parentTaskId && existing.dueAt) {
@@ -101,6 +103,15 @@ export class TaskCompleteHandler implements ToolHandler {
         },
       };
     } catch (err) {
+      // Lost the race: another turn committed between our read and the guarded write, so the
+      // repository rejected a task that is now done. Re-read and report it the same way.
+      // A cancelled task keeps its error.
+      try {
+        const now = await ctx.taskRepo.getTask(input.task_id);
+        if (now?.status === 'done') return alreadyCompleted(ctx, now);
+      } catch (rereadErr) {
+        ctx.log.warn({ err: rereadErr, taskId: input.task_id }, 'task-complete: re-read after failure failed');
+      }
       const message = err instanceof Error ? err.message : String(err);
       ctx.log.error({ err, taskId: input.task_id }, 'Failed to complete task');
       return { success: false, error: `Failed to complete task: ${message}` };
