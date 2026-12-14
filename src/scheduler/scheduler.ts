@@ -1080,6 +1080,7 @@ export class Scheduler {
                 last_run_summary = NULL
           WHERE sj.id = $2
             AND sj.status IN ('pending', 'failed')
+            AND sj.next_run_at <= now()
             AND NOT (
               COALESCE(sj.task_payload->>'type', '') = 'task-wake'
               AND jsonb_typeof(sj.task_payload->'delegationRetry') IS DISTINCT FROM 'object'

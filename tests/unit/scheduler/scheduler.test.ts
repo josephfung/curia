@@ -770,11 +770,11 @@ describe('Scheduler', () => {
       const [claimSql] = pool.query.mock.calls[1] as [string, unknown[]];
       expect(claimSql).toContain('last_run_summary = NULL');
       expect(claimSql).not.toContain('last_run_context');
-      expect(claimSql).not.toContain('next_run_at');
+      expect(claimSql).not.toContain('next_run_at =');
       expect(claimSql).toContain('RETURNING run_started_at::text');
     });
 
-    it('does not include next_run_at in claim UPDATE for one-shot jobs', async () => {
+    it('does not write next_run_at in claim UPDATE for one-shot jobs (it only checks it is due)', async () => {
       const row = fakeDbRow({ cron_expr: null, run_at: new Date('2026-06-24T09:00:00.000Z').toISOString() });
 
       pool.query.mockResolvedValueOnce({ rows: [row] });
@@ -784,7 +784,7 @@ describe('Scheduler', () => {
 
       expect(schedulerService.nextRunFromCron).not.toHaveBeenCalled();
       const [claimSql] = pool.query.mock.calls[1] as [string, unknown[]];
-      expect(claimSql).not.toContain('next_run_at');
+      expect(claimSql).not.toContain('next_run_at =');
     });
 
     it('uses a unique conversationId per run (not job ID)', async () => {

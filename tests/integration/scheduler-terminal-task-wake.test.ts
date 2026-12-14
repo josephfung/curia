@@ -55,8 +55,8 @@ describeIf('Scheduler: wakes for finished tasks (#2378)', () => {
   beforeEach(async () => { fired = []; await cleanup(pool); });
 
   /** A task whose one wake has failed once. Its next_run_at is left in the future so other
-   *  test files' pollDueJobs (same database, run in parallel) never pick it up; the one-shot
-   *  claim fireJob runs does not check next_run_at, so the claim under test is unchanged. */
+   *  test files' pollDueJobs (same database, run in parallel) never pick it up; the fireJob
+   *  helper below makes it due just before the claim. */
   async function taskWithFailedWake(title: string): Promise<{ taskId: string; jobId: string }> {
     const task = await repo.createTask({
       agentId: AGENT_ID,
@@ -89,8 +89,11 @@ describeIf('Scheduler: wakes for finished tasks (#2378)', () => {
     };
   }
 
-  const fireJob = (job: JobRow) =>
-    (scheduler as unknown as { fireJob(j: JobRow): Promise<string> }).fireJob(job);
+  // The one-shot claim requires the row to be due (#2858), so make it due only for the claim.
+  const fireJob = async (job: JobRow) => {
+    await pool.query(`UPDATE scheduled_jobs SET next_run_at = now() - interval '1 second' WHERE id = $1`, [job.id]);
+    return (scheduler as unknown as { fireJob(j: JobRow): Promise<string> }).fireJob(job);
+  };
 
   async function wakeStatus(jobId: string): Promise<string> {
     const { rows } = await pool.query<{ status: string }>(`SELECT status FROM scheduled_jobs WHERE id = $1`, [jobId]);
