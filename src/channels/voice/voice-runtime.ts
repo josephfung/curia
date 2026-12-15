@@ -159,8 +159,22 @@ function isHardTtsFailure(err: unknown): boolean {
  * stores content-block arrays. The summary row's cache segment is set by
  * historyCacheSegments (#2831).
  */
-function spokenHistoryForLlm(turns: Array<{ role: Message['role']; content: string }>): Message[] {
-  return historyCacheSegments(historyForLlm(turns));
+function spokenHistoryForLlm(
+  turns: Array<{ role: Message['role']; content: string }>,
+  announced: ReadonlySet<string> = new Set(),
+): Message[] {
+  // A fixed announcement (the cap warning, #2922) follows a reply Curia also spoke. The
+  // same-role collapse would drop that reply, so fold the announcement into it first.
+  const folded: Array<{ role: Message['role']; content: string }> = [];
+  for (const turn of turns) {
+    const prev = folded[folded.length - 1];
+    if (prev && prev.role === 'assistant' && turn.role === 'assistant' && announced.has(turn.content)) {
+      folded[folded.length - 1] = { role: 'assistant', content: joinUtterances(prev.content, turn.content) };
+    } else {
+      folded.push(turn);
+    }
+  }
+  return historyCacheSegments(historyForLlm(folded));
 }
 
 /** Join two pieces of one spoken utterance; either may be empty. */
@@ -737,6 +751,8 @@ interface ActiveSession {
   stt: SttSession;
   publishSampleRate: number;
   history: Message[];
+  /** Texts of fixed announcements said on this call; history assembly keeps each beside the reply before it. */
+  announced: Set<string>;
   /** Serializes turns; barge-in aborts the current turn so the next runs promptly. */
   turnTail: Promise<void>;
   currentController: AbortController | null;
@@ -1014,6 +1030,7 @@ export class VoiceRuntime {
         stt,
         publishSampleRate,
         history: [],
+        announced: new Set(),
         turnTail: Promise.resolve(),
         currentController: null,
         activeTtsStreamIds: new Set(),
@@ -2570,7 +2587,7 @@ export class VoiceRuntime {
   private async loadTurnContext(
     session: ActiveSession,
   ): Promise<{ history: Message[]; contactRecent: string | null }> {
-    const fallback = (): Message[] => spokenHistoryForLlm(stringTurns(session.history));
+    const fallback = (): Message[] => spokenHistoryForLlm(stringTurns(session.history), session.announced);
     if (!this.config.workingMemory) return { history: fallback(), contactRecent: null };
     const timeoutMs = this.config.historyReadTimeoutMs ?? DEFAULT_HISTORY_READ_TIMEOUT_MS;
     const deadlineAt = Date.now() + timeoutMs;
@@ -2635,7 +2652,7 @@ export class VoiceRuntime {
       // it still ends on an unpaired user). Prefer the longer in-process copy
       // only when it continues the store as a prefix — otherwise the store
       // wins so an earlier process's turns are not dropped (#1776).
-      const sanitized = spokenHistoryForLlm(historyOutcome.value);
+      const sanitized = spokenHistoryForLlm(historyOutcome.value, session.announced);
       if (session.history.length > 0) {
         const fb = fallback();
         history = fb.length > sanitized.length && isHistoryPrefix(sanitized, fb) ? fb : sanitized;
@@ -3326,6 +3343,7 @@ export class VoiceRuntime {
     }
     this.log.info({ sessionId: session.sessionId, heard }, 'voice announcement spoken');
     if (!heard) return;
+    session.announced.add(text);
     session.history.push({ role: 'assistant', content: text });
     this.trimSessionHistory(session);
     if (!this.config.workingMemory) return;

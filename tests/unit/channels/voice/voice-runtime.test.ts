@@ -4430,6 +4430,29 @@ describe('VoiceRuntime.announce (#2922)', () => {
     expect(rows.at(-1)).toMatchObject({ role: 'assistant', content: 'Heads-up: two minutes left.' });
   });
 
+  it('keeps both the reply and the warning in the next turn\'s context', async () => {
+    const wm = WorkingMemory.createInMemory();
+    const llm = new FakeStreamProvider([replyScript('Here is your week.'), replyScript('Second one it is.')]);
+    const { runtime, stt } = makeRuntime({ llm, tts: new SlowTtsProvider(1, 1), workingMemory: wm });
+    await runtime.startSession({
+      sessionId: 's-announce-ctx',
+      conversationId: 'voice:s-announce-ctx',
+      roomName: 'voice-s-announce-ctx',
+      agentToken: 'tok',
+      caller: principalCaller(),
+      openingGreeting: false,
+    });
+    stt.emit({ text: 'what is on this week', isFinal: true, speechFinal: true });
+    await vi.waitFor(() => expect(llm.seenMessages.length).toBe(1));
+    await runtime.announce('s-announce-ctx', 'Heads-up: two minutes left.');
+    stt.emit({ text: 'go with the second one', isFinal: true, speechFinal: true });
+    await vi.waitFor(() => expect(llm.seenMessages.length).toBe(2));
+
+    const context = llm.seenMessages[1]!.map(m => (typeof m.content === 'string' ? m.content : '')).join('\n');
+    expect(context).toContain('Here is your week.');
+    expect(context).toContain('Heads-up: two minutes left.');
+  });
+
   it('does nothing for a session that is not live', async () => {
     const tts = new SlowTtsProvider(1, 1);
     const { runtime } = makeRuntime({ llm: new FakeStreamProvider([]), tts });
