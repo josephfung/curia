@@ -30,6 +30,7 @@ async function seedContact(pool: pg.Pool): Promise<string> {
 }
 
 async function cleanup(pool: pg.Pool): Promise<void> {
+  await pool.query(`DELETE FROM tasks WHERE created_by = 'voice-store-test'`);
   await pool.query(`DELETE FROM voice_sessions WHERE conversation_id LIKE $1`, [`${PREFIX}%`]);
   await pool.query(`DELETE FROM contacts WHERE display_name LIKE $1`, [`${PREFIX}%`]);
 }
@@ -245,6 +246,59 @@ describeIf('VoiceSessionStore (integration)', () => {
     expect(ids).not.toContain(active.id);
     expect(ids).not.toContain(bare.id);
     expect(ids).not.toContain(old.id);
+  });
+
+  // #2922: a call from the same caller within the window continues their last principal call, once.
+  it('findContinuable picks the caller\'s latest recently ended principal call that nothing continues yet', async () => {
+    const contactId = await seedContact(pool);
+    const since = new Date(Date.now() - 60_000);
+    const make = async (name: string, metadata: Record<string, unknown>) => {
+      const created = await store.create({ conversationId: `${PREFIX}${name}`, livekitRoom: `room-${name}`, callerContactId: contactId, metadata });
+      await store.endSession(created.id, 'max_duration');
+      return created;
+    };
+    await make('cont-plain', {});
+    expect(await store.findContinuable(contactId, since)).toBeNull();
+
+    const old = await make('cont-old', { principalCall: true });
+    await pool.query(`UPDATE voice_sessions SET ended_at = NOW() - INTERVAL '10 minutes' WHERE id = $1`, [old.id]);
+    expect(await store.findContinuable(contactId, since)).toBeNull();
+
+    // Its minutes already started a follow-up (a restart ran them early): not continued.
+    const followedUp = await make('cont-followed-up', { principalCall: true });
+    await pool.query(
+      `INSERT INTO tasks (title, agent_id, owner, source, created_by, tags, intent_anchor, error_budget)
+       VALUES ('Follow up on meeting minutes', 'coordinator', 'curia', 'scheduler', 'voice-store-test', $1, 'test', '{}'::jsonb)`,
+      [[`meeting-minutes:${followedUp.id}`]],
+    );
+    expect(await store.findContinuable(contactId, since)).toBeNull();
+
+    const recent = await make('cont-recent', { principalCall: true });
+    expect((await store.findContinuable(contactId, since))?.id).toBe(recent.id);
+    expect(await store.findContinuation(recent.id)).toBeNull();
+
+    const next = await store.create({
+      conversationId: `${PREFIX}cont-next`,
+      livekitRoom: 'room-cont-next',
+      callerContactId: contactId,
+      metadata: { principalCall: true, continues: recent.id },
+    });
+    expect((await store.findContinuation(recent.id))?.id).toBe(next.id);
+    expect(await store.findContinuable(contactId, since)).toBeNull();
+  });
+
+  // A pre-#2922 row may hold a client-supplied `continues`: it links nothing unless the
+  // linking row is the same caller's principal call.
+  it('findContinuation and findContinuable ignore a link from another caller or a non-principal row', async () => {
+    const contactId = await seedContact(pool);
+    const otherId = await seedContact(pool);
+    const since = new Date(Date.now() - 60_000);
+    const target = await store.create({ conversationId: `${PREFIX}forge-target`, livekitRoom: 'room-forge-target', callerContactId: contactId, metadata: { principalCall: true } });
+    await store.endSession(target.id, 'max_duration');
+    await store.create({ conversationId: `${PREFIX}forge-other`, livekitRoom: 'room-forge-other', callerContactId: otherId, metadata: { principalCall: true, continues: target.id } });
+    await store.create({ conversationId: `${PREFIX}forge-legacy`, livekitRoom: 'room-forge-legacy', callerContactId: contactId, metadata: { continues: target.id } });
+    expect(await store.findContinuation(target.id)).toBeNull();
+    expect((await store.findContinuable(contactId, since))?.id).toBe(target.id);
   });
 
   it('markNotesRequested keeps the first time and other metadata keys, and a recap only turns on (#2347)', async () => {

@@ -8,6 +8,7 @@
 // through prepareCallAgendas / withAgendaMetadata / releaseUnstartedPreload
 // (#2359), so the principal gate and the session-row shape stay identical.
 
+import type { VoiceSessionStore } from '../channels/voice/session-store.js';
 import type { SystemRole } from '../contacts/types.js';
 import type { Logger } from '../logger.js';
 import type { AgendaStore } from './agenda-store.js';
@@ -15,11 +16,21 @@ import { agendaSnapshot } from './agenda-store.js';
 import { isDue } from './agenda-validation.js';
 import type { AgendaDoc, SessionAgendaLoad, SessionAgendas } from './types.js';
 
+/**
+ * How soon after a principal call ends a new call from the same caller
+ * continues it (#2922): the line dropped, or the duration cap hung up.
+ */
+export const RECONNECT_WINDOW_MS = 5 * 60_000;
+
 export interface PreparedSessionAgendas {
   /** Handed to VoiceRuntime.startSession. */
   agendas: SessionAgendas;
   /** The agenda locked for this session, if any; recorded in the session row. */
   preload: SessionAgendaLoad | null;
+  /** Agendas handed over from the call this one continues (#2922); recorded in the session row. */
+  carried?: SessionAgendaLoad[];
+  /** The ended call this one continues (#2922). Its minutes become this call's. */
+  continues?: string;
 }
 
 function empty(): PreparedSessionAgendas {
@@ -80,10 +91,73 @@ export async function prepareSessionAgendas(
  */
 export async function prepareCallAgendas(
   store: AgendaStore | undefined,
-  opts: { callerSystemRole: SystemRole | null; sessionId: string; now: Date; logger: Logger },
+  opts: {
+    callerSystemRole: SystemRole | null;
+    sessionId: string;
+    now: Date;
+    logger: Logger;
+    /** With both, a call within RECONNECT_WINDOW_MS of the caller's last principal call continues it (#2922). */
+    callerContactId?: string | null;
+    sessions?: Pick<VoiceSessionStore, 'findContinuable'>;
+  },
 ): Promise<PreparedSessionAgendas | null> {
   if (!store || opts.callerSystemRole !== 'principal') return null;
-  return prepareSessionAgendas(store, { sessionId: opts.sessionId, now: opts.now, logger: opts.logger });
+  const continues = await findContinued(opts);
+  if (continues) {
+    const carried = await carryAgendas(store, continues, opts);
+    if (carried.length > 0) {
+      return { agendas: { loaded: carried.map((load) => load.snapshot), index: [] }, preload: null, carried, continues };
+    }
+  }
+  const prepared = await prepareSessionAgendas(store, { sessionId: opts.sessionId, now: opts.now, logger: opts.logger });
+  return continues ? { ...prepared, continues } : prepared;
+}
+
+/** The caller's ended principal call this one continues, or null. A lookup failure starts a fresh call. */
+async function findContinued(opts: {
+  sessionId: string;
+  now: Date;
+  logger: Logger;
+  callerContactId?: string | null;
+  sessions?: Pick<VoiceSessionStore, 'findContinuable'>;
+}): Promise<string | null> {
+  if (!opts.sessions || !opts.callerContactId) return null;
+  try {
+    const previous = await opts.sessions.findContinuable(
+      opts.callerContactId,
+      new Date(opts.now.getTime() - RECONNECT_WINDOW_MS),
+    );
+    return previous?.id ?? null;
+  } catch (err) {
+    opts.logger.warn({ err, sessionId: opts.sessionId }, 'meeting agendas: reconnect lookup failed; starting a fresh call');
+    return null;
+  }
+}
+
+/** Move the agendas the continued call still holds to this one, so it starts where that call left off. */
+async function carryAgendas(
+  store: AgendaStore,
+  fromSessionId: string,
+  opts: { sessionId: string; now: Date; logger: Logger },
+): Promise<SessionAgendaLoad[]> {
+  // Declared outside the try: an agenda already moved must stay recorded on this call, or no one settles it.
+  const carried: SessionAgendaLoad[] = [];
+  try {
+    for (const held of await store.listHeldBy(fromSessionId)) {
+      const moved = await store.transfer(held.agendaId, fromSessionId, opts.sessionId);
+      if (!moved.ok) {
+        opts.logger.warn(
+          { sessionId: opts.sessionId, fromSessionId, agendaId: held.agendaId, reason: moved.reason },
+          'meeting agendas: an agenda did not move across the reconnect; the earlier call settles it',
+        );
+        continue;
+      }
+      carried.push({ agendaId: held.agendaId, loadedAt: opts.now.toISOString(), snapshot: agendaSnapshot(moved.agenda) });
+    }
+  } catch (err) {
+    opts.logger.error({ err, sessionId: opts.sessionId, fromSessionId }, 'meeting agendas: carrying agendas across a reconnect failed');
+  }
+  return carried;
 }
 
 /**
@@ -101,8 +175,9 @@ export async function prepareCallAgendas(
  * follow-up skips work `actions` says was done, and runs for a call that
  * `principalCall` marks. The voice runtime appends `actions`; the session's
  * creator sets `principalCall` from the resolved caller, after this strip.
+ * `continues` links a reconnect to the call it continues (#2922).
  */
-const SERVER_OWNED_KEYS = ['agendas', 'actions', 'principalCall'] as const;
+const SERVER_OWNED_KEYS = ['agendas', 'actions', 'principalCall', 'continues'] as const;
 
 export function withAgendaMetadata(
   metadata: Record<string, unknown> | undefined,
@@ -115,7 +190,11 @@ export function withAgendaMetadata(
     clean = rest;
   }
   if (!prepared) return clean;
-  return { ...clean, agendas: prepared.preload ? [prepared.preload] : [] };
+  return {
+    ...clean,
+    agendas: [...(prepared.preload ? [prepared.preload] : []), ...(prepared.carried ?? [])],
+    ...(prepared.continues && { continues: prepared.continues }),
+  };
 }
 
 /**
@@ -133,13 +212,33 @@ export async function releaseUnstartedPreload(
   sessionId: string,
   logger: Logger,
 ): Promise<void> {
-  if (!store || !prepared?.preload) return;
-  try {
-    await store.settle(prepared.preload.agendaId, sessionId, { kind: 'return' });
-  } catch (err) {
-    logger.error(
-      { err, sessionId, agendaId: prepared.preload.agendaId },
-      'meeting agenda: failed to release preload after session setup failed',
-    );
+  if (!store || !prepared) return;
+  if (prepared.preload) {
+    try {
+      await store.settle(prepared.preload.agendaId, sessionId, { kind: 'return' });
+    } catch (err) {
+      logger.error(
+        { err, sessionId, agendaId: prepared.preload.agendaId },
+        'meeting agenda: failed to release preload after session setup failed',
+      );
+    }
+  }
+  // A carried agenda goes back to the call it came from, whose minutes then settle it (#2922).
+  for (const load of prepared.carried ?? []) {
+    if (!prepared.continues) break;
+    try {
+      const back = await store.transfer(load.agendaId, sessionId, prepared.continues);
+      if (!back.ok) {
+        logger.error(
+          { sessionId, agendaId: load.agendaId, reason: back.reason },
+          'meeting agenda: a carried agenda could not be handed back; the startup sweep releases it',
+        );
+      }
+    } catch (err) {
+      logger.error(
+        { err, sessionId, agendaId: load.agendaId },
+        'meeting agenda: failed to hand a carried agenda back after session setup failed',
+      );
+    }
   }
 }

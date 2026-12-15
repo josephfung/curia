@@ -51,7 +51,9 @@ describeIf('MinutesPipeline (integration, #2322)', () => {
   let failed: string[];
   let coverage: 'covered' | 'partial' | 'not_reached' = 'covered';
   let llmOk = true;
+  const prompts: string[] = [];
   const sessionIds: string[] = [];
+  const contactIds: string[] = [];
   const activeWakes = new Set<string>();
 
   beforeAll(async () => {
@@ -81,6 +83,7 @@ describeIf('MinutesPipeline (integration, #2322)', () => {
     const llm: InfraLlm = {
       classify: async () => ({ ok: true, text: '' }),
       extract: async (prompt) => {
+        prompts.push(prompt);
         if (!llmOk) return { ok: false, error: 'model down' };
         const id = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.exec(prompt)?.[0] ?? '';
         return { ok: true, text: minutesText(id, coverage) };
@@ -126,6 +129,9 @@ describeIf('MinutesPipeline (integration, #2322)', () => {
       await publicPool.query('DELETE FROM scheduled_jobs WHERE task_id IN (SELECT id FROM tasks WHERE created_by = $1)', ['meetings']);
       await publicPool.query('DELETE FROM tasks WHERE created_by = $1', ['meetings']);
       await publicPool.query('DELETE FROM voice_sessions WHERE id = ANY($1::uuid[])', [sessionIds]);
+    }
+    if (contactIds.length > 0) {
+      await publicPool.query('DELETE FROM contacts WHERE id = ANY($1::uuid[])', [contactIds]);
     }
     await isolated?.drop();
     await publicPool?.end();
@@ -384,5 +390,83 @@ describeIf('MinutesPipeline (integration, #2322)', () => {
     const sessionId = await principalCall(false);
     expect(await pipeline.run(sessionId)).toBe('returned_unused');
     expect(ready.filter((event) => event.payload.sessionId === sessionId)).toHaveLength(0);
+  });
+  // #2922: the duration cap cut the call and the principal rang back. The first call's
+  // minutes wait for the second; the second's minutes cover both, with both calls' actions.
+  it('a call the principal rang back to continue gets one set of minutes covering both', async () => {
+    coverage = 'partial';
+    llmOk = true;
+    const { sessionId: firstId, agendaId } = await spokenCall('max_duration');
+    const { rows: contactRows } = await publicPool.query<{ id: string }>(
+      `INSERT INTO contacts (display_name) VALUES ('meetings-2322 principal') RETURNING id`,
+    );
+    const callerId = contactRows[0]!.id;
+    contactIds.push(callerId);
+    // The first call asked for notes without a recap; the second asks for one (#2922).
+    await publicPool.query(
+      `UPDATE voice_sessions
+          SET caller_contact_id = $2,
+              metadata = metadata || '{"principalCall": true, "notes": {"requestedAt": "2026-01-01T00:00:00.000Z", "recap": false}}'::jsonb
+        WHERE id = $1`,
+      [firstId, callerId],
+    );
+    await sessions.appendCallAction(firstId, 'created task t-1 "OKR reminder"');
+    const secondId = randomUUID();
+    sessionIds.push(secondId);
+    const moved = await agendas.transfer(agendaId, firstId, secondId);
+    if (!moved.ok) throw new Error(moved.reason);
+    const second = await sessions.create({
+      id: secondId,
+      conversationId: `meetings-2322:${secondId}`,
+      livekitRoom: `meetings-2322:${secondId}`,
+      callerContactId: callerId,
+      metadata: {
+        notes: { requestedAt: '2026-01-01T00:05:00.000Z', recap: true },
+        principalCall: true,
+        continues: firstId,
+        agendas: [{ agendaId, loadedAt: new Date().toISOString(), snapshot: agendaSnapshot(moved.agenda) }],
+      },
+    });
+    await sessions.appendCallAction(secondId, 'delegated to contacts "Merge five duplicates"');
+    await memory.addTurn(`meetings-2322:${secondId}`, 'coordinator', { role: 'user', content: 'Where were we? The flags.' }, {
+      createdAt: new Date(second.startedAt.getTime() + 1000),
+    });
+    await publicPool.query(`UPDATE voice_sessions SET end_reason = 'remote_hangup', ended_at = NOW() WHERE id = $1`, [secondId]);
+
+    expect(await pipeline.run(firstId)).toBe('continued');
+    expect(ready.filter((event) => event.payload.sessionId === firstId)).toHaveLength(0);
+
+    prompts.length = 0;
+    expect(await pipeline.run(secondId)).toBe('completed');
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain('Let us cover runway.');
+    expect(prompts[0]).toContain('Where were we? The flags.');
+    const event = ready.find((entry) => entry.payload.sessionId === secondId);
+    expect(event?.payload.callActions).toEqual([
+      'created task t-1 "OKR reminder"',
+      'delegated to contacts "Merge five duplicates"',
+    ]);
+    expect(event?.payload.recap).toBe('requested');
+    expect((await agendas.get(agendaId))?.status).toBe('pending');
+  });
+
+  // A `continues` from a client's metadata before #2922 (another caller's session, or not
+  // a session id) is not a link: neither call is skipped or merged on its say-so.
+  it('ignores a legacy continues that names another caller\'s session or is not a session id', async () => {
+    coverage = 'partial';
+    llmOk = true;
+    const { sessionId: victimId } = await spokenCall();
+    for (const continues of [victimId, 'not-a-uuid']) {
+      const forgedId = randomUUID();
+      sessionIds.push(forgedId);
+      await sessions.create({
+        id: forgedId,
+        conversationId: `meetings-2322:${forgedId}`,
+        livekitRoom: `meetings-2322:${forgedId}`,
+        metadata: { continues },
+      });
+    }
+    expect(await sessions.findContinuation(victimId)).toBeNull();
+    expect(await pipeline.run(victimId)).toBe('completed');
   });
 });

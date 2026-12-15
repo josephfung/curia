@@ -14,13 +14,14 @@ import {
   isPrincipalCall,
   sessionAgendaLoads,
   sessionCallActions,
+  sessionContinues,
   sessionNotesRequest,
 } from '../channels/voice/session-store.js';
 import type { ContactService } from '../contacts/contact-service.js';
 import type { WorkingDocsRepo } from '../db/working-docs-repo.js';
 import type { TaskRepo } from '../db/task-repo.js';
 import type { Logger } from '../logger.js';
-import type { WorkingMemory } from '../memory/working-memory.js';
+import type { TranscriptSourceRow, WorkingMemory } from '../memory/working-memory.js';
 import type { InfraLlm } from '../skills/infra-llm.js';
 import type { AgendaStore } from './agenda-store.js';
 import { isTerminalMinutesTask, minutesTaskNeedsRepair } from './minutes-task.js';
@@ -29,7 +30,8 @@ import { buildTranscriptDoc, callerSpokeAfter, transcriptPath } from './transcri
 import type { AgendaCoverage, AgendaSensitivity, AgendaSnapshot, MinutesRecap, SessionAgendaLoad } from './types.js';
 import { SENSITIVITY_RANK } from './types.js';
 
-export type MinutesPipelineOutcome = 'skipped' | 'returned_unused' | 'completed' | 'failed';
+// `continued`: the principal rang back, and the later call's minutes cover this one (#2922).
+export type MinutesPipelineOutcome = 'skipped' | 'returned_unused' | 'completed' | 'failed' | 'continued';
 
 type FailureStage = 'transcript' | 'minutes' | 'settle' | 'structuring';
 
@@ -101,6 +103,9 @@ export function recapDecision(input: {
   return used ? 'topic_covered' : 'not_earned';
 }
 
+/** Most calls one set of minutes covers: a guard, since each link is a reconnect. */
+const MAX_CHAIN = 6;
+
 export class MinutesPipeline {
   private readonly inFlight = new Set<string>();
 
@@ -123,9 +128,15 @@ export class MinutesPipeline {
   private async execute(sessionId: string): Promise<MinutesPipelineOutcome> {
     const session = await this.deps.sessionStore.get(sessionId);
     if (!session) return 'skipped';
-    const loads = sessionAgendaLoads(session);
+    // A call the principal rang back to continue is written up with the later call (#2922).
+    if (await this.deps.sessionStore.findContinuation(session.id)) return 'continued';
+    const chain = await this.chainOf(session);
+    const loads = chain.flatMap((part) => sessionAgendaLoads(part));
     // A caller who asked for notes gets minutes with or without an agenda (#2347).
-    const notes = sessionNotesRequest(session);
+    // Asked on any call of the chain; a recap asked for on any of them is kept, as within one call.
+    const requests = chain.map((part) => sessionNotesRequest(part)).filter((request) => request !== null);
+    const firstRequest = requests[0];
+    const notes = firstRequest ? { requestedAt: firstRequest.requestedAt, recap: requests.some((request) => request.recap) } : null;
     // So does every principal call (#2922): its follow-up carries out what the
     // principal asked for "after the call", which the call itself rarely hands off.
     const principalCall = isPrincipalCall(session);
@@ -133,8 +144,11 @@ export class MinutesPipeline {
 
     // Every principal call now writes a transcript and minutes, so a code the principal
     // read aloud must not reach either document (spec 15 scrubs derived artifacts).
-    const rows = (await this.deps.workingMemory.getTranscriptRows(session.conversationId, 'coordinator'))
-      .map((row) => ({ ...row, content: this.deps.scrub(row.content) }));
+    const rows: TranscriptSourceRow[] = [];
+    for (const part of chain) {
+      const partRows = await this.deps.workingMemory.getTranscriptRows(part.conversationId, 'coordinator');
+      rows.push(...partRows.map((row) => ({ ...row, content: this.deps.scrub(row.content) })));
+    }
     // Every opened agenda belongs in the minutes once the caller said anything,
     // including one opened on the last utterance (#2347). Spoken instructions
     // before that load still need the follow-up task, which only minutes start.
@@ -142,8 +156,10 @@ export class MinutesPipeline {
     const callerSpoke = callerSpokeAfter(rows, new Date(0));
     const counted = notes || callerSpoke ? loads : [];
     if (counted.length === 0 && !notes && !(principalCall && callerSpoke)) {
-      for (const load of loads) {
-        await this.deps.agendaStore.settle(load.agendaId, sessionId, { kind: 'return' });
+      for (const part of chain) {
+        for (const load of sessionAgendaLoads(part)) {
+          await this.deps.agendaStore.settle(load.agendaId, part.id, { kind: 'return' });
+        }
       }
       return 'returned_unused';
     }
@@ -157,7 +173,8 @@ export class MinutesPipeline {
 
       stage = 'minutes';
       const mPath = minutesPath(session.id, session.startedAt, this.deps.timezone());
-      const snapshots = counted.map((load) => load.snapshot);
+      // An agenda carried across a reconnect is loaded by both calls: list it once, as last loaded.
+      const snapshots = [...new Map(counted.map((load) => [load.agendaId, load.snapshot])).values()];
       const minutesAlreadyWritten = await this.deps.repo.existsAtPath(mPath);
       let coverage: AgendaCoverage[] | null = null;
       if (!minutesAlreadyWritten) {
@@ -188,7 +205,10 @@ export class MinutesPipeline {
       }
 
       stage = 'settle';
-      await this.settleLoads(session, loads, counted, coverage);
+      // Each call settles the loads it made, under its own id; a carried agenda is held by one.
+      for (const part of chain) {
+        await this.settleLoads(part, sessionAgendaLoads(part), counted, coverage);
+      }
 
       stage = 'structuring';
       const tag = `meeting-minutes:${session.id}`;
@@ -212,7 +232,7 @@ export class MinutesPipeline {
           sources: uniqueSources(snapshots),
           sensitivity: strictest(snapshots),
           recap: recapDecision({ recapRequested: notes?.recap ?? false, coverage }),
-          callActions: sessionCallActions(session),
+          callActions: chain.flatMap((part) => sessionCallActions(part)),
           principalCall,
         }));
       }
@@ -223,6 +243,27 @@ export class MinutesPipeline {
       await this.publishFailed(sessionId, stage, message);
       return 'failed';
     }
+  }
+
+  /**
+   * This call and the calls it continues, oldest first (#2922). A reconnect
+   * links to the call before it, so a call dropped twice is three sessions.
+   */
+  private async chainOf(session: VoiceSessionRecord): Promise<VoiceSessionRecord[]> {
+    const chain = [session];
+    let previousId = sessionContinues(session);
+    while (previousId && chain.length < MAX_CHAIN) {
+      if (chain.some((part) => part.id === previousId)) break;
+      const previous = await this.deps.sessionStore.get(previousId);
+      // A link must stay within one verified principal's own calls.
+      if (!previous || previous.callerContactId !== session.callerContactId || !isPrincipalCall(previous)) break;
+      // Its own minutes ran first (it was mid-run when the ring-back linked): its follow-up
+      // exists, so covering it again would carry out its requests twice.
+      if ((await this.deps.taskRepo.listTasks({ tag: `meeting-minutes:${previous.id}` })).length > 0) break;
+      chain.unshift(previous);
+      previousId = sessionContinues(previous);
+    }
+    return chain;
   }
 
   private async settleLoads(

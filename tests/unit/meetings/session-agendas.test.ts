@@ -202,6 +202,88 @@ describe('prepareCallAgendas', () => {
 
     expect(result).toBeNull();
   });
+  // #2922: the principal rang back after the cap or a drop. The new call starts with the
+  // agenda the ended call still held, and records which call it continues.
+  describe('reconnect', () => {
+    const PREVIOUS = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+    const held = agenda({ agendaId: '22222222-2222-2222-2222-222222222222', status: 'in_call', inCallSession: PREVIOUS });
+
+    function reconnectStore() {
+      const base = fakeStore({});
+      const listHeldBy = vi.fn(async () => [held]);
+      const transfer = vi.fn(async () => ({ ok: true as const, agenda: { ...held, inCallSession: SESSION } }));
+      return { ...base, store: Object.assign(base.store, { listHeldBy, transfer }), transfer };
+    }
+
+    it('carries the held agenda and records the call it continues', async () => {
+      const { store, transfer, lock } = reconnectStore();
+      const findContinuable = vi.fn(async () => ({ id: PREVIOUS }) as never);
+      const result = await prepareCallAgendas(store, {
+        callerSystemRole: 'principal',
+        sessionId: SESSION,
+        now: NOW,
+        logger: createSilentLogger(),
+        callerContactId: 'principal-contact',
+        sessions: { findContinuable },
+      });
+
+      expect(findContinuable).toHaveBeenCalledWith('principal-contact', new Date(NOW.getTime() - 5 * 60_000));
+      expect(transfer).toHaveBeenCalledWith(held.agendaId, PREVIOUS, SESSION);
+      expect(lock).not.toHaveBeenCalled();
+      expect(result?.continues).toBe(PREVIOUS);
+      expect(result?.agendas.loaded).toEqual([expect.objectContaining({ agendaId: held.agendaId })]);
+      expect(withAgendaMetadata({ source: 'test', continues: 'forged' }, result!)).toEqual({
+        source: 'test',
+        agendas: [expect.objectContaining({ agendaId: held.agendaId })],
+        continues: PREVIOUS,
+      });
+    });
+
+    it('keeps an agenda that moved before a later transfer threw', async () => {
+      const base = fakeStore({});
+      const second = agenda({ agendaId: '33333333-3333-3333-3333-333333333333', status: 'in_call', inCallSession: PREVIOUS });
+      const transfer = vi.fn()
+        .mockResolvedValueOnce({ ok: true as const, agenda: { ...held, inCallSession: SESSION } })
+        .mockRejectedValueOnce(new Error('db blip'));
+      const store = Object.assign(base.store, { listHeldBy: vi.fn(async () => [held, second]), transfer });
+      const result = await prepareCallAgendas(store, {
+        callerSystemRole: 'principal',
+        sessionId: SESSION,
+        now: NOW,
+        logger: createSilentLogger(),
+        callerContactId: 'principal-contact',
+        sessions: { findContinuable: async () => ({ id: PREVIOUS }) as never },
+      });
+      expect(result?.carried?.map((load) => load.agendaId)).toEqual([held.agendaId]);
+    });
+
+    it('starts a fresh call when the lookup fails', async () => {
+      const { store, transfer } = reconnectStore();
+      const result = await prepareCallAgendas(store, {
+        callerSystemRole: 'principal',
+        sessionId: SESSION,
+        now: NOW,
+        logger: createSilentLogger(),
+        callerContactId: 'principal-contact',
+        sessions: { findContinuable: async () => { throw new Error('db down'); } },
+      });
+      expect(transfer).not.toHaveBeenCalled();
+      expect(result?.continues).toBeUndefined();
+    });
+
+    it('hands a carried agenda back when the new session never started', async () => {
+      const transfer = vi.fn(async () => ({ ok: true as const, agenda: held }));
+      const store = { transfer, settle: vi.fn() } as unknown as AgendaStore;
+      const load = { agendaId: held.agendaId, loadedAt: NOW.toISOString(), snapshot: {} as never };
+      await releaseUnstartedPreload(
+        store,
+        { agendas: { loaded: [], index: [] }, preload: null, carried: [load], continues: PREVIOUS },
+        SESSION,
+        createSilentLogger(),
+      );
+      expect(transfer).toHaveBeenCalledWith(held.agendaId, SESSION, PREVIOUS);
+    });
+  });
 });
 
 describe('withAgendaMetadata', () => {

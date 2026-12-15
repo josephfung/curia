@@ -4391,6 +4391,76 @@ describe('VoiceRuntime first-token turn kind (#2271)', () => {
   });
 });
 
+// #2922: the duration cap's warning is spoken after the reply in progress, never
+// across it, and it is recorded as something Curia said.
+describe('VoiceRuntime.announce (#2922)', () => {
+  it('waits for the running reply, speaks the line, and records it', async () => {
+    const wm = WorkingMemory.createInMemory();
+    const events: string[] = [];
+    class LoggingTts extends SlowTtsProvider {
+      override async *synthesize(opts: TtsSynthesizeOptions): AsyncIterable<PcmFrame> {
+        events.push(`start ${opts.text}`);
+        yield* super.synthesize(opts);
+        events.push(`end ${opts.text}`);
+      }
+    }
+    const tts = new LoggingTts(20, 5);
+    const llm = new FakeStreamProvider([replyScript('Here is your week.')]);
+    const { runtime, stt } = makeRuntime({ llm, tts, workingMemory: wm });
+    await runtime.startSession({
+      sessionId: 's-announce',
+      conversationId: 'voice:s-announce',
+      roomName: 'voice-s-announce',
+      agentToken: 'tok',
+      caller: principalCaller(),
+      openingGreeting: false,
+    });
+    stt.emit({ text: 'what is on this week', isFinal: true, speechFinal: true });
+    await vi.waitFor(() => expect(tts.requests.length).toBeGreaterThan(0));
+    await runtime.announce('s-announce', 'Heads-up: two minutes left.');
+    await runtime.awaitIdle('s-announce');
+
+    expect(events).toEqual([
+      'start Here is your week.',
+      'end Here is your week.',
+      'start Heads-up: two minutes left.',
+      'end Heads-up: two minutes left.',
+    ]);
+    const rows = await wm.getTranscriptRows('voice:s-announce', 'coordinator');
+    expect(rows.at(-1)).toMatchObject({ role: 'assistant', content: 'Heads-up: two minutes left.' });
+  });
+
+  it('keeps both the reply and the warning in the next turn\'s context', async () => {
+    const wm = WorkingMemory.createInMemory();
+    const llm = new FakeStreamProvider([replyScript('Here is your week.'), replyScript('Second one it is.')]);
+    const { runtime, stt } = makeRuntime({ llm, tts: new SlowTtsProvider(1, 1), workingMemory: wm });
+    await runtime.startSession({
+      sessionId: 's-announce-ctx',
+      conversationId: 'voice:s-announce-ctx',
+      roomName: 'voice-s-announce-ctx',
+      agentToken: 'tok',
+      caller: principalCaller(),
+      openingGreeting: false,
+    });
+    stt.emit({ text: 'what is on this week', isFinal: true, speechFinal: true });
+    await vi.waitFor(() => expect(llm.seenMessages.length).toBe(1));
+    await runtime.announce('s-announce-ctx', 'Heads-up: two minutes left.');
+    stt.emit({ text: 'go with the second one', isFinal: true, speechFinal: true });
+    await vi.waitFor(() => expect(llm.seenMessages.length).toBe(2));
+
+    const context = llm.seenMessages[1]!.map(m => (typeof m.content === 'string' ? m.content : '')).join('\n');
+    expect(context).toContain('Here is your week.');
+    expect(context).toContain('Heads-up: two minutes left.');
+  });
+
+  it('does nothing for a session that is not live', async () => {
+    const tts = new SlowTtsProvider(1, 1);
+    const { runtime } = makeRuntime({ llm: new FakeStreamProvider([]), tts });
+    await runtime.announce('no-such-session', 'Heads-up.');
+    expect(tts.requests).toEqual([]);
+  });
+});
+
 describe('VoiceRuntime agendas (#2322)', () => {
   const agenda = {
     agendaId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',

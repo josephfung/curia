@@ -500,6 +500,27 @@ export class AgendaStore {
   }
 
   /**
+   * Hand an in-call agenda from an ended call to the call that continues it
+   * (#2922): the principal rang back after a drop or the duration cap. Only an
+   * agenda `fromSessionId` still holds moves; a settled or edited one does not.
+   */
+  async transfer(agendaId: string, fromSessionId: string, toSessionId: string): Promise<AgendaLockResult> {
+    const doc = await this.get(agendaId);
+    if (!doc) return { ok: false, reason: 'not_found' };
+    if (doc.status !== 'in_call' || doc.inCallSession !== fromSessionId) return { ok: false, reason: 'not_pending' };
+    const next: AgendaDoc = { ...doc, inCallSession: toSessionId };
+    const updated = await this.repo.update(doc.path, {
+      type: DOC_TYPE,
+      frontmatter: frontmatterFor(next),
+      expectedVersion: doc.version,
+    });
+    if (!updated.ok) return { ok: false, reason: 'conflict' };
+    const parsed = parseAgendaDoc(updated.document, this.logger);
+    if (!parsed) return { ok: false, reason: 'conflict' };
+    return { ok: true, agenda: parsed };
+  }
+
+  /**
    * Follow the agenda's calendar event to a new start. A later start clears
    * `nudgedAt` and a recorded no-show, so the moved session is nudged and
    * watched again. Only a pending agenda is changed. A version conflict is

@@ -1,6 +1,7 @@
 import type { Pool } from 'pg';
 import type { AgendaSnapshot, SessionAgendaLoad } from '../../meetings/types.js';
 import { AGENDA_SENSITIVITIES, AGENDA_SOURCES, TOPIC_COVERAGE } from '../../meetings/types.js';
+import { isUuid } from '../../util/uuid.js';
 
 export type VoiceSessionStatus = 'starting' | 'active' | 'ended' | 'failed';
 
@@ -193,6 +194,55 @@ export class VoiceSessionStore {
     return result.rows.map(mapRow);
   }
 
+  /**
+   * The principal's call that a new call from the same caller continues (#2922):
+   * the latest marked principal call that ended at or after `since`, that no
+   * other session already continues, and whose minutes have not started a
+   * follow-up yet (tag `meeting-minutes:<id>`). Null when there is none.
+   */
+  async findContinuable(callerContactId: string, since: Date): Promise<VoiceSessionRecord | null> {
+    const result = await this.pool.query<VoiceSessionRow>(
+      `SELECT s.id, s.conversation_id, s.livekit_room, s.caller_contact_id, s.status, s.started_at, s.ended_at, s.end_reason, s.metadata
+         FROM voice_sessions s
+        WHERE s.caller_contact_id = $1
+          AND s.status IN ('ended', 'failed')
+          AND s.ended_at >= $2
+          AND s.metadata->'principalCall' = 'true'::jsonb
+          AND NOT EXISTS (
+            SELECT 1 FROM voice_sessions c
+             WHERE c.metadata->>'continues' = s.id::text
+               AND c.caller_contact_id = s.caller_contact_id
+               AND c.metadata->'principalCall' = 'true'::jsonb
+          )
+          -- A call whose follow-up already exists (a restart ran its minutes early)
+          -- is not continued: merging it would carry out its requests twice.
+          AND NOT EXISTS (
+            SELECT 1 FROM tasks t WHERE ('meeting-minutes:' || s.id::text) = ANY (t.tags)
+          )
+        ORDER BY s.ended_at DESC
+        LIMIT 1`,
+      [callerContactId, since],
+    );
+    const row = result.rows[0];
+    return row ? mapRow(row) : null;
+  }
+
+  /** The session that continues `id` (#2922), or null. */
+  async findContinuation(id: string): Promise<VoiceSessionRecord | null> {
+    const result = await this.pool.query<VoiceSessionRow>(
+      `SELECT c.id, c.conversation_id, c.livekit_room, c.caller_contact_id, c.status, c.started_at, c.ended_at, c.end_reason, c.metadata
+         FROM voice_sessions c
+         JOIN voice_sessions s ON s.id::text = $1
+        WHERE c.metadata->>'continues' = $1
+          AND c.caller_contact_id = s.caller_contact_id
+          AND c.metadata->'principalCall' = 'true'::jsonb
+        LIMIT 1`,
+      [id],
+    );
+    const row = result.rows[0];
+    return row ? mapRow(row) : null;
+  }
+
   async markAbandonedOnRestart(): Promise<number> {
     const result = await this.pool.query(
       `UPDATE voice_sessions
@@ -262,6 +312,13 @@ export function sessionNotesRequest(record: VoiceSessionRecord): { requestedAt: 
  */
 export function isPrincipalCall(record: VoiceSessionRecord): boolean {
   return record.metadata.principalCall === true;
+}
+
+/** The session this call continues (#2922): the principal rang back within the window. */
+export function sessionContinues(record: VoiceSessionRecord): string | null {
+  const raw = record.metadata.continues;
+  // Rows from before #2922 may carry a client-supplied `continues`; only a session id counts.
+  return isUuid(raw) ? raw : null;
 }
 
 /** Read `metadata.actions` (#2922): the call's action lines, oldest first. No log. */

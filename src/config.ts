@@ -84,8 +84,10 @@ export interface Config {
   signalVoiceCallsEnabled: boolean;
   // PulseAudio native socket shared from the signal-cli container.
   signalPulseSocketPath: string | undefined;
-  // Hard per-call duration cap (answer-everyone guardrail).
+  // Per-call duration cap for anyone but the principal (answer-everyone guardrail).
   signalVoiceMaxCallSeconds: number;
+  // Per-call duration cap for the principal (#2922); 0 means none.
+  signalVoicePrincipalMaxCallSeconds: number;
   // Slack channel config (Socket Mode). Both must be set to enable the Slack adapter.
   // slackBotToken: Bot User OAuth Token (xoxb-…).
   // slackAppToken: App-Level Token (xapp-…) with connections:write for Socket Mode.
@@ -2146,6 +2148,11 @@ export function loadConfig(): Config {
   // Parsed once into a local (rather than twice inline below) so the
   // > 0 validity check and the value used on the valid branch can't drift.
   const parsedSignalVoiceMaxCallSeconds = Number.parseInt(process.env.SIGNAL_VOICE_MAX_CALL_SECONDS ?? '', 10);
+  const parsedSignalVoicePrincipalMaxCallSeconds = Number.parseInt(process.env.SIGNAL_VOICE_PRINCIPAL_MAX_CALL_SECONDS ?? '', 10);
+  // Past Node's 32-bit timer limit the cap would fire after ~1 ms and hang up every principal call.
+  if (parsedSignalVoicePrincipalMaxCallSeconds > 0) {
+    assertFitsNodeTimer('SIGNAL_VOICE_PRINCIPAL_MAX_CALL_SECONDS', parsedSignalVoicePrincipalMaxCallSeconds, 1000, 'seconds');
+  }
 
   // Validate IANA timezone before any consumer sees it — bad config should fail at
   // startup, not silently produce wrong timestamps at runtime.
@@ -2203,7 +2210,11 @@ export function loadConfig(): Config {
     signalPhoneNumber: undefined,
     signalVoiceCallsEnabled: process.env.SIGNAL_VOICE_CALLS_ENABLED?.trim().toLowerCase() === 'true',
     signalPulseSocketPath: process.env.SIGNAL_PULSE_SOCKET_PATH?.trim() || undefined,
-    signalVoiceMaxCallSeconds: parsedSignalVoiceMaxCallSeconds > 0 ? parsedSignalVoiceMaxCallSeconds : 600,
+    signalVoiceMaxCallSeconds: parsedSignalVoiceMaxCallSeconds > 0 ? parsedSignalVoiceMaxCallSeconds : 1800,
+    // 0 is allowed here (no cap); unset or invalid falls back to two hours.
+    signalVoicePrincipalMaxCallSeconds: parsedSignalVoicePrincipalMaxCallSeconds >= 0
+      ? parsedSignalVoicePrincipalMaxCallSeconds
+      : 7200,
     slackBotToken: process.env.SLACK_BOT_TOKEN?.trim() || undefined,
     slackAppToken: process.env.SLACK_APP_TOKEN?.trim() || undefined,
     // SMS (Telnyx) is vault-only — resolved from channel.sms.* in

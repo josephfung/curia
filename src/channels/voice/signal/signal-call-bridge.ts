@@ -46,9 +46,34 @@ import {
 import { SignalAudioTransport } from './signal-audio-transport.js';
 import type { SignalAudioTransportOpts } from './signal-audio-transport.js';
 
-/** Hard per-call duration cap default (seconds). v1 hard-stops with no spoken
- * wrap-up — see the enforceCap() doc comment below. */
-const DEFAULT_MAX_CALL_SECONDS = 600;
+/** Per-call duration cap for anyone but the principal (seconds, #2922). */
+const DEFAULT_MAX_CALL_SECONDS = 1800;
+
+/**
+ * The principal's cap (seconds, #2922). Long, not unlimited: the bridge takes
+ * one call at a time, so a line left open (a pocket dial, a hang-up signal-cli
+ * never reports) would refuse every later call. 0 turns it off.
+ */
+const DEFAULT_PRINCIPAL_MAX_CALL_SECONDS = 7200;
+
+/** How long before the cap the caller hears that the call is about to end. */
+const CAP_WARNING_SECONDS = 120;
+/** Longest a new call waits for the previous call's teardown before it starts anyway. */
+const END_WAIT_MS = 10_000;
+
+/** The warning, spoken before the cap hangs up (#2922). */
+export function capWarningText(secondsLeft: number): string {
+  const minutes = Math.max(1, Math.round(secondsLeft / 60));
+  return minutes === 1
+    ? "Heads-up: I'll need to end this call in about a minute."
+    : `Heads-up: I'll need to end this call in about ${minutes} minutes.`;
+}
+
+/** Clear a call's cap and warning timers. */
+function clearCallTimers(call: { timers: NodeJS.Timeout[] }): void {
+  for (const timer of call.timers) clearTimeout(timer);
+  call.timers = [];
+}
 
 /**
  * Backstop lifetime for an accepted-but-not-yet-CONNECTED call. Normally the
@@ -78,8 +103,10 @@ export interface SignalCallBridgeConfig {
   /** Same channelPolicies map the dispatcher uses (`loadAuthConfig`). Required
    *  so a forgotten construction site cannot silently default to allow. */
   channelPolicies: Record<string, ChannelPolicyConfig>;
-  /** Hard cap per call; default 600. */
+  /** Cap per call for anyone but the principal; default 1800. */
   maxCallSeconds?: number;
+  /** Cap per call for the principal (liveTurn); default 7200, 0 for none. */
+  principalMaxCallSeconds?: number;
   /** Injected for tests; defaults to (opts) => new SignalAudioTransport(opts). */
   createTransport?: (opts: SignalAudioTransportOpts) => AudioTransport & { notifyRemoteHangup(): void };
 }
@@ -88,13 +115,15 @@ interface ActiveCall {
   callId: bigint;
   sessionId: string;
   transport: AudioTransport & { notifyRemoteHangup(): void };
-  capTimer: NodeJS.Timeout | null;
+  /** The duration cap and its spoken warning (#2922); cleared together. */
+  timers: NodeJS.Timeout[];
   caller: VoiceCallerContext;
 }
 
 export class SignalCallBridge {
   private readonly log: Logger;
   private readonly maxCallSeconds: number;
+  private readonly principalMaxCallSeconds: number;
   private readonly buildTransport: (opts: SignalAudioTransportOpts) => AudioTransport & { notifyRemoteHangup(): void };
 
   /** The single in-progress call (post-CONNECTED), or null between calls. */
@@ -138,12 +167,16 @@ export class SignalCallBridge {
    * covers the whole setup window there.
    */
   private readonly connecting = new Set<bigint>();
+  /** Background endSession calls still running: a ring-back waits for them (#2922). */
+  private readonly ending = new Set<Promise<unknown>>();
   /**
    * callIds whose ENDED arrived while their setup was still in flight (in
    * `connecting`). handleConnected re-checks this after its awaits and aborts
    * instead of starting a session for a call that already hung up.
    */
   private readonly endedDuringSetup = new Set<bigint>();
+  /** Releases for the `ending` entries holdEndingForSetup added, by callId. */
+  private readonly setupReleases = new Map<bigint, () => void>();
 
   private started = false;
 
@@ -169,6 +202,7 @@ export class SignalCallBridge {
   constructor(private readonly config: SignalCallBridgeConfig) {
     this.log = config.logger.child({ component: 'signal-call-bridge' });
     this.maxCallSeconds = config.maxCallSeconds ?? DEFAULT_MAX_CALL_SECONDS;
+    this.principalMaxCallSeconds = config.principalMaxCallSeconds ?? DEFAULT_PRINCIPAL_MAX_CALL_SECONDS;
     this.buildTransport = config.createTransport ?? (opts => new SignalAudioTransport(opts));
   }
 
@@ -179,6 +213,48 @@ export class SignalCallBridge {
    * terminate the process — the outer handler wrappers don't cover promises
    * that were deliberately not awaited. Route all of them through this.
    */
+  /**
+   * A background endSession. `active` is cleared at once so the bridge accepts the
+   * next call, but the row is marked ended only when teardown finishes: a ring-back
+   * that connects meanwhile waits for it, or it would miss the call it continues.
+   */
+  private fireEnd(promise: Promise<unknown>, what: string, callId: bigint): void {
+    const settled = promise.then(() => undefined, () => undefined);
+    this.ending.add(settled);
+    void settled.then(() => this.ending.delete(settled));
+    this.fireAndLog(promise, what, callId);
+  }
+
+  /**
+   * A hangup landed while handleConnected's setup was still running. The setup
+   * ends the row itself, after its awaits, so make a ring-back's awaitEnding()
+   * wait until the setup's finally releases this (the row is marked ended by then).
+   */
+  private holdEndingForSetup(callId: bigint): void {
+    if (this.setupReleases.has(callId)) return;
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    this.setupReleases.set(callId, release);
+    this.ending.add(held);
+    void held.then(() => this.ending.delete(held));
+  }
+
+  /** Wait for in-flight teardowns, for at most END_WAIT_MS (a stuck one must not block the call). */
+  private async awaitEnding(): Promise<void> {
+    if (this.ending.size === 0) return;
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, END_WAIT_MS);
+    });
+    try {
+      await Promise.race([Promise.all([...this.ending]), timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   private fireAndLog(promise: Promise<unknown>, what: string, callId?: bigint): void {
     promise.catch((err: unknown) => {
       this.log.warn(
@@ -247,8 +323,8 @@ export class SignalCallBridge {
     }
 
     if (!this.active) return;
-    const { callId, sessionId, capTimer } = this.active;
-    if (capTimer) clearTimeout(capTimer);
+    const { callId, sessionId } = this.active;
+    clearCallTimers(this.active);
     this.active = null;
 
     try {
@@ -454,11 +530,15 @@ export class SignalCallBridge {
       // Non-principal callers and a bridge with no store skip this entirely,
       // so their metadata stays exactly as it was before agendas existed.
       // Shared with the console/PWA route (#2359).
+      await this.awaitEnding();
       prepared = await prepareCallAgendas(this.config.agendaStore, {
         callerSystemRole: caller.systemRole,
         sessionId,
         now: new Date(),
         logger: this.log,
+        // A call within minutes of the principal's last one continues it (#2922).
+        callerContactId: persistableCallerContactId(caller.contactId),
+        sessions: this.config.sessionStore,
       });
 
       const session = await this.config.sessionStore.create({
@@ -508,11 +588,13 @@ export class SignalCallBridge {
         logger: this.log,
       });
 
-      const capTimer = setTimeout(() => {
-        this.fireAndLog(this.enforceCap(), 'enforceCap', ev.callId);
-      }, this.maxCallSeconds * 1000);
-
-      this.active = { callId: ev.callId, sessionId, transport, capTimer, caller };
+      this.active = {
+        callId: ev.callId,
+        sessionId,
+        transport,
+        timers: this.startCallTimers(ev.callId, sessionId, caller.liveTurn),
+        caller,
+      };
       // The call is now visible as `active`, so it may leave `pending`
       // without opening the busy-check race window described above. clearPending
       // also cancels the pending backstop timer (the cap timer now governs).
@@ -543,11 +625,11 @@ export class SignalCallBridge {
           { callId: ev.callId.toString(), sessionId },
           'Signal call ended while startSession was still connecting; tearing down the now-registered session',
         );
-        // Only clear `active`/capTimer if it's still this call's — another
+        // Only clear `active` and its timers if it's still this call's — another
         // call could have become active in the meantime and must not be
         // clobbered.
         if (this.active?.callId === ev.callId) {
-          if (this.active.capTimer) clearTimeout(this.active.capTimer);
+          clearCallTimers(this.active);
           this.active = null;
         }
         try {
@@ -565,7 +647,7 @@ export class SignalCallBridge {
       // throws too: whatever partial state exists must be torn down.
       this.clearPending(ev.callId);
       if (this.active?.callId === ev.callId) {
-        if (this.active.capTimer) clearTimeout(this.active.capTimer);
+        clearCallTimers(this.active);
         this.active = null;
       }
       try {
@@ -592,14 +674,16 @@ export class SignalCallBridge {
       // ENDED-during-setup flag for this callId must not outlive it.
       this.connecting.delete(ev.callId);
       this.endedDuringSetup.delete(ev.callId);
+      this.setupReleases.get(ev.callId)?.();
+      this.setupReleases.delete(ev.callId);
     }
   }
 
   private async handleEnded(ev: SignalCallEvent): Promise<void> {
     if (this.active && this.active.callId === ev.callId) {
-      const { transport, sessionId, capTimer } = this.active;
-      if (capTimer) clearTimeout(capTimer);
-      // `active` (and its capTimer) is assigned in handleConnected BEFORE
+      const { transport, sessionId } = this.active;
+      clearCallTimers(this.active);
+      // `active` (and its timers) is assigned in handleConnected BEFORE
       // its `await voiceRuntime.startSession(...)` resolves — the cap timer
       // needs to start ticking from CONNECTED, not from whenever the STT
       // connection finishes. If ENDED lands in that window (`connecting`
@@ -614,6 +698,7 @@ export class SignalCallBridge {
       // no-op teardown against state that isn't there yet.
       if (this.connecting.has(ev.callId)) {
         this.endedDuringSetup.add(ev.callId);
+        this.holdEndingForSetup(ev.callId);
         this.active = null;
         return;
       }
@@ -624,7 +709,7 @@ export class SignalCallBridge {
       // is already 'ended'), so calling it here even though notifyRemoteHangup
       // should already trigger teardown costs nothing and covers a transport
       // that (for whatever reason) doesn't fire onClose.
-      this.fireAndLog(this.config.voiceRuntime.endSession(sessionId, 'remote_hangup'), 'endSession(remote_hangup)', ev.callId);
+      this.fireEnd(this.config.voiceRuntime.endSession(sessionId, 'remote_hangup'), 'endSession(remote_hangup)', ev.callId);
       this.active = null;
       return;
     }
@@ -634,6 +719,7 @@ export class SignalCallBridge {
     // of starting a session for a call that is already over.
     if (this.connecting.has(ev.callId)) {
       this.endedDuringSetup.add(ev.callId);
+      this.holdEndingForSetup(ev.callId);
     }
 
     // Still resolving the caller: flag it so handleRingingIncoming does not
@@ -648,18 +734,38 @@ export class SignalCallBridge {
   }
 
   /**
-   * v1 keeps the duration cap blunt — no spoken wrap-up before hangup. The
-   * spec sketches a synthetic turn announcing the cap, but that requires
-   * injecting a turn mid-session, which touches VoiceRuntime's turn loop.
-   * Deferred as a fast-follow (#1672 checklist note); this hard-stops instead,
-   * and the runtime's own teardown cancels any mid-turn speech.
+   * The cap and, before it, the spoken warning (#2922). The principal gets the
+   * long cap; anyone else the short one. A cap of 0 sets no timers. A cap too
+   * short for the full warning lead warns at its halfway point.
+   */
+  private startCallTimers(callId: bigint, sessionId: string, principal: boolean): NodeJS.Timeout[] {
+    const capSeconds = principal ? this.principalMaxCallSeconds : this.maxCallSeconds;
+    if (capSeconds <= 0) return [];
+    const leadSeconds = Math.min(CAP_WARNING_SECONDS, capSeconds / 2);
+    const warn = setTimeout(() => {
+      if (this.active?.callId !== callId) return;
+      this.fireAndLog(
+        this.config.voiceRuntime.announce(sessionId, capWarningText(leadSeconds)),
+        'announce(cap warning)',
+        callId,
+      );
+    }, (capSeconds - leadSeconds) * 1000);
+    const cap = setTimeout(() => {
+      this.fireAndLog(this.enforceCap(), 'enforceCap', callId);
+    }, capSeconds * 1000);
+    return [warn, cap];
+  }
+
+  /**
+   * Hang up at the cap. The caller heard the warning first (startCallTimers);
+   * the runtime's teardown cancels any speech still playing.
    */
   private async enforceCap(): Promise<void> {
     if (!this.active) return;
     const { callId, sessionId } = this.active;
     this.log.info({ callId: callId.toString(), sessionId }, 'Signal call hit the max-duration cap; hanging up');
     this.fireAndLog(this.config.rpcClient.hangupCall(callId), 'hangupCall(max_duration)', callId);
-    this.fireAndLog(this.config.voiceRuntime.endSession(sessionId, 'max_duration'), 'endSession(max_duration)', callId);
+    this.fireEnd(this.config.voiceRuntime.endSession(sessionId, 'max_duration'),'endSession(max_duration)', callId);
     this.active = null;
   }
 
@@ -678,10 +784,10 @@ export class SignalCallBridge {
     }
 
     if (!this.active) return;
-    const { callId, sessionId, capTimer } = this.active;
-    if (capTimer) clearTimeout(capTimer);
+    const { callId, sessionId } = this.active;
+    clearCallTimers(this.active);
     this.log.error({ sessionId }, 'Signal RPC socket disconnected mid-call; ending voice session');
-    this.fireAndLog(this.config.voiceRuntime.endSession(sessionId, 'rpc_disconnected'), 'endSession(rpc_disconnected)', callId);
+    this.fireEnd(this.config.voiceRuntime.endSession(sessionId, 'rpc_disconnected'),'endSession(rpc_disconnected)', callId);
     this.active = null;
   }
 }

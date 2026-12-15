@@ -215,7 +215,8 @@ Enable Signal voice calls and set call duration limits with these environment va
 
 - `SIGNAL_VOICE_CALLS_ENABLED` — enable/disable Signal calling (default `false`).
 - `SIGNAL_PULSE_SOCKET_PATH` — path to the PulseAudio socket shared from the signal-cli container.
-- `SIGNAL_VOICE_MAX_CALL_SECONDS` — hard per-call duration cap in seconds (default `600`).
+- `SIGNAL_VOICE_MAX_CALL_SECONDS` — per-call duration cap in seconds for anyone but the principal (default `1800`).
+- `SIGNAL_VOICE_PRINCIPAL_MAX_CALL_SECONDS` — the principal's cap in seconds (default `7200`; `0` for none). Either cap warns the caller about two minutes before it hangs up.
 
 ### Policy
 

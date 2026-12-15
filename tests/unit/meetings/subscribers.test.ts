@@ -39,6 +39,32 @@ describe('MeetingSessionEndedSubscriber', () => {
     await gate;
   });
 
+  // #2922: a principal call's minutes wait for a possible ring-back; anyone else's run now.
+  it('waits out the reconnect window for a principal call only', async () => {
+    vi.useFakeTimers();
+    try {
+      const run = vi.fn(async () => 'completed' as const);
+      const pipeline = { run } as unknown as MinutesPipeline;
+      const sessions: Record<string, { metadata: Record<string, unknown> }> = {
+        principal: { metadata: { principalCall: true } },
+        partner: { metadata: {} },
+      };
+      const sessionStore = { get: async (id: string) => sessions[id] as never };
+      const bus = new EventBus(createSilentLogger());
+      new MeetingSessionEndedSubscriber({ bus, pipeline, logger: createSilentLogger(), sessionStore, reconnectWindowMs: 300_000 }).start();
+
+      for (const sessionId of ['principal', 'partner']) {
+        await bus.publish('system', createVoiceSessionEnded({ sessionId, conversationId: `voice:${sessionId}`, reason: 'remote_hangup' }));
+      }
+      await vi.advanceTimersByTimeAsync(0);
+      expect(run.mock.calls).toEqual([['partner']]);
+      await vi.advanceTimersByTimeAsync(300_000);
+      expect(run.mock.calls).toEqual([['partner'], ['principal']]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('a rejected pipeline run is logged, not thrown', async () => {
     const error = vi.fn();
     const logger = { error, warn: vi.fn(), info: vi.fn(), debug: vi.fn(), child: vi.fn() } as unknown as Logger;
