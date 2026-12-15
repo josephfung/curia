@@ -37,7 +37,7 @@ export const HONESTY_LINE = "Whatever your tone, say plainly when you are unsure
  * with the list. General on purpose: most preferences name no one.
  */
 export const PREFERENCE_SCOPE_LINE =
-  'Each covers what its words name, read with what you know. It is no reason for anything it does not name.';
+  'Each covers what its words name, read with what you know about what they name. It is no reason for anything it does not name.';
 
 /**
  * The writes-as block's scoping sentences (#2143). They do what a per-agent flag would
