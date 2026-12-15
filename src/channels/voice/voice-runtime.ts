@@ -752,6 +752,12 @@ interface ActiveSession {
    * Hang-up in that window (the history read) would otherwise lose it: teardown writes it.
    */
   inFlightUtterance: string;
+  /**
+   * User-row writes a turn has started (code registration, then the insert). Teardown
+   * waits for them before the session end is published, so a hang-up during the
+   * verification lookup does not end the call ahead of its last instruction.
+   */
+  pendingUserWrites: Set<Promise<void>>;
   /** The last final fragment appended into `pendingFinalText`, so a second pass can replace it. */
   lastFinalFragment: string;
   /** End-of-speech signals with words that `pendingFinalText` spans. */
@@ -1016,6 +1022,7 @@ export class VoiceRuntime {
         markedActive: false,
         pendingFinalText: '',
         inFlightUtterance: '',
+        pendingUserWrites: new Set(),
         lastFinalFragment: '',
         pendingFragments: 0,
         wordsSinceEndOfSpeech: false,
@@ -2829,7 +2836,12 @@ export class VoiceRuntime {
       }
     };
 
-    const persistUserTurn = async (): Promise<void> => {
+    const persistUserTurn = (): Promise<void> => {
+      const write = writeUserTurn();
+      session.pendingUserWrites.add(write);
+      return write.finally(() => session.pendingUserWrites.delete(write));
+    };
+    const writeUserTurn = async (): Promise<void> => {
       storedUserContent = sanitizeOutput(heard);
       await this.trackSpokenCodes(session, heard);
       // Persist user turn to working_memory so console history can show it.
@@ -3190,6 +3202,9 @@ export class VoiceRuntime {
     if (queued.length > 0) {
       await this.persistQueuedUtterance(session, queued);
     }
+    // A turn's own write that is still running (code registration, the insert) must land
+    // before the end is published. writeUserTurn logs its own failures, so this never rejects.
+    await Promise.allSettled([...session.pendingUserWrites]);
   }
 
   /** Sustained TTS starvation (#2831): a closed window past the threshold. */
