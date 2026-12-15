@@ -133,7 +133,10 @@ export class MinutesPipeline {
     const chain = await this.chainOf(session);
     const loads = chain.flatMap((part) => sessionAgendaLoads(part));
     // A caller who asked for notes gets minutes with or without an agenda (#2347).
-    const notes = chain.map((part) => sessionNotesRequest(part)).find((request) => request !== null) ?? null;
+    // Asked on any call of the chain; a recap asked for on any of them is kept, as within one call.
+    const requests = chain.map((part) => sessionNotesRequest(part)).filter((request) => request !== null);
+    const firstRequest = requests[0];
+    const notes = firstRequest ? { requestedAt: firstRequest.requestedAt, recap: requests.some((request) => request.recap) } : null;
     // So does every principal call (#2922): its follow-up carries out what the
     // principal asked for "after the call", which the call itself rarely hands off.
     const principalCall = isPrincipalCall(session);
@@ -252,7 +255,8 @@ export class MinutesPipeline {
     while (previousId && chain.length < MAX_CHAIN) {
       if (chain.some((part) => part.id === previousId)) break;
       const previous = await this.deps.sessionStore.get(previousId);
-      if (!previous) break;
+      // A link must stay within one verified principal's own calls.
+      if (!previous || previous.callerContactId !== session.callerContactId || !isPrincipalCall(previous)) break;
       // Its own minutes ran first (it was mid-run when the ring-back linked): its follow-up
       // exists, so covering it again would carry out its requests twice.
       if ((await this.deps.taskRepo.listTasks({ tag: `meeting-minutes:${previous.id}` })).length > 0) break;

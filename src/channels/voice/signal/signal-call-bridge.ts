@@ -58,6 +58,8 @@ const DEFAULT_PRINCIPAL_MAX_CALL_SECONDS = 7200;
 
 /** How long before the cap the caller hears that the call is about to end. */
 const CAP_WARNING_SECONDS = 120;
+/** Longest a new call waits for the previous call's teardown before it starts anyway. */
+const END_WAIT_MS = 10_000;
 
 /** The warning, spoken before the cap hangs up (#2922). */
 export function capWarningText(secondsLeft: number): string {
@@ -165,6 +167,8 @@ export class SignalCallBridge {
    * covers the whole setup window there.
    */
   private readonly connecting = new Set<bigint>();
+  /** Background endSession calls still running: a ring-back waits for them (#2922). */
+  private readonly ending = new Set<Promise<unknown>>();
   /**
    * callIds whose ENDED arrived while their setup was still in flight (in
    * `connecting`). handleConnected re-checks this after its awaits and aborts
@@ -207,6 +211,32 @@ export class SignalCallBridge {
    * terminate the process — the outer handler wrappers don't cover promises
    * that were deliberately not awaited. Route all of them through this.
    */
+  /**
+   * A background endSession. `active` is cleared at once so the bridge accepts the
+   * next call, but the row is marked ended only when teardown finishes: a ring-back
+   * that connects meanwhile waits for it, or it would miss the call it continues.
+   */
+  private fireEnd(promise: Promise<unknown>, what: string, callId: bigint): void {
+    const settled = promise.then(() => undefined, () => undefined);
+    this.ending.add(settled);
+    void settled.then(() => this.ending.delete(settled));
+    this.fireAndLog(promise, what, callId);
+  }
+
+  /** Wait for in-flight teardowns, for at most END_WAIT_MS (a stuck one must not block the call). */
+  private async awaitEnding(): Promise<void> {
+    if (this.ending.size === 0) return;
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, END_WAIT_MS);
+    });
+    try {
+      await Promise.race([Promise.all([...this.ending]), timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   private fireAndLog(promise: Promise<unknown>, what: string, callId?: bigint): void {
     promise.catch((err: unknown) => {
       this.log.warn(
@@ -482,6 +512,7 @@ export class SignalCallBridge {
       // Non-principal callers and a bridge with no store skip this entirely,
       // so their metadata stays exactly as it was before agendas existed.
       // Shared with the console/PWA route (#2359).
+      await this.awaitEnding();
       prepared = await prepareCallAgendas(this.config.agendaStore, {
         callerSystemRole: caller.systemRole,
         sessionId,
@@ -657,7 +688,7 @@ export class SignalCallBridge {
       // is already 'ended'), so calling it here even though notifyRemoteHangup
       // should already trigger teardown costs nothing and covers a transport
       // that (for whatever reason) doesn't fire onClose.
-      this.fireAndLog(this.config.voiceRuntime.endSession(sessionId, 'remote_hangup'), 'endSession(remote_hangup)', ev.callId);
+      this.fireEnd(this.config.voiceRuntime.endSession(sessionId, 'remote_hangup'), 'endSession(remote_hangup)', ev.callId);
       this.active = null;
       return;
     }
@@ -712,7 +743,7 @@ export class SignalCallBridge {
     const { callId, sessionId } = this.active;
     this.log.info({ callId: callId.toString(), sessionId }, 'Signal call hit the max-duration cap; hanging up');
     this.fireAndLog(this.config.rpcClient.hangupCall(callId), 'hangupCall(max_duration)', callId);
-    this.fireAndLog(this.config.voiceRuntime.endSession(sessionId, 'max_duration'), 'endSession(max_duration)', callId);
+    this.fireEnd(this.config.voiceRuntime.endSession(sessionId, 'max_duration'),'endSession(max_duration)', callId);
     this.active = null;
   }
 
@@ -734,7 +765,7 @@ export class SignalCallBridge {
     const { callId, sessionId } = this.active;
     clearCallTimers(this.active);
     this.log.error({ sessionId }, 'Signal RPC socket disconnected mid-call; ending voice session');
-    this.fireAndLog(this.config.voiceRuntime.endSession(sessionId, 'rpc_disconnected'), 'endSession(rpc_disconnected)', callId);
+    this.fireEnd(this.config.voiceRuntime.endSession(sessionId, 'rpc_disconnected'),'endSession(rpc_disconnected)', callId);
     this.active = null;
   }
 }

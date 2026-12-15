@@ -419,6 +419,36 @@ describe('SignalCallBridge', () => {
     }
   });
 
+  // #2922: the row is marked ended only when teardown finishes, so a quick ring-back
+  // waits for it; otherwise it would not find the call it continues.
+  it.each(['remote_hangup', 'rpc_disconnected'] as const)(
+    'holds a ring-back\'s session row until the previous call\'s teardown (%s) finishes',
+    async (how) => {
+      const { bridge, rpc, startSession, endSession, create } = setup();
+      let finishTeardown: () => void = () => undefined;
+      endSession.mockImplementationOnce(() => new Promise<null>((resolve) => { finishTeardown = () => resolve(null); }));
+      bridge.start();
+
+      rpc.emit('callEvent', ringingEvent(91n));
+      await vi.waitFor(() => expect(rpc.acceptCall).toHaveBeenCalledWith(91n));
+      rpc.emit('callEvent', connectedEvent(91n));
+      await vi.waitFor(() => expect(startSession).toHaveBeenCalledTimes(1));
+      if (how === 'remote_hangup') rpc.emit('callEvent', endedEvent(91n));
+      else rpc.emit('disconnected');
+      await vi.waitFor(() => expect(endSession).toHaveBeenCalledTimes(1));
+      expect(create).toHaveBeenCalledTimes(1);
+
+      rpc.emit('callEvent', ringingEvent(92n));
+      await vi.waitFor(() => expect(rpc.acceptCall).toHaveBeenCalledWith(92n));
+      rpc.emit('callEvent', connectedEvent(92n));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(create).toHaveBeenCalledTimes(1);
+
+      finishTeardown();
+      await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(2));
+    },
+  );
+
   it('sets no cap for the principal when it is 0, and warns at half a cap shorter than the lead', async () => {
     vi.useFakeTimers();
     try {

@@ -287,6 +287,20 @@ describeIf('VoiceSessionStore (integration)', () => {
     expect(await store.findContinuable(contactId, since)).toBeNull();
   });
 
+  // A pre-#2922 row may hold a client-supplied `continues`: it links nothing unless the
+  // linking row is the same caller's principal call.
+  it('findContinuation and findContinuable ignore a link from another caller or a non-principal row', async () => {
+    const contactId = await seedContact(pool);
+    const otherId = await seedContact(pool);
+    const since = new Date(Date.now() - 60_000);
+    const target = await store.create({ conversationId: `${PREFIX}forge-target`, livekitRoom: 'room-forge-target', callerContactId: contactId, metadata: { principalCall: true } });
+    await store.endSession(target.id, 'max_duration');
+    await store.create({ conversationId: `${PREFIX}forge-other`, livekitRoom: 'room-forge-other', callerContactId: otherId, metadata: { principalCall: true, continues: target.id } });
+    await store.create({ conversationId: `${PREFIX}forge-legacy`, livekitRoom: 'room-forge-legacy', callerContactId: contactId, metadata: { continues: target.id } });
+    expect(await store.findContinuation(target.id)).toBeNull();
+    expect((await store.findContinuable(contactId, since))?.id).toBe(target.id);
+  });
+
   it('markNotesRequested keeps the first time and other metadata keys, and a recap only turns on (#2347)', async () => {
     const created = await store.create({
       conversationId: `${PREFIX}notes`,

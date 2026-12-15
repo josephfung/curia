@@ -208,7 +208,10 @@ export class VoiceSessionStore {
           AND s.ended_at >= $2
           AND s.metadata->'principalCall' = 'true'::jsonb
           AND NOT EXISTS (
-            SELECT 1 FROM voice_sessions c WHERE c.metadata->>'continues' = s.id::text
+            SELECT 1 FROM voice_sessions c
+             WHERE c.metadata->>'continues' = s.id::text
+               AND c.caller_contact_id = s.caller_contact_id
+               AND c.metadata->'principalCall' = 'true'::jsonb
           )
           -- A call whose follow-up already exists (a restart ran its minutes early)
           -- is not continued: merging it would carry out its requests twice.
@@ -226,9 +229,12 @@ export class VoiceSessionStore {
   /** The session that continues `id` (#2922), or null. */
   async findContinuation(id: string): Promise<VoiceSessionRecord | null> {
     const result = await this.pool.query<VoiceSessionRow>(
-      `SELECT id, conversation_id, livekit_room, caller_contact_id, status, started_at, ended_at, end_reason, metadata
-         FROM voice_sessions
-        WHERE metadata->>'continues' = $1
+      `SELECT c.id, c.conversation_id, c.livekit_room, c.caller_contact_id, c.status, c.started_at, c.ended_at, c.end_reason, c.metadata
+         FROM voice_sessions c
+         JOIN voice_sessions s ON s.id::text = $1
+        WHERE c.metadata->>'continues' = $1
+          AND c.caller_contact_id = s.caller_contact_id
+          AND c.metadata->'principalCall' = 'true'::jsonb
         LIMIT 1`,
       [id],
     );
@@ -307,10 +313,13 @@ export function isPrincipalCall(record: VoiceSessionRecord): boolean {
   return record.metadata.principalCall === true;
 }
 
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /** The session this call continues (#2922): the principal rang back within the window. */
 export function sessionContinues(record: VoiceSessionRecord): string | null {
   const raw = record.metadata.continues;
-  return typeof raw === 'string' && raw.length > 0 ? raw : null;
+  // Rows from before #2922 may carry a client-supplied `continues`; only a session id counts.
+  return typeof raw === 'string' && UUID_PATTERN.test(raw) ? raw : null;
 }
 
 /** Read `metadata.actions` (#2922): the call's action lines, oldest first. No log. */
