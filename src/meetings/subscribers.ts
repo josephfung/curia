@@ -68,6 +68,8 @@ export class MinutesReadySubscriber {
     sources: Array<'principal' | 'routine' | 'coordinator' | 'ad_hoc'>;
     sensitivity: 'internal' | 'confidential' | 'shareable';
     recap: MinutesRecap;
+    callActions: string[];
+    principalCall: boolean;
   }): Promise<void> {
     const tag = `meeting-minutes:${payload.sessionId}`;
     try {
@@ -82,7 +84,13 @@ export class MinutesReadySubscriber {
 
         const originator = makeSystemOriginator();
         const minutesUrl = documentConsoleUrl(this.opts.appOrigin, this.opts.httpPort, payload.minutesRef);
-        const note = minutesTaskNote({ minutesRef: payload.minutesRef, minutesUrl, recap: payload.recap });
+        const note = minutesTaskNote({
+          minutesRef: payload.minutesRef,
+          minutesUrl,
+          recap: payload.recap,
+          callActions: payload.callActions,
+          principalCall: payload.principalCall,
+        });
         const reused = reusable[0];
         // A task created before #2347 has no note, so its wake would not see the path.
         if (reused && !hasMinutesTaskNote(reused.progress, payload.minutesRef)) {

@@ -1,5 +1,6 @@
 // minutes-pipeline.ts — transcript, minutes, and agenda settlement when a call ends (#2322).
-// A call runs it when it loaded an agenda or the caller asked for notes (#2347).
+// A call runs it when it loaded an agenda, the caller asked for notes (#2347), or
+// the caller was the principal (#2922).
 //
 // Each step is idempotent. A second run finds the docs already written. Minutes
 // that already exist have unknown coverage, so a not-yet-settled agenda returns
@@ -9,7 +10,12 @@ import { DateTime } from 'luxon';
 import type { EventBus } from '../bus/bus.js';
 import { createMinutesPipelineFailed, createMinutesReady } from '../bus/events.js';
 import type { VoiceSessionRecord, VoiceSessionStore } from '../channels/voice/session-store.js';
-import { sessionAgendaLoads, sessionNotesRequest } from '../channels/voice/session-store.js';
+import {
+  isPrincipalCall,
+  sessionAgendaLoads,
+  sessionCallActions,
+  sessionNotesRequest,
+} from '../channels/voice/session-store.js';
 import type { ContactService } from '../contacts/contact-service.js';
 import type { WorkingDocsRepo } from '../db/working-docs-repo.js';
 import type { TaskRepo } from '../db/task-repo.js';
@@ -39,6 +45,8 @@ export interface MinutesPipelineDeps {
   timezone: () => string;
   /** Pending or running wake for a task. A running wake with no deferred time still counts. */
   hasActiveWake: (taskId: string) => Promise<boolean>;
+  /** Scrubs tracked sign-in codes from text before it reaches a derived document (spec 15, ADR-050). */
+  scrub: (text: string) => string;
   logger: Logger;
 }
 
@@ -118,16 +126,22 @@ export class MinutesPipeline {
     const loads = sessionAgendaLoads(session);
     // A caller who asked for notes gets minutes with or without an agenda (#2347).
     const notes = sessionNotesRequest(session);
-    if (loads.length === 0 && !notes) return 'skipped';
+    // So does every principal call (#2922): its follow-up carries out what the
+    // principal asked for "after the call", which the call itself rarely hands off.
+    const principalCall = isPrincipalCall(session);
+    if (loads.length === 0 && !notes && !principalCall) return 'skipped';
 
-    const rows = await this.deps.workingMemory.getTranscriptRows(session.conversationId, 'coordinator');
+    // Every principal call now writes a transcript and minutes, so a code the principal
+    // read aloud must not reach either document (spec 15 scrubs derived artifacts).
+    const rows = (await this.deps.workingMemory.getTranscriptRows(session.conversationId, 'coordinator'))
+      .map((row) => ({ ...row, content: this.deps.scrub(row.content) }));
     // Every opened agenda belongs in the minutes once the caller said anything,
     // including one opened on the last utterance (#2347). Spoken instructions
     // before that load still need the follow-up task, which only minutes start.
     // A call where the caller never spoke returns its agendas unused.
     const callerSpoke = callerSpokeAfter(rows, new Date(0));
     const counted = notes || callerSpoke ? loads : [];
-    if (counted.length === 0 && !notes) {
+    if (counted.length === 0 && !notes && !(principalCall && callerSpoke)) {
       for (const load of loads) {
         await this.deps.agendaStore.settle(load.agendaId, sessionId, { kind: 'return' });
       }
@@ -198,6 +212,8 @@ export class MinutesPipeline {
           sources: uniqueSources(snapshots),
           sensitivity: strictest(snapshots),
           recap: recapDecision({ recapRequested: notes?.recap ?? false, coverage }),
+          callActions: sessionCallActions(session),
+          principalCall,
         }));
       }
       return 'completed';

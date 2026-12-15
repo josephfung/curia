@@ -516,7 +516,7 @@ export interface VoiceRuntimeConfig {
       /** Aborted when the turn is cancelled (barge-in, hang-up). A waiting hand-off stops holding the call (#2428). */
       signal?: AbortSignal;
     },
-  ) => Promise<{ content: string; is_error?: boolean }>;
+  ) => Promise<VoiceToolResult>;
   /**
    * Max UTF-8 bytes for an accumulated STT utterance before it is dropped.
    * Mirrors the dispatcher `maxMessageBytes` guard (voice bypasses the dispatcher).
@@ -589,6 +589,27 @@ export interface VoiceRuntimeConfig {
    * latency; a failure is logged and never reaches the call.
    */
   onPrincipalTurn?: (now: Date) => Promise<void>;
+  /**
+   * Called with each finalized utterance of a principal (liveTurn) caller before it is stored,
+   * so a sign-in code read aloud is registered with the verification tracker and scrubbed from
+   * the call's derived documents (#2017). Voice never reaches the dispatcher's own
+   * registration. A failure is logged and never reaches the call.
+   */
+  trackSpokenCodes?: (utterance: string, conversationId: string) => Promise<void>;
+}
+
+/** A spoken turn's tool result. `content` goes to the model; `actionLine` never does. */
+export interface VoiceToolResult {
+  content: string;
+  is_error?: boolean;
+  /**
+   * The call's action record (#2914 `turnActionLine`), built by the bridge from the
+   * structured result. Kept on the session so the post-call follow-up does not redo
+   * what the call already did (#2922). Absent for read-only tools.
+   */
+  actionLine?: string;
+  /** Further lines for the same call, each recorded as its own entry (a hand-off's coordinator record). */
+  moreActionLines?: string[];
 }
 
 /**
@@ -612,7 +633,7 @@ export interface VoiceToolBridge {
       /** Aborted when the turn is cancelled (barge-in, hang-up). A waiting hand-off stops holding the call (#2428). */
       signal?: AbortSignal;
     },
-  ) => Promise<{ content: string; is_error?: boolean }>;
+  ) => Promise<VoiceToolResult>;
   /**
    * Per-turn compiled office identity/persona block (hot-reloadable, same as
    * AgentRuntime's preamble). May throw — the runtime guards and omits.
@@ -726,6 +747,17 @@ interface ActiveSession {
   markedActive: boolean;
   /** Final transcript text of the utterance still being spoken (or held). */
   pendingFinalText: string;
+  /**
+   * The utterance a turn has taken off the queue but not yet written to working memory.
+   * Hang-up in that window (the history read) would otherwise lose it: teardown writes it.
+   */
+  inFlightUtterance: string;
+  /**
+   * User-row writes a turn has started (code registration, then the insert). Teardown
+   * waits for them before the session end is published, so a hang-up during the
+   * verification lookup does not end the call ahead of its last instruction.
+   */
+  pendingUserWrites: Set<Promise<void>>;
   /** The last final fragment appended into `pendingFinalText`, so a second pass can replace it. */
   lastFinalFragment: string;
   /** End-of-speech signals with words that `pendingFinalText` spans. */
@@ -989,6 +1021,8 @@ export class VoiceRuntime {
         ttsActive: false,
         markedActive: false,
         pendingFinalText: '',
+        inFlightUtterance: '',
+        pendingUserWrites: new Set(),
         lastFinalFragment: '',
         pendingFragments: 0,
         wordsSinceEndOfSpeech: false,
@@ -1679,6 +1713,7 @@ export class VoiceRuntime {
     if (!this.config.workingMemory) return;
     const stored = sanitizeOutput(utterance);
     if (stored.length === 0) return;
+    await this.trackSpokenCodes(session, utterance);
     try {
       await this.config.workingMemory.addTurn(session.conversationId, VOICE_HISTORY_AGENT_ID, {
         role: 'user',
@@ -1902,10 +1937,13 @@ export class VoiceRuntime {
         : (this.config.resolveVoiceTools ? this.config.resolveVoiceTools() : this.config.tools);
       if (opts.tools === 'callable') {
         const turnDateResolveTracker = new TurnDateResolveTracker();
-        invokeTool = this.toolBridge
+        const invoker = this.toolBridge
+          ? this.toolBridge.invokeTool.bind(this.toolBridge)
+          : this.config.invokeTool;
+        invokeTool = invoker
           ? async (call: ToolCall) => {
             toolInvoked = true;
-            const result = await this.toolBridge!.invokeTool(call, {
+            const result = await invoker(call, {
               conversationId: session.conversationId,
               sessionId: session.sessionId,
               caller: session.caller,
@@ -1922,31 +1960,12 @@ export class VoiceRuntime {
             if (call.name === 'meeting-notes-start') {
               this.noteMeetingNotesStart(session, result);
             }
-            return result;
+            if (result.actionLine) await this.recordCallAction(session, result.actionLine);
+            for (const line of result.moreActionLines ?? []) await this.recordCallAction(session, line);
+            // The action line is the system's record, never part of what the model reads.
+            return { content: result.content, ...(result.is_error && { is_error: true }) };
           }
-          : this.config.invokeTool
-            ? async (call: ToolCall) => {
-              toolInvoked = true;
-              const result = await this.config.invokeTool!(call, {
-                conversationId: session.conversationId,
-                sessionId: session.sessionId,
-                caller: session.caller,
-                turnDateResolveResults: turnDateResolveTracker.snapshot(),
-                turnEventId: opts.turnEventId?.(),
-                signal: controller.signal,
-              });
-              if (call.name === 'date-resolve') {
-                turnDateResolveTracker.recordFromJsonContent(result.content, result.is_error);
-              }
-              if (call.name === 'meeting-agenda-load') {
-                await this.noteMeetingAgendaLoad(session, result);
-              }
-              if (call.name === 'meeting-notes-start') {
-                this.noteMeetingNotesStart(session, result);
-              }
-              return result;
-            }
-            : undefined;
+          : undefined;
 
         onFiller = async filler => {
           await onSpeechText(filler, { streamId: fillerStreamId });
@@ -2494,6 +2513,24 @@ export class VoiceRuntime {
   }
 
   /**
+   * Keep a tool call's action line on the session (#2922). The post-call follow-up
+   * reads them so it does not redo work the call already did. Awaited so the line is
+   * stored before the turn goes on. A tool still running at hang-up can finish after
+   * the pipeline read the session: its line is then missing, and the note says only
+   * what was recorded.
+   */
+  private async recordCallAction(session: ActiveSession, line: string): Promise<void> {
+    try {
+      await this.config.sessionStore.appendCallAction(session.sessionId, line);
+    } catch (err) {
+      this.log.warn(
+        { err, sessionId: session.sessionId },
+        'failed to record a voice call action; the post-call follow-up may not see it',
+      );
+    }
+  }
+
+  /**
    * meeting-notes-start writes the session mark itself (#2347), so its audited
    * result is the truth. A successful result joins the session's prompt state;
    * an error or an unreadable result leaves notes off.
@@ -2692,6 +2729,20 @@ export class VoiceRuntime {
     }
   }
 
+  /** Register sign-in codes in a principal's finalized speech (config.trackSpokenCodes). Never throws. */
+  private async trackSpokenCodes(session: ActiveSession, utterance: string): Promise<void> {
+    const track = this.config.trackSpokenCodes;
+    if (!track || !session.caller.liveTurn) return;
+    try {
+      await track(utterance, session.conversationId);
+    } catch (err) {
+      this.log.warn(
+        { sessionId: session.sessionId, err },
+        'voice sign-in code tracking failed — a code spoken on this call may not be scrubbed from its documents',
+      );
+    }
+  }
+
   /** Tell the host a principal spoke (config.onPrincipalTurn). Never awaited, never throws. */
   private notifyPrincipalTurn(session: ActiveSession): void {
     const notify = this.config.onPrincipalTurn;
@@ -2718,11 +2769,14 @@ export class VoiceRuntime {
     session.llmActive = true;
     const turnGap: TurnGap = speculation?.turnGap ?? { timing, startedAt: Date.now() };
     let carried = false;
+    // A speculative turn's words are still in the hold, which teardown already keeps.
+    if (!speculation) session.inFlightUtterance = utterance;
     try {
       await this.runUserTurnBody(session, utterance, fragments, controller, turnGap, () => {
         carried = true;
       }, speculation);
     } finally {
+      if (!speculation) session.inFlightUtterance = '';
       this.clearTurnState(session, controller);
       // An abandoned speculative turn reached no outcome: its words are still
       // held, and the turn that answers them counts them.
@@ -2782,8 +2836,19 @@ export class VoiceRuntime {
       }
     };
 
-    const persistUserTurn = async (): Promise<void> => {
+    // `before` runs inside the registered write, so teardown sees the turn's write from the
+    // moment the hold confirms it, not only once the inbound publish has finished.
+    const persistUserTurn = (before?: () => Promise<void>): Promise<void> => {
+      const write = (async (): Promise<void> => {
+        if (before) await before();
+        await writeUserTurn();
+      })();
+      session.pendingUserWrites.add(write);
+      return write.finally(() => session.pendingUserWrites.delete(write));
+    };
+    const writeUserTurn = async (): Promise<void> => {
       storedUserContent = sanitizeOutput(heard);
+      await this.trackSpokenCodes(session, heard);
       // Persist user turn to working_memory so console history can show it.
       if (this.config.workingMemory) {
         try {
@@ -2823,12 +2888,13 @@ export class VoiceRuntime {
       committed = speculation.gate.settled.then(async confirmed => {
         if (!confirmed) return false;
         heard = speculation.confirmedUtterance ?? utterance;
-        await publishInbound();
-        await persistUserTurn();
+        await persistUserTurn(publishInbound);
         return true;
       });
     } else {
       if (session.ending) return;
+      // Written here from now on, not by teardown (same tick as the check: no await between).
+      session.inFlightUtterance = '';
       await persistUserTurn();
     }
 
@@ -3082,8 +3148,20 @@ export class VoiceRuntime {
     // A muted caller never starts the queued turn, so the grace-period
     // hang-up would otherwise drop what they said. Keep it as a user row
     // with no reply.
-    const queued = session.queuedUtterance.trim();
+    // Words the STT finalized but the turn hold has not queued yet belong with it: a
+    // hang-up inside the hold must not lose an after-call instruction (#2922).
+    // A turn that took its words off the queue and has not stored them yet (it is still
+    // reading history) sees `ending` and returns without writing: teardown writes them.
+    const inFlight = session.inFlightUtterance.trim();
+    session.inFlightUtterance = '';
+    const queued = joinUtterances(
+      inFlight,
+      joinUtterances(session.queuedUtterance.trim(), session.pendingFinalText.trim()),
+    );
     session.queuedUtterance = '';
+    session.pendingFinalText = '';
+    session.lastFinalFragment = '';
+    session.pendingFragments = 0;
     session.queuedFragments = 0;
     // A turn started inside the hold never happened. Its controller may not be
     // the current one yet (it can be chained behind another turn).
@@ -3122,6 +3200,11 @@ export class VoiceRuntime {
 
     // A silently cancelled utterance the caller never continued: pair its
     // stored row so the next call's history keeps the request (#2240).
+    // A turn's own write that is still running (code registration, the insert) must land
+    // first: it holds older words than the queued text, and rows are ordered by when they
+    // were stored. It is also awaited before the end is published. writeUserTurn logs its
+    // own failures, so this never rejects.
+    await Promise.allSettled([...session.pendingUserWrites]);
     if (carry) {
       await this.pairCarriedUtterance(session, carry);
     }

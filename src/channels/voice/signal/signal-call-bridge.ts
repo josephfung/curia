@@ -466,12 +466,16 @@ export class SignalCallBridge {
         conversationId,
         livekitRoom: roomName,
         callerContactId: persistableCallerContactId(caller.contactId),
-        metadata: withAgendaMetadata({
-          channel: 'signal',
-          callerNumber: ev.number,
-          callId: ev.callId.toString(),
-          tier: caller.tier,
-        }, prepared),
+        metadata: {
+          ...withAgendaMetadata({
+            channel: 'signal',
+            callerNumber: ev.number,
+            callId: ev.callId.toString(),
+            tier: caller.tier,
+          }, prepared),
+          // From the resolved caller, with the row: a principal call gets its follow-up (#2922).
+          ...(caller.liveTurn && { principalCall: true }),
+        },
       });
       rowCreated = true;
 

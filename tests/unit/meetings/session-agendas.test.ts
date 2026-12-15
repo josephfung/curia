@@ -229,8 +229,11 @@ describe('withAgendaMetadata', () => {
       .toEqual({ agendas: [preload] });
   });
 
-  it('drops a client-supplied agendas key even when nothing was prepared', () => {
-    expect(withAgendaMetadata({ source: 'test', agendas: ['forged'] }, null)).toEqual({ source: 'test' });
+  it('drops client-supplied server-owned keys, prepared or not (#2922)', () => {
+    const forged = { source: 'test', agendas: ['forged'], actions: ['sent an email'], principalCall: true };
+    expect(withAgendaMetadata(forged, null)).toEqual({ source: 'test' });
+    expect(withAgendaMetadata(forged, { agendas: { loaded: [], index: [] }, preload }))
+      .toEqual({ source: 'test', agendas: [preload] });
   });
 });
 

@@ -263,10 +263,17 @@ class HoldingTtsProvider implements TextToSpeechProvider {
 }
 
 /** In-memory VoiceSessionStore stand-in. */
-function fakeStore(): { store: VoiceSessionStore; statuses: string[]; ended: string[]; endReasons: string[] } {
+function fakeStore(): {
+  store: VoiceSessionStore;
+  statuses: string[];
+  ended: string[];
+  endReasons: string[];
+  callActions: string[];
+} {
   const statuses: string[] = [];
   const ended: string[] = [];
   const endReasons: string[] = [];
+  const callActions: string[] = [];
   const rec = (id: string, status: string, endReason: string | null = null): VoiceSessionRecord => ({
     id,
     conversationId: `voice:${id}`,
@@ -289,8 +296,11 @@ function fakeStore(): { store: VoiceSessionStore; statuses: string[]; ended: str
       endReasons.push(reason);
       return rec(id, 'ended', reason);
     },
+    async appendCallAction(_id: string, line: string) {
+      callActions.push(line);
+    },
   } as unknown as VoiceSessionStore;
-  return { store, statuses, ended, endReasons };
+  return { store, statuses, ended, endReasons, callActions };
 }
 
 /** TTS that throws on every synthesize() call (persistent provider failure). */
@@ -358,6 +368,7 @@ function makeRuntime(overrides: {
   bargeInSpeechStartMinDbfs?: number;
   readPriorities?: () => Promise<string | null>;
   onPrincipalTurn?: (now: Date) => Promise<void>;
+  trackSpokenCodes?: (utterance: string, conversationId: string) => Promise<void>;
 }) {
   const bus = new EventBus(logger);
   const events: BusEvent[] = [];
@@ -396,6 +407,7 @@ function makeRuntime(overrides: {
     bargeInSpeechStartMinDbfs: overrides.bargeInSpeechStartMinDbfs,
     readPriorities: overrides.readPriorities,
     onPrincipalTurn: overrides.onPrincipalTurn,
+    trackSpokenCodes: overrides.trackSpokenCodes,
   });
   if (overrides.bridge) runtime.configureTools(overrides.bridge);
   return { runtime, bus, events, stt, transport, tts, store };
@@ -3530,6 +3542,146 @@ describe('VoiceRuntime turn-taking: hold, join, coalesce (#2240)', () => {
     expect(endedTurnStats(events)).toEqual({ utterances: 1, turns: 1, bargeInCancels: 1, joinedUtterances: 0, unbackedCompletionClaims: 0 });
   });
 
+  it('writes an utterance the turn took off the queue when the caller hangs up during the history read', async () => {
+    const { wm, reads } = gatedHistoryMemory();
+    const llm = new FakeStreamProvider([replyScript('Never spoken.')]);
+    const { runtime, stt } = makeRuntime({
+      llm,
+      tts: new SlowTtsProvider(2, 1),
+      workingMemory: wm,
+      historyReadTimeoutMs: GATED_READ_TIMEOUT_MS,
+    });
+    await start(runtime, 'inflight-hangup');
+
+    stt.emit({ text: 'send Dana the deck after we hang up', isFinal: true, speechFinal: true });
+    await until(() => expect(reads.calls).toBe(1));
+    const ended = runtime.endSession('inflight-hangup', 'test');
+    reads.open();
+    await ended;
+    await runtime.awaitIdle('inflight-hangup');
+
+    expect(llm.seenMessages).toHaveLength(0);
+    const stored = await wm.getHistory('voice:inflight-hangup', 'coordinator', { raw: true });
+    expect(stored).toEqual([{ role: 'user', content: 'send Dana the deck after we hang up' }]);
+  });
+
+  it('registers spoken sign-in codes of a principal before each store: the turn, and the hang-up write', async () => {
+    const { wm, reads } = gatedHistoryMemory();
+    const order: string[] = [];
+    const addTurn = wm.addTurn.bind(wm);
+    vi.spyOn(wm, 'addTurn').mockImplementation(async (...args: Parameters<typeof addTurn>) => {
+      order.push(`store:${args[2].content}`);
+      return addTurn(...args);
+    });
+    const trackSpokenCodes = vi.fn(async (utterance: string) => {
+      order.push(`track:${utterance}`);
+    });
+    const llm = new FakeStreamProvider([replyScript('Thanks.')]);
+    const { runtime, stt } = makeRuntime({
+      llm,
+      tts: new SlowTtsProvider(2, 1),
+      workingMemory: wm,
+      historyReadTimeoutMs: GATED_READ_TIMEOUT_MS,
+      trackSpokenCodes,
+    });
+    await start(runtime, 'spoken-code');
+
+    reads.open();
+    stt.emit({ text: 'the code is 482913', isFinal: true, speechFinal: true });
+    await runtime.awaitIdle('spoken-code');
+    stt.emit({ text: 'and it is 771205 now', isFinal: false, speechFinal: false });
+    stt.emit({ text: 'and it is 771205 now', isFinal: true, speechFinal: false });
+    await runtime.endSession('spoken-code', 'test');
+
+    expect(trackSpokenCodes).toHaveBeenCalledWith('the code is 482913', 'voice:spoken-code');
+    expect(order.indexOf('track:the code is 482913')).toBeLessThan(order.indexOf('store:the code is 482913'));
+    expect(order.indexOf('track:and it is 771205 now')).toBeGreaterThanOrEqual(0);
+    expect(order.indexOf('track:and it is 771205 now')).toBeLessThan(order.indexOf('store:and it is 771205 now'));
+  });
+
+  it('waits for a turn\'s user-row write, blocked in code registration, before the session end completes', async () => {
+    const { wm, reads } = gatedHistoryMemory();
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const trackSpokenCodes = vi.fn(async () => {
+      await gate;
+    });
+    const llm = new FakeStreamProvider([replyScript('Never spoken.')]);
+    const { runtime, stt } = makeRuntime({
+      llm, tts: new SlowTtsProvider(2, 1), workingMemory: wm, historyReadTimeoutMs: GATED_READ_TIMEOUT_MS, trackSpokenCodes,
+    });
+    await start(runtime, 'write-hangup');
+
+    reads.open();
+    stt.emit({ text: 'send Dana the deck after we hang up', isFinal: true, speechFinal: true });
+    await until(() => expect(trackSpokenCodes).toHaveBeenCalledTimes(1));
+    let endedDone = false;
+    const ended = runtime.endSession('write-hangup', 'test').then(() => {
+      endedDone = true;
+    });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(endedDone).toBe(false);
+    release();
+    await ended;
+
+    const stored = await wm.getHistory('voice:write-hangup', 'coordinator', { raw: true });
+    expect(stored[0]).toEqual({ role: 'user', content: 'send Dana the deck after we hang up' });
+  });
+
+  it('stores a correction made at hang-up after the earlier turn\'s row, not before it', async () => {
+    const { wm, reads } = gatedHistoryMemory();
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    let calls = 0;
+    const trackSpokenCodes = vi.fn(async () => {
+      calls += 1;
+      if (calls === 1) await gate;
+    });
+    const llm = new FakeStreamProvider([replyScript('Never spoken.')]);
+    const { runtime, stt } = makeRuntime({
+      llm, tts: new SlowTtsProvider(2, 1), workingMemory: wm, historyReadTimeoutMs: GATED_READ_TIMEOUT_MS, trackSpokenCodes,
+    });
+    await start(runtime, 'order-hangup');
+
+    reads.open();
+    stt.emit({ text: 'set the reminder for 9', isFinal: true, speechFinal: true });
+    await until(() => expect(trackSpokenCodes).toHaveBeenCalledTimes(1));
+    stt.emit({ text: 'actually make that 10', isFinal: true, speechFinal: true });
+    const ended = runtime.endSession('order-hangup', 'test');
+    await new Promise(resolve => setTimeout(resolve, 20));
+    release();
+    await ended;
+
+    const stored = await wm.getHistory('voice:order-hangup', 'coordinator', { raw: true });
+    const users = stored.filter(t => t.role === 'user').map(t => t.content);
+    expect(users.indexOf('set the reminder for 9')).toBe(0);
+    expect(users.join(' ')).toContain('actually make that 10');
+  });
+
+  it('does not track codes spoken by a non-principal caller', async () => {
+    const trackSpokenCodes = vi.fn(async () => {});
+    const llm = new FakeStreamProvider([replyScript('Hi.')]);
+    const { runtime, stt } = makeRuntime({
+      llm, tts: new SlowTtsProvider(2, 1), workingMemory: WorkingMemory.createInMemory(), trackSpokenCodes,
+    });
+    await runtime.startSession({
+      sessionId: 'partner-code',
+      conversationId: 'voice:partner-code',
+      roomName: 'voice-partner-code',
+      agentToken: 'tok',
+      caller: partnerCaller(),
+      openingGreeting: false,
+    });
+    stt.emit({ text: 'the code is 482913', isFinal: true, speechFinal: true });
+    await runtime.awaitIdle('partner-code');
+    await runtime.endSession('partner-code', 'test');
+    expect(trackSpokenCodes).not.toHaveBeenCalled();
+  });
+
   it('pairs the carried-over part when the join would exceed maxUtteranceBytes', async () => {
     const { wm, reads } = gatedHistoryMemory();
     const llm = new FakeStreamProvider([replyScript('Planning review noted.')]);
@@ -3981,7 +4133,7 @@ describe('VoiceRuntime speculative turn start (#2831)', () => {
     await runtime.endSession('spec-revise-onset', 'test');
   });
 
-  it('writes nothing for a speculative turn when the caller hangs up inside the hold', async () => {
+  it('keeps the finalized words as a user row, with no reply, when the caller hangs up inside the hold', async () => {
     takeOverHoldTimer();
     const { wm, saved } = recordingMemory();
     const llm = new FakeStreamProvider([replyScript('Sure.')]);
@@ -3998,7 +4150,9 @@ describe('VoiceRuntime speculative turn start (#2831)', () => {
 
     expect(tts.requests).toHaveLength(0);
     expect(inboundContents(events)).toEqual([]);
-    expect(saved).toEqual([]);
+    // The speculative turn never happened (no reply), but the principal's words are in the
+    // transcript, so the post-call follow-up sees an instruction given just before hang-up (#2922).
+    expect(saved).toEqual(['user:never mind']);
     expect(endedTurnStats(events)).toMatchObject({ turns: 0, bargeInCancels: 0 });
   });
 
@@ -4329,6 +4483,44 @@ describe('VoiceRuntime agendas (#2322)', () => {
     expect(last).toContain('Board wants a status.');
     expect(last).not.toContain('Ask the caller if you are unsure');
     expect(appendAgendaLoad).toHaveBeenCalledOnce();
+  });
+
+  // #2922: the post-call follow-up needs to know what the call's tools did; the
+  // model never sees the action line.
+  it('records each tool\'s action line on the session, keeping it from the model', async () => {
+    const llm = new FakeStreamProvider([
+      [{ type: 'tool_use', toolCalls: [{ id: 'c1', name: 'task-create', input: { title: 'OKR reminder' } }], usage, provenance }],
+      replyScript('Done.'),
+    ]);
+    const base = fakeStore();
+    const { runtime, stt } = makeRuntime({
+      llm,
+      tts: new SlowTtsProvider(1, 1),
+      store: base.store,
+      invokeTool: async () => ({
+        content: '{"task_id":"t-1"}',
+        actionLine: 'created task t-1 "OKR reminder"',
+        // A hand-off's coordinator lines: each is its own entry, none folded into "and N more".
+        moreActionLines: ['coordinator did: created task t-2 "Second reminder"', 'coordinator did: created task t-3 "Third reminder"'],
+      }),
+    });
+    await runtime.startSession({
+      sessionId: 's-actions',
+      conversationId: 'voice:s-actions',
+      roomName: 'voice-s-actions',
+      agentToken: 'tok',
+      caller: principalCaller(),
+      openingGreeting: false,
+    });
+    stt.emit({ text: 'remind me before the OKR call', isFinal: true, speechFinal: true });
+    await runtime.awaitIdle('s-actions');
+
+    expect(base.callActions).toEqual([
+      'created task t-1 "OKR reminder"',
+      'coordinator did: created task t-2 "Second reminder"',
+      'coordinator did: created task t-3 "Third reminder"',
+    ]);
+    expect(JSON.stringify(llm.seenMessages)).not.toContain('created task t-');
   });
 
   // #2428: a hand-off that waits on the call must stop when the turn is cancelled.

@@ -86,6 +86,7 @@ describeIf('MeetingPipelineRecovery (integration, #2322)', () => {
       bus,
       timezone: () => TZ,
       hasActiveWake: async (taskId) => activeWakes.has(taskId),
+      scrub: (text) => text,
       logger,
     });
     const scheduler = {

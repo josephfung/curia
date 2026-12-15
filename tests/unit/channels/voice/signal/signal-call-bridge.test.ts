@@ -1103,6 +1103,7 @@ describe('SignalCallBridge', () => {
       expect(lock).not.toHaveBeenCalled();
       expect(startSession.mock.calls[0]![0].agendas).toBeUndefined();
       expect(create.mock.calls[0]![0].metadata).not.toHaveProperty('agendas');
+      expect(create.mock.calls[0]![0].metadata).not.toHaveProperty('principalCall');
     });
 
     it('bridge without agendaStore behaves exactly as today', async () => {
@@ -1122,6 +1123,7 @@ describe('SignalCallBridge', () => {
         callerNumber: DEFAULT_NUMBER,
         callId: callId.toString(),
         tier: 'principal',
+        principalCall: true,
       });
       expect(startSession.mock.calls[0]![0].agendas).toBeUndefined();
     });
