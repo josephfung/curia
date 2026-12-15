@@ -92,26 +92,27 @@ export class CardUseRepo {
   }
 
   /**
-   * The newest approval in the last 48 hours for this card name and site whose number or CVV was
-   * filled, from any conversation (#2743). A scheduled run re-asking for a checkout an earlier
-   * conversation finished would otherwise go straight to the principal as a fresh charge.
-   * Matched on the card's name, not its identity: a replacement card still pays for the same order.
+   * Approvals in the last 48 hours for this card name and site whose number or CVV was filled,
+   * from any conversation, newest first (#2743). A scheduled run re-asking for a checkout an
+   * earlier conversation finished would otherwise go straight to the principal as a fresh charge.
+   * The caller compares amounts. Matched on the card's name, not its identity: a replacement card
+   * still pays for the same order.
    */
-  async findRecentFilledPurchase(q: { secretName: string; siteUrl: string }): Promise<PriorCardPurchase | null> {
+  async findRecentFilledPurchases(q: { secretName: string; siteUrl: string }): Promise<PriorCardPurchase[]> {
     const siteDomain = registrableDomain(q.siteUrl);
-    if (siteDomain === null) return null;
+    if (siteDomain === null) return [];
     const result = await this.pool.query<{ id: string; amount: string; purpose: string; conversation_id: string; approved_at: Date }>(
       `SELECT id, amount, purpose, conversation_id, approved_at FROM card_use_requests
         WHERE secret_name = $1 AND site_domain = $2 AND status = 'approved'
           AND approved_at > now() - $3::interval
           AND (number_fills > 0 OR cvv_fills > 0)
         ORDER BY approved_at DESC
-        LIMIT 1`,
+        LIMIT 20`,
       [q.secretName, siteDomain, PRIOR_PURCHASE_LOOKBACK],
     );
-    const row = result.rows[0];
-    if (!row) return null;
-    return { id: row.id, amount: row.amount, purpose: row.purpose, conversationId: row.conversation_id, approvedAt: row.approved_at };
+    return result.rows.map((row) => ({
+      id: row.id, amount: row.amount, purpose: row.purpose, conversationId: row.conversation_id, approvedAt: row.approved_at,
+    }));
   }
 
   async setShortRef(id: string, shortRef: string): Promise<void> {

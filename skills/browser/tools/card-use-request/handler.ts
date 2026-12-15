@@ -5,13 +5,14 @@
 // internal card-use-confirm tool, which only an approval replay can run. The result carries
 // the masked card and the approval reference, never the number.
 //
-// A card already approved and filled on the same site in the last two days is not asked for
-// again by default (#2743): the result describes that purchase and files nothing.
+// A card already approved and filled on the same site, at the same amount, in the last two days
+// is not asked for again by default (#2743): the result describes that purchase and files nothing.
 
 import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skills/types.js';
 import { buildCaptureOrigin } from '../../../../src/secrets/build-capture-origin.js';
 import { toLocalIso, formatDisplayTimezone } from '../../../../src/time/timestamp.js';
 import { hasUnauthenticatedPrincipalLineage } from '../../../../src/contacts/principal.js';
+import { REPEAT_REASONS, type RepeatReason } from '../../../../src/secrets/card-use-service.js';
 
 function requiredString(input: Record<string, unknown>, key: string): string | null {
   const v = input[key];
@@ -35,17 +36,18 @@ export class CardUseRequestHandler implements ToolHandler {
       if (value === null) return { success: false, error: `${key} is required and must be a non-empty string.` };
     }
 
-    const repeatPurchase = ctx.input['repeat_purchase'];
-    if (repeatPurchase !== undefined && typeof repeatPurchase !== 'boolean') {
-      return { success: false, error: 'repeat_purchase must be true or false.' };
+    const rawReason = ctx.input['repeat_reason'];
+    if (rawReason !== undefined && !REPEAT_REASONS.includes(rawReason as RepeatReason)) {
+      return { success: false, error: `repeat_reason must be one of: ${REPEAT_REASONS.join(', ')}.` };
     }
+    const repeatReason = rawReason as RepeatReason | undefined;
 
     // Re-enter this agent (or the coordinator, for a delegated specialist) when the principal answers.
     const origin = buildCaptureOrigin(ctx, `Continue the purchase: ${purpose}`);
 
     try {
       const result = await ctx.cardUse.request(
-        { secretName: secretName!, siteUrl: siteUrl!, amount: amount!, purpose: purpose!, repeatPurchase: repeatPurchase === true },
+        { secretName: secretName!, siteUrl: siteUrl!, amount: amount!, purpose: purpose!, ...(repeatReason ? { repeatReason } : {}) },
         {
           taskEventId: ctx.taskEventId,
           conversationId: ctx.conversationId,
@@ -68,7 +70,7 @@ export class CardUseRequestHandler implements ToolHandler {
               conversation_id: prior.conversationId,
             },
             displayTimezone: ctx.timezone ? formatDisplayTimezone(ctx.timezone, new Date()) : undefined,
-            next_step: `No approval was filed. The principal already approved ${result.card} at ${result.siteDomain} and it was filled, so that purchase may have gone through. Check first: an order confirmation email, or the site's order history. If it went through, don't buy again. Call card-use-request again with repeat_purchase true only if it didn't, or the principal wants a second purchase; they will be told it would be a second charge.`,
+            next_step: `No approval was filed. The principal already approved ${result.card} at ${result.siteDomain} for this amount and it was filled, so that purchase may have gone through. Check first: an order confirmation email, or the site's order history. If it went through, don't buy again. Otherwise call card-use-request again with repeat_reason: retry_after_decline if you saw the site decline it in this conversation, or new_purchase if the principal wants another; they are told which.`,
           },
         };
       }

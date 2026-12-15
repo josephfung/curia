@@ -38,32 +38,74 @@ function oneLine(value: string): string {
 }
 
 /**
+ * Why the agent asks again for a card already approved and filled on this site at this amount
+ * (#2743). `retry_after_decline` is accepted only in the conversation that saw the decline.
+ */
+export const REPEAT_REASONS = ['retry_after_decline', 'new_purchase'] as const;
+export type RepeatReason = (typeof REPEAT_REASONS)[number];
+
+/**
  * The principal-facing facts of a card checkout (#2744). First person, one paragraph.
  * The delivery closer (how to answer, how long it is held) is added when the message is sent,
  * because that depends on the channel. `repeatOf` is an earlier approved and filled payment on
- * the same card and site (#2743): the ask opens by saying this would be a second charge.
+ * the same card, site and amount (#2743): the ask opens by saying it is a retry after a decline,
+ * or a second charge.
  */
 export function cardUseAsk(facts: {
   amount: string;
   site: string;
   card: string;
   purpose: string;
-  repeatOf?: { amount: string; date: string };
+  repeatOf?: { amount: string; when: string; reason: RepeatReason };
 }): string {
   const amount = oneLine(facts.amount);
   const site = oneLine(facts.site);
   const card = oneLine(facts.card);
   const purpose = oneLine(facts.purpose).replace(/[.?!]+$/u, '');
   const bought = purpose.length > 0 ? ` for ${purpose}` : '';
-  const repeat = facts.repeatOf
-    ? `You approved a ${oneLine(facts.repeatOf.amount)} payment at ${site} on ${oneLine(facts.repeatOf.date)}. This would be a second charge. `
-    : '';
+  let repeat = '';
+  if (facts.repeatOf) {
+    const earlier = oneLine(facts.repeatOf.amount);
+    const when = oneLine(facts.repeatOf.when);
+    repeat = facts.repeatOf.reason === 'retry_after_decline'
+      ? `The site declined the ${earlier} payment you approved ${when}, so I'm retrying it. `
+      : `You approved a ${earlier} payment at ${site} ${when}. This would be a second charge. `;
+  }
   return `${repeat}The checkout is ready to go. The page shows ${amount} at ${site} with ${card}${bought}. I can't process the payment without your approval.`;
 }
 
-/** The date of an earlier payment as the principal reads it, e.g. "Sunday, November 22". */
-function paymentDate(at: Date, timezone: string | undefined): string {
-  return DateTime.fromJSDate(at, { zone: timezone ?? 'UTC' }).toFormat('cccc, MMMM d');
+/**
+ * When an earlier payment was approved, as the principal reads it: "at 8:46 PM" the same day,
+ * "on Sunday, November 22" before that.
+ */
+function paymentWhen(at: Date, timezone: string | undefined, now: Date): string {
+  const zone = timezone ?? 'UTC';
+  const then = DateTime.fromJSDate(at, { zone });
+  return then.hasSame(DateTime.fromJSDate(now, { zone }), 'day')
+    ? `at ${then.toFormat('h:mm a')}`
+    : `on ${then.toFormat('cccc, MMMM d')}`;
+}
+
+/**
+ * An amount as the page showed it, in hundredths, ignoring the currency: "CA$20.11" and "$20.11"
+ * are both 2011. A comma or dot followed by one or two final digits is the decimal mark; any
+ * other is a thousands separator. Null when the text holds no number, or more than one.
+ */
+export function amountHundredths(text: string): number | null {
+  const runs = text.match(/\d(?:[\d.,]*\d)?/g);
+  if (runs === null || runs.length !== 1) return null;
+  const run = runs[0]!;
+  const decimal = /[.,](\d{1,2})$/.exec(run);
+  const whole = (decimal ? run.slice(0, decimal.index) : run).replace(/[.,]/g, '');
+  const fraction = decimal ? decimal[1]!.padEnd(2, '0') : '00';
+  return Number(whole) * 100 + Number(fraction);
+}
+
+/** Same amount, ignoring the currency. An amount that can't be read matches, so it is held. */
+export function sameAmount(a: string, b: string): boolean {
+  const x = amountHundredths(a);
+  const y = amountHundredths(b);
+  return x === null || y === null || x === y;
 }
 
 /**
@@ -90,10 +132,10 @@ export interface CardUseRequestInput {
   amount: string;
   purpose: string;
   /**
-   * Ask even though this card was already approved and filled on this site recently (#2743).
-   * The principal's message then says it would be a second charge.
+   * Ask even though this card was already approved and filled on this site at this amount
+   * recently (#2743). The principal's message opens with the reason.
    */
-  repeatPurchase?: boolean;
+  repeatReason?: RepeatReason;
 }
 
 export interface CardUseRequestContext {
@@ -174,13 +216,25 @@ export class CardUseService implements CardUseCapability {
     if (!pub) throw new Error(`\`${input.secretName}\` is not a saved card.`);
     const card = describeCard(pub.publicFields, pub.label);
 
-    // A purchase that already went through is not asked for again by default (#2743): the
-    // agent is told about it and verifies the order first.
-    const prior = await repo.findRecentFilledPurchase({ secretName: input.secretName, siteUrl: input.siteUrl });
-    if (prior && input.repeatPurchase !== true) {
+    // A purchase that may already have gone through is not asked for again by default (#2743):
+    // the agent is told about it and verifies the order first.
+    const priors = (await repo.findRecentFilledPurchases({ secretName: input.secretName, siteUrl: input.siteUrl }))
+      .filter((p) => sameAmount(p.amount, input.amount));
+    const prior = priors[0];
+    if (prior && input.repeatReason === undefined) {
       const siteDomain = registrableDomain(input.siteUrl) ?? input.siteUrl;
       logger.info({ priorRequestId: prior.id, siteDomain }, 'card-use: held a request for a card already used on this site');
       return { filed: false, card, siteDomain, prior };
+    }
+    // Only the conversation that drove the checkout saw the site decline it. Any matching payment
+    // from another conversation may have gone through, so a retry claim can't cover it.
+    const elsewhere = priors.find((p) => p.conversationId !== ctx.conversationId);
+    if (input.repeatReason === 'retry_after_decline' && elsewhere) {
+      throw new Error(
+        `retry_after_decline covers only a payment this conversation saw declined. The ${elsewhere.amount} payment ` +
+        `was approved in another conversation (${elsewhere.conversationId}) and may have gone through. Check the order ` +
+        'first; if the principal wants another purchase, ask with repeat_reason new_purchase.',
+      );
     }
 
     const { id, siteDomain } = await repo.create({
@@ -211,7 +265,9 @@ export class CardUseService implements CardUseCapability {
         site: siteDomain,
         card,
         purpose: input.purpose,
-        ...(prior ? { repeatOf: { amount: prior.amount, date: paymentDate(prior.approvedAt, ctx.timezone) } } : {}),
+        ...(prior && input.repeatReason
+          ? { repeatOf: { amount: prior.amount, when: paymentWhen(prior.approvedAt, ctx.timezone, new Date()), reason: input.repeatReason } }
+          : {}),
       }),
       expiresInMs: CARD_USE_APPROVAL_TTL_MS,
       taskId: ctx.taskEventId,
@@ -251,7 +307,7 @@ export class CardUseService implements CardUseCapability {
       throw err;
     }
 
-    logger.info({ requestId: id, siteDomain, shortRef: filed.shortRef, repeatOf: prior?.id }, 'card-use: request filed');
+    logger.info({ requestId: id, siteDomain, shortRef: filed.shortRef, repeatOf: prior?.id, repeatReason: input.repeatReason }, 'card-use: request filed');
     return {
       filed: true,
       shortRef: filed.shortRef,
