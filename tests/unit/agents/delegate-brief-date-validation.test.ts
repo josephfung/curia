@@ -444,6 +444,8 @@ describe('verifyBriefDatesAgainstClock (#2379)', () => {
     // An "or" list is alternatives for one booking, not a recurrence pattern.
     'Schedule a call with Sam for Thursday or Friday at 2pm, around the recurring tutoring.',
     'Find time Thursday or Friday for a call, the Monday standup is recurring.',
+    'Schedule a call with Sam Thursday/Friday at 2pm, around the recurring tutoring.',
+    'Book calls with Sam Thursday and Friday at 2pm, around the recurring tutoring.',
     // So is a possessive weekday, whatever the verb.
     "Change Thursday's weekly 1:1 to 3pm.",
     "Update Thursday's weekly sync to 30 minutes.",

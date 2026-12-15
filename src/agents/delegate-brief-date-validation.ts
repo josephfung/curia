@@ -246,6 +246,8 @@ const DAY_WORD_WITH_DATE = new RegExp(
 const WEEKDAY_ANY = `${WEEKDAY}|${SHORT_WEEKDAY}`;
 const LIST_BEFORE = new RegExp(String.raw`\b(?:${WEEKDAY_ANY})\b\.?\s*(?:,|&|/|and|or)\s*(?:(?:and|or)\s+)?$`, 'i');
 const LIST_AFTER = new RegExp(String.raw`^\s*(?:,|&|/|and|or)\s*(?:(?:and|or)\s+)?\b(?:${WEEKDAY_ANY})\b`, 'i');
+/** A verb that books or creates an event: a weekday list it governs is one-off days, not a pattern. */
+const BOOKING_VERB = /\b(?:schedul(?:e|ing)|book(?:ing)?|find|hold(?:ing)?|(?<!-)block(?:ing)?|set(?:ting)?|arrang(?:e|ing)|reserv(?:e|ing)|plan(?:ning)?|pencil(?:l?ing)?|invit(?:e|ing)|slot(?:ting)?|mak(?:e|ing)|put(?:ting)?|creat(?:e|ing)|add(?:ing)?)\b/gi;
 const EVERY_BEFORE = /\bevery\s+(?:other\s+)?$/i;
 /** A verb that aims a sentence at one instance of a recurrence, so its weekday names a day to resolve. */
 const INSTANCE_VERB =
@@ -396,8 +398,14 @@ export function verifyBriefDatesAgainstClock(task: string, now: DateTime): Clock
         // An "or" list ("Thursday or Friday") offers alternatives for one booking, so it is
         // no pattern either; "every Tuesday or Thursday" was already excused above.
         const listText = before.slice(head.length) + match[0] + (LIST_AFTER.exec(after)?.[0] ?? '');
-        const alternatives = /\bor\b/i.test(listText);
-        if (!possessive && !alternatives && !MOVE_TARGET_BEFORE.test(head)) continue;
+        const alternatives = /\bor\b|\//i.test(listText);
+        // "and"/"&"/"," lists are one-off bookings when a booking verb aims the sentence at them
+        // and the recurrence word belongs to another event ("Book calls Thursday and Friday,
+        // around the recurring tutoring"); a recurrence word between the verb and the list
+        // ("Create a recurring Tue and Thu ...") keeps them the pattern.
+        const bookVerb = [...head.matchAll(BOOKING_VERB)].pop();
+        const booked = bookVerb !== undefined && !RECURRENCE.test(head.slice(bookVerb.index));
+        if (!possessive && !alternatives && !booked && !MOVE_TARGET_BEFORE.test(head)) continue;
       } else if (!possessive && !INSTANCE_VERB.test(sentence) && !MOVE_TARGET_BEFORE.test(before)) {
         continue;
       }
