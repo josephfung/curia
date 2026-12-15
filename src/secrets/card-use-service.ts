@@ -11,15 +11,17 @@
  * Events carry brand and last four only, never the card number.
  */
 
+import { DateTime } from 'luxon';
 import type { Logger } from '../logger.js';
 import type { EventBus } from '../bus/bus.js';
 import { createCardUseDecided, createCardUseRequested } from '../bus/events.js';
 import type { ApprovalTriggerService } from '../autonomy/approval-trigger.js';
 import type { ApprovalVia } from '../skills/types.js';
-import type { CardUseRepo } from './card-use-repo.js';
+import type { CardUseRepo, PriorCardPurchase } from './card-use-repo.js';
 import type { SecretsService } from './secrets-service.js';
 import type { CaptureOrigin } from './secret-capture-service.js';
 import { describeCard } from './structured-secret-schema.js';
+import { registrableDomain } from '../verification/domain.js';
 
 /** A card-use approval is good for 30 minutes, not the usual 24 hours. */
 export const CARD_USE_APPROVAL_TTL_MS = 30 * 60_000;
@@ -36,17 +38,74 @@ function oneLine(value: string): string {
 }
 
 /**
+ * Why the agent asks again for a card already approved and filled on this site at this amount
+ * (#2743). `retry_after_decline` is accepted only in the conversation that saw the decline.
+ */
+export const REPEAT_REASONS = ['retry_after_decline', 'new_purchase'] as const;
+export type RepeatReason = (typeof REPEAT_REASONS)[number];
+
+/**
  * The principal-facing facts of a card checkout (#2744). First person, one paragraph.
  * The delivery closer (how to answer, how long it is held) is added when the message is sent,
- * because that depends on the channel.
+ * because that depends on the channel. `repeatOf` is an earlier approved and filled payment on
+ * the same card, site and amount (#2743): the ask opens by saying it is a retry after a decline,
+ * or a second charge.
  */
-export function cardUseAsk(facts: { amount: string; site: string; card: string; purpose: string }): string {
+export function cardUseAsk(facts: {
+  amount: string;
+  site: string;
+  card: string;
+  purpose: string;
+  repeatOf?: { amount: string; when: string; reason: RepeatReason };
+}): string {
   const amount = oneLine(facts.amount);
   const site = oneLine(facts.site);
   const card = oneLine(facts.card);
   const purpose = oneLine(facts.purpose).replace(/[.?!]+$/u, '');
   const bought = purpose.length > 0 ? ` for ${purpose}` : '';
-  return `The checkout is ready to go. The page shows ${amount} at ${site} with ${card}${bought}. I can't process the payment without your approval.`;
+  let repeat = '';
+  if (facts.repeatOf) {
+    const earlier = oneLine(facts.repeatOf.amount);
+    const when = oneLine(facts.repeatOf.when);
+    repeat = facts.repeatOf.reason === 'retry_after_decline'
+      ? `The site declined the ${earlier} payment you approved ${when}, so I'm retrying it. `
+      : `You approved a ${earlier} payment at ${site} ${when}. This would be a second charge. `;
+  }
+  return `${repeat}The checkout is ready to go. The page shows ${amount} at ${site} with ${card}${bought}. I can't process the payment without your approval.`;
+}
+
+/**
+ * When an earlier payment was approved, as the principal reads it: "at 8:46 PM" the same day,
+ * "on Sunday, November 22" before that.
+ */
+function paymentWhen(at: Date, timezone: string | undefined, now: Date): string {
+  const zone = timezone ?? 'UTC';
+  const then = DateTime.fromJSDate(at, { zone });
+  return then.hasSame(DateTime.fromJSDate(now, { zone }), 'day')
+    ? `at ${then.toFormat('h:mm a')}`
+    : `on ${then.toFormat('cccc, MMMM d')}`;
+}
+
+/**
+ * An amount as the page showed it, in hundredths, ignoring the currency: "CA$20.11" and "$20.11"
+ * are both 2011. A comma or dot followed by one or two final digits is the decimal mark; any
+ * other is a thousands separator. Null when the text holds no number, or more than one.
+ */
+export function amountHundredths(text: string): number | null {
+  const runs = text.match(/\d(?:[\d.,]*\d)?/g);
+  if (runs === null || runs.length !== 1) return null;
+  const run = runs[0]!;
+  const decimal = /[.,](\d{1,2})$/.exec(run);
+  const whole = (decimal ? run.slice(0, decimal.index) : run).replace(/[.,]/g, '');
+  const fraction = decimal ? decimal[1]!.padEnd(2, '0') : '00';
+  return Number(whole) * 100 + Number(fraction);
+}
+
+/** Same amount, ignoring the currency. An amount that can't be read matches, so it is held. */
+export function sameAmount(a: string, b: string): boolean {
+  const x = amountHundredths(a);
+  const y = amountHundredths(b);
+  return x === null || y === null || x === y;
 }
 
 /**
@@ -72,6 +131,11 @@ export interface CardUseRequestInput {
   siteUrl: string;
   amount: string;
   purpose: string;
+  /**
+   * Ask even though this card was already approved and filled on this site at this amount
+   * recently (#2743). The principal's message opens with the reason.
+   */
+  repeatReason?: RepeatReason;
 }
 
 export interface CardUseRequestContext {
@@ -84,14 +148,29 @@ export interface CardUseRequestContext {
    * (GHSA-p49r-jqh2-v668).
    */
   requesterUnverified?: boolean;
+  /** IANA zone the principal reads dates in; dates the ask quotes use it. */
+  timezone?: string;
 }
 
-export interface CardUseRequestResult {
+export type CardUseRequestResult = CardUseRequestFiled | CardUseRequestHeld;
+
+export interface CardUseRequestFiled {
+  filed: true;
   shortRef: string;
   /** Null only when all 999 numbers are in use; the reference still works. */
   approvalNumber: number | null;
   expiresAt: Date;
   card: string;
+}
+
+/** Nothing was filed: this card was already approved and filled on this site (#2743). */
+export interface CardUseRequestHeld {
+  filed: false;
+  card: string;
+  siteDomain: string;
+  prior: PriorCardPurchase;
+  /** The zone the principal reads dates in, for the caller to render `prior.approvedAt`. */
+  timezone?: string;
 }
 
 /** Surface exposed to skills as `ctx.cardUse`. `decline` is for dismiss-action. */
@@ -130,6 +209,8 @@ export class CardUseService implements CardUseCapability {
       approvalTrigger: Pick<ApprovalTriggerService, 'request'>;
       bus: Pick<EventBus, 'publish'>;
       logger: Logger;
+      /** The principal's saved timezone, falling back to the instance's. */
+      principalTimezone?: () => string;
     },
   ) {}
 
@@ -138,6 +219,31 @@ export class CardUseService implements CardUseCapability {
     const pub = await secrets.getCardPublic(input.secretName);
     if (!pub) throw new Error(`\`${input.secretName}\` is not a saved card.`);
     const card = describeCard(pub.publicFields, pub.label);
+
+    // A purchase that may already have gone through is not asked for again by default (#2743):
+    // the agent is told about it and verifies the order first.
+    const priors = (await repo.findRecentFilledPurchases({ secretName: input.secretName, siteUrl: input.siteUrl }))
+      .filter((p) => sameAmount(p.amount, input.amount));
+    const prior = priors[0];
+    // Dates quoted to the principal use their saved timezone, not the instance's.
+    const zone = this.deps.principalTimezone?.() ?? ctx.timezone;
+    if (prior && input.repeatReason === undefined) {
+      const siteDomain = registrableDomain(input.siteUrl) ?? input.siteUrl;
+      logger.info({ priorRequestId: prior.id, siteDomain }, 'card-use: held a request for a card already used on this site');
+      return { filed: false, card, siteDomain, prior, ...(zone ? { timezone: zone } : {}) };
+    }
+    // Only the conversation that drove the checkout saw the site decline it. Any matching payment
+    // from another conversation may have gone through, so a retry claim can't cover it.
+    const elsewhere = priors.find((p) => p.conversationId !== ctx.conversationId);
+    if (input.repeatReason === 'retry_after_decline' && elsewhere) {
+      // The handler logs this message, so it names no amount or channel id (a Signal id is a phone number).
+      logger.info({ priorRequestId: elsewhere.id }, 'card-use: refused a retry_after_decline covering another conversation\'s payment');
+      throw new Error(
+        'retry_after_decline covers only a payment this conversation saw declined. A payment of this amount ' +
+        'was approved in a different conversation and may have gone through. Check the order first; ' +
+        'if the principal wants another purchase, ask with repeat_reason new_purchase.',
+      );
+    }
 
     const { id, siteDomain } = await repo.create({
       secretName: input.secretName,
@@ -157,12 +263,23 @@ export class CardUseService implements CardUseCapability {
       toolName: CARD_USE_CONFIRM_TOOL,
       input: { request_id: id },
       // What the principal sees: the masked card, never the number.
-      displayInput: { card, site: siteDomain, amount: input.amount, purpose: input.purpose },
+      displayInput: {
+        card, site: siteDomain, amount: input.amount, purpose: input.purpose,
+        ...(prior && input.repeatReason ? { repeat: input.repeatReason } : {}),
+      },
       actionRisk: 'critical',
       // The whole ask (#2744): first person, the facts, no "Curia wants to…". The closer is added
       // at delivery, once the channel is known.
       conversational: true,
-      reason: cardUseAsk({ amount: input.amount, site: siteDomain, card, purpose: input.purpose }),
+      reason: cardUseAsk({
+        amount: input.amount,
+        site: siteDomain,
+        card,
+        purpose: input.purpose,
+        ...(prior && input.repeatReason
+          ? { repeatOf: { amount: prior.amount, when: paymentWhen(prior.approvedAt, zone, new Date()), reason: input.repeatReason } }
+          : {}),
+      }),
       expiresInMs: CARD_USE_APPROVAL_TTL_MS,
       taskId: ctx.taskEventId,
       conversationId: ctx.conversationId,
@@ -201,8 +318,9 @@ export class CardUseService implements CardUseCapability {
       throw err;
     }
 
-    logger.info({ requestId: id, siteDomain, shortRef: filed.shortRef }, 'card-use: request filed');
+    logger.info({ requestId: id, siteDomain, shortRef: filed.shortRef, repeatOf: prior?.id, repeatReason: input.repeatReason }, 'card-use: request filed');
     return {
+      filed: true,
       shortRef: filed.shortRef,
       approvalNumber: filed.approvalNumber,
       expiresAt,

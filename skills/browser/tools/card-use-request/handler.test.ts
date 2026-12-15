@@ -1,16 +1,18 @@
 // handler.test.ts — card-use-request (#1358). The service is real; its repo, vault, approval
 // trigger and bus are stubs, so these tests see exactly what reaches the principal.
 
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { CardUseRequestHandler } from './handler.js';
 import { CardUseService, cardUseAsk } from '../../../../src/secrets/card-use-service.js';
-import type { CardUseRepo } from '../../../../src/secrets/card-use-repo.js';
+import type { CardUseRepo, PriorCardPurchase } from '../../../../src/secrets/card-use-repo.js';
 import type { ToolContext } from '../../../../src/skills/types.js';
 import { createSilentLogger } from '../../../../src/logger.js';
+import { buildDescription } from '../../../../src/autonomy/approval-trigger.js';
 
 const CARD_NUMBER = '4111111111111111';
 
-function setup(opts: { card?: boolean } = {}) {
+function setup(opts: { card?: boolean; priors?: PriorCardPurchase[]; principalTimezone?: string } = {}) {
+  const findRecentFilledPurchases = vi.fn().mockResolvedValue(opts.priors ?? []);
   const create = vi.fn().mockResolvedValue({ id: 'req-1', siteDomain: 'aircanada.com' });
   const setShortRef = vi.fn().mockResolvedValue(undefined);
   const request = vi.fn().mockResolvedValue({ created: true, shortRef: 'abcd1234', approvalNumber: 4 });
@@ -24,11 +26,12 @@ function setup(opts: { card?: boolean } = {}) {
         },
   );
   const service = new CardUseService({
-    repo: { create, setShortRef } as unknown as CardUseRepo,
+    repo: { create, setShortRef, findRecentFilledPurchases } as unknown as CardUseRepo,
     secrets: { getCardPublic },
     approvalTrigger: { request },
     bus: { publish },
     logger: createSilentLogger(),
+    ...(opts.principalTimezone ? { principalTimezone: () => opts.principalTimezone! } : {}),
   });
   const ctx = (input: Record<string, unknown>): ToolContext => ({
     input,
@@ -40,7 +43,7 @@ function setup(opts: { card?: boolean } = {}) {
     agentId: 'coordinator',
     timezone: 'America/Toronto',
   }) as unknown as ToolContext;
-  return { create, setShortRef, request, publish, ctx };
+  return { create, setShortRef, request, publish, ctx, findRecentFilledPurchases };
 }
 
 const GOOD_INPUT = {
@@ -144,5 +147,139 @@ describe('card-use-request', () => {
     const result = await new CardUseRequestHandler().execute(ctx({ ...GOOD_INPUT, amount: '  ' }));
     expect(result).toEqual({ success: false, error: 'amount is required and must be a non-empty string.' });
     expect(create).not.toHaveBeenCalled();
+  });
+
+  describe('an earlier purchase on the same card, site and amount (#2743)', () => {
+    // Approved 2026-11-23 01:46 UTC: 8:46 PM on Sunday, November 22, in Toronto.
+    const PRIOR: PriorCardPurchase = {
+      id: 'req-0',
+      amount: 'CA$412.30',
+      purpose: 'Air Canada YYZ-SFO, Dec 12',
+      conversationId: 'signal:+15550100',
+      approvedAt: new Date('2026-11-23T01:46:00Z'),
+    };
+    const SAME_CONVERSATION: PriorCardPurchase = { ...PRIOR, id: 'req-00', conversationId: 'conv-1' };
+    const reasonOf = (request: ReturnType<typeof setup>['request']) =>
+      String((request.mock.calls[0]![0] as Record<string, unknown>)['reason']);
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('files nothing and tells the agent about the earlier purchase', async () => {
+      const { ctx, create, request, publish, findRecentFilledPurchases } = setup({ priors: [PRIOR] });
+      const result = await new CardUseRequestHandler().execute(ctx(GOOD_INPUT));
+
+      expect(findRecentFilledPurchases).toHaveBeenCalledWith({ secretName: 'user.visa', siteUrl: GOOD_INPUT.site_url });
+      expect(create).not.toHaveBeenCalled();
+      expect(request).not.toHaveBeenCalled();
+      expect(publish).not.toHaveBeenCalled();
+      expect(result.success).toBe(true);
+      const data = (result as { data: Record<string, unknown> }).data;
+      expect(data).toMatchObject({
+        filed: false,
+        prior_purchase: { amount: 'CA$412.30', purpose: PRIOR.purpose, conversation_id: PRIOR.conversationId },
+      });
+      expect(data).not.toHaveProperty('approval_ref');
+      expect((data['prior_purchase'] as Record<string, unknown>)['approved_at']).toBe('2026-11-22T20:46:00.000-05:00');
+      expect(data['next_step']).toMatch(/No approval was filed/);
+      expect(data['next_step']).toMatch(/retry_after_decline/);
+      // A verified unplaced order (stopped before submit) has a next step too, not only an extra purchase.
+      expect(data['next_step']).toMatch(/placed no order[^.]*new_purchase/);
+    });
+
+    // The incident's re-request wrote the same total without the CA prefix.
+    it('matches the amount whatever the currency prefix', async () => {
+      const { ctx, create } = setup({ priors: [PRIOR] });
+      const result = await new CardUseRequestHandler().execute(ctx({ ...GOOD_INPUT, amount: '$412.30' }));
+      expect((result as { data: Record<string, unknown> }).data).toMatchObject({ filed: false });
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    it('asks as usual for a different amount on the same site', async () => {
+      const { ctx, request } = setup({ priors: [PRIOR] });
+      const result = await new CardUseRequestHandler().execute(ctx({ ...GOOD_INPUT, amount: 'CA$89.99' }));
+      expect((result as { data: Record<string, unknown> }).data).toMatchObject({ approval_ref: 'abcd1234' });
+      expect(reasonOf(request)).toMatch(/^The checkout is ready to go\./);
+    });
+
+    it('with new_purchase, files the approval and the ask opens with the second charge', async () => {
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-24T14:00:00Z') });
+      const { ctx, request } = setup({ priors: [PRIOR] });
+      const result = await new CardUseRequestHandler().execute(ctx({ ...GOOD_INPUT, repeat_reason: 'new_purchase' }));
+
+      expect(result.success).toBe(true);
+      expect(reasonOf(request)).toBe(cardUseAsk({
+        amount: 'CA$412.30',
+        site: 'aircanada.com',
+        card: 'Visa ••1111 (Personal)',
+        purpose: 'Air Canada YYZ-SFO, Dec 12',
+        repeatOf: { amount: 'CA$412.30', when: 'on Sunday, November 22', reason: 'new_purchase' },
+      }));
+      expect(reasonOf(request)).toMatch(/^You approved a CA\$412\.30 payment at aircanada\.com on Sunday, November 22\. This would be a second charge\./);
+    });
+
+    it('with retry_after_decline in the same conversation, the ask says it is a retry, not a second charge', async () => {
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-23T02:30:00Z') });
+      const { ctx, request } = setup({ priors: [SAME_CONVERSATION] });
+      const result = await new CardUseRequestHandler().execute(ctx({ ...GOOD_INPUT, repeat_reason: 'retry_after_decline' }));
+
+      expect(result.success).toBe(true);
+      expect(reasonOf(request)).toMatch(/^The site declined the CA\$412\.30 payment you approved at 8:46 PM, so I'm retrying it\. The checkout/);
+      expect(reasonOf(request)).not.toMatch(/second charge/);
+    });
+
+    it('refuses retry_after_decline when a matching payment came from another conversation', async () => {
+      const { ctx, create, request } = setup({ priors: [SAME_CONVERSATION, PRIOR] });
+      const result = await new CardUseRequestHandler().execute(ctx({ ...GOOD_INPUT, repeat_reason: 'retry_after_decline' }));
+
+      expect(result.success).toBe(false);
+      // The handler logs this message: no amount, no channel id (a Signal id is a phone number).
+      const error = (result as { error: string }).error;
+      expect(error).toMatch(/different conversation/);
+      expect(error).toMatch(/new_purchase/);
+      expect(error).not.toContain('+15550100');
+      expect(error).not.toContain('412.30');
+      expect(create).not.toHaveBeenCalled();
+      expect(request).not.toHaveBeenCalled();
+    });
+
+    // The stored description is all the console and a post-restart delivery have (the reason lives in memory).
+    it.each([
+      ['new_purchase', [PRIOR], /^Second charge: Pay CA\$412\.30 at aircanada\.com/],
+      ['retry_after_decline', [SAME_CONVERSATION], /^Retry after a decline: Pay CA\$412\.30 at aircanada\.com/],
+    ] as const)('with %s, the display input the stored description is built from carries the repeat', async (reason, priors, expected) => {
+      const { ctx, request } = setup({ priors: [...priors] });
+      await new CardUseRequestHandler().execute(ctx({ ...GOOD_INPUT, repeat_reason: reason }));
+      const filed = request.mock.calls[0]![0] as { toolName: string; displayInput: Record<string, unknown> };
+      expect(buildDescription(filed.toolName, filed.displayInput)).toMatch(expected);
+    });
+
+    it("quotes the principal's saved timezone, not the instance's", async () => {
+      // 2026-11-23 01:46 UTC is Sunday 8:46 PM in Toronto but already Monday in UTC.
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-24T14:00:00Z') });
+      const held = setup({ priors: [PRIOR], principalTimezone: 'America/Toronto' });
+      const heldCtx = { ...held.ctx(GOOD_INPUT), timezone: 'UTC' } as ToolContext;
+      const heldData = ((await new CardUseRequestHandler().execute(heldCtx)) as { data: Record<string, unknown> }).data;
+      expect((heldData['prior_purchase'] as Record<string, unknown>)['approved_at']).toBe('2026-11-22T20:46:00.000-05:00');
+
+      const filed = setup({ priors: [PRIOR], principalTimezone: 'America/Toronto' });
+      const filedCtx = { ...filed.ctx({ ...GOOD_INPUT, repeat_reason: 'new_purchase' }), timezone: 'UTC' } as ToolContext;
+      await new CardUseRequestHandler().execute(filedCtx);
+      expect(reasonOf(filed.request)).toMatch(/payment at aircanada\.com on Sunday, November 22\./);
+    });
+
+    it('with a repeat_reason and no earlier purchase, the ask is the usual one', async () => {
+      const { ctx, request } = setup();
+      await new CardUseRequestHandler().execute(ctx({ ...GOOD_INPUT, repeat_reason: 'retry_after_decline' }));
+      expect(reasonOf(request)).toMatch(/^The checkout is ready to go\./);
+    });
+
+    it('rejects an unknown repeat_reason', async () => {
+      const { ctx, create } = setup({ priors: [PRIOR] });
+      const result = await new CardUseRequestHandler().execute(ctx({ ...GOOD_INPUT, repeat_reason: 'yes' }));
+      expect(result).toEqual({ success: false, error: 'repeat_reason must be one of: retry_after_decline, new_purchase.' });
+      expect(create).not.toHaveBeenCalled();
+    });
   });
 });

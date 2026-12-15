@@ -542,6 +542,24 @@ describe('ApprovalDelivery card checkout (#2744)', () => {
     expect(message).not.toMatch(/^Expires:/m);
   });
 
+  it.each([
+    ['Second charge: ', /^This would be a second charge on this card at this site\. The checkout is ready to go\. The page shows CA\$412\.30 at aircanada\.com with Visa ••1111 \(Personal\) for: flight\./],
+    ['Retry after a decline: ', /^The site declined an earlier payment, so I'm retrying it\. The checkout is ready to go\. The page shows CA\$412\.30 at/],
+  ])('turns the repeat qualifier %j into an opening sentence after a restart', async (prefix, expected) => {
+    const repeat = makeRow({
+      toolName: 'card-use-confirm',
+      description: `${prefix}Pay CA$412.30 at aircanada.com with Visa ••1111 (Personal) for: flight`,
+      expiresAt,
+      approvalNumber: 1,
+      payload: { request_id: 'req-3' },
+    });
+    const { delivery, send } = makeDelivery({ row: repeat });
+    await delivery.deliver('abcd1234', 'signal');
+    const message = String(send.mock.calls[0]![0].message);
+    expect(message).toMatch(expected);
+    expect(message).not.toMatch(/Second charge:|Retry after a decline:|shows Pay /);
+  });
+
   it('matches the confirm tool name card-use-service exports', async () => {
     const { CARD_USE_CONFIRM_TOOL } = await import('../../../src/secrets/card-use-service.js');
     expect(row.toolName).toBe(CARD_USE_CONFIRM_TOOL);

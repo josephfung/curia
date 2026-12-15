@@ -189,7 +189,11 @@ export function buildDescription(
     const str = (k: string): string => (typeof input[k] === 'string' ? (input[k] as string).trim() : '');
     const [amount, site, card, purpose] = [str('amount'), str('site'), str('card'), str('purpose')];
     if (!amount || !site || !card) return 'Pay with a saved card';
-    return truncate(`Pay ${amount} at ${site} with ${card}${purpose ? ` for: ${purpose}` : ''}`, MAX_DESCRIPTION_LENGTH);
+    // A repeat of a payment already filled on the site says so first (#2743), so the stored
+    // description (console review, delivery after a restart) carries it, and truncation can't cut it.
+    const repeat = input['repeat'] === 'retry_after_decline' ? 'Retry after a decline: '
+      : input['repeat'] === 'new_purchase' ? 'Second charge: ' : '';
+    return truncate(`${repeat}Pay ${amount} at ${site} with ${card}${purpose ? ` for: ${purpose}` : ''}`, MAX_DESCRIPTION_LENGTH);
   }
 
   let verb = '';

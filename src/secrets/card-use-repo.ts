@@ -15,6 +15,9 @@ import type { CaptureOrigin } from './secret-capture-service.js';
 
 const MAX_FILLS = 2;
 
+/** How far back a new request looks for a purchase that already went through (#2743). */
+const PRIOR_PURCHASE_LOOKBACK = '48 hours';
+
 export type CardUseStatus = 'pending' | 'approved' | 'denied' | 'expired';
 
 export interface CardUseRequestRow {
@@ -49,6 +52,15 @@ interface DbRow {
   approved_at: Date | null;
 }
 
+/** An earlier approval for the same card and site whose card number or CVV was filled (#2743). */
+export interface PriorCardPurchase {
+  id: string;
+  amount: string;
+  purpose: string;
+  conversationId: string;
+  approvedAt: Date;
+}
+
 export class CardUseRepo {
   constructor(private readonly pool: DbPool) {}
 
@@ -77,6 +89,30 @@ export class CardUseRepo {
       [r.secretName, r.last4, r.cardId, siteDomain, r.conversationId, r.taskId, r.amount, r.purpose, JSON.stringify(r.origin)],
     );
     return { id: result.rows[0]!.id, siteDomain };
+  }
+
+  /**
+   * Approvals in the last 48 hours for this card name and site whose number or CVV was filled,
+   * from any conversation, newest first (#2743). A scheduled run re-asking for a checkout an
+   * earlier conversation finished would otherwise go straight to the principal as a fresh charge.
+   * The caller compares amounts, so the window is the only bound: a row cap could drop the match.
+   * Matched on the card's name, not its identity: a replacement card
+   * still pays for the same order.
+   */
+  async findRecentFilledPurchases(q: { secretName: string; siteUrl: string }): Promise<PriorCardPurchase[]> {
+    const siteDomain = registrableDomain(q.siteUrl);
+    if (siteDomain === null) return [];
+    const result = await this.pool.query<{ id: string; amount: string; purpose: string; conversation_id: string; approved_at: Date }>(
+      `SELECT id, amount, purpose, conversation_id, approved_at FROM card_use_requests
+        WHERE secret_name = $1 AND site_domain = $2 AND status = 'approved'
+          AND approved_at > now() - $3::interval
+          AND (number_fills > 0 OR cvv_fills > 0)
+        ORDER BY approved_at DESC`,
+      [q.secretName, siteDomain, PRIOR_PURCHASE_LOOKBACK],
+    );
+    return result.rows.map((row) => ({
+      id: row.id, amount: row.amount, purpose: row.purpose, conversationId: row.conversation_id, approvedAt: row.approved_at,
+    }));
   }
 
   async setShortRef(id: string, shortRef: string): Promise<void> {
