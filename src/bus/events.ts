@@ -362,6 +362,19 @@ interface OutboundDeliveredPayload {
   disclosed?: Array<{ label: string; field: 'body' | 'subject' | 'quote' }>;
 }
 
+// OutboundFailedPayload — the gateway dispatched a send and the channel's provider refused it,
+// or the send could not be queued (#2575). Policy holds and filter blocks have their own events;
+// a transient failure that was queued for retry is not a failure. The mirror of outbound.delivered.
+interface OutboundFailedPayload {
+  channel: 'signal' | 'email' | 'slack' | 'sms';
+  /** Same identifier outbound.delivered would have carried. */
+  recipientId: string;
+  conversationId?: string;
+  taskEventId?: string;
+  /** The provider's or client's reason, with personal data scrubbed. Never the message body. */
+  reason: string;
+}
+
 // ExportDeliveredPayload — emitted by ExecutionLayer after a successful MCP
 // bulk-record export (Drive/Sheets). Mirrors outbound.delivered for non-channel sinks.
 interface ExportDeliveredPayload {
@@ -1705,6 +1718,14 @@ export interface OutboundDeliveredEvent extends BaseEvent {
   payload: OutboundDeliveredPayload;
 }
 
+// OutboundFailedEvent — published by OutboundGateway (dispatch layer) when a dispatched send
+// fails (#2575). System subscribes for audit; dispatch for dispatcher-relay's outcome watcher.
+export interface OutboundFailedEvent extends BaseEvent {
+  type: 'outbound.failed';
+  sourceLayer: 'dispatch';
+  payload: OutboundFailedPayload;
+}
+
 export interface ExportDeliveredEvent extends BaseEvent {
   type: 'export.delivered';
   sourceLayer: 'execution';
@@ -2269,7 +2290,8 @@ export type PrincipalReportSource =
   | 'sent_without_review'  // the judge was unavailable at 80+, so the send went out unreviewed (#2159)
   | 'claim_trimmed'        // no longer emitted (#2312: Curia never cuts text); kept for historical audit rows
   | 'relay_deferred'       // an outside contact used up their relay budget; the relay waits here (#1320)
-  | 'principal_mailbox';   // Curia sent, or left as a draft, a reply from the principal's own mailbox on its own (#2474)
+  | 'principal_mailbox'    // Curia sent, or left as a draft, a reply from the principal's own mailbox on its own (#2474)
+  | 'relay_failed';        // a relayed reply nobody approved was refused by the channel's provider (#2575)
 export interface PrincipalReportPayload {
   /** One or two sentences, written for the principal. */
   summary: string;
@@ -2614,6 +2636,7 @@ export type BusEvent =
   | OutboundBlockedEvent  // Outbound content filter: message blocked before delivery (#38)
   | OutboundJudgeEvent    // Stage-2 LLM judge decision (pass/block/skip/failed_open|closed) (#1911)
   | OutboundDeliveredEvent // Outbound delivery: wire-level send succeeded (#729)
+  | OutboundFailedEvent    // Outbound delivery: the provider refused a dispatched send (#2575)
   | ExportDeliveredEvent   // MCP bulk export: Drive/Sheets record export succeeded (#201)
   | OutboundPiiRedactedEvent // Outbound PII redaction: PII scrubbed before delivery (#249)
   | OutboundSuppressedDuplicateEvent  // #847: duplicate reply suppressed by reply-lock
@@ -2795,6 +2818,21 @@ export function createOutboundDelivered(
     id: randomUUID(),
     timestamp: new Date(),
     type: 'outbound.delivered',
+    sourceLayer: 'dispatch',
+    payload: rest,
+    parentEventId,
+  };
+}
+
+export function createOutboundFailed(
+  // parentEventId as for createOutboundDelivered: the outbound.message id on a dispatcher route.
+  payload: OutboundFailedPayload & { parentEventId?: string },
+): OutboundFailedEvent {
+  const { parentEventId, ...rest } = payload;
+  return {
+    id: randomUUID(),
+    timestamp: new Date(),
+    type: 'outbound.failed',
     sourceLayer: 'dispatch',
     payload: rest,
     parentEventId,

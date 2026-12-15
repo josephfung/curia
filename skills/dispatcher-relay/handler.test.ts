@@ -8,6 +8,7 @@ function makeCtx(overrides: Partial<ToolContext> & { input: Record<string, unkno
     log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
     bus: {
       publish: vi.fn().mockResolvedValue(undefined),
+      subscribe: vi.fn(),
     },
     ...overrides,
   } as unknown as ToolContext;
@@ -16,7 +17,7 @@ function makeCtx(overrides: Partial<ToolContext> & { input: Record<string, unkno
 describe('DispatcherRelayHandler', () => {
   it('marks the relay principal-approved only on an approved re-execution (#2159)', async () => {
     const published: BusEvent[] = [];
-    const bus = { publish: vi.fn(async (_layer: string, event: BusEvent) => { published.push(event); }) };
+    const bus = { publish: vi.fn(async (_layer: string, event: BusEvent) => { published.push(event); }), subscribe: vi.fn() };
     const input = { channelId: 'signal', to: '+14155551234', body: 'x', conversationId: 'signal:+14155551234' };
     await new DispatcherRelayHandler().execute(makeCtx({ bus: bus as unknown as ToolContext['bus'], input, taskEventId: 't' }));
     expect(published[0]?.type === 'outbound.message' && published[0].payload.principalApproved).toBeFalsy();
@@ -28,6 +29,7 @@ describe('DispatcherRelayHandler', () => {
       publish: vi.fn(async (_layer: string, event: BusEvent) => {
         published.push(event);
       }),
+      subscribe: vi.fn(),
     };
     const handler = new DispatcherRelayHandler();
     const result = await handler.execute(makeCtx({
@@ -42,7 +44,8 @@ describe('DispatcherRelayHandler', () => {
       humanApproved: true,
     }));
 
-    expect(result.success).toBe(true);
+    // No channel reported an outcome (queued, or no gateway): pending, never "delivered" (#2575).
+    expect(result.success && result.data).toMatchObject({ delivered: false, deliveryStatus: 'pending' });
     expect(bus.publish).toHaveBeenCalledWith('dispatch', expect.objectContaining({
       type: 'outbound.message',
     }));
@@ -73,7 +76,7 @@ describe('DispatcherRelayHandler', () => {
 
   it('accepts body at exactly RELAY_BODY_MAX_LENGTH', async () => {
     const { RELAY_BODY_MAX_LENGTH } = await import('../../src/dispatch/relay-gate-c.js');
-    const bus = { publish: vi.fn().mockResolvedValue(undefined) };
+    const bus = { publish: vi.fn().mockResolvedValue(undefined), subscribe: vi.fn() };
     const handler = new DispatcherRelayHandler();
     const result = await handler.execute(makeCtx({
       bus: bus as unknown as ToolContext['bus'],

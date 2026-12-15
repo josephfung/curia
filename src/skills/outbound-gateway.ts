@@ -55,7 +55,7 @@ import type { DetectedPii, PiiRedactor } from '../dispatch/pii-redactor.js';
 import type { BriefDetectedItem } from '../autonomy/judge-brief.js';
 import type { EventBus } from '../bus/bus.js';
 import type { Logger } from '../logger.js';
-import { createOutboundBlocked, createOutboundDelivered, createOutboundNotification, createOutboundNotificationUndelivered, createAutonomySendBlocked, createAutonomyRelayDeferred, createPrincipalReport } from '../bus/events.js';
+import { createOutboundBlocked, createOutboundDelivered, createOutboundFailed, createOutboundNotification, createOutboundNotificationUndelivered, createAutonomySendBlocked, createAutonomyRelayDeferred, createPrincipalReport } from '../bus/events.js';
 import type { ChannelReconnectEvent } from '../bus/events.js';
 import { AutonomyService, type AutonomyConfig } from '../autonomy/autonomy-service.js';
 import { markdownToMrkdwn } from '../format/markdown-to-mrkdwn.js';
@@ -2414,6 +2414,7 @@ export class OutboundGateway {
         }
       }
       if (bandReport && result.success) await this.publishBandReport(bandReport, options);
+      if (!result.success) await this.publishFailed({ channel: 'email', recipientId, reason: result.blockedReason }, options);
       if (relaySlot && !result.success) this.relayBudget!.release(relaySlot);
       return this.withRedactions(result, appliedRedactions, toSend.body, toSend.subject);
     }
@@ -2438,6 +2439,7 @@ export class OutboundGateway {
         if (sampled) await this.recordSentAction({ ...sampleArgs, preview: redactedBody });
       }
       if (bandReport && result.success) await this.publishBandReport(bandReport, options);
+      if (!result.success) await this.publishFailed({ channel: 'slack', recipientId, reason: result.blockedReason }, options);
       if (relaySlot && !result.success) this.relayBudget!.release(relaySlot);
       return this.withRedactions(result, appliedRedactions, sendBody);
     }
@@ -2461,6 +2463,7 @@ export class OutboundGateway {
         if (sampled) await this.recordSentAction({ ...sampleArgs, preview: redactedBody });
       }
       if (bandReport && result.success) await this.publishBandReport(bandReport, options);
+      if (!result.success) await this.publishFailed({ channel: 'sms', recipientId, reason: result.blockedReason }, options);
       if (relaySlot && !result.success) this.relayBudget!.release(relaySlot);
       return this.withRedactions(result, appliedRedactions, sendBody, undefined, promptMarkerSource !== undefined);
     }
@@ -2524,6 +2527,7 @@ export class OutboundGateway {
         if (sampled) await this.recordSentAction({ ...sampleArgs, preview: redactedBody });
       }
       if (bandReport && result.success) await this.publishBandReport(bandReport, options);
+      if (!result.success) await this.publishFailed({ channel: 'signal', recipientId, reason: result.blockedReason }, options);
       if (relaySlot && !result.success) this.relayBudget!.release(relaySlot);
       return this.withRedactions(result, appliedRedactions, sendBody, undefined, promptMarkerSource !== undefined);
     }
@@ -3836,6 +3840,56 @@ export class OutboundGateway {
         { err, channel: payload.channel, recipientId: redactId(payload.recipientId) },
         'outbound-gateway: failed to publish outbound.delivered event — send already succeeded, audit row is missing',
       );
+    }
+  }
+
+  /**
+   * Audit a dispatched send the channel's provider refused (#2575), and put a relayed reply's
+   * failure in the principal's digest: no turn is waiting on it, so nobody else would say so.
+   * An approved relay is reported by approve-action's own turn instead (dispatcher-relay reads
+   * this event), so it gets no digest item. Never throws: the send has already failed.
+   */
+  private async publishFailed(
+    payload: {
+      channel: 'signal' | 'email' | 'slack' | 'sms';
+      recipientId: string;
+      reason: string | undefined;
+    },
+    options: { conversationId?: string; taskEventId?: string; parentEventId?: string; postTurn?: boolean; humanApproved?: boolean } | undefined,
+  ): Promise<void> {
+    // Provider errors can echo the destination number or address back: scrub before it is stored.
+    const reason = scrubPii(payload.reason ?? 'unknown error');
+    this.log.warn(
+      { channel: payload.channel, recipientId: redactId(payload.recipientId), conversationId: options?.conversationId, reason },
+      'outbound-gateway: send failed at the provider',
+    );
+    try {
+      await this.bus.publish('dispatch', createOutboundFailed({
+        channel: payload.channel,
+        recipientId: payload.recipientId,
+        reason,
+        ...(options?.conversationId ? { conversationId: options.conversationId } : {}),
+        ...(options?.taskEventId ? { taskEventId: options.taskEventId } : {}),
+        ...(options?.parentEventId ? { parentEventId: options.parentEventId } : {}),
+      }));
+    } catch (err) {
+      this.log.error(
+        { err, channel: payload.channel, recipientId: redactId(payload.recipientId) },
+        'outbound-gateway: failed to publish outbound.failed event — the failed send has no audit row',
+      );
+    }
+    if (options?.postTurn !== true || options.humanApproved === true) return;
+    try {
+      await this.bus.publish('dispatch', createPrincipalReport({
+        summary: `A reply on ${payload.channel} did not go out: ${reason}`,
+        urgency: 'digest',
+        source: 'relay_failed',
+        ...(options.conversationId ? { conversationId: options.conversationId } : {}),
+        parentEventId: options.taskEventId ?? options.parentEventId ?? 'system',
+        sourceLayer: 'dispatch',
+      }));
+    } catch (err) {
+      this.log.error({ err, channel: payload.channel }, 'outbound-gateway: failed to record the failed relay for the digest');
     }
   }
 

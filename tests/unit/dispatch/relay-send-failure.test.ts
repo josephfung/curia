@@ -1,0 +1,120 @@
+// A relayed SMS reply the provider refuses (#2575): wired end to end through the real bus, SMS
+// adapter, outbound gateway and dispatcher-relay, with only the Telnyx client and the
+// gateway's lookups stubbed.
+import { describe, it, expect, vi } from 'vitest';
+import pino from 'pino';
+import { EventBus } from '../../../src/bus/bus.js';
+import { createOutboundMessage, type BusEvent } from '../../../src/bus/events.js';
+import { SmsAdapter } from '../../../src/channels/sms/sms-adapter.js';
+import { TelnyxSendError, type SmsClient } from '../../../src/channels/sms/sms-client.js';
+import { SmsWebhookBridge } from '../../../src/channels/sms/webhook-bridge.js';
+import { OutboundGateway } from '../../../src/skills/outbound-gateway.js';
+import { createLogger } from '../../../src/logger.js';
+import { DispatcherRelayHandler } from '../../../skills/dispatcher-relay/handler.js';
+import type { ContactService } from '../../../src/contacts/contact-service.js';
+import type { OutboundContentFilter } from '../../../src/dispatch/outbound-filter.js';
+import type { ToolContext } from '../../../src/skills/types.js';
+
+const DANA = '+14155551234';
+const CONVERSATION = `sms:${DANA}`;
+
+async function setup(sendSms: SmsClient['sendSms']) {
+  const bus = new EventBus(createLogger('error'));
+  const published: BusEvent[] = [];
+  for (const type of ['outbound.delivered', 'outbound.failed', 'principal.report'] as const) {
+    bus.subscribe(type, 'system', async (event) => { published.push(event); });
+  }
+  const contactService = {
+    resolveByChannelIdentity: vi.fn().mockResolvedValue(null),
+    ensureChannelContact: vi.fn().mockResolvedValue({ contactId: 'c1', tier: 'unknown', created: false }),
+  } as unknown as ContactService;
+  const gateway = new OutboundGateway({
+    smsClient: { sendSms } as unknown as SmsClient,
+    contactService,
+    contentFilter: { check: vi.fn().mockResolvedValue({ passed: true, findings: [] }) } as unknown as OutboundContentFilter,
+    bus,
+    logger: createLogger('error'),
+  });
+  const adapter = new SmsAdapter({
+    bus,
+    logger: pino({ level: 'silent' }),
+    client: { fromNumber: '+14155550000', webhookPublicKey: 'unused', sendSms } as unknown as SmsClient,
+    outboundGateway: gateway,
+    contactService,
+    webhookBridge: new SmsWebhookBridge(),
+  });
+  await adapter.start();
+  return { bus, published };
+}
+
+function relay(bus: EventBus) {
+  return new DispatcherRelayHandler().execute({
+    input: { channelId: 'sms', to: DANA, body: 'Thursday at 3 works.', conversationId: CONVERSATION },
+    taskEventId: 'task-approve',
+    humanApproved: true,
+    bus,
+    log: pino({ level: 'silent' }),
+  } as unknown as ToolContext);
+}
+
+const mobileOnly = () => Promise.reject(
+  new TelnyxSendError(`Mobile-only setting is active but the destination ${DANA} is not mobile`, 40021),
+);
+
+describe('a relayed SMS reply the provider refuses (#2575)', () => {
+  it('audits the failure and reports it as not sent on an approved relay', async () => {
+    const { bus, published } = await setup(vi.fn(mobileOnly));
+
+    const result = await relay(bus);
+
+    // approve-action returns this as reExecutionResult: the coordinator is told it did not go out.
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error).toMatch(/^Not sent: the sms provider refused the message/);
+      expect(result.error).toContain('Mobile-only setting is active');
+    }
+    expect(published.some((e) => e.type === 'outbound.delivered')).toBe(false);
+    const failed = published.find((e) => e.type === 'outbound.failed');
+    expect(failed?.type === 'outbound.failed' && failed.payload).toMatchObject({
+      channel: 'sms',
+      recipientId: DANA,
+      conversationId: CONVERSATION,
+      taskEventId: 'task-approve',
+    });
+    // The provider echoed the number back: the audit row carries it scrubbed.
+    expect(failed?.type === 'outbound.failed' && failed.payload.reason).not.toContain(DANA);
+    expect(failed?.parentEventId).toBeDefined();
+    // The approving turn reports it, so no digest item as well.
+    expect(published.some((e) => e.type === 'principal.report')).toBe(false);
+  });
+
+  it('reports delivered only once the provider accepted the send', async () => {
+    const { bus } = await setup(vi.fn().mockResolvedValue({ messageId: 'msg-1' }));
+
+    const result = await relay(bus);
+
+    expect(result.success && result.data).toMatchObject({ delivered: true, to: DANA });
+  });
+
+  it('puts an unapproved relayed reply\'s failure in the principal\'s digest', async () => {
+    const { bus, published } = await setup(vi.fn(mobileOnly));
+
+    await bus.publish('dispatch', createOutboundMessage({
+      conversationId: CONVERSATION,
+      channelId: 'sms',
+      content: 'Thursday at 3 works.',
+      recipientId: DANA,
+      taskEventId: 'task-reply',
+      parentEventId: 'task-reply',
+    }));
+
+    expect(published.some((e) => e.type === 'outbound.failed')).toBe(true);
+    const report = published.find((e) => e.type === 'principal.report');
+    expect(report?.type === 'principal.report' && report.payload).toMatchObject({
+      source: 'relay_failed',
+      urgency: 'digest',
+      conversationId: CONVERSATION,
+    });
+    expect(report?.type === 'principal.report' && report.payload.summary).toContain('did not go out');
+  });
+});
