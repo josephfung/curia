@@ -184,6 +184,8 @@ describe('card-use-request', () => {
       expect((data['prior_purchase'] as Record<string, unknown>)['approved_at']).toBe('2026-11-22T20:46:00.000-05:00');
       expect(data['next_step']).toMatch(/No approval was filed/);
       expect(data['next_step']).toMatch(/retry_after_decline/);
+      // A verified unplaced order (stopped before submit) has a next step too, not only an extra purchase.
+      expect(data['next_step']).toMatch(/placed no order[^.]*new_purchase/);
     });
 
     // The incident's re-request wrote the same total without the CA prefix.

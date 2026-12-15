@@ -71,7 +71,7 @@ export class CardUseRequestHandler implements ToolHandler {
               conversation_id: prior.conversationId,
             },
             displayTimezone: zone ? formatDisplayTimezone(zone, new Date()) : undefined,
-            next_step: `No approval was filed. The principal already approved ${result.card} at ${result.siteDomain} for this amount and it was filled, so that purchase may have gone through. Check first: an order confirmation email, or the site's order history. If it went through and that order already covers what the principal asked for now, don't buy again. If the principal explicitly asked for an additional purchase, call card-use-request again with repeat_reason: new_purchase. If the site declined it in this conversation, call it again with repeat_reason: retry_after_decline. The principal is told which.`,
+            next_step: `No approval was filed. The principal already approved ${result.card} at ${result.siteDomain} for this amount and it was filled, so that purchase may have gone through. Check first: an order confirmation email, or the site's order history. If it went through and that order already covers what the principal asked for now, don't buy again. If the principal explicitly asked for an additional purchase, or you verified that the earlier attempt placed no order (it stopped before submitting) and the principal still wants the purchase, call card-use-request again with repeat_reason: new_purchase. If the site declined it in this conversation, call it again with repeat_reason: retry_after_decline. The principal is told which.`,
           },
         };
       }
