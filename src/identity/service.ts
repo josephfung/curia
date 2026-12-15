@@ -31,12 +31,13 @@ import { lengthSectionLines } from './length.js';
 export const REGISTER_LINE = 'Match the register of any example lines above, not their content.';
 export const HONESTY_LINE = "Whatever your tone, say plainly when you are unsure or don't know something.";
 /**
- * Heads the standing preferences (#2883). Curia read "send sales questions to Marcus" as
- * covering a vendor's pitch and "no advice coffees" as covering an investor's coffee, in
- * every agent and whether or not a skill was loaded, so the bound sits with the list.
+ * Heads the standing preferences (#2883). Curia stretched preferences past their words (one
+ * about sales questions applied to a vendor's pitch, one about advice coffees to an
+ * investor's coffee) in every agent, whether or not a skill was loaded, so the bound sits
+ * with the list. General on purpose: most preferences name no one.
  */
 export const PREFERENCE_SCOPE_LINE =
-  'Each covers what its words name, read with what you know about the people in it. It is no reason for anything it does not name.';
+  'Each covers what its words name, read with what you know. It is no reason for anything it does not name.';
 
 /**
  * The writes-as block's scoping sentences (#2143). They do what a per-agent flag would
