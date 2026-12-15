@@ -400,6 +400,7 @@ describe('verifyBriefDatesAgainstClock (#2379)', () => {
     'Read the calendar for today, Saturday October 31, 2026. Note that Saturday means no school run.',
     'Check the calendar for Thursday Nov 5 10:00 AM, then report the current Thursday event details.',
     'Read the week Monday Nov 2 through Sunday Nov 8, 2026, and flag Tuesday 4:30 PM events.',
+    'Cancel the standup that runs every Tuesday and Thursday.',
   ])('verifies a recurring or back-referenced weekday: %s', (task) => {
     expect(verifyBriefDatesAgainstClock(task, now)).toMatchObject({ status: 'verified', task });
   });
@@ -414,6 +415,15 @@ describe('verifyBriefDatesAgainstClock (#2379)', () => {
     // Nor the day one instance moves to.
     "Move this week's instance of the weekly Tuesday 1:1 to Thursday at 3pm.",
     'Reschedule the recurring standup to Wednesday at 10am.',
+    // A verb aimed at one instance makes the weekday a day to resolve.
+    "Cancel Thursday's weekly 1:1.",
+    'Set up a weekly sync starting Monday at 9am.',
+    'Move the recurring standup to 10am Wednesday.',
+    "Move this week's weekly Tuesday 1:1 to 3 PM Thursday.",
+    // A past date, or a date merely near another, does not excuse a weekday.
+    'Book Friday 2pm; they replied on Oct 30.',
+    'The kickoff was Monday, December 7, and approval came Friday, December 11. Move the review to Thursday at 2 PM.',
+    'Book Wednesday at 2pm; see the notes from Nov 2 and Nov 6.',
   ])('leaves a weekday no stated date or recurrence covers to date-resolve: %s', (task) => {
     expect(verifyBriefDatesAgainstClock(task, now)).toEqual({ status: 'unverifiable' });
   });
@@ -425,6 +435,9 @@ describe('verifyBriefDatesAgainstClock (#2379)', () => {
     // Friday" and this ISO week's Friday, October 30, for "this Friday".
     ['Hold next Friday, November 13, 2026 at 2pm.', /next Friday is November 13, 2026, but next Friday is Friday, November 6/],
     ['Hold this Friday, November 6, 2026 at 2pm.', /this Friday is November 6, 2026, but this Friday is Friday, October 30/],
+    // Tomorrow is Sunday, November 1; a bracketed date is paired with its day word too.
+    ['Move the appointment to tomorrow, Sunday (November 8, 2026).', /tomorrow is November 8, 2026, but tomorrow is Sunday, November 1, 2026/],
+    ['Move the appointment to today (Sat, Nov 7).', /today is November 7, 2026, but today is Saturday, October 31, 2026/],
   ])('rejects a wrong date beside a weekday: %s', (task, error) => {
     const result = verifyBriefDatesAgainstClock(task, now);
     expect(result.status).toBe('contradicted');

@@ -534,7 +534,6 @@ export class DelegateHandler implements ToolHandler {
           {
             targetAgent: agent,
             priorDates: (ctx.turnDateResolveResults ?? []).map(r => r.isoDate),
-            reason: briefValidation.error,
           },
           'Rejected calendar delegate brief — date handoff validation failed',
         );

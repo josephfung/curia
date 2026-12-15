@@ -239,8 +239,21 @@ const SHORT_WEEKDAY = 'mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun';
  * October 31, 2026", "tomorrow's calendar (Thu Oct 22, 2026)", "yesterday (Oct 27)".
  */
 const DAY_WORD_WITH_DATE = new RegExp(
-  String.raw`\b(${RELATIVE_DAY_WORDS})(?:'s)?(?:\s+calendar)?\s*[,(]?\s*(?:(?:${WEEKDAY}|${SHORT_WEEKDAY})\.?,?\s+)?${CONCRETE_DATE}`,
+  String.raw`\b(${RELATIVE_DAY_WORDS})(?:'s)?(?:\s+calendar)?\s*[,(]?\s*(?:(?:${WEEKDAY}|${SHORT_WEEKDAY})\b\.?\s*[,(]?\s*)?${CONCRETE_DATE}`,
   'gi',
+);
+/** What a weekday is joined to when the brief lists a recurrence's days: "Tue and Thu", "every Tuesday". */
+const WEEKDAY_ANY = `${WEEKDAY}|${SHORT_WEEKDAY}`;
+const LIST_BEFORE = new RegExp(String.raw`\b(?:${WEEKDAY_ANY})\b\.?\s*(?:,|&|/|and|or)\s*(?:(?:and|or)\s+)?$`, 'i');
+const LIST_AFTER = new RegExp(String.raw`^\s*(?:,|&|/|and|or)\s*(?:(?:and|or)\s+)?\b(?:${WEEKDAY_ANY})\b`, 'i');
+const EVERY_BEFORE = /\bevery\s+(?:other\s+)?$/i;
+/** A verb that aims a sentence at one instance of a recurrence, so its weekday names a day to resolve. */
+const INSTANCE_VERB =
+  /\b(?:cancel(?:l?ing|l?ed)?|skip(?:ping|ped)?|mov(?:e|ing|ed)|reschedul\w+|postpon\w+|shift(?:ing|ed)?|delay\w*|push(?:ing)?|start(?:ing|s)?|begin(?:ning|s)?|from|onto|until|till)\b/i;
+/** Text between two dates that makes them the ends of one range: " through Sunday ". */
+const RANGE_BETWEEN = new RegExp(
+  String.raw`^\s*(?:through|thru|to|until|till|-|–|—)\s*(?:(?:${WEEKDAY_ANY})\b\.?,?\s+)?$`,
+  'i',
 );
 
 /** The date a CONCRETE_DATE match names; a missing year is the one nearest `now`. */
@@ -330,25 +343,43 @@ export function verifyBriefDatesAgainstClock(task: string, now: DateTime): Clock
   // Any other weekday must be the weekday of a stated date, fall inside a span of a
   // week or less between two stated dates ("Monday Nov 23 through Sunday Nov 29 ...
   // Tuesday 4:30 PM events"), or name a recurrence.
-  const stated = [...task.matchAll(EVERY_CONCRETE_DATE)]
-    .map(match => concreteDate(match, 1, now)?.startOf('day'))
-    .filter((dt): dt is DateTime => dt !== undefined && dt !== null)
-    .sort((a, b) => a.toMillis() - b.toMillis());
-  const statedWeekdays = new Set(stated.map(dt => dt.toFormat('cccc').toLowerCase()));
-  for (let i = 1; i < stated.length; i++) {
+  const today = now.startOf('day');
+  const dates = [...task.matchAll(EVERY_CONCRETE_DATE)].flatMap(match => {
+    const dt = concreteDate(match, 1, now)?.startOf('day');
+    return dt ? [{ dt, start: match.index, end: match.index + match[0].length }] : [];
+  });
+  const statedWeekdays = new Set<string>();
+  const addWeekday = (dt: DateTime): void => {
+    statedWeekdays.add(dt.toFormat('cccc').toLowerCase());
+  };
+  // A stated date counts only from today on: a past date in the brief is context, not the
+  // day a bare weekday points at.
+  for (const { dt } of dates) {
+    if (dt >= today) addWeekday(dt);
+  }
+  // Interior days count only inside an explicit range ("Monday Nov 2 through Sunday Nov 8"),
+  // not between any two dates that happen to be near each other.
+  for (let i = 1; i < dates.length; i++) {
+    const from = dates[i - 1]!;
+    const to = dates[i]!;
+    if (!RANGE_BETWEEN.test(task.slice(from.end, to.start)) || to.dt < today) continue;
     // Rounded: a DST change adds or drops an hour between two midnights.
-    const gap = Math.round(stated[i]!.diff(stated[i - 1]!, 'days').days);
-    for (let d = 1; d < gap && gap <= 6; d++) {
-      statedWeekdays.add(stated[i - 1]!.plus({ days: d }).toFormat('cccc').toLowerCase());
-    }
+    const gap = Math.round(to.dt.diff(from.dt, 'days').days);
+    for (let d = 0; d <= gap && gap <= 6; d++) addWeekday(from.dt.plus({ days: d }));
   }
   for (const match of task.matchAll(ANY_WEEKDAY)) {
     if (pairedAt.has(match.index)) continue;
     if (statedWeekdays.has(match[0].toLowerCase())) continue;
-    // A recurrence names its own weekdays, not the day one instance moves to
-    // ("move the weekly Tuesday 1:1 to Thursday").
-    const isMoveTarget = MOVE_TARGET_BEFORE.test(task.slice(0, match.index));
-    if (!isMoveTarget && RECURRENCE.test(sentenceAt(task, match.index))) continue;
+    // A recurrence names its own weekdays ("Tue and Thu", "every Tuesday"). Any other weekday
+    // in its sentence passes only when no verb aims the sentence at one instance
+    // ("cancel Thursday's weekly 1:1", "move the weekly 1:1 to 10am Wednesday").
+    const sentence = sentenceAt(task, match.index);
+    if (RECURRENCE.test(sentence)) {
+      const before = task.slice(0, match.index);
+      const after = task.slice(match.index + match[0].length);
+      const namesPattern = EVERY_BEFORE.test(before) || LIST_BEFORE.test(before) || LIST_AFTER.test(after);
+      if (namesPattern || (!INSTANCE_VERB.test(sentence) && !MOVE_TARGET_BEFORE.test(before))) continue;
+    }
     return { status: 'unverifiable' };
   }
 
