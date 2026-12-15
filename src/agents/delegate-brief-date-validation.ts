@@ -404,7 +404,9 @@ export function verifyBriefDatesAgainstClock(task: string, now: DateTime): Clock
         // around the recurring tutoring"); a recurrence word between the verb and the list
         // ("Create a recurring Tue and Thu ...") keeps them the pattern.
         const bookVerb = [...head.matchAll(BOOKING_VERB)].pop();
-        const booked = bookVerb !== undefined && !RECURRENCE.test(head.slice(bookVerb.index));
+        // Only a verb in the list's own sentence aims it: head spans every earlier sentence.
+        const governed = bookVerb === undefined ? '' : head.slice(bookVerb.index);
+        const booked = bookVerb !== undefined && !RECURRENCE.test(governed) && !/[.;?!]\s|\n/.test(governed);
         if (!possessive && !alternatives && !booked && !MOVE_TARGET_BEFORE.test(head)) continue;
       } else if (!possessive && !INSTANCE_VERB.test(sentence) && !MOVE_TARGET_BEFORE.test(before)) {
         continue;

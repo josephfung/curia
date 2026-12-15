@@ -396,6 +396,9 @@ describe('verifyBriefDatesAgainstClock (#2379)', () => {
   it.each([
     'Mark the tutoring events (Tue and Thu 4:30 PM, recurring) as free. Say whether it changed the series or just the Tuesday instance.',
     'Remove the rule that treats the Tuesday and Thursday tutoring events (4:30-5:30 PM, recurring) as non-blocking.',
+    // A booking verb in an earlier sentence does not aim a later recurrence list.
+    'Schedule a 1:1 with Sam at 2pm. Remove the rule that treats the Tuesday and Thursday tutoring events (recurring) as non-blocking.',
+    'Book a room for the review; the Tuesday and Thursday tutoring is recurring.',
     'Read the calendar for tomorrow, Sunday 2026-11-01. Date+weekday: verify Sunday.',
     'Read the calendar for today, Saturday October 31, 2026. Note that Saturday means no school run.',
     'Check the calendar for Thursday Nov 5 10:00 AM, then report the current Thursday event details.',
