@@ -69,6 +69,7 @@ describe('MinutesPipeline coverage', () => {
       } as unknown as InfraLlm,
       taskRepo: { listTasks: async () => [] } as unknown as TaskRepo,
       contactService: { getContact: async () => undefined } as unknown as ContactService,
+      scrub: (text: string) => text,
       bus: { publish: async () => {} } as unknown as EventBus,
       timezone: () => 'America/Toronto',
       hasActiveWake: async () => false,

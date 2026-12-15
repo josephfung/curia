@@ -1,6 +1,6 @@
 // recovery.ts — startup sweep for calls that died before minutes.ready (#2322).
 //
-// Rerun recent ended sessions that loaded an agenda or asked for notes (#2347),
+// Rerun recent ended sessions that loaded an agenda or asked for notes (#2347), or were marked a principal call (#2922),
 // cull expired agendas, then release an in_call agenda whose session is gone. A completed or unused rerun protects only the
 // holds it recorded, keyed by that session and agenda. The same agenda held by
 // a later session is released, as is a hold that was never recorded.

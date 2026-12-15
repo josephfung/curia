@@ -4,6 +4,9 @@ import { AGENDA_SENSITIVITIES, AGENDA_SOURCES, TOPIC_COVERAGE } from '../../meet
 
 export type VoiceSessionStatus = 'starting' | 'active' | 'ended' | 'failed';
 
+/** Most action lines one session keeps (#2922). A 15-minute call made 15 tool calls. */
+export const CALL_ACTIONS_MAX = 60;
+
 export interface VoiceSessionRecord {
   id: string;
   conversationId: string;
@@ -114,6 +117,32 @@ export class VoiceSessionStore {
   }
 
   /**
+   * Append one action line to `metadata.actions` (#2922): what a tool call on this
+   * call did, for the post-call follow-up. Lines past CALL_ACTIONS_MAX are dropped.
+   * A missing session throws so the caller can log it.
+   */
+  async appendCallAction(id: string, line: string): Promise<void> {
+    const result = await this.pool.query(
+      `UPDATE voice_sessions
+         SET metadata = jsonb_set(
+           COALESCE(metadata, '{}'::jsonb),
+           '{actions}',
+           CASE
+             WHEN jsonb_typeof(metadata->'actions') = 'array' THEN
+               CASE WHEN jsonb_array_length(metadata->'actions') < $3 THEN metadata->'actions' || $2::jsonb
+                    ELSE metadata->'actions' END
+             ELSE $2::jsonb
+           END
+         )
+       WHERE id = $1`,
+      [id, JSON.stringify([line]), CALL_ACTIONS_MAX],
+    );
+    if ((result.rowCount ?? 0) === 0) {
+      throw new Error(`voice session ${id} not found for call action`);
+    }
+  }
+
+  /**
    * Record that the caller asked for notes, and whether they want a recap (#2347).
    * The first request's time is kept, and a recap once asked for stays asked for.
    *
@@ -144,7 +173,7 @@ export class VoiceSessionStore {
 
   /**
    * Ended or failed sessions since `since` that recorded an agenda load or a
-   * notes request. Used by the startup sweep.
+   * notes request, or were marked a principal call (#2922). Used by the startup sweep.
    */
   async listRecentForMinutes(since: Date): Promise<VoiceSessionRecord[]> {
     const result = await this.pool.query<VoiceSessionRow>(
@@ -156,6 +185,7 @@ export class VoiceSessionStore {
             (jsonb_typeof(COALESCE(metadata->'agendas', '[]'::jsonb)) = 'array'
               AND jsonb_array_length(COALESCE(metadata->'agendas', '[]'::jsonb)) > 0)
             OR jsonb_typeof(metadata->'notes') = 'object'
+            OR metadata->'principalCall' = 'true'::jsonb
           )
         ORDER BY started_at ASC`,
       [since],
@@ -222,6 +252,23 @@ export function sessionNotesRequest(record: VoiceSessionRecord): { requestedAt: 
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const { requestedAt, recap } = raw as Record<string, unknown>;
   return typeof requestedAt === 'string' ? { requestedAt, recap: recap === true } : null;
+}
+
+/**
+ * True when the session was created for the principal (#2922): `principalCall`
+ * is set with the row from the resolved caller (voice-adapter, Signal bridge).
+ * The minutes pipeline then runs the follow-up with no agenda or notes. Calls
+ * from before #2922 have no mark, so the startup sweep starts none for old calls.
+ */
+export function isPrincipalCall(record: VoiceSessionRecord): boolean {
+  return record.metadata.principalCall === true;
+}
+
+/** Read `metadata.actions` (#2922): the call's action lines, oldest first. No log. */
+export function sessionCallActions(record: VoiceSessionRecord): string[] {
+  const raw = record.metadata.actions;
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((line): line is string => typeof line === 'string' && line.length > 0);
 }
 
 function requireSingleRow(rows: VoiceSessionRow[]): VoiceSessionRow {

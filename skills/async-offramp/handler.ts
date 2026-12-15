@@ -197,7 +197,7 @@ function buildForwardContent(brief: string, followUpChannel: FollowUpChannel, re
 
 type NowOutcome =
   | { kind: 'reply'; event: AgentResponseEvent }
-  | { kind: 'question'; question: string; context: string | null }
+  | { kind: 'question'; question: string; context: string | null; actions: string[] }
   | { kind: 'missed' };
 
 /** Mirrors the runtime's clarification envelope (src/agents/runtime.ts). */
@@ -487,6 +487,8 @@ export class AsyncOfframpHandler implements ToolHandler {
             needs_answer: true,
             question: outcome.question,
             ...(outcome.context ? { context: outcome.context } : {}),
+            // Work done before the question stays in the call's record (#2922).
+            actions: outcome.actions,
             task_event_id: taskEvent.id,
             note: 'Ask the caller this. Then hand the work off again with a brief that has their answer and the context, '
               + 'so finished steps (and sends) are not repeated.',
@@ -505,6 +507,8 @@ export class AsyncOfframpHandler implements ToolHandler {
               failed: true,
               result: payload.content,
               sent: payload.sends ?? [],
+              // The coordinator's code-built action record: the call's own record folds it in (#2922).
+              actions: payload.actions ?? [],
               task_event_id: taskEvent.id,
               note: 'The work failed. Tell the caller plainly what did and did not happen (result, sent); do not redo a send that went out.',
             },
@@ -518,6 +522,7 @@ export class AsyncOfframpHandler implements ToolHandler {
             completed: true,
             result: payload.content,
             sent: payload.sends ?? [],
+            actions: payload.actions ?? [],
             task_event_id: taskEvent.id,
             note: 'Tell the caller the result in your own words. Only messages listed in sent went out. '
               + 'If something is waiting for the principal\'s confirmation, say so plainly; never say it cannot be done.',
@@ -670,7 +675,7 @@ export class AsyncOfframpHandler implements ToolHandler {
             signal.addEventListener('abort', () => { void forward(response); }, { once: true });
           }
           resolve(reply.kind === 'question'
-            ? { kind: 'question', question: reply.question, context: reply.context }
+            ? { kind: 'question', question: reply.question, context: reply.context, actions: response.payload.actions ?? [] }
             : { kind: 'reply', event: response });
           return;
         }

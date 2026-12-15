@@ -97,6 +97,7 @@ describeIf('MinutesPipeline (integration, #2322)', () => {
       bus,
       timezone: () => TZ,
       hasActiveWake: async (taskId) => activeWakes.has(taskId),
+      scrub: (text) => text.replaceAll('0000-SECRET', '[redacted]'),
       logger,
     });
     const scheduler = {
@@ -339,5 +340,49 @@ describeIf('MinutesPipeline (integration, #2322)', () => {
       livekitRoom: `meetings-2322:${sessionId}`,
     });
     expect(await pipeline.run(sessionId)).toBe('skipped');
+  });
+
+  // #2922: a principal call with no agenda and no notes still gets minutes and a
+  // follow-up, which is told what the call already did.
+  async function principalCall(spoke: boolean): Promise<string> {
+    const sessionId = randomUUID();
+    sessionIds.push(sessionId);
+    const session = await sessions.create({
+      id: sessionId,
+      conversationId: `meetings-2322:${sessionId}`,
+      livekitRoom: `meetings-2322:${sessionId}`,
+      metadata: { principalCall: true },
+    });
+    await sessions.appendCallAction(sessionId, 'created task t-1 "OKR reminder"');
+    if (spoke) {
+      await memory.addTurn(`meetings-2322:${sessionId}`, 'coordinator', { role: 'user', content: 'Add the airport run after the call. My code is 0000-SECRET.' }, {
+        createdAt: new Date(session.startedAt.getTime() + 1000),
+      });
+    }
+    await publicPool.query(`UPDATE voice_sessions SET end_reason = 'remote_hangup', ended_at = NOW() WHERE id = $1`, [sessionId]);
+    return sessionId;
+  }
+
+  it('principal call with no agenda or notes gets minutes and a follow-up with its actions', async () => {
+    llmOk = true;
+    const sessionId = await principalCall(true);
+    expect(await pipeline.run(sessionId)).toBe('completed');
+    const event = ready.find((entry) => entry.payload.sessionId === sessionId);
+    expect(event?.payload.recap).toBe('not_earned');
+    expect(event?.payload.callActions).toEqual(['created task t-1 "OKR reminder"']);
+    expect(event?.payload.principalCall).toBe(true);
+    // A tracked sign-in code the principal read aloud stays out of the transcript document.
+    const transcript = await repo.read(transcriptPath(sessionId));
+    expect(transcript?.body).toContain('airport run');
+    expect(transcript?.body).not.toContain('0000-SECRET');
+    const tagged = await tasks.listTasks({ tag: `meeting-minutes:${sessionId}` });
+    expect(tagged).toHaveLength(1);
+    expect(JSON.stringify(tagged[0]!.progress)).toContain('created task t-1');
+  });
+
+  it('principal call where the caller never spoke is not followed up', async () => {
+    const sessionId = await principalCall(false);
+    expect(await pipeline.run(sessionId)).toBe('returned_unused');
+    expect(ready.filter((event) => event.payload.sessionId === sessionId)).toHaveLength(0);
   });
 });

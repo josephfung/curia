@@ -2161,6 +2161,15 @@ export class Dispatcher {
   }
 
   /**
+   * A finalized utterance of the principal on a voice call. Voice returns before the
+   * registration in routeInbound (VoiceRuntime owns the turn), so the runtime calls this
+   * itself before the utterance is stored; the same rules register the code (#2017).
+   */
+  async trackSpokenCodes(utterance: string, conversationId: string): Promise<void> {
+    await this.trackPrincipalRelayedCodes(utterance, senderOwnParts('voice', utterance), 'voice', conversationId);
+  }
+
+  /**
    * The response with tracked sign-in codes replaced by `[sign-in code]` in everything that
    * can leave the building: the reply, the note for the principal, and (through them) the
    * relay copies kept for rewrites, approvals, bullpen filing and no-reply audit records.

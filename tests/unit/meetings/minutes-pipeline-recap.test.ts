@@ -98,6 +98,7 @@ function pipeline(record: VoiceSessionRecord, minutesText: string) {
     llm: { extract } as unknown as InfraLlm,
     taskRepo: { listTasks: async () => [] } as unknown as TaskRepo,
     contactService: { getContact: async () => undefined } as unknown as ContactService,
+    scrub: (text: string) => text,
     bus: { publish: async (_layer: string, event: BusEvent) => { published.push(event); } } as unknown as EventBus,
     timezone: () => 'America/Toronto',
     hasActiveWake: async () => false,
