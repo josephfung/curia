@@ -7,7 +7,7 @@
 import { DateTime } from 'luxon';
 import type { ToolResult } from '../skills/types.js';
 import { escapeRegExp } from '../util/escape-regexp.js';
-import { RELATIVE_DAY_OFFSETS } from '../time/relative-days.js';
+import { RELATIVE_DAY_OFFSETS, resolveQualifiedWeekday } from '../time/relative-days.js';
 
 /** One resolved date produced by date-resolve earlier in the same agent turn. */
 export interface TurnDateResolveResult {
@@ -204,10 +204,34 @@ const MONTH_NAME =
 /** "October 31, 2026", "Oct 19", "Nov 1st 2026", or "2026-10-31". Groups: month, day, year | iso. */
 const CONCRETE_DATE = String.raw`(?:(${MONTH_NAME})\.?\s+(\d{1,2})${DAY_ORDINAL}?\b(?:,?\s+(\d{4})\b)?|(\d{4}-\d{2}-\d{2})\b)`;
 
-/** A weekday written directly before a concrete date: "Saturday, October 31, 2026". */
-const WEEKDAY_WITH_DATE = new RegExp(String.raw`\b(${WEEKDAY})\b,?\s+${CONCRETE_DATE}`, 'gi');
+/**
+ * A weekday, optionally "next"/"this", written directly before a concrete date:
+ * "Saturday, October 31, 2026", "next Tuesday (Nov 3)". Groups: qualifier, weekday,
+ * then the CONCRETE_DATE groups.
+ */
+const WEEKDAY_WITH_DATE = new RegExp(
+  String.raw`\b(?:(next|this)\s+)?(${WEEKDAY})\b\s*[,(]?\s*${CONCRETE_DATE}`,
+  'gi',
+);
 const ANY_WEEKDAY = new RegExp(String.raw`\b(?:${WEEKDAY})\b`, 'gi');
-const QUALIFIED_WEEKDAY = new RegExp(String.raw`\b(?:next|this)\s+(?:${WEEKDAY})\b`, 'i');
+const QUALIFIED_WEEKDAY = new RegExp(String.raw`\b(?:next|this)\s+(?:${WEEKDAY})\b`, 'gi');
+const EVERY_CONCRETE_DATE = new RegExp(CONCRETE_DATE, 'gi');
+/** A sentence about a repeating event: its weekdays name the pattern, not a day to resolve. */
+const RECURRENCE = new RegExp(
+  String.raw`\b(?:recurring|recurrence|series|weekly|every\s+(?:other\s+)?(?:${WEEKDAY}))\b`,
+  'i',
+);
+/** Text ending in a word that makes the next weekday a destination: "... to ", "... to 10am ". */
+const MOVE_TARGET_BEFORE = /\b(?:to|onto|until|till)\s+(?:either\s+)?(?:(?:at\s+)?(?:\d{1,2}(?::\d{2})?\s*(?:[ap]\.?m\.?)?|noon|midday)\s+)?(?:on\s+)?(?:the\s+)?(?:either\s+)?$/i;
+
+/** The sentence around `index`, for checking a weekday against the words near it. */
+function sentenceAt(text: string, index: number): string {
+  const start = Math.max(...['. ', '; ', '? ', '! ', '\n'].map(sep => text.lastIndexOf(sep, index)));
+  const ends = ['. ', '; ', '? ', '! ', '\n']
+    .map(sep => text.indexOf(sep, index))
+    .filter(i => i >= 0);
+  return text.slice(start < 0 ? 0 : start, ends.length > 0 ? Math.min(...ends) : text.length);
+}
 const DAY_WORD = new RegExp(String.raw`\b(${RELATIVE_DAY_WORDS})\b`, 'gi');
 const SHORT_WEEKDAY = 'mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun';
 /**
@@ -215,8 +239,27 @@ const SHORT_WEEKDAY = 'mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun';
  * October 31, 2026", "tomorrow's calendar (Thu Oct 22, 2026)", "yesterday (Oct 27)".
  */
 const DAY_WORD_WITH_DATE = new RegExp(
-  String.raw`\b(${RELATIVE_DAY_WORDS})(?:'s)?(?:\s+calendar)?\s*[,(]?\s*(?:(?:${WEEKDAY}|${SHORT_WEEKDAY})\.?,?\s+)?${CONCRETE_DATE}`,
+  String.raw`\b(${RELATIVE_DAY_WORDS})(?:'s)?(?:\s+calendar)?\s*[,(]?\s*(?:(?:${WEEKDAY}|${SHORT_WEEKDAY})\b\.?\s*[,(]?\s*)?${CONCRETE_DATE}`,
   'gi',
+);
+/** What a weekday is joined to when the brief lists a recurrence's days: "Tue and Thu", "every Tuesday". */
+const WEEKDAY_ANY = `${WEEKDAY}|${SHORT_WEEKDAY}`;
+const LIST_BEFORE = new RegExp(String.raw`\b(?:${WEEKDAY_ANY})\b\.?\s*(?:,|&|/|and|or)\s*(?:(?:and|or)\s+)?$`, 'i');
+const LIST_AFTER = new RegExp(String.raw`^\s*(?:,|&|/|and|or)\s*(?:(?:and|or)\s+)?\b(?:${WEEKDAY_ANY})\b`, 'i');
+/** A verb that books or creates an event: a weekday list it governs is one-off days, not a pattern. */
+const BOOKING_VERB = /\b(?:schedul(?:e|ing)|book(?:ing)?|find|hold(?:ing)?|(?<!-)block(?:ing)?|set(?:ting)?|arrang(?:e|ing)|reserv(?:e|ing)|plan(?:ning)?|pencil(?:l?ing)?|invit(?:e|ing)|slot(?:ting)?|mak(?:e|ing)|put(?:ting)?|creat(?:e|ing)|add(?:ing)?)\b/gi;
+const EVERY_BEFORE = /\bevery\s+(?:other\s+)?$/i;
+/** A verb that aims a sentence at one instance of a recurrence, so its weekday names a day to resolve. */
+const INSTANCE_VERB =
+  /\b(?:cancel(?:l?ing|l?ed)?|skip(?:ping|ped)?|mov(?:e|ing|ed)|reschedul\w+|postpon\w+|shift(?:ing|ed)?|delay\w*|push(?:ing)?|start(?:ing|s)?|begin(?:ning|s)?|chang(?:e|ing)|updat(?:e|ing|ed)|edit(?:ing|ed)?|decline|declining|declined|accept(?:ing|ed)?|delet(?:e|ing|ed)|remov(?:e|ing|ed)|book(?:ing|ed)?|schedul(?:e|ing|ed)|hold(?:ing)?|(?<!-)block(?:ing|ed)?|add(?:ing|ed)?|creat(?:e|ing|ed)|set(?:ting)?|arrang(?:e|ing|ed)|reserv(?:e|ing|ed)|plan(?:ning|ned)?|pencil(?:l?ing|l?ed)?|invit(?:e|ing|ed)|slot(?:ting|ted)?|mak(?:e|ing)|put(?:ting)?|find|from|onto|until|till)\b/i;
+/** "Thursday's weekly 1:1": the weekday picks out one instance. */
+const POSSESSIVE = /^['’]s\b/i;
+/** Wording that picks out one instance of a recurrence, whatever the verb. */
+const INSTANCE_CONTEXT = /\bthis\s+week['’]s\b/i;
+/** Text between two dates that makes them the ends of one range: " through Sunday ". */
+const RANGE_BETWEEN = new RegExp(
+  String.raw`^\s*(?:through|thru|to|until|till|-|–|—)\s*(?:(?:${WEEKDAY_ANY})\b\.?,?\s+)?$`,
+  'i',
 );
 
 /** The date a CONCRETE_DATE match names; a missing year is the one nearest `now`. */
@@ -251,14 +294,16 @@ export type ClockVerification =
  * nearly always writes "today, Saturday, October 31, 2026"; the gate used to
  * refuse that and cost a round (98 refusals in 30 days of prod, 82 of them
  * from scheduled jobs). What it still catches is what #1612 is for: a wrong
- * date. Day words resolve from `now`. A weekday must sit directly before a date
- * and be that date's weekday. "next/this <weekday>" and a weekday with no date
- * are left to date-resolve. Day words whose date the brief does not state get
- * a note appended, so the specialist reads an absolute date.
+ * date. Day words resolve from `now`. A weekday written directly before a date
+ * must be that date's weekday, and "next/this <weekday>" must be the day
+ * date-resolve would give; with no date beside it, it is left to date-resolve.
+ * Any other weekday needs no date when it is the weekday of a date the brief
+ * states ("Sunday 2026-11-01 ... verify Sunday") or sits in a sentence about a
+ * recurring event ("Tuesday and Thursday tutoring, recurring"); otherwise it is
+ * left to date-resolve (#2922). Day words whose date the brief does not state
+ * get a note appended, so the specialist reads an absolute date.
  */
 export function verifyBriefDatesAgainstClock(task: string, now: DateTime): ClockVerification {
-  if (QUALIFIED_WEEKDAY.test(task)) return { status: 'unverifiable' };
-
   const resolved: TurnDateResolveResult[] = [];
   const record = (dt: DateTime): void => {
     const isoDate = dt.toISODate();
@@ -267,13 +312,15 @@ export function verifyBriefDatesAgainstClock(task: string, now: DateTime): Clock
     }
   };
 
-  // Every weekday must be one written before a date, and must match it.
-  const weekdayCount = [...task.matchAll(ANY_WEEKDAY)].length;
-  let pairedCount = 0;
+  // A weekday written before a date must match it, and a qualified one must be the
+  // day date-resolve gives for "next/this <weekday>".
+  const pairedAt = new Set<number>();
+  let qualifiedPaired = 0;
   for (const match of task.matchAll(WEEKDAY_WITH_DATE)) {
-    const dt = concreteDate(match, 2, now);
+    const dt = concreteDate(match, 3, now);
     if (!dt) return { status: 'unverifiable' };
-    const written = match[1]!;
+    const qualifier = match[1]?.toLowerCase();
+    const written = match[2]!;
     if (dt.toFormat('cccc').toLowerCase() !== written.toLowerCase()) {
       return {
         status: 'contradicted',
@@ -282,10 +329,91 @@ export function verifyBriefDatesAgainstClock(task: string, now: DateTime): Clock
           'Correct the date or the weekday (date-resolve can check it), then delegate again.',
       };
     }
-    pairedCount += 1;
+    if (qualifier === 'next' || qualifier === 'this') {
+      const expected = resolveQualifiedWeekday(qualifier, written, now.startOf('day'));
+      if (expected && expected.toISODate() !== dt.toISODate()) {
+        return {
+          status: 'contradicted',
+          error:
+            `Brief says ${qualifier} ${written} is ${dt.toFormat('LLLL d, yyyy')}, but ${qualifier} ` +
+            `${written} is ${expected.toFormat('cccc, LLLL d, yyyy')}. Correct the date, then delegate again.`,
+        };
+      }
+      qualifiedPaired += 1;
+    }
+    pairedAt.add(match.index + match[0].toLowerCase().indexOf(written.toLowerCase()));
     record(dt);
   }
-  if (pairedCount < weekdayCount) return { status: 'unverifiable' };
+  if ([...task.matchAll(QUALIFIED_WEEKDAY)].length > qualifiedPaired) return { status: 'unverifiable' };
+
+  // Any other weekday must be the weekday of a stated date, fall inside a span of a
+  // week or less between two stated dates ("Monday Nov 23 through Sunday Nov 29 ...
+  // Tuesday 4:30 PM events"), or name a recurrence.
+  const today = now.startOf('day');
+  const dates = [...task.matchAll(EVERY_CONCRETE_DATE)].flatMap(match => {
+    const dt = concreteDate(match, 1, now)?.startOf('day');
+    return dt ? [{ dt, start: match.index, end: match.index + match[0].length }] : [];
+  });
+  const statedWeekdays = new Set<string>();
+  const addWeekday = (dt: DateTime): void => {
+    statedWeekdays.add(dt.toFormat('cccc').toLowerCase());
+  };
+  // A stated date counts only from today on: a past date in the brief is context, not the
+  // day a bare weekday points at.
+  for (const { dt } of dates) {
+    if (dt >= today) addWeekday(dt);
+  }
+  // Interior days count only inside an explicit range ("Monday Nov 2 through Sunday Nov 8"),
+  // not between any two dates that happen to be near each other.
+  for (let i = 1; i < dates.length; i++) {
+    const from = dates[i - 1]!;
+    const to = dates[i]!;
+    if (!RANGE_BETWEEN.test(task.slice(from.end, to.start)) || to.dt < today) continue;
+    // Rounded: a DST change adds or drops an hour between two midnights.
+    const gap = Math.round(to.dt.diff(from.dt, 'days').days);
+    // Days before today are context, as for a single date.
+    for (let d = 0; d <= gap && gap <= 6; d++) {
+      const day = from.dt.plus({ days: d });
+      if (day >= today) addWeekday(day);
+    }
+  }
+  for (const match of task.matchAll(ANY_WEEKDAY)) {
+    if (pairedAt.has(match.index)) continue;
+    if (statedWeekdays.has(match[0].toLowerCase())) continue;
+    // A recurrence names its own weekdays ("Tue and Thu", "every Tuesday"). Any other weekday
+    // in its sentence passes only when no verb aims the sentence at one instance
+    // ("cancel Thursday's weekly 1:1", "move the weekly 1:1 to 10am Wednesday").
+    const sentence = sentenceAt(task, match.index);
+    if (RECURRENCE.test(sentence)) {
+      const before = task.slice(0, match.index);
+      const after = task.slice(match.index + match[0].length);
+      // The text before the first weekday of a list ("... to Wednesday or Thursday" -> "... to ").
+      let head = before;
+      for (let m = LIST_BEFORE.exec(head); m; m = LIST_BEFORE.exec(head)) head = head.slice(0, m.index);
+      const inList = head !== before || LIST_AFTER.test(after);
+      const possessive = POSSESSIVE.test(after) || INSTANCE_CONTEXT.test(sentence);
+      if (EVERY_BEFORE.test(head) && !possessive) continue;
+      if (inList) {
+        // A list names the pattern unless it is where the instance moves to or is one week's own.
+        // An "or" list ("Thursday or Friday") offers alternatives for one booking, so it is
+        // no pattern either; "every Tuesday or Thursday" was already excused above.
+        const listText = before.slice(head.length) + match[0] + (LIST_AFTER.exec(after)?.[0] ?? '');
+        const alternatives = /\bor\b|\//i.test(listText);
+        // "and"/"&"/"," lists are one-off bookings when a booking verb aims the sentence at them
+        // and the recurrence word belongs to another event ("Book calls Thursday and Friday,
+        // around the recurring tutoring"); a recurrence word between the verb and the list
+        // ("Create a recurring Tue and Thu ...") keeps them the pattern.
+        const bookVerb = [...head.matchAll(BOOKING_VERB)].pop();
+        // Only a verb in the list's own sentence aims it: head spans every earlier sentence.
+        const governed = bookVerb === undefined ? '' : head.slice(bookVerb.index);
+        const booked = bookVerb !== undefined && !RECURRENCE.test(governed) && !/[.;?!]\s|\n/.test(governed);
+        if (!possessive && !alternatives && !booked && !MOVE_TARGET_BEFORE.test(head)) continue;
+      } else if (!possessive && !INSTANCE_VERB.test(sentence) && !MOVE_TARGET_BEFORE.test(before)) {
+        continue;
+      }
+    }
+    return { status: 'unverifiable' };
+  }
 
   // A day word written beside a date must name that date: "today, Saturday, October 24"
   // on the 31st is a wrong date, even though the 24th is a Saturday.
@@ -322,6 +450,20 @@ export function verifyBriefDatesAgainstClock(task: string, now: DateTime): Clock
   };
 }
 
+/**
+ * Every refusal says the brief was not sent and the specialist is available: a voice
+ * coordinator told the caller "I couldn't reach the calendar specialist" for a bare
+ * refusal, then repeated it on a later turn with no tool call at all (#2922).
+ */
+function refuse(agent: string, reason: string): { ok: false; error: string } {
+  return {
+    ok: false,
+    error:
+      `Brief not sent: the ${agent} specialist was not asked and is available. ` +
+      `Fix the brief and delegate again. ${reason}`,
+  };
+}
+
 export function validateDelegateBriefDates(
   input: ValidateDelegateBriefDatesInput,
 ): ValidateDelegateBriefDatesResult {
@@ -343,19 +485,16 @@ export function validateDelegateBriefDates(
   // slot picked blind, 2 of 9 runs).
   if (needsResolved && priorDateResolves.length === 0) {
     const checked = now ? verifyBriefDatesAgainstClock(task, now) : { status: 'unverifiable' as const };
-    if (checked.status === 'contradicted') return { ok: false, error: checked.error };
+    if (checked.status === 'contradicted') return refuse(agent, checked.error);
     if (checked.status === 'unverifiable') {
-      return {
-        ok: false,
-        error:
-          'Calendar specialist requires date-resolve first — no resolved date was produced this turn. ' +
-          'Call date-resolve for the days the brief names ("next week", "Monday"), then delegate again ' +
-          'with the resolved dates in the brief.',
-      };
+      return refuse(
+        agent,
+        'It names a day ("next Tuesday", "Friday") without its date, and nothing resolved it this turn: ' +
+          'call date-resolve for that day, or write the date beside it ("Friday, December 18, 2026").',
+      );
     }
     rewritten = checked.task !== task;
     task = checked.task;
-    priorDateResolves = checked.resolved;
   }
 
   const hasDateLike = briefHasDateLikeContent(task);
@@ -368,11 +507,10 @@ export function validateDelegateBriefDates(
     const matched = priorDateResolves.find(resolved => briefContainsResolvedDate(task, resolved));
     if (!matched) {
       const isoList = priorDateResolves.map(r => r.isoDate).join(', ');
-      return {
-        ok: false,
-        error:
-          `Brief must include a date date-resolve produced this turn (${isoList}); natural form OK (e.g. July 28, 2026)`,
-      };
+      return refuse(
+        agent,
+        `It must include a date date-resolve produced this turn (${isoList}); natural form OK (e.g. July 28, 2026).`,
+      );
     }
   }
 

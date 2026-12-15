@@ -465,7 +465,7 @@ describe('DelegateHandler date-resolve brief validation (#1612)', () => {
       }),
     );
     if (result.success) throw new Error('expected delegate to reject a contradicting calendar brief');
-    expect(result.error).toMatch(/must include a date date-resolve produced/i);
+    expect(result.error).toMatch(/Brief not sent: the calendar specialist was not asked.*must include a date date-resolve produced/i);
     expect(published.find(e => e.type === 'agent.task')).toBeUndefined();
   });
 
@@ -499,7 +499,7 @@ describe('DelegateHandler date-resolve brief validation (#1612)', () => {
       }),
     );
     if (result.success) throw new Error('expected delegate to require date-resolve first');
-    expect(result.error).toMatch(/requires date-resolve first/i);
+    expect(result.error).toMatch(/Brief not sent: the calendar specialist was not asked.*names a day .* without its date/i);
     expect(published.find(e => e.type === 'agent.task')).toBeUndefined();
   });
 
