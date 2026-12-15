@@ -441,6 +441,9 @@ describe('verifyBriefDatesAgainstClock (#2379)', () => {
     'Block Friday at 2pm for a review, the series runs weekly.',
     "Cancel this week's Tuesday and Thursday tutoring (recurring).",
     'Move the weekly 1:1 to Tuesday and Thursday next week.',
+    // An "or" list is alternatives for one booking, not a recurrence pattern.
+    'Schedule a call with Sam for Thursday or Friday at 2pm, around the recurring tutoring.',
+    'Find time Thursday or Friday for a call, the Monday standup is recurring.',
     // So is a possessive weekday, whatever the verb.
     "Change Thursday's weekly 1:1 to 3pm.",
     "Update Thursday's weekly sync to 30 minutes.",
@@ -503,6 +506,13 @@ describe('verifyBriefDatesAgainstClock (#2379)', () => {
       now,
     });
     expect(result).toEqual({ ok: true });
+  });
+
+  it.each([
+    'Hold next Tuesday (Nov. 3, 2026) at 2pm.',
+    'Hold next Tuesday (Nov 3) at 2pm.',
+  ])('does not demand a date-resolve citation for a date the clock verified: %s', (task) => {
+    expect(validateDelegateBriefDates({ agent: 'calendar', task, priorDateResolves: [], now })).toEqual({ ok: true });
   });
 
   it('still refuses without the clock (no office timezone)', () => {

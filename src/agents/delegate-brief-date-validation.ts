@@ -393,7 +393,11 @@ export function verifyBriefDatesAgainstClock(task: string, now: DateTime): Clock
       if (EVERY_BEFORE.test(head) && !possessive) continue;
       if (inList) {
         // A list names the pattern unless it is where the instance moves to or is one week's own.
-        if (!possessive && !MOVE_TARGET_BEFORE.test(head)) continue;
+        // An "or" list ("Thursday or Friday") offers alternatives for one booking, so it is
+        // no pattern either; "every Tuesday or Thursday" was already excused above.
+        const listText = before.slice(head.length) + match[0] + (LIST_AFTER.exec(after)?.[0] ?? '');
+        const alternatives = /\bor\b/i.test(listText);
+        if (!possessive && !alternatives && !MOVE_TARGET_BEFORE.test(head)) continue;
       } else if (!possessive && !INSTANCE_VERB.test(sentence) && !MOVE_TARGET_BEFORE.test(before)) {
         continue;
       }
@@ -481,7 +485,6 @@ export function validateDelegateBriefDates(
     }
     rewritten = checked.task !== task;
     task = checked.task;
-    priorDateResolves = checked.resolved;
   }
 
   const hasDateLike = briefHasDateLikeContent(task);
