@@ -140,18 +140,24 @@ async function carryAgendas(
   fromSessionId: string,
   opts: { sessionId: string; now: Date; logger: Logger },
 ): Promise<SessionAgendaLoad[]> {
+  // Declared outside the try: an agenda already moved must stay recorded on this call, or no one settles it.
+  const carried: SessionAgendaLoad[] = [];
   try {
-    const carried: SessionAgendaLoad[] = [];
     for (const held of await store.listHeldBy(fromSessionId)) {
       const moved = await store.transfer(held.agendaId, fromSessionId, opts.sessionId);
-      if (!moved.ok) continue;
+      if (!moved.ok) {
+        opts.logger.warn(
+          { sessionId: opts.sessionId, fromSessionId, agendaId: held.agendaId, reason: moved.reason },
+          'meeting agendas: an agenda did not move across the reconnect; the earlier call settles it',
+        );
+        continue;
+      }
       carried.push({ agendaId: held.agendaId, loadedAt: opts.now.toISOString(), snapshot: agendaSnapshot(moved.agenda) });
     }
-    return carried;
   } catch (err) {
     opts.logger.error({ err, sessionId: opts.sessionId, fromSessionId }, 'meeting agendas: carrying agendas across a reconnect failed');
-    return [];
   }
+  return carried;
 }
 
 /**
@@ -221,7 +227,13 @@ export async function releaseUnstartedPreload(
   for (const load of prepared.carried ?? []) {
     if (!prepared.continues) break;
     try {
-      await store.transfer(load.agendaId, sessionId, prepared.continues);
+      const back = await store.transfer(load.agendaId, sessionId, prepared.continues);
+      if (!back.ok) {
+        logger.error(
+          { sessionId, agendaId: load.agendaId, reason: back.reason },
+          'meeting agenda: a carried agenda could not be handed back; the startup sweep releases it',
+        );
+      }
     } catch (err) {
       logger.error(
         { err, sessionId, agendaId: load.agendaId },

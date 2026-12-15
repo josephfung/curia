@@ -239,6 +239,24 @@ describe('prepareCallAgendas', () => {
       });
     });
 
+    it('keeps an agenda that moved before a later transfer threw', async () => {
+      const base = fakeStore({});
+      const second = agenda({ agendaId: '33333333-3333-3333-3333-333333333333', status: 'in_call', inCallSession: PREVIOUS });
+      const transfer = vi.fn()
+        .mockResolvedValueOnce({ ok: true as const, agenda: { ...held, inCallSession: SESSION } })
+        .mockRejectedValueOnce(new Error('db blip'));
+      const store = Object.assign(base.store, { listHeldBy: vi.fn(async () => [held, second]), transfer });
+      const result = await prepareCallAgendas(store, {
+        callerSystemRole: 'principal',
+        sessionId: SESSION,
+        now: NOW,
+        logger: createSilentLogger(),
+        callerContactId: 'principal-contact',
+        sessions: { findContinuable: async () => ({ id: PREVIOUS }) as never },
+      });
+      expect(result?.carried?.map((load) => load.agendaId)).toEqual([held.agendaId]);
+    });
+
     it('starts a fresh call when the lookup fails', async () => {
       const { store, transfer } = reconnectStore();
       const result = await prepareCallAgendas(store, {

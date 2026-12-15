@@ -2149,6 +2149,10 @@ export function loadConfig(): Config {
   // > 0 validity check and the value used on the valid branch can't drift.
   const parsedSignalVoiceMaxCallSeconds = Number.parseInt(process.env.SIGNAL_VOICE_MAX_CALL_SECONDS ?? '', 10);
   const parsedSignalVoicePrincipalMaxCallSeconds = Number.parseInt(process.env.SIGNAL_VOICE_PRINCIPAL_MAX_CALL_SECONDS ?? '', 10);
+  // Past Node's 32-bit timer limit the cap would fire after ~1 ms and hang up every principal call.
+  if (parsedSignalVoicePrincipalMaxCallSeconds > 0) {
+    assertFitsNodeTimer('SIGNAL_VOICE_PRINCIPAL_MAX_CALL_SECONDS', parsedSignalVoicePrincipalMaxCallSeconds, 1000, 'seconds');
+  }
 
   // Validate IANA timezone before any consumer sees it — bad config should fail at
   // startup, not silently produce wrong timestamps at runtime.

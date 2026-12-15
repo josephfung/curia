@@ -30,6 +30,7 @@ async function seedContact(pool: pg.Pool): Promise<string> {
 }
 
 async function cleanup(pool: pg.Pool): Promise<void> {
+  await pool.query(`DELETE FROM tasks WHERE created_by = 'voice-store-test'`);
   await pool.query(`DELETE FROM voice_sessions WHERE conversation_id LIKE $1`, [`${PREFIX}%`]);
   await pool.query(`DELETE FROM contacts WHERE display_name LIKE $1`, [`${PREFIX}%`]);
 }
@@ -261,6 +262,15 @@ describeIf('VoiceSessionStore (integration)', () => {
 
     const old = await make('cont-old', { principalCall: true });
     await pool.query(`UPDATE voice_sessions SET ended_at = NOW() - INTERVAL '10 minutes' WHERE id = $1`, [old.id]);
+    expect(await store.findContinuable(contactId, since)).toBeNull();
+
+    // Its minutes already started a follow-up (a restart ran them early): not continued.
+    const followedUp = await make('cont-followed-up', { principalCall: true });
+    await pool.query(
+      `INSERT INTO tasks (title, agent_id, owner, source, created_by, tags, intent_anchor, error_budget)
+       VALUES ('Follow up on meeting minutes', 'coordinator', 'curia', 'scheduler', 'voice-store-test', $1, 'test', '{}'::jsonb)`,
+      [[`meeting-minutes:${followedUp.id}`]],
+    );
     expect(await store.findContinuable(contactId, since)).toBeNull();
 
     const recent = await make('cont-recent', { principalCall: true });

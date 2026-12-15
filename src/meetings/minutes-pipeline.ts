@@ -253,6 +253,9 @@ export class MinutesPipeline {
       if (chain.some((part) => part.id === previousId)) break;
       const previous = await this.deps.sessionStore.get(previousId);
       if (!previous) break;
+      // Its own minutes ran first (it was mid-run when the ring-back linked): its follow-up
+      // exists, so covering it again would carry out its requests twice.
+      if ((await this.deps.taskRepo.listTasks({ tag: `meeting-minutes:${previous.id}` })).length > 0) break;
       chain.unshift(previous);
       previousId = sessionContinues(previous);
     }

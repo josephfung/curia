@@ -28,6 +28,9 @@ import type { MinutesPipeline } from './minutes-pipeline.js';
 import { RECONNECT_WINDOW_MS } from './session-agendas.js';
 import type { MinutesRecap } from './types.js';
 
+/** Added to the reconnect wait (#2922): a call starting at 4:59 still needs a moment to link. */
+const RECONNECT_MARGIN_MS = 30_000;
+
 export class MeetingSessionEndedSubscriber {
   constructor(private readonly opts: {
     bus: EventBus;
@@ -36,7 +39,8 @@ export class MeetingSessionEndedSubscriber {
     /**
      * With it, a principal call's minutes wait out the reconnect window (#2922),
      * so a call the principal rings back to continue gets one set of minutes. A
-     * restart drops the wait; the startup sweep runs the call then.
+     * restart drops the wait; the startup sweep runs the call then, and a later
+     * ring-back no longer continues it (its follow-up exists).
      */
     sessionStore?: Pick<VoiceSessionStore, 'get'>;
     reconnectWindowMs?: number;
@@ -62,7 +66,8 @@ export class MeetingSessionEndedSubscriber {
     if (!this.opts.sessionStore) return 0;
     try {
       const session = await this.opts.sessionStore.get(sessionId);
-      return session && isPrincipalCall(session) ? (this.opts.reconnectWindowMs ?? RECONNECT_WINDOW_MS) : 0;
+      // The margin lets a ring-back near the window's end finish linking before this runs.
+      return session && isPrincipalCall(session) ? (this.opts.reconnectWindowMs ?? RECONNECT_WINDOW_MS + RECONNECT_MARGIN_MS) : 0;
     } catch (err) {
       this.opts.logger.warn({ err, sessionId }, 'meeting pipeline: session read failed; running without the reconnect wait');
       return 0;

@@ -195,8 +195,9 @@ export class VoiceSessionStore {
 
   /**
    * The principal's call that a new call from the same caller continues (#2922):
-   * the latest marked principal call that ended at or after `since` and that no
-   * other session already continues. Null when there is none.
+   * the latest marked principal call that ended at or after `since`, that no
+   * other session already continues, and whose minutes have not started a
+   * follow-up yet (tag `meeting-minutes:<id>`). Null when there is none.
    */
   async findContinuable(callerContactId: string, since: Date): Promise<VoiceSessionRecord | null> {
     const result = await this.pool.query<VoiceSessionRow>(
@@ -208,6 +209,11 @@ export class VoiceSessionStore {
           AND s.metadata->'principalCall' = 'true'::jsonb
           AND NOT EXISTS (
             SELECT 1 FROM voice_sessions c WHERE c.metadata->>'continues' = s.id::text
+          )
+          -- A call whose follow-up already exists (a restart ran its minutes early)
+          -- is not continued: merging it would carry out its requests twice.
+          AND NOT EXISTS (
+            SELECT 1 FROM tasks t WHERE ('meeting-minutes:' || s.id::text) = ANY (t.tags)
           )
         ORDER BY s.ended_at DESC
         LIMIT 1`,
