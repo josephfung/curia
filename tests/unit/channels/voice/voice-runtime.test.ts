@@ -3630,6 +3630,38 @@ describe('VoiceRuntime turn-taking: hold, join, coalesce (#2240)', () => {
     expect(stored[0]).toEqual({ role: 'user', content: 'send Dana the deck after we hang up' });
   });
 
+  it('stores a correction made at hang-up after the earlier turn\'s row, not before it', async () => {
+    const { wm, reads } = gatedHistoryMemory();
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    let calls = 0;
+    const trackSpokenCodes = vi.fn(async () => {
+      calls += 1;
+      if (calls === 1) await gate;
+    });
+    const llm = new FakeStreamProvider([replyScript('Never spoken.')]);
+    const { runtime, stt } = makeRuntime({
+      llm, tts: new SlowTtsProvider(2, 1), workingMemory: wm, historyReadTimeoutMs: GATED_READ_TIMEOUT_MS, trackSpokenCodes,
+    });
+    await start(runtime, 'order-hangup');
+
+    reads.open();
+    stt.emit({ text: 'set the reminder for 9', isFinal: true, speechFinal: true });
+    await until(() => expect(trackSpokenCodes).toHaveBeenCalledTimes(1));
+    stt.emit({ text: 'actually make that 10', isFinal: true, speechFinal: true });
+    const ended = runtime.endSession('order-hangup', 'test');
+    await new Promise(resolve => setTimeout(resolve, 20));
+    release();
+    await ended;
+
+    const stored = await wm.getHistory('voice:order-hangup', 'coordinator', { raw: true });
+    const users = stored.filter(t => t.role === 'user').map(t => t.content);
+    expect(users.indexOf('set the reminder for 9')).toBe(0);
+    expect(users.join(' ')).toContain('actually make that 10');
+  });
+
   it('does not track codes spoken by a non-principal caller', async () => {
     const trackSpokenCodes = vi.fn(async () => {});
     const llm = new FakeStreamProvider([replyScript('Hi.')]);

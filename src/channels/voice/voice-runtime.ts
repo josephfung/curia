@@ -2836,8 +2836,13 @@ export class VoiceRuntime {
       }
     };
 
-    const persistUserTurn = (): Promise<void> => {
-      const write = writeUserTurn();
+    // `before` runs inside the registered write, so teardown sees the turn's write from the
+    // moment the hold confirms it, not only once the inbound publish has finished.
+    const persistUserTurn = (before?: () => Promise<void>): Promise<void> => {
+      const write = (async (): Promise<void> => {
+        if (before) await before();
+        await writeUserTurn();
+      })();
       session.pendingUserWrites.add(write);
       return write.finally(() => session.pendingUserWrites.delete(write));
     };
@@ -2883,8 +2888,7 @@ export class VoiceRuntime {
       committed = speculation.gate.settled.then(async confirmed => {
         if (!confirmed) return false;
         heard = speculation.confirmedUtterance ?? utterance;
-        await publishInbound();
-        await persistUserTurn();
+        await persistUserTurn(publishInbound);
         return true;
       });
     } else {
@@ -3196,15 +3200,17 @@ export class VoiceRuntime {
 
     // A silently cancelled utterance the caller never continued: pair its
     // stored row so the next call's history keeps the request (#2240).
+    // A turn's own write that is still running (code registration, the insert) must land
+    // first: it holds older words than the queued text, and rows are ordered by when they
+    // were stored. It is also awaited before the end is published. writeUserTurn logs its
+    // own failures, so this never rejects.
+    await Promise.allSettled([...session.pendingUserWrites]);
     if (carry) {
       await this.pairCarriedUtterance(session, carry);
     }
     if (queued.length > 0) {
       await this.persistQueuedUtterance(session, queued);
     }
-    // A turn's own write that is still running (code registration, the insert) must land
-    // before the end is published. writeUserTurn logs its own failures, so this never rejects.
-    await Promise.allSettled([...session.pendingUserWrites]);
   }
 
   /** Sustained TTS starvation (#2831): a closed window past the threshold. */
