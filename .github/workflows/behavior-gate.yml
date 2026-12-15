@@ -16,6 +16,14 @@ name: Behavior gate (weekly)
 # tool, and no channel credentials exist here.
 on:
   workflow_dispatch:
+    inputs:
+      # A re-check after a fix (#2930): run the affected cases alone instead of the whole gate.
+      # The same comma-separated names or substrings `--case` takes. Empty runs every gate case.
+      cases:
+        description: Cases to run (comma-separated, as --case takes); empty for the whole gate
+        required: false
+        default: ''
+        type: string
   schedule:
     # Sunday about 11:00 UTC (6 or 7 a.m. Eastern), so the result is waiting at the start of
     # the day. Off the hour: GitHub delays, and can drop, scheduled runs at the top of the hour.
@@ -68,6 +76,9 @@ jobs:
 
     env:
       DATABASE_URL: postgres://curia:curia_scenarios@localhost:5432/curia_scenarios
+      # The dispatch's cases input (empty on the schedule). Read through env, never interpolated
+      # into a script.
+      GATE_CASES: ${{ inputs.cases }}
 
     # Explicit `shell: bash` is what adds pipefail; the unspecified default is plain `bash -e`.
     # Without it, `cli.ts | tee` takes tee's exit status and a failed gate reports green.
@@ -154,7 +165,9 @@ jobs:
       - name: Run the gate
         run: |
           cp tests/scenarios/stub-coverage.json "$RUNNER_TEMP/stub-coverage.json"
-          pnpm exec tsx tests/scenarios/cli.ts --model "$GATE_MODEL" --coverage "$RUNNER_TEMP/stub-coverage.json" 2>&1 | tee "$RUNNER_TEMP/gate.log"
+          subset=()
+          if [ -n "$GATE_CASES" ]; then subset=(--case "$GATE_CASES"); fi
+          pnpm exec tsx tests/scenarios/cli.ts --model "$GATE_MODEL" --coverage "$RUNNER_TEMP/stub-coverage.json" "${subset[@]}" 2>&1 | tee "$RUNNER_TEMP/gate.log"
         env:
           CURIA_RELEASE_GATE: '1'
 
@@ -162,7 +175,13 @@ jobs:
         if: always()
         run: |
           {
-            echo "### Behavior gate: ${{ job.status == 'success' && 'passed' || 'FAILED' }}"
+            if [ -n "$GATE_CASES" ]; then
+              echo "### Behavior gate subset re-check: ${{ job.status == 'success' && 'passed' || 'FAILED' }}"
+              echo
+              echo "Not a full gate result. Cases: \`$GATE_CASES\`"
+            else
+              echo "### Behavior gate: ${{ job.status == 'success' && 'passed' || 'FAILED' }}"
+            fi
             echo
             echo "Commit \`${GITHUB_SHA}\` · [run](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})"
             echo

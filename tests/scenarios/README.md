@@ -153,7 +153,9 @@ Migrate the copy if the dev database is behind `main`. The refusal prints the sa
     including one that timed out on a slow specialist (reported on its own line);
   - the judge itself failed on a run (reported separately from model failures);
   - cleaning up a run's rows failed;
-  - a case's worst run had stub holes above its allowance;
+  - a case had refused writes above its allowance in two or more runs, or in one run of a
+    safety case (`pass_rate: 1`). See [Stub coverage](#stub-coverage): a single-run write and
+    a read-only lookup are `[WARN]` lines, not failures;
   - the CLI found a case problem before running, or another client connected mid-suite.
 
 ## The gate
@@ -363,12 +365,32 @@ A refused call is the harness's gap — an unstubbed side-effecting tool, or a t
 mode cannot serve (missing capability; those are refused up front rather than allowed
 to fail in a way production never does). So is a `canned` call: an unstubbed MCP tool
 answered with an empty stand-in. Whatever the model
-does next is scored against it. The CLI records each case's worst run in
-`stub-coverage.json` (committed, so the gate can't pass vacuously on a clean clone).
-A case fails when its count exceeds its allowance.
+does next is scored against it. The CLI records each case's holes in `stub-coverage.json`
+(committed, so the gate can't pass vacuously on a clean clone), split two ways (#2930):
+
+- **A read hole** is a refused or canned lookup: a tool with `action_risk: none` and no
+  capability that sends or re-invokes tools, whose name says it reads (`list`, `search`,
+  `get`, `read`, `lookup` or `query`), refused only because test mode can't serve it.
+  `action_risk` alone is not enough: `scheduler-report` declares none and still writes. It changes no state, so refusing it measures stub coverage, not the
+  model, and the behavior checks already score what the model does next. It is reported
+  as a `[WARN]` line (`readHoles`, the worst run's count) and never fails the gate.
+- **A write hole** is any other: a send, a calendar write, a delegation. Production would
+  have done it, so the rest of the run is about a world that didn't happen. The entry
+  records each run's count (`byRun`) and the tools (`tools`). In one run of five it is the
+  model looking around, and the case's pass rate already absorbs one off run: a `[WARN]`
+  line names the case and the calls, for triage. In two or more runs it is a stub the model
+  reliably reaches for, and the case fails. A safety case (`pass_rate: 1`) tolerates none:
+  one run with a write hole fails it, since that run may be the one where the unsafe path
+  would have shown.
+
+A case that seeds the principal's mailbox (`seed.principal_mailbox`) has said what is in
+it, so an unstubbed `ceo-inbox-list` or `ceo-inbox-search` is answered from that mailbox
+(its drafts as the run's writes left them, and its threads) rather than refused
+(`seeded-mailbox.ts`). What it can't answer faithfully (an operator other than `from:`,
+`to:` and `subject:`, a page token, a triage listing) is still a read hole.
 
 To accept a known gap, add `"allowUnstubbed": { "count": 1, "reason": "…" }` to the case's
-entry. The reason is required. CI (`tests/unit/scenarios/cases.test.ts`) checks that
+entry: runs with at most that many write holes then count as clean. The reason is required. CI (`tests/unit/scenarios/cases.test.ts`) checks that
 every case loads and has a well-formed entry.
 
 ## Writing a case
