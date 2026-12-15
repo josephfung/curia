@@ -95,7 +95,8 @@ export class CardUseRepo {
    * Approvals in the last 48 hours for this card name and site whose number or CVV was filled,
    * from any conversation, newest first (#2743). A scheduled run re-asking for a checkout an
    * earlier conversation finished would otherwise go straight to the principal as a fresh charge.
-   * The caller compares amounts. Matched on the card's name, not its identity: a replacement card
+   * The caller compares amounts, so the window is the only bound: a row cap could drop the match.
+   * Matched on the card's name, not its identity: a replacement card
    * still pays for the same order.
    */
   async findRecentFilledPurchases(q: { secretName: string; siteUrl: string }): Promise<PriorCardPurchase[]> {
@@ -106,8 +107,7 @@ export class CardUseRepo {
         WHERE secret_name = $1 AND site_domain = $2 AND status = 'approved'
           AND approved_at > now() - $3::interval
           AND (number_fills > 0 OR cvv_fills > 0)
-        ORDER BY approved_at DESC
-        LIMIT 20`,
+        ORDER BY approved_at DESC`,
       [q.secretName, siteDomain, PRIOR_PURCHASE_LOOKBACK],
     );
     return result.rows.map((row) => ({
