@@ -3328,7 +3328,7 @@ async function main(): Promise<void> {
   // Saved-card checkout approvals (#1358): files card-use-confirm approvals, writes the grant on
   // the principal's yes, and settles denials and expiries. Shared by the execution layer's
   // cardUse capability and the deny / expiry paths below.
-  const cardUseService = new CardUseService({ repo: cardUseRepo, secrets: secretsService, approvalTrigger, bus, logger });
+  const cardUseService = new CardUseService({ repo: cardUseRepo, secrets: secretsService, approvalTrigger, bus, logger, principalTimezone: () => principalHomeTz() });
   // Triage state and cadences (#2475, D4) live in the KG-backed config store. With the knowledge
   // graph off, an in-memory store keeps triage running on default cadences, its state reset at
   // each restart, instead of no triage at all (R67). The list tool and the heartbeat share it.

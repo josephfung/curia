@@ -7,10 +7,11 @@ import { CardUseService, cardUseAsk } from '../../../../src/secrets/card-use-ser
 import type { CardUseRepo, PriorCardPurchase } from '../../../../src/secrets/card-use-repo.js';
 import type { ToolContext } from '../../../../src/skills/types.js';
 import { createSilentLogger } from '../../../../src/logger.js';
+import { buildDescription } from '../../../../src/autonomy/approval-trigger.js';
 
 const CARD_NUMBER = '4111111111111111';
 
-function setup(opts: { card?: boolean; priors?: PriorCardPurchase[] } = {}) {
+function setup(opts: { card?: boolean; priors?: PriorCardPurchase[]; principalTimezone?: string } = {}) {
   const findRecentFilledPurchases = vi.fn().mockResolvedValue(opts.priors ?? []);
   const create = vi.fn().mockResolvedValue({ id: 'req-1', siteDomain: 'aircanada.com' });
   const setShortRef = vi.fn().mockResolvedValue(undefined);
@@ -30,8 +31,9 @@ function setup(opts: { card?: boolean; priors?: PriorCardPurchase[] } = {}) {
     approvalTrigger: { request },
     bus: { publish },
     logger: createSilentLogger(),
+    ...(opts.principalTimezone ? { principalTimezone: () => opts.principalTimezone! } : {}),
   });
-  const ctx = (input: Record<string, unknown>): ToolContext => ({
+  const ctx =(input: Record<string, unknown>): ToolContext => ({
     input,
     log: createSilentLogger(),
     cardUse: service,
@@ -230,10 +232,39 @@ describe('card-use-request', () => {
       const result = await new CardUseRequestHandler().execute(ctx({ ...GOOD_INPUT, repeat_reason: 'retry_after_decline' }));
 
       expect(result.success).toBe(false);
-      expect((result as { error: string }).error).toMatch(/another conversation \(signal:\+15550100\)/);
-      expect((result as { error: string }).error).toMatch(/new_purchase/);
+      // The handler logs this message: no amount, no channel id (a Signal id is a phone number).
+      const error = (result as { error: string }).error;
+      expect(error).toMatch(/different conversation/);
+      expect(error).toMatch(/new_purchase/);
+      expect(error).not.toContain('+15550100');
+      expect(error).not.toContain('412.30');
       expect(create).not.toHaveBeenCalled();
       expect(request).not.toHaveBeenCalled();
+    });
+
+    // The stored description is all the console and a post-restart delivery have (the reason lives in memory).
+    it.each([
+      ['new_purchase', [PRIOR], /^Second charge: Pay CA\$412\.30 at aircanada\.com/],
+      ['retry_after_decline', [SAME_CONVERSATION], /^Retry after a decline: Pay CA\$412\.30 at aircanada\.com/],
+    ] as const)('with %s, the display input the stored description is built from carries the repeat', async (reason, priors, expected) => {
+      const { ctx, request } = setup({ priors: [...priors] });
+      await new CardUseRequestHandler().execute(ctx({ ...GOOD_INPUT, repeat_reason: reason }));
+      const filed = request.mock.calls[0]![0] as { toolName: string; displayInput: Record<string, unknown> };
+      expect(buildDescription(filed.toolName, filed.displayInput)).toMatch(expected);
+    });
+
+    it("quotes the principal's saved timezone, not the instance's", async () => {
+      // 2026-11-23 01:46 UTC is Sunday 8:46 PM in Toronto but already Monday in UTC.
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-24T14:00:00Z') });
+      const held = setup({ priors: [PRIOR], principalTimezone: 'America/Toronto' });
+      const heldCtx = { ...held.ctx(GOOD_INPUT), timezone: 'UTC' } as ToolContext;
+      const heldData = ((await new CardUseRequestHandler().execute(heldCtx)) as { data: Record<string, unknown> }).data;
+      expect((heldData['prior_purchase'] as Record<string, unknown>)['approved_at']).toBe('2026-11-22T20:46:00.000-05:00');
+
+      const filed = setup({ priors: [PRIOR], principalTimezone: 'America/Toronto' });
+      const filedCtx = { ...filed.ctx({ ...GOOD_INPUT, repeat_reason: 'new_purchase' }), timezone: 'UTC' } as ToolContext;
+      await new CardUseRequestHandler().execute(filedCtx);
+      expect(reasonOf(filed.request)).toMatch(/payment at aircanada\.com on Sunday, November 22\./);
     });
 
     it('with a repeat_reason and no earlier purchase, the ask is the usual one', async () => {

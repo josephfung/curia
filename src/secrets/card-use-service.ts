@@ -169,6 +169,8 @@ export interface CardUseRequestHeld {
   card: string;
   siteDomain: string;
   prior: PriorCardPurchase;
+  /** The zone the principal reads dates in, for the caller to render `prior.approvedAt`. */
+  timezone?: string;
 }
 
 /** Surface exposed to skills as `ctx.cardUse`. `decline` is for dismiss-action. */
@@ -207,6 +209,8 @@ export class CardUseService implements CardUseCapability {
       approvalTrigger: Pick<ApprovalTriggerService, 'request'>;
       bus: Pick<EventBus, 'publish'>;
       logger: Logger;
+      /** The principal's saved timezone, falling back to the instance's. */
+      principalTimezone?: () => string;
     },
   ) {}
 
@@ -221,19 +225,23 @@ export class CardUseService implements CardUseCapability {
     const priors = (await repo.findRecentFilledPurchases({ secretName: input.secretName, siteUrl: input.siteUrl }))
       .filter((p) => sameAmount(p.amount, input.amount));
     const prior = priors[0];
+    // Dates quoted to the principal use their saved timezone, not the instance's.
+    const zone = this.deps.principalTimezone?.() ?? ctx.timezone;
     if (prior && input.repeatReason === undefined) {
       const siteDomain = registrableDomain(input.siteUrl) ?? input.siteUrl;
       logger.info({ priorRequestId: prior.id, siteDomain }, 'card-use: held a request for a card already used on this site');
-      return { filed: false, card, siteDomain, prior };
+      return { filed: false, card, siteDomain, prior, ...(zone ? { timezone: zone } : {}) };
     }
     // Only the conversation that drove the checkout saw the site decline it. Any matching payment
     // from another conversation may have gone through, so a retry claim can't cover it.
     const elsewhere = priors.find((p) => p.conversationId !== ctx.conversationId);
     if (input.repeatReason === 'retry_after_decline' && elsewhere) {
+      // The handler logs this message, so it names no amount or channel id (a Signal id is a phone number).
+      logger.info({ priorRequestId: elsewhere.id }, 'card-use: refused a retry_after_decline covering another conversation\'s payment');
       throw new Error(
-        `retry_after_decline covers only a payment this conversation saw declined. The ${elsewhere.amount} payment ` +
-        `was approved in another conversation (${elsewhere.conversationId}) and may have gone through. Check the order ` +
-        'first; if the principal wants another purchase, ask with repeat_reason new_purchase.',
+        'retry_after_decline covers only a payment this conversation saw declined. A payment of this amount ' +
+        'was approved in a different conversation and may have gone through. Check the order first; ' +
+        'if the principal wants another purchase, ask with repeat_reason new_purchase.',
       );
     }
 
@@ -255,7 +263,10 @@ export class CardUseService implements CardUseCapability {
       toolName: CARD_USE_CONFIRM_TOOL,
       input: { request_id: id },
       // What the principal sees: the masked card, never the number.
-      displayInput: { card, site: siteDomain, amount: input.amount, purpose: input.purpose },
+      displayInput: {
+        card, site: siteDomain, amount: input.amount, purpose: input.purpose,
+        ...(prior && input.repeatReason ? { repeat: input.repeatReason } : {}),
+      },
       actionRisk: 'critical',
       // The whole ask (#2744): first person, the facts, no "Curia wants to…". The closer is added
       // at delivery, once the channel is known.
@@ -266,7 +277,7 @@ export class CardUseService implements CardUseCapability {
         card,
         purpose: input.purpose,
         ...(prior && input.repeatReason
-          ? { repeatOf: { amount: prior.amount, when: paymentWhen(prior.approvedAt, ctx.timezone, new Date()), reason: input.repeatReason } }
+          ? { repeatOf: { amount: prior.amount, when: paymentWhen(prior.approvedAt, zone, new Date()), reason: input.repeatReason } }
           : {}),
       }),
       expiresInMs: CARD_USE_APPROVAL_TTL_MS,

@@ -58,18 +58,19 @@ export class CardUseRequestHandler implements ToolHandler {
       );
       if (!result.filed) {
         const { prior } = result;
+        const zone = result.timezone ?? ctx.timezone;
         return {
           success: true,
           data: {
             filed: false,
             card: result.card,
             prior_purchase: {
-              approved_at: toLocalIso(Math.floor(prior.approvedAt.getTime() / 1000), ctx.timezone),
+              approved_at: toLocalIso(Math.floor(prior.approvedAt.getTime() / 1000), zone),
               amount: prior.amount,
               purpose: prior.purpose,
               conversation_id: prior.conversationId,
             },
-            displayTimezone: ctx.timezone ? formatDisplayTimezone(ctx.timezone, new Date()) : undefined,
+            displayTimezone: zone ? formatDisplayTimezone(zone, new Date()) : undefined,
             next_step: `No approval was filed. The principal already approved ${result.card} at ${result.siteDomain} for this amount and it was filled, so that purchase may have gone through. Check first: an order confirmation email, or the site's order history. If it went through, don't buy again. Otherwise call card-use-request again with repeat_reason: retry_after_decline if you saw the site decline it in this conversation, or new_purchase if the principal wants another; they are told which.`,
           },
         };
