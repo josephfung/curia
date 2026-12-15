@@ -422,6 +422,11 @@ describe('verifyBriefDatesAgainstClock (#2379)', () => {
     "Move this week's weekly Tuesday 1:1 to 3 PM Thursday.",
     // A list of weekdays that is where an instance moves to, or one week's own, is not the pattern.
     'Move the recurring standup to Wednesday or Thursday at 10am.',
+    'Move the recurring standup to 10am Wednesday or Thursday.',
+    // Scheduling verbs aim a sentence at one instance too, joined to a recurrence mention or not.
+    'Schedule a call with Sam on Thursday at 2pm, around the recurring tutoring.',
+    'Find time Thursday for a call, the Monday standup is recurring.',
+    'Block Friday at 2pm for a review, the series runs weekly.',
     "Cancel this week's Tuesday and Thursday tutoring (recurring).",
     'Move the weekly 1:1 to Tuesday and Thursday next week.',
     // So is a possessive weekday, whatever the verb.
