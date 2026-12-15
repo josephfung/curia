@@ -124,6 +124,18 @@ describeIf('AgendaStore (integration)', () => {
     expect(winners).toHaveLength(1);
   });
 
+  // #2922: a reconnect takes over the agenda the ended call still held.
+  it('transfer moves an in-call agenda only from the call that holds it', async () => {
+    const agenda = await store.park(input({ title: 'Reconnect' }), NOW);
+    await store.lock(agenda.agendaId, 'session-first', NOW);
+    expect((await store.transfer(agenda.agendaId, 'session-other', 'session-second')).ok).toBe(false);
+    const moved = await store.transfer(agenda.agendaId, 'session-first', 'session-second');
+    expect(moved.ok && moved.agenda.inCallSession).toBe('session-second');
+    expect(await store.settle(agenda.agendaId, 'session-first', { kind: 'return' })).toBe('not_held');
+    expect(await store.settle(agenda.agendaId, 'session-second', { kind: 'return' })).toBe('settled');
+    expect((await store.transfer(agenda.agendaId, 'session-second', 'session-third')).ok).toBe(false);
+  });
+
   it('lock rejects an expired agenda with reason expired', async () => {
     const agenda = await store.park(input({
       title: 'Already expired',

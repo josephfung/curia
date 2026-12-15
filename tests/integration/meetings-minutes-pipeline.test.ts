@@ -51,6 +51,7 @@ describeIf('MinutesPipeline (integration, #2322)', () => {
   let failed: string[];
   let coverage: 'covered' | 'partial' | 'not_reached' = 'covered';
   let llmOk = true;
+  const prompts: string[] = [];
   const sessionIds: string[] = [];
   const activeWakes = new Set<string>();
 
@@ -81,6 +82,7 @@ describeIf('MinutesPipeline (integration, #2322)', () => {
     const llm: InfraLlm = {
       classify: async () => ({ ok: true, text: '' }),
       extract: async (prompt) => {
+        prompts.push(prompt);
         if (!llmOk) return { ok: false, error: 'model down' };
         const id = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.exec(prompt)?.[0] ?? '';
         return { ok: true, text: minutesText(id, coverage) };
@@ -384,5 +386,47 @@ describeIf('MinutesPipeline (integration, #2322)', () => {
     const sessionId = await principalCall(false);
     expect(await pipeline.run(sessionId)).toBe('returned_unused');
     expect(ready.filter((event) => event.payload.sessionId === sessionId)).toHaveLength(0);
+  });
+  // #2922: the duration cap cut the call and the principal rang back. The first call's
+  // minutes wait for the second; the second's minutes cover both, with both calls' actions.
+  it('a call the principal rang back to continue gets one set of minutes covering both', async () => {
+    coverage = 'partial';
+    llmOk = true;
+    const { sessionId: firstId, agendaId } = await spokenCall('max_duration');
+    await sessions.appendCallAction(firstId, 'created task t-1 "OKR reminder"');
+    const secondId = randomUUID();
+    sessionIds.push(secondId);
+    const moved = await agendas.transfer(agendaId, firstId, secondId);
+    if (!moved.ok) throw new Error(moved.reason);
+    const second = await sessions.create({
+      id: secondId,
+      conversationId: `meetings-2322:${secondId}`,
+      livekitRoom: `meetings-2322:${secondId}`,
+      metadata: {
+        principalCall: true,
+        continues: firstId,
+        agendas: [{ agendaId, loadedAt: new Date().toISOString(), snapshot: agendaSnapshot(moved.agenda) }],
+      },
+    });
+    await sessions.appendCallAction(secondId, 'delegated to contacts "Merge five duplicates"');
+    await memory.addTurn(`meetings-2322:${secondId}`, 'coordinator', { role: 'user', content: 'Where were we? The flags.' }, {
+      createdAt: new Date(second.startedAt.getTime() + 1000),
+    });
+    await publicPool.query(`UPDATE voice_sessions SET end_reason = 'remote_hangup', ended_at = NOW() WHERE id = $1`, [secondId]);
+
+    expect(await pipeline.run(firstId)).toBe('continued');
+    expect(ready.filter((event) => event.payload.sessionId === firstId)).toHaveLength(0);
+
+    prompts.length = 0;
+    expect(await pipeline.run(secondId)).toBe('completed');
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain('Let us cover runway.');
+    expect(prompts[0]).toContain('Where were we? The flags.');
+    const event = ready.find((entry) => entry.payload.sessionId === secondId);
+    expect(event?.payload.callActions).toEqual([
+      'created task t-1 "OKR reminder"',
+      'delegated to contacts "Merge five duplicates"',
+    ]);
+    expect((await agendas.get(agendaId))?.status).toBe('pending');
   });
 });

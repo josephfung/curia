@@ -6,6 +6,7 @@
 // second pipeline run in the same publish sees the dedupe tag.
 
 import type { Pool } from 'pg';
+import { isPrincipalCall, type VoiceSessionStore } from '../channels/voice/session-store.js';
 import type { EventBus } from '../bus/bus.js';
 import { createMinutesPipelineFailed } from '../bus/events.js';
 import { makeSystemOriginator } from '../contacts/principal.js';
@@ -24,18 +25,53 @@ import {
   withMinutesTaskLock,
 } from './minutes-task.js';
 import type { MinutesPipeline } from './minutes-pipeline.js';
+import { RECONNECT_WINDOW_MS } from './session-agendas.js';
 import type { MinutesRecap } from './types.js';
 
 export class MeetingSessionEndedSubscriber {
-  constructor(private readonly opts: { bus: EventBus; pipeline: MinutesPipeline; logger: Logger }) {}
+  constructor(private readonly opts: {
+    bus: EventBus;
+    pipeline: MinutesPipeline;
+    logger: Logger;
+    /**
+     * With it, a principal call's minutes wait out the reconnect window (#2922),
+     * so a call the principal rings back to continue gets one set of minutes. A
+     * restart drops the wait; the startup sweep runs the call then.
+     */
+    sessionStore?: Pick<VoiceSessionStore, 'get'>;
+    reconnectWindowMs?: number;
+  }) {}
 
   start(): void {
     this.opts.bus.subscribe('voice.session.ended', 'system', (event) => {
       if (event.type !== 'voice.session.ended') return;
-      const sessionId = event.payload.sessionId;
-      void this.opts.pipeline.run(sessionId).catch((err: unknown) => {
-        this.opts.logger.error({ err, sessionId }, 'meeting pipeline: run rejected');
-      });
+      void this.schedule(event.payload.sessionId);
+    });
+  }
+
+  private async schedule(sessionId: string): Promise<void> {
+    const waitMs = await this.reconnectWait(sessionId);
+    if (waitMs > 0) {
+      setTimeout(() => this.run(sessionId), waitMs).unref();
+      return;
+    }
+    this.run(sessionId);
+  }
+
+  private async reconnectWait(sessionId: string): Promise<number> {
+    if (!this.opts.sessionStore) return 0;
+    try {
+      const session = await this.opts.sessionStore.get(sessionId);
+      return session && isPrincipalCall(session) ? (this.opts.reconnectWindowMs ?? RECONNECT_WINDOW_MS) : 0;
+    } catch (err) {
+      this.opts.logger.warn({ err, sessionId }, 'meeting pipeline: session read failed; running without the reconnect wait');
+      return 0;
+    }
+  }
+
+  private run(sessionId: string): void {
+    void this.opts.pipeline.run(sessionId).catch((err: unknown) => {
+      this.opts.logger.error({ err, sessionId }, 'meeting pipeline: run rejected');
     });
   }
 }

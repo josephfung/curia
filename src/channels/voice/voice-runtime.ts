@@ -3296,6 +3296,50 @@ export class VoiceRuntime {
   }
 
   /**
+   * Say a fixed line on the call (#2922): the duration cap's warning. It waits
+   * for a reply in progress to finish rather than cutting across it, and the
+   * caller can barge in on it like any reply. No model call. The line joins the
+   * call's history, so the transcript and the next turn show it was said.
+   */
+  async announce(sessionId: string, text: string): Promise<void> {
+    const session = this.sessions.get(sessionId);
+    if (!session || session.ending) return;
+    const run = session.turnTail
+      .catch(err => {
+        this.log.warn({ sessionId, err }, 'previous voice turn rejected; continuing chain');
+      })
+      .then(() => this.runAnnouncement(session, text));
+    session.turnTail = run;
+    await run;
+  }
+
+  private async runAnnouncement(session: ActiveSession, text: string): Promise<void> {
+    if (session.ending) return;
+    const controller = new AbortController();
+    session.currentController = controller;
+    let heard = false;
+    try {
+      const speak = this.createSpeechHandler(session, controller, { onFirstAudio: () => { heard = true; } });
+      await speak(text, { streamId: `${session.sessionId}-announce` });
+    } finally {
+      this.clearTurnState(session, controller);
+    }
+    this.log.info({ sessionId: session.sessionId, heard }, 'voice announcement spoken');
+    if (!heard) return;
+    session.history.push({ role: 'assistant', content: text });
+    this.trimSessionHistory(session);
+    if (!this.config.workingMemory) return;
+    try {
+      await this.config.workingMemory.addTurn(session.conversationId, VOICE_HISTORY_AGENT_ID, {
+        role: 'assistant',
+        content: text,
+      }, { channelId: 'voice', summarize: 'background' });
+    } catch (err) {
+      this.log.warn({ sessionId: session.sessionId, err }, 'failed to persist a voice announcement to working memory');
+    }
+  }
+
+  /**
    * Test-only: await the current turn chain for a session to settle.
    * Loops until the tail stops being replaced by a newly-enqueued turn.
    */

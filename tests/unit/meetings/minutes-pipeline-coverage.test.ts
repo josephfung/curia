@@ -48,7 +48,7 @@ describe('MinutesPipeline coverage', () => {
     const warn = vi.fn();
     const settle = vi.fn(async () => 'settled' as const);
     const pipeline = new MinutesPipeline({
-      sessionStore: { get: async () => session() } as unknown as VoiceSessionStore,
+      sessionStore: { get: async () => session(), findContinuation: async () => null } as unknown as VoiceSessionStore,
       workingMemory: {
         getTranscriptRows: async () => [{
           role: 'user',

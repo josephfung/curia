@@ -193,6 +193,43 @@ export class VoiceSessionStore {
     return result.rows.map(mapRow);
   }
 
+  /**
+   * The principal's call that a new call from the same caller continues (#2922):
+   * the latest marked principal call that ended at or after `since` and that no
+   * other session already continues. Null when there is none.
+   */
+  async findContinuable(callerContactId: string, since: Date): Promise<VoiceSessionRecord | null> {
+    const result = await this.pool.query<VoiceSessionRow>(
+      `SELECT s.id, s.conversation_id, s.livekit_room, s.caller_contact_id, s.status, s.started_at, s.ended_at, s.end_reason, s.metadata
+         FROM voice_sessions s
+        WHERE s.caller_contact_id = $1
+          AND s.status IN ('ended', 'failed')
+          AND s.ended_at >= $2
+          AND s.metadata->'principalCall' = 'true'::jsonb
+          AND NOT EXISTS (
+            SELECT 1 FROM voice_sessions c WHERE c.metadata->>'continues' = s.id::text
+          )
+        ORDER BY s.ended_at DESC
+        LIMIT 1`,
+      [callerContactId, since],
+    );
+    const row = result.rows[0];
+    return row ? mapRow(row) : null;
+  }
+
+  /** The session that continues `id` (#2922), or null. */
+  async findContinuation(id: string): Promise<VoiceSessionRecord | null> {
+    const result = await this.pool.query<VoiceSessionRow>(
+      `SELECT id, conversation_id, livekit_room, caller_contact_id, status, started_at, ended_at, end_reason, metadata
+         FROM voice_sessions
+        WHERE metadata->>'continues' = $1
+        LIMIT 1`,
+      [id],
+    );
+    const row = result.rows[0];
+    return row ? mapRow(row) : null;
+  }
+
   async markAbandonedOnRestart(): Promise<number> {
     const result = await this.pool.query(
       `UPDATE voice_sessions
@@ -262,6 +299,12 @@ export function sessionNotesRequest(record: VoiceSessionRecord): { requestedAt: 
  */
 export function isPrincipalCall(record: VoiceSessionRecord): boolean {
   return record.metadata.principalCall === true;
+}
+
+/** The session this call continues (#2922): the principal rang back within the window. */
+export function sessionContinues(record: VoiceSessionRecord): string | null {
+  const raw = record.metadata.continues;
+  return typeof raw === 'string' && raw.length > 0 ? raw : null;
 }
 
 /** Read `metadata.actions` (#2922): the call's action lines, oldest first. No log. */

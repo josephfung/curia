@@ -76,7 +76,7 @@ function pipeline(record: VoiceSessionRecord, minutesText: string) {
   const extract = vi.fn(async (_prompt: string) => ({ ok: true, text: minutesText }));
   const created: string[] = [];
   const instance = new MinutesPipeline({
-    sessionStore: { get: async () => record } as unknown as VoiceSessionStore,
+    sessionStore: { get: async () => record, findContinuation: async () => null } as unknown as VoiceSessionStore,
     workingMemory: {
       getTranscriptRows: async () => [{
         role: 'user',

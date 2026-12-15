@@ -140,6 +140,7 @@ function stubLogger() {
 interface SetupOptions {
   resolveImpl?: (channel: string, senderId: string) => Promise<InboundSenderContext>;
   maxCallSeconds?: number;
+  principalMaxCallSeconds?: number;
   channelPolicies?: Record<string, ChannelPolicyConfig>;
   /** Override sessionStore.create (e.g. reject, or hang forever). */
   createImpl?: (input: CreateVoiceSessionInput) => Promise<unknown>;
@@ -154,9 +155,11 @@ function setup(opts: SetupOptions = {}) {
 
   const startSession = vi.fn(opts.startSessionImpl ?? (async (_params: FakeStartSessionCall) => undefined));
   const endSession = vi.fn(async (_sessionId: string, _reason: string) => null);
+  const announce = vi.fn(async (_sessionId: string, _text: string) => undefined);
   const runtime = {
     startSession,
     endSession,
+    announce,
     endAllSessions: vi.fn(async () => undefined),
     configureTools: vi.fn(),
     get activeSessionCount() {
@@ -200,12 +203,13 @@ function setup(opts: SetupOptions = {}) {
     sessionStore: store,
     pulseServer: '/run/pulse/native',
     maxCallSeconds: opts.maxCallSeconds,
+    principalMaxCallSeconds: opts.principalMaxCallSeconds,
     channelPolicies: opts.channelPolicies ?? {},
     createTransport,
     ...(opts.agendaStore ? { agendaStore: opts.agendaStore } : {}),
   });
 
-  return { bridge, rpc, startSession, endSession, create, publish, transports, createTransport };
+  return { bridge, rpc, startSession, endSession, announce, create, publish, transports, createTransport };
 }
 
 // ---------------------------------------------------------------------------
@@ -380,25 +384,65 @@ describe('SignalCallBridge', () => {
     expect(transports[0]!.notifyRemoteHangup).toHaveBeenCalledTimes(1);
   });
 
-  it('enforces the max-duration cap: hangupCall + endSession(max_duration)', async () => {
+  // #2922: a warning two minutes before the cap, then the hang-up; the principal's cap is longer.
+  it.each([
+    { who: 'a contact', systemRole: null, capMs: 600_000 },
+    { who: 'the principal', systemRole: 'principal' as const, capMs: 3_600_000 },
+  ])('warns before the cap and then hangs up, for $who', async ({ systemRole, capMs }) => {
     vi.useFakeTimers();
     try {
-      const { bridge, rpc, startSession, endSession } = setup({ maxCallSeconds: 600 });
+      const { bridge, rpc, startSession, endSession, announce } = setup({
+        maxCallSeconds: 600,
+        principalMaxCallSeconds: 3600,
+        resolveImpl: async () => resolvedSenderContext({ systemRole, tier: systemRole ? 'principal' : 'trusted' }),
+      });
       bridge.start();
       const callId = 55n;
 
       rpc.emit('callEvent', ringingEvent(callId));
       await vi.advanceTimersByTimeAsync(0);
-      expect(rpc.acceptCall).toHaveBeenCalledWith(callId);
-
       rpc.emit('callEvent', connectedEvent(callId));
       await vi.advanceTimersByTimeAsync(0);
-      expect(startSession).toHaveBeenCalledTimes(1);
       const sessionId = startSession.mock.calls[0]![0].sessionId;
 
-      await vi.advanceTimersByTimeAsync(600_000);
+      await vi.advanceTimersByTimeAsync(capMs - 120_001);
+      expect(announce).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(announce).toHaveBeenCalledWith(sessionId, "Heads-up: I'll need to end this call in about 2 minutes.");
+      expect(endSession).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(120_000);
       expect(rpc.hangupCall).toHaveBeenCalledWith(callId);
       expect(endSession).toHaveBeenCalledWith(sessionId, 'max_duration');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('sets no cap for the principal when it is 0, and warns at half a cap shorter than the lead', async () => {
+    vi.useFakeTimers();
+    try {
+      const principal = setup({
+        principalMaxCallSeconds: 0,
+        resolveImpl: async () => resolvedSenderContext({ systemRole: 'principal', tier: 'principal' }),
+      });
+      principal.bridge.start();
+      principal.rpc.emit('callEvent', ringingEvent(56n));
+      await vi.advanceTimersByTimeAsync(0);
+      principal.rpc.emit('callEvent', connectedEvent(56n));
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(24 * 3_600_000);
+      expect(principal.announce).not.toHaveBeenCalled();
+      expect(principal.endSession).not.toHaveBeenCalled();
+
+      const short = setup({ maxCallSeconds: 60 });
+      short.bridge.start();
+      short.rpc.emit('callEvent', ringingEvent(57n));
+      await vi.advanceTimersByTimeAsync(0);
+      short.rpc.emit('callEvent', connectedEvent(57n));
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(short.announce).toHaveBeenCalledWith(expect.any(String), "Heads-up: I'll need to end this call in about a minute.");
     } finally {
       vi.useRealTimers();
     }

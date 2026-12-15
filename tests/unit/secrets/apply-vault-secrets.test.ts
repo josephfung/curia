@@ -38,6 +38,7 @@ function baseConfig(): Config {
     signalVoiceCallsEnabled: false,
     signalPulseSocketPath: undefined,
     signalVoiceMaxCallSeconds: 600,
+    signalVoicePrincipalMaxCallSeconds: 7200,
     slackBotToken: undefined,
     slackAppToken: undefined,
     smsApiKey: undefined,

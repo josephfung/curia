@@ -117,6 +117,9 @@ export class VoiceAdapter implements Channel {
       sessionId,
       now: new Date(),
       logger: this.log,
+      // A call within minutes of the principal's last one continues it (#2922).
+      callerContactId: persistableCallerContactId(caller.contactId),
+      sessions: this.config.sessionStore,
     });
 
     let session: Awaited<ReturnType<VoiceSessionStore['create']>>;

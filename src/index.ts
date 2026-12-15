@@ -2796,6 +2796,7 @@ async function main(): Promise<void> {
         agendaStore,
         pulseServer: config.signalPulseSocketPath,
         maxCallSeconds: config.signalVoiceMaxCallSeconds,
+        principalMaxCallSeconds: config.signalVoicePrincipalMaxCallSeconds,
         channelPolicies: authConfig!.channelPolicies,
       });
       // Constructed here (needs voiceRuntimeRef), but NOT started here: start()
@@ -2803,7 +2804,10 @@ async function main(): Promise<void> {
       // the dispatcher + configureTools wiring (below) so an answered call has
       // coordinator tools, and it must respect setup-required mode like every
       // other adapter. Started down beside the other channel adapters.
-      logger.info({ maxCallSeconds: config.signalVoiceMaxCallSeconds }, 'Signal voice-call bridge constructed');
+      logger.info(
+        { maxCallSeconds: config.signalVoiceMaxCallSeconds, principalMaxCallSeconds: config.signalVoicePrincipalMaxCallSeconds },
+        'Signal voice-call bridge constructed',
+      );
     } else {
       logger.warn(
         {
@@ -4324,7 +4328,7 @@ async function main(): Promise<void> {
       scrub: (text) => verificationRuntime.tracker.scrubDeep(text),
       logger,
     });
-    new MeetingSessionEndedSubscriber({ bus, pipeline: minutesPipeline, logger }).start();
+    new MeetingSessionEndedSubscriber({ bus, pipeline: minutesPipeline, logger, sessionStore: voiceSessionStore }).start();
     new MinutesReadySubscriber({
       bus,
       taskRepo,

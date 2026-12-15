@@ -247,6 +247,36 @@ describeIf('VoiceSessionStore (integration)', () => {
     expect(ids).not.toContain(old.id);
   });
 
+  // #2922: a call from the same caller within the window continues their last principal call, once.
+  it('findContinuable picks the caller\'s latest recently ended principal call that nothing continues yet', async () => {
+    const contactId = await seedContact(pool);
+    const since = new Date(Date.now() - 60_000);
+    const make = async (name: string, metadata: Record<string, unknown>) => {
+      const created = await store.create({ conversationId: `${PREFIX}${name}`, livekitRoom: `room-${name}`, callerContactId: contactId, metadata });
+      await store.endSession(created.id, 'max_duration');
+      return created;
+    };
+    await make('cont-plain', {});
+    expect(await store.findContinuable(contactId, since)).toBeNull();
+
+    const old = await make('cont-old', { principalCall: true });
+    await pool.query(`UPDATE voice_sessions SET ended_at = NOW() - INTERVAL '10 minutes' WHERE id = $1`, [old.id]);
+    expect(await store.findContinuable(contactId, since)).toBeNull();
+
+    const recent = await make('cont-recent', { principalCall: true });
+    expect((await store.findContinuable(contactId, since))?.id).toBe(recent.id);
+    expect(await store.findContinuation(recent.id)).toBeNull();
+
+    const next = await store.create({
+      conversationId: `${PREFIX}cont-next`,
+      livekitRoom: 'room-cont-next',
+      callerContactId: contactId,
+      metadata: { principalCall: true, continues: recent.id },
+    });
+    expect((await store.findContinuation(recent.id))?.id).toBe(next.id);
+    expect(await store.findContinuable(contactId, since)).toBeNull();
+  });
+
   it('markNotesRequested keeps the first time and other metadata keys, and a recap only turns on (#2347)', async () => {
     const created = await store.create({
       conversationId: `${PREFIX}notes`,
