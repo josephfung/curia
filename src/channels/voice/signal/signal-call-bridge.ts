@@ -175,6 +175,8 @@ export class SignalCallBridge {
    * instead of starting a session for a call that already hung up.
    */
   private readonly endedDuringSetup = new Set<bigint>();
+  /** Releases for the `ending` entries holdEndingForSetup added, by callId. */
+  private readonly setupReleases = new Map<bigint, () => void>();
 
   private started = false;
 
@@ -221,6 +223,22 @@ export class SignalCallBridge {
     this.ending.add(settled);
     void settled.then(() => this.ending.delete(settled));
     this.fireAndLog(promise, what, callId);
+  }
+
+  /**
+   * A hangup landed while handleConnected's setup was still running. The setup
+   * ends the row itself, after its awaits, so make a ring-back's awaitEnding()
+   * wait until the setup's finally releases this (the row is marked ended by then).
+   */
+  private holdEndingForSetup(callId: bigint): void {
+    if (this.setupReleases.has(callId)) return;
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    this.setupReleases.set(callId, release);
+    this.ending.add(held);
+    void held.then(() => this.ending.delete(held));
   }
 
   /** Wait for in-flight teardowns, for at most END_WAIT_MS (a stuck one must not block the call). */
@@ -656,6 +674,8 @@ export class SignalCallBridge {
       // ENDED-during-setup flag for this callId must not outlive it.
       this.connecting.delete(ev.callId);
       this.endedDuringSetup.delete(ev.callId);
+      this.setupReleases.get(ev.callId)?.();
+      this.setupReleases.delete(ev.callId);
     }
   }
 
@@ -678,6 +698,7 @@ export class SignalCallBridge {
       // no-op teardown against state that isn't there yet.
       if (this.connecting.has(ev.callId)) {
         this.endedDuringSetup.add(ev.callId);
+        this.holdEndingForSetup(ev.callId);
         this.active = null;
         return;
       }
@@ -698,6 +719,7 @@ export class SignalCallBridge {
     // of starting a session for a call that is already over.
     if (this.connecting.has(ev.callId)) {
       this.endedDuringSetup.add(ev.callId);
+      this.holdEndingForSetup(ev.callId);
     }
 
     // Still resolving the caller: flag it so handleRingingIncoming does not

@@ -449,6 +449,31 @@ describe('SignalCallBridge', () => {
     },
   );
 
+  it('holds a ring-back until a call that dropped during speech startup is marked ended', async () => {
+    let finishStart: () => void = () => undefined;
+    const { bridge, rpc, startSession, endSession, create } = setup({
+      startSessionImpl: () => new Promise<void>((resolve) => { finishStart = resolve; }),
+    });
+    bridge.start();
+
+    rpc.emit('callEvent', ringingEvent(93n));
+    await vi.waitFor(() => expect(rpc.acceptCall).toHaveBeenCalledWith(93n));
+    rpc.emit('callEvent', connectedEvent(93n));
+    await vi.waitFor(() => expect(startSession).toHaveBeenCalledTimes(1));
+    rpc.emit('callEvent', endedEvent(93n));
+
+    rpc.emit('callEvent', ringingEvent(94n));
+    await vi.waitFor(() => expect(rpc.acceptCall).toHaveBeenCalledWith(94n));
+    rpc.emit('callEvent', connectedEvent(94n));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(endSession).not.toHaveBeenCalled();
+    expect(create).toHaveBeenCalledTimes(1);
+
+    finishStart();
+    await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(2));
+    expect(endSession).toHaveBeenCalledWith(expect.any(String), 'remote_hangup');
+  });
+
   it('sets no cap for the principal when it is 0, and warns at half a cap shorter than the lead', async () => {
     vi.useFakeTimers();
     try {
