@@ -39,17 +39,6 @@ export const PREFERENCE_SCOPE_LINE =
   'Each covers what its words name, read with what you know about the people in it. It is no reason for anything it does not name.';
 
 /**
- * How a good assistant works, whatever the office's style (#2883). Every agent that asks the
- * principal something or speaks for someone else needs these (the coordinator, ceo-inbox,
- * voice), and a skill reaches only the turns that load it: asks outside scheduling never
- * carried a recommendation, and colleagues were offered before anyone had asked them.
- */
-export const HOW_YOU_WORK_LINES: readonly string[] = [
-  'When the principal has to decide something, recommend the course you would take and why, with what they need to say yes. A list of options to choose from is not a recommendation.',
-  "Don't offer anyone else's time or help before they have agreed to give it: ask them first.",
-];
-
-/**
  * The writes-as block's scoping sentences (#2143). They do what a per-agent flag would
  * have: an agent writing in the principal's own name (ceo-inbox drafts, a deployment's
  * essay or social-media drafts) keeps the principal's voice, and a result returned to the
@@ -308,8 +297,7 @@ export class OfficeIdentityService {
    *   4. Length: the Detail band's limit per channel (length.ts), its exception, and the
    *      fixed content line
    *   5. The fixed honesty line
-   *   6. How you work: fixed lines on asking the principal and offering others' time
-   *   7. Standing preferences (ordered list)
+   *   6. Standing preferences (ordered list)
    *
    * Tone data that cannot be rendered (a stored row is not re-validated on read) is
    * logged at error and its sections (3 and 4) are left out. Everything else still
@@ -376,14 +364,7 @@ export class OfficeIdentityService {
     lines.push(HONESTY_LINE);
     lines.push('');
 
-    // 6. How you work — code-owned, like honesty.
-    lines.push('**How you work:**');
-    for (const line of HOW_YOU_WORK_LINES) {
-      lines.push(`- ${line}`);
-    }
-    lines.push('');
-
-    // 7. Standing preferences.
+    // 6. Standing preferences.
     lines.push('**Standing preferences:**');
     if (id.behavioralPreferences.length > 0) lines.push(PREFERENCE_SCOPE_LINE);
     for (const pref of id.behavioralPreferences) {

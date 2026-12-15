@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Pool } from 'pg';
 import type { EventBus } from '../../../src/bus/bus.js';
 import { DEFAULT_OFFICE_IDENTITY } from '../../../src/identity/defaults.js';
-import { HONESTY_LINE, HOW_YOU_WORK_LINES, OfficeIdentityService, PREFERENCE_SCOPE_LINE, REGISTER_LINE, WRITES_AS_SCOPE_LINES } from '../../../src/identity/service.js';
+import { HONESTY_LINE, OfficeIdentityService, PREFERENCE_SCOPE_LINE, REGISTER_LINE, WRITES_AS_SCOPE_LINES } from '../../../src/identity/service.js';
 import type { OfficeIdentity } from '../../../src/identity/types.js';
 import type { Logger } from '../../../src/logger.js';
 import { CONTENT_LINE, LENGTH_EXCEPTION } from '../../../src/identity/length.js';
@@ -39,7 +39,7 @@ const IDENTITY: OfficeIdentity = {
 };
 
 describe('OfficeIdentityService.compileSystemPromptBlock (#2143)', () => {
-  it('renders constraints, who, style, length, honesty, how you work and preferences, in that order', async () => {
+  it('renders constraints, who, style, length, honesty and preferences, in that order', async () => {
     const block = (await serviceWith(IDENTITY)).compileSystemPromptBlock();
     const order = [
       '**Hard constraints (non-negotiable):**',
@@ -54,8 +54,6 @@ describe('OfficeIdentityService.compileSystemPromptBlock (#2143)', () => {
       LENGTH_EXCEPTION,
       CONTENT_LINE,
       HONESTY_LINE,
-      '**How you work:**',
-      ...HOW_YOU_WORK_LINES.map(line => `- ${line}`),
       '**Standing preferences:**',
       PREFERENCE_SCOPE_LINE,
       '- Call me Joe',

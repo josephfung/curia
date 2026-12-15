@@ -24,7 +24,7 @@ import {
   PAUSED_NEXT_STEP_LINES,
 } from './delegate-result-guidance.js';
 import { TURN_GUIDANCE_FOOTER, TURN_GUIDANCE_HEADER, TURN_GUIDANCE_TEXTS } from './turn-guidance.js';
-import { HONESTY_LINE, HOW_YOU_WORK_LINES, PREFERENCE_SCOPE_LINE, REGISTER_LINE, WRITES_AS_SCOPE_LINES } from '../../identity/service.js';
+import { HONESTY_LINE, PREFERENCE_SCOPE_LINE, REGISTER_LINE, WRITES_AS_SCOPE_LINES } from '../../identity/service.js';
 import { CONTENT_LINE, LENGTH_EXCEPTION, TURN_LENGTH_REMINDER_TEXTS } from '../../identity/length.js';
 import {
   AUDIENCE_LEAK_REWRITE_LINES,
@@ -70,7 +70,7 @@ export const TRIGGER_GUIDANCE_MARKER_SOURCES: readonly string[] = [
   // is injected at runtime, so its text is not in any agent's prompt template. The
   // operator's tone.style is deliberately not a source: it holds example lines Curia is
   // meant to imitate. Band texts shorter than the marker floor are skipped by extraction.
-  [REGISTER_LINE, HONESTY_LINE, ...HOW_YOU_WORK_LINES, PREFERENCE_SCOPE_LINE, LENGTH_EXCEPTION, CONTENT_LINE, ...WRITES_AS_SCOPE_LINES].join('\n'),
+  [REGISTER_LINE, HONESTY_LINE, PREFERENCE_SCOPE_LINE, LENGTH_EXCEPTION, CONTENT_LINE, ...WRITES_AS_SCOPE_LINES].join('\n'),
   ...TURN_LENGTH_REMINDER_TEXTS,
   // The content-block rewrite brief (#2615). A rewrite turn's answer is the reply itself, so
   // an echo of its instructions would reach the recipient directly.
