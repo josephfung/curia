@@ -401,6 +401,7 @@ describe('verifyBriefDatesAgainstClock (#2379)', () => {
     'Check the calendar for Thursday Nov 5 10:00 AM, then report the current Thursday event details.',
     'Read the week Monday Nov 2 through Sunday Nov 8, 2026, and flag Tuesday 4:30 PM events.',
     'Cancel the standup that runs every Tuesday and Thursday.',
+    'Treat the Tuesday tutoring events (recurring) as non-blocking.',
   ])('verifies a recurring or back-referenced weekday: %s', (task) => {
     expect(verifyBriefDatesAgainstClock(task, now)).toMatchObject({ status: 'verified', task });
   });
@@ -423,6 +424,17 @@ describe('verifyBriefDatesAgainstClock (#2379)', () => {
     // A list of weekdays that is where an instance moves to, or one week's own, is not the pattern.
     'Move the recurring standup to Wednesday or Thursday at 10am.',
     'Move the recurring standup to 10am Wednesday or Thursday.',
+    'Move the recurring standup to 10am on Wednesday or Thursday.',
+    'Move the recurring standup to either Wednesday or Thursday.',
+    'Move the recurring standup to 10 a.m. Wednesday or Thursday.',
+    'Move the weekly sync to noon Wednesday or Thursday.',
+    // More write verbs aimed at a one-off weekday beside a recurrence mention.
+    'Set a call with Sam for Thursday at 2pm, around the recurring tutoring.',
+    'Arrange a call with Sam Thursday at 2pm, around the recurring tutoring.',
+    'Reserve Friday at 2pm for a review, the series runs weekly.',
+    'Plan a lunch Thursday, avoiding the weekly sync.',
+    'Pencil in Friday at 2pm, around the recurring standup.',
+    'Invite Sam to a call Thursday at 2pm, around the recurring tutoring.',
     // Scheduling verbs aim a sentence at one instance too, joined to a recurrence mention or not.
     'Schedule a call with Sam on Thursday at 2pm, around the recurring tutoring.',
     'Find time Thursday for a call, the Monday standup is recurring.',

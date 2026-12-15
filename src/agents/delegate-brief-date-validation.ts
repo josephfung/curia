@@ -222,7 +222,7 @@ const RECURRENCE = new RegExp(
   'i',
 );
 /** Text ending in a word that makes the next weekday a destination: "... to ", "... to 10am ". */
-const MOVE_TARGET_BEFORE = /\b(?:to|onto|until|till)\s+(?:(?:at\s+)?\d{1,2}(?::\d{2})?\s*(?:am|pm)?\s+)?$/i;
+const MOVE_TARGET_BEFORE = /\b(?:to|onto|until|till)\s+(?:either\s+)?(?:(?:at\s+)?(?:\d{1,2}(?::\d{2})?\s*(?:[ap]\.?m\.?)?|noon|midday)\s+)?(?:on\s+)?(?:the\s+)?(?:either\s+)?$/i;
 
 /** The sentence around `index`, for checking a weekday against the words near it. */
 function sentenceAt(text: string, index: number): string {
@@ -249,7 +249,7 @@ const LIST_AFTER = new RegExp(String.raw`^\s*(?:,|&|/|and|or)\s*(?:(?:and|or)\s+
 const EVERY_BEFORE = /\bevery\s+(?:other\s+)?$/i;
 /** A verb that aims a sentence at one instance of a recurrence, so its weekday names a day to resolve. */
 const INSTANCE_VERB =
-  /\b(?:cancel(?:l?ing|l?ed)?|skip(?:ping|ped)?|mov(?:e|ing|ed)|reschedul\w+|postpon\w+|shift(?:ing|ed)?|delay\w*|push(?:ing)?|start(?:ing|s)?|begin(?:ning|s)?|chang(?:e|ing)|updat(?:e|ing|ed)|edit(?:ing|ed)?|decline|declining|declined|accept(?:ing|ed)?|delet(?:e|ing|ed)|remov(?:e|ing|ed)|book(?:ing|ed)?|schedul(?:e|ing|ed)|hold(?:ing)?|block(?:ing|ed)?|add(?:ing|ed)?|creat(?:e|ing|ed)|set(?:ting)?\s+up|put(?:ting)?|find|from|onto|until|till)\b/i;
+  /\b(?:cancel(?:l?ing|l?ed)?|skip(?:ping|ped)?|mov(?:e|ing|ed)|reschedul\w+|postpon\w+|shift(?:ing|ed)?|delay\w*|push(?:ing)?|start(?:ing|s)?|begin(?:ning|s)?|chang(?:e|ing)|updat(?:e|ing|ed)|edit(?:ing|ed)?|decline|declining|declined|accept(?:ing|ed)?|delet(?:e|ing|ed)|remov(?:e|ing|ed)|book(?:ing|ed)?|schedul(?:e|ing|ed)|hold(?:ing)?|(?<!-)block(?:ing|ed)?|add(?:ing|ed)?|creat(?:e|ing|ed)|set(?:ting)?|arrang(?:e|ing|ed)|reserv(?:e|ing|ed)|plan(?:ning|ned)?|pencil(?:l?ing|l?ed)?|invit(?:e|ing|ed)|slot(?:ting|ted)?|mak(?:e|ing)|put(?:ting)?|find|from|onto|until|till)\b/i;
 /** "Thursday's weekly 1:1": the weekday picks out one instance. */
 const POSSESSIVE = /^['’]s\b/i;
 /** Wording that picks out one instance of a recurrence, whatever the verb. */
