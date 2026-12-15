@@ -187,6 +187,61 @@ describeIf('CardUseRepo', () => {
     expect(await repo.consumeFill(q)).toBe('ok');
   });
 
+  describe('findRecentFilledPurchase (#2743)', () => {
+    const site = 'https://www.aircanada.com/checkout';
+    const lookup = (f: { secretName: string }, siteUrl = site) => repo.findRecentFilledPurchase({ secretName: f.secretName, siteUrl });
+
+    it('finds an approved and filled request from another conversation, on any subdomain', async () => {
+      const f = fixture();
+      const id = await createApproved(f);
+      expect(await repo.consumeFill({ ...f, siteUrl: site, field: 'number' })).toBe('ok');
+      const prior = await lookup(f, 'https://pay.aircanada.com/again');
+      expect(prior).toMatchObject({ id, amount: 'CAD 100.00', purpose: 'flight', conversationId: f.conversationId });
+      expect(prior?.approvedAt).toBeInstanceOf(Date);
+    });
+
+    it('finds a request whose only fill was the CVV', async () => {
+      const f = fixture();
+      await createApproved(f);
+      expect(await repo.consumeFill({ ...f, siteUrl: site, field: 'cvv' })).toBe('ok');
+      expect(await lookup(f)).not.toBeNull();
+    });
+
+    it('ignores an approval with no card fills', async () => {
+      const f = fixture();
+      await createApproved(f);
+      expect(await repo.consumeFill({ ...f, siteUrl: site, field: null })).toBe('ok');
+      expect(await lookup(f)).toBeNull();
+    });
+
+    it('ignores expired and denied requests', async () => {
+      const f = fixture();
+      for (const status of ['expired', 'denied'] as const) {
+        const { id } = await repo.create({ ...f, siteUrl: site, taskId: 't', amount: '1', purpose: 'p', origin: {} });
+        expect(await repo.decide(id, status)).toBe(true);
+        // A fill and approved_at on a request that never became a grant can't happen; set them to prove status alone excludes it.
+        await pool.query(`UPDATE card_use_requests SET number_fills = 1, approved_at = now() WHERE id = $1`, [id]);
+      }
+      expect(await lookup(f)).toBeNull();
+    });
+
+    it('ignores another site and another card', async () => {
+      const f = fixture();
+      await createApproved(f);
+      expect(await repo.consumeFill({ ...f, siteUrl: site, field: 'number' })).toBe('ok');
+      expect(await lookup(f, 'https://www.westjet.com/checkout')).toBeNull();
+      expect(await lookup(fixture())).toBeNull();
+    });
+
+    it('ignores a purchase approved more than 48 hours ago', async () => {
+      const f = fixture();
+      const id = await createApproved(f);
+      expect(await repo.consumeFill({ ...f, siteUrl: site, field: 'number' })).toBe('ok');
+      await pool.query(`UPDATE card_use_requests SET approved_at = now() - interval '49 hours' WHERE id = $1`, [id]);
+      expect(await lookup(f)).toBeNull();
+    });
+  });
+
   it('concurrent number fills never exceed 2', async () => {
     const f = fixture();
     await createApproved(f);

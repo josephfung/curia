@@ -11,15 +11,17 @@
  * Events carry brand and last four only, never the card number.
  */
 
+import { DateTime } from 'luxon';
 import type { Logger } from '../logger.js';
 import type { EventBus } from '../bus/bus.js';
 import { createCardUseDecided, createCardUseRequested } from '../bus/events.js';
 import type { ApprovalTriggerService } from '../autonomy/approval-trigger.js';
 import type { ApprovalVia } from '../skills/types.js';
-import type { CardUseRepo } from './card-use-repo.js';
+import type { CardUseRepo, PriorCardPurchase } from './card-use-repo.js';
 import type { SecretsService } from './secrets-service.js';
 import type { CaptureOrigin } from './secret-capture-service.js';
 import { describeCard } from './structured-secret-schema.js';
+import { registrableDomain } from '../verification/domain.js';
 
 /** A card-use approval is good for 30 minutes, not the usual 24 hours. */
 export const CARD_USE_APPROVAL_TTL_MS = 30 * 60_000;
@@ -38,15 +40,30 @@ function oneLine(value: string): string {
 /**
  * The principal-facing facts of a card checkout (#2744). First person, one paragraph.
  * The delivery closer (how to answer, how long it is held) is added when the message is sent,
- * because that depends on the channel.
+ * because that depends on the channel. `repeatOf` is an earlier approved and filled payment on
+ * the same card and site (#2743): the ask opens by saying this would be a second charge.
  */
-export function cardUseAsk(facts: { amount: string; site: string; card: string; purpose: string }): string {
+export function cardUseAsk(facts: {
+  amount: string;
+  site: string;
+  card: string;
+  purpose: string;
+  repeatOf?: { amount: string; date: string };
+}): string {
   const amount = oneLine(facts.amount);
   const site = oneLine(facts.site);
   const card = oneLine(facts.card);
   const purpose = oneLine(facts.purpose).replace(/[.?!]+$/u, '');
   const bought = purpose.length > 0 ? ` for ${purpose}` : '';
-  return `The checkout is ready to go. The page shows ${amount} at ${site} with ${card}${bought}. I can't process the payment without your approval.`;
+  const repeat = facts.repeatOf
+    ? `You approved a ${oneLine(facts.repeatOf.amount)} payment at ${site} on ${oneLine(facts.repeatOf.date)}. This would be a second charge. `
+    : '';
+  return `${repeat}The checkout is ready to go. The page shows ${amount} at ${site} with ${card}${bought}. I can't process the payment without your approval.`;
+}
+
+/** The date of an earlier payment as the principal reads it, e.g. "Sunday, November 22". */
+function paymentDate(at: Date, timezone: string | undefined): string {
+  return DateTime.fromJSDate(at, { zone: timezone ?? 'UTC' }).toFormat('cccc, MMMM d');
 }
 
 /**
@@ -72,6 +89,11 @@ export interface CardUseRequestInput {
   siteUrl: string;
   amount: string;
   purpose: string;
+  /**
+   * Ask even though this card was already approved and filled on this site recently (#2743).
+   * The principal's message then says it would be a second charge.
+   */
+  repeatPurchase?: boolean;
 }
 
 export interface CardUseRequestContext {
@@ -84,14 +106,27 @@ export interface CardUseRequestContext {
    * (GHSA-p49r-jqh2-v668).
    */
   requesterUnverified?: boolean;
+  /** IANA zone the principal reads dates in; dates the ask quotes use it. */
+  timezone?: string;
 }
 
-export interface CardUseRequestResult {
+export type CardUseRequestResult = CardUseRequestFiled | CardUseRequestHeld;
+
+export interface CardUseRequestFiled {
+  filed: true;
   shortRef: string;
   /** Null only when all 999 numbers are in use; the reference still works. */
   approvalNumber: number | null;
   expiresAt: Date;
   card: string;
+}
+
+/** Nothing was filed: this card was already approved and filled on this site (#2743). */
+export interface CardUseRequestHeld {
+  filed: false;
+  card: string;
+  siteDomain: string;
+  prior: PriorCardPurchase;
 }
 
 /** Surface exposed to skills as `ctx.cardUse`. `decline` is for dismiss-action. */
@@ -139,6 +174,15 @@ export class CardUseService implements CardUseCapability {
     if (!pub) throw new Error(`\`${input.secretName}\` is not a saved card.`);
     const card = describeCard(pub.publicFields, pub.label);
 
+    // A purchase that already went through is not asked for again by default (#2743): the
+    // agent is told about it and verifies the order first.
+    const prior = await repo.findRecentFilledPurchase({ secretName: input.secretName, siteUrl: input.siteUrl });
+    if (prior && input.repeatPurchase !== true) {
+      const siteDomain = registrableDomain(input.siteUrl) ?? input.siteUrl;
+      logger.info({ priorRequestId: prior.id, siteDomain }, 'card-use: held a request for a card already used on this site');
+      return { filed: false, card, siteDomain, prior };
+    }
+
     const { id, siteDomain } = await repo.create({
       secretName: input.secretName,
       last4: pub.publicFields.last4,
@@ -162,7 +206,13 @@ export class CardUseService implements CardUseCapability {
       // The whole ask (#2744): first person, the facts, no "Curia wants to…". The closer is added
       // at delivery, once the channel is known.
       conversational: true,
-      reason: cardUseAsk({ amount: input.amount, site: siteDomain, card, purpose: input.purpose }),
+      reason: cardUseAsk({
+        amount: input.amount,
+        site: siteDomain,
+        card,
+        purpose: input.purpose,
+        ...(prior ? { repeatOf: { amount: prior.amount, date: paymentDate(prior.approvedAt, ctx.timezone) } } : {}),
+      }),
       expiresInMs: CARD_USE_APPROVAL_TTL_MS,
       taskId: ctx.taskEventId,
       conversationId: ctx.conversationId,
@@ -201,8 +251,9 @@ export class CardUseService implements CardUseCapability {
       throw err;
     }
 
-    logger.info({ requestId: id, siteDomain, shortRef: filed.shortRef }, 'card-use: request filed');
+    logger.info({ requestId: id, siteDomain, shortRef: filed.shortRef, repeatOf: prior?.id }, 'card-use: request filed');
     return {
+      filed: true,
       shortRef: filed.shortRef,
       approvalNumber: filed.approvalNumber,
       expiresAt,

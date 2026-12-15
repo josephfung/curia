@@ -4,6 +4,9 @@
 // grant: CardUseService.request records the request and files a pending approval for the
 // internal card-use-confirm tool, which only an approval replay can run. The result carries
 // the masked card and the approval reference, never the number.
+//
+// A card already approved and filled on the same site in the last two days is not asked for
+// again by default (#2743): the result describes that purchase and files nothing.
 
 import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skills/types.js';
 import { buildCaptureOrigin } from '../../../../src/secrets/build-capture-origin.js';
@@ -32,19 +35,43 @@ export class CardUseRequestHandler implements ToolHandler {
       if (value === null) return { success: false, error: `${key} is required and must be a non-empty string.` };
     }
 
+    const repeatPurchase = ctx.input['repeat_purchase'];
+    if (repeatPurchase !== undefined && typeof repeatPurchase !== 'boolean') {
+      return { success: false, error: 'repeat_purchase must be true or false.' };
+    }
+
     // Re-enter this agent (or the coordinator, for a delegated specialist) when the principal answers.
     const origin = buildCaptureOrigin(ctx, `Continue the purchase: ${purpose}`);
 
     try {
       const result = await ctx.cardUse.request(
-        { secretName: secretName!, siteUrl: siteUrl!, amount: amount!, purpose: purpose! },
+        { secretName: secretName!, siteUrl: siteUrl!, amount: amount!, purpose: purpose!, repeatPurchase: repeatPurchase === true },
         {
           taskEventId: ctx.taskEventId,
           conversationId: ctx.conversationId,
           origin,
           requesterUnverified: hasUnauthenticatedPrincipalLineage(ctx.taskMetadata),
+          ...(ctx.timezone ? { timezone: ctx.timezone } : {}),
         },
       );
+      if (!result.filed) {
+        const { prior } = result;
+        return {
+          success: true,
+          data: {
+            filed: false,
+            card: result.card,
+            prior_purchase: {
+              approved_at: toLocalIso(Math.floor(prior.approvedAt.getTime() / 1000), ctx.timezone),
+              amount: prior.amount,
+              purpose: prior.purpose,
+              conversation_id: prior.conversationId,
+            },
+            displayTimezone: ctx.timezone ? formatDisplayTimezone(ctx.timezone, new Date()) : undefined,
+            next_step: `No approval was filed. The principal already approved ${result.card} at ${result.siteDomain} and it was filled, so that purchase may have gone through. Check first: an order confirmation email, or the site's order history. If it went through, don't buy again. Call card-use-request again with repeat_purchase true only if it didn't, or the principal wants a second purchase; they will be told it would be a second charge.`,
+          },
+        };
+      }
       return {
         success: true,
         data: {

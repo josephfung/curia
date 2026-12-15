@@ -4,13 +4,14 @@
 import { describe, it, expect, vi } from 'vitest';
 import { CardUseRequestHandler } from './handler.js';
 import { CardUseService, cardUseAsk } from '../../../../src/secrets/card-use-service.js';
-import type { CardUseRepo } from '../../../../src/secrets/card-use-repo.js';
+import type { CardUseRepo, PriorCardPurchase } from '../../../../src/secrets/card-use-repo.js';
 import type { ToolContext } from '../../../../src/skills/types.js';
 import { createSilentLogger } from '../../../../src/logger.js';
 
 const CARD_NUMBER = '4111111111111111';
 
-function setup(opts: { card?: boolean } = {}) {
+function setup(opts: { card?: boolean; prior?: PriorCardPurchase } = {}) {
+  const findRecentFilledPurchase = vi.fn().mockResolvedValue(opts.prior ?? null);
   const create = vi.fn().mockResolvedValue({ id: 'req-1', siteDomain: 'aircanada.com' });
   const setShortRef = vi.fn().mockResolvedValue(undefined);
   const request = vi.fn().mockResolvedValue({ created: true, shortRef: 'abcd1234', approvalNumber: 4 });
@@ -24,7 +25,7 @@ function setup(opts: { card?: boolean } = {}) {
         },
   );
   const service = new CardUseService({
-    repo: { create, setShortRef } as unknown as CardUseRepo,
+    repo: { create, setShortRef, findRecentFilledPurchase } as unknown as CardUseRepo,
     secrets: { getCardPublic },
     approvalTrigger: { request },
     bus: { publish },
@@ -40,7 +41,7 @@ function setup(opts: { card?: boolean } = {}) {
     agentId: 'coordinator',
     timezone: 'America/Toronto',
   }) as unknown as ToolContext;
-  return { create, setShortRef, request, publish, ctx };
+  return { create, setShortRef, request, publish, ctx, findRecentFilledPurchase };
 }
 
 const GOOD_INPUT = {
@@ -144,5 +145,65 @@ describe('card-use-request', () => {
     const result = await new CardUseRequestHandler().execute(ctx({ ...GOOD_INPUT, amount: '  ' }));
     expect(result).toEqual({ success: false, error: 'amount is required and must be a non-empty string.' });
     expect(create).not.toHaveBeenCalled();
+  });
+
+  describe('an earlier purchase on the same card and site (#2743)', () => {
+    // Approved 2026-11-23 01:46 UTC: Sunday evening, November 22, in Toronto.
+    const PRIOR: PriorCardPurchase = {
+      id: 'req-0',
+      amount: 'CA$412.30',
+      purpose: 'Air Canada YYZ-SFO, Dec 12',
+      conversationId: 'signal:+15550100',
+      approvedAt: new Date('2026-11-23T01:46:00Z'),
+    };
+
+    it('files nothing and tells the agent about the earlier purchase', async () => {
+      const { ctx, create, request, publish, findRecentFilledPurchase } = setup({ prior: PRIOR });
+      const result = await new CardUseRequestHandler().execute(ctx(GOOD_INPUT));
+
+      expect(findRecentFilledPurchase).toHaveBeenCalledWith({ secretName: 'user.visa', siteUrl: GOOD_INPUT.site_url });
+      expect(create).not.toHaveBeenCalled();
+      expect(request).not.toHaveBeenCalled();
+      expect(publish).not.toHaveBeenCalled();
+      expect(result.success).toBe(true);
+      const data = (result as { data: Record<string, unknown> }).data;
+      expect(data).toMatchObject({
+        filed: false,
+        prior_purchase: { amount: 'CA$412.30', purpose: PRIOR.purpose, conversation_id: PRIOR.conversationId },
+      });
+      expect(data).not.toHaveProperty('approval_ref');
+      expect((data['prior_purchase'] as Record<string, unknown>)['approved_at']).toBe('2026-11-22T20:46:00.000-05:00');
+      expect(data['next_step']).toMatch(/No approval was filed/);
+      expect(data['next_step']).toMatch(/repeat_purchase true/);
+    });
+
+    it('with repeat_purchase, files the approval and the ask opens with the second charge', async () => {
+      const { ctx, request } = setup({ prior: PRIOR });
+      const result = await new CardUseRequestHandler().execute(ctx({ ...GOOD_INPUT, repeat_purchase: true }));
+
+      expect(result.success).toBe(true);
+      const reason = String((request.mock.calls[0]![0] as Record<string, unknown>)['reason']);
+      expect(reason).toBe(cardUseAsk({
+        amount: 'CA$412.30',
+        site: 'aircanada.com',
+        card: 'Visa ••1111 (Personal)',
+        purpose: 'Air Canada YYZ-SFO, Dec 12',
+        repeatOf: { amount: 'CA$412.30', date: 'Sunday, November 22' },
+      }));
+      expect(reason.startsWith('You approved a CA$412.30 payment at aircanada.com on Sunday, November 22. This would be a second charge.')).toBe(true);
+    });
+
+    it('with repeat_purchase and no earlier purchase, the ask is the usual one', async () => {
+      const { ctx, request } = setup();
+      await new CardUseRequestHandler().execute(ctx({ ...GOOD_INPUT, repeat_purchase: true }));
+      expect(String((request.mock.calls[0]![0] as Record<string, unknown>)['reason'])).not.toMatch(/second charge/);
+    });
+
+    it('rejects a repeat_purchase that is not a boolean', async () => {
+      const { ctx, create } = setup({ prior: PRIOR });
+      const result = await new CardUseRequestHandler().execute(ctx({ ...GOOD_INPUT, repeat_purchase: 'yes' }));
+      expect(result).toEqual({ success: false, error: 'repeat_purchase must be true or false.' });
+      expect(create).not.toHaveBeenCalled();
+    });
   });
 });
