@@ -138,8 +138,18 @@ export function conversationalClose(channel: ApprovalChannel, expiresAt: Date | 
 function cardUseFallbackPreamble(description: string | null): string {
   // One line: the purpose is free text, and a line break in it could start a line that looks like
   // another approval's fingerprint to the delivered-message binder.
-  const facts = (description ?? 'this checkout').replace(/\s+/gu, ' ').trim().replace(/^Pay\s+/u, '').replace(/[.?!]+$/u, '');
-  return `The checkout is ready to go. The page shows ${facts}. I can't process the payment without your approval.`;
+  let text = (description ?? 'this checkout').replace(/\s+/gu, ' ').trim();
+  // buildDescription (approval-trigger.ts) may lead with the repeat qualifier; say it as its own sentence.
+  let repeat = '';
+  const qualifier = /^(Second charge|Retry after a decline):\s+/u.exec(text);
+  if (qualifier) {
+    repeat = qualifier[1] === 'Second charge'
+      ? 'This would be a second charge on this card at this site. '
+      : 'The site declined an earlier payment, so I\'m retrying it. ';
+    text = text.slice(qualifier[0].length);
+  }
+  const facts = text.replace(/^Pay\s+/u, '').replace(/[.?!]+$/u, '');
+  return `${repeat}The checkout is ready to go. The page shows ${facts}. I can't process the payment without your approval.`;
 }
 
 /** Leads every unverified-request approval, whoever raised it. */

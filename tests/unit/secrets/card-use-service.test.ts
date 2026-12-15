@@ -2,7 +2,7 @@
 // beside the tools in skills/browser/tools/card-use-*/handler.test.ts.
 
 import { describe, it, expect, vi } from 'vitest';
-import { CardUseService, cardUseRequestIdOf } from '../../../src/secrets/card-use-service.js';
+import { CardUseService, amountHundredths, cardUseRequestIdOf, sameAmount } from '../../../src/secrets/card-use-service.js';
 import type { CardUseRepo, CardUseRequestRow } from '../../../src/secrets/card-use-repo.js';
 import { createSilentLogger } from '../../../src/logger.js';
 
@@ -123,5 +123,36 @@ describe('cardUseRequestIdOf', () => {
     expect(cardUseRequestIdOf({ toolName: 'card-use-confirm', payload: null })).toBeNull();
     expect(cardUseRequestIdOf({ toolName: 'card-use-confirm', payload: { request_id: 5 } })).toBeNull();
     expect(cardUseRequestIdOf({ toolName: 'email-send', payload: { request_id: 'req-1' } })).toBeNull();
+  });
+});
+
+describe('amountHundredths (#2743)', () => {
+  it.each([
+    ['CA$20.11', 2011],
+    ['$20.11', 2011],
+    ['20.1 USD', 2010],
+    ['CA$1,234.56', 123456],
+    ['1.234,56 €', 123456],
+    ['12,50 €', 1250],
+    ['$1,234', 123400],
+    ['¥5000', 500000],
+  ])('%s is %d', (text, value) => {
+    expect(amountHundredths(text)).toBe(value);
+  });
+
+  it('is null with no number or more than one', () => {
+    expect(amountHundredths('free')).toBeNull();
+    expect(amountHundredths('2 items, $40.00')).toBeNull();
+  });
+});
+
+describe('sameAmount (#2743)', () => {
+  it('compares the number, not the currency text', () => {
+    expect(sameAmount('CA$20.11', '$20.11')).toBe(true);
+    expect(sameAmount('CA$20.11', 'CA$20.12')).toBe(false);
+  });
+
+  it('treats an amount it cannot read as a match, so the request is held', () => {
+    expect(sameAmount('see page', 'CA$20.11')).toBe(true);
   });
 });
