@@ -363,8 +363,9 @@ interface OutboundDeliveredPayload {
 }
 
 // OutboundFailedPayload — the gateway dispatched a send and the channel's provider refused it,
-// or the send could not be queued (#2575). Policy holds and filter blocks have their own events;
-// a transient failure that was queued for retry is not a failure. The mirror of outbound.delivered.
+// or the send could not be queued (#2575): a failure after the policy checks passed. Refusals
+// before dispatch are not this event; a transient failure that was queued for retry is not a
+// failure. The mirror of outbound.delivered.
 interface OutboundFailedPayload {
   channel: 'signal' | 'email' | 'slack' | 'sms';
   /** Same identifier outbound.delivered would have carried. */

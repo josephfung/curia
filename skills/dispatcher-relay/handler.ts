@@ -81,16 +81,16 @@ export class DispatcherRelayHandler implements ToolHandler {
       case 'delivered':
         return { success: true, data: { delivered: true, outboundEventId: outbound.id, to } };
       case 'failed':
-        return { success: false, error: `Not sent: the ${channelId} provider refused the message (${outcome.reason}).` };
+        return { success: false, error: `Not sent on ${channelId}: ${outcome.reason}` };
       case 'blocked':
-        return { success: false, error: 'Not sent: Curia\'s outbound content check blocked the message.' };
+        return { success: false, error: 'Not sent: Curia\'s outbound checks blocked the message.' };
       case 'unconfirmed':
         return {
           success: true,
           data: {
             delivered: false,
             deliveryStatus: 'pending',
-            note: `Handed to the ${channelId} channel, but delivery is not confirmed yet (it may be queued until the channel reconnects). Do not say it was sent.`,
+            note: `No delivery confirmation from ${channelId}: it may be queued, or it may not have gone out. Do not say it was sent.`,
             outboundEventId: outbound.id,
             to,
           },

@@ -23,7 +23,8 @@ import type { ChannelIdentity } from '../contacts/types.js';
 import { isPrincipalIdentity } from '../contacts/principal-recipient.js';
 import { inboundSenderAuthenticated } from '../dispatch/outbound-entry-access.js';
 import type { ActionLogRepo } from './action-log-repo.js';
-import { RESOLVED_BY, type ActionLogRow } from './action-log-types.js';
+import { RESOLVED_BY, approvalLabel, type ActionLogRow } from './action-log-types.js';
+import { RELAY_GATE_C_ACTION } from '../dispatch/relay-gate-c.js';
 import type { ExecutionLayer } from '../skills/execution.js';
 import type { DisclosureDecisionRecorder } from './disclosure-decisions.js';
 import { cardUseRequestIdOf, type CardUseCapability } from '../secrets/card-use-service.js';
@@ -498,6 +499,11 @@ export class ReactionApprovalMapper {
     );
 
     if (!reResult.success) await this.declineCardUse(row, 'expired');
+    // No agent turn reads a reaction's replay, so a relayed reply the provider refused would
+    // reach nobody (#2575). Say so on the channel the principal reacted from.
+    if (!reResult.success && row.toolName === RELAY_GATE_C_ACTION) {
+      await this.sendLine(event, `${approvalLabel(row)} was approved, but the reply did not go out. ${(reResult as { error: string }).error}`);
+    }
 
     try {
       await this.actionLogRepo.insert({

@@ -3846,8 +3846,9 @@ export class OutboundGateway {
   /**
    * Audit a dispatched send the channel's provider refused (#2575), and put a relayed reply's
    * failure in the principal's digest: no turn is waiting on it, so nobody else would say so.
-   * An approved relay is reported by approve-action's own turn instead (dispatcher-relay reads
-   * this event), so it gets no digest item. Never throws: the send has already failed.
+   * An approved relay is reported where it was approved instead (dispatcher-relay reads this
+   * event: approve-action's turn, or the reaction mapper's reply), so it gets no digest item.
+   * Never throws: the send has already failed.
    */
   private async publishFailed(
     payload: {
@@ -3858,7 +3859,8 @@ export class OutboundGateway {
     options: { conversationId?: string; taskEventId?: string; parentEventId?: string; postTurn?: boolean; humanApproved?: boolean } | undefined,
   ): Promise<void> {
     // Provider errors can echo the destination number or address back: scrub before it is stored.
-    const reason = scrubPii(payload.reason ?? 'unknown error');
+    // Capped: it is stored in the audit row and the digest summary as given.
+    const reason = scrubPii(payload.reason ?? 'unknown error').slice(0, 300);
     this.log.warn(
       { channel: payload.channel, recipientId: redactId(payload.recipientId), conversationId: options?.conversationId, reason },
       'outbound-gateway: send failed at the provider',

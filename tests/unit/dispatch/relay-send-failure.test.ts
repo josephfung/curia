@@ -70,7 +70,7 @@ describe('a relayed SMS reply the provider refuses (#2575)', () => {
     // approve-action returns this as reExecutionResult: the coordinator is told it did not go out.
     expect(result.success).toBe(false);
     if (!result.success) {
-      expect(result.error).toMatch(/^Not sent: the sms provider refused the message/);
+      expect(result.error).toMatch(/^Not sent on sms: /);
       expect(result.error).toContain('Mobile-only setting is active');
     }
     expect(published.some((e) => e.type === 'outbound.delivered')).toBe(false);

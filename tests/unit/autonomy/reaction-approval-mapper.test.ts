@@ -368,6 +368,32 @@ describe('ReactionApprovalMapper', () => {
         payload: expect.objectContaining({ decision: 'approve' }),
       }),
     );
+    // Not a relay: no reply-did-not-go-out line.
+    expect(bus.publish).not.toHaveBeenCalledWith('dispatch', expect.objectContaining({ type: 'outbound.message' }));
+  });
+
+  it('tells the principal on the reaction\'s channel when an approved relay was not sent (#2575)', async () => {
+    const row = makeRow({ toolName: 'dispatcher-relay', payload: { channelId: 'sms', to: '+14155551234', body: 'x', conversationId: 'sms:+14155551234' } });
+    actionLogRepo.findPendingByDeliveryMessage.mockResolvedValue(row);
+    executionLayer.invoke.mockResolvedValue({ success: false, error: 'Not sent on sms: Mobile-only setting is active' });
+
+    await mapper.handleReaction(createInboundReaction({
+      conversationId: 'slack:D123',
+      channelId: 'slack',
+      senderId: 'U_CEO',
+      emoji: 'thumbsup',
+      targetMessageId: '1710000000.000100',
+    }));
+
+    expect(bus.publish).toHaveBeenCalledWith('dispatch', expect.objectContaining({
+      type: 'outbound.message',
+      payload: expect.objectContaining({
+        channelId: 'slack',
+        conversationId: 'slack:D123',
+        recipientId: 'U_CEO',
+        content: expect.stringMatching(/was approved, but the reply did not go out\. Not sent on sms: Mobile-only/),
+      }),
+    }));
   });
 
   it('fails closed to deny when an approved row has a null payload', async () => {
