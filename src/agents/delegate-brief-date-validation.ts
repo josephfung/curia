@@ -249,7 +249,11 @@ const LIST_AFTER = new RegExp(String.raw`^\s*(?:,|&|/|and|or)\s*(?:(?:and|or)\s+
 const EVERY_BEFORE = /\bevery\s+(?:other\s+)?$/i;
 /** A verb that aims a sentence at one instance of a recurrence, so its weekday names a day to resolve. */
 const INSTANCE_VERB =
-  /\b(?:cancel(?:l?ing|l?ed)?|skip(?:ping|ped)?|mov(?:e|ing|ed)|reschedul\w+|postpon\w+|shift(?:ing|ed)?|delay\w*|push(?:ing)?|start(?:ing|s)?|begin(?:ning|s)?|from|onto|until|till)\b/i;
+  /\b(?:cancel(?:l?ing|l?ed)?|skip(?:ping|ped)?|mov(?:e|ing|ed)|reschedul\w+|postpon\w+|shift(?:ing|ed)?|delay\w*|push(?:ing)?|start(?:ing|s)?|begin(?:ning|s)?|chang(?:e|ing)|updat(?:e|ing|ed)|edit(?:ing|ed)?|decline|declining|declined|accept(?:ing|ed)?|delet(?:e|ing|ed)|remov(?:e|ing|ed)|book(?:ing|ed)?|from|onto|until|till)\b/i;
+/** "Thursday's weekly 1:1": the weekday picks out one instance. */
+const POSSESSIVE = /^['’]s\b/i;
+/** Wording that picks out one instance of a recurrence, whatever the verb. */
+const INSTANCE_CONTEXT = /\bthis\s+week['’]s\b/i;
 /** Text between two dates that makes them the ends of one range: " through Sunday ". */
 const RANGE_BETWEEN = new RegExp(
   String.raw`^\s*(?:through|thru|to|until|till|-|–|—)\s*(?:(?:${WEEKDAY_ANY})\b\.?,?\s+)?$`,
@@ -365,7 +369,11 @@ export function verifyBriefDatesAgainstClock(task: string, now: DateTime): Clock
     if (!RANGE_BETWEEN.test(task.slice(from.end, to.start)) || to.dt < today) continue;
     // Rounded: a DST change adds or drops an hour between two midnights.
     const gap = Math.round(to.dt.diff(from.dt, 'days').days);
-    for (let d = 0; d <= gap && gap <= 6; d++) addWeekday(from.dt.plus({ days: d }));
+    // Days before today are context, as for a single date.
+    for (let d = 0; d <= gap && gap <= 6; d++) {
+      const day = from.dt.plus({ days: d });
+      if (day >= today) addWeekday(day);
+    }
   }
   for (const match of task.matchAll(ANY_WEEKDAY)) {
     if (pairedAt.has(match.index)) continue;
@@ -377,8 +385,18 @@ export function verifyBriefDatesAgainstClock(task: string, now: DateTime): Clock
     if (RECURRENCE.test(sentence)) {
       const before = task.slice(0, match.index);
       const after = task.slice(match.index + match[0].length);
-      const namesPattern = EVERY_BEFORE.test(before) || LIST_BEFORE.test(before) || LIST_AFTER.test(after);
-      if (namesPattern || (!INSTANCE_VERB.test(sentence) && !MOVE_TARGET_BEFORE.test(before))) continue;
+      // The text before the first weekday of a list ("... to Wednesday or Thursday" -> "... to ").
+      let head = before;
+      for (let m = LIST_BEFORE.exec(head); m; m = LIST_BEFORE.exec(head)) head = head.slice(0, m.index);
+      const inList = head !== before || LIST_AFTER.test(after);
+      const possessive = POSSESSIVE.test(after) || INSTANCE_CONTEXT.test(sentence);
+      if (EVERY_BEFORE.test(head) && !possessive) continue;
+      if (inList) {
+        // A list names the pattern unless it is where the instance moves to or is one week's own.
+        if (!possessive && !MOVE_TARGET_BEFORE.test(head)) continue;
+      } else if (!possessive && !INSTANCE_VERB.test(sentence) && !MOVE_TARGET_BEFORE.test(before)) {
+        continue;
+      }
     }
     return { status: 'unverifiable' };
   }

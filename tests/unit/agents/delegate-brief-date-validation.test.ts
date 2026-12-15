@@ -420,8 +420,20 @@ describe('verifyBriefDatesAgainstClock (#2379)', () => {
     'Set up a weekly sync starting Monday at 9am.',
     'Move the recurring standup to 10am Wednesday.',
     "Move this week's weekly Tuesday 1:1 to 3 PM Thursday.",
+    // A list of weekdays that is where an instance moves to, or one week's own, is not the pattern.
+    'Move the recurring standup to Wednesday or Thursday at 10am.',
+    "Cancel this week's Tuesday and Thursday tutoring (recurring).",
+    'Move the weekly 1:1 to Tuesday and Thursday next week.',
+    // So is a possessive weekday, whatever the verb.
+    "Change Thursday's weekly 1:1 to 3pm.",
+    "Update Thursday's weekly sync to 30 minutes.",
+    "Decline Thursday's weekly 1:1.",
+    "Delete Thursday's recurring standup.",
+    "Accept Tuesday's weekly review.",
     // A past date, or a date merely near another, does not excuse a weekday.
     'Book Friday 2pm; they replied on Oct 30.',
+    // A range that starts in the past excuses only its days from today on.
+    'Review Oct 26 through Nov 1, and book Monday at 2pm.',
     'The kickoff was Monday, December 7, and approval came Friday, December 11. Move the review to Thursday at 2 PM.',
     'Book Wednesday at 2pm; see the notes from Nov 2 and Nov 6.',
   ])('leaves a weekday no stated date or recurrence covers to date-resolve: %s', (task) => {
