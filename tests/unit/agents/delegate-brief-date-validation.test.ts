@@ -214,7 +214,7 @@ describe('validateDelegateBriefDates', () => {
     });
     expect(result.ok).toBe(false);
     if (result.ok) throw new Error('expected validation failure');
-    expect(result.error).toMatch(/must include a date date-resolve produced/i);
+    expect(result.error).toMatch(/Brief not sent: the calendar specialist was not asked.*must include a date date-resolve produced/i);
   });
 
   it('rejects relative calendar asks that skip date-resolve', () => {
@@ -225,7 +225,7 @@ describe('validateDelegateBriefDates', () => {
     });
     expect(result.ok).toBe(false);
     if (result.ok) throw new Error('expected validation failure');
-    expect(result.error).toMatch(/requires date-resolve first/i);
+    expect(result.error).toMatch(/Brief not sent: the calendar specialist was not asked.*names a day .* without its date/i);
   });
 
   it('allows non-calendar delegations without date-resolve', () => {
@@ -389,6 +389,78 @@ describe('verifyBriefDatesAgainstClock (#2379)', () => {
       ok: true,
       task: 'What is on my calendar tomorrow?\n\n(Dates: tomorrow is Sunday, November 1, 2026.)',
     });
+  });
+
+  // A weekday that names a recurrence, or points back at a date the brief already
+  // states, needs no date-resolve round. These are the phrasings prod refused (#2922).
+  it.each([
+    'Mark the tutoring events (Tue and Thu 4:30 PM, recurring) as free. Say whether it changed the series or just the Tuesday instance.',
+    'Remove the rule that treats the Tuesday and Thursday tutoring events (4:30-5:30 PM, recurring) as non-blocking.',
+    'Read the calendar for tomorrow, Sunday 2026-11-01. Date+weekday: verify Sunday.',
+    'Read the calendar for today, Saturday October 31, 2026. Note that Saturday means no school run.',
+    'Check the calendar for Thursday Nov 5 10:00 AM, then report the current Thursday event details.',
+    'Read the week Monday Nov 2 through Sunday Nov 8, 2026, and flag Tuesday 4:30 PM events.',
+  ])('verifies a recurring or back-referenced weekday: %s', (task) => {
+    expect(verifyBriefDatesAgainstClock(task, now)).toMatchObject({ status: 'verified', task });
+  });
+
+  it.each([
+    'Hold next Tuesday at 2pm, and confirm Friday, November 6, 2026 is clear.',
+    // A stated date excuses only a weekday that is its own weekday (Oct 28 is a Wednesday).
+    'Book Friday 2pm; they replied on Oct 28.',
+    'Move standup to Tuesday at 3pm, November 4.',
+    // A recurrence excuses weekdays in its own sentence, not a one-off elsewhere.
+    'Find time Thursday for a call. Note: the Monday standup is recurring.',
+    // Nor the day one instance moves to.
+    "Move this week's instance of the weekly Tuesday 1:1 to Thursday at 3pm.",
+    'Reschedule the recurring standup to Wednesday at 10am.',
+  ])('leaves a weekday no stated date or recurrence covers to date-resolve: %s', (task) => {
+    expect(verifyBriefDatesAgainstClock(task, now)).toEqual({ status: 'unverifiable' });
+  });
+
+  it.each([
+    // November 4, 2026 is a Wednesday; a bracketed date is paired with its weekday too.
+    ['Move standup to Tuesday (Nov 4, 2026) at 3pm.', /Tuesday for November 4, 2026, which is a Wednesday/],
+    // Today is Saturday, October 31. date-resolve gives Friday, November 6 for "next
+    // Friday" and this ISO week's Friday, October 30, for "this Friday".
+    ['Hold next Friday, November 13, 2026 at 2pm.', /next Friday is November 13, 2026, but next Friday is Friday, November 6/],
+    ['Hold this Friday, November 6, 2026 at 2pm.', /this Friday is November 6, 2026, but this Friday is Friday, October 30/],
+  ])('rejects a wrong date beside a weekday: %s', (task, error) => {
+    const result = verifyBriefDatesAgainstClock(task, now);
+    expect(result.status).toBe('contradicted');
+    if (result.status !== 'contradicted') return;
+    expect(result.error).toMatch(error);
+  });
+
+  it('accepts "next <weekday>" beside the date date-resolve gives', () => {
+    const task = 'Hold next Tuesday (November 3, 2026) at 2pm.';
+    expect(verifyBriefDatesAgainstClock(task, now)).toMatchObject({ status: 'verified', task });
+  });
+
+  it.each([
+    'Book Friday at 3pm and send an invite to each attendee.',
+    'Book Friday at 3pm and invite every attendee.',
+  ])('does not read a one-off weekday as a recurrence: %s', (task) => {
+    expect(verifyBriefDatesAgainstClock(task, now)).toEqual({ status: 'unverifiable' });
+  });
+
+  it('still catches a wrong weekday in a brief about a recurring event', () => {
+    // November 4, 2026 is a Wednesday.
+    const result = verifyBriefDatesAgainstClock(
+      'Every Tuesday standup: move the one on Tuesday, November 4, 2026 to 3pm.',
+      now,
+    );
+    expect(result.status).toBe('contradicted');
+  });
+
+  it('accepts the recurring brief through validateDelegateBriefDates', () => {
+    const result = validateDelegateBriefDates({
+      agent: 'calendar',
+      task: 'Remove the rule that treats the Tuesday and Thursday tutoring events (recurring) as non-blocking.',
+      priorDateResolves: [],
+      now,
+    });
+    expect(result).toEqual({ ok: true });
   });
 
   it('still refuses without the clock (no office timezone)', () => {
