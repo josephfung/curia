@@ -2701,6 +2701,9 @@ async function main(): Promise<void> {
         // onboarding the principal spoke on 'voice' (#2862). The context is created later
         // (it needs the task repo), so the closure reads it at call time.
         onPrincipalTurn: async (now) => { await onboardingTurnContextForVoice?.recordTurn(now, 'voice'); },
+        // The dispatcher skips voice before it registers relayed sign-in codes (#2017); the
+        // dispatcher is built later, so the closure reads it at call time.
+        trackSpokenCodes: (utterance, conversationId) => dispatcher.trackSpokenCodes(utterance, conversationId),
         bus,
         logger,
         sessionStore: voiceSessionStore,
@@ -4053,7 +4056,12 @@ async function main(): Promise<void> {
           });
           // The call's action record (#2922), as a text turn builds it (#2914): from the
           // input with tracked sign-in codes scrubbed, since only the execution layer's copy was (#2017).
-          const actionLine = turnActionLine(call.name, verificationRuntime.tracker.scrubDeep(call.input), result) ?? undefined;
+          // A hand-off result the execution layer's size cap collapsed to a truncated string has lost
+          // its status and its action lines: record it as still running, never as done.
+          const recorded = call.name === 'async-offramp' && result.success && typeof result.data === 'string'
+            ? { success: true, data: { accepted: true, mode: 'now', still_working: true } }
+            : result;
+          const actionLine = turnActionLine(call.name, verificationRuntime.tracker.scrubDeep(call.input), recorded) ?? undefined;
           if (result.success) {
             const data = result.data;
             try {

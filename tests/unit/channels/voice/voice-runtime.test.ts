@@ -368,6 +368,7 @@ function makeRuntime(overrides: {
   bargeInSpeechStartMinDbfs?: number;
   readPriorities?: () => Promise<string | null>;
   onPrincipalTurn?: (now: Date) => Promise<void>;
+  trackSpokenCodes?: (utterance: string, conversationId: string) => Promise<void>;
 }) {
   const bus = new EventBus(logger);
   const events: BusEvent[] = [];
@@ -406,6 +407,7 @@ function makeRuntime(overrides: {
     bargeInSpeechStartMinDbfs: overrides.bargeInSpeechStartMinDbfs,
     readPriorities: overrides.readPriorities,
     onPrincipalTurn: overrides.onPrincipalTurn,
+    trackSpokenCodes: overrides.trackSpokenCodes,
   });
   if (overrides.bridge) runtime.configureTools(overrides.bridge);
   return { runtime, bus, events, stt, transport, tts, store };
@@ -3538,6 +3540,83 @@ describe('VoiceRuntime turn-taking: hold, join, coalesce (#2240)', () => {
       { role: 'assistant', content: LLM_FAILURE_TURN_CONTENT },
     ]);
     expect(endedTurnStats(events)).toEqual({ utterances: 1, turns: 1, bargeInCancels: 1, joinedUtterances: 0, unbackedCompletionClaims: 0 });
+  });
+
+  it('writes an utterance the turn took off the queue when the caller hangs up during the history read', async () => {
+    const { wm, reads } = gatedHistoryMemory();
+    const llm = new FakeStreamProvider([replyScript('Never spoken.')]);
+    const { runtime, stt } = makeRuntime({
+      llm,
+      tts: new SlowTtsProvider(2, 1),
+      workingMemory: wm,
+      historyReadTimeoutMs: GATED_READ_TIMEOUT_MS,
+    });
+    await start(runtime, 'inflight-hangup');
+
+    stt.emit({ text: 'send Dana the deck after we hang up', isFinal: true, speechFinal: true });
+    await until(() => expect(reads.calls).toBe(1));
+    const ended = runtime.endSession('inflight-hangup', 'test');
+    reads.open();
+    await ended;
+    await runtime.awaitIdle('inflight-hangup');
+
+    expect(llm.seenMessages).toHaveLength(0);
+    const stored = await wm.getHistory('voice:inflight-hangup', 'coordinator', { raw: true });
+    expect(stored).toEqual([{ role: 'user', content: 'send Dana the deck after we hang up' }]);
+  });
+
+  it('registers spoken sign-in codes of a principal before each store: the turn, and the hang-up write', async () => {
+    const { wm, reads } = gatedHistoryMemory();
+    const order: string[] = [];
+    const addTurn = wm.addTurn.bind(wm);
+    vi.spyOn(wm, 'addTurn').mockImplementation(async (...args: Parameters<typeof addTurn>) => {
+      order.push(`store:${args[2].content}`);
+      return addTurn(...args);
+    });
+    const trackSpokenCodes = vi.fn(async (utterance: string) => {
+      order.push(`track:${utterance}`);
+    });
+    const llm = new FakeStreamProvider([replyScript('Thanks.')]);
+    const { runtime, stt } = makeRuntime({
+      llm,
+      tts: new SlowTtsProvider(2, 1),
+      workingMemory: wm,
+      historyReadTimeoutMs: GATED_READ_TIMEOUT_MS,
+      trackSpokenCodes,
+    });
+    await start(runtime, 'spoken-code');
+
+    reads.open();
+    stt.emit({ text: 'the code is 482913', isFinal: true, speechFinal: true });
+    await runtime.awaitIdle('spoken-code');
+    stt.emit({ text: 'and it is 771205 now', isFinal: false, speechFinal: false });
+    stt.emit({ text: 'and it is 771205 now', isFinal: true, speechFinal: false });
+    await runtime.endSession('spoken-code', 'test');
+
+    expect(trackSpokenCodes).toHaveBeenCalledWith('the code is 482913', 'voice:spoken-code');
+    expect(order.indexOf('track:the code is 482913')).toBeLessThan(order.indexOf('store:the code is 482913'));
+    expect(order.indexOf('track:and it is 771205 now')).toBeGreaterThanOrEqual(0);
+    expect(order.indexOf('track:and it is 771205 now')).toBeLessThan(order.indexOf('store:and it is 771205 now'));
+  });
+
+  it('does not track codes spoken by a non-principal caller', async () => {
+    const trackSpokenCodes = vi.fn(async () => {});
+    const llm = new FakeStreamProvider([replyScript('Hi.')]);
+    const { runtime, stt } = makeRuntime({
+      llm, tts: new SlowTtsProvider(2, 1), workingMemory: WorkingMemory.createInMemory(), trackSpokenCodes,
+    });
+    await runtime.startSession({
+      sessionId: 'partner-code',
+      conversationId: 'voice:partner-code',
+      roomName: 'voice-partner-code',
+      agentToken: 'tok',
+      caller: partnerCaller(),
+      openingGreeting: false,
+    });
+    stt.emit({ text: 'the code is 482913', isFinal: true, speechFinal: true });
+    await runtime.awaitIdle('partner-code');
+    await runtime.endSession('partner-code', 'test');
+    expect(trackSpokenCodes).not.toHaveBeenCalled();
   });
 
   it('pairs the carried-over part when the join would exceed maxUtteranceBytes', async () => {

@@ -589,6 +589,13 @@ export interface VoiceRuntimeConfig {
    * latency; a failure is logged and never reaches the call.
    */
   onPrincipalTurn?: (now: Date) => Promise<void>;
+  /**
+   * Called with each finalized utterance of a principal (liveTurn) caller before it is stored,
+   * so a sign-in code read aloud is registered with the verification tracker and scrubbed from
+   * the call's derived documents (#2017). Voice never reaches the dispatcher's own
+   * registration. A failure is logged and never reaches the call.
+   */
+  trackSpokenCodes?: (utterance: string, conversationId: string) => Promise<void>;
 }
 
 /** A spoken turn's tool result. `content` goes to the model; `actionLine` never does. */
@@ -740,6 +747,11 @@ interface ActiveSession {
   markedActive: boolean;
   /** Final transcript text of the utterance still being spoken (or held). */
   pendingFinalText: string;
+  /**
+   * The utterance a turn has taken off the queue but not yet written to working memory.
+   * Hang-up in that window (the history read) would otherwise lose it: teardown writes it.
+   */
+  inFlightUtterance: string;
   /** The last final fragment appended into `pendingFinalText`, so a second pass can replace it. */
   lastFinalFragment: string;
   /** End-of-speech signals with words that `pendingFinalText` spans. */
@@ -1003,6 +1015,7 @@ export class VoiceRuntime {
         ttsActive: false,
         markedActive: false,
         pendingFinalText: '',
+        inFlightUtterance: '',
         lastFinalFragment: '',
         pendingFragments: 0,
         wordsSinceEndOfSpeech: false,
@@ -1693,6 +1706,7 @@ export class VoiceRuntime {
     if (!this.config.workingMemory) return;
     const stored = sanitizeOutput(utterance);
     if (stored.length === 0) return;
+    await this.trackSpokenCodes(session, utterance);
     try {
       await this.config.workingMemory.addTurn(session.conversationId, VOICE_HISTORY_AGENT_ID, {
         role: 'user',
@@ -2708,6 +2722,20 @@ export class VoiceRuntime {
     }
   }
 
+  /** Register sign-in codes in a principal's finalized speech (config.trackSpokenCodes). Never throws. */
+  private async trackSpokenCodes(session: ActiveSession, utterance: string): Promise<void> {
+    const track = this.config.trackSpokenCodes;
+    if (!track || !session.caller.liveTurn) return;
+    try {
+      await track(utterance, session.conversationId);
+    } catch (err) {
+      this.log.warn(
+        { sessionId: session.sessionId, err },
+        'voice sign-in code tracking failed — a code spoken on this call may not be scrubbed from its documents',
+      );
+    }
+  }
+
   /** Tell the host a principal spoke (config.onPrincipalTurn). Never awaited, never throws. */
   private notifyPrincipalTurn(session: ActiveSession): void {
     const notify = this.config.onPrincipalTurn;
@@ -2734,11 +2762,14 @@ export class VoiceRuntime {
     session.llmActive = true;
     const turnGap: TurnGap = speculation?.turnGap ?? { timing, startedAt: Date.now() };
     let carried = false;
+    // A speculative turn's words are still in the hold, which teardown already keeps.
+    if (!speculation) session.inFlightUtterance = utterance;
     try {
       await this.runUserTurnBody(session, utterance, fragments, controller, turnGap, () => {
         carried = true;
       }, speculation);
     } finally {
+      if (!speculation) session.inFlightUtterance = '';
       this.clearTurnState(session, controller);
       // An abandoned speculative turn reached no outcome: its words are still
       // held, and the turn that answers them counts them.
@@ -2800,6 +2831,7 @@ export class VoiceRuntime {
 
     const persistUserTurn = async (): Promise<void> => {
       storedUserContent = sanitizeOutput(heard);
+      await this.trackSpokenCodes(session, heard);
       // Persist user turn to working_memory so console history can show it.
       if (this.config.workingMemory) {
         try {
@@ -2845,6 +2877,8 @@ export class VoiceRuntime {
       });
     } else {
       if (session.ending) return;
+      // Written here from now on, not by teardown (same tick as the check: no await between).
+      session.inFlightUtterance = '';
       await persistUserTurn();
     }
 
@@ -3100,7 +3134,14 @@ export class VoiceRuntime {
     // with no reply.
     // Words the STT finalized but the turn hold has not queued yet belong with it: a
     // hang-up inside the hold must not lose an after-call instruction (#2922).
-    const queued = joinUtterances(session.queuedUtterance.trim(), session.pendingFinalText.trim());
+    // A turn that took its words off the queue and has not stored them yet (it is still
+    // reading history) sees `ending` and returns without writing: teardown writes them.
+    const inFlight = session.inFlightUtterance.trim();
+    session.inFlightUtterance = '';
+    const queued = joinUtterances(
+      inFlight,
+      joinUtterances(session.queuedUtterance.trim(), session.pendingFinalText.trim()),
+    );
     session.queuedUtterance = '';
     session.pendingFinalText = '';
     session.lastFinalFragment = '';

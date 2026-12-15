@@ -107,10 +107,24 @@ function buildHarness(opts: {
     }));
   };
 
-  return { tasks, registeredAtTask, outbound, send, respond, tracker, registerSpy, listActive, warnSpy };
+  return { dispatcher, tasks, registeredAtTask, outbound, send, respond, tracker, registerSpy, listActive, warnSpy };
 }
 
 describe('Dispatcher — principal-relayed sign-in codes (#2017)', () => {
+  it('trackSpokenCodes registers a code read aloud on a voice call, 6-8 and 4-5 character shapes alike', async () => {
+    const { dispatcher, tracker } = buildHarness({ active: [verificationRow('v-1', 'sms')] });
+    await dispatcher.trackSpokenCodes('okay the code is 482 913', 'voice:s1');
+    await dispatcher.trackSpokenCodes('4821', 'voice:s1');
+
+    expect(tracker.scrubDeep({ line: 'typed 482913 then 4821' })).toEqual({ line: 'typed [sign-in code] then [sign-in code]' });
+  });
+
+  it('trackSpokenCodes with no open verification registers nothing', async () => {
+    const { dispatcher, tracker } = buildHarness({ active: [] });
+    await dispatcher.trackSpokenCodes('the code is 482913', 'voice:s1');
+    expect(tracker.size()).toBe(0);
+  });
+
   it("principal Signal \"it's 482 913\" with a pending sms verification registers 482913", async () => {
     const { send, tasks, tracker, registerSpy } = buildHarness({ active: [verificationRow('v-1', 'sms')] });
     await send("it's 482 913");
