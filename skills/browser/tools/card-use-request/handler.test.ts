@@ -33,7 +33,7 @@ function setup(opts: { card?: boolean; priors?: PriorCardPurchase[]; principalTi
     logger: createSilentLogger(),
     ...(opts.principalTimezone ? { principalTimezone: () => opts.principalTimezone! } : {}),
   });
-  const ctx =(input: Record<string, unknown>): ToolContext => ({
+  const ctx = (input: Record<string, unknown>): ToolContext => ({
     input,
     log: createSilentLogger(),
     cardUse: service,
