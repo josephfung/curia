@@ -1,6 +1,7 @@
 import type { Pool } from 'pg';
 import type { AgendaSnapshot, SessionAgendaLoad } from '../../meetings/types.js';
 import { AGENDA_SENSITIVITIES, AGENDA_SOURCES, TOPIC_COVERAGE } from '../../meetings/types.js';
+import { isUuid } from '../../util/uuid.js';
 
 export type VoiceSessionStatus = 'starting' | 'active' | 'ended' | 'failed';
 
@@ -313,13 +314,11 @@ export function isPrincipalCall(record: VoiceSessionRecord): boolean {
   return record.metadata.principalCall === true;
 }
 
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 /** The session this call continues (#2922): the principal rang back within the window. */
 export function sessionContinues(record: VoiceSessionRecord): string | null {
   const raw = record.metadata.continues;
   // Rows from before #2922 may carry a client-supplied `continues`; only a session id counts.
-  return typeof raw === 'string' && UUID_PATTERN.test(raw) ? raw : null;
+  return isUuid(raw) ? raw : null;
 }
 
 /** Read `metadata.actions` (#2922): the call's action lines, oldest first. No log. */
