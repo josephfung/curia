@@ -178,6 +178,8 @@ pinned_skills:
   # Instructions only (#2765): meeting moves, running late, make room, booking pages,
   # requests for the principal's time. Listed; the model loads it and one reference file.
   - scheduling
+  # Plays (#2875): set up, suggest and stop. Listed so a reply to a suggestion finds it.
+  - play-suggestions
   # Always-on tool pins from usage (#2764 §9): survive when skill pins list-only.
   - task-list
   - memory-query

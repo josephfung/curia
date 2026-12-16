@@ -144,7 +144,10 @@ const AGENT_BUDGETS: AgentBudget[] = [
   // coordinator (rem): prompt 2,021; tools 9,661 B / 10; skill list 881.
   // #2765: the scheduling skill's description names each kind of request it covers, since the
   // coordinator now loads it itself (no trigger pre-load): skill list 956, 983 with the line above.
-  { agent: 'coordinator', alwaysOnPromptTokens: 2_100, localToolDefinitionBytes: 10_000, skillListTokens: 1_010, allowMcpPins: true, rosterTokens: 500 },
+  // #2875: play-suggestions listed, so a live reply to a suggestion ("yes", "stop") finds it; a
+  // wake can't record the standing preference "stop" needs. Skill list 1,032; the maintainer
+  // approved raising the budget by that delta.
+  { agent: 'coordinator', alwaysOnPromptTokens: 2_100, localToolDefinitionBytes: 10_000, skillListTokens: 1_035, allowMcpPins: true, rosterTokens: 500 },
   // calendar: prompt 5,652; tools 30,207 B / 21; skill list 85.
   // Tools raised for #2833: config-store-write (396 B) enforces the write's required fields
   // in its schema, the top rung of ADR-046, and calendar needs it for the holds toggle.

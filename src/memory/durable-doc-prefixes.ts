@@ -4,7 +4,9 @@
 // archiveProjectWorkspaceDocs archives every live doc carrying that task_id.
 // A prefix in this list is durable workspace state: no task stamp, and project
 // archival leaves it alone. `/shared/` holds documents agents declare in
-// `pinned_context` (#2338); `/meetings/` is the agendas and minutes store (#2322).
+// `pinned_context` (#2338); `/meetings/` is the agendas and minutes store (#2322);
+// `/curia/` holds Curia's own long-lived records, such as the plays history (#2875). Unlike
+// `/shared/`, nothing under `/curia/` is pinned, so any agent may write there.
 
 import { normalizeDocPath } from './okf.js';
 
@@ -12,7 +14,7 @@ import { normalizeDocPath } from './okf.js';
 export const SHARED_DOC_PREFIX = '/shared/';
 
 /** Path prefixes (leading slash, trailing slash) that outlive any one task. */
-export const DURABLE_DOC_PREFIXES: readonly string[] = [SHARED_DOC_PREFIX, '/meetings/'];
+export const DURABLE_DOC_PREFIXES: readonly string[] = [SHARED_DOC_PREFIX, '/meetings/', '/curia/'];
 
 /** True when `path` is under a durable prefix. Normalizes before comparing. */
 export function isDurableDocPath(path: string): boolean {

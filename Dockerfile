@@ -463,6 +463,8 @@ COPY --chown=curia:curia --from=build /app/apps/antfarm/assets-licensed ./apps/a
 COPY --chown=curia:curia agents/ ./agents/
 COPY --chown=curia:curia skills/ ./skills/
 COPY --chown=curia:curia config/ ./config/
+# The playbook (#2875): the plays-catalog tool reads plays/*.md from /app/plays.
+COPY --chown=curia:curia plays/ ./plays/
 # JSON Schemas consumed by src/startup/validator.ts at boot. tsup bundles every
 # source file into a single dist/index.js, so the file-relative path that used
 # to compute schemasDir from `import.meta.dirname` would land at /schemas in
