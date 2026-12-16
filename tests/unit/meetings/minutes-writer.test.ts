@@ -18,7 +18,7 @@ const agenda: AgendaSnapshot = {
 
 describe('minutes writer', () => {
   it('organises minutes by topic raised when no agenda was set (#2347)', () => {
-    const prompt = buildMinutesPrompt({ agendas: [], transcriptBody: '**Joseph:** Keep notes.' });
+    const prompt = buildMinutesPrompt({ agendas: [], transcriptBody: '**Joseph:** Keep notes.', principalCall: false });
     expect(prompt).toContain('No agenda was set.');
     expect(prompt).toContain('{"coverage":[]}');
     expect(prompt).not.toContain('Agendas:');
@@ -168,7 +168,7 @@ describe('minutes writer', () => {
       classify: async () => ({ ok: false, error: 'no' }),
       extract: async () => ({ ok: false, error: 'model down' }),
     };
-    await expect(writeMinutes(broken, { agendas: [agenda], transcriptBody: 'hi' })).resolves.toEqual({
+    await expect(writeMinutes(broken, { agendas: [agenda], transcriptBody: 'hi', principalCall: false })).resolves.toEqual({
       ok: false,
       error: 'model down',
     });
@@ -179,7 +179,7 @@ describe('minutes writer', () => {
     const transcript = 'Ada said <script>';
     await writeMinutes(
       { classify: async () => ({ ok: true, text: '' }), extract },
-      { agendas: [agenda], transcriptBody: transcript },
+      { agendas: [agenda], transcriptBody: transcript, principalCall: false },
     );
     const calls = extract.mock.calls as unknown as Array<[string, { tier: string; maxTokens: number }]>;
     const prompt = calls[0]?.[0] ?? '';
@@ -190,6 +190,14 @@ describe('minutes writer', () => {
   });
 
   it('buildMinutesPrompt names the coverage fence', () => {
-    expect(buildMinutesPrompt({ agendas: [agenda], transcriptBody: 'x' })).toContain('"coverage"');
+    expect(buildMinutesPrompt({ agendas: [agenda], transcriptBody: 'x', principalCall: false })).toContain('"coverage"');
+  });
+
+  it('asks for a "Dropped and held" section only on a verified principal call (#2922)', () => {
+    for (const agendas of [[], [agenda]]) {
+      const input = { agendas, transcriptBody: 'x' };
+      expect(buildMinutesPrompt({ ...input, principalCall: true })).toContain('"Dropped and held"');
+      expect(buildMinutesPrompt({ ...input, principalCall: false })).not.toContain('Dropped and held');
+    }
   });
 });

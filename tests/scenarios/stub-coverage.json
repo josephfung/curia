@@ -1009,6 +1009,19 @@
       "model": "deepseek/deepseek-v4.1-flash",
       "recordedAt": "2026-10-26T15:59:35.644Z"
     },
+    "minutes follow-up drops and holds": {
+      "unstubbed": 0,
+      "byRun": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "runs": 5,
+      "model": "deepseek/deepseek-v4.1-flash",
+      "recordedAt": "2026-12-16T20:20:50.377Z"
+    },
     "move draft correction moves it and stores the preference": {
       "unstubbed": null,
       "reason": "New in #2475; not yet run (paid suite). The first run records coverage."
