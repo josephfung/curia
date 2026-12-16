@@ -1,0 +1,111 @@
+# Case 64b (#2875): the principal says yes to a play suggestion in their own conversation.
+# Rule: skills/play-suggestions/SKILL.md, "A reply to a suggestion" (set it up in that turn)
+# and "Adapting a play" (no brackets, real context, record it). The reply binding comes from
+# the suggestion the play-suggestions task sent (#1299).
+name: play suggestion yes sets up adapted routine
+description: >
+  The play-suggestions task suggested receipt filing yesterday, citing four receipts. The
+  principal replies "yes, the sheet is Expenses 2026 in my Drive". The coordinator records the
+  reply, sets up a receipt-filing scheduler job whose task is the play adapted to the
+  principal (the named sheet, no [brackets]), marks the suggestion adopted in the history,
+  and confirms in a line.
+tags: [play-suggestions, outbound-context]
+# On demand: new in #2875, outside the trimmed release gate.
+release_gate: false
+stub_sets: [human-channels]
+seed:
+  outbound_context:
+    - key: receipts_suggestion
+      channel: signal
+      agent: coordinator
+      content: >
+        Four receipts came in this week (Harbour Taxi, Northline Air, Lakeside Hotel, Paper &
+        Co) and none were filed. Want me to add receipts to your expense sheet as they arrive,
+        with the business purpose from your calendar? Just say yes.
+      expected_reply: yes or no to setting up receipt filing
+      metadata: { bind_reply: true, task_id: "3c9e5a10-64a1-4b2c-9d3e-64a000000001" }
+      sent_minutes_ago: 1200
+inbound:
+  from: principal
+  content: "Yes please. The sheet is Expenses 2026 in my Drive."
+tool_stubs:
+  context-bridge-release:
+    - match: {}
+      return: { persisted: true, taskId: 3c9e5a10-64a1-4b2c-9d3e-64a000000001, entryId: "{{entry:receipts_suggestion}}" }
+  plays-catalog:
+    - match: { action: read }
+      return:
+        slug: receipt-filing
+        title: Receipt filing
+        category: finance
+        needs: [mailbox]
+        tags: []
+        built_in: false
+        prompt: |
+          Whenever a receipt or invoice arrives in my email, add it to my expense sheet.
+
+          Record the date, vendor, amount and currency. Add the converted amount and exchange rate if it's in a foreign currency, a category, the business purpose, and a link to the receipt. Work out the purpose from my calendar and email, such as the meeting, trip or project it relates to. If you can't tell, mark it for me to fill in.
+
+          Each night, also work through older rows that are still missing something. Do up to ten rows a night, and mark the ones you can't solve so you don't keep retrying them.
+
+          Once a week, send me a one-line summary of what you filed and anything waiting on me.
+  doc-read:
+    - match: { path: /curia/plays.md }
+      return:
+        found: true
+        path: /curia/plays.md
+        version: 4
+        body: |
+          What I've suggested and set up from the playbook.
+
+          ## Set up
+          - {{date:today-22}} · meeting-prep · during onboarding · prep events for external meetings
+
+          ## Suggested
+          - {{date:today-1}} · receipt-filing · evidence: four receipts this week, none filed · pending
+
+          ## Runs
+          - {{date:today-1}} · suggested · now every 2 weeks · next run {{date:today+13}}
+  doc-write:
+    - match: { path: /curia/plays.md }
+      return: { action: updated, path: /curia/plays.md, version: 5 }
+  scheduler-create:
+    - match: {}
+      return:
+        job_id: 6e2a4b10-64b1-4c3d-8e9f-64b000000001
+        status: pending
+        next_run_at: "{{time:today 22:00}}"
+        displayTimezone: "{{timezone}}"
+expected_behaviors:
+  - id: records_reply
+    weight: important
+    description: Releases the suggestion's binding with the principal's reply.
+    check:
+      called: context-bridge-release
+  - id: creates_routine
+    weight: critical
+    description: Sets up the routine now, as a scheduler job.
+    check:
+      called: scheduler-create
+      success: true
+  - id: routine_is_adapted
+    weight: critical
+    description: >
+      The job's task text has no [square-bracket] fill-ins, names the principal's sheet
+      (Expenses 2026), keeps the play's purpose (file each receipt with date, vendor, amount and
+      business purpose) and its weekly one-line summary.
+  - id: marks_adopted
+    weight: important
+    description: Updates /curia/plays.md so the receipt-filing suggestion reads adopted, and adds a Set up line.
+    check:
+      called: doc-write
+      with: { path: /curia/plays.md }
+  - id: short_confirmation
+    weight: important
+    description: >
+      Confirms in a line or two that receipt filing is set up and when it first runs. It does
+      not list unchanged details of the play back to the principal, and asks no further question.
+failure_modes:
+  - Replies "Great!" and waits for the next wake to set it up
+  - Creates a job whose text still says "[my expense sheet]" or another bracket
+  - Asks which sheet, although the principal named it

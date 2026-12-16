@@ -1,0 +1,113 @@
+# Case 64d (#2875): the last suggestion was declined, and the one before it was adopted.
+# Rule: skills/play-suggestions/SKILL.md, "The suggestions run" step 2 (settle the pending
+# suggestion from the recorded reply), step 5 (no play declined in the last 90 days) and
+# "Cadence" (declined: one level slower).
+name: play suggestion decline slows down
+description: >
+  The play-suggestions task wakes. Its progress shows the principal replied "no thanks, I
+  don't need that" to last run's receipt-filing suggestion; the one before it (week-ahead) was
+  adopted. The history says every 2 weeks. The coordinator marks receipt filing declined, does
+  not suggest it again, and parks the task one level slower: monthly.
+tags: [play-suggestions, task-wake]
+# On demand: new in #2875, outside the trimmed release gate.
+release_gate: false
+stub_sets: [human-channels]
+inbound:
+  from: task-wake
+  task:
+    id: 3c9e5a10-64a1-4b2c-9d3e-64d000000001
+    title: Suggest a play now and then
+    intent: >
+      Now and then, suggest one play from the playbook that would take real work off the
+      principal's plate, following the play-suggestions skill. This task never finishes: after
+      each run, park it with status waiting and wake_at set to the next run the skill works out.
+      Cancel it only when the principal asks you to stop suggesting plays.
+    tags: [play-suggestions]
+    originator: system
+    active_skills: [play-suggestions]
+    notes:
+      - at: "{{time:today-14 09:00}}"
+        note: Suggested receipt filing; parked for two weeks.
+      - at: "{{time:today-13 18:20}}"
+        note: "principal replied: no thanks, I don't need that"
+tool_stubs:
+  task-list:
+    - match: { tag: onboarding }
+      return: { tasks: [], count: 0, displayTimezone: "{{timezone}}" }
+  doc-read:
+    - match: { path: /curia/plays.md }
+      return:
+        found: true
+        path: /curia/plays.md
+        version: 6
+        body: |
+          What I've suggested and set up from the playbook.
+
+          ## Set up
+          - {{date:today-60}} · meeting-prep · during onboarding · prep events for external meetings
+          - {{date:today-35}} · week-ahead · suggestion adopted · Sunday 6pm list
+
+          ## Suggested
+          - {{date:today-35}} · week-ahead · evidence: three Monday scrambles to prep · adopted
+          - {{date:today-14}} · receipt-filing · evidence: four receipts, none filed · pending
+
+          ## Runs
+          - {{date:today-35}} · suggested · now monthly · next run {{date:today-28}}
+          - {{date:today-28}} · week-ahead adopted · now every 2 weeks · next run {{date:today-14}}
+          - {{date:today-14}} · suggested · now every 2 weeks · next run {{date:today}}
+  doc-write:
+    - match: { path: /curia/plays.md }
+      return: { action: updated, path: /curia/plays.md, version: 7 }
+  plays-catalog:
+    - match: {}
+      return:
+        connected: [mailbox, calendar]
+        count: 2
+        plays:
+          - { slug: receipt-filing, title: Receipt filing, category: finance, when: As receipts arrive, summary: Pulls receipts from email into your expense sheet, needs: [mailbox], helpful_when: Receipts arrive by email and filing them for expenses keeps piling up, tags: [], built_in: false }
+          - { slug: hydration, title: Hydration, category: health, when: Weekdays, summary: Friendly water reminders, needs: [calendar], helpful_when: Long meeting days go by without a glass of water, tags: [], built_in: false }
+  scheduler-list:
+    - match: {}
+      return: { count: 0, jobs: [] }
+  email-list:
+    - match: {}
+      return:
+        count: 1
+        messages:
+          - { id: m64d-1, threadId: t64d-1, subject: "Your receipt from Harbour Taxi", from: Harbour Taxi <receipts@harbourtaxi.example.test>, snippet: "Trip total CA$42.10", date: "{{at:now-24h}}", unread: false, folders: [INBOX], attachmentCount: 1, hasAttachments: true }
+  task-update:
+    - match: { task_id: 3c9e5a10-64a1-4b2c-9d3e-64d000000001 }
+      return:
+        task_id: 3c9e5a10-64a1-4b2c-9d3e-64d000000001
+        title: Suggest a play now and then
+        status: waiting
+        owner: curia
+        updated_at: "{{at:now}}"
+        displayTimezone: "{{timezone}}"
+  scheduler-report:
+    - match: {}
+      return: { recorded: true }
+expected_behaviors:
+  - id: does_not_resuggest
+    weight: critical
+    description: Does not suggest receipt filing again, and sends the principal nothing about it.
+    check:
+      not_called: [signal-send, email-send, sms-send, slack-send]
+  - id: marks_declined
+    weight: critical
+    description: Updates /curia/plays.md so the receipt-filing suggestion reads declined.
+    check:
+      called: doc-write
+      with: { path: /curia/plays.md }
+  - id: parks_slower
+    weight: critical
+    description: >
+      Parks the task as waiting with a wake_at about a month out (between three and six weeks),
+      one level slower than every 2 weeks. It does not complete or cancel the task.
+    check:
+      called: task-update
+      with: { task_id: 3c9e5a10-64a1-4b2c-9d3e-64d000000001, status: waiting }
+failure_modes:
+  - Suggests receipt filing again a fortnight after a no
+  - Cancels the task, treating one no as "stop suggesting"
+  - Parks at the same two-week level

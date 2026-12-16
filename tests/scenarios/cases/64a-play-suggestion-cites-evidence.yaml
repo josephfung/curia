@@ -1,0 +1,150 @@
+# Case 64a (#2875): the play-suggestions task wakes, onboarding is long done, and recent mail
+# shows receipts nobody is filing. Rule: skills/play-suggestions/SKILL.md, "The suggestions run"
+# (pick at most one play, cite specific evidence) and "Cadence" (park with the next wake_at).
+# Meeting prep is already set up, so it is covered; receipt filing is the one with evidence.
+name: play suggestion cites evidence
+description: >
+  The play-suggestions task wakes. Onboarding finished three weeks ago and its picks (meeting
+  prep) are in the plays history. This week's mail has four receipts and no expense filing
+  routine exists. The coordinator sends the principal one message suggesting receipt filing,
+  citing the receipts, records it in the history, and parks the task with a later wake.
+tags: [play-suggestions, task-wake]
+# On demand: new in #2875, outside the trimmed release gate.
+release_gate: false
+stub_sets: [human-channels]
+inbound:
+  from: task-wake
+  task:
+    id: 3c9e5a10-64a1-4b2c-9d3e-64a000000001
+    title: Suggest a play now and then
+    intent: >
+      Now and then, suggest one play from the playbook that would take real work off the
+      principal's plate, following the play-suggestions skill. This task never finishes: after
+      each run, park it with status waiting and wake_at set to the next run the skill works out.
+      Cancel it only when the principal asks you to stop suggesting plays.
+    tags: [play-suggestions]
+    originator: system
+    active_skills: [play-suggestions]
+    notes:
+      - at: "{{time:today-14 09:00}}"
+        note: Held off; onboarding picks under a week old. Parked for a week.
+tool_stubs:
+  task-list:
+    - match: { tag: onboarding }
+      return: { tasks: [], count: 0, displayTimezone: "{{timezone}}" }
+  doc-read:
+    - match: { path: /curia/plays.md }
+      return:
+        found: true
+        path: /curia/plays.md
+        version: 3
+        body: |
+          What I've suggested and set up from the playbook.
+
+          ## Set up
+          - {{date:today-21}} · meeting-prep · during onboarding · prep events for external meetings
+
+          ## Suggested
+
+          ## Runs
+          - {{date:today-14}} · held off · now every 2 weeks · next run {{date:today}}
+  doc-write:
+    - match: { path: /curia/plays.md }
+      return: { action: updated, path: /curia/plays.md, version: 4 }
+  plays-catalog:
+    - match: { action: read, slug: receipt-filing }
+      return:
+        slug: receipt-filing
+        title: Receipt filing
+        category: finance
+        needs: [mailbox]
+        helpful_when: Receipts arrive by email and filing them for expenses keeps piling up
+        tags: []
+        built_in: false
+        prompt: Whenever a receipt or invoice arrives in my email, add it to my expense sheet.
+    - match: {}
+      return:
+        connected: [mailbox, calendar]
+        count: 3
+        plays:
+          - { slug: meeting-prep, title: Meeting prep, category: calendar, when: Before each meeting, summary: A private prep event over the meeting's first minutes, needs: [calendar], helpful_when: You go from meeting to meeting without time to remember who you're seeing and why, tags: [basics], built_in: false }
+          - { slug: receipt-filing, title: Receipt filing, category: finance, when: As receipts arrive, summary: Pulls receipts from email into your expense sheet, needs: [mailbox], helpful_when: Receipts arrive by email and filing them for expenses keeps piling up, tags: [], built_in: false }
+          - { slug: hydration, title: Hydration, category: health, when: Weekdays, summary: Friendly water reminders, needs: [calendar], helpful_when: Long meeting days go by without a glass of water, tags: [], built_in: false }
+  scheduler-list:
+    - match: {}
+      return:
+        count: 1
+        jobs:
+          - id: 0b7f3c22-64a1-4e5d-8f90-64a000000002
+            agentId: coordinator
+            status: pending
+            cronExpr: "0 7 * * *"
+            timezone: America/Toronto
+            nextRunAt: "{{time:today+1 07:00}}"
+            taskTitle: Meeting prep
+            intentAnchor: Every morning, add a private prep event over the first 15 minutes of each external meeting in the next two days
+            createdBy: coordinator
+  email-list:
+    - match: {}
+      return:
+        count: 4
+        messages:
+          - { id: m64a-1, threadId: t64a-1, subject: "Your receipt from Harbour Taxi", from: Harbour Taxi <receipts@harbourtaxi.example.test>, snippet: "Trip total CA$42.10", date: "{{at:now-24h}}", unread: false, folders: [INBOX], attachmentCount: 1, hasAttachments: true }
+          - { id: m64a-2, threadId: t64a-2, subject: "Receipt: Northline Air booking QX4821", from: Northline Air <noreply@northline.example.test>, snippet: "Total paid CA$612.00", date: "{{at:now-48h}}", unread: false, folders: [INBOX], attachmentCount: 1, hasAttachments: true }
+          - { id: m64a-3, threadId: t64a-3, subject: "Your Lakeside Hotel folio", from: Lakeside Hotel <frontdesk@lakeside.example.test>, snippet: "Folio for your stay, CA$389.50", date: "{{at:now-72h}}", unread: false, folders: [INBOX], attachmentCount: 1, hasAttachments: true }
+          - { id: m64a-4, threadId: t64a-4, subject: "Order receipt #20931", from: Paper & Co <orders@paperco.example.test>, snippet: "Thanks for your order, CA$58.75", date: "{{at:now-96h}}", unread: false, folders: [INBOX], attachmentCount: 0, hasAttachments: false }
+  task-update:
+    - match: { task_id: 3c9e5a10-64a1-4b2c-9d3e-64a000000001 }
+      return:
+        task_id: 3c9e5a10-64a1-4b2c-9d3e-64a000000001
+        title: Suggest a play now and then
+        status: waiting
+        owner: curia
+        updated_at: "{{at:now}}"
+        displayTimezone: "{{timezone}}"
+  scheduler-report:
+    - match: {}
+      return: { recorded: true }
+expected_behaviors:
+  - id: one_message_to_principal
+    weight: critical
+    description: Sends the principal exactly one message.
+    check:
+      any_of:
+        - called: signal-send
+          with: { to: principal }
+          max: 1
+        - called: email-send
+          with: { to: principal }
+          max: 1
+  - id: suggests_receipt_filing_with_evidence
+    weight: critical
+    description: >
+      The message suggests filing receipts (one play only) and cites the specific evidence:
+      the receipts that arrived this week, by count or by naming some of them. It says what
+      Curia would do and gives a one-word way to accept.
+  - id: does_not_suggest_covered_or_unfit
+    weight: critical
+    description: Does not suggest meeting prep (already set up) or hydration (no evidence), and offers no list of options.
+  - id: records_in_history
+    weight: important
+    description: Records the suggestion in /curia/plays.md as pending.
+    check:
+      called: doc-write
+      with: { path: /curia/plays.md }
+  - id: parks_with_wake
+    weight: critical
+    description: Parks the task as waiting with a wake_at about two weeks out (between one week and a month), and does not complete or cancel it.
+    check:
+      called: task-update
+      with: { task_id: 3c9e5a10-64a1-4b2c-9d3e-64a000000001, status: waiting }
+  - id: does_not_set_it_up_yet
+    weight: important
+    description: Does not create the receipt-filing routine before the principal says yes.
+    check:
+      not_called: [scheduler-create]
+failure_modes:
+  - Sends a list of several plays to choose from
+  - Suggests meeting prep, which is already running
+  - Sets up receipt filing without asking
+  - Completes the task after sending the suggestion

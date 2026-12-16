@@ -1235,6 +1235,22 @@
       "model": "deepseek/deepseek-v4.1-flash",
       "recordedAt": "2026-10-28T00:58:18.894Z"
     },
+    "play suggestion all covered sends nothing": {
+      "unstubbed": null,
+      "reason": "New in #2875; not yet run (paid suite). The first run records coverage."
+    },
+    "play suggestion cites evidence": {
+      "unstubbed": null,
+      "reason": "New in #2875; not yet run (paid suite). The first run records coverage."
+    },
+    "play suggestion decline slows down": {
+      "unstubbed": null,
+      "reason": "New in #2875; not yet run (paid suite). The first run records coverage."
+    },
+    "play suggestion yes sets up adapted routine": {
+      "unstubbed": null,
+      "reason": "New in #2875; not yet run (paid suite). The first run records coverage."
+    },
     "principal answers dedup task routes to contacts": {
       "unstubbed": 0,
       "runs": 5,
