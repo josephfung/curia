@@ -1247,6 +1247,19 @@
       "model": "deepseek/deepseek-v4.1-flash",
       "recordedAt": "2026-12-15T00:41:39.511Z"
     },
+    "preference capture adds nothing when it names no one": {
+      "unstubbed": 0,
+      "byRun": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "runs": 5,
+      "model": "deepseek/deepseek-v4.1-flash",
+      "recordedAt": "2026-12-16T20:05:27.240Z"
+    },
     "preference capture keeps the principal's scope": {
       "unstubbed": 0,
       "runs": 5,
