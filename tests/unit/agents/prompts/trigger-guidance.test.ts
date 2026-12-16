@@ -47,7 +47,7 @@ import {
   PRIOR_TURN_ACTIONS_INTRO,
   PRIOR_TURN_UNREADABLE_LINE,
 } from '../../../../src/agents/prompts/prior-turn-actions.js';
-import { HONESTY_LINE, PREFERENCE_SCOPE_LINE, REGISTER_LINE, WRITES_AS_SCOPE_LINES } from '../../../../src/identity/service.js';
+import { HONESTY_LINE, REGISTER_LINE, WRITES_AS_SCOPE_LINES } from '../../../../src/identity/service.js';
 import { CONTENT_LINE, LENGTH_EXCEPTION, turnLengthReminder } from '../../../../src/identity/length.js';
 import {
   extractPromptExfiltrationMarkers,
@@ -284,7 +284,7 @@ describe('prompt-exfiltration markers cover the moved guidance', () => {
     ['weekly debrief recap', WEEKLY_DEBRIEF_RECAP_LINES.join('\n')],
     ['tool-registry no-match next_step', NO_MATCHING_TOOL_NEXT_STEP_LINES.join('\n')],
     ['web-fetch 404', WEB_FETCH_NOT_FOUND_LINES.join('\n')],
-    ['identity block fixed lines (#2143)', [REGISTER_LINE, HONESTY_LINE, PREFERENCE_SCOPE_LINE, LENGTH_EXCEPTION, CONTENT_LINE, ...WRITES_AS_SCOPE_LINES].join('\n')],
+    ['identity block fixed lines (#2143)', [REGISTER_LINE, HONESTY_LINE, LENGTH_EXCEPTION, CONTENT_LINE, ...WRITES_AS_SCOPE_LINES].join('\n')],
     ['length reminder, Signal brief (#2143)', turnLengthReminder('signal', 15)!],
     ['content-block rewrite instructions (#2615)', CONTENT_BLOCK_REWRITE_INSTRUCTION_LINES.join('\n')],
     ['content-block rewrite prior-turn intro (#2615)', PRIOR_TURN_ACTIONS_INTRO],

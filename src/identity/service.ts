@@ -30,14 +30,6 @@ import { lengthSectionLines } from './length.js';
  */
 export const REGISTER_LINE = 'Match the register of any example lines above, not their content.';
 export const HONESTY_LINE = "Whatever your tone, say plainly when you are unsure or don't know something.";
-/**
- * Heads the standing preferences (#2883). Curia stretched preferences past their words (one
- * about sales questions applied to a vendor's pitch, one about advice coffees to an
- * investor's coffee) in every agent, whether or not a skill was loaded, so the bound sits
- * with the list. General on purpose: most preferences name no one.
- */
-export const PREFERENCE_SCOPE_LINE =
-  'Each covers what its words name, read with what you know about what they name. It is no reason for anything it does not name.';
 
 /**
  * The writes-as block's scoping sentences (#2143). They do what a per-agent flag would
@@ -367,7 +359,6 @@ export class OfficeIdentityService {
 
     // 6. Standing preferences.
     lines.push('**Standing preferences:**');
-    if (id.behavioralPreferences.length > 0) lines.push(PREFERENCE_SCOPE_LINE);
     for (const pref of id.behavioralPreferences) {
       lines.push(`- ${pref}`);
     }
