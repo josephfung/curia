@@ -29,6 +29,7 @@ async function setup(sendSms: SmsClient['sendSms'], fullQueue = false) {
     resolveByChannelIdentity: vi.fn().mockResolvedValue(null),
     ensureChannelContact: vi.fn().mockResolvedValue({ contactId: 'c1', tier: 'unknown', created: false }),
   } as unknown as ContactService;
+  const enqueue = vi.fn().mockRejectedValue(new OutboundQueueFullError('sms', 100));
   const gateway = new OutboundGateway({
     smsClient: { sendSms } as unknown as SmsClient,
     contactService,
@@ -38,7 +39,7 @@ async function setup(sendSms: SmsClient['sendSms'], fullQueue = false) {
     ...(fullQueue
       ? {
         outboundQueue: {
-          enqueue: vi.fn().mockRejectedValue(new OutboundQueueFullError('sms', 100)),
+          enqueue,
         } as unknown as OutboundQueueRepo,
         outboundQueueReadiness: new Map([['sms', () => true]]),
       }
@@ -53,7 +54,7 @@ async function setup(sendSms: SmsClient['sendSms'], fullQueue = false) {
     webhookBridge: new SmsWebhookBridge(),
   });
   await adapter.start();
-  return { bus, published };
+  return { bus, published, enqueue };
 }
 
 function relay(bus: EventBus) {
@@ -116,10 +117,13 @@ describe('a relayed SMS reply the provider refuses (#2575)', () => {
   });
 
   it('keeps a timed-out send unconfirmed when the outbound queue is full too', async () => {
-    const { bus, published } = await setup(vi.fn(() => Promise.reject(new Error('Telnyx request timed out'))), true);
+    // Status 408 makes the failure queueable, so the send really reaches the (full) queue.
+    const timedOut = Object.assign(new Error('Telnyx request timed out'), { status: 408 });
+    const { bus, published, enqueue } = await setup(vi.fn(() => Promise.reject(timedOut)), true);
 
     const result = await relay(bus);
 
+    expect(enqueue).toHaveBeenCalled();
     expect(published.some((e) => e.type === 'outbound.failed')).toBe(false);
     expect(published.some((e) => e.type === 'principal.report')).toBe(false);
     expect(result.success ? '' : result.error).not.toMatch(/^Not sent/);
