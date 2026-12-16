@@ -34,7 +34,8 @@ export function argsMatch(pattern: Record<string, unknown>, args: Record<string,
   });
 }
 
-function stringify(value: unknown): string {
+/** An argument as text: a string as it is, anything else as JSON. */
+export function stringify(value: unknown): string {
   return typeof value === 'string' ? value : JSON.stringify(value) ?? '';
 }
 

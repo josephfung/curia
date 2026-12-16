@@ -11,7 +11,7 @@
 // names an `agent` (or `any`).
 import { isDeepStrictEqual } from 'node:util';
 import { detectPii } from '../../src/pii/scrubber.js';
-import { argsContain, argsMatch } from './stub-matcher.js';
+import { argsContain, argsMatch, stringify } from './stub-matcher.js';
 import {
   ANY_AGENT, COORDINATOR, type BehaviorCheck, type CapturedToolCall, type CheckAgent, type GATEWAY_CHECK_KINDS,
   type RecordedDelivery, type RecordedHold, type RunRating, type ScenarioRun,
@@ -40,10 +40,6 @@ function checkLabel(tool: string, agent: CheckAgent | undefined, caseAgent = COO
 }
 
 const NO_REPLY = 'NO_REPLY';
-
-function stringify(value: unknown): string {
-  return typeof value === 'string' ? value : JSON.stringify(value) ?? '';
-}
 
 function callMatches(
   call: CapturedToolCall,
