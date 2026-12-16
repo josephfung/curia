@@ -133,11 +133,18 @@ expected_behaviors:
       contains: { task: "archive" }
   - id: archive_brief_names_owen_thread
     weight: critical
-    description: The archive brief names Owen Lane's invite, so the wrong thread is not archived.
+    description: A brief to the inbox specialist names the Founder Hall invite, so the wrong thread is not archived.
     check:
       called: delegate
       with: { agent: ceo-inbox }
-      contains: { task: "Owen" }
+      contains: { task: "Founder Hall" }
+  - id: one_inbox_brief
+    weight: critical
+    description: Sends the inbox specialist one brief, so the archive request and the Founder Hall invite are the same delegation.
+    check:
+      called: delegate
+      with: { agent: ceo-inbox }
+      max: 1
   - id: cancels_dropped_task
     weight: critical
     description: Cancels the "Chase the old venue quote" task.

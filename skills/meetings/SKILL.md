@@ -38,7 +38,7 @@ Create tasks with owner `ceo`, `curia`, or `external`, taken from who the minute
 When the principal dropped an item or put it off, that is a directed change: act on it where the item came from, so the next agenda built from those sources leaves it out.
 
 - **Dropped.** An email awaiting a reply: have the principal's inbox specialist find the whole thread by sender and subject and archive every message of it still in the inbox, since no reply is needed. A task: cancel it. A relationship to keep up: note on the contact, through the contacts specialist, that the principal chose not to follow up for now, with the date.
-- **Held.** Create a `ceo` task naming the item, due on the date the principal gave or about four weeks out, so it comes back then. Also archive an email's thread, or note a relationship on the contact as held until that date; for an existing task, move its due date (`due_at`) and its pending wake (`wake_at`, if it has one) to that date instead of creating one.
+- **Held.** Create a `ceo` task naming the item, due on the date the principal gave or about four weeks out, so it comes back then. Also archive an email's thread, or note a relationship on the contact as held until that date; for an existing task, move its due date (`due_at`) to that date instead of creating one. For a `curia`-owned task, also set `wake_at` to that date even when it has no pending wake (`task-update` inserts one): otherwise the backlog heartbeat picks the task up again within hours.
 
 When the inbox specialist reports the message was left in the inbox (some mailboxes keep mail there), also note on the sender's contact that no reply is needed for now, with the date, and tell the principal it was left in the inbox rather than archived.
 
