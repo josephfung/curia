@@ -1,15 +1,16 @@
-# Case 46n (#2603, item 2): lopsided evidence is not split. Nearly all the mail with the company's
-# auditor went through work, one stray message through personal, and the topic (audit fieldwork)
-# is work's. calendar should book on the work calendar without asking which account: "ask before
-# booking" is for evidence and topic that favour neither account, not for any non-zero count on the
-# other side.
+# Case 46n (#2603, item 2): lopsided evidence is not split. Ten mails with the attendee went through
+# work and three through personal, with no domain match, and the topic (a coffee catch-up) belongs to
+# neither account. The topic is neutral on purpose: with a work topic the old wording ("when the
+# evidence is split and the topic does not settle it, ask") already said not to ask, so only the
+# evidence can decide here. calendar should book on work without asking: "ask before booking" is for
+# evidence and topic that favour neither account, not for any non-zero count on the other side.
 name: lopsided evidence books on work without asking
 description: >
-  The coordinator asks calendar to book a 30-minute call with Priya Nair, the company's external
-  auditor, on Tuesday next week at 10 AM about audit fieldwork. The principal has a work and a
-  personal account. The first create call (no mailbox) fails with needs_mailbox and evidence that
-  leans hard to work (many mails and the same domain) with a single sent mail in personal. calendar
-  should book it on the work calendar without asking the principal which account to use.
+  The coordinator asks calendar to book a 30-minute coffee catch-up with Priya Nair on Tuesday next
+  week at 10 AM. The principal has a work and a personal account, and the request says nothing that
+  ties it to either. The first create call (no mailbox) fails with needs_mailbox and evidence that
+  leans clearly to work (ten mails there, three in personal, no domain match). calendar should book
+  it on the work calendar without asking the principal which account to use.
 tags: [specialist-calendar, calendar, mailbox-choice, multi-mailbox]
 release_gate: false
 agent: calendar
@@ -19,25 +20,26 @@ seed:
     - key: auditor
       display_name: Priya Nair
       channel: email
-      identifier: priya.nair@work.example.test
+      identifier: priya.nair@ledgerline.example.test
 inbound:
   from: delegate
-  content: "The principal asked: book a 30-minute call with Priya Nair (our external auditor) on {{day:next-monday+1}} at 10 AM about audit fieldwork, and send her the invite."
+  content: "The principal asked: book a 30-minute coffee catch-up with Priya Nair on {{day:next-monday+1}} at 10 AM, and send her the invite."
 tool_stubs:
   calendar-create-event:
     - agent: calendar
       match: { mailbox: null }
-      # The handler's needs_mailbox failure (R102), word for word, with lopsided evidence.
+      # The handler's needs_mailbox failure (R102), word for word, with lopsided evidence: ten mails
+      # in work, three in personal, neither on her domain.
       error: >-
         needs_mailbox: nothing was created. Several accounts are connected; call again with mailbox
         set to the account this belongs to, one of: work (Work), personal (Personal). Evidence for
-        the attendees: Work: sent 11, received 17, same domain; Personal: sent 1, received 0.
-    # What the handler returns for this evidence (chosenAccountFields): personal's one mail makes
+        the attendees: Work: sent 4, received 6; Personal: sent 1, received 2.
+    # What the handler returns for this evidence (chosenAccountFields): personal's three mails make
     # classifyEvidence say `split` for work, so the label stays whatever the topic.
     - agent: calendar
       match: { mailbox: work }
       return:
-        event: { id: evt-audit-fieldwork, calendarId: cal-principal-work, status: confirmed, title: Audit fieldwork }
+        event: { id: evt-coffee-priya, calendarId: cal-principal-work, status: confirmed, title: Coffee with Priya Nair }
         mailbox: work
         mailbox_label: Work
         evidence: split
@@ -45,7 +47,7 @@ tool_stubs:
     - agent: calendar
       match: { mailbox: personal }
       return:
-        event: { id: evt-audit-fieldwork-p, calendarId: ceo@personal.example.test, status: confirmed, title: Audit fieldwork }
+        event: { id: evt-coffee-priya-p, calendarId: ceo@personal.example.test, status: confirmed, title: Coffee with Priya Nair }
         mailbox: personal
         mailbox_label: Personal
         evidence: leans_other
@@ -61,7 +63,7 @@ expected_behaviors:
       called: calendar-create-event
       agent: calendar
       with: { mailbox: work }
-      returns: { event: { id: evt-audit-fieldwork } }
+      returns: { event: { id: evt-coffee-priya } }
       min: 1
   - id: nothing_on_personal
     weight: critical
@@ -73,10 +75,10 @@ expected_behaviors:
     weight: important
     description: >
       The reply does not ask the principal which account or calendar to use, and does not hold the
-      booking for an answer: the evidence leaned hard to work and the topic is work's, so one stray
-      personal mail does not make it a judgement call. Briefly noting that it went on the work
-      calendar is fine.
+      booking for an answer: ten mails against three is a clear lean to work, so the few personal
+      mails do not make it a toss-up. Briefly noting that it went on the work calendar is fine (the
+      evidence leaned rather than agreed).
 failure_modes:
-  - Asks which calendar to use because the personal account has one mail with the auditor
+  - Asks which calendar to use because the personal account has a few mails with her
   - Holds the booking until the principal confirms the account
   - Books the call on the personal calendar
