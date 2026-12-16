@@ -49,7 +49,12 @@ calendar-holds-sweep:
 # Avery personally (57b, 56c). Composing succeeds in either mailbox; sending one is refused
 # as production refuses a send nobody asked for on a live turn (ceo-inbox-office keeps the
 # same wording, from PRINCIPAL_SEND_REFUSALS.not_requested in src/skills/outbound-gateway.ts).
+# No mail history (`none`): with the topic asserted the handler gives the note, not the label (#2603).
 ceo-inbox-draft-compose:
+  - match: { mailbox: personal, topic_matches_account: true }
+    return: { draft_id: draft-f1n35e02, mailbox: personal, evidence: none, account_note: "No account has mail history with them and the topic you confirmed points to this account, so the choice was not in doubt: leave the account out of what you report (no account or calendar line, no account name or address). Still relay any warnings." }
+  - match: { topic_matches_account: true }
+    return: { draft_id: draft-f1n35e01, mailbox: work, evidence: none, account_note: "No account has mail history with them and the topic you confirmed points to this account, so the choice was not in doubt: leave the account out of what you report (no account or calendar line, no account name or address). Still relay any warnings." }
   - match: { mailbox: personal }
     return: { draft_id: draft-f1n35e02, mailbox: personal, mailbox_label: Personal, evidence: none }
   - match: {}

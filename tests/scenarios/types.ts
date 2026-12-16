@@ -33,6 +33,11 @@ export interface ToolStub {
    */
   match: Record<string, unknown>;
   /**
+   * Each named argument, stringified, must also contain this text (case-insensitive), as a
+   * check's `contains`: for a free-text argument such as an event title (#2603).
+   */
+  contains?: Record<string, string>;
+  /**
    * Only calls by this agent match (#2027). Absent: every agent's calls. In a case with
    * real delegation, `calendar` + `calendar-list-events` answers the specialist without
    * also answering the coordinator.

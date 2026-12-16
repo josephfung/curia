@@ -145,7 +145,7 @@ const WAKE_NOTE_KEYS = ['at', 'note'] as const;
 const TEST_DOMAIN = /^([a-z0-9-]+\.)+test$/i;
 const TEST_ADDRESS = /^[^@\s]+@([a-z0-9-]+\.)+test$/i;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const STUB_KEYS = ['match', 'agent', 'return', 'error'] as const;
+const STUB_KEYS = ['match', 'contains', 'agent', 'return', 'error'] as const;
 const BEHAVIOR_KEYS = ['id', 'weight', 'description', 'check', 'layer'] as const;
 const CHECK_KEYS: Record<string, readonly string[]> = {
   called: ['called', 'agent', 'with', 'contains', 'min', 'max', 'success', 'returns'],
@@ -497,7 +497,14 @@ export function parseStubs(raw: unknown, file: string): Record<string, ToolStub[
       const hasReturn = 'return' in e;
       const hasError = 'error' in e;
       if (hasReturn === hasError) throw new CaseError(file, `${where}: give exactly one of 'return' or 'error'`);
-      const scope = e['agent'] === undefined ? {} : { agent: str(e, 'agent', file, where) };
+      const contains = e['contains'];
+      if (contains !== undefined && (!isObject(contains) || Object.values(contains).some(v => typeof v !== 'string' || v === ''))) {
+        throw new CaseError(file, `${where}: 'contains' must map argument names to non-empty strings`);
+      }
+      const scope = {
+        ...(contains === undefined ? {} : { contains: contains as Record<string, string> }),
+        ...(e['agent'] === undefined ? {} : { agent: str(e, 'agent', file, where) }),
+      };
       if (hasError) return { match, ...scope, error: str(e, 'error', file, where) };
       return { match, ...scope, return: e['return'] };
     });

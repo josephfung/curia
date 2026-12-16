@@ -85,6 +85,16 @@ describe('loadScenarioCase', () => {
     expect(c.expectedBehaviors[1]).toEqual({ id: 'silent', description: 'does not answer directly', weight: 'important' });
   });
 
+  it('loads a stub\'s contains, and refuses one that is not a mapping of non-empty strings (#2603)', () => {
+    const stub = '    - match: { agent: ceo-inbox }\n      return: { response: "Sent." }';
+    const withContains = (c: string) => VALID.replace(stub, `    - match: { agent: ceo-inbox }\n      contains: ${c}\n      return: { response: "Sent." }`);
+    expect(loadScenarioCase(write('a.yaml', withContains('{ task: offsite }'))).toolStubs['delegate']![0])
+      .toEqual({ match: { agent: 'ceo-inbox' }, contains: { task: 'offsite' }, return: { response: 'Sent.' } });
+    for (const bad of ['{ task: "" }', '{ task: 3 }', '[offsite]']) {
+      expect(() => loadScenarioCase(write('b.yaml', withContains(bad))), bad).toThrow(/'contains' must map argument names to non-empty strings/);
+    }
+  });
+
   it('loads a contact\'s title and organization (#2556)', () => {
     const withProfile = VALID.replace(
       '      tier: known\n',

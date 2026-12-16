@@ -6,6 +6,8 @@ import * as path from 'node:path';
 import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { loadScenarioCase } from '../../scenarios/loader.js';
+import { argsMatch } from '../../scenarios/stub-matcher.js';
+import type { ToolStub } from '../../scenarios/types.js';
 import { chosenAccountFields, classifyEvidence, mailboxEvidence, type EvidenceVerdict } from '../../../src/principal-mailboxes/evidence.js';
 import { mailboxFields } from '../../../skills/_shared/principal-mailbox-client.js';
 import { mailboxView, stubPrincipalMailboxes } from '../../../skills/_shared/principal-mailboxes-test-helpers.js';
@@ -27,6 +29,14 @@ function returnsOf(tool: string): Array<{ file: string; value: Obj; match: Obj }
     const scenario = loadScenarioCase(path.join(CASES_DIR, file));
     return (scenario.toolStubs[tool] ?? []).flatMap((s) => (isObj(s.return) ? [{ file, value: s.return, match: s.match }] : []));
   });
+}
+
+/** True when every call `later` would answer is answered by `earlier` first. */
+function shadows(earlier: ToolStub, later: ToolStub): boolean {
+  if (earlier.contains !== undefined) return false;
+  if (earlier.agent !== undefined && earlier.agent !== later.agent) return false;
+  return Object.entries(earlier.match).every(([k, v]) =>
+    Object.hasOwn(later.match, k) && (v === null ? later.match[k] === null : argsMatch({ [k]: v }, { [k]: later.match[k] })));
 }
 
 /** A compose result without its draft id: the account fields. */
@@ -84,12 +94,15 @@ describe('cases 46a–46j: stubbed results match the real tools (#2475 item 7)',
       const needs = stubs.find((s) => isObj(s.return) && s.return['needs_mailbox'] === true);
       if (!needs) continue;
       const evidence = (needs.return as Obj)['evidence'] as Array<{ mailbox: string; mailbox_label: string; sent_count: number; received_count: number; domain_match: boolean }>;
-      // The case's own stubs come first (mergeStubSets), so a later stub with the same match is shadowed.
-      const seen = new Set<string>();
+      // The case's own stubs come first (mergeStubSets), so a later stub is shadowed when an earlier
+      // one answers every call it would answer: no agent scope or contains of its own, and each key
+      // it matches is set the same way in the later stub (null only by null).
+      const earlier: ToolStub[] = [];
       for (const s of stubs) {
         const key = JSON.stringify(s.match);
-        if (seen.has(key)) continue;
-        seen.add(key);
+        const shadowed = earlier.some((e) => shadows(e, s));
+        earlier.push(s);
+        if (shadowed) continue;
         if (!isObj(s.return) || s.return['draft_id'] === undefined) continue;
         const mailbox = String(s.return['mailbox']);
         const entry = evidence.find((e) => e.mailbox === mailbox)!;
