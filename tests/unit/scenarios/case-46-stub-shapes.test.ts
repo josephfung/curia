@@ -6,6 +6,7 @@ import * as path from 'node:path';
 import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { loadScenarioCase } from '../../scenarios/loader.js';
+import { argsMatch } from '../../scenarios/stub-matcher.js';
 import { chosenAccountFields, classifyEvidence, mailboxEvidence, type EvidenceVerdict } from '../../../src/principal-mailboxes/evidence.js';
 import { mailboxFields } from '../../../skills/_shared/principal-mailbox-client.js';
 import { mailboxView, stubPrincipalMailboxes } from '../../../skills/_shared/principal-mailboxes-test-helpers.js';
@@ -84,12 +85,14 @@ describe('cases 46a–46j: stubbed results match the real tools (#2475 item 7)',
       const needs = stubs.find((s) => isObj(s.return) && s.return['needs_mailbox'] === true);
       if (!needs) continue;
       const evidence = (needs.return as Obj)['evidence'] as Array<{ mailbox: string; mailbox_label: string; sent_count: number; received_count: number; domain_match: boolean }>;
-      // The case's own stubs come first (mergeStubSets), so a later stub with the same match is shadowed.
-      const seen = new Set<string>();
+      // The case's own stubs come first (mergeStubSets), so a later stub is shadowed when an earlier
+      // one's match is a subset of its own: every call it would answer is answered first.
+      const earlier: Obj[] = [];
       for (const s of stubs) {
         const key = JSON.stringify(s.match);
-        if (seen.has(key)) continue;
-        seen.add(key);
+        const shadowed = earlier.some((m) => argsMatch(m, s.match));
+        earlier.push(s.match);
+        if (shadowed) continue;
         if (!isObj(s.return) || s.return['draft_id'] === undefined) continue;
         const mailbox = String(s.return['mailbox']);
         const entry = evidence.find((e) => e.mailbox === mailbox)!;

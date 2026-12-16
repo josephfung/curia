@@ -199,15 +199,20 @@ export function classifyEvidence(e: Scored[], chosen: string): EvidenceVerdict {
 export const ACCOUNT_NOT_IN_DOUBT =
   "The mail history and the topic you confirmed both point to this account, so the choice was not in doubt: leave the account out of what you report (no account or calendar line, no account name or address). Still relay any warnings.";
 
+/** The same, when no account has any mail history with them, so only the topic pointed (#2603). */
+export const ACCOUNT_NOT_IN_DOUBT_NO_HISTORY =
+  "No account has mail history with them and the topic you confirmed points to this account, so the choice was not in doubt: leave the account out of what you report (no account or calendar line, no account name or address). Still relay any warnings.";
+
 /**
  * The account fields of a write's result once several mailboxes are live (D5: mention the account
- * only on a real judgement call). D5 skips the mention only when the evidence AND the topic point
- * the same way. The mail history is the evidence verdict; the topic is what the agent asserted
- * with `topic_matches_account` (code cannot judge it). Only when both agree does the result keep
- * just the id the agent needs for later calls, drop the display label and carry ACCOUNT_NOT_IN_DOUBT:
- * with the label up front the agent named the account every time (#2475 scenarios 46a, 46k).
- * Otherwise, including when the topic was not asserted, the label stays and there is no note, so a
- * personal contact on a work topic drafted in personal is still named (fail toward mentioning).
+ * only on a real judgement call). D5 skips the mention when nothing points away from the account
+ * the topic names. The mail history is the evidence verdict; the topic is what the agent asserted
+ * with `topic_matches_account` (code cannot judge it). When the topic was asserted and the history
+ * agrees, or there is no history at all (`none`, #2603: a standing preference on a new contact, 46h),
+ * the result keeps just the id the agent needs for later calls, drops the display label and carries
+ * a note: with the label up front the agent named the account every time (#2475 scenarios 46a,
+ * 46k). Otherwise, including when the topic was not asserted, the label stays and there is no note,
+ * so a personal contact on a work topic drafted in personal is still named (fail toward mentioning).
  */
 export function chosenAccountFields(
   mailbox: string,
@@ -217,6 +222,9 @@ export function chosenAccountFields(
 ): Record<string, unknown> {
   if (topicMatches && 'evidence' in verdict && verdict.evidence === 'agrees') {
     return { mailbox, evidence: 'agrees', account_note: ACCOUNT_NOT_IN_DOUBT };
+  }
+  if (topicMatches && 'evidence' in verdict && verdict.evidence === 'none') {
+    return { mailbox, evidence: 'none', account_note: ACCOUNT_NOT_IN_DOUBT_NO_HISTORY };
   }
   return { mailbox, mailbox_label: label, ...verdict };
 }
