@@ -120,12 +120,8 @@ fetchTimeout: 90000
 #     that still ships a CommonJS build, which the CJS Nylas SDK requires; uuid@12+
 #     is ESM-only and would break `require('uuid')`.
 overrides:
-  # Raised to 4.13.26 (#2702) for upstream-only GHSA-fchq-xxfc-3c5m (LOW, <4.13.26): the
-  # AWS Lambda adapters build the request URL from an unchecked `Host` header (we don't use
-  # them). Capped at <5: an open floor resolved hono 5.0.0, outside
-  # @modelcontextprotocol/sdk's declared ^4.11.4. Raised to 4.13.27 (#3002) for five
-  # upstream-only MED advisories that 4.13.26 carries: GHSA-35wx-x9pq-979x,
-  # GHSA-4g8q-x826-x59j, GHSA-j3r2-rrfw-mq2r, GHSA-w7f3-43qv-6mx9, GHSA-wc4m-2pcm-27j4.
+  # Floor clears five upstream-only MED advisories in 4.13.26 (#3002). Capped at <5: an
+  # open floor resolved hono 5.0.0, outside @modelcontextprotocol/sdk's declared ^4.11.4.
   hono: '>=4.13.27 <5'
   # fast-uri ships authority-parser advisories faster than any floor keeps up with, so
   # this pin is deliberately set at the newest published release rather than at the
@@ -259,13 +255,8 @@ overrides:
   # range, so the exposure was live.
   shell-quote: '>=1.11.0'
   body-parser: '>=2.4.0'                    # GHSA-27r3-jxmh-p828 (compressed-body DoS)
-  # Consumer is @modelcontextprotocol/sdk.
-  # 2.1.6 clears GHSA-7v5p-43qr-wch5, GHSA-jpvv-r467-5p4w and GHSA-qv5m-9pm6-hqp3 (all
-  # medium), which the previous >=2.1.3 floor admitted. Upstream-repo-only: absent from
-  # GitHub's global advisory DB, so Dependabot raises no alert for them (#2427). Raised to
-  # 2.1.7 for GHSA-fj57-4f93-cfw6 (MED, upstream-repo-only), which 2.1.6 carries (#2553).
-  # Raised to 2.1.13 (#3002) for eight upstream-only advisories (seven MED, one LOW) that
-  # 2.1.11-2.1.12 carry, among them GHSA-2qhq-466j-6xf6 and GHSA-v58w-qm4h-mqpq.
+  # Consumer is @modelcontextprotocol/sdk. Floor clears eight upstream-only advisories
+  # in 2.1.11-2.1.12 (#3002).
   '@hono/node-server': '>=2.1.13'
   # GHSA-724g-mxrg-4qvm (!!omap) + GHSA-pm4m-ph32-ghv5 (nested flow DoS); targeted —
   # js-yaml@4.x via @apidevtools/json-schema-ref-parser stays on 4.x. Raised off >=5.2.2
@@ -319,14 +310,9 @@ overrides:
   # prod tree (@anthropic-ai/sdk, @modelcontextprotocol/sdk) resolved 4.6.5 and
   # eslint-plugin-react-hooks (dev) 4.5.4. 4.6.6 is the first patched release.
   zod: '>=4.6.6'
-  # Every glob 13.x and 14.x consumer resolves glob 15: both lines carry advisories with
-  # no backport, and the consumers' declared ranges (~13.0.0, ^13.0.0, ^14) exclude 15, so
-  # these overrides are what move them. Raised to 15.0.5 (#3002): upstream-only
-  # GHSA-ph72-6qx5-m2gq (LOW, >=10.4.0 <=15.0.4), an `includeChildMatches: false` ignore
-  # pattern built from an unescaped directory name; 14.x has no fixed release. 15's breaks
-  # (streams removed, path-scurry 4, node 20+) miss all three consumers: @fastify/static
-  # and promptfoo call glob()/globSync(), node-pg-migrate reads .name and .fullpath() from
-  # withFileTypes results. Earlier: 14.0.9 (#2702) for GHSA-c2rc-mfgr-7g6v.
+  # Every glob 13.x and 14.x consumer resolves glob 15: GHSA-ph72-6qx5-m2gq (LOW,
+  # upstream-only, <=15.0.4) has no 13.x or 14.x fix, and the consumers' declared ranges
+  # (~13.0.0, ^13.0.0, ^14) exclude 15, so these overrides are what move them (#3002).
   'glob@13': '>=15.0.5 <16'
   'glob@14': '>=15.0.5 <16'
   # Raised to 11.0.12 (#2702): upstream-only matcher-cache poisoning advisories
