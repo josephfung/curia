@@ -3862,8 +3862,9 @@ export class OutboundGateway {
     // delivered it. Say nothing definite (no outbound.failed, no digest item), so dispatcher-relay
     // keeps its 'pending' result and the principal is not invited to send it twice.
     // The same holds when the provider answered success but gave no message id (Telnyx: "send
-    // succeeded but response lacked data.id"): it accepted the request, so the reply may be on its way.
-    if (/timed? ?out|succeeded but response lacked/i.test(payload.reason ?? '')) {
+    // succeeded but response lacked data.id"; Signal: "signal-cli send: response missing timestamp"):
+    // it accepted the request, so the reply may be on its way.
+    if (/timed? ?out|succeeded but response lacked|response missing timestamp/i.test(payload.reason ?? '')) {
       this.log.warn(
         { channel: payload.channel, recipientId: redactId(payload.recipientId) },
         'outbound-gateway: send timed out or was accepted without an acknowledgement, outcome unknown: not reporting it as failed',

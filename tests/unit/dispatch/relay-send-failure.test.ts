@@ -118,6 +118,27 @@ describe('a relayed SMS reply the provider refuses (#2575)', () => {
     expect(result.success ? '' : result.error).not.toMatch(/^Not sent/);
   });
 
+  it('does not report a Signal send accepted without a timestamp as failed', async () => {
+    const { bus, published } = await setup(vi.fn());
+    const gateway = new OutboundGateway({
+      contactService: {} as unknown as ContactService,
+      contentFilter: {} as unknown as OutboundContentFilter,
+      bus,
+      logger: createLogger('error'),
+    });
+
+    await (gateway as unknown as {
+      publishFailed(p: { channel: 'signal'; recipientId: string; reason: string }, o?: object): Promise<void>;
+    }).publishFailed({
+      channel: 'signal',
+      recipientId: '+15551230000',
+      reason: 'Send failed: signal-cli send: response missing timestamp',
+    });
+
+    expect(published.some((e) => e.type === 'outbound.failed')).toBe(false);
+    expect(published.some((e) => e.type === 'principal.report')).toBe(false);
+  });
+
   it('caps the reason by code point, so an emoji at the cut leaves it well formed', async () => {
     // The 'Send failed: ' prefix is 13 characters, so the emoji's surrogate pair straddles a UTF-16 cut at 300.
     const text = `${'a'.repeat(286)}😀 tail`;
