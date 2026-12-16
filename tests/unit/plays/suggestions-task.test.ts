@@ -3,9 +3,10 @@ import pino from 'pino';
 import { ensurePlaySuggestionsTask, PLAY_SUGGESTIONS_TAG } from '../../../src/plays/suggestions-task.js';
 import type { TaskRepo } from '../../../src/db/task-repo.js';
 
-function repo(existing: unknown[]) {
+// listTasks answers by status: `open` for the seeded statuses, `ended` for done/failed.
+function repo(open: unknown[], ended: unknown[] = []) {
   return {
-    listTasks: vi.fn().mockResolvedValue(existing),
+    listTasks: vi.fn(async ({ statuses }: { statuses: string[] }) => (statuses.includes('done') ? ended : open)),
     createTask: vi.fn().mockResolvedValue({ id: 'task-1' }),
   } as unknown as Pick<TaskRepo, 'listTasks' | 'createTask'> & {
     listTasks: ReturnType<typeof vi.fn>;
@@ -32,11 +33,18 @@ describe('ensurePlaySuggestionsTask', () => {
     });
   });
 
-  // listTasks is asked for every status: a cancelled task ("stop suggesting") must stay cancelled.
-  it('does nothing when a task with the tag exists in any status', async () => {
+  // A cancelled task is "stop suggesting", which must stay stopped.
+  it('does nothing when an open or cancelled task with the tag exists', async () => {
     const r = repo([{ id: 'old', status: 'cancelled' }]);
     expect(await ensurePlaySuggestionsTask(r, logger)).toBeNull();
-    expect(r.listTasks).toHaveBeenCalledWith({ tag: PLAY_SUGGESTIONS_TAG, limit: 1 });
+    expect(r.listTasks.mock.calls[0]![0]).toMatchObject({ tag: PLAY_SUGGESTIONS_TAG, statuses: expect.arrayContaining(['waiting', 'cancelled']) });
     expect(r.createTask).not.toHaveBeenCalled();
+  });
+
+  // The task never finishes by design; one completed by mistake must not end suggestions for good.
+  it('seeds again when the only task with the tag is done or failed', async () => {
+    const r = repo([], [{ id: 'old', status: 'done' }]);
+    expect(await ensurePlaySuggestionsTask(r, logger)).toBe('task-1');
+    expect(r.listTasks.mock.calls[0]![0].statuses).not.toContain('done');
   });
 });

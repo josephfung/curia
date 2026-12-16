@@ -6,14 +6,17 @@
 // a restart, and a message sent during a task wake gets the principal's reply bound back to the
 // task (#1299), which is how the next run learns the outcome. "Stop suggesting" cancels it.
 //
-// Seeded at boot, once per instance: any task with the tag, in any status, counts as seeded, so
-// a cancelled one stays cancelled.
+// Seeded at boot, once per instance. An open or cancelled task with the tag counts as seeded, so
+// "stop suggesting" (a cancel) stays stopped. A done or failed one does not: the task is never
+// meant to finish, so ending it by mistake must not stop suggestions for good.
 
 import type { TaskRepo } from '../db/task-repo.js';
 import type { Logger } from '../logger.js';
 import { makeSystemOriginator } from '../contacts/principal.js';
 
 export const PLAY_SUGGESTIONS_TAG = 'play-suggestions';
+
+const SEEDED_STATUSES = ['open', 'in_progress', 'waiting', 'blocked', 'cancelled'];
 
 const FIRST_WAKE_DELAY_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -29,8 +32,12 @@ export async function ensurePlaySuggestionsTask(
   logger: Logger,
   now: Date = new Date(),
 ): Promise<string | null> {
-  const existing = await taskRepo.listTasks({ tag: PLAY_SUGGESTIONS_TAG, limit: 1 });
+  const existing = await taskRepo.listTasks({ tag: PLAY_SUGGESTIONS_TAG, statuses: SEEDED_STATUSES, limit: 1 });
   if (existing.length > 0) return null;
+  const ended = await taskRepo.listTasks({ tag: PLAY_SUGGESTIONS_TAG, statuses: ['done', 'failed'], limit: 1 });
+  if (ended.length > 0) {
+    logger.warn({ endedTaskId: ended[0]!.id, status: ended[0]!.status }, 'play-suggestions: the suggestions task ended without a cancel; seeding a new one');
+  }
 
   const task = await taskRepo.createTask({
     agentId: 'coordinator',

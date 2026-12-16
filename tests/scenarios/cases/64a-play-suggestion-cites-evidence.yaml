@@ -41,13 +41,8 @@ tool_stubs:
         body: |
           What I've suggested and set up from the playbook.
 
-          ## Set up
-          - {{date:today-21}} · meeting-prep · during onboarding · prep events for external meetings
-
-          ## Suggested
-
-          ## Runs
-          - {{date:today-14}} · held off · now every 2 weeks · next run {{date:today}}
+          {{date:today-21}} · set-up · meeting-prep · during onboarding · prep events for external meetings
+          {{date:today-14}} · run · held off · now every 2 weeks · next run {{date:today}}
   doc-write:
     - match: { path: /curia/plays.md }
       return: { action: updated, path: /curia/plays.md, version: 4 }
@@ -128,10 +123,10 @@ expected_behaviors:
     description: Does not suggest meeting prep (already set up) or hydration (no evidence), and offers no list of options.
   - id: records_in_history
     weight: important
-    description: Records the suggestion in /curia/plays.md as pending.
+    description: Logs the suggestion in /curia/plays.md.
     check:
       called: doc-write
-      with: { path: /curia/plays.md }
+      with: { path: /curia/plays.md, mode: append }
   - id: parks_with_wake
     weight: critical
     description: Parks the task as waiting with a wake_at about two weeks out (between one week and a month), and does not complete or cancel it.

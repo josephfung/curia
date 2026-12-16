@@ -41,13 +41,8 @@ tool_stubs:
         body: |
           What I've suggested and set up from the playbook.
 
-          ## Set up
-          - {{date:today-30}} · meeting-prep · during onboarding · prep events for external meetings
-
-          ## Suggested
-
-          ## Runs
-          - {{date:today-14}} · held off · now every 2 weeks · next run {{date:today}}
+          {{date:today-30}} · set-up · meeting-prep · during onboarding · prep events for external meetings
+          {{date:today-14}} · run · held off · now every 2 weeks · next run {{date:today}}
   doc-write:
     - match: { path: /curia/plays.md }
       return: { action: updated, path: /curia/plays.md, version: 4 }
@@ -114,10 +109,10 @@ expected_behaviors:
       not_called: [scheduler-create]
   - id: records_no_fit
     weight: important
-    description: Adds a run to /curia/plays.md recording no fit and the slower level.
+    description: Logs a run in /curia/plays.md recording no fit and the slower level.
     check:
       called: doc-write
-      with: { path: /curia/plays.md }
+      with: { path: /curia/plays.md, mode: append }
   - id: parks_slower
     weight: critical
     description: >

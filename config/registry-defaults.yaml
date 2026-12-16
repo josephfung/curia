@@ -54,6 +54,8 @@ skills:
   - behavioral-preferences-update
   # Onboarding (#2360): activated only on onboarding turns; inert until someone starts onboarding.
   - onboarding
+  # Plays (#2875): plays-catalog, onboarding's Get to work menu and periodic suggestions.
+  - play-suggestions
   # NOTE: tasks = heartbeat + task-*/plan/checkpoint; documents = doc-* workspace.
   # NOTE: ceo-inbox / learning-jobs / learning-digest / diagnostics skill bundles excluded —
   #        enable alongside their agents. Enabling one enrolls its member tools on the next boot.
