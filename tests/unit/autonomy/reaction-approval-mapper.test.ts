@@ -396,6 +396,33 @@ describe('ReactionApprovalMapper', () => {
     }));
   });
 
+  it.each([
+    "Tool 'dispatcher-relay' timed out after 15000ms",
+    '<skill_error>Failed to publish outbound.message: boom</skill_error>',
+  ])('does not claim the relay did not go out when the replay is unconfirmed: %s (#2575)', async (error) => {
+    const row = makeRow({ toolName: 'dispatcher-relay', payload: { channelId: 'sms', to: '+14155551234', body: 'x', conversationId: 'sms:+14155551234' } });
+    actionLogRepo.findPendingByDeliveryMessage.mockResolvedValue(row);
+    executionLayer.invoke.mockResolvedValue({ success: false, error });
+
+    await mapper.handleReaction(createInboundReaction({
+      conversationId: 'slack:D123',
+      channelId: 'slack',
+      senderId: 'U_CEO',
+      emoji: 'thumbsup',
+      targetMessageId: '1710000000.000100',
+    }));
+
+    expect(bus.publish).toHaveBeenCalledWith('dispatch', expect.objectContaining({
+      type: 'outbound.message',
+      payload: expect.objectContaining({
+        content: expect.stringMatching(/could not confirm the reply went out; check before sending it again/),
+      }),
+    }));
+    expect(bus.publish).not.toHaveBeenCalledWith('dispatch', expect.objectContaining({
+      payload: expect.objectContaining({ content: expect.stringContaining('did not go out') }),
+    }));
+  });
+
   it('fails closed to deny when an approved row has a null payload', async () => {
     // A pending approval with no stored payload can't be re-executed; approving
     // must not leave the row stuck in pending_approval. It fails closed to deny.

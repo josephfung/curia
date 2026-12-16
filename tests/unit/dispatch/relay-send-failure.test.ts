@@ -120,6 +120,28 @@ describe('a relayed SMS reply the provider refuses (#2575)', () => {
     expect(Array.from(reason).length).toBeLessThanOrEqual(300);
   });
 
+  it.each([
+    ['Send failed: Nylas error on grant 11111111-2222-3333-4444-555555555555', 'the email provider refused the send'],
+    ['Draft send failed: grant 11111111-2222-3333-4444-555555555555 invalid', 'the email provider refused the send'],
+    ["Email client not configured for account: ops", "Email client not configured for account: ops"],
+    ['Attachment error: file not found', 'Attachment error: file not found'],
+  ])('describes an email failure %j without the grant id, keeping local reasons', async (raw, expected) => {
+    const { bus, published } = await setup(vi.fn());
+    const gateway = new OutboundGateway({
+      contactService: {} as unknown as ContactService,
+      contentFilter: {} as unknown as OutboundContentFilter,
+      bus,
+      logger: createLogger('error'),
+    });
+
+    await (gateway as unknown as {
+      publishFailed(p: { channel: 'email'; recipientId: string; reason: string }, o?: object): Promise<void>;
+    }).publishFailed({ channel: 'email', recipientId: 'a@example.com', reason: raw });
+
+    const failed = published.find((e) => e.type === 'outbound.failed');
+    expect(failed?.type === 'outbound.failed' && failed.payload.reason).toBe(expected);
+  });
+
   it('puts an unapproved relayed reply\'s failure in the principal\'s digest', async () => {
     const { bus, published } = await setup(vi.fn(mobileOnly));
 

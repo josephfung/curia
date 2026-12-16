@@ -3873,7 +3873,10 @@ export class OutboundGateway {
     // destination number or address back: scrub before it is stored.
     // Capped by code point (a split surrogate pair makes the JSONB audit write fail), because it is
     // stored in the audit row and the digest summary as given.
-    const described = payload.channel === 'email'
+    // Only the provider's own failure text (dispatchEmail's "Send failed: <SDK message>", the draft
+    // path's "Draft send failed: ...") is replaced; the gateway's fixed local reasons (client not
+    // configured, attachment error) carry no grant id and are what the principal can act on.
+    const described = payload.channel === 'email' && /^(Draft )?send failed:/i.test(payload.reason ?? '')
       ? 'the email provider refused the send'
       : scrubPii(payload.reason ?? 'unknown error');
     const reason = Array.from(described).slice(0, 300).join('')

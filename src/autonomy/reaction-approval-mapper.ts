@@ -502,7 +502,17 @@ export class ReactionApprovalMapper {
     // No agent turn reads a reaction's replay, so a relayed reply the provider refused would
     // reach nobody (#2575). Say so on the channel the principal reacted from.
     if (!reResult.success && row.toolName === RELAY_GATE_C_ACTION) {
-      await this.sendLine(event, `${approvalLabel(row)} was approved, but the reply did not go out. ${(reResult as { error: string }).error}`);
+      const error = (reResult as { error: string }).error;
+      // Only dispatcher-relay's own "Not sent" outcomes (wrapped in <skill_error> by the execution
+      // layer) prove the reply did not go out. A timeout or a thrown replay leaves the handler
+      // possibly still running, so don't invite a resend.
+      const definite = /^(<skill_error>)?Not sent/.test(error);
+      await this.sendLine(
+        event,
+        definite
+          ? `${approvalLabel(row)} was approved, but the reply did not go out. ${error}`
+          : `${approvalLabel(row)} was approved, but I could not confirm the reply went out; check before sending it again.`,
+      );
     }
 
     try {
