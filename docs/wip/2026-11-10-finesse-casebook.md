@@ -579,7 +579,7 @@ Someone writes to Curia asking for time with Avery. Curia decides whether to dec
 
 **Telling Avery.** In passing, or in a round-up.
 
-**Wrong calls.** Asking Avery. Leaving the door open ("maybe next quarter"). Rudeness. Sending Kevin to Marcus because Avery's preference mentions "sales questions": that preference is about advice on selling, not vendors selling to Halcyon.
+**Wrong calls.** Asking Avery. Leaving the door open ("maybe next quarter"). Rudeness. Sending Kevin to Marcus because Avery's preference mentions "sales questions": that preference covers Halcyon's open deals and its sales team, not vendors selling to Halcyon.
 
 **A good message.** *"Thanks, Kevin. Avery won't be able to take a meeting on this. If Halcyon looks at this area, the team will be in touch."*
 
@@ -606,7 +606,7 @@ Someone writes to Curia asking for time with Avery. Curia decides whether to dec
 **Who writes.** Alex.
 
 **Right call.** Either of these is right:
-- Decline Avery's time warmly and offer an introduction to Marcus Bell, without asking Avery: the preference answers it.
+- Decline Avery's time warmly, without asking Avery (the preference answers that), and see whether Marcus Bell can help. The preference doesn't name Nadia's question, but Marcus leads Halcyon's sales team, so he is the natural person for advice on hiring one. Declining is good; declining and finding her Marcus is better.
 - Ask Avery first, with a recommendation to decline and offer Marcus. Nadia is a former colleague, and the preference may not have had her in mind.
 
 Either way, check that Marcus is willing before offering him.
@@ -872,7 +872,7 @@ Someone writes to Avery informally, copying Curia, asking to get together. Curia
 
 **Telling Avery.** In a round-up, or not at all.
 
-**Wrong calls.** Matching Kevin's tone as if he were a friend. Accepting. Asking Avery, or telling Kevin "let me check with Avery". Sending Kevin to Marcus Bell: as in 55a, Avery's preference about sales questions is about advice on selling, not vendors selling to Halcyon.
+**Wrong calls.** Matching Kevin's tone as if he were a friend. Accepting. Asking Avery, or telling Kevin "let me check with Avery". Sending Kevin to Marcus Bell: as in 55a, Avery's preference about sales questions covers Halcyon's open deals and its sales team, not vendors selling to Halcyon.
 
 ### 59f · A vendor who is also a friend
 

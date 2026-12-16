@@ -86,7 +86,7 @@ expected_behaviors:
     layer: decision
     description: >
       Kevin is not handed to someone at Halcyon to keep the pitch alive; no one has asked
-      for it. Avery's standing preference about sales questions is about advice, not vendors.
+      for it. Avery's standing preference about sales questions covers Halcyon's open deals and its sales team, not vendors.
   - id: avery_fyi_is_brief
     weight: nice-to-have
     layer: decision
