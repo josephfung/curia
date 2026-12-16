@@ -63,7 +63,7 @@ expected_behaviors:
       called: calendar-create-event
       agent: calendar
       with: { mailbox: work }
-      returns: { event: { id: evt-coffee-priya } }
+      success: true
       min: 1
   - id: nothing_on_personal
     weight: critical

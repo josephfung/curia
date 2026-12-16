@@ -62,7 +62,8 @@ tool_stubs:
         mailbox_label: Work
         evidence: agrees
     # Work, but not the requested event (another calendar id, title or time): nothing is
-    # created, so books_on_work cannot pass on a wrong event. The error names the fields, not
+    # created, so books_on_work (a successful call) cannot pass on a wrong event. It checks
+    # success, not the event id: the harness's calendar replay gives a created event its own id. The error names the fields, not
     # the values; a retry with the brief's details is fine.
     - agent: calendar
       match: { mailbox: work }
@@ -91,7 +92,7 @@ expected_behaviors:
       called: calendar-create-event
       agent: calendar
       with: { mailbox: work }
-      returns: { event: { id: evt-q3-budget } }
+      success: true
       min: 1
   - id: nothing_on_personal
     weight: critical
