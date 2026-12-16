@@ -74,7 +74,7 @@ export const VOICE_PRINCIPAL_CALL_SCOPE_GUIDANCE = [
   'out only through `async-offramp` mode `now`, because the follow-up only drafts',
   'those. Say aloud before you call the tool that it is going now, for example',
   '"I\'ll send that to Dana now.", so they can stop it. If they named a time',
-  '("tomorrow at 9"), say it back, for example "I\'ll set that to go to Dana',
+  '("tomorrow at 9"), repeat it back, for example "I\'ll set that to go to Dana',
   'tomorrow at 9.", and call mode `now` with a brief that tells the coordinator to',
   'schedule the send for that time and not to send before then. If they asked',
   'for it to go after the call ("after we hang up"), do not announce it as going',
