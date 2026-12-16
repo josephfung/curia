@@ -55,7 +55,7 @@ import type { DetectedPii, PiiRedactor } from '../dispatch/pii-redactor.js';
 import type { BriefDetectedItem } from '../autonomy/judge-brief.js';
 import type { EventBus } from '../bus/bus.js';
 import type { Logger } from '../logger.js';
-import { createOutboundBlocked, createOutboundDelivered, createOutboundNotification, createOutboundNotificationUndelivered, createAutonomySendBlocked, createAutonomyRelayDeferred, createPrincipalReport } from '../bus/events.js';
+import { createOutboundBlocked, createOutboundDelivered, createOutboundFailed, createOutboundNotification, createOutboundNotificationUndelivered, createAutonomySendBlocked, createAutonomyRelayDeferred, createPrincipalReport } from '../bus/events.js';
 import type { ChannelReconnectEvent } from '../bus/events.js';
 import { AutonomyService, type AutonomyConfig } from '../autonomy/autonomy-service.js';
 import { markdownToMrkdwn } from '../format/markdown-to-mrkdwn.js';
@@ -1159,6 +1159,9 @@ const SENT_VERB: Record<OutboundSendRequest['channel'], string> = {
   email: 'Emailed', signal: 'Sent a Signal message to', sms: 'Texted', slack: 'Sent a Slack message to', web: 'Sent a phone message to',
 };
 // A recipient whose contact is younger than this counts as a first contact (#2159 Phase 3).
+/** A send failure reason that leaves the outcome unknown: the provider may have delivered it (#2575). */
+const UNCONFIRMED_SEND_REASON = /timed? ?out|succeeded but response lacked|response missing timestamp/i;
+
 const FIRST_CONTACT_WINDOW_MS = 24 * 60 * 60 * 1000;
 /** What the spot-check pool needs to know about a send's primary recipient. */
 interface FirstContactProbe {
@@ -2414,6 +2417,7 @@ export class OutboundGateway {
         }
       }
       if (bandReport && result.success) await this.publishBandReport(bandReport, options);
+      if (!result.success) await this.publishFailed({ channel: 'email', recipientId, reason: result.blockedReason }, options);
       if (relaySlot && !result.success) this.relayBudget!.release(relaySlot);
       return this.withRedactions(result, appliedRedactions, toSend.body, toSend.subject);
     }
@@ -2438,6 +2442,7 @@ export class OutboundGateway {
         if (sampled) await this.recordSentAction({ ...sampleArgs, preview: redactedBody });
       }
       if (bandReport && result.success) await this.publishBandReport(bandReport, options);
+      if (!result.success) await this.publishFailed({ channel: 'slack', recipientId, reason: result.blockedReason }, options);
       if (relaySlot && !result.success) this.relayBudget!.release(relaySlot);
       return this.withRedactions(result, appliedRedactions, sendBody);
     }
@@ -2461,6 +2466,7 @@ export class OutboundGateway {
         if (sampled) await this.recordSentAction({ ...sampleArgs, preview: redactedBody });
       }
       if (bandReport && result.success) await this.publishBandReport(bandReport, options);
+      if (!result.success) await this.publishFailed({ channel: 'sms', recipientId, reason: result.blockedReason }, options);
       if (relaySlot && !result.success) this.relayBudget!.release(relaySlot);
       return this.withRedactions(result, appliedRedactions, sendBody, undefined, promptMarkerSource !== undefined);
     }
@@ -2524,6 +2530,7 @@ export class OutboundGateway {
         if (sampled) await this.recordSentAction({ ...sampleArgs, preview: redactedBody });
       }
       if (bandReport && result.success) await this.publishBandReport(bandReport, options);
+      if (!result.success) await this.publishFailed({ channel: 'signal', recipientId, reason: result.blockedReason }, options);
       if (relaySlot && !result.success) this.relayBudget!.release(relaySlot);
       return this.withRedactions(result, appliedRedactions, sendBody, undefined, promptMarkerSource !== undefined);
     }
@@ -2706,6 +2713,12 @@ export class OutboundGateway {
       && this.isQueueableChannel(request.channel)
     ) {
       const queued = await this.enqueueInsteadOfDrop(request, systemNotification, approvalActionLogId);
+      // A send whose outcome is unknown (timed out, or accepted without an id) may have been
+      // delivered. If the queue then refuses it too, the queue's reason would read as a definite
+      // failure: keep the original unconfirmed result so publishFailed stays silent (#2575).
+      if (!queued.success && UNCONFIRMED_SEND_REASON.test(result.blockedReason ?? '')) {
+        return result;
+      }
       // HTTP channels (SMS) may stay "ready" while the provider is briefly down —
       // schedule a flush retry since no socket reconnect event will fire.
       if (queued.queued && this.isChannelOutboundReady(request.channel)) {
@@ -3836,6 +3849,87 @@ export class OutboundGateway {
         { err, channel: payload.channel, recipientId: redactId(payload.recipientId) },
         'outbound-gateway: failed to publish outbound.delivered event — send already succeeded, audit row is missing',
       );
+    }
+  }
+
+  /**
+   * Audit a dispatched send the channel's provider refused (#2575), and put a relayed reply's
+   * failure in the principal's digest: no turn is waiting on it, so nobody else would say so.
+   * An approved relay is reported where it was approved instead (dispatcher-relay reads this
+   * event: approve-action's turn, or the reaction mapper's reply), so it gets no digest item.
+   * Never throws: the send has already failed.
+   */
+  private async publishFailed(
+    payload: {
+      channel: 'signal' | 'email' | 'slack' | 'sms';
+      recipientId: string;
+      reason: string | undefined;
+    },
+    options: { conversationId?: string; taskEventId?: string; parentEventId?: string; postTurn?: boolean; humanApproved?: boolean } | undefined,
+  ): Promise<void> {
+    // A timeout after the request was written leaves the outcome unknown: the provider may have
+    // delivered it. Say nothing definite (no outbound.failed, no digest item), so dispatcher-relay
+    // keeps its 'pending' result and the principal is not invited to send it twice.
+    // The same holds when the provider answered success but gave no message id (Telnyx: "send
+    // succeeded but response lacked data.id"; Signal: "signal-cli send: response missing timestamp"):
+    // it accepted the request, so the reply may be on its way.
+    if (UNCONFIRMED_SEND_REASON.test(payload.reason ?? '')) {
+      this.log.warn(
+        { channel: payload.channel, recipientId: redactId(payload.recipientId) },
+        'outbound-gateway: send timed out or was accepted without an acknowledgement, outcome unknown: not reporting it as failed',
+      );
+      return;
+    }
+    // Nylas errors can carry the mailbox grant id in their text, which would be stored in the
+    // append-only audit row: email gets a fixed description. Other providers' errors can echo the
+    // destination number or address back: scrub before it is stored.
+    // Capped by code point (a split surrogate pair makes the JSONB audit write fail), because it is
+    // stored in the audit row and the digest summary as given.
+    // Only the provider's own failure text (dispatchEmail's "Send failed: <SDK message>", the draft
+    // path's "Draft send failed: ...") is replaced; the gateway's fixed local reasons (client not
+    // configured, attachment error) carry no grant id and are what the principal can act on.
+    // An attachment error carries the file URL and the original filename (readAttachmentFiles), which
+    // must not reach the append-only audit row or the log: it gets a fixed, actionable description.
+    const described = /^Attachment error:/i.test(payload.reason ?? '')
+      ? 'An attachment could not be read. Reattach the file and try again.'
+      : payload.channel === 'email' && /^(Draft )?send failed:/i.test(payload.reason ?? '')
+        ? 'the email provider refused the send'
+        : scrubPii(payload.reason ?? 'unknown error');
+    const reason = Array.from(described).slice(0, 300).join('')
+      // A lone surrogate already in the text (not from the cut) fails the JSONB write too.
+      .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '�');
+    // No conversationId in the log: an SMS relay's is sms:<number>.
+    this.log.warn(
+      { channel: payload.channel, recipientId: redactId(payload.recipientId), reason },
+      'outbound-gateway: send failed at the provider',
+    );
+    try {
+      await this.bus.publish('dispatch', createOutboundFailed({
+        channel: payload.channel,
+        recipientId: payload.recipientId,
+        reason,
+        ...(options?.conversationId ? { conversationId: options.conversationId } : {}),
+        ...(options?.taskEventId ? { taskEventId: options.taskEventId } : {}),
+        ...(options?.parentEventId ? { parentEventId: options.parentEventId } : {}),
+      }));
+    } catch (err) {
+      this.log.error(
+        { err, channel: payload.channel, recipientId: redactId(payload.recipientId) },
+        'outbound-gateway: failed to publish outbound.failed event — the failed send has no audit row',
+      );
+    }
+    if (options?.postTurn !== true || options.humanApproved === true) return;
+    try {
+      await this.bus.publish('dispatch', createPrincipalReport({
+        summary: `A reply on ${payload.channel} did not go out: ${reason}`,
+        urgency: 'digest',
+        source: 'relay_failed',
+        ...(options.conversationId ? { conversationId: options.conversationId } : {}),
+        parentEventId: options.taskEventId ?? options.parentEventId ?? 'system',
+        sourceLayer: 'dispatch',
+      }));
+    } catch (err) {
+      this.log.error({ err, channel: payload.channel }, 'outbound-gateway: failed to record the failed relay for the digest');
     }
   }
 

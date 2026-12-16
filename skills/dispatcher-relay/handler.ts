@@ -10,6 +10,7 @@
 import type { ToolHandler, ToolContext, ToolResult } from '../../src/skills/types.js';
 import { createOutboundMessage } from '../../src/bus/events.js';
 import { RELAY_BODY_MAX_LENGTH } from '../../src/dispatch/relay-gate-c.js';
+import { publishRelayAndObserve, type RelayOutcome } from '../../src/dispatch/relay-outcome.js';
 
 export class DispatcherRelayHandler implements ToolHandler {
   async execute(ctx: ToolContext): Promise<ToolResult> {
@@ -58,8 +59,13 @@ export class DispatcherRelayHandler implements ToolHandler {
       ...(ctx.humanApproved === true ? { principalApproved: true } : {}),
     });
 
+    // The bus runs the channel adapter's send before this returns, so the gateway's outcome is
+    // known here (#2575). Report it: a send the provider refused must not reach approve-action as
+    // delivered, or the coordinator tells the principal it went out.
+    const bus = ctx.bus;
+    let outcome: RelayOutcome;
     try {
-      await ctx.bus.publish('dispatch', outbound);
+      outcome = await publishRelayAndObserve(bus, outbound.id, () => bus.publish('dispatch', outbound));
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       ctx.log.error({ err, channelId, conversationId }, 'dispatcher-relay: failed to publish outbound.message');
@@ -67,13 +73,28 @@ export class DispatcherRelayHandler implements ToolHandler {
     }
 
     ctx.log.info(
-      { channelId, conversationId, outboundEventId: outbound.id },
+      { channelId, conversationId, outboundEventId: outbound.id, outcome: outcome.status },
       'dispatcher-relay: published approved relay as outbound.message',
     );
 
-    return {
-      success: true,
-      data: { delivered: true, outboundEventId: outbound.id, to },
-    };
+    switch (outcome.status) {
+      case 'delivered':
+        return { success: true, data: { delivered: true, outboundEventId: outbound.id, to } };
+      case 'failed':
+        return { success: false, error: `Not sent on ${channelId}: ${outcome.reason}` };
+      case 'blocked':
+        return { success: false, error: 'Not sent: Curia\'s outbound checks blocked the message.' };
+      case 'unconfirmed':
+        return {
+          success: true,
+          data: {
+            delivered: false,
+            deliveryStatus: 'pending',
+            note: `No delivery confirmation from ${channelId}: it may be queued, or it may not have gone out. Do not say it was sent.`,
+            outboundEventId: outbound.id,
+            to,
+          },
+        };
+    }
   }
 }

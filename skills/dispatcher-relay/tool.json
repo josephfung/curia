@@ -12,7 +12,8 @@
     "accountId": "string?"
   },
   "outputs": {
-    "delivered": "boolean",
+    "delivered": "boolean (true only once the channel's provider accepted the send)",
+    "deliveryStatus": "string? ('pending' when delivery is not confirmed yet)",
     "outboundEventId": "string"
   },
   "permissions": [],

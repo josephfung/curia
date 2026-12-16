@@ -48,6 +48,7 @@ describe('dispatcher-relay registry enrollment (#1733)', () => {
       publish: async (_layer: string, event: unknown) => {
         published.push(event);
       },
+      subscribe: () => undefined,
     } as unknown as EventBus;
 
     const execution = new ExecutionLayer(registry, logger, { bus });

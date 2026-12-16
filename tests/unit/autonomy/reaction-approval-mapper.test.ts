@@ -368,6 +368,63 @@ describe('ReactionApprovalMapper', () => {
         payload: expect.objectContaining({ decision: 'approve' }),
       }),
     );
+    // Not a relay: no reply-did-not-go-out line.
+    expect(bus.publish).not.toHaveBeenCalledWith('dispatch', expect.objectContaining({ type: 'outbound.message' }));
+  });
+
+  it('tells the principal on the reaction\'s channel when an approved relay was not sent (#2575)', async () => {
+    const row = makeRow({ toolName: 'dispatcher-relay', payload: { channelId: 'sms', to: '+14155551234', body: 'x', conversationId: 'sms:+14155551234' } });
+    actionLogRepo.findPendingByDeliveryMessage.mockResolvedValue(row);
+    executionLayer.invoke.mockResolvedValue({ success: false, error: '<skill_error>Not sent on sms: Mobile-only setting is active</skill_error>' });
+
+    await mapper.handleReaction(createInboundReaction({
+      conversationId: 'slack:D123',
+      channelId: 'slack',
+      senderId: 'U_CEO',
+      emoji: 'thumbsup',
+      targetMessageId: '1710000000.000100',
+    }));
+
+    expect(bus.publish).toHaveBeenCalledWith('dispatch', expect.objectContaining({
+      type: 'outbound.message',
+      payload: expect.objectContaining({
+        channelId: 'slack',
+        conversationId: 'slack:D123',
+        recipientId: 'U_CEO',
+        content: expect.stringMatching(/was approved, but the reply did not go out\. Not sent on sms: Mobile-only/),
+      }),
+    }));
+    const sent = bus.publish.mock.calls
+      .map((c: unknown[]) => c[1] as { type?: string; payload?: { content?: string } })
+      .find((e) => e.type === 'outbound.message');
+    expect(sent?.payload?.content).not.toContain('skill_error');
+  });
+
+  it.each([
+    "Tool 'dispatcher-relay' timed out after 15000ms",
+    '<skill_error>Failed to publish outbound.message: boom</skill_error>',
+  ])('does not claim the relay did not go out when the replay is unconfirmed: %s (#2575)', async (error) => {
+    const row = makeRow({ toolName: 'dispatcher-relay', payload: { channelId: 'sms', to: '+14155551234', body: 'x', conversationId: 'sms:+14155551234' } });
+    actionLogRepo.findPendingByDeliveryMessage.mockResolvedValue(row);
+    executionLayer.invoke.mockResolvedValue({ success: false, error });
+
+    await mapper.handleReaction(createInboundReaction({
+      conversationId: 'slack:D123',
+      channelId: 'slack',
+      senderId: 'U_CEO',
+      emoji: 'thumbsup',
+      targetMessageId: '1710000000.000100',
+    }));
+
+    expect(bus.publish).toHaveBeenCalledWith('dispatch', expect.objectContaining({
+      type: 'outbound.message',
+      payload: expect.objectContaining({
+        content: expect.stringMatching(/could not confirm the reply went out; check before sending it again/),
+      }),
+    }));
+    expect(bus.publish).not.toHaveBeenCalledWith('dispatch', expect.objectContaining({
+      payload: expect.objectContaining({ content: expect.stringContaining('did not go out') }),
+    }));
   });
 
   it('fails closed to deny when an approved row has a null payload', async () => {

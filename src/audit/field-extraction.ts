@@ -273,6 +273,18 @@ const EXTRACTORS: Readonly<Record<string, Extractor>> = {
     initiator_id: str(p, 'channel', fail),
   }),
 
+  // A provider refused a dispatched send (#2575); the reason stays in payload->>'reason'.
+  'outbound.failed': (p, fail) => ({
+    action: 'deliver',
+    outcome: 'failure',
+    target_type: 'conversation',
+    target_id: typeof p.conversationId === 'string' && p.conversationId.length > 0
+      ? p.conversationId
+      : fail('conversationId'),
+    initiator_type: 'channel',
+    initiator_id: str(p, 'channel', fail),
+  }),
+
   // Stage-2 LLM judge decision (#1911). Fine-grained outcome stays in
   // payload->>'outcome'; structured `outcome` maps into spec 10's enum.
   // failed_open / failed_closed → error so a closed-mode outage is visible via

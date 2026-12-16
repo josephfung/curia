@@ -23,7 +23,8 @@ import type { ChannelIdentity } from '../contacts/types.js';
 import { isPrincipalIdentity } from '../contacts/principal-recipient.js';
 import { inboundSenderAuthenticated } from '../dispatch/outbound-entry-access.js';
 import type { ActionLogRepo } from './action-log-repo.js';
-import { RESOLVED_BY, type ActionLogRow } from './action-log-types.js';
+import { RESOLVED_BY, approvalLabel, type ActionLogRow } from './action-log-types.js';
+import { RELAY_GATE_C_ACTION } from '../dispatch/relay-gate-c.js';
 import type { ExecutionLayer } from '../skills/execution.js';
 import type { DisclosureDecisionRecorder } from './disclosure-decisions.js';
 import { cardUseRequestIdOf, type CardUseCapability } from '../secrets/card-use-service.js';
@@ -498,6 +499,22 @@ export class ReactionApprovalMapper {
     );
 
     if (!reResult.success) await this.declineCardUse(row, 'expired');
+    // No agent turn reads a reaction's replay, so a relayed reply the provider refused would
+    // reach nobody (#2575). Say so on the channel the principal reacted from.
+    if (!reResult.success && row.toolName === RELAY_GATE_C_ACTION) {
+      const error = (reResult as { error: string }).error;
+      // Only dispatcher-relay's own "Not sent" outcomes (wrapped in <skill_error> by the execution
+      // layer) prove the reply did not go out. A timeout or a thrown replay leaves the handler
+      // possibly still running, so don't invite a resend.
+      const shown = error.replace(/^<skill_error>([\s\S]*)<\/skill_error>$/, '$1');
+      const definite = /^Not sent/.test(shown);
+      await this.sendLine(
+        event,
+        definite
+          ? `${approvalLabel(row)} was approved, but the reply did not go out. ${shown}`
+          : `${approvalLabel(row)} was approved, but I could not confirm the reply went out; check before sending it again.`,
+      );
+    }
 
     try {
       await this.actionLogRepo.insert({
