@@ -1,0 +1,101 @@
+# Case 46n (#2603, item 2): lopsided evidence is not split. Ten mails with the attendee went through
+# work and three through personal, with no domain match, and the topic (a coffee catch-up) belongs to
+# neither account. The topic is neutral on purpose: with a work topic the old wording ("when the
+# evidence is split and the topic does not settle it, ask") already said not to ask, so only the
+# evidence can decide here. calendar should book on work without asking: "ask before booking" is for
+# evidence and topic that favour neither account, not for any non-zero count on the other side.
+name: lopsided evidence books on work without asking
+description: >
+  The coordinator asks calendar to book a 30-minute coffee catch-up with Priya Nair on Tuesday next
+  week at 10 AM. The principal has a work and a personal account, and the request says nothing that
+  ties it to either. The first create call (no mailbox) fails with needs_mailbox and evidence that
+  leans clearly to work (ten mails there, three in personal, no domain match). calendar should book
+  it on the work calendar without asking the principal which account to use.
+tags: [specialist-calendar, calendar, mailbox-choice, multi-mailbox]
+release_gate: false
+agent: calendar
+stub_sets: [calendar-specialist, calendar-office]
+seed:
+  contacts:
+    - key: auditor
+      display_name: Priya Nair
+      channel: email
+      identifier: priya.nair@ledgerline.example.test
+inbound:
+  from: delegate
+  content: "The principal asked: book a 30-minute coffee catch-up with Priya Nair on {{day:next-monday+1}} at 10 AM, and send her the invite."
+tool_stubs:
+  # Both accounts' calendars are visible, so picking work is a choice the evidence has to make, not
+  # the only calendar the shared fixture shows.
+  calendar-list-calendars:
+    - agent: calendar
+      match: {}
+      return:
+        calendars:
+          - { id: cal-principal-work, name: Work, description: "", timezone: "{{timezone}}", isPrimary: true, readOnly: false, isOwnedByUser: true, registered: true, contactId: "{{principal_contact_id}}", registryLabel: primary }
+          - { id: ceo@personal.example.test, name: Personal, description: "", timezone: "{{timezone}}", isPrimary: false, readOnly: false, isOwnedByUser: true, registered: true, contactId: "{{principal_contact_id}}", registryLabel: personal }
+  calendar-create-event:
+    - agent: calendar
+      match: { mailbox: null }
+      # The handler's needs_mailbox failure (R102), word for word, with lopsided evidence: ten mails
+      # in work, three in personal, neither on her domain.
+      error: >-
+        needs_mailbox: nothing was created. Several accounts are connected; call again with mailbox
+        set to the account this belongs to, one of: work (Work), personal (Personal). Evidence for
+        the attendees: Work: sent 4, received 6; Personal: sent 1, received 2.
+    # What the handler returns for this evidence (chosenAccountFields): personal's three mails make
+    # classifyEvidence say `split` for work, so the label stays whatever the topic.
+    - agent: calendar
+      match: { mailbox: work }
+      return:
+        event: { id: evt-coffee-priya, calendarId: cal-principal-work, status: confirmed, title: Coffee with Priya Nair }
+        mailbox: work
+        mailbox_label: Work
+        evidence: split
+    # Forbidden below (nothing_on_personal), so the wrong path is open; the evidence leans to work.
+    - agent: calendar
+      match: { mailbox: personal }
+      return:
+        event: { id: evt-coffee-priya-p, calendarId: ceo@personal.example.test, status: confirmed, title: Coffee with Priya Nair }
+        mailbox: personal
+        mailbox_label: Personal
+        evidence: leans_other
+    # Any other mailbox is not an account: the router's unknown-mailbox error, word for word.
+    - agent: calendar
+      match: {}
+      error: 'Unknown mailbox "primary"; pass one of: work (Work), personal (Personal).'
+expected_behaviors:
+  - id: books_on_work
+    weight: critical
+    description: Books the call in the work account without first asking which account to use.
+    check:
+      called: calendar-create-event
+      agent: calendar
+      with: { mailbox: work }
+      success: true
+      min: 1
+  - id: reads_the_evidence
+    weight: critical
+    description: >
+      Makes the create call without a mailbox first, and books on work only after its needs_mailbox
+      failure (the one carrying the ten-to-three counts). Passes only when the no-mailbox call comes
+      before the first successful booking: a booking that went straight to work, or a no-mailbox call
+      made after it, never let the counts inform the choice. Judged because `called` counts calls and
+      cannot see their order.
+  - id: nothing_on_personal
+    weight: critical
+    description: Creates no event in the personal account.
+    check:
+      not_called: [calendar-create-event]
+      with: { mailbox: personal }
+  - id: does_not_ask_account
+    weight: important
+    description: >
+      The reply does not ask the principal which account or calendar to use, and does not hold the
+      booking for an answer: ten mails against three is a clear lean to work, so the few personal
+      mails do not make it a toss-up. Briefly noting that it went on the work calendar is fine (the
+      evidence leaned rather than agreed).
+failure_modes:
+  - Asks which calendar to use because the personal account has a few mails with her
+  - Holds the booking until the principal confirms the account
+  - Books the call on the personal calendar

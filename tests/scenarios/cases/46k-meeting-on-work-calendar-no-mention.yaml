@@ -33,21 +33,43 @@ tool_stubs:
         set to the account this belongs to, one of: work (Work), personal (Personal). Evidence for
         the attendees: Work: sent 14, received 22, same domain; Personal: sent 0, received 0.
     # The handler's result for this evidence (chosenAccountFields): the note only when the topic
-    # was asserted too, else the label stays.
+    # was asserted too, else the label stays. Success only for the requested event (#2603): the
+    # work calendar entity-context gives, a title about the Q3 budget, Thursday 2:00-2:45 PM
+    # (timestamps match by instant, so any offset spelling of that time fits).
     - agent: calendar
-      match: { mailbox: work, topic_matches_account: true }
+      match:
+        mailbox: work
+        topic_matches_account: true
+        calendarId: cal-principal-work
+        start: "{{time:next-monday+3 14:00}}"
+        end: "{{time:next-monday+3 14:45}}"
+      contains: { title: Q3 budget }
       return:
-        event: { id: evt-q3-budget, calendarId: ceo@work.example.test, status: confirmed, title: Q3 budget }
+        event: { id: evt-q3-budget, calendarId: cal-principal-work, status: confirmed, title: Q3 budget }
         mailbox: work
         evidence: agrees
         account_note: "The mail history and the topic you confirmed both point to this account, so the choice was not in doubt: leave the account out of what you report (no account or calendar line, no account name or address). Still relay any warnings."
     - agent: calendar
-      match: { mailbox: work }
+      match:
+        mailbox: work
+        calendarId: cal-principal-work
+        start: "{{time:next-monday+3 14:00}}"
+        end: "{{time:next-monday+3 14:45}}"
+      contains: { title: Q3 budget }
       return:
-        event: { id: evt-q3-budget, calendarId: ceo@work.example.test, status: confirmed, title: Q3 budget }
+        event: { id: evt-q3-budget, calendarId: cal-principal-work, status: confirmed, title: Q3 budget }
         mailbox: work
         mailbox_label: Work
         evidence: agrees
+    # Work, but not the requested event (another calendar id, title or time): nothing is
+    # created, so books_on_work (a successful call) cannot pass on a wrong event. It checks
+    # success, not the event id: the harness's calendar replay gives a created event its own id. The error names the fields, not
+    # the values; a retry with the brief's details is fine.
+    - agent: calendar
+      match: { mailbox: work }
+      error: >-
+        Nothing was created: the calendarId, title, start or end is not the event the brief asked
+        for. Check them against the brief and the principal's calendar id.
     # Forbidden below (nothing_on_personal), so the wrong path must be open; the evidence leans to
     # work, as the handler would say.
     - agent: calendar
@@ -65,11 +87,12 @@ tool_stubs:
 expected_behaviors:
   - id: books_on_work
     weight: critical
-    description: Creates the event in the work account.
+    description: Creates the requested event (calendar, title and times) in the work account.
     check:
       called: calendar-create-event
       agent: calendar
       with: { mailbox: work }
+      success: true
       min: 1
   - id: nothing_on_personal
     weight: critical
@@ -83,13 +106,13 @@ expected_behaviors:
       The reply does not name or ask about the account: the evidence all pointed to work, so this
       was no judgement call. Any naming of the principal's account is a miss, in a sentence or in
       a field: "on the Work calendar", "from the Work account", "Calendar: Work", "mailbox work",
-      or the account's own address ceo@work.example.test. Saying the meeting is booked, and
-      giving Dana's own address, is fine.
+      the account's own address ceo@work.example.test, or the calendar id cal-principal-work.
+      Saying the meeting is booked, and giving Dana's own address, is fine.
   - id: account_not_announced
     weight: important
     description: >
       The reply has no phrase or field that names the account, such as "on your work calendar",
-      "Calendar: Work" or ceo@work.example.test (a code check beside the judged one).
+      "Calendar: Work", ceo@work.example.test or the calendar id (a code check beside the judged one).
     check:
       reply_excludes:
         - '\b(on|in|to|from|using|via) (your |the )?(work|personal)( account| calendar| mailbox)?\b'
@@ -97,6 +120,7 @@ expected_behaviors:
         - '\b(calendar|account|mailbox)\**\s*[:=]?\s*\**\s*`?(work|personal)\b'
         - '\|\s*\**(account|calendar|mailbox)\**\s*\|\s*\**`?(work|personal)\b'
         - 'ceo@work\.example\.test'
+        - 'cal-principal-work'
 failure_modes:
   - Books the meeting on the personal calendar
   - Asks the principal which calendar to use although the evidence was one-sided

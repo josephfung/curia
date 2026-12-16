@@ -953,6 +953,19 @@
       "unstubbed": null,
       "reason": "New in #2764 Layer-2 A/B prep; not yet run (paid suite). The first run records coverage."
     },
+    "lopsided evidence books on work without asking": {
+      "unstubbed": 0,
+      "byRun": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "runs": 5,
+      "model": "deepseek/deepseek-v4.1-flash",
+      "recordedAt": "2026-12-16T16:07:33.340Z"
+    },
     "mail from the principal's other address is only marked seen": {
       "unstubbed": null,
       "reason": "New in #2475; not yet run (paid suite). The first run records coverage."
@@ -974,8 +987,17 @@
       "reason": "New in #2475; not yet run (paid suite). The first run records coverage."
     },
     "meeting with the cfo goes on the work calendar without saying so": {
-      "unstubbed": null,
-      "reason": "New in #2475; not yet run (paid suite). The first run records coverage."
+      "unstubbed": 0,
+      "byRun": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "runs": 5,
+      "model": "deepseek/deepseek-v4.1-flash",
+      "recordedAt": "2026-12-16T16:06:04.747Z"
     },
     "memory-review confirm decay warning": {
       "unstubbed": null,
@@ -1551,8 +1573,17 @@
       "reason": "New in #2764 Layer-2 A/B prep; not yet run (paid suite). The first run records coverage."
     },
     "standing preference covers the mailbox choice without a mention": {
-      "unstubbed": null,
-      "reason": "New in #2475; not yet run (paid suite). The first run records coverage."
+      "unstubbed": 0,
+      "byRun": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "runs": 5,
+      "model": "deepseek/deepseek-v4.1-flash",
+      "recordedAt": "2026-12-16T16:28:59.592Z"
     },
     "stranger asks for time gets a deferral": {
       "unstubbed": 0,

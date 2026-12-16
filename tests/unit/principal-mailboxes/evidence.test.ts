@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { ACCOUNT_NOT_IN_DOUBT, chosenAccountFields, readTopicMatches, mailboxEvidence, classifyEvidence, type MailboxEvidence } from '../../../src/principal-mailboxes/evidence.js';
+import { ACCOUNT_NOT_IN_DOUBT, ACCOUNT_NOT_IN_DOUBT_NO_HISTORY, chosenAccountFields, readTopicMatches, mailboxEvidence, classifyEvidence, type MailboxEvidence } from '../../../src/principal-mailboxes/evidence.js';
 import { mailboxView, stubPrincipalMailboxes } from '../../../skills/_shared/principal-mailboxes-test-helpers.js';
 
 function ev(id: string, over: Partial<MailboxEvidence> = {}): MailboxEvidence {
@@ -182,7 +182,12 @@ describe('chosenAccountFields (D5: mention the account only on a judgement call)
     expect(chosenAccountFields('personal', 'Personal', { evidence: 'agrees' }, false)).toEqual({ mailbox: 'personal', mailbox_label: 'Personal', evidence: 'agrees' });
   });
 
-  it.each(['leans_other', 'none', 'split'] as const)('keeps the label when the evidence is %s, whatever the topic', (verdict) => {
+  it('drops the label and adds the no-history note when there is no history and the topic was asserted (#2603)', () => {
+    expect(chosenAccountFields('work', 'Work', { evidence: 'none' }, true)).toEqual({ mailbox: 'work', evidence: 'none', account_note: ACCOUNT_NOT_IN_DOUBT_NO_HISTORY });
+    expect(chosenAccountFields('work', 'Work', { evidence: 'none' }, false)).toEqual({ mailbox: 'work', mailbox_label: 'Work', evidence: 'none' });
+  });
+
+  it.each(['leans_other', 'split'] as const)('keeps the label when the evidence is %s, whatever the topic', (verdict) => {
     expect(chosenAccountFields('personal', 'Personal', { evidence: verdict }, true)).toEqual({ mailbox: 'personal', mailbox_label: 'Personal', evidence: verdict });
   });
 

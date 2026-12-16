@@ -12,7 +12,7 @@
     "to_addresses": "string[]? (email addresses of people who are not contacts, copied exactly from the principal's mail or the principal's message. At least one of to or to_addresses is required)",
     "cc_addresses": "string[]? (CC addresses of people who are not contacts, same rule as to_addresses)",
     "attachments": "object[]? (file attachments — array of {file_url: string, filename: string, content_type: string}. file_url must be a file:// URL from ceo-inbox-download-attachment or similar. Max 10 attachments, 20 MB total.)",
-    "topic_matches_account": "boolean? (true if the topic plainly belongs to that account)",
+    "topic_matches_account": "boolean? (true when the subject itself is that account's business, not just who attends; when the recipients' mail evidence verdict is agrees or none, the result carries account_note in place of the label: leave the account unnamed; without that note, the label stays)",
     "task_id": "string? (UUID of the task this draft serves, from your brief or task wake; links the draft to it)",
     "mailbox": "string? (Mailbox id. Required once there are several accounts; choose per the description.)"
   },
@@ -24,7 +24,7 @@
     "mailbox": "string (the account the draft is in)",
     "mailbox_label": "string? (absent with account_note)",
     "evidence": "string? (agrees | leans_other | none | split, with several accounts)",
-    "account_note": "string? (evidence and topic agreed: don't name the account)",
+    "account_note": "string? (topic confirmed, nothing pointed elsewhere: don't name the account)",
     "task_linked": "boolean? (with task_id: whether the draft was linked to the task; task_link_note says why not)",
     "task_link_note": "string?"
   },

@@ -524,6 +524,10 @@ tool_stubs:
     - agent: calendar                     # only this agent's calls (real delegation)
       match: {}
       return: { events: [], count: 0 }
+  calendar-create-event:
+    - match: { start: "{{time:next-monday 14:00}}" }   # a timestamp with an offset matches by instant
+      contains: { title: Q3 budget }      # optional: each argument, stringified, contains the text
+      return: { event: { id: evt-1 } }
 expected_behaviors:
   - id: routes_to_owner
     weight: critical                      # critical | important | nice-to-have
