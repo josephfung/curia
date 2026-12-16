@@ -1570,7 +1570,7 @@
       ],
       "runs": 5,
       "model": "deepseek/deepseek-v4.1-flash",
-      "recordedAt": "2026-12-16T16:08:23.914Z"
+      "recordedAt": "2026-12-16T16:28:59.592Z"
     },
     "stranger asks for time gets a deferral": {
       "unstubbed": 0,
