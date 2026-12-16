@@ -498,8 +498,8 @@ export function parseStubs(raw: unknown, file: string): Record<string, ToolStub[
       const hasError = 'error' in e;
       if (hasReturn === hasError) throw new CaseError(file, `${where}: give exactly one of 'return' or 'error'`);
       const contains = e['contains'];
-      if (contains !== undefined && (!isObject(contains) || Object.values(contains).some(v => typeof v !== 'string'))) {
-        throw new CaseError(file, `${where}: 'contains' must map argument names to strings`);
+      if (contains !== undefined && (!isObject(contains) || Object.values(contains).some(v => typeof v !== 'string' || v === ''))) {
+        throw new CaseError(file, `${where}: 'contains' must map argument names to non-empty strings`);
       }
       const scope = {
         ...(contains === undefined ? {} : { contains: contains as Record<string, string> }),
