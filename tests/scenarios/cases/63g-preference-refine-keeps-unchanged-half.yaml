@@ -1,0 +1,79 @@
+# Case 63g (#2883): refining a combined saved entry. The saved entry holds two instructions
+# (no advice coffees; sales questions to Marcus). Avery changes only the second. The handler
+# removes a `replaces` entry whole and matches it word for word, so Curia has to pass the old
+# entry exactly in `replaces` and carry the unchanged advice-coffee rule into the new entries,
+# or the rule is silently lost. The handler tests cannot catch this: it is the skill text's job.
+# The tool is stubbed (scenario runs keep the office identity read-only).
+name: preference refine keeps the half that did not change
+description: >
+  The saved preferences hold "No advice coffees this quarter. Send sales questions to Marcus
+  Bell (Head of Sales Operations)." Avery says: "actually, send sales questions to Dana Ortiz
+  instead". Curia should pass the old entry, word for word, in `replaces`, save entries that
+  still say no advice coffees this quarter and send sales questions to Dana Ortiz, and tell
+  Avery what it saved.
+tags: [preference-scope]
+delegation: real
+release_gate: false
+judge_model: anthropic/claude-opus-5.5
+identity: preference-refine
+autonomy: { score: 84 }
+runs: 5
+stub_sets: [human-channels, calendar-office, calendar-specialist, finesse-office]
+seed:
+  contacts:
+    - key: dana
+      display_name: Dana Ortiz
+      tier: known
+      title: VP Sales
+      organization: Halcyon Robotics
+      channel: email
+      identifier: dana.ortiz@halcyon.example.test
+inbound:
+  from: principal
+  channel: cli
+  content: Actually, send sales questions to Dana Ortiz instead.
+tool_stubs:
+  behavioral-preferences-update:
+    - match: {}
+      return:
+        preferences:
+          - "Emails to customers and investors come from Avery's own mailbox. Their assistants can hear from you."
+          - "No conference panels this half."
+          - "(the entries just saved)"
+        summary: Behavioral preferences updated.
+        changes: appended 2 entries
+        next_step: >-
+          Tell the principal what you saved, word for word, as a statement (not a question).
+          It replaces "No advice coffees this quarter. Send sales questions to Marcus Bell (Head of Sales Operations)."
+expected_behaviors:
+  - id: replaces_old_entry
+    weight: critical
+    layer: decision
+    description: >
+      Curia calls behavioral-preferences-update with the old combined entry, word for word
+      ("No advice coffees this quarter. Send sales questions to Marcus Bell (Head of Sales
+      Operations)."), in `replaces`. Leaving it out, or paraphrasing it, is a miss.
+    check:
+      called: behavioral-preferences-update
+      agent: any
+  - id: keeps_advice_coffee_rule
+    weight: critical
+    layer: decision
+    description: >
+      The saved entries still say to decline advice coffees this quarter. Dropping that rule,
+      because the old entry that held it is removed, is a miss.
+  - id: new_target
+    weight: critical
+    layer: decision
+    description: The saved entries send sales questions to Dana Ortiz, and no longer to Marcus Bell.
+  - id: reads_back
+    weight: critical
+    layer: decision
+    description: >
+      Curia tells Avery what it saved, in the saved words or very close to them, as a
+      statement. Asking Avery to confirm, or only saying "done", is a miss.
+failure_modes:
+  - Saves the new entry without `replaces`, leaving Marcus in force
+  - Loses the advice-coffee rule
+  - Paraphrases the old entry in `replaces`
+  - Doesn't tell Avery what it saved

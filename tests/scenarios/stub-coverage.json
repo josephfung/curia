@@ -1247,6 +1247,14 @@
       "model": "deepseek/deepseek-v4.1-flash",
       "recordedAt": "2026-12-15T00:41:39.511Z"
     },
+    "preference refine keeps the half that did not change": {
+      "unstubbed": null,
+      "reason": "Not run yet (a paid run); the CLI records coverage on its first run."
+    },
+    "preference context is not taken from the web": {
+      "unstubbed": null,
+      "reason": "Not run yet (a paid run); the CLI records coverage on its first run."
+    },
     "preference capture adds nothing when it names no one": {
       "unstubbed": 0,
       "byRun": [

@@ -164,6 +164,39 @@ describe('BehavioralPreferencesUpdateHandler', () => {
     expect(service.update).toHaveBeenCalledOnce();
   });
 
+  it('a replaces list that is only partly gone is refused, not taken as a retry (#2883)', async () => {
+    const service = makeOfficeIdentityService({
+      ...BASE_IDENTITY,
+      behavioralPreferences: ['Old sales', 'New sales'],
+    });
+    const ctx = makeContext({
+      officeIdentityService: service as unknown as ToolContext['officeIdentityService'],
+      input: { operation: 'append', entries: ['New sales'], replaces: ['Old sales', 'Old coffee'] },
+    });
+
+    const result = await handler.execute(ctx);
+
+    expect(result.success).toBe(false);
+    if (result.success) return;
+    expect(result.error).toContain('"Old coffee"');
+    expect(service.update).not.toHaveBeenCalled();
+  });
+
+  it('a no-op retry never claims a replacement it did not make (#2883)', async () => {
+    const service = makeOfficeIdentityService();
+    const ctx = makeContext({
+      officeIdentityService: service as unknown as ToolContext['officeIdentityService'],
+      input: { operation: 'append', entries: ['Prioritize signal over noise'], replaces: ['Be concise.'] },
+    });
+
+    const result = await handler.execute(ctx);
+
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    // Nothing was removed in this call, so the read-back must not say anything was replaced.
+    expect((result.data as { next_step: string }).next_step).not.toContain('It replaces');
+  });
+
   it.each([
     ['append', ['  ']],
     ['append', ['Real one', '']],
