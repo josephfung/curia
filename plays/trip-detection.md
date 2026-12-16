@@ -5,6 +5,8 @@ when: Monday
 icon: plane
 order: 10
 summary: Finds trips in the next 60 days and starts preparing for them
+needs: calendar
+helpful_when: Trips come up on your calendar and preparation starts too late
 ---
 Every Monday morning, scan my calendar for the next 60 days and find upcoming trips: flights, hotel stays, out-of-town meetings and conferences, and events in another city.
 

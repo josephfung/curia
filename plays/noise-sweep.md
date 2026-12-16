@@ -5,6 +5,8 @@ when: Monthly
 icon: mail-x
 order: 60
 summary: Newsletters you never open, plus the stories in them worth your time
+needs: mailbox
+helpful_when: Newsletters and notifications crowd your inbox and you rarely read them
 ---
 On the first Saturday of each month, look at the newsletters, marketing emails and automated notifications that reached my inbox over the past month.
 

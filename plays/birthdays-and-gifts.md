@@ -5,6 +5,8 @@ when: Weekly
 icon: gift
 order: 10
 summary: Upcoming birthdays with gift ideas
+needs: none
+helpful_when: Birthdays and anniversaries of people who matter sneak up on you
 ---
 Every Monday morning, check for birthdays and anniversaries in the next three weeks among my family, close friends, team and key business contacts. Use my contacts, calendar and anything mentioned in my email.
 

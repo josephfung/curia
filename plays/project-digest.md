@@ -5,6 +5,8 @@ when: Weekly
 icon: git-pull-request
 order: 70
 summary: What changed on your projects without you asking anyone
+needs: none
+helpful_when: You follow several projects and only hear what changed when you ask
 ---
 Every Monday at noon, send me a short digest of what changed over the past week on [the projects, teams or repositories I want to follow].
 

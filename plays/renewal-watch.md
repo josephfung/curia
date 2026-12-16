@@ -5,6 +5,8 @@ when: Weekly
 icon: file-clock
 order: 50
 summary: Contracts, notice periods and licences coming up
+needs: mailbox
+helpful_when: Contracts and subscriptions renew before you get the chance to renegotiate or cancel
 ---
 Keep track of every contract, subscription, lease, licence and registration I'm responsible for, using renewal notices, invoices and agreements in my email and documents.
 

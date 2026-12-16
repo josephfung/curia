@@ -5,6 +5,8 @@ when: Weekly
 icon: link
 order: 30
 summary: Chases stalled intros and thanks the people who made them
+needs: mailbox
+helpful_when: Introductions are part of how you work and some stall halfway
 ---
 Every Wednesday, review the introductions I've been part of over the past two months.
 

@@ -5,6 +5,8 @@ when: Daily
 icon: trending-down
 order: 40
 summary: Alerts you when a route drops below your target price
+needs: none
+helpful_when: You have a trip in mind and want to book when the price drops
 ---
 Watch flight prices for [the route, such as New York to London] around [the dates, or a range like "any week in March"], for [cabin class].
 

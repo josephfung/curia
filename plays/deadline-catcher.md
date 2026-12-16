@@ -5,6 +5,8 @@ when: Daily
 icon: calendar-plus
 order: 40
 summary: Deadlines buried in email become calendar entries
+needs: mailbox, calendar
+helpful_when: Forms, RSVPs and payment dates hide inside emails and slip past you
 ---
 Every evening, read the email I received today and look for deadlines buried in it: forms to submit, RSVPs, payment due dates, registration cut-offs, documents someone needs by a date, and renewal or cancellation windows.
 

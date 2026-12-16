@@ -5,6 +5,8 @@ when: Evenings
 icon: bed
 order: 40
 summary: Warns when late meetings or early starts will cut into sleep
+needs: calendar
+helpful_when: Late meetings and early starts keep cutting into your sleep
 ---
 I aim to sleep from about [bedtime] to [wake time]. Every evening at 7pm, check whether tonight and tomorrow fit that.
 

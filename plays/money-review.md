@@ -5,6 +5,8 @@ when: Monthly
 icon: piggy-bank
 order: 60
 summary: Spending by category and anything that looks off
+needs: mailbox
+helpful_when: You want to know where the money went each month without doing the sums
 ---
 On the third of each month, send me a review of last month's money, using my card and bank statements, receipts and invoices.
 

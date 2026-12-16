@@ -5,6 +5,8 @@ when: As mail arrives
 icon: star
 order: 50
 summary: Pings you when someone on your short list writes
+needs: mailbox
+helpful_when: A few people's emails should never wait, and they get lost in a busy inbox
 ---
 Keep a short list of people whose emails I never want to miss: [names, such as my co-founder, board members, my biggest customers and my family]. Add anyone I tell you to add later.
 

@@ -5,6 +5,8 @@ when: Weekly
 icon: hand-coins
 order: 50
 summary: Polite, escalating reminders sent for overdue invoices
+needs: mailbox
+helpful_when: You send invoices and chasing late payments is awkward and easy to forget
 ---
 Every Tuesday morning, check which invoices I've sent are overdue, using my sent invoices and any payment confirmations in my email.
 

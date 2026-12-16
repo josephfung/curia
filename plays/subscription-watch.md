@@ -5,6 +5,8 @@ when: Monthly
 icon: repeat
 order: 30
 summary: Renewals, trials ending, and services you don't use
+needs: mailbox
+helpful_when: Paid subscriptions and free trials renew without you noticing
 ---
 Keep a list of my paid subscriptions and free trials, using receipts, renewal notices and sign-up emails in my inbox. For each, record the service, the cost, how often it bills, the next billing date and which card it's on.
 

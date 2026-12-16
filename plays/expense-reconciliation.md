@@ -5,6 +5,9 @@ when: Monthly
 icon: receipt
 order: 10
 summary: Asks for your statement, matches receipts, flags gaps
+needs: mailbox
+helpful_when: Matching card statements to receipts each month eats an evening
+tags: advanced
 ---
 On the first of each month, email me a friendly, short request for last month's credit card statements, with a link to my expense sheet. Don't start until I send them.
 

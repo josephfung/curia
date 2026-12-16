@@ -5,6 +5,9 @@ when: Fridays
 icon: timer
 order: 70
 summary: Logs your client hours from the calendar, with notes from the meetings
+needs: calendar
+helpful_when: You bill clients for your time and logging hours is a chore you put off
+tags: advanced
 ---
 Every Friday afternoon, log this week's billable hours in [my time-logging system].
 

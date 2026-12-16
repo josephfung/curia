@@ -5,6 +5,8 @@ when: Weekly
 icon: forward
 order: 20
 summary: Work you handed off that hasn't come back
+needs: mailbox
+helpful_when: You hand work to other people and lose track of what hasn't come back
 ---
 Every Thursday, check on the work I've handed to other people.
 

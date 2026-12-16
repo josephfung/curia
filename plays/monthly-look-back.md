@@ -5,6 +5,8 @@ when: 1st of the month
 icon: rotate-ccw-clock
 order: 60
 summary: Where your time went, recurring themes, one thing to change
+needs: calendar
+helpful_when: You want to see where your time really went and what to change
 ---
 On the first of every month, send me a look back at the month that just ended.
 

@@ -5,6 +5,8 @@ when: Weekdays 9am
 icon: rss
 order: 60
 summary: What your key people posted on LinkedIn, with replies worth making
+needs: none
+helpful_when: Your professional network posts things worth replying to and you rarely keep up
 ---
 Every weekday at 9am, read my LinkedIn feed and notifications and tell me what's worth my attention. If you don't already have a way to sign in to my LinkedIn account, ask me and I'll share my credentials.
 

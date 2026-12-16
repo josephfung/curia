@@ -5,6 +5,8 @@ when: Daily 5pm
 icon: file-pen-line
 order: 30
 summary: Drafts sitting in your Drafts folder
+needs: mailbox
+helpful_when: You start emails and leave them sitting in your Drafts folder
 ---
 Every weekday at 5pm, check my email Drafts folder for messages I started but never sent.
 

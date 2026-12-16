@@ -10,8 +10,12 @@ const REPO_ROOT = join(import.meta.dirname, '..', '..');
 const PLAYS_DIR = join(REPO_ROOT, 'plays');
 
 const CATEGORIES = ['briefings', 'email', 'calendar', 'people', 'travel', 'projects', 'finance', 'research', 'health'];
-const FIELDS = ['title', 'category', 'when', 'icon', 'order', 'summary'];
+const FIELDS = ['title', 'category', 'when', 'icon', 'order', 'summary', 'needs'];
+// Optional. `tags` is open-ended on purpose (#2875): any comma-separated words, no fixed list.
+const OPTIONAL_FIELDS = ['built_in', 'helpful_when', 'tags', 'adapt'];
 const STRING_FIELDS = ['title', 'when', 'icon', 'summary'];
+// `needs` is a hard filter Curia applies before offering a play, so its values are checked.
+const NEEDS = ['none', 'mailbox', 'calendar', 'mailbox, calendar'];
 const KEBAB = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
 // Prompts must read naturally pasted into any agent, carry no personal details, and direct the
@@ -104,8 +108,18 @@ describe('plays (plays/*.md)', () => {
   });
 
   it.each(named)('%s has every field, and no others', (_s, p) => {
-    const fields = 'built_in' in p.data ? [...FIELDS, 'built_in'] : FIELDS;
+    const fields = [...FIELDS, ...OPTIONAL_FIELDS.filter((f) => f in p.data)];
     expect(Object.keys(p.data).sort()).toEqual([...fields].sort());
+  });
+
+  it.each(named)('%s says what it needs connected', (_s, p) => {
+    expect(NEEDS).toContain(p.data.needs);
+  });
+
+  it.each(named)('%s has non-empty single-line optional text', (_s, p) => {
+    for (const field of ['helpful_when', 'tags', 'adapt'].filter((f) => f in p.data)) {
+      expect((p.data[field] as string).trim().length, field).toBeGreaterThan(0);
+    }
   });
 
   // A built-in play documents something Curia already does out of the box. Its body describes

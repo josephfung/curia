@@ -5,6 +5,8 @@ when: Weekdays 8am
 icon: sunrise
 order: 10
 summary: The day at a glance, only the meetings worth noticing, anything overdue, approvals waiting
+needs: mailbox, calendar
+helpful_when: You start the day by piecing it together from your calendar and inbox
 ---
 Every weekday at 8am, send me one short email about today, short enough to read on my phone in two minutes.
 

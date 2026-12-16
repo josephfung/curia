@@ -5,6 +5,8 @@ when: Before each trip
 icon: luggage
 order: 20
 summary: Itinerary, confirmations, ground transport, weather, who to see while there
+needs: mailbox, calendar
+helpful_when: Your travel details are scattered across emails and you want them in one place
 ---
 A week before each trip, send me a trip pack, and update it the day before I leave.
 

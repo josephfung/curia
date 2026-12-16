@@ -5,6 +5,8 @@ when: Weekdays
 icon: activity
 order: 30
 summary: Back-to-backs, no lunch, missing links or locations
+needs: calendar
+helpful_when: Your days are packed and small calendar problems keep derailing them
 ---
 Every weekday at 7am, check today's and tomorrow's calendar for problems that quietly wreck a packed day.
 

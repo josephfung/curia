@@ -5,6 +5,9 @@ when: Wednesdays 9am
 icon: table-2
 order: 90
 summary: Updates the weekly scorecard in time for the leadership meeting
+needs: none
+helpful_when: Your team runs a weekly scorecard and someone has to fill it in before the meeting
+tags: advanced
 ---
 Every Wednesday, by 9am, update our weekly scorecard at [the scorecard's link] so it's ready for our 10am leadership meeting.
 

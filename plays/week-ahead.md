@@ -5,6 +5,9 @@ when: Sunday evening
 icon: calendar-range
 order: 30
 summary: This week's big meetings, deadlines and what to prepare
+needs: mailbox, calendar
+helpful_when: You want to see the shape of your week and what to prepare before it starts
+tags: basics
 ---
 Every Sunday at 7pm, send me a plan for the week ahead.
 

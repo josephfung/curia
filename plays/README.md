@@ -4,7 +4,10 @@ Plays are ready-made prompts that get more out of an executive-assistant agent. 
 here is one play. They're published on [meetcuria.com/playbook](https://meetcuria.com/playbook),
 where people copy a play and paste it to Curia, or to any agent they use.
 
-Curia doesn't load these files yet. They live in this repo so it can later.
+Curia reads them too. The folder ships in the image, and the `plays-catalog` tool lists and
+reads it. Onboarding offers plays tagged `basics`, and Curia suggests one now and then to the
+principal (the `play-suggestions` skill). Before running one it adapts the play to the
+principal, so a play describes the outcome, not the mechanics.
 
 ## File format
 
@@ -19,6 +22,8 @@ when: Weekdays 8am
 icon: sunrise
 order: 10
 summary: The day at a glance, only the meetings worth noticing, anything overdue, approvals waiting
+needs: mailbox, calendar
+helpful_when: You start the day by piecing it together from your calendar and inbox
 ---
 Every weekday at 8am, send me one short email about today…
 ```
@@ -31,6 +36,10 @@ Every weekday at 8am, send me one short email about today…
 | `icon` | A [Lucide](https://lucide.dev/icons) icon name in kebab-case (`sunrise`, `plane`, `heart-pulse`). |
 | `order` | Integer that sets the order within the category, in steps of 10. |
 | `summary` | One line, no full stop, about 100 characters at most. |
+| `needs` | What must be connected: `none`, `mailbox`, `calendar` or `mailbox, calendar`. Curia never offers a play whose needs aren't connected, so say what it can't work without, not what helps. |
+| `helpful_when` | Optional. One line on who or what situation the play suits ("You get receipts by email and keep an expense sheet"). Shown on the card, and the main thing Curia matches against what it knows about the principal. Generic, like the prompt. |
+| `tags` | Optional. Comma-separated, open-ended: add a new tag whenever it helps. Current ones: `basics` (onboarding offers these), `advanced`. |
+| `adapt` | Optional. Guidance for Curia when it adapts this play: a freedom it has, or something that must not change. Not shown and not copied. Most plays don't need one. |
 | Body | The prompt. This is exactly what **Copy prompt** copies. |
 
 Front matter is flat `key: value` lines: no nesting, lists or multi-line values.

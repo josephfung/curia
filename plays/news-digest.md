@@ -5,6 +5,8 @@ when: Weekdays
 icon: newspaper
 order: 10
 summary: Only the stories that matter to your company and accounts
+needs: none
+helpful_when: Following news about your company, industry and accounts takes too long
 ---
 Every weekday at 7am, send me a short news digest of only the stories that matter to me.
 

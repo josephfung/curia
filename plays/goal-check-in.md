@@ -5,6 +5,8 @@ when: Monthly
 icon: target
 order: 40
 summary: Progress against your goals, and work that's drifting off them
+needs: none
+helpful_when: You set quarterly goals and want an honest monthly read on progress
 ---
 On the last Friday of each month, check my progress against my goals and priorities for this quarter: [my goals and priorities, or where they're written down].
 

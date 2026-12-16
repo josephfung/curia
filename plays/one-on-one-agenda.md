@@ -5,6 +5,8 @@ when: Before recurring 1:1s
 icon: messages-square
 order: 70
 summary: A running agenda built from open items
+needs: calendar
+helpful_when: You hold regular one-on-ones and walk in without an agenda
 ---
 The morning of each recurring one-on-one I have with [the people I meet with regularly], prepare two things.
 

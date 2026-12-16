@@ -5,6 +5,9 @@ when: Weekly
 icon: clipboard-pen
 order: 80
 summary: A running log of evidence for performance reviews, gathered as it happens
+needs: mailbox
+helpful_when: You manage people and reviews come round with little evidence gathered
+tags: advanced
 ---
 Keep a private performance log for me on [the people I manage], and add to it every Friday afternoon.
 
