@@ -161,13 +161,14 @@ describe('voice spoken phrasing (#2379)', () => {
     }
   });
 
+  // Both audiences: the principal and other callers hear different call-scope sections (#2922).
   function voiceTexts(): string[] {
-    const prompt = buildVoiceSystemPrompt({
+    const prompts = [true, false].map(liveTurn => buildVoiceSystemPrompt({
       identityBlock: null,
       specialistRoster: '- @calendar: Calendar and scheduling.',
-      audience: { liveTurn: true },
-    });
-    return [prompt, VOICE_GREETING_INSTRUCTION, ...voiceDefs.flatMap(def => descriptions(def))];
+      audience: { liveTurn },
+    }));
+    return [...prompts, VOICE_GREETING_INSTRUCTION, ...voiceDefs.flatMap(def => descriptions(def))];
   }
 
   // How the 10-30 call failed: the prompt said not to name the coordinator or the

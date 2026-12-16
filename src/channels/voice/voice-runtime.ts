@@ -36,7 +36,10 @@ import type { Logger } from '../../logger.js';
 import type { LLMProvider, Message, ToolCall, ToolDefinition } from '../../agents/llm/provider.js';
 import { historyCacheSegments } from '../../agents/llm/provider.js';
 import { DATE_RESOLVE_GUARDRAIL } from '../../agents/prompts/date-resolve-guardrail.js';
-import { VOICE_ASYNC_OFFRAMP_GUIDANCE } from '../../agents/prompts/voice-async-offramp.js';
+import {
+  VOICE_ASYNC_OFFRAMP_GUIDANCE,
+  VOICE_PRINCIPAL_CALL_SCOPE_GUIDANCE,
+} from '../../agents/prompts/voice-async-offramp.js';
 import { TurnDateResolveTracker } from '../../agents/delegate-brief-date-validation.js';
 import type { WorkingMemory } from '../../memory/working-memory.js';
 import { formatAgendaPromptBlock, parseAgendaLoadResult } from '../../meetings/agenda-prompt.js';
@@ -293,14 +296,21 @@ export const VOICE_SYSTEM_ADDENDUM = buildVoiceSystemAddendum({ liveTurn: true }
  * be narrated as "couldn't check", never as a confident empty result — "your
  * calendar is clear" after a failed lookup is a trust hazard the principal may
  * act on (#1551).
+ *
+ * The old example, "I couldn't reach your calendar just now", came back as the
+ * spoken account of a refused brief, and then of a turn with no tool call at all
+ * (#2922). A refusal that says what to fix is not an outage, so it is fixed and
+ * retried, and a failure is spoken only when a result this call shows one.
  */
 export const VOICE_TOOL_RESULT_POLICY =
-  'When a tool call or delegation fails, errors out, or cannot complete, say plainly ' +
-  'that you could not check — for example "I couldn\'t reach your calendar just now" — ' +
-  'and offer to try again. Never present a failed or incomplete lookup as a definitive ' +
-  'answer. Only report an empty result ("nothing on your calendar tomorrow") when the ' +
-  'check succeeded and genuinely returned no items. Say something was sent, booked or ' +
-  'done only when a tool result in this turn shows it; a saved draft is not a send.';
+  'When a tool result says what to fix (a brief not sent, an input it did not accept), ' +
+  'fix it and try again; do not tell the caller about it. When a tool call or ' +
+  'delegation fails, errors out, or cannot complete, say plainly that you could not ' +
+  'check, for example "I couldn\'t check that just now", and offer to try again. Never ' +
+  'present a failed or incomplete lookup as a definitive answer. Only report an empty ' +
+  'result ("nothing on your calendar tomorrow") when the check succeeded and genuinely ' +
+  'returned no items. Say something was sent, booked, done or failed only when a tool ' +
+  'result on this call shows it; a saved draft is not a send.';
 
 /**
  * Delegation guidance for spoken turns. The slim Phase 1 prompt never told the
@@ -325,8 +335,8 @@ export const VOICE_DELEGATION_GUIDANCE =
   'calendar and scheduling, contacts and people lookups, research, and reading the ' +
   'principal\'s inbox all belong to the specialists listed below. A recap of this ' +
   'call is meeting-notes-start. Anything that needs the vault or a saved sign-in, a ' +
-  'scheduled task, browsing, documents, or a message to anyone goes to async-offramp: ' +
-  'mode now while the caller waits, after_call for longer work. When a request ' +
+  'scheduled task, browsing, documents, or a message to anyone goes to async-offramp ' +
+  'when the live-call scope section says it does. When a request ' +
   'falls in a specialist\'s domain, delegate rather than answering from memory or ' +
   'guessing. Resolve pronouns before delegating: "my calendar" spoken by the ' +
   'principal means the principal\'s calendar. Fold the specialist\'s result into ' +
@@ -428,9 +438,13 @@ export function buildVoiceSystemPromptParts(parts: VoiceSystemPromptInput): Voic
   // (ADR-038 / #1595). Always present: voice already pins date-resolve via
   // coordinator tools; the failure mode was missing instruction, not missing tool.
   sections.push(DATE_RESOLVE_GUARDRAIL);
-  // Async off-ramp (#1614 / ADR-038 gate #3): composed only once the real
-  // async-offramp tool exists — never promise a follow-up we cannot deliver.
-  sections.push(VOICE_ASYNC_OFFRAMP_GUIDANCE);
+  // Async off-ramp (#1614 / ADR-038 gate #3). A principal call's follow-up task
+  // does its after-call work (#2922), so it gets the simpler now-or-after section;
+  // anyone else's call has no follow-up, so after-call work is an `after_call`
+  // hand-off. The audience is fixed for the call, so the base segment stays cached.
+  sections.push(
+    parts.audience.liveTurn ? VOICE_PRINCIPAL_CALL_SCOPE_GUIDANCE : VOICE_ASYNC_OFFRAMP_GUIDANCE,
+  );
   if (parts.specialistRoster) {
     sections.push(
       VOICE_DELEGATION_GUIDANCE + '\n\n## Available Specialists\n' + parts.specialistRoster,

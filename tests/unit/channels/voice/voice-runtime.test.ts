@@ -8,7 +8,10 @@ import { DEFAULT_PINNED_CONTEXT_WARN_CHARS } from '../../../../src/agents/pinned
 import type { LLMProvider, LLMResponse, LLMStreamEvent, Message, ToolDefinition } from '../../../../src/agents/llm/provider.js';
 import { ABORTED_TOOL_RESULT } from '../../../../src/agents/llm/streaming-turn.js';
 import { DATE_RESOLVE_GUARDRAIL } from '../../../../src/agents/prompts/date-resolve-guardrail.js';
-import { VOICE_ASYNC_OFFRAMP_GUIDANCE } from '../../../../src/agents/prompts/voice-async-offramp.js';
+import {
+  VOICE_ASYNC_OFFRAMP_GUIDANCE,
+  VOICE_PRINCIPAL_CALL_SCOPE_GUIDANCE,
+} from '../../../../src/agents/prompts/voice-async-offramp.js';
 import {
   historyForLlm,
   LLM_FAILURE_TURN_CONTENT,
@@ -42,7 +45,7 @@ const SLIM_VOICE_PROMPT = [
   VOICE_SYSTEM_ADDENDUM,
   VOICE_TOOL_RESULT_POLICY,
   DATE_RESOLVE_GUARDRAIL,
-  VOICE_ASYNC_OFFRAMP_GUIDANCE,
+  VOICE_PRINCIPAL_CALL_SCOPE_GUIDANCE,
 ].join('\n\n');
 
 const logger = createSilentLogger();
@@ -1817,12 +1820,16 @@ describe('VoiceRuntime outbound-context bridge (#1594)', () => {
       .toBeLessThan(prompt.indexOf(DATE_RESOLVE_GUARDRAIL));
   });
 
-  it('buildVoiceSystemPrompt composes the voice async off-ramp guidance (#1614)', () => {
-    const prompt = buildVoiceSystemPrompt({ audience: { liveTurn: true } });
-    expect(prompt).toContain('async-offramp');
-    expect(prompt).toContain('Live-call scope and async off-ramp');
-    expect(prompt.indexOf(DATE_RESOLVE_GUARDRAIL))
-      .toBeLessThan(prompt.indexOf(VOICE_ASYNC_OFFRAMP_GUIDANCE));
+  // The principal's calls have a follow-up task that does after-call work, so
+  // they get the now-or-after section; anyone else keeps the after_call hand-off (#2922).
+  it.each([
+    [true, VOICE_PRINCIPAL_CALL_SCOPE_GUIDANCE, VOICE_ASYNC_OFFRAMP_GUIDANCE],
+    [false, VOICE_ASYNC_OFFRAMP_GUIDANCE, VOICE_PRINCIPAL_CALL_SCOPE_GUIDANCE],
+  ])('buildVoiceSystemPrompt picks the call-scope section by audience (liveTurn %s)', (liveTurn, used, unused) => {
+    const prompt = buildVoiceSystemPrompt({ audience: { liveTurn } });
+    expect(prompt).toContain(used);
+    expect(prompt).not.toContain(unused);
+    expect(prompt.indexOf(DATE_RESOLVE_GUARDRAIL)).toBeLessThan(prompt.indexOf(used));
   });
 
   it('buildVoiceSystemPrompt reflects a non-principal audience (#1598)', () => {
@@ -5196,7 +5203,6 @@ describe('VoiceRuntime meeting notes (#2347)', () => {
     expect(prompt).toContain('A recap of this call is meeting-notes-start.');
     // #2428: a message to anyone, and work needing the vault, scheduling or browsing.
     expect(prompt).toContain('or a message to anyone goes to async-offramp');
-    expect(prompt).toContain('mode now while the caller waits');
   });
 });
 
