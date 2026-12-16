@@ -506,11 +506,12 @@ export class ReactionApprovalMapper {
       // Only dispatcher-relay's own "Not sent" outcomes (wrapped in <skill_error> by the execution
       // layer) prove the reply did not go out. A timeout or a thrown replay leaves the handler
       // possibly still running, so don't invite a resend.
-      const definite = /^(<skill_error>)?Not sent/.test(error);
+      const shown = error.replace(/^<skill_error>([\s\S]*)<\/skill_error>$/, '$1');
+      const definite = /^Not sent/.test(shown);
       await this.sendLine(
         event,
         definite
-          ? `${approvalLabel(row)} was approved, but the reply did not go out. ${error}`
+          ? `${approvalLabel(row)} was approved, but the reply did not go out. ${shown}`
           : `${approvalLabel(row)} was approved, but I could not confirm the reply went out; check before sending it again.`,
       );
     }

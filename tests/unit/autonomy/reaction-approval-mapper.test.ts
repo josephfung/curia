@@ -375,7 +375,7 @@ describe('ReactionApprovalMapper', () => {
   it('tells the principal on the reaction\'s channel when an approved relay was not sent (#2575)', async () => {
     const row = makeRow({ toolName: 'dispatcher-relay', payload: { channelId: 'sms', to: '+14155551234', body: 'x', conversationId: 'sms:+14155551234' } });
     actionLogRepo.findPendingByDeliveryMessage.mockResolvedValue(row);
-    executionLayer.invoke.mockResolvedValue({ success: false, error: 'Not sent on sms: Mobile-only setting is active' });
+    executionLayer.invoke.mockResolvedValue({ success: false, error: '<skill_error>Not sent on sms: Mobile-only setting is active</skill_error>' });
 
     await mapper.handleReaction(createInboundReaction({
       conversationId: 'slack:D123',
@@ -394,6 +394,10 @@ describe('ReactionApprovalMapper', () => {
         content: expect.stringMatching(/was approved, but the reply did not go out\. Not sent on sms: Mobile-only/),
       }),
     }));
+    const sent = bus.publish.mock.calls
+      .map((c: unknown[]) => c[1] as { type?: string; payload?: { content?: string } })
+      .find((e) => e.type === 'outbound.message');
+    expect(sent?.payload?.content).not.toContain('skill_error');
   });
 
   it.each([

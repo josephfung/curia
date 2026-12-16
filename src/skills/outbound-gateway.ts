@@ -3861,10 +3861,12 @@ export class OutboundGateway {
     // A timeout after the request was written leaves the outcome unknown: the provider may have
     // delivered it. Say nothing definite (no outbound.failed, no digest item), so dispatcher-relay
     // keeps its 'pending' result and the principal is not invited to send it twice.
-    if (/timed? ?out/i.test(payload.reason ?? '')) {
+    // The same holds when the provider answered success but gave no message id (Telnyx: "send
+    // succeeded but response lacked data.id"): it accepted the request, so the reply may be on its way.
+    if (/timed? ?out|succeeded but response lacked/i.test(payload.reason ?? '')) {
       this.log.warn(
         { channel: payload.channel, recipientId: redactId(payload.recipientId) },
-        'outbound-gateway: send timed out, outcome unknown: not reporting it as failed',
+        'outbound-gateway: send timed out or was accepted without an acknowledgement, outcome unknown: not reporting it as failed',
       );
       return;
     }
@@ -3876,9 +3878,13 @@ export class OutboundGateway {
     // Only the provider's own failure text (dispatchEmail's "Send failed: <SDK message>", the draft
     // path's "Draft send failed: ...") is replaced; the gateway's fixed local reasons (client not
     // configured, attachment error) carry no grant id and are what the principal can act on.
-    const described = payload.channel === 'email' && /^(Draft )?send failed:/i.test(payload.reason ?? '')
-      ? 'the email provider refused the send'
-      : scrubPii(payload.reason ?? 'unknown error');
+    // An attachment error carries the file URL and the original filename (readAttachmentFiles), which
+    // must not reach the append-only audit row or the log: it gets a fixed, actionable description.
+    const described = /^Attachment error:/i.test(payload.reason ?? '')
+      ? 'An attachment could not be read. Reattach the file and try again.'
+      : payload.channel === 'email' && /^(Draft )?send failed:/i.test(payload.reason ?? '')
+        ? 'the email provider refused the send'
+        : scrubPii(payload.reason ?? 'unknown error');
     const reason = Array.from(described).slice(0, 300).join('')
       // A lone surrogate already in the text (not from the cut) fails the JSONB write too.
       .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '�');

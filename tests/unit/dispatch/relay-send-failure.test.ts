@@ -106,6 +106,18 @@ describe('a relayed SMS reply the provider refuses (#2575)', () => {
     expect(result.success ? '' : result.error).not.toMatch(/^Not sent/);
   });
 
+  it('does not report a send the provider accepted without a message id as failed', async () => {
+    const { bus, published } = await setup(vi.fn(
+      () => Promise.reject(new TelnyxSendError('Telnyx send succeeded but response lacked data.id')),
+    ));
+
+    const result = await relay(bus);
+
+    expect(published.some((e) => e.type === 'outbound.failed')).toBe(false);
+    expect(published.some((e) => e.type === 'principal.report')).toBe(false);
+    expect(result.success ? '' : result.error).not.toMatch(/^Not sent/);
+  });
+
   it('caps the reason by code point, so an emoji at the cut leaves it well formed', async () => {
     // The 'Send failed: ' prefix is 13 characters, so the emoji's surrogate pair straddles a UTF-16 cut at 300.
     const text = `${'a'.repeat(286)}😀 tail`;
@@ -124,7 +136,7 @@ describe('a relayed SMS reply the provider refuses (#2575)', () => {
     ['Send failed: Nylas error on grant 11111111-2222-3333-4444-555555555555', 'the email provider refused the send'],
     ['Draft send failed: grant 11111111-2222-3333-4444-555555555555 invalid', 'the email provider refused the send'],
     ["Email client not configured for account: ops", "Email client not configured for account: ops"],
-    ['Attachment error: file not found', 'Attachment error: file not found'],
+    ['Attachment error: Failed to read file:///tmp/att/secret-plan.pdf (secret-plan.pdf)', 'An attachment could not be read. Reattach the file and try again.'],
   ])('describes an email failure %j without the grant id, keeping local reasons', async (raw, expected) => {
     const { bus, published } = await setup(vi.fn());
     const gateway = new OutboundGateway({
