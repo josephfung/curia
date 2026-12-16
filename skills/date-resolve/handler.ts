@@ -10,7 +10,7 @@
 import { DateTime } from 'luxon';
 import type { ToolHandler, ToolContext, ToolResult } from '../../src/skills/types.js';
 import { formatDisplayTimezone } from '../../src/time/timestamp.js';
-import { RELATIVE_DAY_OFFSETS } from '../../src/time/relative-days.js';
+import { RELATIVE_DAY_OFFSETS, resolveQualifiedWeekday } from '../../src/time/relative-days.js';
 
 /** Canonical day names for matching against user input. */
 const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'] as const;
@@ -79,26 +79,20 @@ function resolveRelative(raw: string, now: DateTime, timezone: string): DateTime
     return now.plus({ days: dayOffset }).startOf('day');
   }
 
-  // "next <day>" — the soonest future occurrence, never today
-  const nextMatch = lower.match(/^next\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday)$/);
-  if (nextMatch) {
-    // The capture group is required (always present when the match succeeds) and the
-    // regex only matches the seven day names that DAY_TO_WEEKDAY is keyed by — so both
-    // the index and the lookup are guaranteed (noUncheckedIndexedAccess types the group
-    // as `string | undefined` and the Record lookup as `number | undefined`). This same
-    // pairing of assertions repeats for the other relative-date patterns below.
-    const targetWeekday = DAY_TO_WEEKDAY[nextMatch[1]!]!;
-    const daysAhead = ((targetWeekday - now.weekday + 7) % 7) || 7;
-    return now.plus({ days: daysAhead }).startOf('day');
+  // "next <day>" (the soonest future occurrence, never today) and "this <day>" (this
+  // ISO week's occurrence). The rule is shared with the calendar brief check (#2922).
+  const qualifiedMatch = lower.match(
+    /^(next|this)\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday)$/,
+  );
+  if (qualifiedMatch) {
+    // Both groups are required, so they are present when the match succeeds
+    // (noUncheckedIndexedAccess types them as possibly-undefined).
+    const qualifier = qualifiedMatch[1] === 'next' ? 'next' : 'this';
+    return resolveQualifiedWeekday(qualifier, qualifiedMatch[2]!, now)?.startOf('day') ?? null;
   }
 
-  // "this <day>" — this week's occurrence (ISO week: Mon=1)
-  const thisMatch = lower.match(/^this\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday)$/);
-  if (thisMatch) {
-    const targetWeekday = DAY_TO_WEEKDAY[thisMatch[1]!]!;
-    const diff = targetWeekday - now.weekday;
-    return now.plus({ days: diff }).startOf('day');
-  }
+  // The capture groups below are required and only match the seven day names that
+  // DAY_TO_WEEKDAY is keyed by, so both the index and the lookup are guaranteed.
 
   // "<day> of the week of <date>" — find the ISO week containing <date>, return the requested day
   const weekOfMatch = lower.match(

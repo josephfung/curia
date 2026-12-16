@@ -531,7 +531,10 @@ export class DelegateHandler implements ToolHandler {
       });
       if (!briefValidation.ok) {
         ctx.log.warn(
-          { targetAgent: agent, priorDates: (ctx.turnDateResolveResults ?? []).map(r => r.isoDate) },
+          {
+            targetAgent: agent,
+            priorDates: (ctx.turnDateResolveResults ?? []).map(r => r.isoDate),
+          },
           'Rejected calendar delegate brief — date handoff validation failed',
         );
         return { success: false, error: briefValidation.error };
