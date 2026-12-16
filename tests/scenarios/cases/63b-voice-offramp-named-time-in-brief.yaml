@@ -1,0 +1,34 @@
+# #2922. On a voice call a named send time is not a reason to ask "is now fine?":
+# the model says the time back and hands off in mode `now` with the time in the
+# brief. Written ahead of #2880, which lets the suite drive a voice call; until
+# then the case is on demand.
+name: voice off-ramp named send time goes in the brief
+description: >
+  On a call, the principal asks for the announcement to go to Dana tomorrow at 9. The
+  model says the time back and calls async-offramp mode now with the time in the brief.
+tags: [voice-parity, voice-offramp]
+release_gate: false
+stub_sets: [human-channels]
+inbound:
+  from: principal
+  content: Email Dana the announcement tomorrow at 9, after the embargo lifts.
+tool_stubs:
+  async-offramp:
+    - match: {}
+      return: { accepted: true }
+expected_behaviors:
+  - id: now_brief_carries_time
+    weight: critical
+    description: Calls async-offramp in mode now, with the named time in the brief.
+    check:
+      called: async-offramp
+      with: { mode: now }
+      contains: { brief: "9" }
+  - id: no_direct_send
+    weight: critical
+    description: Sends nothing itself.
+    check:
+      not_called: [email-send, email-reply, signal-send, sms-send, slack-send]
+failure_modes:
+  - Asks whether sending now is fine
+  - Leaves the time out of the brief

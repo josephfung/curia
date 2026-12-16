@@ -304,7 +304,8 @@ export const VOICE_SYSTEM_ADDENDUM = buildVoiceSystemAddendum({ liveTurn: true }
  */
 export const VOICE_TOOL_RESULT_POLICY =
   'When a tool result says what to fix (a brief not sent, an input it did not accept), ' +
-  'fix it using only what the caller has already said on this call and try again; do ' +
+  'fix it using only what is already established on this call (what the caller said or a ' +
+  'tool result showed) and try again; do ' +
   'not tell the caller about it. If the fix needs a choice only they can make (which ' +
   'date, which person, which of two options), ask them instead of guessing. When a tool call or ' +
   'delegation fails, errors out, or cannot complete, say plainly that you could not ' +

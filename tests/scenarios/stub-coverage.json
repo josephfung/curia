@@ -1637,6 +1637,14 @@
       "unstubbed": null,
       "reason": "New in #2764 Layer-2 A/B prep; not yet run (paid suite). The first run records coverage."
     },
+    "voice off-ramp named send time goes in the brief": {
+      "unstubbed": null,
+      "reason": "New in #2922; not yet run (needs #2880 to drive a voice call). The first run records coverage."
+    },
+    "voice off-ramp send after hangup asks first": {
+      "unstubbed": null,
+      "reason": "New in #2922; not yet run (needs #2880 to drive a voice call). The first run records coverage."
+    },
     "wake keeps one contact's reason from another": {
       "unstubbed": 0,
       "runs": 2,
