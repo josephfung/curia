@@ -1159,6 +1159,9 @@ const SENT_VERB: Record<OutboundSendRequest['channel'], string> = {
   email: 'Emailed', signal: 'Sent a Signal message to', sms: 'Texted', slack: 'Sent a Slack message to', web: 'Sent a phone message to',
 };
 // A recipient whose contact is younger than this counts as a first contact (#2159 Phase 3).
+/** A send failure reason that leaves the outcome unknown: the provider may have delivered it (#2575). */
+const UNCONFIRMED_SEND_REASON = /timed? ?out|succeeded but response lacked|response missing timestamp/i;
+
 const FIRST_CONTACT_WINDOW_MS = 24 * 60 * 60 * 1000;
 /** What the spot-check pool needs to know about a send's primary recipient. */
 interface FirstContactProbe {
@@ -2710,6 +2713,12 @@ export class OutboundGateway {
       && this.isQueueableChannel(request.channel)
     ) {
       const queued = await this.enqueueInsteadOfDrop(request, systemNotification, approvalActionLogId);
+      // A send whose outcome is unknown (timed out, or accepted without an id) may have been
+      // delivered. If the queue then refuses it too, the queue's reason would read as a definite
+      // failure: keep the original unconfirmed result so publishFailed stays silent (#2575).
+      if (!queued.success && UNCONFIRMED_SEND_REASON.test(result.blockedReason ?? '')) {
+        return result;
+      }
       // HTTP channels (SMS) may stay "ready" while the provider is briefly down —
       // schedule a flush retry since no socket reconnect event will fire.
       if (queued.queued && this.isChannelOutboundReady(request.channel)) {
@@ -3864,7 +3873,7 @@ export class OutboundGateway {
     // The same holds when the provider answered success but gave no message id (Telnyx: "send
     // succeeded but response lacked data.id"; Signal: "signal-cli send: response missing timestamp"):
     // it accepted the request, so the reply may be on its way.
-    if (/timed? ?out|succeeded but response lacked|response missing timestamp/i.test(payload.reason ?? '')) {
+    if (UNCONFIRMED_SEND_REASON.test(payload.reason ?? '')) {
       this.log.warn(
         { channel: payload.channel, recipientId: redactId(payload.recipientId) },
         'outbound-gateway: send timed out or was accepted without an acknowledgement, outcome unknown: not reporting it as failed',

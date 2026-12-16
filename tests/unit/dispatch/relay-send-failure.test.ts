@@ -9,6 +9,7 @@ import { SmsAdapter } from '../../../src/channels/sms/sms-adapter.js';
 import { TelnyxSendError, type SmsClient } from '../../../src/channels/sms/sms-client.js';
 import { SmsWebhookBridge } from '../../../src/channels/sms/webhook-bridge.js';
 import { OutboundGateway } from '../../../src/skills/outbound-gateway.js';
+import { OutboundQueueFullError, type OutboundQueueRepo } from '../../../src/skills/outbound-queue-repo.js';
 import { createLogger } from '../../../src/logger.js';
 import { DispatcherRelayHandler } from '../../../skills/dispatcher-relay/handler.js';
 import type { ContactService } from '../../../src/contacts/contact-service.js';
@@ -18,7 +19,7 @@ import type { ToolContext } from '../../../src/skills/types.js';
 const DANA = '+14155551234';
 const CONVERSATION = `sms:${DANA}`;
 
-async function setup(sendSms: SmsClient['sendSms']) {
+async function setup(sendSms: SmsClient['sendSms'], fullQueue = false) {
   const bus = new EventBus(createLogger('error'));
   const published: BusEvent[] = [];
   for (const type of ['outbound.delivered', 'outbound.failed', 'principal.report'] as const) {
@@ -34,6 +35,14 @@ async function setup(sendSms: SmsClient['sendSms']) {
     contentFilter: { check: vi.fn().mockResolvedValue({ passed: true, findings: [] }) } as unknown as OutboundContentFilter,
     bus,
     logger: createLogger('error'),
+    ...(fullQueue
+      ? {
+        outboundQueue: {
+          enqueue: vi.fn().mockRejectedValue(new OutboundQueueFullError('sms', 100)),
+        } as unknown as OutboundQueueRepo,
+        outboundQueueReadiness: new Map([['sms', () => true]]),
+      }
+      : {}),
   });
   const adapter = new SmsAdapter({
     bus,
@@ -104,6 +113,25 @@ describe('a relayed SMS reply the provider refuses (#2575)', () => {
     expect(published.some((e) => e.type === 'outbound.failed')).toBe(false);
     expect(published.some((e) => e.type === 'principal.report')).toBe(false);
     expect(result.success ? '' : result.error).not.toMatch(/^Not sent/);
+  });
+
+  it('keeps a timed-out send unconfirmed when the outbound queue is full too', async () => {
+    const { bus, published } = await setup(vi.fn(() => Promise.reject(new Error('Telnyx request timed out'))), true);
+
+    const result = await relay(bus);
+
+    expect(published.some((e) => e.type === 'outbound.failed')).toBe(false);
+    expect(published.some((e) => e.type === 'principal.report')).toBe(false);
+    expect(result.success ? '' : result.error).not.toMatch(/^Not sent/);
+  });
+
+  it('still reports a definite failure when the queue is full', async () => {
+    const { bus, published } = await setup(vi.fn(() => Promise.reject(new Error('ECONNREFUSED'))), true);
+
+    const result = await relay(bus);
+
+    expect(published.some((e) => e.type === 'outbound.failed')).toBe(true);
+    expect(result.success ? '' : result.error).toMatch(/^Not sent on sms: /);
   });
 
   it('does not report a send the provider accepted without a message id as failed', async () => {
