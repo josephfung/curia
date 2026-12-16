@@ -3,57 +3,61 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 // Guard for #3002. Comments on the `overrides:` pins in pnpm-workspace.yaml kept growing a
-// log of past bumps ("Raised off >=X (#N): that floor admitted..."), and every new bump
-// copied the pattern from the pins around it. A pin's comment says why it exists today;
-// past bumps live in git history. This test fails on the wording such a log uses, so an
-// agent editing a pin hears about it from a targeted `vitest run` before CI.
+// log of past bumps, because each bump appended its reason under the last one. A pin's
+// comment says why it exists today, and moving a floor means deleting the comment and
+// writing it fresh. History only accumulates by appending, so a cap on comment length
+// catches it without judging the wording. A targeted `vitest run` of this file takes well
+// under a second, so an agent editing a pin hears about it before CI.
 
 const WORKSPACE_FILE = join(import.meta.dirname, '../..', 'pnpm-workspace.yaml');
+const MAX_COMMENT_LINES = 5;
 
-const HISTORY_PATTERNS: Array<{ pattern: RegExp; why: string }> = [
-  { pattern: /\braised (to|off|from)\b/i, why: 'records a past bump' },
-  { pattern: /\b(prior|previous|old|earlier)\b.{0,40}\bfloor\b/i, why: 'describes a floor that no longer exists' },
-  { pattern: /\bused to\b/i, why: 'describes a past state' },
-  { pattern: /\bwas satisfied by\b/i, why: 'describes a floor that no longer exists' },
-  { pattern: /\bnot a backstop\b/i, why: 'records what resolution was before the bump' },
-  { pattern: /\b20\d\d-\d\d-\d\d\b/, why: 'a date records when something happened' },
-];
+interface Pin {
+  key: string;
+  line: number;
+  commentLines: number;
+}
 
 /**
- * Comment lines from the overrides region: the explanatory block above `overrides:` through
- * the end of the map (the first blank line after the key).
+ * Each pin in the `overrides:` map with the number of comment lines that belong to it:
+ * the comment lines directly above it (back to the previous pin or the map key), plus
+ * a trailing comment on the pin's own line.
  */
-function overrideRegionComments(): Array<{ line: number; text: string }> {
+function overridePins(): Pin[] {
   const lines = readFileSync(WORKSPACE_FILE, 'utf8').split('\n');
-  const start = lines.findIndex((l) => l.startsWith('# Dependency version overrides'));
-  const key = lines.findIndex((l) => l === 'overrides:');
-  if (start === -1 || key === -1 || start > key) {
-    throw new Error('pnpm-workspace.yaml: could not find the overrides region; update this test');
+  const key = lines.indexOf('overrides:');
+  if (key === -1) throw new Error('pnpm-workspace.yaml has no `overrides:` map; update this test');
+
+  const pins: Pin[] = [];
+  let above = 0;
+  for (let i = key + 1; i < lines.length && lines[i]!.trim() !== ''; i++) {
+    const text = lines[i]!.trim();
+    if (text.startsWith('#')) {
+      if (text !== '#') above++;
+      continue;
+    }
+    const match = /^'?([^':]+)'?:\s*'[^']*'\s*(#.*)?$/.exec(text);
+    if (!match) throw new Error(`pnpm-workspace.yaml:${i + 1}: unrecognized override line; update this test`);
+    pins.push({ key: match[1]!, line: i + 1, commentLines: above + (match[2] ? 1 : 0) });
+    above = 0;
   }
-  const blank = lines.findIndex((l, i) => i > key && l.trim() === '');
-  const end = blank === -1 ? lines.length : blank;
-  return lines
-    .slice(start, end)
-    .map((text, i) => ({ line: start + i + 1, text }))
-    .filter(({ text }) => text.includes('#'))
-    .map(({ line, text }) => ({ line, text: text.slice(text.indexOf('#')) }));
+  return pins;
 }
 
 describe('pnpm-workspace.yaml override comments', () => {
-  it('finds the comments it is meant to check', () => {
-    expect(overrideRegionComments().length).toBeGreaterThan(20);
+  it('finds the pins it is meant to check', () => {
+    expect(overridePins().length).toBeGreaterThan(20);
   });
 
-  it('state why each pin exists today, with no log of past bumps', () => {
-    const offenders = overrideRegionComments().flatMap(({ line, text }) =>
-      HISTORY_PATTERNS.filter(({ pattern }) => pattern.test(text)).map(
-        ({ why }) => `line ${line} (${why}): ${text.trim()}`,
-      ),
-    );
+  it(`keeps each pin's comment to ${MAX_COMMENT_LINES} lines`, () => {
+    const tooLong = overridePins()
+      .filter((pin) => pin.commentLines > MAX_COMMENT_LINES)
+      .map((pin) => `line ${pin.line} ${pin.key}: ${pin.commentLines} comment lines`);
     expect(
-      offenders,
-      'Rewrite these comments to say what the floor clears now and why any cap or selector ' +
-        'exists. Delete the old reasons instead of adding to them; git history keeps them.',
+      tooLong,
+      "Delete these pins' comments and write them fresh: why the pin exists today (consumer, " +
+        'the advisories that set the floor, why any cap or selector is there). Past bumps live ' +
+        'in git history, not here.',
     ).toEqual([]);
   });
 });

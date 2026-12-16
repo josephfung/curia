@@ -125,7 +125,7 @@ If you need to approve new build scripts interactively, use `pnpm approve-builds
 
 When you need to pin a transitive dependency (e.g. to clear a CVE), add it to the `overrides:` block in `pnpm-workspace.yaml`, run `pnpm install`, and confirm the change actually took effect: the regenerated lockfile must contain a top-level `overrides:` section and `pnpm why <pkg>` must show the forced version. If `pnpm install` reports "Already up to date" after editing an override, pnpm did not see your change — you almost certainly edited the wrong file.
 
-A pin's comment says why it exists today: the consumer, the advisories that set the floor, and why any cap or selector is there. When you move a floor, rewrite its comment rather than adding the new reason under the old one; git history keeps past bumps. Run `pnpm exec vitest run tests/unit/override-floor-comments.test.ts` after editing (it takes under a second).
+A pin's comment says why it exists today: the consumer, the advisories that set the floor, and why any cap or selector is there. When you move a floor, delete its comment and write it fresh; git history keeps past bumps. Each pin's comment is capped at five lines. Run `pnpm exec vitest run tests/unit/override-floor-comments.test.ts` after editing (it takes under a second).
 
 ## Key Files
 
