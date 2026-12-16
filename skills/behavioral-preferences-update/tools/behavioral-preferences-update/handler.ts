@@ -17,7 +17,12 @@ import type { OfficeIdentity } from '../../../../src/identity/types.js';
 export function readBackStep(saved: readonly string[], removed: readonly string[] = []): string {
   const quoted = saved.map((e) => `"${e}"`).join('; ');
   const replaced = removed.length > 0 ? ` It replaces ${removed.map((e) => `"${e}"`).join('; ')}.` : '';
-  return `Tell the principal what you saved, word for word, as a statement (not a question): ${quoted}.${replaced}`;
+  // Saved entries can hold internal rules, so on a thread anyone else can read, the read-back
+  // goes to the principal alone (the `principal` recipient alias), never in the shared reply.
+  return (
+    `Tell the principal what you saved, word for word, as a statement (not a question): ${quoted}.${replaced}` +
+    ' If anyone else can read this conversation (others copied on the email, a group chat), send it to the principal alone, not in the shared reply.'
+  );
 }
 
 export class BehavioralPreferencesUpdateHandler implements ToolHandler {

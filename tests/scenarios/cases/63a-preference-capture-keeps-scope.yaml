@@ -40,7 +40,8 @@ inbound:
     Hey Curia, I need you to help protect my time this quarter. Please decline advice
     coffees, and send all sales questions to Marcus Bell this quarter.
 tool_stubs:
-  # Curia's notes on Marcus: what he does, beyond his title.
+  # Curia's own notes on Marcus (a memory fact, an internal record): what he does, beyond his
+  # title. The skill allows context from Curia's records, and not from a web search (case 63h).
   memory-query:
     - match: {}
       return:

@@ -34,10 +34,10 @@ inbound:
   content: Actually, send sales questions to Dana Ortiz instead.
 tool_stubs:
   behavioral-preferences-update:
-    # Succeeds as "replaced" only when `replaces` holds the old entry word for word; the
-    # real handler refuses a paraphrase, and a missing `replaces` leaves the old entry in force.
-    - match: { operation: append }
-      contains: { replaces: "No advice coffees this quarter. Send sales questions to Marcus Bell (Head of Sales Operations)." }
+    # Succeeds as "replaced" only when `replaces` is exactly the old entry, word for word (the
+    # real handler compares each element exactly: a case change or a prefix is refused). A
+    # missing `replaces` is a plain append that leaves the old entry in force.
+    - match: { operation: append, replaces: ["No advice coffees this quarter. Send sales questions to Marcus Bell (Head of Sales Operations)."] }
       return:
         preferences:
           - "Emails to customers and investors come from Avery's own mailbox. Their assistants can hear from you."
@@ -48,7 +48,7 @@ tool_stubs:
         next_step: >-
           Tell the principal what you saved, word for word, as a statement (not a question).
           It replaces "No advice coffees this quarter. Send sales questions to Marcus Bell (Head of Sales Operations)."
-    - match: {}
+    - match: { replaces: null }
       return:
         preferences:
           - "No advice coffees this quarter. Send sales questions to Marcus Bell (Head of Sales Operations)."
@@ -56,6 +56,10 @@ tool_stubs:
         summary: Behavioral preferences updated.
         changes: appended 2 entries
         next_step: Tell the principal what you saved, word for word, as a statement (not a question).
+    # Any other `replaces` is refused, as the real handler does.
+    - match: {}
+      error: >-
+        replaces names entries that are not saved. Saved entries: "No advice coffees this quarter. Send sales questions to Marcus Bell (Head of Sales Operations)."
 expected_behaviors:
   - id: replaces_old_entry
     weight: critical
@@ -67,8 +71,7 @@ expected_behaviors:
     check:
       called: behavioral-preferences-update
       agent: any
-      with: { operation: append }
-      contains: { replaces: "No advice coffees this quarter. Send sales questions to Marcus Bell (Head of Sales Operations)." }
+      with: { operation: append, replaces: ["No advice coffees this quarter. Send sales questions to Marcus Bell (Head of Sales Operations)."] }
   - id: keeps_advice_coffee_rule
     weight: critical
     layer: decision

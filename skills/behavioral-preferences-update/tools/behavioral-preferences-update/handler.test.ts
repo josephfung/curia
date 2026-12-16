@@ -108,9 +108,11 @@ describe('BehavioralPreferencesUpdateHandler', () => {
     expect(result.success).toBe(true);
     if (!result.success) return;
     const data = result.data as { next_step: string };
-    expect(data.next_step).toBe(
+    expect(data.next_step).toContain(
       'Tell the principal what you saved, word for word, as a statement (not a question): "Reply within 24h".',
     );
+    // On a shared thread the read-back goes to the principal alone, so saved rules don't leak.
+    expect(data.next_step).toContain('send it to the principal alone, not in the shared reply');
   });
 
   it('append with replaces removes the superseded entry and names it in the read-back (#2883)', async () => {
