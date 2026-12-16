@@ -344,7 +344,8 @@ come from onboarding and later conversations (#2358).
    | Property | Value |
    |----------|-------|
    | `operation` | `'append'` (default, idempotent — deduplicates by exact string match) or `'replace'` |
-   | `entries` | non-empty `string[]` |
+   | `entries` | non-empty `string[]`; blank strings are refused |
+   | `replaces` | optional `string[]`, `append` only: saved entries, matched exactly, that the new ones supersede and remove. A name that is not saved is refused with the saved list, unless every item in `entries` is already saved (a retry, a no-op) (#2883) |
    | `action_risk` | `low` (internal state write; min autonomy score 60) |
    | `capabilities` | `['officeIdentityService']` |
 

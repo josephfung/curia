@@ -147,6 +147,40 @@ describe('BehavioralPreferencesUpdateHandler', () => {
     expect(service.update).not.toHaveBeenCalled();
   });
 
+  it('retrying a committed replacement is a no-op, not a refusal (#2883)', async () => {
+    const service = makeOfficeIdentityService();
+    const input = { operation: 'append', entries: ['Be concise: two lines at most'], replaces: ['Be concise'] };
+    const svc = service as unknown as ToolContext['officeIdentityService'];
+
+    await handler.execute(makeContext({ officeIdentityService: svc, input }));
+    const retry = await handler.execute(makeContext({ officeIdentityService: svc, input }));
+
+    expect(retry.success).toBe(true);
+    if (!retry.success) return;
+    expect((retry.data as { preferences: string[] }).preferences).toEqual([
+      'Prioritize signal over noise',
+      'Be concise: two lines at most',
+    ]);
+    expect(service.update).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['append', ['  ']],
+    ['append', ['Real one', '']],
+    ['replace', ['\n']],
+  ])('%s with blank entries %j is refused before anything is removed (#2883)', async (operation, entries) => {
+    const service = makeOfficeIdentityService();
+    const ctx = makeContext({
+      officeIdentityService: service as unknown as ToolContext['officeIdentityService'],
+      input: { operation, entries, ...(operation === 'append' ? { replaces: ['Be concise'] } : {}) },
+    });
+
+    const result = await handler.execute(ctx);
+
+    expect(result.success).toBe(false);
+    expect(service.update).not.toHaveBeenCalled();
+  });
+
   it('replaces is refused with operation replace (#2883)', async () => {
     const service = makeOfficeIdentityService();
     const ctx = makeContext({

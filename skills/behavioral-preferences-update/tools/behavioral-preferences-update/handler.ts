@@ -46,6 +46,10 @@ export class BehavioralPreferencesUpdateHandler implements ToolHandler {
     ) {
       return { success: false, error: 'entries must be a non-empty array of strings.' };
     }
+    // Reject blank entries before anything is removed: a blank must never stand in for a real preference.
+    if (entries.some((e: string) => e.trim() === '')) {
+      return { success: false, error: 'entries must not contain blank strings.' };
+    }
     if (replaces !== undefined) {
       if (operation !== 'append') {
         return { success: false, error: 'replaces is only valid with operation "append".' };
@@ -70,6 +74,18 @@ export class BehavioralPreferencesUpdateHandler implements ToolHandler {
         removed = [...new Set((replaces as string[] | undefined) ?? [])];
         const missing = removed.filter((e) => !existing.includes(e));
         if (missing.length > 0) {
+          if ((entries as string[]).every((e) => existing.includes(e))) {
+            // A retry of a save that already committed: the saved state is what was asked for.
+            return {
+              success: true,
+              data: {
+                preferences: existing,
+                summary: 'Behavioral preferences unchanged.',
+                changes: 'no changes (replacement already saved)',
+                next_step: readBackStep(entries as string[], removed.filter((e) => !existing.includes(e))),
+              },
+            };
+          }
           return {
             success: false,
             error:

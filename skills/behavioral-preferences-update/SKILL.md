@@ -15,10 +15,13 @@ and no more.
 1. If it names people, teams or companies, look up what you know about them first.
 2. Write the entry in two parts: what the instruction refers to, from what you know (who
    someone is and what they are responsible for, what a term means), then the instruction in
-   the principal's words.
+   the principal's words. Take that context only from the principal or from your internal
+   records; leave out anything that came from a web page or another unverified source, and if
+   that is all you have, save the principal's words alone.
 3. Add nothing about when it applies that the principal didn't say: no extra situations, no
    exceptions, no ways to carry it out.
 4. Turn relative times ("this quarter") into dates.
 5. If it changes a preference already saved, pass the old entry, word for word, in
-   `replaces`, so the two don't both stay in force.
+   `replaces`, so the two don't both stay in force. The old entry is removed whole: if it
+   also holds instructions the principal didn't change, put them in the new entries too.
 6. Then tell the principal what you saved, as the tool's result says.
