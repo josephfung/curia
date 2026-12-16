@@ -3858,11 +3858,30 @@ export class OutboundGateway {
     },
     options: { conversationId?: string; taskEventId?: string; parentEventId?: string; postTurn?: boolean; humanApproved?: boolean } | undefined,
   ): Promise<void> {
-    // Provider errors can echo the destination number or address back: scrub before it is stored.
-    // Capped: it is stored in the audit row and the digest summary as given.
-    const reason = scrubPii(payload.reason ?? 'unknown error').slice(0, 300);
+    // A timeout after the request was written leaves the outcome unknown: the provider may have
+    // delivered it. Say nothing definite (no outbound.failed, no digest item), so dispatcher-relay
+    // keeps its 'pending' result and the principal is not invited to send it twice.
+    if (/timed? ?out/i.test(payload.reason ?? '')) {
+      this.log.warn(
+        { channel: payload.channel, recipientId: redactId(payload.recipientId) },
+        'outbound-gateway: send timed out, outcome unknown: not reporting it as failed',
+      );
+      return;
+    }
+    // Nylas errors can carry the mailbox grant id in their text, which would be stored in the
+    // append-only audit row: email gets a fixed description. Other providers' errors can echo the
+    // destination number or address back: scrub before it is stored.
+    // Capped by code point (a split surrogate pair makes the JSONB audit write fail), because it is
+    // stored in the audit row and the digest summary as given.
+    const described = payload.channel === 'email'
+      ? 'the email provider refused the send'
+      : scrubPii(payload.reason ?? 'unknown error');
+    const reason = Array.from(described).slice(0, 300).join('')
+      // A lone surrogate already in the text (not from the cut) fails the JSONB write too.
+      .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '�');
+    // No conversationId in the log: an SMS relay's is sms:<number>.
     this.log.warn(
-      { channel: payload.channel, recipientId: redactId(payload.recipientId), conversationId: options?.conversationId, reason },
+      { channel: payload.channel, recipientId: redactId(payload.recipientId), reason },
       'outbound-gateway: send failed at the provider',
     );
     try {

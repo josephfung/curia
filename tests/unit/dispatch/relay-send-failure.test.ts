@@ -96,6 +96,30 @@ describe('a relayed SMS reply the provider refuses (#2575)', () => {
     expect(result.success && result.data).toMatchObject({ delivered: true, to: DANA });
   });
 
+  it('does not report a send that timed out as failed: it may have been delivered', async () => {
+    const { bus, published } = await setup(vi.fn(() => Promise.reject(new Error('Telnyx request timed out'))));
+
+    const result = await relay(bus);
+
+    expect(published.some((e) => e.type === 'outbound.failed')).toBe(false);
+    expect(published.some((e) => e.type === 'principal.report')).toBe(false);
+    expect(result.success ? '' : result.error).not.toMatch(/^Not sent/);
+  });
+
+  it('caps the reason by code point, so an emoji at the cut leaves it well formed', async () => {
+    // The 'Send failed: ' prefix is 13 characters, so the emoji's surrogate pair straddles a UTF-16 cut at 300.
+    const text = `${'a'.repeat(286)}😀 tail`;
+    const { bus, published } = await setup(vi.fn(() => Promise.reject(new TelnyxSendError(text, 40021))));
+
+    await relay(bus);
+
+    const failed = published.find((e) => e.type === 'outbound.failed');
+    const reason = failed?.type === 'outbound.failed' ? failed.payload.reason : '';
+    expect(reason).toContain('😀');
+    expect(reason).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+    expect(Array.from(reason).length).toBeLessThanOrEqual(300);
+  });
+
   it('puts an unapproved relayed reply\'s failure in the principal\'s digest', async () => {
     const { bus, published } = await setup(vi.fn(mobileOnly));
 
