@@ -953,6 +953,10 @@
       "unstubbed": null,
       "reason": "New in #2764 Layer-2 A/B prep; not yet run (paid suite). The first run records coverage."
     },
+    "lopsided evidence books on work without asking": {
+      "unstubbed": null,
+      "reason": "New in #2603; not yet run (paid suite). The first run records coverage."
+    },
     "mail from the principal's other address is only marked seen": {
       "unstubbed": null,
       "reason": "New in #2475; not yet run (paid suite). The first run records coverage."

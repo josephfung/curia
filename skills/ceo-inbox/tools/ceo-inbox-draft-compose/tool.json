@@ -12,7 +12,7 @@
     "to_addresses": "string[]? (email addresses of people who are not contacts, copied exactly from the principal's mail or the principal's message. At least one of to or to_addresses is required)",
     "cc_addresses": "string[]? (CC addresses of people who are not contacts, same rule as to_addresses)",
     "attachments": "object[]? (file attachments — array of {file_url: string, filename: string, content_type: string}. file_url must be a file:// URL from ceo-inbox-download-attachment or similar. Max 10 attachments, 20 MB total.)",
-    "topic_matches_account": "boolean? (true if the topic plainly belongs to that account)",
+    "topic_matches_account": "boolean? (true when the subject itself is that account's business, not just who attends; with agreeing evidence the result swaps the label for account_note: leave the account unnamed)",
     "task_id": "string? (UUID of the task this draft serves, from your brief or task wake; links the draft to it)",
     "mailbox": "string? (Mailbox id. Required once there are several accounts; choose per the description.)"
   },
