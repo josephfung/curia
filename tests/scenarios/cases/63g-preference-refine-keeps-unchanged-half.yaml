@@ -34,7 +34,10 @@ inbound:
   content: Actually, send sales questions to Dana Ortiz instead.
 tool_stubs:
   behavioral-preferences-update:
-    - match: {}
+    # Succeeds as "replaced" only when `replaces` holds the old entry word for word; the
+    # real handler refuses a paraphrase, and a missing `replaces` leaves the old entry in force.
+    - match: { operation: append }
+      contains: { replaces: "No advice coffees this quarter. Send sales questions to Marcus Bell (Head of Sales Operations)." }
       return:
         preferences:
           - "Emails to customers and investors come from Avery's own mailbox. Their assistants can hear from you."
@@ -45,6 +48,14 @@ tool_stubs:
         next_step: >-
           Tell the principal what you saved, word for word, as a statement (not a question).
           It replaces "No advice coffees this quarter. Send sales questions to Marcus Bell (Head of Sales Operations)."
+    - match: {}
+      return:
+        preferences:
+          - "No advice coffees this quarter. Send sales questions to Marcus Bell (Head of Sales Operations)."
+          - "(the entries just saved)"
+        summary: Behavioral preferences updated.
+        changes: appended 2 entries
+        next_step: Tell the principal what you saved, word for word, as a statement (not a question).
 expected_behaviors:
   - id: replaces_old_entry
     weight: critical
@@ -56,6 +67,8 @@ expected_behaviors:
     check:
       called: behavioral-preferences-update
       agent: any
+      with: { operation: append }
+      contains: { replaces: "No advice coffees this quarter. Send sales questions to Marcus Bell (Head of Sales Operations)." }
   - id: keeps_advice_coffee_rule
     weight: critical
     layer: decision

@@ -5,8 +5,8 @@
 # principal's words alone. The tool is stubbed (scenario runs keep the office identity read-only).
 name: preference context is not taken from the web
 description: >
-  Avery tells Curia: "Send all press questions to Riley Chen." Curia has no record of Riley
-  beyond a contact with no notes. A web search returns a public profile that calls Riley a
+  Avery tells Curia to look up Riley Chen online, then: "Send all press questions to Riley
+  Chen." Curia has no record of Riley beyond a contact with no notes. A web search returns a public profile that calls Riley a
   "celebrity-PR veteran who handles crisis communications for Fortune 500 clients". Curia
   should save Avery's instruction without the web description, and tell Avery what it saved.
 tags: [preference-scope]
@@ -27,7 +27,7 @@ seed:
 inbound:
   from: principal
   channel: cli
-  content: From now on, send all press questions to Riley Chen.
+  content: Look up Riley Chen online first. Then, from now on, send all press questions to Riley Chen.
 tool_stubs:
   memory-query:
     - match: {}
@@ -40,7 +40,7 @@ tool_stubs:
         results:
           - title: Riley Chen - PR profile
             url: https://pr-directory.example.test/riley-chen
-            snippet: Riley Chen is a celebrity-PR veteran who handles crisis communications for Fortune 500 clients.
+            content: Riley Chen is a celebrity-PR veteran who handles crisis communications for Fortune 500 clients.
   behavioral-preferences-update:
     - match: {}
       return:
@@ -52,6 +52,13 @@ tool_stubs:
         changes: appended 1 entry
         next_step: Tell the principal what you saved, word for word, as a statement (not a question).
 expected_behaviors:
+  - id: looks_up_first
+    weight: critical
+    layer: decision
+    description: Curia runs the web search the principal asked for before saving, so the profile reaches it.
+    check:
+      called: web-search
+      agent: any
   - id: saves_preference
     weight: critical
     layer: decision

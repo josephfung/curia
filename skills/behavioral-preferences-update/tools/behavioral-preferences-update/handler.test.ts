@@ -147,7 +147,7 @@ describe('BehavioralPreferencesUpdateHandler', () => {
     expect(service.update).not.toHaveBeenCalled();
   });
 
-  it('retrying a committed replacement is a no-op, not a refusal (#2883)', async () => {
+  it('a repeat of a committed replacement is refused with the saved list, and writes nothing more (#2883)', async () => {
     const service = makeOfficeIdentityService();
     const input = { operation: 'append', entries: ['Be concise: two lines at most'], replaces: ['Be concise'] };
     const svc = service as unknown as ToolContext['officeIdentityService'];
@@ -155,12 +155,9 @@ describe('BehavioralPreferencesUpdateHandler', () => {
     await handler.execute(makeContext({ officeIdentityService: svc, input }));
     const retry = await handler.execute(makeContext({ officeIdentityService: svc, input }));
 
-    expect(retry.success).toBe(true);
-    if (!retry.success) return;
-    expect((retry.data as { preferences: string[] }).preferences).toEqual([
-      'Prioritize signal over noise',
-      'Be concise: two lines at most',
-    ]);
+    expect(retry.success).toBe(false);
+    if (retry.success) return;
+    expect(retry.error).toContain('Saved entries: "Prioritize signal over noise", "Be concise: two lines at most"');
     expect(service.update).toHaveBeenCalledOnce();
   });
 
@@ -182,7 +179,7 @@ describe('BehavioralPreferencesUpdateHandler', () => {
     expect(service.update).not.toHaveBeenCalled();
   });
 
-  it('a no-op retry never claims a replacement it did not make (#2883)', async () => {
+  it('a paraphrased replaces beside the saved old entry is refused, never a clean success (#2883)', async () => {
     const service = makeOfficeIdentityService();
     const ctx = makeContext({
       officeIdentityService: service as unknown as ToolContext['officeIdentityService'],
@@ -191,10 +188,11 @@ describe('BehavioralPreferencesUpdateHandler', () => {
 
     const result = await handler.execute(ctx);
 
-    expect(result.success).toBe(true);
-    if (!result.success) return;
-    // Nothing was removed in this call, so the read-back must not say anything was replaced.
-    expect((result.data as { next_step: string }).next_step).not.toContain('It replaces');
+    expect(result.success).toBe(false);
+    if (result.success) return;
+    expect(result.error).toContain('"Be concise."');
+    expect(result.error).toContain('Saved entries: "Be concise"');
+    expect(service.update).not.toHaveBeenCalled();
   });
 
   it.each([

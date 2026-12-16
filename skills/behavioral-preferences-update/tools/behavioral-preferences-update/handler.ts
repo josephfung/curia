@@ -74,19 +74,9 @@ export class BehavioralPreferencesUpdateHandler implements ToolHandler {
         removed = [...new Set((replaces as string[] | undefined) ?? [])];
         const missing = removed.filter((e) => !existing.includes(e));
         if (missing.length > 0) {
-          if (missing.length === removed.length && (entries as string[]).every((e) => existing.includes(e))) {
-            // A retry of a save that already committed: the replacement removed every `replaces`
-            // item, so none is saved now. A partly saved list is not a retry and is refused below.
-            return {
-              success: true,
-              data: {
-                preferences: existing,
-                summary: 'Behavioral preferences unchanged.',
-                changes: 'no changes (replacement already saved)',
-                next_step: readBackStep(entries as string[]),
-              },
-            };
-          }
+          // Also refused on a retry of a save that already committed: nothing tells that apart
+          // from a paraphrase that left the old entry in force, and the saved list in the error
+          // shows the new entries are already there.
           return {
             success: false,
             error:
