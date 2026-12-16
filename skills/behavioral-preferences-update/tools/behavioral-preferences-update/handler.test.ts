@@ -96,6 +96,70 @@ describe('BehavioralPreferencesUpdateHandler', () => {
     expect(service.update).toHaveBeenCalledOnce();
   });
 
+  it('a save returns a read-back step quoting the saved entries as a statement (#2883)', async () => {
+    const service = makeOfficeIdentityService();
+    const ctx = makeContext({
+      officeIdentityService: service as unknown as ToolContext['officeIdentityService'],
+      input: { operation: 'append', entries: ['Reply within 24h'] },
+    });
+
+    const result = await handler.execute(ctx);
+
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    const data = result.data as { next_step: string };
+    expect(data.next_step).toBe(
+      'Tell the principal what you saved, word for word, as a statement (not a question): "Reply within 24h".',
+    );
+  });
+
+  it('append with replaces removes the superseded entry and names it in the read-back (#2883)', async () => {
+    const service = makeOfficeIdentityService();
+    const ctx = makeContext({
+      officeIdentityService: service as unknown as ToolContext['officeIdentityService'],
+      input: { operation: 'append', entries: ['Be concise: two lines at most'], replaces: ['Be concise'] },
+    });
+
+    const result = await handler.execute(ctx);
+
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    const data = result.data as { preferences: string[]; changes: string; next_step: string };
+    expect(data.preferences).toEqual(['Prioritize signal over noise', 'Be concise: two lines at most']);
+    expect(data.changes).toContain('removed "Be concise"');
+    expect(data.next_step).toContain('It replaces "Be concise".');
+    expect(service.update).toHaveBeenCalledOnce();
+  });
+
+  it('append with replaces naming an entry that is not saved changes nothing (#2883)', async () => {
+    const service = makeOfficeIdentityService();
+    const ctx = makeContext({
+      officeIdentityService: service as unknown as ToolContext['officeIdentityService'],
+      input: { operation: 'append', entries: ['Be brief'], replaces: ['Be concise.'] },
+    });
+
+    const result = await handler.execute(ctx);
+
+    expect(result.success).toBe(false);
+    if (result.success) return;
+    expect(result.error).toContain('"Be concise."');
+    expect(result.error).toContain('Saved entries: "Be concise", "Prioritize signal over noise"');
+    expect(service.update).not.toHaveBeenCalled();
+  });
+
+  it('replaces is refused with operation replace (#2883)', async () => {
+    const service = makeOfficeIdentityService();
+    const ctx = makeContext({
+      officeIdentityService: service as unknown as ToolContext['officeIdentityService'],
+      input: { operation: 'replace', entries: ['Only this'], replaces: ['Be concise'] },
+    });
+
+    const result = await handler.execute(ctx);
+
+    expect(result.success).toBe(false);
+    expect(service.update).not.toHaveBeenCalled();
+  });
+
   it('returns failure when officeIdentityService is absent', async () => {
     const ctx = makeContext({ input: { operation: 'append', entries: ['x'] } });
     const result = await handler.execute(ctx);

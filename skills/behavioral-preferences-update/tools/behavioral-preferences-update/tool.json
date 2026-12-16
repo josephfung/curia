@@ -6,9 +6,10 @@
   "capabilities": ["officeIdentityService"],
   "inputs": {
     "operation": "string (\"append\" to add new preferences, \"replace\" to overwrite the full list)",
-    "entries": "string[] (list of preference strings to append or replace with)"
+    "entries": "string[] (list of preference strings to append or replace with)",
+    "replaces": "string[]? (with append: saved entries, word for word, that the new ones supersede; they are removed)"
   },
-  "outputs": { "preferences": "string[]", "summary": "string", "changes": "string" },
+  "outputs": { "preferences": "string[]", "summary": "string", "changes": "string", "next_step": "string" },
   "permissions": [],
   "secrets": [],
   "timeout": 15000,
