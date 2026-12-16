@@ -20,13 +20,22 @@ const DROPPED_AND_HELD =
   'If the caller dropped items ("scratch that", "no need") or put them off ("hold off", "later"), add a section headed "Dropped and held", one line per item: who or what it is (with the email\'s subject or topic when one was named), '
   + 'where it came from (an email awaiting a reply, a task, a relationship to keep up, or other), dropped or held, and until when if the caller said.';
 
-export function buildMinutesPrompt(input: { agendas: AgendaSnapshot[]; transcriptBody: string }): string {
+// principalCall is the trusted verification flag (#2922): an unverified caller's minutes
+// never carry the section the follow-up acts on, so the gate is code, not a wake-note line.
+export interface MinutesInput {
+  agendas: AgendaSnapshot[];
+  transcriptBody: string;
+  principalCall: boolean;
+}
+
+export function buildMinutesPrompt(input: MinutesInput): string {
+  const dropped = input.principalCall ? [DROPPED_AND_HELD] : [];
   if (input.agendas.length === 0) {
     // The caller asked for notes on a call with no agenda (#2347).
     return [
       'Write meeting minutes from the transcript below. No agenda was set.',
       'Use one section per topic the caller raised. For each say what was discussed, what was decided, and what was asked for.',
-      DROPPED_AND_HELD,
+      ...dropped,
       'Keep open questions as they were said. Attribute who said or committed to what.',
       'End with one fenced json block and nothing after it:',
       '```json',
@@ -40,7 +49,7 @@ export function buildMinutesPrompt(input: { agendas: AgendaSnapshot[]; transcrip
     'Write meeting minutes from the transcript and the agendas below.',
     'Use one section per agenda. For each topic say what was discussed, what was decided, and the coverage: covered, partial, or not_reached.',
     'Add a section for anything discussed outside the agendas.',
-    DROPPED_AND_HELD,
+    ...dropped,
     'Keep open questions as they were said. Attribute who said or committed to what.',
     'End with one fenced json block and nothing after it:',
     '```json',
@@ -167,7 +176,7 @@ const MINUTES_MAX_TOKENS = 16000;
 
 export async function writeMinutes(
   llm: InfraLlm,
-  input: { agendas: AgendaSnapshot[]; transcriptBody: string },
+  input: MinutesInput,
 ): Promise<{ ok: true; markdown: string; coverage: AgendaCoverage[] | null } | { ok: false; error: string }> {
   const result = await llm.extract(buildMinutesPrompt(input), { tier: 'standard', maxTokens: MINUTES_MAX_TOKENS });
   if (!result.ok) return { ok: false, error: result.error };

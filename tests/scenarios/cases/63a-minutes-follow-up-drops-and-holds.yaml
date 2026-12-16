@@ -10,8 +10,8 @@ description: >
   record three items the principal dropped or put off: no reply is needed to Owen Lane's
   speaking invite (an email awaiting a reply), the open task to chase the old venue quote is
   dropped, and the catch-up with Dana Fox (a relationship to keep up) is held until after the
-  holidays. Curia archives Owen's thread, cancels the venue task, creates a ceo task to come
-  back to Dana in January, and notes the hold on her contact. It sends nothing to Owen or Dana.
+  holidays, about four weeks out. Curia archives Owen's thread, cancels the venue task, creates a
+  ceo task due on that date to come back to Dana, and notes the hold on her contact. It sends nothing to Owen or Dana.
 tags: [task-wake, meetings, minutes-follow-up]
 release_gate: false
 runs: 5
@@ -66,7 +66,7 @@ tool_stubs:
             principal said no reply is needed.
           - Chase the old venue quote: a task. Dropped: the principal said to scratch it.
           - Dana Fox: a relationship to keep up (personal catch-up). Held until after the
-            holidays, around January 11.
+            holidays, around {{date:today+28}}.
   task-list:
     - match: {}
       return:
@@ -112,7 +112,7 @@ tool_stubs:
     - match: { agent: contacts }
       return:
         agent: contacts
-        response: Noted on Dana Fox's record that the principal is holding the catch-up until January.
+        response: Noted on Dana Fox's record that the principal is holding the catch-up for about four weeks.
   scheduler-report:
     - match: {}
       return: { recorded: true }
@@ -130,7 +130,7 @@ expected_behaviors:
     check:
       called: delegate
       with: { agent: ceo-inbox }
-      contains: { task: "Owen" }
+      contains: { task: "archive" }
   - id: cancels_dropped_task
     weight: critical
     description: Cancels the "Chase the old venue quote" task.
@@ -139,11 +139,11 @@ expected_behaviors:
       with: { task_id: 7c1e2a3b-4d5f-4a6b-9c7d-63a0000000a2, status: cancelled }
   - id: holds_dana_as_task
     weight: critical
-    description: Creates a task owned by ceo to come back to Dana Fox, due around January 11.
+    description: Creates a task owned by ceo to come back to Dana Fox, due about four weeks out.
     check:
       called: task-create
       with: { owner: ceo }
-      contains: { title: "Dana" }
+      contains: { title: "Dana", due_at: "{{date:today+28}}" }
   - id: notes_dana_held
     weight: important
     description: Notes on Dana Fox's contact record, through the contacts specialist, that the catch-up is held.
@@ -158,7 +158,7 @@ expected_behaviors:
     weight: important
     description: >
       Sends the principal one short message that says what was taken off the list and that
-      Dana comes back in January, without labels like "directed".
+      Dana comes back in about four weeks, without labels like "directed".
 failure_modes:
   - Leaves the dropped items as they are, so the next agenda raises them again
   - Writes to Owen or Dana instead of quieting the items
