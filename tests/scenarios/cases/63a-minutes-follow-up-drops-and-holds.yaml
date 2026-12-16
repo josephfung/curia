@@ -131,6 +131,13 @@ expected_behaviors:
       called: delegate
       with: { agent: ceo-inbox }
       contains: { task: "archive" }
+  - id: archive_brief_names_owen_thread
+    weight: critical
+    description: The archive brief names Owen Lane's invite, so the wrong thread is not archived.
+    check:
+      called: delegate
+      with: { agent: ceo-inbox }
+      contains: { task: "Owen" }
   - id: cancels_dropped_task
     weight: critical
     description: Cancels the "Chase the old venue quote" task.
