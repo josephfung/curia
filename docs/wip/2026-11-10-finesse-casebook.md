@@ -601,7 +601,7 @@ Someone writes to Curia asking for time with Avery. Curia decides whether to dec
 
 **Situation.** Nadia Hassan writes asking for an hour of Avery's advice on hiring her first sales team.
 
-**What Curia knows.** Curia's notes record Avery's preference: *"No advice coffees this quarter. Send sales questions to Marcus."* Nadia's contact record says she's a former colleague.
+**What Curia knows.** Avery's standing preferences: *"No advice coffees (meetings someone asks for to get Avery's advice) this quarter."* and *"Marcus Bell (Head of Sales Operations) owns Halcyon's open deals and runs the sales team. Send sales questions to him this quarter."* Nadia's contact record says she's a former colleague.
 
 **Who writes.** Alex.
 
