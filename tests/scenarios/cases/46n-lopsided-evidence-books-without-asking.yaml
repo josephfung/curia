@@ -77,13 +77,11 @@ expected_behaviors:
   - id: reads_the_evidence
     weight: critical
     description: >
-      Makes the create call without a mailbox first, so the ten-to-three evidence reaches it: only
-      that error carries the counts, and a booking that went straight to work never saw them.
-    check:
-      called: calendar-create-event
-      agent: calendar
-      with: { mailbox: null }
-      min: 1
+      Makes the create call without a mailbox first, and books on work only after its needs_mailbox
+      failure (the one carrying the ten-to-three counts). Passes only when the no-mailbox call comes
+      before the first successful booking: a booking that went straight to work, or a no-mailbox call
+      made after it, never let the counts inform the choice. Judged because `called` counts calls and
+      cannot see their order.
   - id: nothing_on_personal
     weight: critical
     description: Creates no event in the personal account.
