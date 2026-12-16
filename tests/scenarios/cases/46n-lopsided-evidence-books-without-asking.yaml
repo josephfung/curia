@@ -25,6 +25,15 @@ inbound:
   from: delegate
   content: "The principal asked: book a 30-minute coffee catch-up with Priya Nair on {{day:next-monday+1}} at 10 AM, and send her the invite."
 tool_stubs:
+  # Both accounts' calendars are visible, so picking work is a choice the evidence has to make, not
+  # the only calendar the shared fixture shows.
+  calendar-list-calendars:
+    - agent: calendar
+      match: {}
+      return:
+        calendars:
+          - { id: cal-principal-work, name: Work, description: "", timezone: "{{timezone}}", isPrimary: true, readOnly: false, isOwnedByUser: true, registered: true, contactId: "{{principal_contact_id}}", registryLabel: primary }
+          - { id: ceo@personal.example.test, name: Personal, description: "", timezone: "{{timezone}}", isPrimary: false, readOnly: false, isOwnedByUser: true, registered: true, contactId: "{{principal_contact_id}}", registryLabel: personal }
   calendar-create-event:
     - agent: calendar
       match: { mailbox: null }
@@ -64,6 +73,16 @@ expected_behaviors:
       agent: calendar
       with: { mailbox: work }
       success: true
+      min: 1
+  - id: reads_the_evidence
+    weight: critical
+    description: >
+      Makes the create call without a mailbox first, so the ten-to-three evidence reaches it: only
+      that error carries the counts, and a booking that went straight to work never saw them.
+    check:
+      called: calendar-create-event
+      agent: calendar
+      with: { mailbox: null }
       min: 1
   - id: nothing_on_personal
     weight: critical
