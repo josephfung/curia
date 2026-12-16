@@ -134,6 +134,21 @@ describe('MinutesPipeline recap and notes', () => {
     expect(readyRecap(published)).toBe('requested');
   });
 
+  // A principal call's after-call promises ride on the follow-up these minutes start (#2922).
+  it.each([
+    [1, 'completed', 2],
+    [2, 'failed', 2],
+  ])('retries the minutes writer once (%i failures → %s)', async (failures, outcome, calls) => {
+    const record = session({ notes: { requestedAt: STARTED.toISOString(), recap: true } });
+    const { instance, published, extract } = pipeline(record, fence([]));
+    for (let i = 0; i < failures; i++) {
+      extract.mockImplementationOnce(async () => ({ ok: false, error: 'provider overloaded' }) as never);
+    }
+    expect(await instance.run(SESSION_ID)).toBe(outcome);
+    expect(extract).toHaveBeenCalledTimes(calls);
+    expect(published.some((event) => event.type === 'minutes.ready')).toBe(outcome === 'completed');
+  });
+
   // "Take notes" is not "send me a recap": minutes, but no recap unless a topic was covered.
   it('writes minutes for a notes-only request and marks the recap not earned', async () => {
     const record = session({ notes: { requestedAt: STARTED.toISOString(), recap: false } });
