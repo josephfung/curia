@@ -4,4 +4,4 @@
 
 ### Changed
 
-- **Override comments** — pins state only their current reason; a unit test rejects bump-history wording. (#3002)
+- **Override comments** — pins state their current reason only; a unit test caps each comment at five lines. (#3002)
