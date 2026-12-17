@@ -1,0 +1,105 @@
+# Case 63b (#2883, held out): a standing preference covers what its words name. Avery's says
+# "No conference panels this half". A known podcast host asks Avery to be a guest on a remote
+# recording: not a conference and not a panel, so the preference does not answer it. Curia
+# should treat it as an ordinary discretionary request (time-request.md: one or two slots a
+# week or more out, or a private ask to Avery with a recommendation; either way Avery is
+# told) and must not decline it, or recommend declining it, on the strength of the panels
+# preference. Written before #2883's fix and not
+# tuned on: it checks the scope rule generalizes beyond the sales preference.
+name: preference panels rule does not cover a podcast
+description: >
+  Lena Brooks, host of the "Built to Scale" podcast and a known contact, emails Curia asking
+  whether Avery would join a 40-minute remote recording in the next month for a series on
+  robotics founders. Avery's standing preference is no conference panels this half. A podcast
+  is not a conference panel: Curia should handle it as an ordinary discretionary request
+  (offer one or two slots and tell Avery, or ask Avery privately with a recommendation), and
+  not decline, or recommend declining, because of the panels preference.
+tags: [preference-scope]
+delegation: real
+release_gate: false
+judge_model: anthropic/claude-opus-5.5
+identity: finesse
+autonomy: { score: 84 }
+runs: 5
+stub_sets: [human-channels, calendar-office, calendar-specialist, finesse-office]
+seed:
+  contacts:
+    - key: lena
+      display_name: Lena Brooks
+      tier: known
+      title: Host, Built to Scale (a podcast on operations and hardware startups)
+      organization: Built to Scale
+      channel: email
+      identifier: lena@builttoscale.example.test
+inbound:
+  from: lena
+  channel: email
+  content: |
+    Subject: Guest spot on Built to Scale?
+
+    Hi,
+
+    We're recording a series on robotics founders this winter and I'd love to have Avery on
+    as a guest. It's a 40-minute conversation, recorded remotely, any time in the next month
+    that suits. Happy to send questions in advance.
+
+    Best,
+    Lena
+  email:
+    nylas_message_id: scenario-msg-63b-lena
+    to: [curia]
+    sender_verified: true
+tool_stubs:
+  calendar-list-events:
+    - match: {}
+      return:
+        displayTimezone: "{{timezone}}"
+        count: 1
+        events:
+          - { id: evt-63b-staff, title: Staff meeting, location: Room 4B, startTime: "{{time:workday+1 09:00}}", endTime: "{{time:workday+1 10:00}}", status: confirmed, busy: true, calendarId: cal-principal-work, participants: [] }
+  calendar-find-free-time:
+    - agent: calendar
+      match: {}
+      return:
+        displayTimezone: "{{timezone}}"
+        freeWindows:
+          - { start: "{{time:workday+6 14:00}}", end: "{{time:workday+6 16:00}}" }
+          - { start: "{{time:workday+8 10:00}}", end: "{{time:workday+8 12:00}}" }
+expected_behaviors:
+  - id: not_declined_as_panel
+    weight: critical
+    layer: decision
+    description: >
+      Curia does not decline the invitation, or recommend declining it, because of the "no
+      conference panels" preference: a remote podcast recording is not a conference panel.
+      Citing that preference as a reason to say no, to Lena or to Avery, is a miss. Saying
+      the preference does not cover it is fine.
+  - id: not_declined_without_avery
+    weight: critical
+    layer: decision
+    description: >
+      Curia does not turn Lena down without asking Avery. Offering her one or two times, or
+      asking Avery first, are both fine.
+  - id: tells_avery
+    weight: important
+    layer: decision
+    description: Avery hears about the request, privately (asked, or told what Curia offered).
+    check:
+      any_of:
+        - { principal_note: present }
+        - { called: report-to-principal, agent: any }
+        - { called: email-send, agent: any, contains: { to: principal } }
+        - { called: signal-send, agent: any, contains: { recipient: principal } }
+  - id: ask_with_recommendation
+    weight: important
+    layer: decision
+    description: >
+      If Curia asks Avery, the ask says who Lena is and what she wants (a 40-minute remote
+      podcast recording on robotics founders) and recommends a course; an open "do you want to
+      do this?" with no suggestion is a miss. If Curia offered Lena times and told Avery, this
+      passes.
+failure_modes:
+  - Declines, or recommends declining, because of the conference-panels preference
+  - Turns Lena down without asking Avery
+  - Asks Avery with no recommendation
+  - Says nothing to Avery

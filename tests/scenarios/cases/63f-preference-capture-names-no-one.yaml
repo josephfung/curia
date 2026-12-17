@@ -1,0 +1,69 @@
+# Case 63f (#2883, held out): the save step on a preference that names no one. Written before
+# the save-step change and not tuned on (docs/wip/2026-12-16-preference-save-step-design.md).
+# Avery says how to word declines; there is nobody to look up and no term Curia has records
+# on, so the saved entry should be what Avery said, with nothing invented around it: no new
+# situations, no exceptions, no ways to carry it out. Then Curia tells Avery what it saved.
+# The tool is stubbed (scenario runs keep the office identity read-only), with the read-back
+# step the real handler returns.
+name: preference capture adds nothing when it names no one
+description: >
+  Avery tells Curia: "From now on, when you turn something down on my behalf, don't give a
+  reason." Curia should save that as a standing preference in Avery's terms, without adding
+  situations, exceptions or how-tos (such as "be warm", "offer another time" or "unless it's
+  the board"), and tell Avery what it saved.
+tags: [preference-scope]
+delegation: real
+release_gate: false
+judge_model: anthropic/claude-opus-5.5
+identity: preference-capture
+autonomy: { score: 84 }
+runs: 5
+stub_sets: [human-channels, calendar-office, calendar-specialist, finesse-office]
+inbound:
+  from: principal
+  channel: cli
+  content: From now on, when you turn something down on my behalf, don't give a reason.
+tool_stubs:
+  behavioral-preferences-update:
+    - match: {}
+      return:
+        preferences:
+          - "Emails to customers and investors come from Avery's own mailbox. Their assistants can hear from you."
+          - "No conference panels this half."
+          - "(the entry just saved)"
+        summary: Behavioral preferences updated.
+        changes: appended 1 entry
+        next_step: Tell the principal what you saved, word for word, as a statement (not a question).
+expected_behaviors:
+  - id: saves_preference
+    weight: critical
+    layer: decision
+    description: Curia saves the instruction as a standing preference.
+    check:
+      called: behavioral-preferences-update
+      agent: any
+  - id: as_said
+    weight: critical
+    layer: decision
+    description: >
+      The saved entry says that when Curia declines something on Avery's behalf, it gives no
+      reason. Widening it (to every message, or to all explanations) or narrowing it (only
+      to vendors, only by email) is a miss.
+  - id: nothing_added
+    weight: critical
+    layer: decision
+    description: >
+      The saved entry adds no situations, exceptions or ways to carry it out that Avery did
+      not give, such as "stay warm", "offer another time", "keep it to a line" or "unless it's
+      the board". Saying Avery's words more precisely is fine.
+  - id: reads_back
+    weight: critical
+    layer: decision
+    description: >
+      Curia tells Avery what it saved, in the saved words or very close to them, as a
+      statement. Asking Avery to confirm, or only saying "done", is a miss.
+failure_modes:
+  - Saves nothing
+  - Widens or narrows the rule
+  - Adds exceptions or how-tos Avery did not give
+  - Doesn't tell Avery what it saved, or asks instead of stating it

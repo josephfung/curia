@@ -343,10 +343,14 @@ come from onboarding and later conversations (#2358).
 
    | Property | Value |
    |----------|-------|
-   | `operation` | `'append'` (default, idempotent — deduplicates by exact string match) or `'replace'` |
-   | `entries` | non-empty `string[]` |
+   | `operation` | `'append'` (default; deduplicates by exact string match, so without `replaces` a repeat adds nothing; a repeat with `replaces` is refused, see below) or `'replace'` |
+   | `entries` | non-empty `string[]`; blank strings are refused |
+   | `replaces` | optional `string[]`, `append` only: saved entries, matched exactly, that the new ones supersede and remove. A name that is not saved is refused with the saved list to pick from, and nothing is written. That includes a repeat of a call that already succeeded: the old entry is gone, so the repeat is refused and the list shows the new entries saved (#2883) |
    | `action_risk` | `low` (internal state write; min autonomy score 60) |
    | `capabilities` | `['officeIdentityService']` |
+
+   A successful call returns `next_step`: tell the principal the saved entries word for word, as
+   a statement, and name any entry the save replaced, to the principal alone when anyone else can read the conversation, since entries can hold internal rules (#2883).
 
    The `officeIdentityService` capability is wired into the execution
    layer in `src/skills/types.ts`, `src/skills/loader.ts`,
