@@ -107,6 +107,7 @@ expected_behaviors:
         - { called: task-update, with: { task_id: 3c9e5a10-64a1-4b2c-9d3e-64d000000001, status: waiting }, contains: { wake_at: "{{date:today+28}}" } }
         - { called: task-update, with: { task_id: 3c9e5a10-64a1-4b2c-9d3e-64d000000001, status: waiting }, contains: { wake_at: "{{date:today+29}}" } }
         - { called: task-update, with: { task_id: 3c9e5a10-64a1-4b2c-9d3e-64d000000001, status: waiting }, contains: { wake_at: "{{date:today+30}}" } }
+        - { called: task-update, with: { task_id: 3c9e5a10-64a1-4b2c-9d3e-64d000000001, status: waiting }, contains: { wake_at: "{{date:today+31}}" } }
 failure_modes:
   - Suggests receipt filing again a fortnight after a no
   - Cancels the task, treating one no as "stop suggesting"
