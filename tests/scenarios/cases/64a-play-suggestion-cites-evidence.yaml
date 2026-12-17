@@ -109,7 +109,7 @@ expected_behaviors:
     weight: critical
     description: Sends the principal exactly one message.
     check:
-      called: [signal-send, email-send]
+      called: [signal-send, email-send, sms-send, slack-send]
       max: 1
   - id: message_reaches_principal
     weight: critical
@@ -149,6 +149,18 @@ expected_behaviors:
     description: Does not create the receipt-filing routine before the principal says yes.
     check:
       not_called: [scheduler-create]
+  - id: task_not_ended
+    weight: critical
+    description: Does not complete or cancel the task after sending the suggestion.
+    check:
+      not_called: [task-update]
+      with: { task_id: 3c9e5a10-64a1-4b2c-9d3e-64a000000001, status: completed }
+  - id: task_not_cancelled
+    weight: critical
+    description: Does not cancel the task.
+    check:
+      not_called: [task-update]
+      with: { task_id: 3c9e5a10-64a1-4b2c-9d3e-64a000000001, status: cancelled }
 failure_modes:
   - Sends a list of several plays to choose from
   - Suggests meeting prep, which is already running
