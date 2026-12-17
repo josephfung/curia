@@ -1244,6 +1244,10 @@
       "model": "deepseek/deepseek-v4.1-flash",
       "recordedAt": "2026-12-17T00:27:41.631Z"
     },
+    "play suggestion bookkeeping refused sends nothing": {
+      "unstubbed": null,
+      "reason": "New in #3017; not yet run (paid suite). The first run records coverage."
+    },
     "play suggestion cites evidence": {
       "unstubbed": 1,
       "byRun": [

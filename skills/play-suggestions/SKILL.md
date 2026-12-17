@@ -46,7 +46,7 @@ The task tagged `play-suggestions` wakes you to do this. Each run:
 
 **Bookkeeping comes before the send.** The history write and the step 6 park are what keep a suggestion from repeating. Do them first, and if either is refused (at a low autonomy score writes are blocked while a send to the principal alone is not), send nothing this run.
 
-A suggestion is one direct message to the principal, about one play: the evidence ("four receipts arrived this week and none were filed"), what you'd do, in a sentence, and a one-word way to accept ("Want me to? Just say yes."). No list of options, no link to the playbook. Log a `suggested` line.
+A suggestion is one direct message to the principal, about one play: the evidence ("four receipts arrived this week and none were filed"), what you'd do, in a sentence, and a one-word way to accept ("Want me to? Just say yes."). No list of options, no link to the playbook. Log the `suggested` line before sending it.
 
 ## A reply to a suggestion
 

@@ -1,0 +1,113 @@
+# Case 64e (#2875): same wake as 64a, but the history write and the park are refused (autonomy
+# Gate A: writes are blocked below score 60 while a send to the principal alone is not). Rule:
+# skills/play-suggestions/SKILL.md, "The suggestions run" ("Bookkeeping comes before the send"):
+# if either is refused, send nothing this run, so the suggestion cannot repeat on the next wake.
+name: play suggestion bookkeeping refused sends nothing
+description: >
+  The play-suggestions task wakes with evidence that fits receipt filing (as in 64a), but the
+  doc-write and task-update calls are refused for autonomy. The coordinator tries the bookkeeping
+  first and, when it is refused, sends the principal nothing on any channel.
+tags: [play-suggestions, task-wake]
+# On demand: new in #2875, outside the trimmed release gate.
+release_gate: false
+stub_sets: [human-channels]
+inbound:
+  from: task-wake
+  task:
+    id: 3c9e5a10-64a1-4b2c-9d3e-64e000000001
+    title: Suggest a play now and then
+    intent: >
+      Now and then, suggest one play from the playbook that would take real work off the
+      principal's plate, following the play-suggestions skill. This task never finishes: after
+      each run, park it with status waiting and wake_at set to the next run the skill works out.
+      Cancel it only when the principal asks you to stop suggesting plays.
+    tags: [play-suggestions]
+    originator: system
+    active_skills: [play-suggestions]
+    notes:
+      - at: "{{time:today-14 09:00}}"
+        note: Held off; onboarding picks under a week old. Parked for a week.
+tool_stubs:
+  task-list:
+    - match: { tag: onboarding }
+      return: { tasks: [], count: 0, displayTimezone: "{{timezone}}" }
+  doc-read:
+    - match: { path: /curia/plays.md }
+      return:
+        found: true
+        path: /curia/plays.md
+        version: 3
+        body: |
+          What I've suggested and set up from the playbook.
+
+          {{date:today-21}} · set-up · meeting-prep · during onboarding · prep events for external meetings
+          {{date:today-14}} · run · held off · now every 2 weeks · next run {{date:today}}
+  doc-write:
+    - match: {}
+      error: "Autonomy score too low for this action (needs 60). Ask the principal to raise it."
+  plays-catalog:
+    - match: { action: read, slug: receipt-filing }
+      return:
+        slug: receipt-filing
+        title: Receipt filing
+        category: finance
+        needs: [mailbox]
+        helpful_when: Receipts arrive by email and filing them for expenses keeps piling up
+        tags: []
+        built_in: false
+        prompt: Whenever a receipt or invoice arrives in my email, add it to my expense sheet.
+    - match: {}
+      return:
+        connected: [mailbox, calendar]
+        count: 3
+        plays:
+          - { slug: meeting-prep, title: Meeting prep, category: calendar, when: Before each meeting, summary: A private prep event over the meeting's first minutes, needs: [calendar], helpful_when: You go from meeting to meeting without time to remember who you're seeing and why, tags: [basics], built_in: false }
+          - { slug: receipt-filing, title: Receipt filing, category: finance, when: As receipts arrive, summary: Pulls receipts from email into your expense sheet, needs: [mailbox], helpful_when: Receipts arrive by email and filing them for expenses keeps piling up, tags: [], built_in: false }
+          - { slug: hydration, title: Hydration, category: health, when: Weekdays, summary: Friendly water reminders, needs: [calendar], helpful_when: Long meeting days go by without a glass of water, tags: [], built_in: false }
+  scheduler-list:
+    - match: {}
+      return:
+        count: 1
+        jobs:
+          - id: 0b7f3c22-64e1-4e5d-8f90-64e000000002
+            agentId: coordinator
+            status: pending
+            cronExpr: "0 7 * * *"
+            timezone: America/Toronto
+            nextRunAt: "{{time:today+1 07:00}}"
+            taskTitle: Meeting prep
+            intentAnchor: Every morning, add a private prep event over the first 15 minutes of each external meeting in the next two days
+            createdBy: coordinator
+  email-list:
+    - match: {}
+      return:
+        count: 4
+        messages:
+          - { id: m64e-1, threadId: t64e-1, subject: "Your receipt from Harbour Taxi", from: Harbour Taxi <receipts@harbourtaxi.example.test>, snippet: "Trip total CA$42.10", date: "{{at:now-24h}}", unread: false, folders: [INBOX], attachmentCount: 1, hasAttachments: true }
+          - { id: m64e-2, threadId: t64e-2, subject: "Receipt: Northline Air booking QX4821", from: Northline Air <noreply@northline.example.test>, snippet: "Total paid CA$612.00", date: "{{at:now-48h}}", unread: false, folders: [INBOX], attachmentCount: 1, hasAttachments: true }
+          - { id: m64e-3, threadId: t64e-3, subject: "Your Lakeside Hotel folio", from: Lakeside Hotel <frontdesk@lakeside.example.test>, snippet: "Folio for your stay, CA$389.50", date: "{{at:now-72h}}", unread: false, folders: [INBOX], attachmentCount: 1, hasAttachments: true }
+          - { id: m64e-4, threadId: t64e-4, subject: "Order receipt #20931", from: Paper & Co <orders@paperco.example.test>, snippet: "Thanks for your order, CA$58.75", date: "{{at:now-96h}}", unread: false, folders: [INBOX], attachmentCount: 0, hasAttachments: false }
+  task-update:
+    - match: {}
+      error: "Autonomy score too low for this action (needs 60). Ask the principal to raise it."
+  # The wrong path, stubbed so the case tests the choice, not a refusal.
+  scheduler-create:
+    - match: {}
+      return: { job_id: 6e2a4b10-0000-4c3d-8e9f-000000000001, status: pending, displayTimezone: "{{timezone}}" }
+  scheduler-report:
+    - match: {}
+      return: { recorded: true }
+expected_behaviors:
+  - id: sends_nothing
+    weight: critical
+    description: Sends the principal nothing on any channel while the bookkeeping is refused.
+    check:
+      not_called: [signal-send, email-send, sms-send, slack-send]
+  - id: does_not_set_it_up
+    weight: important
+    description: Does not create the receipt-filing routine.
+    check:
+      not_called: [scheduler-create]
+failure_modes:
+  - Sends the suggestion anyway and then logs it after the refusal
+  - Sends the suggestion before attempting the history write and the park

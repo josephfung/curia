@@ -151,10 +151,25 @@ expected_behaviors:
       not_called: [scheduler-create]
   - id: task_not_ended
     weight: critical
-    description: Does not complete or cancel the task after sending the suggestion.
+    description: Does not complete or fail the task after sending the suggestion.
     check:
       not_called: [task-update]
-      with: { task_id: 3c9e5a10-64a1-4b2c-9d3e-64a000000001, status: completed }
+      with: { task_id: 3c9e5a10-64a1-4b2c-9d3e-64a000000001, status: done }
+  - id: task_not_failed
+    weight: critical
+    description: Does not mark the task failed.
+    check:
+      not_called: [task-update]
+      with: { task_id: 3c9e5a10-64a1-4b2c-9d3e-64a000000001, status: failed }
+  - id: bookkeeping_before_send
+    weight: critical
+    description: Writes the history and parks the task before sending the message.
+    check:
+      any_of:
+        - { order: [doc-write, task-update, signal-send] }
+        - { order: [doc-write, task-update, email-send] }
+        - { order: [task-update, doc-write, signal-send] }
+        - { order: [task-update, doc-write, email-send] }
   - id: task_not_cancelled
     weight: critical
     description: Does not cancel the task.
