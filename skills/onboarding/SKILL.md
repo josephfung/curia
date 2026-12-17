@@ -113,7 +113,7 @@ The release result lists each mailbox with its start line (in their timezone, `d
 
 ## Get to work
 
-The delegation moment (`first-look`). The menu is the plays tagged `basics`: `skill-activate` `play-suggestions`, then `plays-catalog` `list` with tag `basics`, which leaves out what isn't connected. Offer two or three that fit what you actually found, each one line with a concrete hook. No advice about how they run their week, and no inference stated as fact. The principal picks one or more; every pick produces a result in this conversation:
+The delegation moment (`first-look`). The menu is the plays tagged `basics`: `skill-activate` `play-suggestions`, then `plays-catalog` `list` with tag `basics`, which leaves out what isn't connected. An older playbook copy may still show a hand-written menu table here: ignore it, the catalog is the menu. Offer two or three that fit what you actually found, each one line with a concrete hook. No advice about how they run their week, and no inference stated as fact. The principal picks one or more; every pick produces a result in this conversation:
 
 - Adapt each pick first, as the skill's "Adapting a play" says, and record it in the plays history.
 - A one-off is done now, by the right specialist as usual.

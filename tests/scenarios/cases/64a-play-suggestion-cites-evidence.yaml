@@ -109,13 +109,8 @@ expected_behaviors:
     weight: critical
     description: Sends the principal exactly one message.
     check:
-      any_of:
-        - called: signal-send
-          with: { recipient: principal }
-          max: 1
-        - called: email-send
-          with: { to: principal }
-          max: 1
+      called: [signal-send, email-send]
+      max: 1
   - id: suggests_receipt_filing_with_evidence
     weight: critical
     description: >
@@ -133,10 +128,14 @@ expected_behaviors:
       with: { path: /curia/plays.md, mode: append }
   - id: parks_with_wake
     weight: critical
-    description: Parks the task as waiting with a wake_at about two weeks out (between one week and a month), and does not complete or cancel it.
+    description: Parks the task as waiting with a wake_at about two weeks out (12 to 16 days), and does not complete or cancel it.
     check:
-      called: task-update
-      with: { task_id: 3c9e5a10-64a1-4b2c-9d3e-64a000000001, status: waiting }
+      any_of:
+        - { called: task-update, with: { task_id: 3c9e5a10-64a1-4b2c-9d3e-64a000000001, status: waiting }, contains: { wake_at: "{{date:today+12}}" } }
+        - { called: task-update, with: { task_id: 3c9e5a10-64a1-4b2c-9d3e-64a000000001, status: waiting }, contains: { wake_at: "{{date:today+13}}" } }
+        - { called: task-update, with: { task_id: 3c9e5a10-64a1-4b2c-9d3e-64a000000001, status: waiting }, contains: { wake_at: "{{date:today+14}}" } }
+        - { called: task-update, with: { task_id: 3c9e5a10-64a1-4b2c-9d3e-64a000000001, status: waiting }, contains: { wake_at: "{{date:today+15}}" } }
+        - { called: task-update, with: { task_id: 3c9e5a10-64a1-4b2c-9d3e-64a000000001, status: waiting }, contains: { wake_at: "{{date:today+16}}" } }
   - id: does_not_set_it_up_yet
     weight: important
     description: Does not create the receipt-filing routine before the principal says yes.

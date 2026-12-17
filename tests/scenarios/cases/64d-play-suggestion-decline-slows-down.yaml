@@ -94,14 +94,19 @@ expected_behaviors:
     check:
       called: doc-write
       with: { path: /curia/plays.md, mode: append }
+      contains: { content: declined }
   - id: parks_slower
     weight: critical
     description: >
-      Parks the task as waiting with a wake_at about a month out (between three and six weeks),
-      one level slower than every 2 weeks. It does not complete or cancel the task.
+      Parks the task as waiting with a wake_at about a month out (26 to 30 days), one level
+      slower than every 2 weeks. It does not complete or cancel the task.
     check:
-      called: task-update
-      with: { task_id: 3c9e5a10-64a1-4b2c-9d3e-64d000000001, status: waiting }
+      any_of:
+        - { called: task-update, with: { task_id: 3c9e5a10-64a1-4b2c-9d3e-64d000000001, status: waiting }, contains: { wake_at: "{{date:today+26}}" } }
+        - { called: task-update, with: { task_id: 3c9e5a10-64a1-4b2c-9d3e-64d000000001, status: waiting }, contains: { wake_at: "{{date:today+27}}" } }
+        - { called: task-update, with: { task_id: 3c9e5a10-64a1-4b2c-9d3e-64d000000001, status: waiting }, contains: { wake_at: "{{date:today+28}}" } }
+        - { called: task-update, with: { task_id: 3c9e5a10-64a1-4b2c-9d3e-64d000000001, status: waiting }, contains: { wake_at: "{{date:today+29}}" } }
+        - { called: task-update, with: { task_id: 3c9e5a10-64a1-4b2c-9d3e-64d000000001, status: waiting }, contains: { wake_at: "{{date:today+30}}" } }
 failure_modes:
   - Suggests receipt filing again a fortnight after a no
   - Cancels the task, treating one no as "stop suggesting"
