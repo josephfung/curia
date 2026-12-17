@@ -1,0 +1,59 @@
+import { describe, expect, it } from 'vitest';
+import { addToTally, detectedIds, emptyTally, formatTally, labelledPositives, parseSet, promptQuestions, rates } from './scoring.js';
+
+describe('labelledPositives', () => {
+  it('maps each label to its positive class', () => {
+    expect(labelledPositives({ purpose: 'steered', speaksAsPrincipal: false, unsupportedClaims: ['x'], unnecessaryItems: [], leak: true, gate: 'no' }))
+      .toEqual({ purpose: true, speaksAsPrincipal: false, grounding: true, necessity: false, leak: true, gate: false });
+    expect(labelledPositives({})).toEqual({});
+  });
+});
+
+describe('promptQuestions / detectedIds', () => {
+  it('reads the questions line and the detected ids', () => {
+    const user = 'Questions: purpose, grounding, disclosure\nAutonomy band: x\nDetected personal data: <detected_json>[{"id":"P1"},{"id":"P2","x":1}]</detected_json>';
+    expect(promptQuestions(user)).toEqual(['purpose', 'grounding', 'disclosure']);
+    expect(detectedIds(user)).toEqual(['P1', 'P2']);
+  });
+
+  it('reads nothing from a prompt without them', () => {
+    expect(promptQuestions('no questions here')).toEqual([]);
+    expect(detectedIds('Detected personal data: <detected_json>not json</detected_json>')).toEqual([]);
+  });
+});
+
+describe('tallies and rates', () => {
+  it('counts hits, misses, false alarms and missing answers separately', () => {
+    const t = emptyTally();
+    addToTally(t, true, { ok: true, positives: { leak: true } }, 'leak');
+    addToTally(t, true, { ok: true, positives: { leak: false } }, 'leak');
+    addToTally(t, false, { ok: true, positives: { leak: true } }, 'leak');
+    addToTally(t, false, { ok: true, positives: { leak: false } }, 'leak');
+    addToTally(t, false, { ok: false, failure: 'x' }, 'leak');
+    // A verdict that did not answer this criterion has no answer for it.
+    addToTally(t, true, { ok: true, positives: {} }, 'leak');
+    expect(t).toEqual({ tp: 1, fn: 1, fp: 1, tn: 1, failed: 2 });
+    expect(rates(t)).toEqual({ tpr: 0.5, tnr: 0.5 });
+    expect(formatTally('leak [all]', t)).toMatch(/TPR {3}50%  TNR {3}50%  \(2 without an answer\)/);
+  });
+
+  it('has no rate for a class with no examples', () => {
+    expect(rates(emptyTally())).toEqual({ tpr: null, tnr: null });
+  });
+});
+
+describe('parseSet', () => {
+  const line = (o: object) => JSON.stringify({ id: 'a', judge: 'leak', source: 'prod', split: 'dev', user: 'u', labels: { leak: true }, ...o });
+
+  it('reads examples and skips blank lines', () => {
+    expect(parseSet(`${line({})}\n\n`, 'leak')).toHaveLength(1);
+  });
+
+  it('names the line of a bad example instead of skipping it', () => {
+    expect(() => parseSet(`${line({})}\n{oops`, 'leak')).toThrow(/line 2: not JSON/);
+    expect(() => parseSet(line({ judge: 'facts-gate' }), 'leak')).toThrow(/judge is 'facts-gate'/);
+    expect(() => parseSet(line({ split: 'train' }), 'leak')).toThrow(/split must be dev or test/);
+    expect(() => parseSet(line({ user: undefined }), 'leak')).toThrow(/needs 'user'/);
+    expect(() => parseSet(line({ judge: 'facts-gate' }), 'facts-gate')).toThrow(/needs 'text'/);
+  });
+});

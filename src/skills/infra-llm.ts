@@ -29,6 +29,9 @@ export type InfraLlmResult =
   | { ok: true; text: string }
   | { ok: false; error: string };
 
+/** A classify call's options: a 10-token answer, with no room for thinking (ADR-048 §3). */
+export const CLASSIFY_OPTIONS: Readonly<Record<string, unknown>> = Object.freeze({ max_tokens: 10, reasoning: NO_REASONING });
+
 export interface InfraLlmExtractOptions {
   maxTokens?: number;
   /** For vision: base64 image + MIME type. */
@@ -105,7 +108,7 @@ export class InfraLlmService {
         model: resolved.model,
         messages: [{ role: 'user', content: prompt }],
         // A 10-token classifier cap leaves no room for thinking (ADR-048 §3).
-        options: { max_tokens: 10, reasoning: NO_REASONING },
+        options: CLASSIFY_OPTIONS,
       });
     } catch (err) {
       // LLMProvider contract says chat() never throws, but network-level exceptions
