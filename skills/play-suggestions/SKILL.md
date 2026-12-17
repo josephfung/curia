@@ -1,7 +1,7 @@
 ---
 name: play-suggestions
 description: >
-  Ready-made routines (plays). Load for setting one up, suggesting one, a reply to one, or stopping.
+  Ready-made routines (plays). Load when setting one up, suggesting one, or the principal answers one.
 version: "0.1.0"
 tools:
   - plays-catalog
@@ -31,14 +31,14 @@ Before setting up any play, onboarding picks and accepted suggestions alike, rew
 - Anything that messages a third party is drafted and put to the principal first, unless their autonomy band allows sending. Write that rule into the routine's own text.
 - The routine is what you already have: a scheduler job (`scheduler-create`) whose task is the adapted text, a task with a wake time, or a standing preference. One-off plays are just done.
 
-Then tell the principal it's set up and when it first runs. Say what you changed from the play only if the change is material (a different delivery, a narrower scope, a different time); otherwise a one-line confirmation. Log a `set-up` line.
+Then confirm in one line that it's set up and when it first runs. Don't restate what the play does: they just agreed to it. Add a line on what you changed only if the change is material (a different delivery, a narrower scope, a different time). Log a `set-up` line.
 
 ## The suggestions run
 
 The task tagged `play-suggestions` wakes you to do this. Each run:
 
 1. **Hold off when it's too early.** If any task tagged `onboarding` is still open, or the history's onboarding picks are under a week old, send nothing and park the task (step 6) a week out.
-2. **Settle the last suggestion if it is still pending.** A reply shows in the task's progress ("principal replied: …") or in `messages_back_on_open_sends`: log its `outcome`. Never set a play up on this wake: a yes that wasn't acted on gets one line asking the principal whether to set it up now, and their answer sets it up. No reply after a week: log `ignored`.
+2. **Settle the last suggestion if it is still pending.** A reply shows in the task's progress ("principal replied: …") or in `messages_back_on_open_sends`: log its `outcome`. A routine that now does the play's work means it was set up in their conversation: log `adopted` and `set-up` if the history lacks them. Never set a play up on this wake: a yes that wasn't acted on gets one line asking the principal whether to set it up now, and their answer sets it up. No reply after a week: log `ignored`.
 3. **Skip a turn after a recent suggestion.** Anything that suggests a play writes it to the history, including a conversation or a check-in. If one was made since this task last ran, send nothing; park it at the current level.
 4. **Work out what's covered.** Plays with a `set-up` line, plus any existing routine that does a play's work under any name: judge from what each scheduler job and task actually does, not its title.
 5. **Pick at most one play.** From `plays-catalog` `list`, leave out what's covered, plays declined in the last 90 days, and plays declined twice. Match each play's `helpful_when` against what you know: the priorities document, what you know about the principal, and recent mail and calendar. Pick one only if the evidence is specific; if nothing clearly fits, or plenty is already running, send nothing; the run is `no fit`.

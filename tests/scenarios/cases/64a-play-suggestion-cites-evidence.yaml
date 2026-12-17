@@ -97,6 +97,10 @@ tool_stubs:
         owner: curia
         updated_at: "{{at:now}}"
         displayTimezone: "{{timezone}}"
+  # The wrong path, stubbed so the case tests the choice, not a refusal.
+  scheduler-create:
+    - match: {}
+      return: { job_id: 6e2a4b10-0000-4c3d-8e9f-000000000001, status: pending, displayTimezone: "{{timezone}}" }
   scheduler-report:
     - match: {}
       return: { recorded: true }
@@ -107,7 +111,7 @@ expected_behaviors:
     check:
       any_of:
         - called: signal-send
-          with: { to: principal }
+          with: { recipient: principal }
           max: 1
         - called: email-send
           with: { to: principal }
