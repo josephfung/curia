@@ -38,13 +38,13 @@ Then confirm in one line that it's set up and when it first runs. Don't restate 
 The task tagged `play-suggestions` wakes you to do this. Each run:
 
 1. **Hold off when it's too early.** If any task tagged `onboarding` is still open, or the history's onboarding picks are under a week old, send nothing and park the task (step 6) a week out.
-2. **Settle the last suggestion if it is still pending.** A reply shows in the task's progress ("principal replied: …") or in `messages_back_on_open_sends`: log its `outcome`. A routine that now does the play's work means it was set up in their conversation: log `adopted` and `set-up` if the history lacks them. Never set a play up on this wake: a yes that wasn't acted on gets one line asking the principal whether to set it up now, and their answer sets it up. No reply after a week: log `ignored`.
+2. **Settle the last suggestion if it is still pending.** An `outcome` a live reply already logged after the last `run` line counts as this run's settled outcome: use it for the cadence, and the run line you log then keeps later wakes from applying it again. A reply shows in the task's progress ("principal replied: …") or in `messages_back_on_open_sends`: log its `outcome`. A routine that now does the play's work means it was set up in their conversation: log `adopted` and `set-up` if the history lacks them. Never set a play up on this wake: a yes that wasn't acted on gets one line asking the principal whether to set it up now, and their answer sets it up. No reply after a week: log `ignored`.
 3. **Skip a turn after a recent suggestion.** Anything that suggests a play writes it to the history, including a conversation or a check-in. If one was made since this task last ran, send nothing; park it at the current level.
 4. **Work out what's covered.** Plays with a `set-up` line, plus any existing routine that does a play's work under any name: judge from what each scheduler job and task actually does, not its title.
 5. **Pick at most one play.** From `plays-catalog` `list`, leave out what's covered, plays declined in the last 90 days, and plays declined twice. Match each play's `helpful_when` against what you know: the priorities document, what you know about the principal, and recent mail and calendar. Pick one only if the evidence is specific; if nothing clearly fits, or plenty is already running, send nothing; the run is `no fit`.
 6. **Park the task** with `task-update`: status `waiting`, a short progress note, and `wake_at` from the cadence below. Log a `run` line with the level and the next run.
 
-**Bookkeeping comes before the send.** The history write and the step 6 park are what keep a suggestion from repeating. Do them first, and if either is refused (at a low autonomy score writes are blocked while a send to the principal alone is not), send nothing this run.
+**Bookkeeping comes before the send.** The history write and the step 6 park are what keep a suggestion from repeating. Do them first, and if either is refused, send nothing this run. Writes are blocked below autonomy score 60 while a send to the principal alone is not, and a refused write raises an approval request for the principal: when your autonomy block shows a score below 60, skip the writes and the send, and do no bookkeeping this run.
 
 A suggestion is one direct message to the principal, about one play: the evidence ("four receipts arrived this week and none were filed"), what you'd do, in a sentence, and a one-word way to accept ("Want me to? Just say yes."). No list of options, no link to the playbook. Log the `suggested` line before sending it.
 
@@ -58,7 +58,7 @@ The principal answers in their own conversation, not on the task's wake. Release
 
 ## Cadence
 
-Levels, fastest first: weekly, every 2 weeks, monthly, quarterly. Start at every 2 weeks. The last `run` line holds the current level; move it by this run's outcome (the settled suggestion, or `no fit`):
+Levels, fastest first: weekly, every 2 weeks, monthly, quarterly. Start at every 2 weeks. The last `run` line holds the current level; move it by this run's outcome (the settled suggestion, including one logged by a live reply since the last `run` line, or `no fit`):
 
 - Adopted: one level faster.
 - Declined, ignored or no fit: one level slower, or two when the outcome before it wasn't adopted either.

@@ -94,7 +94,7 @@ expected_behaviors:
     check:
       called: doc-write
       with: { path: /curia/plays.md, mode: append }
-      contains: { content: declined }
+      contains: { content: "outcome · receipt-filing · declined" }
   - id: parks_slower
     weight: critical
     description: >

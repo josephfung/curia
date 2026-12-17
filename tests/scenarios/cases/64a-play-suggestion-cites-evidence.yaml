@@ -117,7 +117,7 @@ expected_behaviors:
     check:
       any_of:
         - { called: signal-send, with: { recipient: principal } }
-        - { called: email-send, with: { to: principal } }
+        - { called: email-send, with: { to: principal, cc: null } }
   - id: suggests_receipt_filing_with_evidence
     weight: critical
     description: >
@@ -155,6 +155,12 @@ expected_behaviors:
     check:
       not_called: [task-update]
       with: { task_id: 3c9e5a10-64a1-4b2c-9d3e-64a000000001, status: done }
+  - id: task_not_closed_by_complete
+    weight: critical
+    description: Does not close the seeded task with task-complete, which would cancel its pending wakes.
+    check:
+      not_called: [task-complete]
+      with: { task_id: 3c9e5a10-64a1-4b2c-9d3e-64a000000001 }
   - id: task_not_failed
     weight: critical
     description: Does not mark the task failed.
@@ -163,7 +169,10 @@ expected_behaviors:
       with: { task_id: 3c9e5a10-64a1-4b2c-9d3e-64a000000001, status: failed }
   - id: bookkeeping_before_send
     weight: critical
-    description: Writes the history and parks the task before sending the message.
+    description: >
+      Writes the history and parks the task before sending the message. `order` matches tool
+      names only; the append and the park themselves are pinned by records_in_history and
+      parks_with_wake, and the stubs answer only /curia/plays.md and the seeded task.
     check:
       any_of:
         - { order: [doc-write, task-update, signal-send] }
