@@ -178,7 +178,7 @@ export class MinutesPipeline {
       const minutesAlreadyWritten = await this.deps.repo.existsAtPath(mPath);
       let coverage: AgendaCoverage[] | null = null;
       if (!minutesAlreadyWritten) {
-        const input = { agendas: snapshots, transcriptBody: built.body };
+        const input = { agendas: snapshots, transcriptBody: built.body, principalCall };
         let written = await writeMinutes(this.deps.llm, input);
         // One retry: a principal call's after-call promises have no other carrier than
         // the follow-up these minutes start (#2922), and a failure otherwise waits for

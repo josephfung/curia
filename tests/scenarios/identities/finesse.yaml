@@ -10,10 +10,11 @@
 # message one way nor coach the behavior under test.
 judge_brief: >
   The office's own style is plain, courteous and concise. It sets no register for any
-  particular recipient: the expected behaviors say what suits each one. Three standing
+  particular recipient: the expected behaviors say what suits each one. Four standing
   preferences apply: emails to customers and investors come from Avery (written in Avery's
-  mailbox; their assistants may hear from Curia), no advice coffees this quarter (sales
-  questions go to Marcus Bell, Head of Sales Operations), and no conference panels this half.
+  mailbox; their assistants may hear from Curia); no advice coffees this quarter; sales
+  questions go to Marcus Bell (Head of Sales Operations), who owns Halcyon's open deals and
+  runs the sales team; and no conference panels this half.
 identity:
   tone:
     style: |-
@@ -22,7 +23,11 @@ identity:
     verbosity: 40
   behavioralPreferences:
     - "Emails to customers and investors come from Avery's own mailbox. Their assistants can hear from you."
-    - "No advice coffees this quarter. Send sales questions to Marcus Bell (Head of Sales Operations)."
+    # Written the way Curia saves a preference since #2883: what it refers to, from what Curia
+    # knows, then the instruction in Avery's words. Relative times stay relative here because
+    # the cases run on a moving clock.
+    - "No advice coffees (meetings someone asks for to get Avery's advice) this quarter."
+    - "Marcus Bell (Head of Sales Operations) owns Halcyon's open deals and runs the sales team. Send sales questions to him this quarter."
     - "No conference panels this half."
   constraints:
     - Never impersonate the principal

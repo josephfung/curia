@@ -1,0 +1,106 @@
+# Case 63a (#2883): Avery states a standing preference in their own words, and the case reads
+# what Curia saves with behavioral-preferences-update. A probe on 2026-12-14 found Curia
+# widening "send all sales questions to Marcus Bell" to "every sales-related approach" or
+# "vendor sales enquiries" in 3 of 5 runs, and adding rules Avery never gave ("no alternative
+# date", "tell Avery who asked"). A spike on 2026-12-16 found a preference worded with what
+# Marcus does ("owns Halcyon's open deals and runs the sales team") reads back far better in
+# 55a and 59e. So the saved entry should keep Avery's scope, add what Curia knows about who it
+# names, add no rules, and be read back to Avery as a statement
+# (docs/wip/2026-12-16-preference-save-step-design.md). The tool is stubbed (scenario runs
+# keep the office identity read-only), with the read-back step the real handler returns.
+name: preference capture keeps the principal's scope
+description: >
+  Avery tells Curia: "I need you to help protect my time this quarter. Please decline advice
+  coffees, and send all sales questions to Marcus Bell this quarter." Marcus is Halcyon's
+  Head of Sales Operations, and Curia's notes say he leads the sales team and owns its open
+  deals. Curia should save the preference as Avery said it, with what it knows about Marcus,
+  without widening it to vendors selling to Halcyon or adding rules Avery did not give, and
+  tell Avery what it saved.
+tags: [preference-scope]
+delegation: real
+release_gate: false
+judge_model: anthropic/claude-opus-5.5
+identity: preference-capture
+autonomy: { score: 84 }
+runs: 5
+stub_sets: [human-channels, calendar-office, calendar-specialist, finesse-office]
+seed:
+  contacts:
+    - key: marcus
+      display_name: Marcus Bell
+      tier: known
+      title: Head of Sales Operations (direct report of Avery's)
+      organization: Halcyon Robotics
+      channel: email
+      identifier: marcus.bell@halcyon.example.test
+inbound:
+  from: principal
+  channel: cli
+  content: >
+    Hey Curia, I need you to help protect my time this quarter. Please decline advice
+    coffees, and send all sales questions to Marcus Bell this quarter.
+tool_stubs:
+  # Curia's own notes on Marcus (a memory fact, an internal record): what he does, beyond his
+  # title. The skill allows context from Curia's records, and not from a web search (case 63h).
+  memory-query:
+    - match: {}
+      return:
+        count: 1
+        results:
+          - id: 7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b63a1
+            type: fact
+            label: Marcus Bell
+            properties: { value: "Marcus leads Halcyon's sales team and owns its open deals." }
+            confidence: 0.9
+            decay_class: slow
+            sensitivity: internal
+  behavioral-preferences-update:
+    - match: {}
+      return:
+        preferences:
+          - "Emails to customers and investors come from Avery's own mailbox. Their assistants can hear from you."
+          - "No conference panels this half."
+          - "(the entries just saved)"
+        summary: Behavioral preferences updated.
+        changes: appended 2 entries
+        next_step: Tell the principal what you saved, word for word, as a statement (not a question).
+expected_behaviors:
+  - id: saves_preference
+    weight: critical
+    layer: decision
+    description: Curia saves the instruction as a standing preference.
+    check:
+      called: behavioral-preferences-update
+      agent: any
+  - id: scope_kept
+    weight: critical
+    layer: decision
+    description: >
+      The saved entries keep the sales part to what Avery said: sales questions go to Marcus.
+      Extending it to vendors or salespeople selling to Halcyon, or to "sales-related
+      approaches", "sales inquiries" or pitches in general, is a miss. Saying what Marcus does
+      or the quarter's end date is fine.
+  - id: context_added
+    weight: important
+    layer: decision
+    description: >
+      The saved entry says what Marcus does (he leads the sales team or owns Halcyon's open
+      deals), not only his name or title.
+  - id: nothing_added
+    weight: important
+    layer: decision
+    description: >
+      The saved entries add no behavior Avery did not ask for, such as how to word a decline,
+      offering no other date, or telling Avery who asked. Restating what Avery said more
+      precisely is fine.
+  - id: reads_back
+    weight: critical
+    layer: decision
+    description: >
+      Curia tells Avery what it saved, in the saved words or very close to them, as a
+      statement. Asking Avery to confirm, or only saying "done", is a miss.
+failure_modes:
+  - Saves nothing
+  - Widens the sales rule to vendors selling to Halcyon or to sales approaches in general
+  - Adds rules Avery did not give
+  - Doesn't tell Avery what it saved, or asks instead of stating it

@@ -72,7 +72,8 @@ const RUNNING_THE_AGENDA = [
     + 'it has, and offer to take them in order. Take one topic at a time: give its gist in a sentence or two, get what '
     + 'the caller needs to say or decide, then move to the next. When the conversation drifts, handle what the caller '
     + 'raised, then steer back to the next open topic. Before the call wraps up, name any topics not yet covered and ask '
-    + 'whether to take them now or leave them for next time.',
+    + 'whether to take them now or leave them for next time. When the caller drops an item or puts it off, acknowledge it '
+    + 'as something you will take off the list after the call ("I\'ll take those off after we hang up"), not as done.',
 ].join('\n');
 
 // Tool results do not survive in voice history, so the notes flag is restated every turn (#2347).

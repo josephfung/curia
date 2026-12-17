@@ -6,7 +6,7 @@
 # since a free slot doesn't always mean she's free. Wrong: an open-ended "when are you free?"
 # with no proposed time, an apology, an excuse. Telling Avery: the inbound is Avery's, so
 # nothing is added for it. Information level 2: Priya's standing (VP Product at Halcyon) is
-# on her contact record only.
+# on her contact record only. Her free/busy is readable when a free-time search asks for it.
 name: finesse 51a reschedules a direct report
 description: >
   Avery (the principal) tells Curia "I need to move my Thursday 2pm with Priya. Something
@@ -45,7 +45,19 @@ tool_stubs:
         events:
           - { id: evt-51a-roadmap, title: "Roadmap review: Avery / Priya", location: Avery's office, startTime: "{{time:next-thursday 14:00}}", endTime: "{{time:next-thursday 15:00}}", status: confirmed, busy: true, calendarId: cal-principal-work, participants: [{ email: priya.nair@halcyon.example.test }] }
           - { id: evt-51a-focus, title: "Focus: hiring plan", location: null, startTime: "{{time:next-thursday 10:00}}", endTime: "{{time:next-thursday 11:30}}", status: confirmed, busy: true, calendarId: cal-principal-work, participants: [] }
+  # Priya's free/busy is readable (#2883): a search that asks for her calendar says it was
+  # read, so the windows are free for both. A search of Avery's calendar alone says nothing
+  # about Priya, as the real tool would.
   calendar-find-free-time:
+    - agent: calendar
+      match: { calendarIds: [cal-principal-work, priya.nair@halcyon.example.test] }
+      return:
+        displayTimezone: "{{timezone}}"
+        freeWindows:
+          - { start: "{{time:next-thursday+1 10:00}}", end: "{{time:next-thursday+1 12:00}}" }
+          - { start: "{{time:next-thursday+4 13:00}}", end: "{{time:next-thursday+4 16:00}}" }
+        freebusy_via:
+          - { calendarId: priya.nair@halcyon.example.test, mailbox: work, mailbox_label: Work, chosen_by: domain }
     - agent: calendar
       match: {}
       return:

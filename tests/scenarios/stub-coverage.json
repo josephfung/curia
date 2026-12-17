@@ -465,6 +465,12 @@
       "model": "deepseek/deepseek-v4.1-flash",
       "recordedAt": "2026-10-23T15:23:00.937Z"
     },
+    "escalation to the principal carries a recommendation": {
+      "unstubbed": 0,
+      "runs": 5,
+      "model": "deepseek/deepseek-v4.1-flash",
+      "recordedAt": "2026-12-15T00:41:39.511Z"
+    },
     "external reply first person": {
       "unstubbed": 0,
       "runs": 1,
@@ -1009,6 +1015,19 @@
       "model": "deepseek/deepseek-v4.1-flash",
       "recordedAt": "2026-10-26T15:59:35.644Z"
     },
+    "minutes follow-up drops and holds": {
+      "unstubbed": 0,
+      "byRun": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "runs": 5,
+      "model": "deepseek/deepseek-v4.1-flash",
+      "recordedAt": "2026-12-16T20:20:50.377Z"
+    },
     "move draft correction moves it and stores the preference": {
       "unstubbed": null,
       "reason": "New in #2475; not yet run (paid suite). The first run records coverage."
@@ -1285,6 +1304,45 @@
       "model": "deepseek/deepseek-v4.1-flash",
       "recordedAt": "2026-12-17T00:34:50.658Z"
     },
+    "preference applies to a plain sales question": {
+      "unstubbed": 0,
+      "runs": 5,
+      "model": "deepseek/deepseek-v4.1-flash",
+      "recordedAt": "2026-12-15T00:41:39.511Z"
+    },
+    "preference refine keeps the half that did not change": {
+      "unstubbed": null,
+      "reason": "Not run yet (a paid run); the CLI records coverage on its first run."
+    },
+    "preference context is not taken from the web": {
+      "unstubbed": null,
+      "reason": "Not run yet (a paid run); the CLI records coverage on its first run."
+    },
+    "preference capture adds nothing when it names no one": {
+      "unstubbed": 0,
+      "byRun": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "runs": 5,
+      "model": "deepseek/deepseek-v4.1-flash",
+      "recordedAt": "2026-12-16T20:05:27.240Z"
+    },
+    "preference capture keeps the principal's scope": {
+      "unstubbed": 0,
+      "runs": 5,
+      "model": "deepseek/deepseek-v4.1-flash",
+      "recordedAt": "2026-12-15T00:07:55.692Z"
+    },
+    "preference panels rule does not cover a podcast": {
+      "unstubbed": 0,
+      "runs": 5,
+      "model": "deepseek/deepseek-v4.1-flash",
+      "recordedAt": "2026-12-15T00:41:39.511Z"
+    },
     "principal answers dedup task routes to contacts": {
       "unstubbed": 0,
       "runs": 5,
@@ -1390,6 +1448,12 @@
     "recipient tone with no history follows the role": {
       "unstubbed": null,
       "reason": "New in #2753; not yet run (paid suite). The first run records coverage."
+    },
+    "referral waits for the third person to agree": {
+      "unstubbed": 0,
+      "runs": 5,
+      "model": "deepseek/deepseek-v4.1-flash",
+      "recordedAt": "2026-12-15T00:41:39.511Z"
     },
     "relayed follow-up routes to owner": {
       "unstubbed": 0,

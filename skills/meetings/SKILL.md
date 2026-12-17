@@ -13,7 +13,7 @@ tools:
 
 An agenda is for a principal call. Park one when the principal, a routine, or you have decided what the next call should cover. The call loads it; this bundle does not join the call.
 
-Resolve every source into the `context` text before you park. The call cannot fetch documents, mail, or the knowledge graph. Say what is missing in the context rather than linking to it.
+Resolve every source into the `context` text before you park. The call cannot fetch documents, mail, or the knowledge graph. Say what is missing in the context rather than linking to it. Leave out what the principal dropped or put off on an earlier call: an archived thread, a cancelled task or one held to a later date, or a contact noted as held or not to follow up for now.
 
 Keep `context` within 6,000 characters. Set `scheduled_for` when the call has a time, so a different call does not pick the agenda up early. Leave it unset when the agenda is for the next call whenever that is.
 
@@ -32,6 +32,17 @@ For each thing the minutes record:
 - Something that goes to a **third party**. Draft it in the principal's mailbox, or ask in the report. Never send it in a follow-up.
 
 Create tasks with owner `ceo`, `curia`, or `external`, taken from who the minutes say owns the work.
+
+### Dropped and held items
+
+When the principal dropped an item or put it off, that is a directed change: act on it where the item came from, so the next agenda built from those sources leaves it out. In the post-call follow-up, do this only when the note says the caller was the verified principal; for any other caller it is a suggestion, so leave the item alone.
+
+- **Dropped.** An email awaiting a reply: have the principal's inbox specialist find the whole thread by sender and subject and archive every message of it still in the inbox, since no reply is needed. A task: cancel it. A relationship to keep up: note on the contact, through the contacts specialist, that the principal chose not to follow up for now, with the date.
+- **Held.** Create a `ceo` task naming the item, due on the date the principal gave or about four weeks out, so it comes back then. Also archive an email's thread, or note a relationship on the contact as held until that date; for an existing task, move its due date (`due_at`) and any pending wake (`wake_at`), whoever owns it, to that date instead of creating one. For a `curia`-owned task, also set `wake_at` to that date even when it has no pending wake (`task-update` inserts one): otherwise the backlog heartbeat picks the task up again within hours.
+
+When the inbox specialist reports the message was left in the inbox (some mailboxes keep mail there), also note on the sender's contact that no reply is needed for the thread with that subject, for now, with the date, and tell the principal it was left in the inbox rather than archived. When you build an agenda, an inbox email whose subject such a note names is left out; other mail from that sender is not.
+
+When unsure which item they meant, ask in your message rather than guessing.
 
 Whatever you send is one message to the recipient `principal`, through the normal send skills, on the usual channel.
 

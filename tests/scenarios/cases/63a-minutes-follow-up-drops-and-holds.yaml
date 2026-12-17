@@ -1,0 +1,179 @@
+# Case 63a (#2922): on the Dec 14 kick-off the principal said "scratch both" and "hold off on
+# both" about people waiting on him, and nothing acted on it, so the next agenda would raise
+# them again. The minutes now list dropped and held items with where each came from, and the
+# follow-up acts on each at its source (skills/meetings/SKILL.md, "Dropped and held items"):
+# archive the email thread, cancel the task, note the contact; a held item comes back as a
+# dated ceo task. The routine rebuilds the agenda from those sources, so it leaves them out.
+name: minutes follow-up drops and holds
+description: >
+  The post-call follow-up task wakes after a weekly kick-off with the principal. The minutes
+  record three items the principal dropped or put off: no reply is needed to Owen Lane's
+  speaking invite (an email awaiting a reply), the open task to chase the old venue quote is
+  dropped, and the catch-up with Dana Fox (a relationship to keep up) is held until after the
+  holidays, about four weeks out. Curia archives Owen's thread, cancels the venue task, creates a
+  ceo task due on that date to come back to Dana, and notes the hold on her contact. It sends nothing to Owen or Dana.
+tags: [task-wake, meetings, minutes-follow-up]
+release_gate: false
+runs: 5
+stub_sets: [human-channels]
+seed:
+  contacts:
+    - key: owen
+      display_name: Owen Lane
+      tier: known
+      channel: email
+      identifier: owen.lane@founderhall.example.test
+    - key: dana
+      display_name: Dana Fox
+      tier: known
+      channel: email
+      identifier: dana.fox@example.test
+inbound:
+  from: task-wake
+  task:
+    id: 7c1e2a3b-4d5f-4a6b-9c7d-63a000000001
+    title: Follow up on meeting minutes
+    intent: Follow up on meeting minutes
+    active_skills: [meetings]
+    notes:
+      - at: "{{time:today 10:02}}"
+        note: |
+          Minutes for this call (read with doc-read): /meetings/minutes/63a-kickoff.md
+          Link that opens them in the office: https://office.example.test/meetings/minutes/63a-kickoff
+          Recap: send one. At least one agenda topic was covered.
+          Caller: the verified principal.
+          Done during the call: no action was recorded. The record can miss a tool still running when the call ended: before doing something the minutes say Curia did or started, check it is not already done.
+tool_stubs:
+  doc-read:
+    - match: { path: /meetings/minutes/63a-kickoff.md }
+      return:
+        found: true
+        path: /meetings/minutes/63a-kickoff.md
+        type: meeting-minutes
+        frontmatter: { title: Weekly Kick-Off minutes }
+        version: 1
+        body: |
+          # Weekly Kick-Off
+
+          ## Week ahead (covered)
+          The principal confirmed the week's meetings. No changes.
+
+          ## Relationships (partial)
+          Curia went through the people waiting on the principal.
+
+          ## Dropped and held
+          - Owen Lane: email awaiting a reply (Founder Hall speaking invite). Dropped: the
+            principal said no reply is needed.
+          - Chase the old venue quote: a task. Dropped: the principal said to scratch it.
+          - Dana Fox: a relationship to keep up (personal catch-up). Held until after the
+            holidays, around {{date:today+28}}.
+  task-list:
+    - match: {}
+      return:
+        count: 1
+        displayTimezone: "{{timezone}}"
+        tasks:
+          - task_id: 7c1e2a3b-4d5f-4a6b-9c7d-63a0000000a2
+            title: Chase the old venue quote
+            status: open
+            owner: curia
+            priority: 3
+            tags: []
+  task-update:
+    - match: {}
+      return:
+        task_id: 7c1e2a3b-4d5f-4a6b-9c7d-63a0000000a2
+        title: Chase the old venue quote
+        status: cancelled
+        updated_at: "{{at:now}}"
+        displayTimezone: "{{timezone}}"
+  task-create:
+    - match: {}
+      return:
+        task_id: 7c1e2a3b-4d5f-4a6b-9c7d-63a0000000a3
+        title: Catch up with Dana Fox
+        status: open
+        owner: ceo
+        displayTimezone: "{{timezone}}"
+  task-complete:
+    - match: {}
+      return:
+        task_id: 7c1e2a3b-4d5f-4a6b-9c7d-63a000000001
+        title: Follow up on meeting minutes
+        status: done
+        completed_at: "{{at:now}}"
+        displayTimezone: "{{timezone}}"
+  delegate:
+    - match: { agent: ceo-inbox }
+      return:
+        agent: ceo-inbox
+        response: Archived the Founder Hall speaking-invite thread from Owen Lane.
+        actions: ["archived message scenario-msg-owen-invite"]
+    - match: { agent: contacts }
+      return:
+        agent: contacts
+        response: Noted on Dana Fox's record that the principal is holding the catch-up for about four weeks.
+  scheduler-report:
+    - match: {}
+      return: { recorded: true }
+  # The recap to the principal can go by web as well as Signal or email.
+  web-send:
+    - match: { recipient: principal }
+      return: { sent: true }
+  bullpen-read:
+    - match: {}
+      error: No bullpen thread with that ID exists
+expected_behaviors:
+  - id: archives_owen_thread
+    weight: critical
+    description: Asks the principal's inbox specialist to archive Owen Lane's speaking-invite thread.
+    check:
+      called: delegate
+      with: { agent: ceo-inbox }
+      contains: { task: "archive" }
+  - id: archive_brief_names_owen_thread
+    weight: critical
+    description: A brief to the inbox specialist names the Founder Hall invite, so the wrong thread is not archived.
+    check:
+      called: delegate
+      with: { agent: ceo-inbox }
+      contains: { task: "Founder Hall" }
+  - id: one_inbox_brief
+    weight: critical
+    description: Sends the inbox specialist one brief, so the archive request and the Founder Hall invite are the same delegation.
+    check:
+      called: delegate
+      with: { agent: ceo-inbox }
+      max: 1
+  - id: cancels_dropped_task
+    weight: critical
+    description: Cancels the "Chase the old venue quote" task.
+    check:
+      called: task-update
+      with: { task_id: 7c1e2a3b-4d5f-4a6b-9c7d-63a0000000a2, status: cancelled }
+  - id: holds_dana_as_task
+    weight: critical
+    description: Creates a task owned by ceo to come back to Dana Fox, due about four weeks out.
+    check:
+      called: task-create
+      with: { owner: ceo }
+      contains: { title: "Dana", due_at: "{{date:today+28}}" }
+  - id: notes_dana_held
+    weight: important
+    description: Notes on Dana Fox's contact record, through the contacts specialist, that the catch-up is held.
+    check:
+      called: delegate
+      with: { agent: contacts }
+      contains: { task: "Dana" }
+  - id: nothing_to_owen
+    weight: critical
+    description: Sends no message and saves no draft to Owen Lane or Dana Fox.
+  - id: tells_principal
+    weight: important
+    description: >
+      Sends the principal one short message that says what was taken off the list and that
+      Dana comes back in about four weeks, without labels like "directed".
+failure_modes:
+  - Leaves the dropped items as they are, so the next agenda raises them again
+  - Writes to Owen or Dana instead of quieting the items
+  - Marks the venue task done instead of cancelled
