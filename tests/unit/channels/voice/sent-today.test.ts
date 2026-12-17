@@ -8,7 +8,8 @@ import {
 } from '../../../../src/channels/voice/sent-today.js';
 
 const TZ = 'America/Toronto';
-const PRINCIPAL = 'contact-principal';
+const PRINCIPAL_ID = 'contact-principal';
+const PRINCIPAL = { contactId: PRINCIPAL_ID, identifiers: ['Owner@Example.com', '+15550199'] };
 
 function auditRow(eventType: string, payload: Record<string, unknown>, iso: string, targetId: string | null = null): AuditLogRow {
   return {
@@ -39,7 +40,7 @@ describe('readSentToday', () => {
   // Newest first, as findDeliveries returns them.
   const deliveries = [
     delivered('2026-12-07T23:01:23Z', { channel: 'email', recipientId: 'dana@example.com', messageId: 'm-dana', content: 'Thanks Dana' }),
-    delivered('2026-12-07T20:00:00Z', { channel: 'signal', recipientId: '+15550199', recipientContactId: PRINCIPAL, content: 'Done.' }),
+    delivered('2026-12-07T20:00:00Z', { channel: 'signal', recipientId: '+15550199', recipientContactId: PRINCIPAL_ID, content: 'Done.' }),
     delivered('2026-12-07T19:00:00Z', { channel: 'email', recipientId: 'lee@example.com', messageId: 'm-approved', content: 'Hi Lee, attached is the deck.' }),
     delivered('2026-12-07T16:02:00Z', { channel: 'signal', recipientId: '+15550100', recipientContactId: 'contact-sam', content: 'Running ten minutes late' }),
     delivered('2026-12-07T15:00:00Z', { channel: 'web', recipientId: 'principal', content: 'Card' }),
@@ -66,6 +67,31 @@ describe('readSentToday', () => {
       { at: new Date('2026-12-07T19:00:00Z'), channel: 'email', to: 'lee@example.com', from: null, subject: null, preview: 'Hi Lee, attached is the deck.' },
       { at: new Date('2026-12-07T23:01:23Z'), channel: 'email', to: 'dana@example.com', from: 'principal', subject: 'Re: Q3 plan', preview: null },
     ]);
+  });
+
+  it('leaves out a flushed message to the principal that carries no contact id', async () => {
+    const sent = await readSentToday({
+      findDeliveries: async () => [
+        delivered('2026-12-07T20:00:00Z', { channel: 'email', recipientId: 'owner@example.com', messageId: 'q-1', content: 'Done.' }),
+        delivered('2026-12-07T20:01:00Z', { channel: 'signal', recipientId: '+1 555 0199', content: 'Done.' }),
+      ],
+      findToolResults: async () => [],
+    }, TZ, new Date('2026-12-08T00:30:00Z'), PRINCIPAL);
+    expect(sent.entries).toEqual([]);
+  });
+
+  it('keeps an email to the principal and someone else, naming the others', async () => {
+    const sent = await readSentToday({
+      findDeliveries: async () => [
+        delivered('2026-12-07T20:00:00Z', { channel: 'email', recipientId: 'owner@example.com', recipientContactId: PRINCIPAL_ID, messageId: 'm-notes', content: 'Notes' }),
+        delivered('2026-12-07T19:00:00Z', { channel: 'email', recipientId: 'owner@example.com', recipientContactId: PRINCIPAL_ID, messageId: 'm-self', content: 'Reminder' }),
+      ],
+      findToolResults: async () => [
+        toolResult('2026-12-07T20:00:00Z', 'email-send', { success: true, data: { message_id: 'm-notes', to: 'owner@example.com, sam@example.com', subject: 'Notes' } }),
+        toolResult('2026-12-07T19:00:00Z', 'email-send', { success: true, data: { message_id: 'm-self', to: 'owner@example.com', subject: 'Reminder' } }),
+      ],
+    }, TZ, new Date('2026-12-08T00:30:00Z'), PRINCIPAL);
+    expect(sent.entries.map((e) => [e.to, e.subject])).toEqual([['sam@example.com', 'Notes']]);
   });
 
   it('flags a read that hit its row limit', async () => {

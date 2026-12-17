@@ -55,6 +55,13 @@ export interface SentTodayEntry {
   preview: string | null;
 }
 
+/** Who the principal is, to leave out messages sent only to them. */
+export interface SentTodayPrincipal {
+  contactId: string | null;
+  /** Verified channel identifiers: email addresses, phone numbers. */
+  identifiers: readonly string[];
+}
+
 export interface SentToday {
   entries: SentTodayEntry[];
   /** The read hit its row limit, so earlier sends today may be missing. */
@@ -62,22 +69,29 @@ export interface SentToday {
 }
 
 /**
- * Today's deliveries to anyone but the principal, oldest first. Messages to the
- * principal (chat replies, relays) are left out: the question is what went to
+ * Today's deliveries to anyone but the principal, oldest first. Messages only to
+ * the principal (chat replies, relays) are left out: the question is what went to
  * other people. Web deliveries only ever reach the principal's own app.
+ *
+ * A delivery row names only an email's first To. Where the send tool's result is
+ * joined, its full To and Cc decide, so "email me and Sam" still lists Sam. A
+ * queue flush writes no contact id, so the principal's own identifiers are
+ * matched too.
  */
 export async function readSentToday(
   repo: Pick<AuditLogRepo, 'findDeliveries' | 'findToolResults'>,
   timezone: string,
   now: Date,
-  principalContactId: string | null,
+  principal: SentTodayPrincipal,
 ): Promise<SentToday> {
+  const principalIds = new Set(principal.identifiers.map(normalizeIdentifier));
+  const isPrincipal = (address: string): boolean => principalIds.has(normalizeIdentifier(address));
   const since = DateTime.fromJSDate(now, { zone: timezone }).startOf('day').toJSDate();
   const [deliveries, results] = await Promise.all([
     repo.findDeliveries({ since, until: now, limit: READ_LIMIT }),
     repo.findToolResults({ since, until: now, toolNames: Object.keys(EMAIL_SEND_TOOLS), limit: READ_LIMIT }),
   ]);
-  const byMessageId = new Map<string, { from: 'principal' | 'curia'; subject: string | null }>();
+  const byMessageId = new Map<string, EmailToolResult>();
   for (const row of results) {
     const sent = emailToolResult(row);
     if (sent) byMessageId.set(sent.messageId, sent);
@@ -87,13 +101,24 @@ export async function readSentToday(
     const p = row.payload;
     const channel = typeof p.channel === 'string' ? p.channel : null;
     if (!channel || channel === 'web') continue;
-    if (principalContactId && p.recipientContactId === principalContactId) continue;
     const tool = typeof p.messageId === 'string' ? byMessageId.get(p.messageId) : undefined;
+    const recipientId = typeof p.recipientId === 'string' && p.recipientId.trim() !== '' ? p.recipientId : null;
+    let to: string | null;
+    if (tool && tool.recipients.length > 0) {
+      const others = tool.recipients.filter((r) => !isPrincipal(r));
+      if (others.length === 0) continue;
+      to = others.join(', ');
+    } else {
+      const toPrincipal = (principal.contactId !== null && p.recipientContactId === principal.contactId)
+        || (recipientId !== null && isPrincipal(recipientId));
+      if (toPrincipal) continue;
+      to = recipientId;
+    }
     const content = typeof p.content === 'string' ? p.content : '';
     entries.push({
       at: row.timestamp,
       channel,
-      to: typeof p.recipientId === 'string' && p.recipientId.trim() !== '' ? p.recipientId : null,
+      to,
       from: tool?.from ?? null,
       subject: tool?.subject ?? null,
       preview: tool?.subject || content.trim() === '' ? null : content,
@@ -104,7 +129,26 @@ export async function readSentToday(
   return { entries, truncated: deliveries.length >= READ_LIMIT };
 }
 
-function emailToolResult(row: AuditLogRow): { messageId: string; from: 'principal' | 'curia'; subject: string | null } | null {
+interface EmailToolResult {
+  messageId: string;
+  from: 'principal' | 'curia';
+  subject: string | null;
+  /** Every To and Cc address the tool recorded. */
+  recipients: string[];
+}
+
+/** Email addresses compare case-insensitively; phone numbers without spaces. */
+function normalizeIdentifier(value: string): string {
+  return value.trim().toLowerCase().replace(/\s+/g, '');
+}
+
+/** A tool's `to` or `cc`: a comma-separated string or a list of addresses. */
+function addressList(value: unknown): string[] {
+  const parts = typeof value === 'string' ? value.split(',') : Array.isArray(value) ? value : [];
+  return parts.filter((v): v is string => typeof v === 'string').map((v) => v.trim()).filter((v) => v !== '');
+}
+
+function emailToolResult(row: AuditLogRow): EmailToolResult | null {
   const tool = readAuditToolName(row.payload, {
     action: row.action,
     targetType: row.targetType,
@@ -117,7 +161,7 @@ function emailToolResult(row: AuditLogRow): { messageId: string; from: 'principa
   const data = result.data as Record<string, unknown>;
   if (typeof data.message_id !== 'string' || data.message_id === '') return null;
   const subject = typeof data.subject === 'string' && data.subject.trim() !== '' ? data.subject : null;
-  return { messageId: data.message_id, from, subject };
+  return { messageId: data.message_id, from, subject, recipients: [...addressList(data.to), ...addressList(data.cc)] };
 }
 
 /**

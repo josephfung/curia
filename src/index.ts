@@ -2738,9 +2738,12 @@ async function main(): Promise<void> {
           return workingDocsRepo.toOkf(doc);
         },
         // Today's deliveries from the audit log (#2922): "who sent that?" answered on the call.
-        // Deliveries to the principal (chat replies, relays) are left out by contact id.
+        // Messages only to the principal (chat replies, relays) are left out.
         readSentToday: async (now) => formatSentTodayBlock(
-          await readSentToday(auditLogRepo, config.timezone, now, principalContact?.id ?? null),
+          await readSentToday(auditLogRepo, config.timezone, now, {
+            contactId: principalContact?.id ?? null,
+            identifiers: principalIdentities.map((i) => i.channelIdentifier),
+          }),
           config.timezone,
         ),
         deleteRoom: async (roomName) => {
