@@ -5,6 +5,8 @@ when: Before travel
 icon: cloud-lightning
 order: 50
 summary: Warns you about storms on travel days
+needs: calendar
+helpful_when: You travel and want warning before weather disrupts it
 ---
 Two days before any day I'm flying or driving a long distance, check the weather forecast along the way: where I'm leaving from, any connection, and where I'm going.
 

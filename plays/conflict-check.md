@@ -5,6 +5,9 @@ when: Friday 2pm
 icon: calendar-x
 order: 20
 summary: Next week's double-bookings with suggested fixes; silent if clean
+needs: calendar
+helpful_when: Double-bookings land on your calendar and you find them too late
+tags: basics
 ---
 Every Friday at 2pm, check my calendar for next week, Monday through Sunday, and find any conflicts.
 

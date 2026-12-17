@@ -5,6 +5,8 @@ when: On meeting-heavy days
 icon: footprints
 order: 50
 summary: Prompts you to stand or walk between long meetings
+needs: calendar
+helpful_when: Back-to-back meeting days keep you in your chair for hours
 ---
 On days when my calendar has three or more hours of back-to-back meetings, help me move a bit more.
 

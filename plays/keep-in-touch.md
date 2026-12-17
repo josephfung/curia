@@ -5,6 +5,8 @@ when: Monthly
 icon: handshake
 order: 20
 summary: People who matter that you haven't spoken to in a while
+needs: mailbox
+helpful_when: Important relationships go quiet because months pass without contact
 ---
 On the first Monday of each month, find people who matter to me that I've lost touch with.
 

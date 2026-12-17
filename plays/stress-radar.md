@@ -5,6 +5,8 @@ when: Sunday
 icon: gauge
 order: 30
 summary: Spots a heavy week coming and suggests what to move
+needs: calendar
+helpful_when: Heavy weeks catch you by surprise
 ---
 Every Sunday afternoon, look at my calendar and commitments for the coming week and tell me how heavy it looks.
 

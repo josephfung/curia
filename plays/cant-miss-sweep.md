@@ -5,6 +5,8 @@ when: Weekdays 5pm
 icon: alarm-clock
 order: 50
 summary: Anything that can't wait until tomorrow
+needs: mailbox, calendar
+helpful_when: You worry something urgent got buried before you stop for the day
 ---
 Every weekday at 5pm, check whether anything needs me before I stop for the day.
 

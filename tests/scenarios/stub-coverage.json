@@ -1254,6 +1254,56 @@
       "model": "deepseek/deepseek-v4.1-flash",
       "recordedAt": "2026-10-28T00:58:18.894Z"
     },
+    "play suggestion all covered sends nothing": {
+      "unstubbed": 0,
+      "byRun": [
+        0
+      ],
+      "runs": 1,
+      "model": "deepseek/deepseek-v4.1-flash",
+      "recordedAt": "2026-12-17T00:27:41.631Z"
+    },
+    "play suggestion bookkeeping refused sends nothing": {
+      "unstubbed": null,
+      "reason": "New in #3017; not yet run (paid suite). The first run records coverage."
+    },
+    "play suggestion cites evidence": {
+      "unstubbed": 1,
+      "byRun": [
+        1
+      ],
+      "tools": [
+        "delegate"
+      ],
+      "runs": 1,
+      "model": "deepseek/deepseek-v4.1-flash",
+      "recordedAt": "2026-12-17T00:27:41.631Z"
+    },
+    "play suggestion decline slows down": {
+      "unstubbed": 2,
+      "byRun": [
+        2
+      ],
+      "tools": [
+        "delegate"
+      ],
+      "runs": 1,
+      "model": "deepseek/deepseek-v4.1-flash",
+      "recordedAt": "2026-12-17T00:27:41.631Z"
+    },
+    "play suggestion yes sets up adapted routine": {
+      "unstubbed": 2,
+      "byRun": [
+        2
+      ],
+      "tools": [
+        "config-store-write",
+        "search_drive_files"
+      ],
+      "runs": 1,
+      "model": "deepseek/deepseek-v4.1-flash",
+      "recordedAt": "2026-12-17T00:34:50.658Z"
+    },
     "preference applies to a plain sales question": {
       "unstubbed": 0,
       "runs": 5,

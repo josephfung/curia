@@ -5,6 +5,8 @@ when: After meetings
 icon: scroll-text
 order: 30
 summary: A running record of decisions and who owns them
+needs: mailbox
+helpful_when: Decisions get made across meetings and email and nobody remembers who owns them
 ---
 Keep a running decision log for me in a shared document.
 

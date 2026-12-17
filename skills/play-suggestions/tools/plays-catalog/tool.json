@@ -1,0 +1,25 @@
+{
+  "name": "plays-catalog",
+  "description": "Read the playbook: ready-made routines (plays) the principal can hand you, the same ones published on meetcuria.com/playbook. list returns every play's front matter (slug, title, category, when, summary, needs, helpful_when, tags, built_in), filtered by tag. list leaves out plays that need a mailbox or calendar the principal hasn't connected, and says what is connected. read returns one play in full: its prompt and its adapt guidance. Built-in plays already run; never offer or set one up.",
+  "version": "0.1.0",
+  "sensitivity": "normal",
+  "action_risk": "none",
+  "inputs": {
+    "action": "string? ('list', the default, or 'read')",
+    "slug": "string? (read: the play's slug, from list)",
+    "tag": "string? (list: only plays with this tag, such as 'basics')"
+  },
+  "outputs": {
+    "plays": "object[]? (list: each play's front matter, without its prompt)",
+    "count": "number? (list)",
+    "connected": "string[]? (list: what the principal has connected: 'mailbox' and 'calendar', or neither)",
+    "slug": "string? (read)",
+    "prompt": "string? (read: the play's text, to adapt before running)",
+    "adapt": "string? (read: guidance for adapting this play, when it has any)"
+  },
+  "permissions": [],
+  "secrets": [],
+  "timeout": 5000,
+  "capabilities": [],
+  "optional_capabilities": ["mailboxDirectory"]
+}

@@ -21,6 +21,11 @@ describe('isDurableDocPath', () => {
   it('matches paths under /shared/ (#2338)', () => {
     expect(isDurableDocPath('/shared/inbox/rules.md')).toBe(true);
   });
+
+  it('matches paths under /curia/, which are not shared (#2875)', () => {
+    expect(isDurableDocPath('/curia/plays.md')).toBe(true);
+    expect(isSharedDocPath('/curia/plays.md')).toBe(false);
+  });
 });
 
 describe('isSharedDocPath', () => {

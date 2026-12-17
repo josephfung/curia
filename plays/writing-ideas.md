@@ -5,6 +5,8 @@ when: Monday
 icon: lightbulb
 order: 20
 summary: Two topics worth writing about this week
+needs: none
+helpful_when: You publish regularly and finding something to write about is the hard part
 ---
 Every Monday morning, find two topics I could write about this week, for [where I publish, such as my newsletter, blog or professional social feed].
 

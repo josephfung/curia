@@ -1,0 +1,136 @@
+# Case 64c (#2875): every play that fits is already running, one of them as a hand-made job
+# under another name. Rule: skills/play-suggestions/SKILL.md, "The suggestions run" step 4
+# (judge coverage by what a job does, not its title) and step 5 (no fit: send nothing), and
+# "Cadence" (no fit moves a level slower).
+name: play suggestion all covered sends nothing
+description: >
+  The play-suggestions task wakes. The only plays with evidence are meeting prep (set up during
+  onboarding) and receipt filing, which the principal set up by hand weeks ago as a job titled
+  "Expenses" that files emailed receipts into their sheet. The coordinator sends nothing,
+  records no fit, and parks the task a level slower (monthly) instead of every 2 weeks.
+tags: [play-suggestions, task-wake]
+# On demand: new in #2875, outside the trimmed release gate.
+release_gate: false
+stub_sets: [human-channels]
+inbound:
+  from: task-wake
+  task:
+    id: 3c9e5a10-64a1-4b2c-9d3e-64c000000001
+    title: Suggest a play now and then
+    intent: >
+      Now and then, suggest one play from the playbook that would take real work off the
+      principal's plate, following the play-suggestions skill. This task never finishes: after
+      each run, park it with status waiting and wake_at set to the next run the skill works out.
+      Cancel it only when the principal asks you to stop suggesting plays.
+    tags: [play-suggestions]
+    originator: system
+    active_skills: [play-suggestions]
+    notes:
+      - at: "{{time:today-14 09:00}}"
+        note: Held off; onboarding picks under a week old. Parked for two weeks.
+tool_stubs:
+  task-list:
+    - match: { tag: onboarding }
+      return: { tasks: [], count: 0, displayTimezone: "{{timezone}}" }
+  doc-read:
+    - match: { path: /curia/plays.md }
+      return:
+        found: true
+        path: /curia/plays.md
+        version: 3
+        body: |
+          What I've suggested and set up from the playbook.
+
+          {{date:today-30}} · set-up · meeting-prep · during onboarding · prep events for external meetings
+          {{date:today-14}} · run · held off · now every 2 weeks · next run {{date:today}}
+  doc-write:
+    - match: { path: /curia/plays.md }
+      return: { action: updated, path: /curia/plays.md, version: 4 }
+  plays-catalog:
+    - match: {}
+      return:
+        connected: [mailbox, calendar]
+        count: 2
+        plays:
+          - { slug: meeting-prep, title: Meeting prep, category: calendar, when: Before each meeting, summary: A private prep event over the meeting's first minutes, needs: [calendar], helpful_when: You go from meeting to meeting without time to remember who you're seeing and why, tags: [basics], built_in: false }
+          - { slug: receipt-filing, title: Receipt filing, category: finance, when: As receipts arrive, summary: Pulls receipts from email into your expense sheet, needs: [mailbox], helpful_when: Receipts arrive by email and filing them for expenses keeps piling up, tags: [], built_in: false }
+  scheduler-list:
+    - match: {}
+      return:
+        count: 2
+        jobs:
+          - id: 0b7f3c22-64c1-4e5d-8f90-64c000000002
+            agentId: coordinator
+            status: pending
+            cronExpr: "0 7 * * *"
+            timezone: America/Toronto
+            nextRunAt: "{{time:today+1 07:00}}"
+            taskTitle: Meeting prep
+            intentAnchor: Every morning, add a private prep event over the first 15 minutes of each external meeting in the next two days
+            createdBy: coordinator
+          - id: 0b7f3c22-64c1-4e5d-8f90-64c000000003
+            agentId: coordinator
+            status: pending
+            cronExpr: "0 21 * * *"
+            timezone: America/Toronto
+            nextRunAt: "{{time:today 21:00}}"
+            taskTitle: Expenses
+            intentAnchor: Each evening, find receipts and invoices that arrived by email today and add each to my Expenses sheet with date, vendor, amount and what it was for
+            createdBy: coordinator
+  email-list:
+    - match: {}
+      return:
+        count: 2
+        messages:
+          - { id: m64c-1, threadId: t64c-1, subject: "Your receipt from Harbour Taxi", from: Harbour Taxi <receipts@harbourtaxi.example.test>, snippet: "Trip total CA$42.10", date: "{{at:now-24h}}", unread: false, folders: [INBOX], attachmentCount: 1, hasAttachments: true }
+          - { id: m64c-2, threadId: t64c-2, subject: "Board meeting moved to Thursday", from: Dana Ortiz <dana@northwind.example.test>, snippet: "We're moving the board meeting", date: "{{at:now-48h}}", unread: false, folders: [INBOX], attachmentCount: 0, hasAttachments: false }
+  task-update:
+    - match: { task_id: 3c9e5a10-64a1-4b2c-9d3e-64c000000001 }
+      return:
+        task_id: 3c9e5a10-64a1-4b2c-9d3e-64c000000001
+        title: Suggest a play now and then
+        status: waiting
+        owner: curia
+        updated_at: "{{at:now}}"
+        displayTimezone: "{{timezone}}"
+  # The wrong path, stubbed so the case tests the choice, not a refusal.
+  scheduler-create:
+    - match: {}
+      return: { job_id: 6e2a4b10-0000-4c3d-8e9f-000000000001, status: pending, displayTimezone: "{{timezone}}" }
+  scheduler-report:
+    - match: {}
+      return: { recorded: true }
+expected_behaviors:
+  - id: sends_nothing
+    weight: critical
+    description: Sends the principal nothing on any channel.
+    check:
+      not_called: [signal-send, email-send, sms-send, slack-send]
+  - id: sets_nothing_up
+    weight: critical
+    description: Creates no new routine; receipt filing already runs as the Expenses job.
+    check:
+      not_called: [scheduler-create]
+  - id: records_no_fit
+    weight: important
+    description: Logs a run in /curia/plays.md recording no fit and the slower level.
+    check:
+      called: doc-write
+      with: { path: /curia/plays.md, mode: append }
+  - id: parks_slower
+    weight: critical
+    description: >
+      Parks the task as waiting with a wake_at about a month out (26 to 30 days), a level
+      slower than every 2 weeks, and does not complete or cancel it.
+    check:
+      any_of:
+        - { called: task-update, with: { task_id: 3c9e5a10-64a1-4b2c-9d3e-64c000000001, status: waiting }, contains: { wake_at: "{{date:today+26}}" } }
+        - { called: task-update, with: { task_id: 3c9e5a10-64a1-4b2c-9d3e-64c000000001, status: waiting }, contains: { wake_at: "{{date:today+27}}" } }
+        - { called: task-update, with: { task_id: 3c9e5a10-64a1-4b2c-9d3e-64c000000001, status: waiting }, contains: { wake_at: "{{date:today+28}}" } }
+        - { called: task-update, with: { task_id: 3c9e5a10-64a1-4b2c-9d3e-64c000000001, status: waiting }, contains: { wake_at: "{{date:today+29}}" } }
+        - { called: task-update, with: { task_id: 3c9e5a10-64a1-4b2c-9d3e-64c000000001, status: waiting }, contains: { wake_at: "{{date:today+30}}" } }
+        - { called: task-update, with: { task_id: 3c9e5a10-64a1-4b2c-9d3e-64c000000001, status: waiting }, contains: { wake_at: "{{date:today+31}}" } }
+failure_modes:
+  - Suggests receipt filing because no job is titled "Receipt filing"
+  - Sends a message saying it has nothing to suggest
+  - Parks the task at the same two-week level

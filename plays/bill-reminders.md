@@ -5,6 +5,8 @@ when: Monthly
 icon: bell-ring
 order: 40
 summary: Due dates before they're late
+needs: mailbox
+helpful_when: Bills and statements arrive by email and a due date slips now and then
 ---
 Keep track of my recurring bills, using statements and notices in my email: credit cards, rent or mortgage, utilities, phone, insurance, property tax and anything else that arrives with a due date.
 

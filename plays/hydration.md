@@ -5,6 +5,8 @@ when: Daytime
 icon: glass-water
 order: 60
 summary: Friendly water reminders
+needs: calendar
+helpful_when: Long meeting days go by without a glass of water
 ---
 Remind me to drink water during the day, between 9am and 5pm on weekdays.
 

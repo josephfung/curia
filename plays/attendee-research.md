@@ -5,6 +5,8 @@ when: Before meetings with new people
 icon: user-search
 order: 50
 summary: A short background on each new face
+needs: calendar
+helpful_when: You often meet people for the first time and walk in knowing little about them
 ---
 The day before any meeting with someone I've never met, research them and send me a short brief.
 

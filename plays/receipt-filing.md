@@ -5,6 +5,8 @@ when: As receipts arrive
 icon: file-input
 order: 20
 summary: Pulls receipts from email into your expense sheet
+needs: mailbox
+helpful_when: Receipts arrive by email and filing them for expenses keeps piling up
 ---
 Whenever a receipt or invoice arrives in my email, add it to my expense sheet.
 

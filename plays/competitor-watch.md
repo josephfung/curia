@@ -5,6 +5,8 @@ when: Monthly
 icon: binoculars
 order: 40
 summary: Pricing, launches and key hires at competitors
+needs: none
+helpful_when: Your market moves fast and you want to hear about competitors' changes first
 ---
 On the first Monday of each month, check in on [my main competitors] and send me what changed.
 

@@ -5,6 +5,8 @@ when: Mornings in season
 icon: wind
 order: 70
 summary: Pollen and air-quality alerts for where you are
+needs: none
+helpful_when: Allergies or air quality affect how you plan your day
 ---
 During allergy season, every morning at 6:30, check the pollen forecast and air quality where I'll be today: home, or wherever I'm travelling according to my calendar.
 

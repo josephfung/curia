@@ -5,6 +5,8 @@ when: Nightly
 icon: moon-star
 order: 10
 summary: One reflection or gratitude question
+needs: none
+helpful_when: You'd like a small evening habit of reflection or gratitude
 ---
 Every evening at 9:30pm, send me one short question to help me wind down and reflect on the day.
 

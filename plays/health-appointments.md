@@ -5,6 +5,8 @@ when: Monthly
 icon: stethoscope
 order: 80
 summary: Check-ups and dental visits that are due, booked or not
+needs: calendar
+helpful_when: Check-ups and dental visits slide because nobody tracks when they're due
 ---
 Keep track of my routine health appointments: [the ones that apply, such as annual physical, dental cleanings, eye exam, dermatologist and any specialist follow-ups], plus how often each one should happen.
 

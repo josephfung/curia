@@ -4,14 +4,18 @@ category: calendar
 when: Before each meeting
 icon: clipboard-list
 order: 40
-summary: Who's coming, your last contact, open items, what to ask
+summary: A private prep event over the meeting's first minutes, with who's coming and why
+needs: calendar
+helpful_when: You go from meeting to meeting without time to remember who you're seeing and why
+tags: basics
+adapt: Ask which kinds of event to skip beyond the defaults; the private calendar event is the point, so keep it unless they ask for a message instead
 ---
-Before each meeting that matters, send me a short prep note. That means meetings with people outside my company, first meetings, and anything with more than an hour of my time. Send it the evening before for morning meetings, and two hours before otherwise.
+Every morning, look at my calendar for the next two days and prepare me for each work meeting with someone outside my household.
 
-For each meeting, tell me who's coming, with a line on anyone I haven't met. Then summarise my last contact with them: when it was, what we discussed, and anything either of us promised. List any open items, documents or questions related to the meeting, and the purpose of the meeting if it isn't obvious from the title.
+For each one, add a private event on my calendar, with no attendees, over the first 15 minutes of the meeting, titled "Prep:" followed by the meeting's name. In its description, write a briefing of under five sentences: who the people are, with a line on anyone I haven't met, our last contact and anything either of us promised, and the reason for the meeting. Research them where you need to. Link any document I'll need.
 
-Finish with two or three questions I should ask or points I should make.
+Skip recurring meetings, and health, therapy and family events. Skip a meeting that already has a prep event.
 
-Keep it readable in two minutes. Attach or link the documents I'll need.
+When a meeting moves, move its prep event with it, and remove the prep event when the meeting is cancelled.
 
-Skip internal recurring meetings unless there's something specific to prepare.
+If there's nothing to prepare, add nothing and send nothing.

@@ -5,6 +5,8 @@ when: Friday afternoon
 icon: trophy
 order: 40
 summary: What got done, what slipped, what carries over
+needs: mailbox
+helpful_when: Weeks blur together and you end them unsure what actually got done
 ---
 Every Friday at 3pm, send me a short review of my week.
 

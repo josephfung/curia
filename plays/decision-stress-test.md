@@ -5,6 +5,9 @@ when: When you need it
 icon: scale
 order: 60
 summary: Tests a big decision against everything you know, not just generic advice
+needs: none
+helpful_when: You face a big decision and want it tested against what you know, not generic advice
+tags: advanced
 ---
 I'm about to make a decision: [describe the decision and what I'm leaning towards]. Stress-test it before I commit, using everything you know about my company and me, not generic advice.
 

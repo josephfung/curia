@@ -5,6 +5,9 @@ when: Before board meetings
 icon: presentation
 order: 80
 summary: The numbers to know and the questions to ask
+needs: mailbox, calendar
+helpful_when: You report to a board and each meeting means weeks of scattered preparation
+tags: advanced
 ---
 Three weeks before each board meeting, start preparing me, and send a full prep pack three days before.
 

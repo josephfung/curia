@@ -5,6 +5,8 @@ when: As bookings arrive
 icon: ticket
 order: 30
 summary: Flight and hotel confirmations go into the calendar and itinerary
+needs: mailbox, calendar
+helpful_when: You travel and booking confirmations pile up in your email
 ---
 Whenever a travel confirmation arrives in my email, such as a flight, hotel, train, rental car or restaurant booking, file it.
 

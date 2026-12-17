@@ -5,6 +5,8 @@ when: Monthly
 icon: sparkles
 order: 70
 summary: A running record of wins, with a monthly recap of the high points
+needs: mailbox
+helpful_when: Good news and wins scroll past and are hard to recall at review time
 ---
 Keep a running log of my wins and the company's, and add to it every week.
 

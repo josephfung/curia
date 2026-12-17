@@ -5,6 +5,8 @@ when: Saturday
 icon: book-open
 order: 30
 summary: Articles and books matched to what you're working on
+needs: none
+helpful_when: You'd like to read more, matched to what you're working on
 ---
 Every Saturday morning, send me reading picks for the weekend.
 

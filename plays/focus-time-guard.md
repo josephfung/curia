@@ -5,6 +5,10 @@ when: Weekly
 icon: shield
 order: 90
 summary: Protects deep-work blocks and suggests moves when they're eaten
+needs: calendar
+helpful_when: Meetings eat the time you need for deep work, exercise or a break
+tags: basics
+adapt: The time to protect can be personal as well as focus work, such as a workout, a walk or room between meetings; ask what time they wish they had
 ---
 Every Sunday evening, protect focus time on my calendar for the coming week.
 

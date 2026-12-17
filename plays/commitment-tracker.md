@@ -5,6 +5,8 @@ when: Weekly
 icon: list-checks
 order: 10
 summary: Promises you made in email or meetings that are coming due
+needs: mailbox
+helpful_when: You make lots of promises in email and meetings and some quietly lapse
 ---
 Every Monday morning, find the promises I've made that are coming due.
 

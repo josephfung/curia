@@ -113,13 +113,13 @@ The release result lists each mailbox with its start line (in their timezone, `d
 
 ## Get to work
 
-The delegation moment (`first-look`). From the playbook's menu, offer two or three items that fit what you actually found and what is connected, each one line with a concrete hook. No advice about how they run their week, and no inference stated as fact. The principal picks one or more; every pick produces a result in this conversation:
+The delegation moment (`first-look`). The menu is the plays tagged `basics`: `skill-activate` `play-suggestions`, then `plays-catalog` `list` with tag `basics`, which leaves out what isn't connected. An older playbook copy may still show a hand-written menu table here: ignore it, the catalog is the menu. Offer two or three that fit what you actually found, each one line with a concrete hook. No advice about how they run their week, and no inference stated as fact. The principal picks one or more; every pick produces a result in this conversation:
 
-- An action is done now, by the right specialist as usual.
+- Adapt each pick first, as the skill's "Adapting a play" says, and record it in the plays history.
+- A one-off is done now, by the right specialist as usual.
 - A routine is set up, then its first run is done now, so they see what they'll get.
 - A run that will take more than a couple of minutes: say so, run it as a side task (see Side requests), and bring the result back here before the close.
-- Routines use what you already have: a scheduler job (`scheduler-create`), a standing preference (`behavioral-preferences-update`), or tasks with a wake time (`task-create` with `wake_at`). Never ask for, or look for, a new tool.
-- Anything that would message a third party (a follow-up, a meeting move) is drafted and put to the principal first, unless their band is Spot-check. Write that rule into each routine's own text too.
+- Never ask for, or look for, a new tool.
 - Changes to the principal's own calendar that an agreed routine makes (prep events, personal-time holds) just happen.
 
 ## Deep-dive awareness

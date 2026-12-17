@@ -273,6 +273,7 @@ import {
 } from './startup/agent-assembly.js';
 import { BacklogHeartbeat } from './scheduler/backlog-heartbeat.js';
 import { closeLegacyInboxDrains, InboxHeartbeat, type InboxTriageHealth } from './scheduler/inbox-heartbeat.js';
+import { ensurePlaySuggestionsTask } from './plays/suggestions-task.js';
 import { makeRunSentPass, makeRunSentCompletion } from './scheduler/run-sent-pass.js';
 import { readTriageCadences, type Cadence } from './principal-mailboxes/triage-cadence.js';
 import { inMemoryTriageConfig, TriageState, TRIAGE_NAMESPACE } from './principal-mailboxes/triage-state.js';
@@ -4153,6 +4154,15 @@ async function main(): Promise<void> {
       await closeLegacyInboxDrains(taskRepo, logger);
     } catch (err) {
       logger.error({ err }, 'Could not close legacy inbox-drain tasks; one may run beside the heartbeat drain until the next boot');
+    }
+  }
+  // Periodic play suggestions (#2875): one long-lived coordinator task per instance, seeded once.
+  // Fail-open: without it Curia only stops suggesting plays, so boot carries on and retries next boot.
+  if (agentRegistry.has('coordinator')) {
+    try {
+      await ensurePlaySuggestionsTask(taskRepo, logger);
+    } catch (err) {
+      logger.error({ err }, 'Could not seed the play-suggestions task; retrying on the next boot');
     }
   }
   let inboxHeartbeat: InboxHeartbeat | undefined;

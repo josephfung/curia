@@ -5,6 +5,8 @@ when: Sunday
 icon: house
 order: 100
 summary: Pickups, kids' events, and overlaps between parents
+needs: calendar
+helpful_when: Kids' pickups, activities and appointments compete with your work calendar
 ---
 Every Sunday afternoon, look at the coming week across my calendar and our family calendar, and sort out the logistics.
 

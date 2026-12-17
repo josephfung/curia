@@ -5,6 +5,8 @@ when: Daily
 icon: face-slightly-smiling
 order: 20
 summary: A quick rating, with the pattern shown weekly
+needs: none
+helpful_when: You'd like to notice patterns in your energy and mood over time
 ---
 Every weekday at 6pm, ask me two quick questions: how my energy was today, and how my mood was, each on a scale of 1 to 5. Invite a few words about why, but keep it optional.
 

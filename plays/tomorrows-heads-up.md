@@ -5,6 +5,8 @@ when: Daily 8pm
 icon: calendar-clock
 order: 10
 summary: Flags early starts, appointments, travel and unusual locations
+needs: calendar
+helpful_when: Early starts and unusual appointments surprise you in the morning
 ---
 Every evening at 8pm, look at my calendar for tomorrow and warn me about anything that breaks my normal routine.
 

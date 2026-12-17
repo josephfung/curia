@@ -5,6 +5,8 @@ when: Daily
 icon: mail-question-mark
 order: 10
 summary: Only the messages that actually need you
+needs: mailbox
+helpful_when: Messages that need you get lost among everything else in your inbox
 ---
 Every weekday at 9am, send me a digest of the emails that are waiting on a reply from me.
 

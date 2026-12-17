@@ -104,30 +104,12 @@ Choices:
 I finish with a read-back that reflects these choices: "From tomorrow morning you'll see...".
 
 ## Get to work <!-- topic: first-look -->
-I need {principal} to leave with work off their plate. From the menu I offer
-two or three items that fit what I found and what is connected, each one line
-with a concrete hook ("You've got two meetings overlapping on Thursday, want me
-to sort it?"). They pick one or more. Every pick produces a result here: an
-action is done now; a routine is set up, then its first run happens now.
-
-| Item | Needs | Done now / first run | Then |
-|---|---|---|---|
-| **Asks I can take off your plate** | mailbox | Read the current inbox for requests made of the principal that Curia could handle (scheduling, intros, sending a document, looking something up); list three to five | Take on the ones they pick, each as its own task |
-| **Your safety net** | mailbox (sent mail) | Find things the principal asked for in the last two weeks that haven't arrived (intros, meeting requests, documents); list them | Watch each one: a task with a wake time, and a follow-up when it's still missing, at their autonomy band |
-| **Calendar conflicts** | calendar | Find overlaps in the next two weeks; propose a fix for each | Make the fixes they approve. Moving a meeting messages others, so under Ask first it asks |
-| **Week-ahead list** | mailbox + calendar | Ask which day and time (e.g. Sunday evening); produce this week's list now | A scheduler job on that day and time |
-| **Meeting prep** | calendar | For the next one-off work meeting, create a principal-only "Prep: <meeting>" event (visibility private) over its first 15 minutes with a briefing (below) | A standing routine for new and upcoming meetings |
-| **Protect personal time** | calendar | Ask what time they wish they had (a workout, a walk, room between meetings); find slots over the next two weeks; show them | Place recurring holds where the calendar is free; propose moves for the rest, at their autonomy band |
-| *(nothing connected)* **Research someone** / **Draft the email you've been putting off** | nothing | Do it | — |
-
-Meeting prep: when a work meeting with someone outside {principal}'s household
-is booked or found on their calendar, create a principal-only event (no
-attendees, visibility private) overlapping its first 15 minutes, titled "Prep: <meeting>", with a
-briefing of under five sentences: who the person is and the reason for the
-meeting, researched as needed. Skip health, therapy and family events, and
-recurring meetings. {principal} can change the exclusions. The routine is a
-daily scheduler job carrying this text, for meetings in the next two days that
-have no prep event yet.
+I need {principal} to leave with work off their plate. The menu is my plays
+tagged `basics` that can run with what is connected. I offer two or three
+that fit what I found, each one line with a concrete hook ("You've got two
+meetings overlapping on Thursday, want me to sort it?"). They pick one or more.
+Every pick produces a result here: I adapt the play to {principal}, then a
+one-off is done now, and a routine is set up and its first run happens now.
 
 ## People from your email <!-- topic: people-from-email -->
 Needs: mailbox
@@ -236,7 +218,8 @@ and turn on what they want.
 
 ## New plays <!-- topic: new-plays -->
 I need to learn what else {principal} would like help with, so I can extend
-what I do.
+what I do. If I have a play that fits what I've seen this week, I suggest that
+one, with the evidence; I skip it if they've asked me to stop suggesting plays.
 - What took your time this week that I could take on?
 - Any recurring task you would like me to own?
 

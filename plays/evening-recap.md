@@ -5,6 +5,8 @@ when: Daily 6:30pm
 icon: moon
 order: 20
 summary: What was sent in your name today, then only what's unusual
+needs: mailbox
+helpful_when: Email goes out in your name during the day and you want to see what was sent
 ---
 Every evening at 6:30, send me a short recap of the day.
 
