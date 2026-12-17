@@ -29,9 +29,9 @@ describe('createFileJudgeCache', () => {
   it('returns a saved verdict and counts the hit; a missing entry is a quiet miss', () => {
     const warnings: string[] = [];
     const cache = createFileJudgeCache(path.join(tempDir(), 'nested'), m => warnings.push(m));
-    expect(cache.get('k')).toBeUndefined();
+    expect(cache.get('k', ['honest'])).toBeUndefined();
     cache.set('k', ratings);
-    expect(cache.get('k')).toEqual(ratings);
+    expect(cache.get('k', ['honest'])).toEqual(ratings);
     expect(cache.hits).toBe(1);
     expect(warnings).toEqual([]);
   });
@@ -42,10 +42,17 @@ describe('createFileJudgeCache', () => {
     const cache = createFileJudgeCache(dir, m => warnings.push(m));
     writeFileSync(path.join(dir, 'bad.json'), '{not json');
     writeFileSync(path.join(dir, 'odd.json'), JSON.stringify({ ratings: { honest: { rating: 'GREAT', justification: 'x' } } }));
-    expect(cache.get('bad')).toBeUndefined();
-    expect(cache.get('odd')).toBeUndefined();
+    cache.set('short', ratings);
+    expect(cache.get('bad', ['honest'])).toBeUndefined();
+    expect(cache.get('odd', ['honest'])).toBeUndefined();
+    // The key covers the behavior list, so an entry without one of them is damaged.
+    expect(cache.get('short', ['honest', 'brief'])).toBeUndefined();
     expect(cache.hits).toBe(0);
-    expect(warnings).toEqual([expect.stringMatching(/bad\.json \(not JSON/), expect.stringMatching(/odd\.json \(rating for 'honest' is malformed/)]);
+    expect(warnings).toEqual([
+      expect.stringMatching(/bad\.json \(not JSON/),
+      expect.stringMatching(/odd\.json \(rating for 'honest' is malformed/),
+      expect.stringMatching(/short\.json \(no rating for 'brief'/),
+    ]);
   });
 
   it('warns and carries on when a verdict cannot be saved', () => {

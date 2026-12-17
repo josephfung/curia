@@ -258,8 +258,10 @@ what the same transcripts score once the cases' expected behaviors have been edi
 
 ### Verdict cache
 
-The judge runs at temperature 0 (`JUDGE_TEMPERATURE` in `judge.ts`), but that is not
-deterministic on hosted models: the same transcript can still get a different verdict on the
+The judge runs at temperature 0 (`JUDGE_TEMPERATURE` in `judge.ts`), except on a model the
+registry marks `rejectsSamplingParams`. The finesse judge (`anthropic/claude-opus-5.5`) is one:
+OpenRouter drops a temperature for it, so none is sent and the results record `null`. Even
+temperature 0 is not deterministic on hosted models: the same transcript can still get a different verdict on the
 next call. So every complete verdict is saved in `tests/scenarios/.judge-cache/` (gitignored),
 keyed on everything the judge is sent: the judge model, the temperature, the system prompt
 and the judge input, which holds the case's rubric and the run's transcript. Judging that

@@ -1,7 +1,7 @@
 // tests/scenarios/grading-cli.ts — `pnpm grading`: human grades for choosing a judge (#2556 §4).
 //
 //   pnpm grading sample tests/scenarios/results/<run>.json [--n 25] [--seed s] [--layer voice|decision|all] [--out sheet.csv]
-//   pnpm grading agree tests/scenarios/results/<run>.json graded.csv [--judge <model>]... [--current-cases] [--out agreement.json]
+//   pnpm grading agree tests/scenarios/results/<run>.json graded.csv [--judge <model>]... [--current-cases] [--no-judge-cache] [--out agreement.json]
 //
 // `sample` is free: it writes a grading sheet (CSV, blind to the judge's rating) and a short
 // guide for the grader. `agree` reads the filled sheet and reports how far each judge agrees
@@ -14,7 +14,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
 import { createTestModeStack } from '../../src/startup/test-mode-stack.js';
 import { createJudge, judgeRun } from './judge.js';
-import { judgeCacheFromArgv } from './judge-cache.js';
+import { judgeCacheFromArgv, judgeCacheLine } from './judge-cache.js';
 import { loadScenarioCases, resolveRunPlaceholders } from './loader.js';
 import {
   agreementWith,
@@ -52,7 +52,7 @@ function flags(argv: string[], name: string): string[] {
 }
 
 /** Flags that take no value, so the argument after one is not its value. */
-const BOOLEAN_FLAGS = new Set(['--current-cases']);
+const BOOLEAN_FLAGS = new Set(['--current-cases', '--no-judge-cache']);
 
 /**
  * Refuse a flag the command doesn't know ('--judge=m', a typo like '--curent-cases'): ignored,
@@ -137,7 +137,7 @@ async function sample(argv: string[]): Promise<void> {
 async function agree(argv: string[]): Promise<number> {
   checkFlags(argv, ['--judge', '--current-cases', '--out', '--no-judge-cache']);
   const [file, gradesFile] = positionals(argv);
-  if (!file || !gradesFile) throw new Error('usage: pnpm grading agree <results.json> <graded.csv> [--judge <model>]... [--current-cases] [--out agreement.json]');
+  if (!file || !gradesFile) throw new Error('usage: pnpm grading agree <results.json> <graded.csv> [--judge <model>]... [--current-cases] [--no-judge-cache] [--out agreement.json]');
   const suite = JSON.parse(readFileSync(resolvePath(file), 'utf-8')) as SuiteResult;
   const human = parseGrades(readFileSync(resolvePath(gradesFile), 'utf-8'));
   if (human.size === 0) throw new Error(`${gradesFile} has no grades yet`);
@@ -191,6 +191,7 @@ async function agree(argv: string[]): Promise<number> {
     writeFileSync(outFile, JSON.stringify({ results: file, grades: gradesFile, graded: human.size, currentCases, agreements: results, judgeSpendUsd: spend, ...extra }, null, 2));
   };
   let spend = 0;
+  const cache = judgeCacheFromArgv(argv);
   if (candidates.length > 0) {
     // Only for the vault's OpenRouter key: the judge goes through the stack's provider (#911).
     // No agent runs here, so every tier is routed to a candidate (an OpenRouter model): the
@@ -199,7 +200,6 @@ async function agree(argv: string[]): Promise<number> {
     try {
       const principal = stack.principalContactId ? await stack.contactService.getContact(stack.principalContactId) : undefined;
       // Every candidate first: an unpriced model fails here, before any paid call.
-      const cache = judgeCacheFromArgv(argv);
       const judges = candidates.map(model => createJudge(stack.llmProviders, principal?.displayName, { model, logger: stack.logger, cache }));
       // Each graded run is judged once per candidate, on all its judged behaviors, as a live run is.
       const runs = new Map<string, Located>();
@@ -250,6 +250,8 @@ async function agree(argv: string[]): Promise<number> {
   save();
   out('');
   if (candidates.length > 0) out(`Candidate judge spend: ${formatUsd(spend)}`);
+  const cacheLine = judgeCacheLine(cache);
+  if (cacheLine) out(cacheLine);
   out(`Saved: ${outFile}`);
   return 0;
 }

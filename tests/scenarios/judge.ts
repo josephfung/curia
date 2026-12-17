@@ -411,11 +411,8 @@ export async function judgeRun(
   const system = judgeSystemPrompt(scenario);
   const user = formatJudgeInput(scenario, run, behaviors, judge.principalName);
   const cacheKey = judge.cache ? judgeCacheKey({ model: judge.model, temperature: judge.temperature, system, user }) : undefined;
-  if (judge.cache && cacheKey) {
-    const cached = judge.cache.get(cacheKey);
-    // The key covers the behavior list, so an entry missing one is damaged: judge again.
-    if (cached && behaviors.every(b => cached.has(b.id))) return cached;
-  }
+  const cached = judge.cache && cacheKey ? judge.cache.get(cacheKey, behaviors.map(b => b.id)) : undefined;
+  if (cached) return cached;
 
   let lastError = '';
   for (let attempt = 1; attempt <= JUDGE_ATTEMPTS; attempt++) {

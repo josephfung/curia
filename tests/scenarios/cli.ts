@@ -29,7 +29,7 @@ import {
 } from './harness.js';
 import { createJudge, judgeRun, type Judge } from './judge.js';
 import { caseJudgeModel } from './judge-models.js';
-import { createFileJudgeCache, JUDGE_CACHE_DIR } from './judge-cache.js';
+import { createFileJudgeCache, JUDGE_CACHE_DIR, judgeCacheLine } from './judge-cache.js';
 import { caseSetupHash } from './setup-hash.js';
 import { formatBlindIdLines, runBlindId } from './blind-id.js';
 import { loadScenarioCases, resolveRunPlaceholders, selectRunCases, unrunSelectors } from './loader.js';
@@ -824,7 +824,8 @@ async function main(): Promise<void> {
     if (identity) out(`   Identity: ${identity.name}`);
     out(`   Autonomy: ${autonomyInForce}${Object.keys(caseAutonomy).length > 0 ? ' (cases without a fixture; the others as marked)' : ''}`);
     out(`   Results: ${resultsFile}`);
-    if (judgeCache && judgeCache.hits > 0) out(`   Judge cache: ${judgeCache.hits} run verdict(s) reused, not re-judged (--no-judge-cache to re-judge)`);
+    const cacheLine = judgeCacheLine(judgeCache);
+    if (cacheLine) out(`   ${cacheLine}`);
     out(`   Time:    ${Math.round(suite.durationMs / 1000)}s (concurrency ${args.concurrency})`);
     out('\n   Model spend (estimated from registry prices; tests/shared/usage.ts):');
     for (const line of formatUsageLines(suite.usage)) out(`     ${line}`);

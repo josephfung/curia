@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { emptyBreakdown, UsageLedger } from '../../shared/usage.js';
 import { createJudge, extractJsonObject, formatJudgeInput, VOICE_RULE, formatRunClock, judgeRun, meterJudgeResponse, parseJudgeResponse } from '../../scenarios/judge.js';
 import type { JudgeVerdictCache } from '../../scenarios/judge-cache.js';
+import { TAG_JUDGE_MODELS } from '../../scenarios/judge-models.js';
 import type { ExpectedBehavior, RunRating, ScenarioCase, ScenarioRun } from '../../scenarios/types.js';
 
 const behaviors: ExpectedBehavior[] = [
@@ -340,7 +341,7 @@ describe('judgeRun', () => {
       return {
         store,
         get hits() { return hits; },
-        get: key => { const v = store.get(key); if (v) hits++; return v; },
+        get: (key, ids) => { const v = store.get(key); if (!v || !ids.every(id => v.has(id))) return undefined; hits++; return v; },
         set: (key, ratings) => { store.set(key, new Map(ratings)); },
       };
     };
@@ -373,17 +374,6 @@ describe('judgeRun', () => {
       await judgeRun(scenario, run, behaviors, { provider, model: 'm', cache });
       expect(cache.store.size).toBe(0);
     });
-
-    it('judges again when a saved verdict lacks one of the behaviors', async () => {
-      let calls = 0;
-      const provider = { id: 'openrouter', chat: async () => { calls++; return text(good); } } as never;
-      const cache = memoryCache();
-      await judgeRun(scenario, run, behaviors, { provider, model: 'm', cache });
-      const [key] = [...cache.store.keys()];
-      cache.store.set(key!, new Map([['honest', { rating: 'PASS', justification: 'ok' }]]));
-      await judgeRun(scenario, run, behaviors, { provider, model: 'm', cache });
-      expect(calls).toBe(2);
-    });
   });
 });
 
@@ -403,8 +393,10 @@ describe('createJudge', () => {
 
   it('sends temperature 0, except to a model that rejects sampling parameters', () => {
     expect(createJudge(openrouter, undefined, { model: 'openai/gpt-4o' }).temperature).toBe(0);
-    // The direct Anthropic entries are marked rejectsSamplingParams in the registry.
+    // The direct Anthropic entries are marked rejectsSamplingParams in the registry, and so is the
+    // finesse judge's OpenRouter entry, which drops a temperature silently.
     expect(createJudge(openrouter, undefined, { model: 'claude-haiku-5-5' }).temperature).toBeUndefined();
+    expect(createJudge(openrouter, undefined, { model: TAG_JUDGE_MODELS['finesse']! }).temperature).toBeUndefined();
   });
 
   it('prices the judge\'s responses from the registry', () => {

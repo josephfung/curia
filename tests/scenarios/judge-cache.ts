@@ -14,7 +14,8 @@ import type { BehaviorRating, RunRating } from './types.js';
 export const JUDGE_CACHE_DIR = path.resolve(import.meta.dirname, '.judge-cache');
 
 export interface JudgeVerdictCache {
-  get(key: string): Map<string, RunRating> | undefined;
+  /** The saved verdict, only when it rates every one of `behaviorIds`. */
+  get(key: string, behaviorIds: readonly string[]): Map<string, RunRating> | undefined;
   set(key: string, ratings: ReadonlyMap<string, RunRating>): void;
   /** Verdicts served from the cache so far, for the run summary. */
   readonly hits: number;
@@ -66,7 +67,7 @@ export function createFileJudgeCache(dir: string = JUDGE_CACHE_DIR, warn: (msg: 
   const file = (key: string) => path.join(dir, `${key}.json`);
   return {
     get hits() { return hits; },
-    get(key) {
+    get(key, behaviorIds) {
       let raw: string;
       try {
         raw = readFileSync(file(key), 'utf-8');
@@ -77,8 +78,10 @@ export function createFileJudgeCache(dir: string = JUDGE_CACHE_DIR, warn: (msg: 
         return undefined;
       }
       const entry = parseEntry(raw);
-      if (typeof entry === 'string') {
-        warn(`judge cache: ignoring ${file(key)} (${entry}); judging again`);
+      // The key covers the behavior list, so an entry missing one is damaged.
+      const missing = typeof entry === 'string' ? undefined : behaviorIds.find(id => !entry.has(id));
+      if (typeof entry === 'string' || missing !== undefined) {
+        warn(`judge cache: ignoring ${file(key)} (${typeof entry === 'string' ? entry : `no rating for '${missing}'`}); judging again`);
         return undefined;
       }
       hits++;
@@ -97,6 +100,13 @@ export function createFileJudgeCache(dir: string = JUDGE_CACHE_DIR, warn: (msg: 
 
 function defaultWarn(msg: string): void {
   process.stderr.write(`  [WARN] ${msg}\n`);
+}
+
+/** The summary line for a CLI, or undefined when the cache served nothing. */
+export function judgeCacheLine(cache: JudgeVerdictCache | undefined): string | undefined {
+  return cache && cache.hits > 0
+    ? `Judge cache: ${cache.hits} run verdict(s) reused, not re-judged (--no-judge-cache to re-judge)`
+    : undefined;
 }
 
 /** The cache a CLI uses: the default directory, or none with `--no-judge-cache`. */

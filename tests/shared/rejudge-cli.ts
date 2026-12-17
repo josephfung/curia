@@ -22,7 +22,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
 import { createTestModeStack } from '../../src/startup/test-mode-stack.js';
 import { createJudge, JUDGE_MODEL, type Judge } from '../scenarios/judge.js';
-import { createFileJudgeCache } from '../scenarios/judge-cache.js';
+import { createFileJudgeCache, judgeCacheLine } from '../scenarios/judge-cache.js';
 import { judgeRun } from '../scenarios/judge.js';
 import { formatCaseLayers, gateFailures, knownFailureLines, scoreCase, JUDGE_ERROR_PREFIX } from '../scenarios/gate.js';
 import { internalNamesFor } from '../scenarios/assertions.js';
@@ -302,9 +302,9 @@ async function main(): Promise<void> {
   // the configured routing could name a provider the vault has no key for, and fail the boot.
   const stack = await createTestModeStack({ model: JUDGE_MODEL });
   let exitCode = 0;
+  const cache = args.noJudgeCache ? undefined : createFileJudgeCache();
   try {
     const principal = stack.principalContactId ? await stack.contactService.getContact(stack.principalContactId) : undefined;
-    const cache = args.noJudgeCache ? undefined : createFileJudgeCache();
 
     if (args.fromCases) {
       // Each case's own judge (judge-models.ts) unless --judge names one for all. Created once
@@ -354,6 +354,9 @@ async function main(): Promise<void> {
     err(`rejudge: ${e instanceof Error ? e.stack ?? e.message : String(e)}`);
     exitCode = 1;
   } finally {
+    // Reused verdicts make a repeat look stable and cost nothing: say how many there were.
+    const cacheLine = judgeCacheLine(cache);
+    if (cacheLine) out(`\n   ${cacheLine}`);
     await stack.shutdown();
   }
   process.exit(exitCode);
