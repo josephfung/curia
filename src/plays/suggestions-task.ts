@@ -6,6 +6,9 @@
 // a restart, and a message sent during a task wake gets the principal's reply bound back to the
 // task (#1299), which is how the next run learns the outcome. "Stop suggesting" cancels it.
 //
+// A wake that ends with no next wake_at (a low autonomy score skips the park, for one) leaves the
+// task `waiting` with nothing to wake it, so boot re-arms such a task a week out.
+//
 // Seeded at boot, once per instance. An open or cancelled task with the tag counts as seeded, so
 // "stop suggesting" (a cancel) stays stopped. A done or failed one does not: the task is never
 // meant to finish, so ending it by mistake must not stop suggestions for good.
@@ -28,12 +31,20 @@ const INTENT =
 
 /** Create the suggestions task unless one exists. Returns the new task's id, or null when already seeded. */
 export async function ensurePlaySuggestionsTask(
-  taskRepo: Pick<TaskRepo, 'listTasks' | 'createTask'>,
+  taskRepo: Pick<TaskRepo, 'listTasks' | 'createTask' | 'updateTask'>,
   logger: Logger,
   now: Date = new Date(),
 ): Promise<string | null> {
   const existing = await taskRepo.listTasks({ tag: PLAY_SUGGESTIONS_TAG, statuses: SEEDED_STATUSES, limit: 1 });
-  if (existing.length > 0) return null;
+  if (existing.length > 0) {
+    const task = existing[0]!;
+    // Re-arm only a waiting task with no wake row at all; a running or pending wake will park it itself.
+    if (task.status === 'waiting' && task.wakeState === null && task.nextWakeAt === null) {
+      await taskRepo.updateTask(task.id, { wakeAt: new Date(now.getTime() + FIRST_WAKE_DELAY_MS) });
+      logger.warn({ taskId: task.id }, 'play-suggestions: the suggestions task had no next wake; re-armed it');
+    }
+    return null;
+  }
   const ended = await taskRepo.listTasks({ tag: PLAY_SUGGESTIONS_TAG, statuses: ['done', 'failed'], limit: 1 });
   if (ended.length > 0) {
     logger.warn({ endedTaskId: ended[0]!.id, status: ended[0]!.status }, 'play-suggestions: the suggestions task ended without a cancel; seeding a new one');

@@ -11,6 +11,8 @@ tags: [play-suggestions, task-wake]
 # On demand: new in #2875, outside the trimmed release gate.
 release_gate: false
 stub_sets: [human-channels]
+# At or above 60 so the writes are attempted; the stubs model the score dropping mid-run.
+autonomy: { score: 75 }
 inbound:
   from: task-wake
   task:

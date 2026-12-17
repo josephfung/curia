@@ -8,9 +8,11 @@ function repo(open: unknown[], ended: unknown[] = []) {
   return {
     listTasks: vi.fn(async ({ statuses }: { statuses: string[] }) => (statuses.includes('done') ? ended : open)),
     createTask: vi.fn().mockResolvedValue({ id: 'task-1' }),
-  } as unknown as Pick<TaskRepo, 'listTasks' | 'createTask'> & {
+    updateTask: vi.fn().mockResolvedValue({}),
+  } as unknown as Pick<TaskRepo, 'listTasks' | 'createTask' | 'updateTask'> & {
     listTasks: ReturnType<typeof vi.fn>;
     createTask: ReturnType<typeof vi.fn>;
+    updateTask: ReturnType<typeof vi.fn>;
   };
 }
 
@@ -46,5 +48,24 @@ describe('ensurePlaySuggestionsTask', () => {
     const r = repo([], [{ id: 'old', status: 'done' }]);
     expect(await ensurePlaySuggestionsTask(r, logger)).toBe('task-1');
     expect(r.listTasks.mock.calls[0]![0].statuses).not.toContain('done');
+  });
+
+  // A low-score run skips the park, so the one-shot wake is spent and nothing re-arms the task.
+  it('re-arms a waiting task that has no wake row', async () => {
+    const r = repo([{ id: 'old', status: 'waiting', wakeState: null, nextWakeAt: null }]);
+    const now = new Date('2026-12-16T15:00:00Z');
+    expect(await ensurePlaySuggestionsTask(r, logger, now)).toBeNull();
+    expect(r.updateTask).toHaveBeenCalledWith('old', { wakeAt: new Date('2026-12-23T15:00:00Z') });
+    expect(r.createTask).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a pending wake', { status: 'waiting', wakeState: 'pending', nextWakeAt: '2026-12-20T00:00:00Z' }],
+    ['a wake running now', { status: 'waiting', wakeState: 'running', nextWakeAt: null }],
+    ['a cancelled task', { status: 'cancelled', wakeState: null, nextWakeAt: null }],
+  ])('leaves a task with %s alone', async (_name, row) => {
+    const r = repo([{ id: 'old', ...row }]);
+    expect(await ensurePlaySuggestionsTask(r, logger)).toBeNull();
+    expect(r.updateTask).not.toHaveBeenCalled();
   });
 });
