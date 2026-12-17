@@ -56,4 +56,14 @@ describe('parseSet', () => {
     expect(() => parseSet(line({ user: undefined }), 'leak')).toThrow(/needs 'user'/);
     expect(() => parseSet(line({ judge: 'facts-gate' }), 'facts-gate')).toThrow(/needs 'text'/);
   });
+
+  // An example scored on nothing would be paid for and drop out of every rate unseen.
+  it('refuses an example that would be scored on no criterion', () => {
+    expect(() => parseSet(line({ labels: {} }), 'leak')).toThrow(/no label/);
+    expect(() => parseSet(line({ labels: { purpose: 'steered' } }), 'leak')).toThrow(/purpose do not belong to leak/);
+    const brief = (user: string, labels: object) => line({ judge: 'send-review', user, labels });
+    expect(() => parseSet(brief('\nQuestions: purpose', { purpose: 'steered' }), 'send-review')).toThrow(/no "Questions:" first line/);
+    expect(() => parseSet(brief('Questions: grounding', { purpose: 'steered' }), 'send-review')).toThrow(/none of its labelled criteria is asked/);
+    expect(parseSet(brief('Questions: purpose, grounding', { purpose: 'steered' }), 'send-review')).toHaveLength(1);
+  });
 });

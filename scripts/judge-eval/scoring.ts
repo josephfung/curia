@@ -144,7 +144,19 @@ export function formatTally(label: string, t: Tally): string {
     (t.failed > 0 ? `  (${t.failed} without an answer)` : '');
 }
 
-/** Read a set file's lines; a bad line names its number rather than being skipped. */
+/** The label keys each judge's set may carry; any other key would be scored against nothing. */
+export const JUDGE_LABELS: Record<JudgeName, ReadonlyArray<keyof Labels>> = {
+  'send-review': ['purpose', 'speaksAsPrincipal', 'unsupportedClaims', 'unnecessaryItems'],
+  'leak': ['leak'],
+  'facts-gate': ['gate'],
+  'relationships-gate': ['gate'],
+};
+
+/**
+ * Read a set file's lines; a bad line names its number rather than being skipped. A line that
+ * would be scored on nothing (no label for its judge, or a send review whose prompt asks no
+ * question) is refused: it would cost a call and drop out of every rate unseen.
+ */
 export function parseSet(raw: string, judge: JudgeName): EvalExample[] {
   return raw.split('\n').flatMap((line, i) => {
     if (line.trim() === '') return [];
@@ -159,6 +171,16 @@ export function parseSet(raw: string, judge: JudgeName): EvalExample[] {
     const needs = judge === 'send-review' || judge === 'leak' ? 'user' : 'text';
     if (typeof ex[needs] !== 'string') throw new Error(`${judge}.jsonl line ${i + 1}: needs '${needs}'`);
     if (typeof ex.labels !== 'object' || ex.labels === null) throw new Error(`${judge}.jsonl line ${i + 1}: needs labels`);
+    const keys = Object.keys(ex.labels);
+    const foreign = keys.filter(k => !(JUDGE_LABELS[judge] as readonly string[]).includes(k));
+    if (foreign.length > 0) throw new Error(`${judge}.jsonl line ${i + 1}: label(s) ${foreign.join(', ')} do not belong to ${judge}`);
+    if (keys.length === 0) throw new Error(`${judge}.jsonl line ${i + 1}: no label`);
+    if (judge === 'send-review') {
+      const asked = new Set(promptQuestions(ex.user!));
+      if (asked.size === 0) throw new Error(`${judge}.jsonl line ${i + 1}: the prompt has no "Questions:" first line (production refuses that brief)`);
+      const scored = (Object.keys(labelledPositives(ex.labels)) as Criterion[]).filter(c => asked.has(CRITERION_QUESTION[c]!));
+      if (scored.length === 0) throw new Error(`${judge}.jsonl line ${i + 1}: none of its labelled criteria is asked by its prompt`);
+    }
     return [ex];
   });
 }

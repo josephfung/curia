@@ -16,6 +16,7 @@
 //   pnpm exec tsx --env-file=.env scripts/judge-eval/measure.ts --data <dir> \
 //     [--judge send-review|leak|facts-gate|relationships-gate]... [--split dev|test] \
 //     [--send-review-model M] [--leak-model M] [--gate-model M] [--concurrency 4] [--out results.json]
+//   ... --check   validate the sets and print their class counts; no model calls, no key needed
 // Models default to config/default.yaml's (claude-haiku-5-5 for all three); pass the ones the
 // deployment runs. Provider keys come from ANTHROPIC_API_KEY / OPENROUTER_API_KEY, or the
 // vault (DATABASE_URL + SECRET_ENCRYPTION_KEY) when unset. --out holds per-example verdicts,
@@ -55,6 +56,7 @@ interface Args {
   models: Record<'send-review' | 'leak' | 'gate', string>;
   concurrency: number;
   out?: string;
+  check: boolean;
 }
 
 function parseArgs(argv: string[]): Args {
@@ -69,6 +71,7 @@ function parseArgs(argv: string[]): Args {
   const models: Args['models'] = { 'send-review': DEFAULT_MODEL, leak: DEFAULT_MODEL, gate: DEFAULT_MODEL };
   let concurrency = 4;
   let out: string | undefined;
+  let check = false;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     switch (a) {
@@ -94,11 +97,12 @@ function parseArgs(argv: string[]): Args {
         break;
       }
       case '--out': out = value(i++, a); break;
+      case '--check': check = true; break;
       default: throw new Error(`unknown argument '${a}'`);
     }
   }
   if (!data) throw new Error('--data <dir> is required');
-  return { data, judges: judges.length > 0 ? judges : [...JUDGES], ...(split ? { split } : {}), models, concurrency, ...(out ? { out } : {}) };
+  return { data, judges: judges.length > 0 ? judges : [...JUDGES], ...(split ? { split } : {}), models, concurrency, ...(out ? { out } : {}), check };
 }
 
 async function providerKey(provider: string, logger: pino.Logger): Promise<string> {
@@ -192,6 +196,25 @@ interface ExampleResult {
 
 async function main(): Promise<number> {
   const args = parseArgs(process.argv.slice(2));
+  // Read and validate every set before any key is fetched or any call is paid for.
+  const examples = args.judges.flatMap(judge =>
+    parseSet(readFileSync(path.join(args.data, `${judge}.jsonl`), 'utf-8'), judge).filter(ex => !args.split || ex.split === args.split));
+  process.stdout.write(`${examples.length} example(s): ${args.judges.join(', ')}${args.split ? `, ${args.split} split` : ''}\n`);
+  if (args.check) {
+    const counts = new Map<string, Tally>();
+    for (const ex of examples) {
+      for (const [criterion, truth] of scoredCriteria(ex)) {
+        const key = `${ex.judge} ${criterion} [${ex.split}]`;
+        if (!counts.has(key)) counts.set(key, emptyTally());
+        // Count labels only: a "perfect" answer puts each in its own class.
+        addToTally(counts.get(key)!, truth, { ok: true, positives: { [criterion]: truth } }, criterion);
+      }
+    }
+    for (const [key, t] of [...counts.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+      process.stdout.write(`${key.padEnd(40)} pos ${String(t.tp).padStart(3)}  neg ${String(t.tn).padStart(3)}\n`);
+    }
+    return 0;
+  }
   const logger = pino({ level: 'warn' });
   const registry = new ModelRegistry(logger);
   const providers = new Map<string, LLMProvider>();
@@ -207,10 +230,6 @@ async function main(): Promise<number> {
     }
   }
   const estimate = createEstimateCostUsd(registry);
-
-  const examples = args.judges.flatMap(judge =>
-    parseSet(readFileSync(path.join(args.data, `${judge}.jsonl`), 'utf-8'), judge).filter(ex => !args.split || ex.split === args.split));
-  process.stdout.write(`${examples.length} example(s): ${args.judges.join(', ')}${args.split ? `, ${args.split} split` : ''}\n`);
 
   const results: ExampleResult[] = new Array(examples.length);
   let spend = 0;
