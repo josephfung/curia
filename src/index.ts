@@ -2737,9 +2737,12 @@ async function main(): Promise<void> {
           if (!doc || doc.body.trim() === '') return null;
           return workingDocsRepo.toOkf(doc);
         },
-        // Today's sends from the audit log (#2922): "who sent that?" answered on the call.
-        readSentToday: async (now) =>
-          formatSentTodayBlock(await readSentToday(auditLogRepo, config.timezone, now), config.timezone),
+        // Today's deliveries from the audit log (#2922): "who sent that?" answered on the call.
+        // Deliveries to the principal (chat replies, relays) are left out by contact id.
+        readSentToday: async (now) => formatSentTodayBlock(
+          await readSentToday(auditLogRepo, config.timezone, now, principalContact?.id ?? null),
+          config.timezone,
+        ),
         deleteRoom: async (roomName) => {
           await deleteVoiceRoom(
             {

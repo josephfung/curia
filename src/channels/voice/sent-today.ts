@@ -1,33 +1,43 @@
 // What Curia sent today, for a principal's call (#2922).
 //
 // Asked "who sent that email today?", the voice model answered from memory or
-// delegated to the inbox specialist. The audit log already records every send
-// tool's result: recipient, subject, and whether it went from the principal's
-// own mailbox (ceo-inbox-send-draft) or from Curia's address. This block puts
-// today's sends in front of the model, so it answers from the record.
+// delegated to the inbox specialist. The audit log records every message that
+// reached its channel (`outbound.delivered`), whatever sent it: a send tool, a
+// hold the principal approved, a queue flush, a reply in a conversation. This
+// block puts today's deliveries in front of the model, so it answers from the
+// record. A send still queued or held has no delivery row, so it is not listed.
+//
+// A delivery row has no subject and does not say which mailbox an email left
+// from. The send tool's result has both, and its message_id matches the
+// delivery's, so the two are joined where a tool result exists.
 
 import { DateTime } from 'luxon';
 import type { AuditLogRepo, AuditLogRow } from '../../audit/audit-log-repo.js';
 import { readAuditToolName } from '../../audit/legacy-tool-events.js';
 
-/** How each send tool reads in the block. Tools not listed are not sends. */
-const SEND_TOOLS: Readonly<Record<string, string>> = {
-  'ceo-inbox-send-draft': "email from the principal's mailbox",
-  'email-send': 'email from your own address',
-  'email-reply': 'email reply from your own address',
-  'send-draft': 'email from your own address',
-  'signal-send': 'Signal message',
-  'sms-send': 'text message',
-  'slack-send': 'Slack message',
+/** Send tools whose result names the subject; ceo-inbox-send-draft sends from the principal's mailbox. */
+const EMAIL_SEND_TOOLS: Readonly<Record<string, 'principal' | 'curia'>> = {
+  'ceo-inbox-send-draft': 'principal',
+  'email-send': 'curia',
+  'email-reply': 'curia',
+  'send-draft': 'curia',
 };
 
-export const SENT_TODAY_TOOL_NAMES: readonly string[] = Object.keys(SEND_TOOLS);
+const CHANNEL_LABELS: Readonly<Record<string, string>> = {
+  email: 'email',
+  signal: 'Signal message',
+  sms: 'text message',
+  slack: 'Slack message',
+};
 
 /** Newest sends shown; older ones are counted, not listed. */
 export const SENT_TODAY_MAX_ENTRIES = 20;
 
-/** Rows read from the audit log. Above the cap, so a busy day still lists the newest. */
+/** Delivery rows read, newest first. Prod's busiest day had 33 sends to others. */
 const READ_LIMIT = 200;
+
+/** Characters of a message body shown when there is no subject. */
+const PREVIEW_CHARS = 80;
 
 /** A recipient or subject longer than this is cut: it is a label, not content. */
 const MAX_FIELD_CHARS = 120;
@@ -36,93 +46,123 @@ export const SENT_TODAY_HEADING = '## Sent today';
 
 export interface SentTodayEntry {
   at: Date;
-  tool: string;
+  channel: string;
   to: string | null;
+  /** Which address an email left from, when its send tool's result says. */
+  from: 'principal' | 'curia' | null;
   subject: string | null;
+  /** The start of the body, for messages with no subject. */
+  preview: string | null;
 }
 
-/** Today's successful sends, oldest first, from the audit log's tool results. */
+export interface SentToday {
+  entries: SentTodayEntry[];
+  /** The read hit its row limit, so earlier sends today may be missing. */
+  truncated: boolean;
+}
+
+/**
+ * Today's deliveries to anyone but the principal, oldest first. Messages to the
+ * principal (chat replies, relays) are left out: the question is what went to
+ * other people. Web deliveries only ever reach the principal's own app.
+ */
 export async function readSentToday(
-  repo: Pick<AuditLogRepo, 'findToolResults'>,
+  repo: Pick<AuditLogRepo, 'findDeliveries' | 'findToolResults'>,
   timezone: string,
   now: Date,
-): Promise<SentTodayEntry[]> {
+  principalContactId: string | null,
+): Promise<SentToday> {
   const since = DateTime.fromJSDate(now, { zone: timezone }).startOf('day').toJSDate();
-  const rows = await repo.findToolResults({
-    since,
-    until: now,
-    toolNames: [...SENT_TODAY_TOOL_NAMES],
-    limit: READ_LIMIT,
-  });
-  return rows.map(toEntry).filter((e): e is SentTodayEntry => e !== null);
+  const [deliveries, results] = await Promise.all([
+    repo.findDeliveries({ since, until: now, limit: READ_LIMIT }),
+    repo.findToolResults({ since, until: now, toolNames: Object.keys(EMAIL_SEND_TOOLS), limit: READ_LIMIT }),
+  ]);
+  const byMessageId = new Map<string, { from: 'principal' | 'curia'; subject: string | null }>();
+  for (const row of results) {
+    const sent = emailToolResult(row);
+    if (sent) byMessageId.set(sent.messageId, sent);
+  }
+  const entries: SentTodayEntry[] = [];
+  for (const row of deliveries) {
+    const p = row.payload;
+    const channel = typeof p.channel === 'string' ? p.channel : null;
+    if (!channel || channel === 'web') continue;
+    if (principalContactId && p.recipientContactId === principalContactId) continue;
+    const tool = typeof p.messageId === 'string' ? byMessageId.get(p.messageId) : undefined;
+    const content = typeof p.content === 'string' ? p.content : '';
+    entries.push({
+      at: row.timestamp,
+      channel,
+      to: typeof p.recipientId === 'string' && p.recipientId.trim() !== '' ? p.recipientId : null,
+      from: tool?.from ?? null,
+      subject: tool?.subject ?? null,
+      preview: tool?.subject || content.trim() === '' ? null : content,
+    });
+  }
+  // Read newest first so a cut keeps the latest; listed oldest first.
+  entries.reverse();
+  return { entries, truncated: deliveries.length >= READ_LIMIT };
 }
 
-function toEntry(row: AuditLogRow): SentTodayEntry | null {
+function emailToolResult(row: AuditLogRow): { messageId: string; from: 'principal' | 'curia'; subject: string | null } | null {
   const tool = readAuditToolName(row.payload, {
     action: row.action,
     targetType: row.targetType,
     targetId: row.targetId,
   });
-  if (!tool || !(tool in SEND_TOOLS)) return null;
+  const from = tool ? EMAIL_SEND_TOOLS[tool] : undefined;
+  if (!from) return null;
   const result = row.payload.result as { success?: unknown; data?: unknown } | undefined;
-  if (result?.success !== true) return null;
-  const data = typeof result.data === 'object' && result.data !== null
-    ? result.data as Record<string, unknown>
-    : {};
-  // A relay held for the principal's digest was not delivered (#1320).
-  if (data.deferred_to_digest === true) return null;
-  return {
-    at: row.timestamp,
-    tool,
-    to: recipient(data),
-    subject: typeof data.subject === 'string' && data.subject.trim() !== '' ? data.subject : null,
-  };
-}
-
-function recipient(data: Record<string, unknown>): string | null {
-  const to = data.to ?? data.delivered_to;
-  if (typeof to === 'string' && to.trim() !== '') return to;
-  if (Array.isArray(to)) {
-    const list = to.filter((t): t is string => typeof t === 'string' && t.trim() !== '');
-    if (list.length > 0) return list.join(', ');
-  }
-  return null;
+  if (result?.success !== true || typeof result.data !== 'object' || result.data === null) return null;
+  const data = result.data as Record<string, unknown>;
+  if (typeof data.message_id !== 'string' || data.message_id === '') return null;
+  const subject = typeof data.subject === 'string' && data.subject.trim() !== '' ? data.subject : null;
+  return { messageId: data.message_id, from, subject };
 }
 
 /**
- * A field as quoted prompt text. Recipients and reply subjects can come from
- * outside mail, so line breaks are removed and the value is JSON-quoted with
- * angle brackets escaped, as caller names are (greeting.ts).
+ * A field as quoted prompt text. Recipients, reply subjects and message bodies
+ * can carry outside text, so line breaks are removed and the value is
+ * JSON-quoted with angle brackets escaped, as caller names are (greeting.ts).
  */
-function quoted(value: string): string {
-  const flat = value.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ').trim();
-  const cut = flat.length > MAX_FIELD_CHARS ? `${flat.slice(0, MAX_FIELD_CHARS - 1)}…` : flat;
+function quoted(value: string, max = MAX_FIELD_CHARS): string {
+  const flat = value.replace(/[\p{Cc}\p{Zl}\p{Zp}\s]+/gu, ' ').trim();
+  const cut = flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
   return JSON.stringify(cut).replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
+}
+
+function label(e: SentTodayEntry): string {
+  if (e.channel === 'email' && e.from === 'principal') return "email from the principal's mailbox";
+  if (e.channel === 'email' && e.from === 'curia') return 'email from your own address';
+  return CHANNEL_LABELS[e.channel] ?? `${e.channel} message`;
 }
 
 /**
  * The prompt block. Always says something, even with no sends: an empty list is
  * the answer to "did you send it?", and leaving the block out invites a guess.
  */
-export function formatSentTodayBlock(entries: readonly SentTodayEntry[], timezone: string): string {
+export function formatSentTodayBlock(sent: SentToday, timezone: string): string {
   const lines = [
     SENT_TODAY_HEADING,
-    'What you sent today, from the activity log. Mail the principal wrote and sent themselves is not here. ' +
+    'Messages you sent to other people today that reached them, from the activity log. ' +
+      'Mail the principal wrote and sent themselves is not here, and neither is anything still queued or held. ' +
       'When asked whether something was sent, or who sent it, answer from this list. ' +
-      'If it is not here, say you did not send it today; for earlier days, offer to check after the call.',
+      "If it is not here, say you don't see it going out today; for earlier days, offer to check after the call.",
   ];
-  if (entries.length === 0) {
+  if (sent.truncated) lines.push('(Only the latest sends were read; earlier ones today may be missing.)');
+  if (sent.entries.length === 0) {
     lines.push('Nothing sent yet today.');
     return lines.join('\n');
   }
-  const shown = entries.slice(-SENT_TODAY_MAX_ENTRIES);
-  const hidden = entries.length - shown.length;
+  const shown = sent.entries.slice(-SENT_TODAY_MAX_ENTRIES);
+  const hidden = sent.entries.length - shown.length;
   if (hidden > 0) lines.push(`(${hidden} earlier today not listed.)`);
   for (const e of shown) {
     const time = DateTime.fromJSDate(e.at, { zone: timezone }).toFormat('h:mm a');
-    const parts = [`- ${time}: ${SEND_TOOLS[e.tool] ?? e.tool}`];
+    const parts = [`- ${time}: ${label(e)}`];
     if (e.to) parts.push(`to ${quoted(e.to)}`);
     if (e.subject) parts.push(`subject ${quoted(e.subject)}`);
+    else if (e.preview) parts.push(`starting ${quoted(e.preview, PREVIEW_CHARS)}`);
     lines.push(parts.join(', '));
   }
   return lines.join('\n');

@@ -223,6 +223,26 @@ export class AuditLogRepo {
   }
 
   /**
+   * Return `outbound.delivered` rows in a half-open [since, until) window, newest
+   * first. The gateway writes one per message that reached its channel, whatever
+   * path sent it: a send tool, an approved hold, a queue flush or a dispatch reply.
+   */
+  async findDeliveries(query: { since: Date; until: Date; limit?: number }): Promise<AuditLogRow[]> {
+    const limit = Math.min(Math.max(query.limit ?? DEFAULT_LIMIT, 1), MAX_LIMIT);
+    const result = await this.pool.query(
+      `SELECT ${SELECT_COLUMNS}
+       FROM audit_log
+       WHERE timestamp >= $1
+         AND timestamp < $2
+         AND event_type = 'outbound.delivered'
+       ORDER BY timestamp DESC
+       LIMIT $3`,
+      [query.since, query.until, limit],
+    );
+    return result.rows.map(mapRow);
+  }
+
+  /**
    * Return audit rows in a time window, optionally filtered by conversation or task.
    * Requires at least one scope filter. Returns a page with {@link TimelinePage.hasMore}
    * so callers know when the cap truncated results; use {@link TimelineAuditQuery.after}

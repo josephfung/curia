@@ -146,3 +146,41 @@ describeIf('audit-log findToolResultsForTasks (#2159)', () => {
     expect((await repo.findRecentInboundsFromSender(conversationId, 'Jordan@Example.TEST', before, 10)).map((r) => r.payload['content'])).toEqual(['same millisecond as the cutoff', 'second', 'first']);
   });
 });
+
+describeIf('audit-log findDeliveries (#2922)', () => {
+  let pool: pg.Pool;
+  let repo: AuditLogRepo;
+
+  beforeAll(async () => {
+    pool = new Pool({ connectionString: DATABASE_URL });
+    await requireCuriaTestDatabase(pool);
+    repo = new AuditLogRepo(pool, createSilentLogger());
+  });
+
+  afterAll(async () => {
+    await pool.end();
+  });
+
+  async function seed(eventType: string, at: string): Promise<void> {
+    await pool.query(
+      `INSERT INTO audit_log (timestamp, event_type, source_layer, source_id, payload)
+       VALUES ($1, $2, 'test-deliveries', 'dispatch', $3::jsonb)`,
+      [new Date(at), eventType, JSON.stringify({ channel: 'email', at })],
+    );
+  }
+
+  it('returns delivery rows in the window, newest first, and keeps the newest when the limit cuts', async () => {
+    // audit_log rows are never cleaned up, so each run seeds its own window in the year 2000.
+    const base = Date.UTC(2000, 0, 1) + Math.floor(Math.random() * 300 * 86_400_000);
+    const at = (s: number) => new Date(base + s * 1000).toISOString();
+    await seed('outbound.delivered', at(0));
+    await seed('outbound.delivered', at(1));
+    await seed('outbound.delivered', at(2));
+    await seed('tool.result', at(3));
+    await seed('outbound.delivered', at(4)); // at `until`: excluded
+
+    const rows = await repo.findDeliveries({ since: new Date(at(0)), until: new Date(at(4)), limit: 2 });
+
+    expect(rows.map((r) => r.payload['at'])).toEqual([at(2), at(1)]);
+  });
+});
