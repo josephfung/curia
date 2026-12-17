@@ -52,6 +52,7 @@ import { CliAdapter } from './channels/cli/cli-adapter.js';
 import { discoverAgentManifests } from './agents/loader.js';
 import { createPinnedContextReader } from './agents/pinned-context.js';
 import { PRIORITIES_PATH } from './memory/priorities-doc.js';
+import { formatSentTodayBlock, readSentToday } from './channels/voice/sent-today.js';
 import type { AgentYamlConfig, AgentDiscovery } from './agents/loader.js';
 import { ModelRouter } from './agents/llm/model-router.js';
 import { smallCapModelSlots, smallCapThinkingViolations, voiceModelSlot } from './agents/llm/small-cap-models.js';
@@ -2736,6 +2737,9 @@ async function main(): Promise<void> {
           if (!doc || doc.body.trim() === '') return null;
           return workingDocsRepo.toOkf(doc);
         },
+        // Today's sends from the audit log (#2922): "who sent that?" answered on the call.
+        readSentToday: async (now) =>
+          formatSentTodayBlock(await readSentToday(auditLogRepo, config.timezone, now), config.timezone),
         deleteRoom: async (roomName) => {
           await deleteVoiceRoom(
             {

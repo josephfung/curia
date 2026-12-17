@@ -370,6 +370,7 @@ function makeRuntime(overrides: {
   bargeInOnSpeechStart?: boolean;
   bargeInSpeechStartMinDbfs?: number;
   readPriorities?: () => Promise<string | null>;
+  readSentToday?: (now: Date) => Promise<string | null>;
   onPrincipalTurn?: (now: Date) => Promise<void>;
   trackSpokenCodes?: (utterance: string, conversationId: string) => Promise<void>;
 }) {
@@ -409,6 +410,7 @@ function makeRuntime(overrides: {
     bargeInOnSpeechStart: overrides.bargeInOnSpeechStart,
     bargeInSpeechStartMinDbfs: overrides.bargeInSpeechStartMinDbfs,
     readPriorities: overrides.readPriorities,
+    readSentToday: overrides.readSentToday,
     onPrincipalTurn: overrides.onPrincipalTurn,
     trackSpokenCodes: overrides.trackSpokenCodes,
   });
@@ -6084,6 +6086,92 @@ describe('VoiceRuntime principal priorities (#2363)', () => {
   it('fences the document so its own headings and fences cannot break out', () => {
     const block = formatPrioritiesPromptBlock('## A\n```\ncode\n```\n')!;
     expect(block).toContain('````\n## A\n```\ncode\n```\n````');
+  });
+});
+
+describe('VoiceRuntime sent today (#2922)', () => {
+  const SENT = '## Sent today\n- 6:01 PM: email from the principal\'s mailbox, to "dana@example.com"';
+
+  /** Greeting plus two caller turns; returns each LLM call's messages. */
+  async function runCall(opts: {
+    sessionId: string;
+    readSentToday?: (now: Date) => Promise<string | null>;
+    caller?: ReturnType<typeof principalCaller>;
+    logger?: Logger;
+    historyReadTimeoutMs?: number;
+  }): Promise<Message[][]> {
+    const llm = new FakeStreamProvider([replyScript('Hi.'), replyScript('Sure.'), replyScript('Done.')]);
+    const { runtime, stt } = makeRuntime({
+      llm,
+      tts: new SlowTtsProvider(1, 1),
+      readSentToday: opts.readSentToday,
+      logger: opts.logger,
+      historyReadTimeoutMs: opts.historyReadTimeoutMs,
+    });
+    await runtime.startSession({
+      sessionId: opts.sessionId,
+      conversationId: `voice:${opts.sessionId}`,
+      roomName: `voice-${opts.sessionId}`,
+      agentToken: 'tok',
+      caller: opts.caller ?? principalCaller(),
+    });
+    await runtime.awaitIdle(opts.sessionId);
+    stt.emit({ text: 'who sent the email to Dana', isFinal: true, speechFinal: true });
+    await runtime.awaitIdle(opts.sessionId);
+    stt.emit({ text: 'thanks', isFinal: true, speechFinal: true });
+    await runtime.awaitIdle(opts.sessionId);
+    expect(llm.seenMessages).toHaveLength(3);
+    return llm.seenMessages;
+  }
+
+  it('reads it on every caller turn and puts it in the extended segment, not the greeting', async () => {
+    const readSentToday = vi.fn(async () => SENT);
+    const [greeting, ...turns] = await runCall({ sessionId: 'sent-turns', readSentToday });
+
+    expect(readSentToday).toHaveBeenCalledTimes(2);
+    expect(systemTextOf(greeting!)).not.toContain('## Sent today');
+    for (const messages of turns) {
+      const extended = messages.filter(m => m.role === 'system' && m.cacheSegment === 'extended');
+      expect(extended.some(m => String(m.content).includes(SENT))).toBe(true);
+    }
+  });
+
+  it('carries on without it when the read fails or misses the deadline', async () => {
+    const reads = new Gate();
+    const error = vi.fn();
+    const warn = vi.fn();
+    const log = {
+      debug: vi.fn(), info: vi.fn(), warn, error, fatal: vi.fn(), trace: vi.fn(),
+      child: () => log,
+    } as unknown as Logger;
+    const failed = await runCall({
+      sessionId: 'sent-fail',
+      readSentToday: async () => { throw new Error('db down'); },
+      logger: log,
+    });
+    const slow = await runCall({
+      sessionId: 'sent-slow',
+      readSentToday: async () => { await reads.pass(); return SENT; },
+      logger: log,
+      historyReadTimeoutMs: 20,
+    });
+    reads.open();
+    for (const messages of [...failed, ...slow]) expect(systemTextOf(messages)).not.toContain('## Sent today');
+    expect(error).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionId: 'sent-fail' }),
+      'sent-today read failed; turn proceeds without it',
+    );
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionId: 'sent-slow', timeoutMs: 20 }),
+      'sent-today read exceeded the voice deadline; turn proceeds without it',
+    );
+  });
+
+  it('never reads or injects it for a non-principal caller', async () => {
+    const readSentToday = vi.fn(async () => SENT);
+    const calls = await runCall({ sessionId: 'sent-partner', readSentToday, caller: partnerCaller() });
+    expect(readSentToday).not.toHaveBeenCalled();
+    for (const messages of calls) expect(systemTextOf(messages)).not.toContain('## Sent today');
   });
 });
 

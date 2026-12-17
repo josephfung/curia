@@ -405,6 +405,12 @@ export interface VoiceSystemPromptInput {
    */
   prioritiesBlock?: string | null;
   /**
+   * What Curia sent today (#2922, sent-today.ts), so "who sent that?" is answered
+   * from the activity log. Re-read each turn but rarely changes, so it joins the
+   * priorities in `extended`. Callers must already have gated this on liveTurn.
+   */
+  sentTodayBlock?: string | null;
+  /**
    * Loaded and queued agendas for this call (#2322). Omitted or null keeps the
    * prompt byte-identical to a call with no agendas. Per-turn: notes and agenda
    * state change during the call.
@@ -426,7 +432,7 @@ export interface VoiceSystemPromptInput {
 export interface VoiceSystemPromptParts {
   /** Fixed for the call, and the same in the greeting as in later turns. */
   base: string;
-  /** Read once per call, but absent from the greeting (the priorities). */
+  /** Absent from the greeting, and rarely changes in a call (priorities, today's sends). */
   extended: string | null;
   /** Changes between turns: outbound context, agenda and notes, the clock. */
   uncached: string | null;
@@ -462,7 +468,7 @@ export function buildVoiceSystemPromptParts(parts: VoiceSystemPromptInput): Voic
   if (parts.timeContextBlock) perTurn.push(parts.timeContextBlock);
   return {
     base: sections.join('\n\n'),
-    extended: parts.prioritiesBlock || null,
+    extended: [parts.prioritiesBlock, parts.sentTodayBlock].filter(Boolean).join('\n\n') || null,
     uncached: perTurn.length > 0 ? perTurn.join('\n\n') : null,
   };
 }
@@ -613,6 +619,12 @@ export interface VoiceRuntimeConfig {
    * the historyReadTimeoutMs deadline. Absent → no priorities block.
    */
   readPriorities?: () => Promise<string | null>;
+  /**
+   * Reads what Curia sent today as a prompt block (#2922, sent-today.ts). Called on each
+   * user turn of a principal (liveTurn) caller under the historyReadTimeoutMs deadline;
+   * a failure or timeout leaves the block out for that turn. Absent → no block.
+   */
+  readSentToday?: (now: Date) => Promise<string | null>;
   /**
    * Called once per user turn of a principal (liveTurn) caller, with the turn's time. Voice runs
    * its own turn loop, so the coordinator runtime never sees these turns; onboarding records the
@@ -2389,6 +2401,43 @@ export class VoiceRuntime {
   }
 
   /**
+   * What Curia sent today, for a principal caller's turn (#2922). Settles within the
+   * voice read deadline and never rejects: a failed or slow read logs and the turn
+   * carries on without the block.
+   */
+  private async loadSentToday(session: ActiveSession): Promise<string | null> {
+    const read = this.config.readSentToday;
+    if (!read || !session.caller.liveTurn) return null;
+    const timeoutMs = this.config.historyReadTimeoutMs ?? DEFAULT_HISTORY_READ_TIMEOUT_MS;
+    // Through a promise so a reader that throws synchronously still lands in the catch below.
+    const pending = Promise.resolve().then(() => read(new Date()));
+    // A read that loses the deadline race settles later with no awaiter — absorb
+    // its eventual rejection so it cannot become an unhandled rejection.
+    pending.catch(err => {
+      this.log.debug({ err, sessionId: session.sessionId }, 'sent-today read rejected (logged above if before the deadline)');
+    });
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const outcome = await Promise.race([
+        pending,
+        new Promise<'timeout'>(resolve => {
+          timer = setTimeout(() => resolve('timeout'), timeoutMs);
+        }),
+      ]);
+      if (outcome === 'timeout') {
+        this.log.warn({ sessionId: session.sessionId, timeoutMs }, 'sent-today read exceeded the voice deadline; turn proceeds without it');
+        return null;
+      }
+      return outcome;
+    } catch (err) {
+      this.log.error({ err, sessionId: session.sessionId }, 'sent-today read failed; turn proceeds without it');
+      return null;
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+  }
+
+  /**
    * Resolve the dynamic prompt parts (guarding each — a compile failure, bad
    * timezone, or outbound-context read failure must degrade to a slimmer prompt,
    * never abort the spoken turn) and assemble the per-turn system prompt.
@@ -2412,6 +2461,10 @@ export class VoiceRuntime {
         this.log.error({ err }, 'Failed to resolve specialist roster for voice turn — delegation guidance omitted this turn');
       }
     }
+
+    // Started before the outbound-context read so the two run side by side.
+    // Not on the greeting: the call does not open on it, and the greeting never waits on it.
+    const sentToday = turnKind === 'user' ? this.loadSentToday(session) : Promise.resolve(null);
 
     // Same getActive() + formatInjectionBlock() path the dispatcher uses for
     // text channels (#1594). Global (not voice-session-scoped): voice mint
@@ -2502,6 +2555,7 @@ export class VoiceRuntime {
       // Not in the greeting (#2363): a call must not open on the priorities, and
       // the greeting then never waits on the read.
       prioritiesBlock: turnKind === 'greeting' ? null : await session.priorities,
+      sentTodayBlock: await sentToday,
       agendaBlock: formatAgendaPromptBlock({
         loaded: session.loadedAgendas,
         index: session.agendaIndex,
