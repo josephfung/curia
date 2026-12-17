@@ -14,6 +14,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
 import { createTestModeStack } from '../../src/startup/test-mode-stack.js';
 import { createJudge, judgeRun } from './judge.js';
+import { judgeCacheFromArgv } from './judge-cache.js';
 import { loadScenarioCases, resolveRunPlaceholders } from './loader.js';
 import {
   agreementWith,
@@ -134,7 +135,7 @@ async function sample(argv: string[]): Promise<void> {
 }
 
 async function agree(argv: string[]): Promise<number> {
-  checkFlags(argv, ['--judge', '--current-cases', '--out']);
+  checkFlags(argv, ['--judge', '--current-cases', '--out', '--no-judge-cache']);
   const [file, gradesFile] = positionals(argv);
   if (!file || !gradesFile) throw new Error('usage: pnpm grading agree <results.json> <graded.csv> [--judge <model>]... [--current-cases] [--out agreement.json]');
   const suite = JSON.parse(readFileSync(resolvePath(file), 'utf-8')) as SuiteResult;
@@ -198,7 +199,8 @@ async function agree(argv: string[]): Promise<number> {
     try {
       const principal = stack.principalContactId ? await stack.contactService.getContact(stack.principalContactId) : undefined;
       // Every candidate first: an unpriced model fails here, before any paid call.
-      const judges = candidates.map(model => createJudge(stack.llmProviders, principal?.displayName, { model, logger: stack.logger }));
+      const cache = judgeCacheFromArgv(argv);
+      const judges = candidates.map(model => createJudge(stack.llmProviders, principal?.displayName, { model, logger: stack.logger, cache }));
       // Each graded run is judged once per candidate, on all its judged behaviors, as a live run is.
       const runs = new Map<string, Located>();
       for (const at of located.values()) runs.set(`${at.caseName}#${at.runIndex}`, at);

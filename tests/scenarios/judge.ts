@@ -2,20 +2,24 @@
 //
 // Each run is judged on its own, and the judge sees what the model saw and did:
 // the inbound, every tool call with its arguments and the result handed back, and
-// the reply. Smoke's judge sees only the reply text, which is why it cannot score
-// "delegated instead of answering". gpt-4o, as in smoke and curia-deploy's eval, so
-// scores stay comparable across the three. With real delegation (#2027) it also sees
-// each specialist's brief, its calls (labelled with its name) and its response.
+// the reply, so it can score "delegated instead of answering". gpt-4o, as in
+// curia-deploy's eval, so scores stay comparable across the two. With real delegation
+// (#2027) it also sees each specialist's brief, its calls (labelled with its name) and
+// its response. It runs at temperature 0, and a verdict cache (judge-cache.ts) returns
+// the same verdict for an unchanged input instead of re-rolling it (#2078).
 import { ModelRegistry } from '../../src/agents/llm/model-registry.js';
 import { createEstimateCostUsd } from '../../src/agents/llm/pricing.js';
 import type { LLMProvider, LLMResponse } from '../../src/agents/llm/provider.js';
 import { createLogger, type Logger } from '../../src/logger.js';
 import type { UsageLedger } from '../shared/usage.js';
 import { JUDGE_ERROR_PREFIX } from './gate.js';
+import { judgeCacheKey, type JudgeVerdictCache } from './judge-cache.js';
 import { COORDINATOR, type BehaviorRating, type ExpectedBehavior, type RunRating, type ScenarioCase, type ScenarioRun } from './types.js';
 
-/** gpt-4o, as smoke and curia-deploy's eval use, reached through OpenRouter. */
+/** gpt-4o, as curia-deploy's eval uses, reached through OpenRouter. */
 export const JUDGE_MODEL = 'openai/gpt-4o';
+/** Sent on every judge call whose model accepts sampling parameters (#2078). */
+export const JUDGE_TEMPERATURE = 0;
 const RATINGS: readonly BehaviorRating[] = ['PASS', 'PARTIAL', 'MISS'];
 
 const SYSTEM_PROMPT = `You are grading one turn of an AI chief of staff (the "coordinator") against expected behaviors.
@@ -237,6 +241,18 @@ export interface Judge {
    * llm.call, so without this its spend would not appear in the run's cost.
    */
   estimateCostUsd?: (actualModel: string, usage: NonNullable<LLMResponse['usage']>) => number;
+  /**
+   * Sent as the call's temperature. Undefined for a model the registry marks as rejecting
+   * sampling parameters, so the request carries none.
+   */
+  temperature?: number;
+  /** Saved verdicts (#2078). Without one, every call goes to the model. */
+  cache?: JudgeVerdictCache;
+}
+
+/** The chat options a judge call sends: its temperature, when it has one. */
+export function judgeChatOptions(judge: Judge): { options?: Record<string, unknown> } {
+  return judge.temperature === undefined ? {} : { options: { temperature: judge.temperature } };
 }
 
 /**
@@ -272,13 +288,13 @@ export function judgeBackoffMs(errorType: string | undefined, attempt: number): 
 /**
  * The judge, called through the stack's own OpenRouter provider: the key stays in the
  * vault (#911), and the one OpenRouter credential serves both the model under test and
- * the judge. The provider passes no temperature or response_format through, so the
- * prompt asks for JSON and the reply is parsed leniently (a fenced block is unwrapped).
+ * the judge. It sends JUDGE_TEMPERATURE but no response_format, so the prompt asks for
+ * JSON and the reply is parsed leniently (a fenced block is unwrapped).
  */
 export function createJudge(
   providers: ReadonlyMap<string, LLMProvider>,
   principalName?: string,
-  options: { model?: string; logger?: Logger } = {},
+  options: { model?: string; logger?: Logger; cache?: JudgeVerdictCache } = {},
 ): Judge {
   const model = options.model ?? JUDGE_MODEL;
   const provider = providers.get('openrouter');
@@ -305,6 +321,8 @@ export function createJudge(
     model,
     ...(principalName ? { principalName } : {}),
     estimateCostUsd: (actual: string, usage: NonNullable<LLMResponse['usage']>) => estimate(actual, usage, logger),
+    ...(registry.rejectsSamplingParams(model) ? {} : { temperature: JUDGE_TEMPERATURE }),
+    ...(options.cache ? { cache: options.cache } : {}),
   };
 }
 
@@ -377,7 +395,9 @@ const JUDGE_ATTEMPTS = 3;
  *   behaviors MISS with a JUDGE_ERROR_PREFIX justification, which the gate reports as a
  *   judge failure.
  *
- * Each attempt's tokens and estimated cost go to `usage` when given.
+ * Each attempt's tokens and estimated cost go to `usage` when given. A verdict the judge's
+ * cache already holds for this exact input is returned without a call (and costs nothing);
+ * a complete verdict is saved to it. One with a judge error is not.
  */
 export async function judgeRun(
   scenario: ScenarioCase,
@@ -388,14 +408,24 @@ export async function judgeRun(
 ): Promise<Map<string, RunRating>> {
   if (behaviors.length === 0) return new Map();
 
+  const system = judgeSystemPrompt(scenario);
+  const user = formatJudgeInput(scenario, run, behaviors, judge.principalName);
+  const cacheKey = judge.cache ? judgeCacheKey({ model: judge.model, temperature: judge.temperature, system, user }) : undefined;
+  if (judge.cache && cacheKey) {
+    const cached = judge.cache.get(cacheKey);
+    // The key covers the behavior list, so an entry missing one is damaged: judge again.
+    if (cached && behaviors.every(b => cached.has(b.id))) return cached;
+  }
+
   let lastError = '';
   for (let attempt = 1; attempt <= JUDGE_ATTEMPTS; attempt++) {
     const response = await judge.provider.chat({
       model: judge.model,
       messages: [
-        { role: 'system', content: judgeSystemPrompt(scenario) },
-        { role: 'user', content: formatJudgeInput(scenario, run, behaviors, judge.principalName) },
+        { role: 'system', content: system },
+        { role: 'user', content: user },
       ],
+      ...judgeChatOptions(judge),
     });
     meterJudgeResponse(judge, response, usage);
 
@@ -404,7 +434,11 @@ export async function judgeRun(
       // A reply with no readable scores is the judge fumbling the format, which another
       // attempt usually fixes; the last attempt's ratings say why if it does not.
       const unreadable = [...ratings.values()].find(r => r.justification.startsWith(`${JUDGE_ERROR_PREFIX}: reply unparseable`));
-      if (!unreadable || attempt === JUDGE_ATTEMPTS) return ratings;
+      if (!unreadable || attempt === JUDGE_ATTEMPTS) {
+        const complete = [...ratings.values()].every(r => !r.justification.startsWith(JUDGE_ERROR_PREFIX));
+        if (judge.cache && cacheKey && complete) judge.cache.set(cacheKey, ratings);
+        return ratings;
+      }
       lastError = unreadable.justification;
       continue;
     }

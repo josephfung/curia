@@ -16,7 +16,7 @@
 import type { LLMResponse } from '../../src/agents/llm/provider.js';
 import type { UsageLedger } from '../shared/usage.js';
 import { containsSubset } from './assertions.js';
-import { extractJsonObject, JUDGE_RETRYABLE, judgeBackoffMs, meterJudgeResponse, type Judge } from './judge.js';
+import { extractJsonObject, judgeChatOptions, JUDGE_RETRYABLE, judgeBackoffMs, meterJudgeResponse, type Judge } from './judge.js';
 import { resolveRunPlaceholders } from './loader.js';
 import type { CaseResult, ContrastGroupResult, ContrastMessageSource, ScenarioCase, ScenarioRun } from './types.js';
 
@@ -165,6 +165,7 @@ async function askJudge(judge: Judge, input: string, usage: UsageLedger | undefi
     const response: LLMResponse = await judge.provider.chat({
       model: judge.model,
       messages: [{ role: 'system', content: BLIND_ID_SYSTEM_PROMPT }, { role: 'user', content: input }],
+      ...judgeChatOptions(judge),
     });
     meterJudgeResponse(judge, response, usage);
     if (response.type === 'text') return response.content;

@@ -36,6 +36,7 @@ curia.log
 pgdata/
 
 tests/scenarios/results/
+tests/scenarios/.judge-cache/
 tests/setup-wizard/results/
 
 # Claude Code local skills (managed by trimkit, not committed). Project skills that
