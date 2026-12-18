@@ -15,6 +15,7 @@ import { delegationKey } from '../../../src/agents/delegation-guard.js';
 import { AgentRegistry } from '../../../src/agents/agent-registry.js';
 import { encodeResumeToken } from '../../../src/agents/resume-token.js';
 import { TURN_GUIDANCE_FOOTER, TURN_GUIDANCE_HEADER, type TurnGuidanceKey } from '../../../src/agents/prompts/turn-guidance.js';
+import { DELEGATED_TOPIC_LINE } from '../../../src/agents/prompts/sender-line.js';
 import type { VerificationRuntime } from '../../../src/verification/index.js';
 
 // Minimal provenance block for mock LLM responses — satisfies the required field
@@ -5669,6 +5670,8 @@ describe('AgentRuntime chatWithRetry', () => {
       const systemMessages = capturedMessages.filter(m => m.role === 'system');
       const systemText = systemMessages.map(m => m.content).join('\n');
       expect(systemText).toContain('0.24');
+      // #2883: an unknown sender gets no delegated-topic line (no action on their behalf).
+      expect(systemText).not.toContain(DELEGATED_TOPIC_LINE);
 
       // The user message content must NOT contain the trust score
       const userMessages = capturedMessages.filter(m => m.role === 'user');
@@ -5787,6 +5790,66 @@ describe('AgentRuntime chatWithRetry', () => {
       const systemText = capturedMessages.filter(m => m.role === 'system').map(m => m.content).join('\n');
       expect(systemText).not.toContain('trust score');
       expect(systemText).not.toContain('risk score');
+    });
+
+    // #2883: in the always-on security block, the delegated-topic wording made the principal's own
+    // "yes, move it" read as needing another check (case 50b). Only a known or trusted contact's
+    // turn carries it.
+    it.each([
+      { who: 'known contact', systemRole: null, tier: 'known' as const, expected: true },
+      { who: 'principal', systemRole: 'principal' as const, tier: 'principal' as const, expected: false },
+    ])('delegated-topic line on a $who turn: $expected', async ({ systemRole, tier, expected }) => {
+      const logger = createLogger('error');
+      const bus = new EventBus(logger);
+
+      let capturedMessages: import('../../../src/agents/llm/provider.js').Message[] = [];
+      const provider: LLMProvider = {
+        id: 'mock',
+        chat: vi.fn(async ({ messages }) => {
+          capturedMessages = messages;
+          return { type: 'text' as const, content: 'OK', usage: { inputTokens: 10, outputTokens: 2, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 }, provenance: MOCK_PROVENANCE };
+        }),
+      };
+      bus.subscribe('agent.response', 'dispatch', () => {});
+      const runtime = new AgentRuntime({
+        agentId: 'coordinator',
+        systemPrompt: 'You are helpful.',
+        provider,
+        resolvedModel: "mock-model",
+        bus,
+        logger,
+      });
+      runtime.register();
+
+      const senderContext: import('../../../src/contacts/types.js').SenderContext = {
+        resolved: true,
+        contactId: 'contact-trust-line',
+        displayName: 'Owen Known',
+        role: null,
+        systemRole,
+        tier,
+        kind: 'person' as const,
+        verified: true,
+        kgNodeId: null,
+        knowledgeSummary: '',
+        authorization: null,
+        contactConfidence: 1,
+      };
+      const task = createAgentTask({
+        agentId: 'coordinator',
+        conversationId: 'conv-trust-principal',
+        channelId: 'email',
+        senderId: 'avery@example.com',
+        content: 'Yes, move it to next week.',
+        senderContext,
+        messageTrustScore: 0.92,
+        parentEventId: 'inbound-trust-principal',
+      });
+      await bus.publish('dispatch', task);
+
+      const systemText = capturedMessages.filter(m => m.role === 'system').map(m => m.content).join('\n');
+      expect(systemText).toContain('Message trust score: 0.92');
+      expect(systemText.includes(DELEGATED_TOPIC_LINE)).toBe(expected);
     });
   });
 
