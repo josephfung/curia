@@ -35,6 +35,7 @@ import { NO_MATCHING_TOOL_NEXT_STEP_LINES, WEB_FETCH_NOT_FOUND_LINES } from '../
 import { LATE_WAKE_FRAMING, LATE_WAKE_KNOWN_TIER_AUTHORIZATION } from '../../../../src/agents/prompts/late-wake-sender.js';
 import {
   BLOCKED_TIER_AUTHORIZATION,
+  DELEGATED_TOPIC_LINE,
   UNAUTHENTICATED_PRINCIPAL_LINE,
   UNKNOWN_TIER_AUTHORIZATION,
 } from '../../../../src/agents/prompts/sender-line.js';
@@ -295,6 +296,7 @@ describe('prompt-exfiltration markers cover the moved guidance', () => {
     ['blocked-tier authorization (#2811)', BLOCKED_TIER_AUTHORIZATION],
     ['unknown-tier authorization (#2811)', UNKNOWN_TIER_AUTHORIZATION],
     ['unauthenticated-principal line (#2811)', UNAUTHENTICATED_PRINCIPAL_LINE],
+    ['delegated-topic line (#2883)', DELEGATED_TOPIC_LINE],
   ];
 
   it.each(sources)('%s is a marker source', (_name, text) => {
