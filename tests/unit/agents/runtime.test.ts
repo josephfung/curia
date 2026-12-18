@@ -5796,10 +5796,12 @@ describe('AgentRuntime chatWithRetry', () => {
     // "yes, move it" read as needing another check (case 50b). Only a known or trusted contact's
     // turn carries it.
     it.each([
-      { who: 'known contact', systemRole: null, tier: 'known' as const, expected: true },
-      { who: 'trusted contact', systemRole: null, tier: 'trusted' as const, expected: true },
-      { who: 'principal', systemRole: 'principal' as const, tier: 'principal' as const, expected: false },
-    ])('delegated-topic line on a $who turn: $expected', async ({ systemRole, tier, expected }) => {
+      { who: 'known contact', systemRole: null, tier: 'known' as const, senderVerified: true, expected: true },
+      { who: 'trusted contact', systemRole: null, tier: 'trusted' as const, senderVerified: true, expected: true },
+      { who: 'principal', systemRole: 'principal' as const, tier: 'principal' as const, senderVerified: true, expected: false },
+      { who: 'known contact whose email failed authentication', systemRole: null, tier: 'known' as const, senderVerified: false, expected: false },
+      { who: 'known contact whose email has no authentication result', systemRole: null, tier: 'known' as const, senderVerified: undefined, expected: false },
+    ])('delegated-topic line on a $who turn: $expected', async ({ systemRole, tier, senderVerified, expected }) => {
       const logger = createLogger('error');
       const bus = new EventBus(logger);
 
@@ -5844,7 +5846,7 @@ describe('AgentRuntime chatWithRetry', () => {
         content: 'Yes, move it to next week.',
         senderContext,
         messageTrustScore: 0.92,
-        metadata: { risk_score: 0.6 },
+        metadata: { risk_score: 0.6, ...(senderVerified === undefined ? {} : { senderVerified }) },
         parentEventId: 'inbound-trust-principal',
       });
       await bus.publish('dispatch', task);

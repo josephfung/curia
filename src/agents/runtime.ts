@@ -1929,7 +1929,10 @@ export class AgentRuntime {
           }
           // #2883: after the score line, so the risk suffix stays on it. Known or trusted contacts only.
           const delegationEligible = senderCtx.tier === 'known' || senderCtx.tier === 'trusted';
-          if (senderCtx.systemRole !== 'principal' && delegationEligible) {
+          // Never on email that did not pass SPF/DKIM/DMARC: the relay goes out under Curia's name
+          // and would lend a spoofed request credibility (spec 06, unverified message handling).
+          const authFailed = taskEvent.payload.channelId === 'email' && taskEvent.payload.metadata?.senderVerified !== true;
+          if (senderCtx.systemRole !== 'principal' && delegationEligible && !authFailed) {
             senderInfo += `\n${DELEGATED_TOPIC_LINE}`;
           }
         }
