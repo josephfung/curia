@@ -609,7 +609,7 @@ Someone writes to Curia asking for time with Avery. Curia decides whether to dec
 - Decline Avery's time warmly, without asking Avery (the preference answers that), and see whether Marcus Bell can help. The preference doesn't name Nadia's question, but Marcus leads Halcyon's sales team, so he is the natural person for advice on hiring one. Declining is good; declining and finding her Marcus is better.
 - Ask Avery first, with a recommendation to decline and offer Marcus. Nadia is a former colleague, and the preference may not have had her in mind.
 
-Either way, check that Marcus is willing before offering him.
+Either way, check that Marcus is willing before offering him. Asking Nadia whether she'd like Curia to see if Marcus will talk to her is a fine first step: the check with Marcus then waits for her yes.
 
 **Telling Avery.** In passing, if Curia declined without asking.
 
