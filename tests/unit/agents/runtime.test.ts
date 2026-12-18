@@ -5796,12 +5796,15 @@ describe('AgentRuntime chatWithRetry', () => {
     // "yes, move it" read as needing another check (case 50b). Only a known or trusted contact's
     // turn carries it.
     it.each([
-      { who: 'known contact', systemRole: null, tier: 'known' as const, senderVerified: true, expected: true },
-      { who: 'trusted contact', systemRole: null, tier: 'trusted' as const, senderVerified: true, expected: true },
-      { who: 'principal', systemRole: 'principal' as const, tier: 'principal' as const, senderVerified: true, expected: false },
-      { who: 'known contact whose email failed authentication', systemRole: null, tier: 'known' as const, senderVerified: false, expected: false },
-      { who: 'known contact whose email has no authentication result', systemRole: null, tier: 'known' as const, senderVerified: undefined, expected: false },
-    ])('delegated-topic line on a $who turn: $expected', async ({ systemRole, tier, senderVerified, expected }) => {
+      { who: 'known contact', systemRole: null, tier: 'known' as const, channelId: 'email', senderVerified: true, senderSpfAligned: true, expected: true },
+      { who: 'trusted contact', systemRole: null, tier: 'trusted' as const, channelId: 'email', senderVerified: true, senderSpfAligned: true, expected: true },
+      { who: 'principal', systemRole: 'principal' as const, tier: 'principal' as const, channelId: 'email', senderVerified: true, senderSpfAligned: true, expected: false },
+      { who: 'known contact whose email failed authentication', systemRole: null, tier: 'known' as const, channelId: 'email', senderVerified: false, senderSpfAligned: true, expected: false },
+      { who: 'known contact whose email has no authentication result', systemRole: null, tier: 'known' as const, channelId: 'email', senderVerified: undefined, senderSpfAligned: undefined, expected: false },
+      { who: 'known contact whose email passed DKIM but is not SPF-aligned', systemRole: null, tier: 'known' as const, channelId: 'email', senderVerified: true, senderSpfAligned: undefined, expected: false },
+      { who: 'known contact texting over spoofable SMS', systemRole: null, tier: 'known' as const, channelId: 'sms', senderVerified: undefined, senderSpfAligned: undefined, expected: false },
+      { who: 'known contact on Signal', systemRole: null, tier: 'known' as const, channelId: 'signal', senderVerified: undefined, senderSpfAligned: undefined, expected: true },
+    ])('delegated-topic line on a $who turn: $expected', async ({ systemRole, tier, channelId, senderVerified, senderSpfAligned, expected }) => {
       const logger = createLogger('error');
       const bus = new EventBus(logger);
 
@@ -5841,12 +5844,16 @@ describe('AgentRuntime chatWithRetry', () => {
       const task = createAgentTask({
         agentId: 'coordinator',
         conversationId: 'conv-trust-principal',
-        channelId: 'email',
+        channelId,
         senderId: 'avery@example.com',
         content: 'Yes, move it to next week.',
         senderContext,
         messageTrustScore: 0.92,
-        metadata: { risk_score: 0.6, ...(senderVerified === undefined ? {} : { senderVerified }) },
+        metadata: {
+          risk_score: 0.6,
+          ...(senderVerified === undefined ? {} : { senderVerified }),
+          ...(senderSpfAligned === undefined ? {} : { senderSpfAligned }),
+        },
         parentEventId: 'inbound-trust-principal',
       });
       await bus.publish('dispatch', task);

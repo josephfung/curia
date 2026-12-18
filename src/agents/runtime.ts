@@ -59,6 +59,7 @@ import { sanitizeOutput } from '../skills/sanitize.js';
 import { prepareAgentResponseContent } from '../dispatch/no-reply.js';
 import { splitRelayNote } from './principal-note.js';
 import { stripOutboundContextPreamble } from '../dispatch/outbound-context.js';
+import { inboundSenderAuthenticated } from '../dispatch/outbound-entry-access.js';
 import { parseTurnGuidanceKeys, renderTurnGuidance, verificationCodeReceivedLines } from './prompts/turn-guidance.js';
 import { turnLengthReminder } from '../identity/length.js';
 import { plainTextForChannel } from '../format/plain-chat-text.js';
@@ -1931,7 +1932,7 @@ export class AgentRuntime {
           const delegationEligible = senderCtx.tier === 'known' || senderCtx.tier === 'trusted';
           // Never on email that did not pass SPF/DKIM/DMARC: the relay goes out under Curia's name
           // and would lend a spoofed request credibility (spec 06, unverified message handling).
-          const authFailed = taskEvent.payload.channelId === 'email' && taskEvent.payload.metadata?.senderVerified !== true;
+          const authFailed = !inboundSenderAuthenticated(taskEvent.payload.channelId, taskEvent.payload.metadata);
           if (senderCtx.systemRole !== 'principal' && delegationEligible && !authFailed) {
             senderInfo += `\n${DELEGATED_TOPIC_LINE}`;
           }
