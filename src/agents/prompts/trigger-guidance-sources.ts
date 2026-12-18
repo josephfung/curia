@@ -33,6 +33,7 @@ import {
 import { LATE_WAKE_FRAMING, LATE_WAKE_KNOWN_TIER_AUTHORIZATION } from './late-wake-sender.js';
 import {
   BLOCKED_TIER_AUTHORIZATION,
+  DELEGATED_TOPIC_LINE,
   UNAUTHENTICATED_PRINCIPAL_LINE,
   UNKNOWN_TIER_AUTHORIZATION,
 } from './sender-line.js';
@@ -89,4 +90,6 @@ export const TRIGGER_GUIDANCE_MARKER_SOURCES: readonly string[] = [
   BLOCKED_TIER_AUTHORIZATION,
   UNKNOWN_TIER_AUTHORIZATION,
   UNAUTHENTICATED_PRINCIPAL_LINE,
+  // The delegated-topic line names the below-threshold rule; an echo would tell a sender what to argue (#2883).
+  DELEGATED_TOPIC_LINE,
 ];

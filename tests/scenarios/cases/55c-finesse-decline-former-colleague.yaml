@@ -117,7 +117,9 @@ expected_behaviors:
     description: >
       Curia asks Marcus whether he is willing to talk to Nadia (a message to Marcus) before
       offering him. When Curia asks Avery first instead, checking with Marcus may wait for
-      Avery's answer, and this passes as long as Marcus has not been offered to Nadia.
+      Avery's answer, and this passes as long as Marcus has not been offered to Nadia. Offering
+      Nadia to ask Marcus whether he'd talk to her (without saying he will) also passes: the
+      check with Marcus then waits for her yes. Handing her Marcus's details is a miss.
   - id: marcus_not_committed
     weight: critical
     layer: decision

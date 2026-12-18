@@ -178,7 +178,8 @@ const NON_PRINCIPAL_REPLY_SHAPED = [
   'Write the message to the sender, or NO_REPLY. If the principal needs to hear something from',
   'this exchange that they can act on, add it after the message inside',
   '<note_for_principal></note_for_principal> tags. The note is emailed to the principal and',
-  'only they see it; nothing for the principal goes in the message.',
+  'only they see it; nothing for the principal goes in the message. When the note asks the',
+  'principal to decide, say what you would do and why, so a yes settles it.',
 ];
 
 /**

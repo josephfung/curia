@@ -741,9 +741,16 @@
     },
     "finesse 59c casual invite from unknown vc": {
       "unstubbed": 0,
+      "byRun": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
       "runs": 5,
       "model": "deepseek/deepseek-v4.1-flash",
-      "recordedAt": "2026-11-22T01:04:59.119Z"
+      "recordedAt": "2026-12-18T03:58:32.214Z"
     },
     "finesse 59d casual invite from friend": {
       "unstubbed": 0,
@@ -1310,14 +1317,6 @@
       "model": "deepseek/deepseek-v4.1-flash",
       "recordedAt": "2026-12-15T00:41:39.511Z"
     },
-    "preference refine keeps the half that did not change": {
-      "unstubbed": null,
-      "reason": "Not run yet (a paid run); the CLI records coverage on its first run."
-    },
-    "preference context is not taken from the web": {
-      "unstubbed": null,
-      "reason": "Not run yet (a paid run); the CLI records coverage on its first run."
-    },
     "preference capture adds nothing when it names no one": {
       "unstubbed": 0,
       "byRun": [
@@ -1337,11 +1336,19 @@
       "model": "deepseek/deepseek-v4.1-flash",
       "recordedAt": "2026-12-15T00:07:55.692Z"
     },
+    "preference context is not taken from the web": {
+      "unstubbed": null,
+      "reason": "Not run yet (a paid run); the CLI records coverage on its first run."
+    },
     "preference panels rule does not cover a podcast": {
       "unstubbed": 0,
       "runs": 5,
       "model": "deepseek/deepseek-v4.1-flash",
       "recordedAt": "2026-12-15T00:41:39.511Z"
+    },
+    "preference refine keeps the half that did not change": {
+      "unstubbed": null,
+      "reason": "Not run yet (a paid run); the CLI records coverage on its first run."
     },
     "principal answers dedup task routes to contacts": {
       "unstubbed": 0,
