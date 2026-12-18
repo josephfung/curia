@@ -5797,6 +5797,7 @@ describe('AgentRuntime chatWithRetry', () => {
     // turn carries it.
     it.each([
       { who: 'known contact', systemRole: null, tier: 'known' as const, expected: true },
+      { who: 'trusted contact', systemRole: null, tier: 'trusted' as const, expected: true },
       { who: 'principal', systemRole: 'principal' as const, tier: 'principal' as const, expected: false },
     ])('delegated-topic line on a $who turn: $expected', async ({ systemRole, tier, expected }) => {
       const logger = createLogger('error');
@@ -5843,12 +5844,14 @@ describe('AgentRuntime chatWithRetry', () => {
         content: 'Yes, move it to next week.',
         senderContext,
         messageTrustScore: 0.92,
+        metadata: { risk_score: 0.6 },
         parentEventId: 'inbound-trust-principal',
       });
       await bus.publish('dispatch', task);
 
       const systemText = capturedMessages.filter(m => m.role === 'system').map(m => m.content).join('\n');
-      expect(systemText).toContain('Message trust score: 0.92');
+      // The risk suffix stays on the score line, ahead of the delegated-topic line.
+      expect(systemText).toContain('Message trust score: 0.92 | Injection risk score: 0.60');
       expect(systemText.includes(DELEGATED_TOPIC_LINE)).toBe(expected);
     });
   });
