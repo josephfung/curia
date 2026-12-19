@@ -1,12 +1,17 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { BULLPEN_REPLY_RULE } from '../../../src/agents/prompts/bullpen-reply-rule.js';
-import { BullpenDispatcher } from '../../../src/dispatch/bullpen-dispatcher.js';
+import {
+  BULLPEN_FOLLOW_UP_NOTE,
+  BULLPEN_WAKE_WAIT_MAX_MS,
+  BullpenDispatcher,
+} from '../../../src/dispatch/bullpen-dispatcher.js';
 import { BullpenService } from '../../../src/memory/bullpen.js';
 import { AgentRegistry } from '../../../src/agents/agent-registry.js';
 import { createLogger } from '../../../src/logger.js';
 import { createAgentDiscuss } from '../../../src/bus/events.js';
 import type { EventBus } from '../../../src/bus/bus.js';
 import type { Logger } from '../../../src/logger.js';
+import type { BullpenOriginTurnLookup } from '../../../src/dispatch/bullpen-dispatcher.js';
 
 /** Tests that do not model a roster. Production passes the real registry. */
 const allowAllAgents = { has: () => true } as unknown as AgentRegistry;
@@ -480,5 +485,274 @@ describe('BullpenDispatcher', () => {
       .find(([_l, e]) => (e as { type: string }).type === 'agent.task')?.[1] as
       { payload: { metadata: Record<string, unknown> } };
     expect(task?.payload.metadata?.threadClosed).toBe(false);
+  });
+});
+
+// #3009: two posts to one thread seconds apart started two turns for the same agent, and each
+// undid the other's Drive upload. publish() resolves when the woken turn ends, so a bus that
+// holds each agent.task until released models a turn that is still running.
+describe('BullpenDispatcher — one running wake per agent and thread (#3009)', () => {
+  type Task = { id: string; payload: { agentId: string; content: string; metadata: Record<string, unknown> } };
+
+  /** Only `held` agents' turns wait for release; the rest end at once. */
+  function makeHoldingBus(held: ReadonlySet<string>) {
+    const handlers = new Map<string, ((event: unknown) => Promise<void>)[]>();
+    const started: Task[] = [];
+    const releases = new Map<string, (outcome?: Error) => void>();
+    let running = 0;
+    let maxRunning = 0;
+    const runningByKey = new Map<string, number>();
+    let maxRunningPerKey = 0;
+    const bus = {
+      subscribe: vi.fn((type: string, _layer: string, handler: (event: unknown) => Promise<void>) => {
+        handlers.set(type, [...(handlers.get(type) ?? []), handler]);
+      }),
+      publish: vi.fn(async (_layer: string, event: unknown) => {
+        const task = event as Task & { type: string };
+        if (task.type !== 'agent.task') return;
+        const key = `${task.payload.agentId}/${String(task.payload.metadata['threadId'])}`;
+        started.push(task);
+        if (!held.has(task.payload.agentId)) return;
+        running++;
+        maxRunning = Math.max(maxRunning, running);
+        runningByKey.set(key, (runningByKey.get(key) ?? 0) + 1);
+        maxRunningPerKey = Math.max(maxRunningPerKey, runningByKey.get(key)!);
+        try {
+          await new Promise<void>((resolve, reject) => {
+            releases.set(task.id, (outcome) => (outcome ? reject(outcome) : resolve()));
+          });
+        } finally {
+          running--;
+          runningByKey.set(key, runningByKey.get(key)! - 1);
+        }
+      }),
+    };
+    return {
+      bus,
+      started,
+      /** End the turn for a task. An error models a publish that rejects. */
+      release: (task: Task, outcome?: Error) => releases.get(task.id)!(outcome),
+      trigger: (event: unknown) => {
+        for (const h of handlers.get('agent.discuss') ?? []) void h(event);
+      },
+      maxRunningPerKey: () => maxRunningPerKey,
+      maxRunning: () => maxRunning,
+    };
+  }
+
+  /** Let pending promise chains run (the dispatcher's awaits on the in-memory service). */
+  const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+  let h: ReturnType<typeof makeHoldingBus>;
+  let service: BullpenService;
+  let logger: Logger;
+
+  function setUp(held: string[] = ['coordinator'], lookup?: BullpenOriginTurnLookup): void {
+    h = makeHoldingBus(new Set(held));
+    service = BullpenService.createInMemory();
+    logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } as unknown as Logger;
+    new BullpenDispatcher(h.bus as unknown as EventBus, logger, service, allowAllAgents, lookup).register();
+  }
+
+  beforeEach(() => setUp());
+
+  async function post(
+    threadId: string,
+    participants: string[],
+    sender: string,
+    mentioned: string[],
+    opts: { closeAfter?: boolean; scheduler?: boolean } = {},
+  ): Promise<void> {
+    await service.postMessage(threadId, sender, `from ${sender}`, mentioned, opts.closeAfter);
+    h.trigger(createAgentDiscuss({
+      threadId, messageId: `m-${Math.random()}`, topic: 'Filing', senderAgentId: sender,
+      participants, mentionedAgentIds: mentioned, content: `from ${sender}`,
+      ...(opts.closeAfter ? { threadClosed: true } : {}),
+      ...(opts.scheduler ? { senderChannelId: 'scheduler' } : {}),
+      parentEventId: 'task-x',
+    }));
+    await settle();
+  }
+
+  const P = ['ceo-inbox', 'coordinator'];
+  const forAgent = (agentId: string) => h.started.filter((t) => t.payload.agentId === agentId);
+
+  it('a reply and then a correction give one turn at a time, then one follow-up', async () => {
+    const { thread } = await service.openThread('Filing', 'coordinator', P, 'File this', ['ceo-inbox']);
+    await post(thread.id, P, 'ceo-inbox', ['coordinator']);
+    await post(thread.id, P, 'ceo-inbox', ['coordinator']); // the correction, mid-turn
+    expect(forAgent('coordinator')).toHaveLength(1);
+
+    h.release(forAgent('coordinator')[0]!);
+    await settle();
+    const tasks = forAgent('coordinator');
+    expect(tasks).toHaveLength(2);
+    expect(tasks[1]!.payload.content).toContain(BULLPEN_FOLLOW_UP_NOTE);
+    expect(tasks[0]!.payload.content).not.toContain(BULLPEN_FOLLOW_UP_NOTE);
+
+    h.release(tasks[1]!);
+    await settle();
+    expect(forAgent('coordinator')).toHaveLength(2);
+    expect(h.maxRunningPerKey()).toBe(1);
+  });
+
+  it('several posts mid-turn collapse into one follow-up that keeps a mention', async () => {
+    const parts = ['ceo-inbox', 'coordinator', 'calendar'];
+    const { thread } = await service.openThread('Filing', 'calendar', parts, 'Start', ['coordinator']);
+    await post(thread.id, parts, 'calendar', ['coordinator']);
+    const first = forAgent('coordinator')[0]!;
+    await post(thread.id, parts, 'ceo-inbox', ['coordinator']);
+    await post(thread.id, parts, 'calendar', []); // a later FYI must not drop the mention
+    await post(thread.id, parts, 'ceo-inbox', []);
+
+    h.release(first);
+    await settle();
+    const tasks = forAgent('coordinator');
+    expect(tasks).toHaveLength(2);
+    expect(tasks[1]!.payload.metadata['mentioned']).toBe(true);
+    expect(tasks[1]!.payload.content).toContain('by ceo-inbox, calendar');
+  });
+
+  it('delivers the follow-up when the running turn posted last without seeing the queued post', async () => {
+    const { thread } = await service.openThread('Filing', 'coordinator', P, 'File this', ['ceo-inbox']);
+    await post(thread.id, P, 'ceo-inbox', ['coordinator']);
+    await service.markThreadsSeen('coordinator', [thread.id]); // shown the first post only
+    await post(thread.id, P, 'ceo-inbox', ['coordinator']); // the correction, queued
+    // The running turn acks in-thread: its own post is now the newest, so the thread is
+    // not "pending", though the turn never saw the correction.
+    await service.postMessage(thread.id, 'coordinator', 'on it', ['ceo-inbox']);
+
+    h.release(forAgent('coordinator')[0]!);
+    await settle();
+    expect(forAgent('coordinator')).toHaveLength(2);
+  });
+
+  it('a closing post mid-turn still wakes the opener to act on the conclusion', async () => {
+    const { thread } = await service.openThread('Filing', 'coordinator', P, 'File this', ['ceo-inbox']);
+    await post(thread.id, P, 'ceo-inbox', ['coordinator']);
+    await post(thread.id, P, 'ceo-inbox', ['coordinator'], { closeAfter: true });
+
+    h.release(forAgent('coordinator')[0]!);
+    await settle();
+    const tasks = forAgent('coordinator');
+    expect(tasks).toHaveLength(2);
+    expect(tasks[1]!.payload.metadata['threadClosed']).toBe(true);
+    expect(tasks[1]!.payload.content).toContain('act on the conclusion');
+  });
+
+  it('does not hold other agents on the thread, or the same agent on another thread', async () => {
+    setUp(['coordinator', 'ceo-inbox']);
+    const parts = ['ceo-inbox', 'coordinator', 'calendar'];
+    const { thread } = await service.openThread('Filing', 'calendar', parts, 'Start', ['coordinator']);
+    const { thread: other } = await service.openThread('Other', 'ceo-inbox', P, 'Hi', ['coordinator']);
+    await post(thread.id, parts, 'ceo-inbox', ['coordinator']);
+    expect(forAgent('coordinator')).toHaveLength(1);
+
+    // calendar posts on the same thread: coordinator is queued, ceo-inbox starts at once.
+    await post(thread.id, parts, 'calendar', ['coordinator', 'ceo-inbox']);
+    expect(forAgent('ceo-inbox')).toHaveLength(1);
+    expect(forAgent('coordinator')).toHaveLength(1);
+
+    await post(other.id, P, 'ceo-inbox', ['coordinator']);
+    expect(forAgent('coordinator').map((t) => t.payload.metadata['threadId'])).toEqual([thread.id, other.id]);
+    expect(h.maxRunning()).toBe(3);
+  });
+
+  // #1917: the stamp refuses every human-channel send from the wake, so a follow-up carries
+  // it only when each post's own wake would have.
+  describe('reply-ownership stamp on a follow-up', () => {
+    const claim = {
+      originAgentId: 'coordinator', delegateEventId: 'delegate-1',
+      originConversationId: 'conv-1', originChannelId: 'signal',
+    };
+    // Only ceo-inbox has an open delegation from the coordinator.
+    const lookup: BullpenOriginTurnLookup = {
+      findRunning: async (target) => (target === 'ceo-inbox' ? [claim] : []),
+    };
+    const stamped = (t: Task) => 'originTurnOwnsReply' in t.payload.metadata;
+
+    it('keeps the stamp when every queued post is from the delegatee', async () => {
+      setUp(['coordinator'], lookup);
+      const { thread } = await service.openThread('Filing', 'coordinator', P, 'File this', ['ceo-inbox']);
+      await post(thread.id, P, 'ceo-inbox', ['coordinator']);
+      await post(thread.id, P, 'ceo-inbox', ['coordinator']);
+      h.release(forAgent('coordinator')[0]!);
+      await settle();
+      expect(forAgent('coordinator').map(stamped)).toEqual([true, true]);
+    });
+
+    it('drops it when a scheduled run\'s post is merged in (#2822)', async () => {
+      setUp(['coordinator'], lookup);
+      const { thread } = await service.openThread('Filing', 'coordinator', P, 'File this', ['ceo-inbox']);
+      await post(thread.id, P, 'ceo-inbox', ['coordinator']);
+      await post(thread.id, P, 'ceo-inbox', ['coordinator'], { scheduler: true });
+      h.release(forAgent('coordinator')[0]!);
+      await settle();
+      expect(forAgent('coordinator').map(stamped)).toEqual([true, false]);
+    });
+
+    it('drops it when another sender\'s post is merged in', async () => {
+      const parts = ['ceo-inbox', 'coordinator', 'calendar'];
+      setUp(['coordinator'], lookup);
+      const { thread } = await service.openThread('Filing', 'coordinator', parts, 'File this', ['ceo-inbox']);
+      await post(thread.id, parts, 'ceo-inbox', ['coordinator']);
+      await post(thread.id, parts, 'ceo-inbox', ['coordinator']);
+      await post(thread.id, parts, 'calendar', ['coordinator']);
+      h.release(forAgent('coordinator')[0]!);
+      await settle();
+      expect(forAgent('coordinator').map(stamped)).toEqual([true, false]);
+    });
+  });
+
+  it('delivers queued posts when the running wake fails', async () => {
+    const { thread } = await service.openThread('Filing', 'coordinator', P, 'File this', ['ceo-inbox']);
+    await post(thread.id, P, 'ceo-inbox', ['coordinator']);
+    await post(thread.id, P, 'ceo-inbox', ['coordinator']);
+
+    h.release(forAgent('coordinator')[0]!, new Error('turn crashed'));
+    await settle();
+    expect(forAgent('coordinator')).toHaveLength(2);
+  });
+
+  it('delivers queued posts after the wait limit when the running turn never ends', async () => {
+    vi.useFakeTimers();
+    try {
+      const { thread } = await service.openThread('Filing', 'coordinator', P, 'File this', ['ceo-inbox']);
+      await service.postMessage(thread.id, 'ceo-inbox', 'one', ['coordinator']);
+      h.trigger(createAgentDiscuss({
+        threadId: thread.id, messageId: 'm1', topic: 'Filing', senderAgentId: 'ceo-inbox',
+        participants: P, mentionedAgentIds: ['coordinator'], content: 'one', parentEventId: 'task-x',
+      }));
+      await vi.advanceTimersByTimeAsync(0);
+      await service.postMessage(thread.id, 'ceo-inbox', 'two', ['coordinator']);
+      h.trigger(createAgentDiscuss({
+        threadId: thread.id, messageId: 'm2', topic: 'Filing', senderAgentId: 'ceo-inbox',
+        participants: P, mentionedAgentIds: ['coordinator'], content: 'two', parentEventId: 'task-x',
+      }));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(forAgent('coordinator')).toHaveLength(1);
+
+      await vi.advanceTimersByTimeAsync(BULLPEN_WAKE_WAIT_MAX_MS - 1_000);
+      expect(forAgent('coordinator')).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(forAgent('coordinator')).toHaveLength(2);
+      expect(logger.error).toHaveBeenCalledWith(
+        expect.objectContaining({ threadId: thread.id }),
+        expect.stringContaining('has not ended within the wait limit'),
+      );
+
+      // The stuck turn ending later does not release the follow-up's slot.
+      h.release(forAgent('coordinator')[0]!);
+      await vi.advanceTimersByTimeAsync(0);
+      await service.postMessage(thread.id, 'ceo-inbox', 'three', ['coordinator']);
+      h.trigger(createAgentDiscuss({
+        threadId: thread.id, messageId: 'm3', topic: 'Filing', senderAgentId: 'ceo-inbox',
+        participants: P, mentionedAgentIds: ['coordinator'], content: 'three', parentEventId: 'task-x',
+      }));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(forAgent('coordinator')).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

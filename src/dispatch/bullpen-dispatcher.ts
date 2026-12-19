@@ -4,6 +4,7 @@ import { createAgentTask } from '../bus/events.js';
 import { SERVES_TASK_ID_KEY } from '../db/task-refs.js';
 import type { AgentRegistry } from '../agents/agent-registry.js';
 import type { Logger } from '../logger.js';
+import type { TaskOriginator } from '../contacts/types.js';
 import { BULLPEN_PENDING_WINDOW_MINUTES, type BullpenService } from '../memory/bullpen.js';
 import { BULLPEN_REPLY_RULE } from '../agents/prompts/bullpen-reply-rule.js';
 import { THREAD_CREATOR_AGENT_ID_KEY } from './delegation-hint.js';
@@ -26,7 +27,61 @@ export interface BullpenOriginTurnLookup {
   ): Promise<readonly RunningOriginTurnHit[]>;
 }
 
+/**
+ * How long posts queued behind a running wake wait for it to end. After this they are
+ * delivered anyway, overlapping a turn that never ended (ADR-053 §6 waits as long). (#3009)
+ */
+export const BULLPEN_WAKE_WAIT_MAX_MS = 20 * 60_000;
+
+/** Shown on a follow-up wake. The turn it waited for may have seen the posts on a refreshed model call. */
+export const BULLPEN_FOLLOW_UP_NOTE =
+  'More posts arrived on this thread while your previous turn on it was running. That turn may '
+  + 'already have acted on them: check what it did before acting, and do not repeat what it completed.';
+
+type ThreadRecord = NonNullable<Awaited<ReturnType<BullpenService['getThread']>>>;
+
+/** One wake for one participant of one thread. */
+interface ParticipantWake {
+  agentId: string;
+  threadId: string;
+  threadRecord: ThreadRecord;
+  /** Senders of the posts this wake covers, oldest first. */
+  senderAgentIds: readonly string[];
+  mentioned: boolean;
+  threadClosed: boolean;
+  originator: TaskOriginator | undefined;
+  owner: OriginTurnOwnsReply | undefined;
+  parentEventId: string;
+  followUp: boolean;
+}
+
+/** Posts that arrived while a wake for the same agent and thread was running, merged. */
+interface QueuedPosts {
+  threadRecord: ThreadRecord;
+  senderAgentIds: string[];
+  /** A scheduled run's post is never awaited by an origin turn, so it blocks the stamp (#2822). */
+  hasSchedulerPost: boolean;
+  mentioned: boolean;
+  threadClosed: boolean;
+  originator: TaskOriginator | undefined;
+  parentEventId: string;
+  postCount: number;
+}
+
+interface RunningWake {
+  startedAt: number;
+  queued?: QueuedPosts;
+  failOpenTimer?: ReturnType<typeof setTimeout>;
+}
+
 export class BullpenDispatcher {
+  /**
+   * One running wake per (agent, thread) (#3009). Two posts seconds apart used to start two
+   * turns on the same work, and each undid the other's. Posts arriving meanwhile are merged
+   * into one follow-up wake when it ends. In-process only, like turn lanes (ADR-053).
+   */
+  private runningWakes = new Map<string, RunningWake>();
+
   constructor(
     private bus: EventBus,
     private logger: Logger,
@@ -102,8 +157,9 @@ export class BullpenDispatcher {
       return;
     }
 
-    const { topic, participants } = threadRecord.thread;
+    const { participants } = threadRecord.thread;
     const threadClosed = event.payload.threadClosed === true;
+    const fromScheduler = event.payload.senderChannelId === 'scheduler';
 
     // Prefer the originator from the discuss event (fast path — already in memory).
     // Fall back to the originator stored on the thread at creation time: this covers
@@ -118,11 +174,12 @@ export class BullpenDispatcher {
     const otherParticipants = participants.filter((id) => id !== senderAgentId);
     // A scheduled run is never the turn a running delegation is waiting on, so its post
     // (a relay to the principal, say) must not be suppressed by one (#2822).
-    const owners = event.payload.senderChannelId === 'scheduler'
+    const owners = fromScheduler
       ? new Map<string, OriginTurnOwnsReply>()
       : await this.originTurnsStillOpen(threadId, senderAgentId, otherParticipants);
 
     let dispatched = 0;
+    let queued = 0;
     let skippedUnregistered = 0;
     for (const agentId of otherParticipants) {
       // A name the registry does not contain must not count as a successful
@@ -137,91 +194,264 @@ export class BullpenDispatcher {
       }
 
       const isMentioned = mentionedAgentIds.includes(agentId);
-      const shouldAct = isMentioned;
-      const owner = owners.get(agentId);
-      const content = (threadClosed
-        ? shouldAct
-          ? `Final message in Bullpen thread "${topic}" (thread_id: ${threadId}) from ${senderAgentId} — the thread is now closed. Call bullpen-read to read the full history, act on the conclusion (do not reply in-thread).`
-          : `FYI: Final message in Bullpen thread "${topic}" (thread_id: ${threadId}) from ${senderAgentId}. Call bullpen-read to read the full history if needed, but do not reply in-thread.`
-        : shouldAct
-          ? `You've been mentioned in Bullpen thread "${topic}" (thread_id: ${threadId}) by ${senderAgentId}. Review the injected thread context and reply with bullpen-reply.`
-          : `FYI: New activity in Bullpen thread "${topic}" (thread_id: ${threadId}) from ${senderAgentId}. No response required, but reply if you have something to add.`)
-        + (owner
-          ? ' The turn that delegated this work is still open and will answer the principal. Do not send them a confirmation.'
-          : '')
-        // An open thread may be replied to, so the wake carries the reply rule (#1959). A
-        // closed thread takes no reply, and acting on its conclusion may rightly mean a send.
-        + (threadClosed ? '' : `\n\n${BULLPEN_REPLY_RULE}`);
-
-      const servedTaskId = await this.taskIdSafeToCarry(agentId, threadId, threadRecord.thread.taskId);
-
-      try {
-        const task = createAgentTask({
-          agentId,
-          // threadId as conversationId scopes working memory to this thread,
-          // so agents accumulate context across multiple activations in the same discussion.
-          conversationId: threadId,
-          channelId: 'bullpen',
-          senderId: senderAgentId,
-          content,
-          metadata: {
-            taskOrigin: 'bullpen',
-            threadId,
-            mentioned: isMentioned,
-            threadClosed,
-            // The thread's opener owns the exchange. A send the woken agent makes is a
-            // relay on the opener's behalf, and the outbound-context entry it registers
-            // is attributed to the opener so the principal's reply routes back to it (#1972).
-            [THREAD_CREATOR_AGENT_ID_KEY]: threadRecord.thread.creatorAgentId,
-            // Propagate the originator (LINEAGE) so the receiving agent's task carries the
-            // original TaskOriginator — this drives the autonomy principal-bypass for `normal`
-            // skills at sufficient trust. NOTE (#1126): bullpen is a persisted/async path, so it
-            // intentionally does NOT carry the `liveTurn` signal — a bullpen-dispatched specialist
-            // is NOT a live principal turn and so correctly CANNOT invoke `elevated` skills. Do
-            // not "fix" that by forwarding liveTurn here: it would re-open the self-approval hole.
-            ...(effectiveOriginator ? { originator: effectiveOriginator } : {}),
-            // The task the thread serves, so drafts made in this wake link to it (#2969).
-            ...(servedTaskId ? { [SERVES_TASK_ID_KEY]: servedTaskId } : {}),
-            // Set only for the agent whose own delegation to the sender has not
-            // returned. The execution layer refuses a human-channel send from
-            // that wake; every other participant is unchanged. (#1917)
-            ...(owner ? { [ORIGIN_TURN_OWNS_REPLY_KEY]: owner } : {}),
-          },
+      const key = wakeKey(agentId, threadId);
+      const running = this.runningWakes.get(key);
+      if (running) {
+        // No await between the lookup above and this merge, so a wake ending meanwhile
+        // cannot miss the post.
+        this.queueBehind(key, running, {
+          threadRecord,
+          senderAgentId,
+          fromScheduler,
+          mentioned: isMentioned,
+          threadClosed,
+          originator: effectiveOriginator,
           parentEventId: event.id,
         });
-        await this.bus.publish('dispatch', task);
-        dispatched++;
-        if (owner) {
-          this.logger.info(
-            {
-              agentId,
-              threadId,
-              delegateEventId: owner.delegateEventId,
-              originConversationId: owner.originConversationId,
-              originChannelId: owner.originChannelId,
-            },
-            'BullpenDispatcher: originating turn still open — principal reply stays on that turn (#1917)',
-          );
-        }
-        this.logger.debug(
-          { agentId, threadId, mentioned: isMentioned },
-          'BullpenDispatcher: created agent.task for participant',
+        queued++;
+        this.logger.info(
+          { agentId, threadId, queuedPosts: running.queued?.postCount },
+          'BullpenDispatcher: a wake for this agent and thread is running — post queued for one follow-up wake (#3009)',
         );
-      } catch (err) {
-        this.logger.error(
-          { err, agentId, threadId },
-          'BullpenDispatcher: failed to publish agent.task for participant',
-        );
+        continue;
       }
+
+      const published = await this.runWake(key, async () => ({
+        agentId,
+        threadId,
+        threadRecord,
+        senderAgentIds: [senderAgentId],
+        mentioned: isMentioned,
+        threadClosed,
+        originator: effectiveOriginator,
+        owner: owners.get(agentId),
+        parentEventId: event.id,
+        followUp: false,
+      }));
+      if (published) dispatched++;
     }
 
     // Publish failures only. An all-unregistered thread already logged one error
     // per participant; a second "all failed" line would double-count that miss.
-    if (dispatched === 0 && otherParticipants.length > skippedUnregistered) {
+    // A queued post is delivered by its follow-up wake, so it is not a failure.
+    if (dispatched === 0 && queued === 0 && otherParticipants.length > skippedUnregistered) {
       this.logger.error(
         { threadId, expected: otherParticipants.length },
         'BullpenDispatcher: all participant task dispatches failed — thread will receive no replies',
       );
+    }
+  }
+
+  /**
+   * Claim the (agent, thread) slot, publish the wake `prepare` returns, and release the slot
+   * when the turn ends. The claim happens before the first await. bus.publish resolves when
+   * the woken turn has finished, including when it threw. Returns whether a task was published.
+   */
+  private async runWake(key: string, prepare: () => Promise<ParticipantWake>): Promise<boolean> {
+    const slot: RunningWake = { startedAt: Date.now() };
+    this.runningWakes.set(key, slot);
+    try {
+      return await this.publishWake(await prepare());
+    } finally {
+      this.wakeEnded(key, slot);
+    }
+  }
+
+  private queueBehind(
+    key: string,
+    slot: RunningWake,
+    post: {
+      threadRecord: ThreadRecord;
+      senderAgentId: string;
+      fromScheduler: boolean;
+      mentioned: boolean;
+      threadClosed: boolean;
+      originator: TaskOriginator | undefined;
+      parentEventId: string;
+    },
+  ): void {
+    const q = slot.queued ??= {
+      threadRecord: post.threadRecord,
+      senderAgentIds: [],
+      hasSchedulerPost: false,
+      mentioned: false,
+      threadClosed: false,
+      originator: undefined,
+      parentEventId: post.parentEventId,
+      postCount: 0,
+    };
+    q.threadRecord = post.threadRecord;
+    q.parentEventId = post.parentEventId;
+    q.originator = post.originator ?? q.originator;
+    if (!q.senderAgentIds.includes(post.senderAgentId)) q.senderAgentIds.push(post.senderAgentId);
+    q.hasSchedulerPost ||= post.fromScheduler;
+    // The strongest ask wins: a mention is not lost to a later FYI, and a closing post
+    // still has its opener act on the conclusion.
+    q.mentioned ||= post.mentioned;
+    q.threadClosed ||= post.threadClosed;
+    q.postCount++;
+
+    if (!slot.failOpenTimer) {
+      const delay = Math.max(0, slot.startedAt + BULLPEN_WAKE_WAIT_MAX_MS - Date.now());
+      slot.failOpenTimer = setTimeout(() => this.failOpen(key, slot), delay);
+      slot.failOpenTimer.unref?.();
+    }
+  }
+
+  /** The running wake ended. Start the follow-up for anything queued behind it. */
+  private wakeEnded(key: string, slot: RunningWake): void {
+    // A fail-open follow-up already took the slot from this turn.
+    if (this.runningWakes.get(key) !== slot) return;
+    if (slot.failOpenTimer) clearTimeout(slot.failOpenTimer);
+    const queued = slot.queued;
+    if (!queued) {
+      this.runningWakes.delete(key);
+      return;
+    }
+    this.startFollowUp(key, queued);
+  }
+
+  /** The running wake has not ended in BULLPEN_WAKE_WAIT_MAX_MS. Deliver what is queued anyway. */
+  private failOpen(key: string, slot: RunningWake): void {
+    if (this.runningWakes.get(key) !== slot || !slot.queued) return;
+    const queued = slot.queued;
+    slot.queued = undefined;
+    this.logger.error(
+      { threadId: queued.threadRecord.thread.id, startedAt: new Date(slot.startedAt).toISOString(), queuedPosts: queued.postCount },
+      'BullpenDispatcher: running wake has not ended within the wait limit — delivering queued posts alongside it (#3009)',
+    );
+    this.startFollowUp(key, queued);
+  }
+
+  /**
+   * Run the one follow-up wake for posts queued behind a turn. Not awaited by the caller, so
+   * a follow-up never holds up the post whose wake just ended. runWake claims the slot
+   * synchronously, before this returns.
+   */
+  private startFollowUp(key: string, queued: QueuedPosts): void {
+    const { agentId, threadId } = splitWakeKey(key);
+    // Always delivered, even when the ended turn may have seen the posts on a refreshed model
+    // call: "not pending" cannot prove that, since a thread whose newest message is the agent's
+    // own is never pending. The follow-up's note asks it to check what that turn did.
+    void this.runWake(key, async () => ({
+      agentId,
+      threadId,
+      threadRecord: queued.threadRecord,
+      senderAgentIds: queued.senderAgentIds,
+      mentioned: queued.mentioned,
+      threadClosed: queued.threadClosed,
+      originator: queued.originator,
+      owner: queued.hasSchedulerPost
+        ? undefined
+        : await this.followUpOwner(threadId, agentId, queued.senderAgentIds),
+      parentEventId: queued.parentEventId,
+      followUp: true,
+    })).catch((err: unknown) => {
+      this.logger.error({ err, agentId, threadId }, 'BullpenDispatcher: follow-up wake failed');
+    });
+  }
+
+  /**
+   * The reply-ownership stamp for a follow-up, looked up when it fires, not when queued (#1917).
+   * The stamp refuses every human-channel send from the wake, so it is set only when each
+   * sender's own wake would have carried it: one post from anyone else may be a relay request.
+   */
+  private async followUpOwner(
+    threadId: string,
+    agentId: string,
+    senderAgentIds: readonly string[],
+  ): Promise<OriginTurnOwnsReply | undefined> {
+    let first: OriginTurnOwnsReply | undefined;
+    for (const sender of senderAgentIds) {
+      const owner = (await this.originTurnsStillOpen(threadId, sender, [agentId])).get(agentId);
+      if (!owner) return undefined;
+      first ??= owner;
+    }
+    return first;
+  }
+
+  private async publishWake(wake: ParticipantWake): Promise<boolean> {
+    const { agentId, threadId, threadRecord, mentioned: isMentioned, threadClosed, owner } = wake;
+    const { topic } = threadRecord.thread;
+    const from = wake.senderAgentIds.join(', ');
+    const shouldAct = isMentioned;
+    const content = (threadClosed
+      ? shouldAct
+        ? `Final message in Bullpen thread "${topic}" (thread_id: ${threadId}) from ${from} — the thread is now closed. Call bullpen-read to read the full history, act on the conclusion (do not reply in-thread).`
+        : `FYI: Final message in Bullpen thread "${topic}" (thread_id: ${threadId}) from ${from}. Call bullpen-read to read the full history if needed, but do not reply in-thread.`
+      : shouldAct
+        ? `You've been mentioned in Bullpen thread "${topic}" (thread_id: ${threadId}) by ${from}. Review the injected thread context and reply with bullpen-reply.`
+        : `FYI: New activity in Bullpen thread "${topic}" (thread_id: ${threadId}) from ${from}. No response required, but reply if you have something to add.`)
+      + (wake.followUp ? ` ${BULLPEN_FOLLOW_UP_NOTE}` : '')
+      + (owner
+        ? ' The turn that delegated this work is still open and will answer the principal. Do not send them a confirmation.'
+        : '')
+      // An open thread may be replied to, so the wake carries the reply rule (#1959). A
+      // closed thread takes no reply, and acting on its conclusion may rightly mean a send.
+      + (threadClosed ? '' : `\n\n${BULLPEN_REPLY_RULE}`);
+
+    const servedTaskId = await this.taskIdSafeToCarry(agentId, threadId, threadRecord.thread.taskId);
+    // The sender of the newest post this wake covers.
+    const senderAgentId = wake.senderAgentIds[wake.senderAgentIds.length - 1]!;
+
+    try {
+      const task = createAgentTask({
+        agentId,
+        // threadId as conversationId scopes working memory to this thread,
+        // so agents accumulate context across multiple activations in the same discussion.
+        conversationId: threadId,
+        channelId: 'bullpen',
+        senderId: senderAgentId,
+        content,
+        metadata: {
+          taskOrigin: 'bullpen',
+          threadId,
+          mentioned: isMentioned,
+          threadClosed,
+          // The thread's opener owns the exchange. A send the woken agent makes is a
+          // relay on the opener's behalf, and the outbound-context entry it registers
+          // is attributed to the opener so the principal's reply routes back to it (#1972).
+          [THREAD_CREATOR_AGENT_ID_KEY]: threadRecord.thread.creatorAgentId,
+          // Propagate the originator (LINEAGE) so the receiving agent's task carries the
+          // original TaskOriginator — this drives the autonomy principal-bypass for `normal`
+          // skills at sufficient trust. NOTE (#1126): bullpen is a persisted/async path, so it
+          // intentionally does NOT carry the `liveTurn` signal — a bullpen-dispatched specialist
+          // is NOT a live principal turn and so correctly CANNOT invoke `elevated` skills. Do
+          // not "fix" that by forwarding liveTurn here: it would re-open the self-approval hole.
+          ...(wake.originator ? { originator: wake.originator } : {}),
+          // The task the thread serves, so drafts made in this wake link to it (#2969).
+          ...(servedTaskId ? { [SERVES_TASK_ID_KEY]: servedTaskId } : {}),
+          // Set only for the agent whose own delegation to the sender has not
+          // returned. The execution layer refuses a human-channel send from
+          // that wake; every other participant is unchanged. (#1917)
+          ...(owner ? { [ORIGIN_TURN_OWNS_REPLY_KEY]: owner } : {}),
+        },
+        parentEventId: wake.parentEventId,
+      });
+      await this.bus.publish('dispatch', task);
+      if (owner) {
+        this.logger.info(
+          {
+            agentId,
+            threadId,
+            delegateEventId: owner.delegateEventId,
+            originConversationId: owner.originConversationId,
+            originChannelId: owner.originChannelId,
+          },
+          'BullpenDispatcher: originating turn still open — principal reply stays on that turn (#1917)',
+        );
+      }
+      this.logger.debug(
+        { agentId, threadId, mentioned: isMentioned, followUp: wake.followUp },
+        'BullpenDispatcher: created agent.task for participant',
+      );
+      return true;
+    } catch (err) {
+      this.logger.error(
+        { err, agentId, threadId },
+        'BullpenDispatcher: failed to publish agent.task for participant',
+      );
+      return false;
     }
   }
 
@@ -270,4 +500,14 @@ export class BullpenDispatcher {
     }
     return owners;
   }
+}
+
+/** Agent ids and thread ids never contain a NUL. */
+function wakeKey(agentId: string, threadId: string): string {
+  return `${agentId}\u0000${threadId}`;
+}
+
+function splitWakeKey(key: string): { agentId: string; threadId: string } {
+  const [agentId, threadId] = key.split('\u0000') as [string, string];
+  return { agentId, threadId };
 }
