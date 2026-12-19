@@ -12,6 +12,7 @@ import { createAgentDiscuss } from '../../../src/bus/events.js';
 import type { EventBus } from '../../../src/bus/bus.js';
 import type { Logger } from '../../../src/logger.js';
 import type { TaskOriginator } from '../../../src/contacts/types.js';
+import { isOutsiderOriginated } from '../../../src/contacts/principal.js';
 import type { BullpenOriginTurnLookup } from '../../../src/dispatch/bullpen-dispatcher.js';
 
 /** Tests that do not model a roster. Production passes the real registry. */
@@ -655,14 +656,59 @@ describe('BullpenDispatcher — one running wake per agent and thread (#3009)', 
       expect(task.payload.metadata).not.toHaveProperty('originator');
     });
 
-    it('drops the originator when posts differ, whatever their order', async () => {
-      expect((await followUpAfter([principal, other])).payload.metadata).not.toHaveProperty('originator');
+    it('drops the originator when differing posts include no outsider', async () => {
+      const system: TaskOriginator = { ...principal, contactId: 'system', systemRole: 'system' };
+      expect((await followUpAfter([principal, system])).payload.metadata).not.toHaveProperty('originator');
     });
 
     it('keeps the originator when every merged post shares it', async () => {
       const task = await followUpAfter([principal, { ...principal }]);
       expect(task.payload.metadata['originator']).toEqual(principal);
     });
+
+    it('keeps an outsider originator when it is merged with a principal post, whatever the order', async () => {
+      for (const posts of [[other, principal], [principal, other], [undefined, other]]) {
+        setUp();
+        const task = await followUpAfter(posts);
+        expect(isOutsiderOriginated(task.payload.metadata)).toBe(true);
+        expect(task.payload.metadata['originator']).toEqual(other);
+      }
+    });
+
+    it('gives a queued post with none no standing from a principal thread', async () => {
+      const { thread } = await service.openThread('Filing', 'coordinator', P, 'File this', ['ceo-inbox'], principal);
+      await post(thread.id, P, 'ceo-inbox', ['coordinator'], { originator: principal });
+      const first = forAgent('coordinator')[0]!;
+      await post(thread.id, P, 'ceo-inbox', ['coordinator']); // none: only the thread holds the principal
+      await post(thread.id, P, 'ceo-inbox', ['coordinator'], { originator: principal });
+      h.release(first);
+      await settle();
+      expect(forAgent('coordinator')[1]!.payload.metadata).not.toHaveProperty('originator');
+    });
+
+    it('falls back to the thread originator when no queued post carried one', async () => {
+      const { thread } = await service.openThread('Filing', 'coordinator', P, 'File this', ['ceo-inbox'], principal);
+      await post(thread.id, P, 'ceo-inbox', ['coordinator']);
+      const first = forAgent('coordinator')[0]!;
+      await post(thread.id, P, 'ceo-inbox', ['coordinator']);
+      h.release(first);
+      await settle();
+      expect(forAgent('coordinator')[1]!.payload.metadata['originator']).toEqual(principal);
+    });
+  });
+
+  it('a thread closed while a post waited gets a no-reply follow-up', async () => {
+    const { thread } = await service.openThread('Filing', 'coordinator', P, 'File this', ['ceo-inbox']);
+    await post(thread.id, P, 'ceo-inbox', ['coordinator']);
+    await post(thread.id, P, 'ceo-inbox', ['coordinator']); // queued, not itself closing
+    await service.closeThread(thread.id, 'coordinator'); // the running turn closes it
+
+    h.release(forAgent('coordinator')[0]!);
+    await settle();
+    const followUp = forAgent('coordinator')[1]!;
+    expect(followUp.payload.metadata['threadClosed']).toBe(true);
+    expect(followUp.payload.content).toContain('do not reply in-thread');
+    expect(followUp.payload.content).not.toContain('reply with bullpen-reply');
   });
 
   it('a closing post mid-turn still wakes the opener to act on the conclusion', async () => {

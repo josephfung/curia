@@ -5,6 +5,7 @@ import { SERVES_TASK_ID_KEY } from '../db/task-refs.js';
 import type { AgentRegistry } from '../agents/agent-registry.js';
 import type { Logger } from '../logger.js';
 import type { TaskOriginator } from '../contacts/types.js';
+import { isOutsiderOriginated } from '../contacts/principal.js';
 import { BULLPEN_PENDING_WINDOW_MINUTES, type BullpenService } from '../memory/bullpen.js';
 import { BULLPEN_REPLY_RULE } from '../agents/prompts/bullpen-reply-rule.js';
 import { THREAD_CREATOR_AGENT_ID_KEY } from './delegation-hint.js';
@@ -63,11 +64,22 @@ interface QueuedPosts {
   hasSchedulerPost: boolean;
   mentioned: boolean;
   threadClosed: boolean;
+  /** The originator the first post's event itself carried (no thread fallback applied). */
   originator: TaskOriginator | undefined;
-  /** The batch's posts had differing originators (or one had none): the wake carries none. */
+  /** The thread's stored originator, used only when no post in the batch carried one. */
+  threadOriginator: TaskOriginator | undefined;
+  /** The batch's posts had differing originators (or one had none): the wake gets no standing. */
   originatorMixed: boolean;
+  /** The first outsider originator among the posts' effective originators, kept when mixed. */
+  outsider: TaskOriginator | undefined;
   parentEventId: string;
   postCount: number;
+}
+
+/** The originator a merged wake carries. A mixed batch keeps an outsider's, never a principal's. */
+function mergedOriginator(q: QueuedPosts): TaskOriginator | undefined {
+  if (q.originatorMixed) return q.outsider;
+  return q.originator ?? q.threadOriginator;
 }
 
 /** Same standing: compares the fields the autonomy and trust gates read. Two absent originators match. */
@@ -216,7 +228,8 @@ export class BullpenDispatcher {
           fromScheduler,
           mentioned: isMentioned,
           threadClosed,
-          originator: effectiveOriginator,
+          originator: event.payload.originator ?? undefined,
+          threadOriginator: threadRecord.thread.originator ?? undefined,
           parentEventId: event.id,
         });
         queued++;
@@ -278,6 +291,7 @@ export class BullpenDispatcher {
       mentioned: boolean;
       threadClosed: boolean;
       originator: TaskOriginator | undefined;
+      threadOriginator: TaskOriginator | undefined;
       parentEventId: string;
     },
   ): void {
@@ -288,20 +302,24 @@ export class BullpenDispatcher {
       mentioned: false,
       threadClosed: false,
       originator: undefined,
+      threadOriginator: post.threadOriginator,
       originatorMixed: false,
+      outsider: undefined,
       parentEventId: post.parentEventId,
       postCount: 0,
     };
     q.threadRecord = post.threadRecord;
     q.parentEventId = post.parentEventId;
-    // Fail closed: the merged wake carries an originator only when every post in the batch had
-    // the same one. A post with none counts as a different lineage, so a principal-originated
-    // FYI cannot lend its standing to an earlier autonomous request in the same turn.
+    // Fail closed: the merged wake carries an originator only when every post in the batch
+    // supplied the same one, compared before the thread fallback so a post with none counts as a
+    // different lineage (a principal-originated reply cannot lend its standing to it). A mixed
+    // batch keeps an outsider's originator, so no merge removes an outsider's restrictions.
     if (q.postCount === 0) q.originator = post.originator;
-    else if (q.originatorMixed || !sameLineage(q.originator, post.originator)) {
+    else if (!q.originatorMixed && !sameLineage(q.originator, post.originator)) {
       q.originatorMixed = true;
-      q.originator = undefined;
     }
+    const effective = post.originator ?? post.threadOriginator;
+    if (!q.outsider && effective && isOutsiderOriginated({ originator: effective })) q.outsider = effective;
     if (!q.senderAgentIds.includes(post.senderAgentId)) q.senderAgentIds.push(post.senderAgentId);
     q.hasSchedulerPost ||= post.fromScheduler;
     // The strongest ask wins: a mention is not lost to a later FYI, and a closing post
@@ -352,22 +370,38 @@ export class BullpenDispatcher {
     // Always delivered, even when the ended turn may have seen the posts on a refreshed model
     // call: "not pending" cannot prove that, since a thread whose newest message is the agent's
     // own is never pending. The follow-up's note asks it to check what that turn did.
-    void this.runWake(key, async () => ({
-      agentId,
-      threadId,
-      threadRecord: queued.threadRecord,
-      senderAgentIds: queued.senderAgentIds,
-      mentioned: queued.mentioned,
-      threadClosed: queued.threadClosed,
-      originator: queued.originator,
-      owner: queued.hasSchedulerPost
-        ? undefined
-        : await this.followUpOwner(threadId, agentId, queued.senderAgentIds),
-      parentEventId: queued.parentEventId,
-      followUp: true,
-    })).catch((err: unknown) => {
+    void this.runWake(key, async () => {
+      // The thread may have closed (bullpen-close, or the running turn's closing reply) while
+      // the posts waited, and neither publishes a discuss event the queue could see. A closed
+      // thread takes no reply, so read the status now.
+      const threadClosed = queued.threadClosed || await this.threadIsClosed(threadId);
+      return {
+        agentId,
+        threadId,
+        threadRecord: queued.threadRecord,
+        senderAgentIds: queued.senderAgentIds,
+        mentioned: queued.mentioned,
+        threadClosed,
+        originator: mergedOriginator(queued),
+        owner: queued.hasSchedulerPost
+          ? undefined
+          : await this.followUpOwner(threadId, agentId, queued.senderAgentIds),
+        parentEventId: queued.parentEventId,
+        followUp: true,
+      };
+    }).catch((err: unknown) => {
       this.logger.error({ err, agentId, threadId }, 'BullpenDispatcher: follow-up wake failed');
     });
+  }
+
+  /** Whether the thread is closed now. An unreadable thread counts as open: the post still gets delivered. */
+  private async threadIsClosed(threadId: string): Promise<boolean> {
+    try {
+      return (await this.bullpenService.getThread(threadId))?.thread.status === 'closed';
+    } catch (err) {
+      this.logger.warn({ err, threadId }, 'BullpenDispatcher: could not re-read the thread for a follow-up wake — treating it as unchanged');
+      return false;
+    }
   }
 
   /**
