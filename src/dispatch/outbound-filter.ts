@@ -204,8 +204,11 @@ const SECRET_PATTERNS: RegExp[] = [
   /AKIA[0-9A-Z]{16}/g,
   // Bearer tokens — JWT pattern (three base64url segments separated by dots)
   /Bearer\s+[A-Za-z0-9\-_=]+\.[A-Za-z0-9\-_=]+\.[A-Za-z0-9\-_.+/=]*/g,
-  // Generic long hex tokens (32+ hex chars, word-boundary anchored)
-  /(?<![a-zA-Z0-9])[a-f0-9]{32,}(?![a-zA-Z0-9])/g,
+  // Generic long hex tokens (32+ hex chars, word-boundary anchored), except a
+  // Google calendar ID `c_<hex>@group.calendar.google.com` (#3012) — the
+  // calendar agent states those IDs in replies. Same rule as
+  // GENERIC_LONG_HEX_PATTERN_SOURCE in secret-patterns.ts; see the reasoning there.
+  /(?<![a-zA-Z0-9])[a-f0-9]{32,}(?![a-zA-Z0-9])(?!(?<=(?<![a-zA-Z0-9])c_[a-f0-9]{32,})@group\.calendar\.google\.com(?![\p{L}\p{N}\p{M}.\-．｡。]*[\p{L}\p{N}\p{M}]|[.\-．｡。]+[\p{Extended_Pictographic}\p{S}\p{Regional_Indicator}]|[\p{Extended_Pictographic}\p{S}\p{Regional_Indicator}]+[.\-．｡。]+[\p{L}\p{N}\p{M}\p{Extended_Pictographic}\p{S}\p{Regional_Indicator}]))/gu,
 ];
 
 /**
