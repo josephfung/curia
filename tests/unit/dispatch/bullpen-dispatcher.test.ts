@@ -12,7 +12,8 @@ import { createAgentDiscuss } from '../../../src/bus/events.js';
 import type { EventBus } from '../../../src/bus/bus.js';
 import type { Logger } from '../../../src/logger.js';
 import type { TaskOriginator } from '../../../src/contacts/types.js';
-import { isOutsiderOriginated } from '../../../src/contacts/principal.js';
+import { isOutsiderOriginated, isUnauthenticatedPrincipal } from '../../../src/contacts/principal.js';
+import { outsiderOriginatorContactId } from '../../../src/dispatch/outbound-entry-access.js';
 import type { BullpenOriginTurnLookup } from '../../../src/dispatch/bullpen-dispatcher.js';
 
 /** Tests that do not model a roster. Production passes the real registry. */
@@ -673,6 +674,32 @@ describe('BullpenDispatcher — one running wake per agent and thread (#3009)', 
         expect(isOutsiderOriginated(task.payload.metadata)).toBe(true);
         expect(task.payload.metadata['originator']).toEqual(other);
       }
+    });
+
+    it('keeps an unauthenticated principal originator when merged with an authenticated one, whatever the order', async () => {
+      const unverified: TaskOriginator = { ...principal, authenticated: false };
+      for (const posts of [[principal, unverified], [unverified, principal]]) {
+        setUp();
+        const task = await followUpAfter(posts);
+        expect(isUnauthenticatedPrincipal(task.payload.metadata)).toBe(true);
+        expect(outsiderOriginatorContactId(task.payload.metadata)).toBe('c-principal');
+      }
+    });
+
+    it('does not lend one outsider\'s contact scope to another merged with it', async () => {
+      const a: TaskOriginator = { ...other, contactId: 'c-A' };
+      const b: TaskOriginator = { ...other, contactId: 'c-B' };
+      for (const posts of [[a, b], [b, a]]) {
+        setUp();
+        const task = await followUpAfter(posts);
+        expect(isOutsiderOriginated(task.payload.metadata)).toBe(true);
+        expect(outsiderOriginatorContactId(task.payload.metadata)).toBe('');
+      }
+    });
+
+    it('keeps a contact scope when the same outsider posts twice with differing standing elsewhere', async () => {
+      const task = await followUpAfter([other, principal, { ...other }]);
+      expect(outsiderOriginatorContactId(task.payload.metadata)).toBe('c-other');
     });
 
     it('gives a queued post with none no standing from a principal thread', async () => {

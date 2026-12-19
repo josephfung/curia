@@ -5,7 +5,7 @@ import { SERVES_TASK_ID_KEY } from '../db/task-refs.js';
 import type { AgentRegistry } from '../agents/agent-registry.js';
 import type { Logger } from '../logger.js';
 import type { TaskOriginator } from '../contacts/types.js';
-import { isOutsiderOriginated } from '../contacts/principal.js';
+import { isOutsiderOriginated, hasUnauthenticatedPrincipalLineage } from '../contacts/principal.js';
 import { BULLPEN_PENDING_WINDOW_MINUTES, type BullpenService } from '../memory/bullpen.js';
 import { BULLPEN_REPLY_RULE } from '../agents/prompts/bullpen-reply-rule.js';
 import { THREAD_CREATOR_AGENT_ID_KEY } from './delegation-hint.js';
@@ -70,16 +70,27 @@ interface QueuedPosts {
   threadOriginator: TaskOriginator | undefined;
   /** The batch's posts had differing originators (or one had none): the wake gets no standing. */
   originatorMixed: boolean;
-  /** The first outsider originator among the posts' effective originators, kept when mixed. */
+  /** The first restricted (outsider or unauthenticated-principal) originator among the posts' effective originators, kept when mixed. */
   outsider: TaskOriginator | undefined;
+  /** Restricted originators of more than one contact were merged: none of their contact scopes may be lent to the rest. */
+  restrictedContactsDiffer: boolean;
   parentEventId: string;
   postCount: number;
 }
 
 /** The originator a merged wake carries. A mixed batch keeps an outsider's, never a principal's. */
 function mergedOriginator(q: QueuedPosts): TaskOriginator | undefined {
-  if (q.originatorMixed) return q.outsider;
-  return q.originator ?? q.threadOriginator;
+  if (!q.originatorMixed) return q.originator ?? q.threadOriginator;
+  // Restrictions of different contacts: keep them, but with no contact ID, which matches no
+  // outbound-context entry (outsiderOriginatorContactId returns '').
+  if (q.outsider && q.restrictedContactsDiffer) return { ...q.outsider, contactId: '' };
+  return q.outsider;
+}
+
+/** An originator whose wake runs under restrictions a merge must not remove. */
+function isRestricted(originator: TaskOriginator): boolean {
+  const metadata = { originator };
+  return isOutsiderOriginated(metadata) || hasUnauthenticatedPrincipalLineage(metadata);
 }
 
 /** Same standing: compares the fields the autonomy and trust gates read. Two absent originators match. */
@@ -305,6 +316,7 @@ export class BullpenDispatcher {
       threadOriginator: post.threadOriginator,
       originatorMixed: false,
       outsider: undefined,
+      restrictedContactsDiffer: false,
       parentEventId: post.parentEventId,
       postCount: 0,
     };
@@ -319,7 +331,10 @@ export class BullpenDispatcher {
       q.originatorMixed = true;
     }
     const effective = post.originator ?? post.threadOriginator;
-    if (!q.outsider && effective && isOutsiderOriginated({ originator: effective })) q.outsider = effective;
+    if (effective && isRestricted(effective)) {
+      if (!q.outsider) q.outsider = effective;
+      else if (q.outsider.contactId !== effective.contactId) q.restrictedContactsDiffer = true;
+    }
     if (!q.senderAgentIds.includes(post.senderAgentId)) q.senderAgentIds.push(post.senderAgentId);
     q.hasSchedulerPost ||= post.fromScheduler;
     // The strongest ask wins: a mention is not lost to a later FYI, and a closing post
