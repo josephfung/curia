@@ -37,7 +37,9 @@ import { JUDGE_SYSTEM_PROMPT, buildJudgeUserPrompt } from './outbound-judge-prom
 const REASON_MAX_LEN = 200;
 
 /** Deterministic verdict sampling — used for both the chat() call and llm.call audit. */
-const JUDGE_TEMPERATURE = 0;
+export const JUDGE_TEMPERATURE = 0;
+/** The verdict's token cap (see the call below for why 200). */
+export const VERDICT_MAX_TOKENS = 200;
 
 export interface JudgeConfig {
   /** When false, review() returns [] without calling the model. */
@@ -164,7 +166,7 @@ export class OutboundLlmJudge implements OutboundJudge {
         // but a wrongly blocked send all the same. Haiku 5.5 verdicts measured up to
         // 57 tokens (Haiku 4.5: 35), so 200 keeps the ~3x headroom 100 used to give (#2077).
         // Verdict caps leave no room for thinking (ADR-048 §3).
-        options: { temperature: JUDGE_TEMPERATURE, max_tokens: 200, reasoning: NO_REASONING, signal: controller.signal },
+        options: { temperature: JUDGE_TEMPERATURE, max_tokens: VERDICT_MAX_TOKENS, reasoning: NO_REASONING, signal: controller.signal },
       });
       // Once we stop awaiting chatPromise (on timeout/abort), a late rejection would be
       // unhandled. LLMProvider.chat() is non-throwing by contract, but guard anyway.

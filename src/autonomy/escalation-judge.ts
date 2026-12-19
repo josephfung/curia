@@ -42,7 +42,7 @@ export interface EscalationJudgeConfig {
 const TIMEOUT = Symbol('escalation-judge-timeout');
 
 /** Deterministic verdict sampling — used for both the chat() call and llm.call audit. */
-const JUDGE_TEMPERATURE = 0;
+export const JUDGE_TEMPERATURE = 0;
 
 const DEFAULT_REVIEW_TIMEOUT_MS = 15_000;
 // The brief can quote several sentences back (#2159), so it gets the most room.
@@ -50,7 +50,7 @@ const DEFAULT_REVIEW_TIMEOUT_MS = 15_000;
 // and up to 408 on Haiku 5.5; 1200 keeps the ~3x headroom 800 used to give (#2077).
 // The disclosure question adds one ~60-token ruling per detected item (#2312): 10 items
 // would not fit beside the rest in 1200, so it is 1800.
-const REVIEW_MAX_TOKENS = 1800;
+export const REVIEW_MAX_TOKENS = 1800;
 
 interface LlmCallResult {
   content: string;
