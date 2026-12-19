@@ -24,9 +24,10 @@
  *  with no alphanumeric before it, followed immediately by exactly
  *  `@group.calendar.google.com`, and not by a longer domain
  *  (`….google.com.evil.example`, or one continuing into a non-ASCII label,
- *  also after a fullwidth or ideographic dot; the class skips U+2000–2BFF and
- *  CJK and fullwidth punctuation, so quotes, ellipses and 」、 still end a
- *  sentence). Anything else stays redacted.
+ *  also after a fullwidth or ideographic dot). Continuations are classified by
+ *  Unicode letter, number or mark (\p{L}\p{N}\p{M}, so `ℓ` counts), which
+ *  leaves punctuation, quotes, ellipses and emoji as sentence ends. Anything
+ *  else stays redacted.
  *
  *  Backtracking stays linear: the left boundary only admits a match at the
  *  start of a hex run, the right boundary only at its end, and the exemption
@@ -35,7 +36,7 @@
 export const GENERIC_LONG_HEX_PATTERN_SOURCE =
   '(?<![a-zA-Z0-9])[a-f0-9]{32,}(?![a-zA-Z0-9])' +
   // Not a Google calendar ID: `c_` + this run + the exact calendar domain.
-  '(?!(?<=(?<![a-zA-Z0-9])c_[a-f0-9]{32,})@group\\.calendar\\.google\\.com(?![a-zA-Z0-9.\\-\\uff0e\\uff61\\u3002]*[a-zA-Z0-9\\u00c0-\\u1fff\\u2c00-\\u2fff\\u3040-\\uff00\\uff10-\\uff19\\uff21-\\uff3a\\uff41-\\uff5a\\uff66-\\uffdc]))';
+  '(?!(?<=(?<![a-zA-Z0-9])c_[a-f0-9]{32,})@group\\.calendar\\.google\\.com(?![\\p{L}\\p{N}\\p{M}.\\-\\uff0e\\uff61\\u3002]*[\\p{L}\\p{N}\\p{M}]))';
 
 /** Pattern sources in match-precedence order (more specific first). */
 export const SECRET_PATTERN_SOURCES: readonly string[] = [
@@ -54,5 +55,7 @@ export function createSecretPatterns(options?: {
   const sources = options?.skipGenericLongHex
     ? SECRET_PATTERN_SOURCES.filter((s) => s !== GENERIC_LONG_HEX_PATTERN_SOURCE)
     : SECRET_PATTERN_SOURCES;
-  return sources.map((source) => new RegExp(source, 'g'));
+  // `u`: the calendar-ID exemption classifies continuations by code point
+  // (\p{L}), so an astral emoji is not mistaken for a letter's surrogate half.
+  return sources.map((source) => new RegExp(source, 'gu'));
 }

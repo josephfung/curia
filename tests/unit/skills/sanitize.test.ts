@@ -492,7 +492,7 @@ describe('sanitize — Google calendar ID exemption (#3012)', () => {
       expect(sanitizeOutput(text)).toBe(text);
     });
 
-    it.each(['「CAL」', 'CAL、次へ', 'CAL。'])('leaves a calendar ID next to CJK punctuation unchanged: %s', (tpl) => {
+    it.each(['「CAL」', 'CAL、次へ', 'CAL。', 'CAL📅', 'CAL…✅ ok'])('leaves a calendar ID next to CJK punctuation unchanged: %s', (tpl) => {
       const text = tpl.replace('CAL', CAL_A);
       expect(sanitizeOutput(text)).toBe(text);
     });
@@ -558,6 +558,16 @@ describe('sanitize — Google calendar ID exemption (#3012)', () => {
         'c_<hex>@calendar domain continuing into a presentation-form label',
         `c_${HEX_A}@group.calendar.google.com.ﬀoo`,
         'c_[REDACTED]@group.calendar.google.com.ﬀoo',
+      ],
+      [
+        'c_<hex>@calendar domain continuing into a letterlike-symbol label',
+        `c_${HEX_A}@group.calendar.google.com.ℓx.example`,
+        `c_[REDACTED]@group.calendar.google.com.ℓx.example`,
+      ],
+      [
+        'c_<hex>@calendar domain continuing into an astral math-letter label',
+        `c_${HEX_A}@group.calendar.google.com.\u{1D41A}x`,
+        `c_[REDACTED]@group.calendar.google.com.\u{1D41A}x`,
       ],
       [
         'c_<hex>@calendar domain continuing into an astral-plane label',
