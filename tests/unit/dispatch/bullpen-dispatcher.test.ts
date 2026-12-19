@@ -12,7 +12,13 @@ import { createAgentDiscuss } from '../../../src/bus/events.js';
 import type { EventBus } from '../../../src/bus/bus.js';
 import type { Logger } from '../../../src/logger.js';
 import type { TaskOriginator } from '../../../src/contacts/types.js';
-import { isOutsiderOriginated, isUnauthenticatedPrincipal } from '../../../src/contacts/principal.js';
+import {
+  hasUnauthenticatedPrincipalLineage,
+  isOutsiderOriginated,
+  isPrincipalOriginated,
+  isUnauthenticatedPrincipal,
+} from '../../../src/contacts/principal.js';
+import { isDiagnosticsRequester } from '../../../src/diagnostics/requester-guard.js';
 import { outsiderOriginatorContactId } from '../../../src/dispatch/outbound-entry-access.js';
 import type { BullpenOriginTurnLookup } from '../../../src/dispatch/bullpen-dispatcher.js';
 
@@ -652,14 +658,63 @@ describe('BullpenDispatcher — one running wake per agent and thread (#3009)', 
       return forAgent('coordinator')[1]!;
     }
 
-    it('drops the originator when a post with none is merged with a principal one', async () => {
-      const task = await followUpAfter([undefined, principal]);
-      expect(task.payload.metadata).not.toHaveProperty('originator');
+    /** The explicit standing-less originator: present (so a bullpen-reply forwards it and no thread fallback applies), but no authority. */
+    function expectNoStanding(metadata: Record<string, unknown>): void {
+      expect(metadata['originator']).toMatchObject({ systemRole: 'agent', contactId: '', authenticated: false });
+      expect(isPrincipalOriginated(metadata)).toBe(false);
+      expect(isDiagnosticsRequester(metadata)).toBe(false);
+    }
+
+    it('gives a post with none merged with a principal one an explicit no-standing originator', async () => {
+      expectNoStanding((await followUpAfter([undefined, principal])).payload.metadata);
     });
 
-    it('drops the originator when differing posts include no outsider', async () => {
+    it('gives differing posts that include no restricted one an explicit no-standing originator', async () => {
       const system: TaskOriginator = { ...principal, contactId: 'system', systemRole: 'system' };
-      expect((await followUpAfter([principal, system])).payload.metadata).not.toHaveProperty('originator');
+      expectNoStanding((await followUpAfter([principal, system])).payload.metadata);
+    });
+
+    it('does not let a mixed wake restore principal standing through a reply', async () => {
+      // The reply handler forwards the wake's originator; an absent one would fall back to the
+      // thread's stored principal. Here it is present, so the recipient dispatch uses it.
+      const { thread } = await service.openThread('Filing', 'coordinator', P, 'File this', ['ceo-inbox'], principal);
+      await post(thread.id, P, 'ceo-inbox', ['coordinator'], { originator: principal });
+      const first = forAgent('coordinator')[0]!;
+      await post(thread.id, P, 'ceo-inbox', ['coordinator']);
+      await post(thread.id, P, 'ceo-inbox', ['coordinator'], { originator: principal });
+      h.release(first);
+      await settle();
+      const wake = forAgent('coordinator')[1]!;
+      expectNoStanding(wake.payload.metadata);
+      await post(thread.id, P, 'coordinator', ['ceo-inbox'], {
+        originator: wake.payload.metadata['originator'] as TaskOriginator,
+      });
+      expectNoStanding(forAgent('ceo-inbox').at(-1)!.payload.metadata);
+    });
+
+    it('never lets an operator grant survive a merge with another restricted sender', async () => {
+      const operator: TaskOriginator = { ...other, contactId: 'c-op', operator: true, authenticated: true };
+      for (const posts of [[operator, other], [other, operator]]) {
+        setUp();
+        const task = await followUpAfter(posts);
+        expect(isDiagnosticsRequester(task.payload.metadata)).toBe(false);
+        expect(isOutsiderOriginated(task.payload.metadata)).toBe(true);
+        expect(outsiderOriginatorContactId(task.payload.metadata)).toBe('');
+      }
+      // A batch of only the operator's own posts keeps the grant.
+      setUp();
+      expect(isDiagnosticsRequester((await followUpAfter([operator, { ...operator }])).payload.metadata)).toBe(true);
+    });
+
+    it('keeps the unauthenticated-principal restriction when an outsider is merged with it, whatever the order', async () => {
+      const unverified: TaskOriginator = { ...principal, authenticated: false };
+      for (const posts of [[other, unverified], [unverified, other]]) {
+        setUp();
+        const task = await followUpAfter(posts);
+        expect(hasUnauthenticatedPrincipalLineage(task.payload.metadata)).toBe(true);
+        expect(isPrincipalOriginated(task.payload.metadata)).toBe(false);
+        expect(outsiderOriginatorContactId(task.payload.metadata)).toBe('');
+      }
     });
 
     it('keeps the originator when every merged post shares it', async () => {
@@ -710,7 +765,7 @@ describe('BullpenDispatcher — one running wake per agent and thread (#3009)', 
       await post(thread.id, P, 'ceo-inbox', ['coordinator'], { originator: principal });
       h.release(first);
       await settle();
-      expect(forAgent('coordinator')[1]!.payload.metadata).not.toHaveProperty('originator');
+      expectNoStanding(forAgent('coordinator')[1]!.payload.metadata);
     });
 
     it('falls back to the thread originator when no queued post carried one', async () => {

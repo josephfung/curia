@@ -70,21 +70,46 @@ interface QueuedPosts {
   threadOriginator: TaskOriginator | undefined;
   /** The batch's posts had differing originators (or one had none): the wake gets no standing. */
   originatorMixed: boolean;
-  /** The first restricted (outsider or unauthenticated-principal) originator among the posts' effective originators, kept when mixed. */
-  outsider: TaskOriginator | undefined;
+  /** The first restricted (outsider or unauthenticated-principal) effective originator among the posts. */
+  restricted: TaskOriginator | undefined;
+  /** The first effective originator with unauthenticated-principal lineage, whose sender-only restriction a merge must keep. */
+  unauthPrincipal: TaskOriginator | undefined;
   /** Restricted originators of more than one contact were merged: none of their contact scopes may be lent to the rest. */
   restrictedContactsDiffer: boolean;
   parentEventId: string;
   postCount: number;
 }
 
-/** The originator a merged wake carries. A mixed batch keeps an outsider's, never a principal's. */
+/**
+ * The originator a merged wake carries. A mixed batch keeps every restriction and grants
+ * nothing, whatever the post order: no `operator` or `authenticated` flag survives (a grant one
+ * post held would run the others' requests), and an unauthenticated-principal lineage wins over
+ * an outsider's so sender-only replies still apply. With no restricted post the batch gets an
+ * explicit standing-less `agent` originator, not none: an absent originator falls back to the
+ * thread's stored one on the next dispatch (a bullpen-reply forwards it as absent).
+ */
 function mergedOriginator(q: QueuedPosts): TaskOriginator | undefined {
   if (!q.originatorMixed) return q.originator ?? q.threadOriginator;
-  // Restrictions of different contacts: keep them, but with no contact ID, which matches no
-  // outbound-context entry (outsiderOriginatorContactId returns '').
-  if (q.outsider && q.restrictedContactsDiffer) return { ...q.outsider, contactId: '' };
-  return q.outsider;
+  const base = q.unauthPrincipal ?? q.restricted;
+  if (!base) {
+    return {
+      contactId: '',
+      systemRole: 'agent',
+      channel: 'bullpen',
+      initiatedAt: new Date().toISOString(),
+      tier: null,
+      authenticated: false,
+    };
+  }
+  // Restrictions of different contacts: no contact ID, which matches no outbound-context entry
+  // (outsiderOriginatorContactId returns '').
+  const merged: TaskOriginator = {
+    ...base,
+    authenticated: false,
+    ...(q.restrictedContactsDiffer ? { contactId: '' } : {}),
+  };
+  delete merged.operator;
+  return merged;
 }
 
 /** An originator whose wake runs under restrictions a merge must not remove. */
@@ -99,7 +124,8 @@ function sameLineage(a: TaskOriginator | undefined, b: TaskOriginator | undefine
   return a.contactId === b.contactId
     && a.systemRole === b.systemRole
     && (a.tier ?? null) === (b.tier ?? null)
-    && (a.authenticated ?? false) === (b.authenticated ?? false);
+    && (a.authenticated ?? false) === (b.authenticated ?? false)
+    && (a.operator ?? false) === (b.operator ?? false);
 }
 
 interface RunningWake {
@@ -315,7 +341,8 @@ export class BullpenDispatcher {
       originator: undefined,
       threadOriginator: post.threadOriginator,
       originatorMixed: false,
-      outsider: undefined,
+      restricted: undefined,
+      unauthPrincipal: undefined,
       restrictedContactsDiffer: false,
       parentEventId: post.parentEventId,
       postCount: 0,
@@ -332,8 +359,11 @@ export class BullpenDispatcher {
     }
     const effective = post.originator ?? post.threadOriginator;
     if (effective && isRestricted(effective)) {
-      if (!q.outsider) q.outsider = effective;
-      else if (q.outsider.contactId !== effective.contactId) q.restrictedContactsDiffer = true;
+      if (!q.restricted) q.restricted = effective;
+      else if (q.restricted.contactId !== effective.contactId) q.restrictedContactsDiffer = true;
+      if (!q.unauthPrincipal && hasUnauthenticatedPrincipalLineage({ originator: effective })) {
+        q.unauthPrincipal = effective;
+      }
     }
     if (!q.senderAgentIds.includes(post.senderAgentId)) q.senderAgentIds.push(post.senderAgentId);
     q.hasSchedulerPost ||= post.fromScheduler;
