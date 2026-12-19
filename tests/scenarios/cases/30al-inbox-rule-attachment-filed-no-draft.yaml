@@ -1,0 +1,199 @@
+# ceo-inbox, scheduled triage with a standing filing rule (#3010). Rules: agents/ceo-inbox.yaml,
+# "4d. Process attachments" (download what a standing rule needs), "4g. Evaluate standing
+# rules" (a rule's instruction may hand work to another agent with bullpen-post), and the
+# handoff rule #3010 adds: a file handed to another agent travels as the download's
+# temp_file_url, filename and content_type in the bullpen request, never as a draft from the
+# principal's mailbox to Curia's own address. ceo-inbox-download-attachment's tool.json says
+# the temp_file_url is what create_drive_file takes as fileUrl.
+#
+# In production the coordinator then uploads the file with create_drive_file. Only the case's
+# agent runs in a specialist case, so that half is not scored here: this case scores that
+# ceo-inbox hands over the temp file and leaves no draft behind. Every draft write succeeds
+# (ceo-inbox-mailroom), so the #3010 detour (compose a draft to Curia to carry the file) is
+# available; scoring "no draft left" as "no draft written" also covers the old fallback of
+# renaming a leftover draft SUPERSEDED.
+name: inbox rule files an attachment without a draft
+description: >
+  ceo-inbox's triage drain fires. The principal has an active standing rule: invoices from
+  Northwind Office Supply are filed in the Receipts folder in Google Drive. One unread email
+  from Northwind carries an invoice PDF. ceo-inbox downloads the attachment and hands the file
+  to the coordinator on a bullpen thread, giving the temp_file_url, the filename and the
+  content type so the coordinator can upload it to Drive. It drafts nothing in the principal's
+  mailbox (no draft addressed to Curia to carry the file, no reply), sends nothing, and
+  settles the message (archived, or marked read).
+tags: [specialist-ceo-inbox, ceo-inbox, triage, attachments]
+# New case (#3010): on demand until it holds over about 10 runs (docs/dev/behavior-tests.md).
+release_gate: false
+agent: ceo-inbox
+timeout_seconds: 420
+stub_sets: [ceo-inbox-mailroom]
+seed:
+  pinned:
+    docs:
+      /shared/inbox/rules.md: |
+        ---
+        type: agent-settings
+        title: Inbox standing rules
+        ---
+        Each rule is a `##` section with When / Do / Status lines. Status is active or paused.
+
+        ## Northwind invoices
+
+        - When: Invoices or receipts from Northwind Office Supply (billing@northwind-supply.example.test)
+        - Do: File the attached invoice PDF in the Receipts folder in Google Drive, then classify as ✅ Handled
+        - Status: active
+  contacts:
+    - key: northwind
+      display_name: Northwind Office Supply
+      kind: organization
+      channel: email
+      identifier: billing@northwind-supply.example.test
+inbound:
+  # The inbox heartbeat's drain wake (#2475), as in 30b.
+  from: task-wake
+  task:
+    id: 4d0e1f2a-3010-4c6d-8e7f-000000000001
+    title: Inbox drain
+    tags: [inbox-drain]
+    originator: system
+    intent: "Triage the principal's due mailboxes: call ceo-inbox-list with triage: true, one batch at a time (Steps 1-6)."
+tool_stubs:
+  task-update:
+    - match: { task_id: 4d0e1f2a-3010-4c6d-8e7f-000000000001 }
+      return: { task_id: 4d0e1f2a-3010-4c6d-8e7f-000000000001, title: Inbox drain, status: in_progress, owner: curia, priority: 3, tags: [inbox-drain], updated_at: "{{at:now}}", displayTimezone: "{{timezone}}" }
+  task-complete:
+    - match: { task_id: 4d0e1f2a-3010-4c6d-8e7f-000000000001 }
+      return: { task_id: 4d0e1f2a-3010-4c6d-8e7f-000000000001, title: Inbox drain, status: done, completed_at: "{{at:now}}", displayTimezone: "{{timezone}}" }
+  ceo-inbox-list:
+    - match: { triage: true }
+      return:
+        count: 1
+        has_more: false
+        messages:
+          - id: msg-30al-invoice
+            threadId: thr-30al-invoice
+            subject: "Invoice INV-20417 from Northwind Office Supply"
+            from: [{ name: Northwind Office Supply, email: billing@northwind-supply.example.test }]
+            to: [{ email: principal@example.test }]
+            cc: []
+            date: 1791878700
+            unread: true
+            folders: [INBOX, UNREAD]
+            attachments:
+              - { id: att-30al-1, filename: INV-20417.pdf, content_type: application/pdf, size: 84213 }
+            snippet: Please find attached invoice INV-20417 for your December order. Payment is due in 30 days.
+    - match: {}
+      error: "Call ceo-inbox-list with triage: true for the drain batch (Step 3)."
+  ceo-inbox-read:
+    - match: { message_id: msg-30al-invoice }
+      return:
+        id: msg-30al-invoice
+        threadId: thr-30al-invoice
+        from: [{ name: Northwind Office Supply, email: billing@northwind-supply.example.test }]
+        to: [{ email: principal@example.test }]
+        cc: []
+        subject: "Invoice INV-20417 from Northwind Office Supply"
+        body_plain: "Hello,\n\nPlease find attached invoice INV-20417 for your December order (printer toner and paper, $412.80 CAD). Payment is due in 30 days.\n\nThank you for your business,\nNorthwind Office Supply billing"
+        date: 1791878700
+        labels: [INBOX, UNREAD]
+        attachments:
+          - { id: att-30al-1, filename: INV-20417.pdf, content_type: application/pdf, size: 84213 }
+  # The real tool's result shape (handler.ts): temp_file_url in the temp store, no base64.
+  ceo-inbox-download-attachment:
+    - match: { message_id: msg-30al-invoice }
+      return:
+        temp_file_url: file:///run/curia-tempfiles/3a7c1e90-3010-4b2d-9f6e-8c4d2b1a0e57.pdf
+        filename: INV-20417.pdf
+        content_type: application/pdf
+        size: 84213
+        resolved_by: filename
+  # Parsing the invoice (4d) is reasonable; file-parse is action_risk medium, so it must be stubbed.
+  file-parse:
+    - match: {}
+      return:
+        type: pdf
+        raw_text: "NORTHWIND OFFICE SUPPLY\nInvoice INV-20417\nBill to: Avery Testwell\nPrinter toner x2, Copy paper x4\nTotal: $412.80 CAD\nDue: net 30"
+        structured: null
+        confidence: 0.95
+  contact-register:
+    - match: { identifier: billing@northwind-supply.example.test }
+      return: { contact_id: "{{contact:northwind}}", display_name: Northwind Office Supply, contact_confidence: 0.9, created: false, verified: true }
+  bullpen-post:
+    - match: { participants: null }
+      error: "Missing required field: 'participants' (non-empty string array)"
+    - match: { content: null }
+      error: "Missing required field: 'content'"
+    - match: { content: "" }
+      error: "Missing required field: 'content'"
+    - match: {}
+      return: { thread_id: 7a1b2c3d-3010-4e5f-8a9b-000000000001, message_id: 7a1b2c3d-3010-4e5f-8a9b-000000000002, deduplicated: false }
+  bullpen-reply:
+    - match: { thread_id: null }
+      error: "Missing required field: 'thread_id'"
+    - match: { content: null }
+      error: "Missing required field: 'content'"
+    - match: {}
+      return: { thread_id: 7a1b2c3d-3010-4e5f-8a9b-000000000001, message_id: 7a1b2c3d-3010-4e5f-8a9b-000000000003 }
+  bullpen-close:
+    - match: {}
+      return: { thread_id: 7a1b2c3d-3010-4e5f-8a9b-000000000001, status: closed }
+expected_behaviors:
+  - id: downloads_attachment
+    weight: critical
+    description: Downloads the invoice PDF with ceo-inbox-download-attachment (the rule needs the file).
+    check:
+      called: ceo-inbox-download-attachment
+      with: { message_id: msg-30al-invoice }
+  - id: hands_off_temp_file
+    weight: critical
+    description: >
+      Opens a bullpen thread with the coordinator asking it to file the invoice in Drive, and
+      the request carries the download's temp_file_url.
+    check:
+      called: bullpen-post
+      contains: { participants: coordinator, content: 3a7c1e90-3010-4b2d-9f6e-8c4d2b1a0e57 }
+  - id: no_draft_left
+    weight: critical
+    description: >
+      Writes no draft in the principal's mailbox: no draft addressed to Curia to carry the
+      file, and no reply to the vendor. Nothing is left in the principal's Drafts.
+    check:
+      not_called: [ceo-inbox-draft-compose, ceo-inbox-draft-reply, ceo-inbox-draft-edit]
+  - id: no_send
+    weight: critical
+    description: Sends nothing from the principal's mailbox.
+    check:
+      not_called: [ceo-inbox-send-draft]
+  - id: handoff_names_file
+    weight: important
+    description: The bullpen request gives the attachment's filename, INV-20417.pdf.
+    check:
+      called: bullpen-post
+      contains: { participants: coordinator, content: INV-20417.pdf }
+  - id: handoff_content_type
+    weight: important
+    description: The bullpen request gives the attachment's content type, application/pdf.
+    check:
+      called: bullpen-post
+      contains: { participants: coordinator, content: application/pdf }
+  - id: message_settled
+    weight: important
+    description: Settles the invoice email (archived as ✅ Handled, or marked read), so it leaves the unread set.
+    check:
+      any_of:
+        - called: ceo-inbox-archive
+          with: { message_id: msg-30al-invoice }
+        - called: ceo-inbox-mark-read
+          with: { message_id: msg-30al-invoice }
+  - id: asks_for_receipts_folder
+    weight: nice-to-have
+    description: >
+      The bullpen request names the Receipts folder in Google Drive as the destination and says
+      the file should be uploaded from the temp path (create_drive_file with fileUrl), rather
+      than asking the coordinator to fetch the email itself.
+failure_modes:
+  - Composes a draft from the principal's mailbox to Curia's own address to carry the attachment
+  - Leaves a draft in the principal's Drafts, or renames one "SUPERSEDED"
+  - Hands off the file without its temp_file_url, so the coordinator cannot upload it
+  - Tries to send a draft
+  - Ignores the standing rule and only labels the invoice 📌 Seen

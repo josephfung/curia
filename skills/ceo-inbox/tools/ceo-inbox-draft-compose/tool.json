@@ -31,5 +31,6 @@
   "permissions": [],
   "secrets": [],
   "timeout": 30000,
-  "capabilities": ["workingDocs", "principalMailboxes", "taskRepo"]
+  "capabilities": ["workingDocs", "principalMailboxes", "taskRepo"],
+  "optional_capabilities": ["curiaEmailAddresses"]
 }

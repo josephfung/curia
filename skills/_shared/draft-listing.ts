@@ -34,6 +34,16 @@ export function filterModifiedSince(drafts: NylasDraftSummary[], seconds: number
   return seconds === null ? drafts : drafts.filter((d) => d.date >= seconds);
 }
 
+/** Draft provenance over the principal's live mailboxes, read from the audit log. */
+export function draftProvenanceFor(ctx: ToolContext, auditLogRepo: NonNullable<ToolContext['auditLogRepo']>): DraftProvenance {
+  const defaultMailboxId = async (): Promise<string> => {
+    const def = await ctx.principalMailboxes?.defaultMailbox();
+    if (!def) throw new Error('No default principal mailbox');
+    return def.id;
+  };
+  return new DraftProvenance(auditLogRepo, ctx.log, undefined, defaultMailboxId, async () => (await ctx.principalMailboxes?.list() ?? []).map((m) => m.id));
+}
+
 /**
  * Add `created_by_curia` and `date_local` to each draft.
  * Fail-open for listing: if the provenance lookup fails the drafts are still listed with
@@ -44,12 +54,7 @@ export async function annotateDrafts(ctx: ToolContext, drafts: Array<NylasDraftS
   let curiaIds: Set<string> | null = null;
   if (ctx.auditLogRepo) {
     try {
-      const defaultMailboxId = async (): Promise<string> => {
-        const def = await ctx.principalMailboxes?.defaultMailbox();
-        if (!def) throw new Error('No default principal mailbox');
-        return def.id;
-      };
-      curiaIds = await new DraftProvenance(ctx.auditLogRepo, ctx.log, undefined, defaultMailboxId, async () => (await ctx.principalMailboxes?.list() ?? []).map((m) => m.id))
+      curiaIds = await draftProvenanceFor(ctx, ctx.auditLogRepo)
         .createdByCuria(drafts.map((d) => ({ mailbox: d.mailbox, draftId: d.id })));
     } catch (err) {
       ctx.log.warn({ err }, `${toolName}: draft provenance lookup failed — created_by_curia unknown`);

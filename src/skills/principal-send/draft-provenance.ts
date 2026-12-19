@@ -76,6 +76,7 @@ interface ParsedResult {
   /** undefined: not a move. null: a move whose source could not be read. */
   movedFrom?: { mailbox: string | null; draftId: string } | null;
   data: Record<string, unknown>;
+  timestamp: Date;
 }
 
 /** The draft a successful result of one of `tools` names, or null for anything else. */
@@ -89,7 +90,7 @@ function parseResult(row: AuditLogRow, tools: readonly string[], skipExisting: b
   const id = data['draft_id'];
   if (typeof id !== 'string' || id.length === 0) return null;
   const mailbox = typeof data['mailbox'] === 'string' && data['mailbox'].length > 0 ? data['mailbox'] : null;
-  const parsed: ParsedResult = { mailbox, draftId: id, data };
+  const parsed: ParsedResult = { mailbox, draftId: id, data, timestamp: row.timestamp };
   if ('moved_from' in data) {
     const from = record(data['moved_from']);
     const fromId = from?.['draft_id'];
@@ -210,6 +211,21 @@ export class DraftProvenance {
    */
   async editedByCuria(drafts: readonly DraftRef[], lookbackDays: number = PROVENANCE_LOOKBACK_DAYS): Promise<Set<string>> {
     return this.findDraftKeys(drafts, CURIA_EDIT_TOOLS, false, lookbackDays);
+  }
+
+  /**
+   * When Curia last wrote `draft` in the lookback, in any task: the latest draft-reply/compose that
+   * created it or draft-edit that changed it (a move counts for the new draft). Null when no row
+   * shows a write. Deleting a draft is allowed only when nothing changed it after this (#3010).
+   * Throws on repo failure.
+   */
+  async lastCuriaWrite(draft: DraftRef, lookbackDays: number = PROVENANCE_LOOKBACK_DAYS): Promise<Date | null> {
+    const match = this.matcher([draft], await this.defaultMailboxId(), await this.liveSet());
+    let last: Date | null = null;
+    await this.scan([...CURIA_DRAFT_TOOLS, ...CURIA_EDIT_TOOLS], true, lookbackDays, (row) => {
+      if (match(row).length > 0 && (last === null || row.timestamp.getTime() > last.getTime())) last = row.timestamp;
+    });
+    return last;
   }
 
   private async findDraftKeys(

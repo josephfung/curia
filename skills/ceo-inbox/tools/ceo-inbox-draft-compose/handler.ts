@@ -9,6 +9,7 @@ import { parseAttachmentInputs } from '../../../_shared/parse-attachments.js';
 import { readAttachmentFiles, MAX_ATTACHMENT_BYTES } from '../../../../src/skills/_shared/read-attachments.js';
 import { captureDraftSnapshot } from '../../../_shared/voice-learning-capture.js';
 import { linkDraftToTask, readDraftTaskId, type DraftLinkHint } from '../../../_shared/draft-task-link.js';
+import { curiaOwnAddresses } from '../../../_shared/curia-own-addresses.js';
 import { PRINCIPAL_RECIPIENT_ALIAS, parseRecipientReference } from '../../../../src/skills/_shared/recipient-reference.js';
 import {
   MAX_DRAFT_RECIPIENTS,
@@ -55,7 +56,15 @@ function principalOnlyError(ctx: ToolContext): string {
   return ctx.channelId !== undefined && RELAY_CHANNELS.has(ctx.channelId) ? PRINCIPAL_ONLY_RELAY_ERROR : PRINCIPAL_ONLY_ERROR;
 }
 
-type RecipientLists = Record<'to' | 'cc' | 'to_addresses' | 'cc_addresses', string[]>;
+// A draft to Curia alone is a file handoff gone wrong (#3010): the principal's mailbox cannot send
+// it, so it sat in their Drafts. The temp file a download returns already works across agents.
+export const CURIA_ONLY_ERROR =
+  "A draft addressed only to Curia's own address is not saved: it would sit in the principal's Drafts, " +
+  'and email is not how agents hand files over. To pass an attachment on, put the ceo-inbox-download-attachment ' +
+  "result's temp_file_url, filename and content_type in your request; the file expires in minutes, so " +
+  `download it again if asked. ${NOT_SAVED}`;
+
+type RecipientLists =Record<'to' | 'cc' | 'to_addresses' | 'cc_addresses', string[]>;
 
 /** True when every recipient is the `principal` alias and no raw address is given. Shape only. */
 function isPrincipalAliasOnly(lists: RecipientLists): boolean {
@@ -204,6 +213,12 @@ export class CeoInboxDraftComposeHandler implements ToolHandler {
     const rawAddresses = [...toRaw.participants, ...ccRaw.participants].map((participant) => participant.email);
     if (await isPrincipalOnlyDraft(ctx, [...toRefs.contactIds, ...ccRefs.contactIds], rawAddresses)) {
       return { success: false, error: principalOnlyError(ctx), errorType: 'POLICY_HOLD' };
+    }
+    const recipientEmails = [...toRefs.participants, ...ccRefs.participants, ...toRaw.participants, ...ccRaw.participants]
+      .map((participant) => participant.email.trim().toLowerCase());
+    const curiaAddresses = await curiaOwnAddresses(ctx, 'ceo-inbox-draft-compose');
+    if (curiaAddresses.size > 0 && recipientEmails.every((email) => curiaAddresses.has(email))) {
+      return { success: false, error: CURIA_ONLY_ERROR, errorType: 'POLICY_HOLD' };
     }
 
     const to = uniqueParticipants(toRefs.participants, toRaw.participants);
