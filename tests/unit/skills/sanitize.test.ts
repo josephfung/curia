@@ -467,3 +467,154 @@ describe('sanitizeOutput — unicode tag characters (#2093)', () => {
     expect(out.note).toBe('x');
   });
 });
+
+// #3012: Google secondary calendar IDs (c_<hex>@group.calendar.google.com) are
+// identifiers, not credentials — the generic long-hex rule exempts that exact shape.
+// All IDs here are synthetic.
+describe('sanitize — Google calendar ID exemption (#3012)', () => {
+  const HEX_A = '0123456789abcdef'.repeat(4);
+  const HEX_B = 'fedcba9876543210'.repeat(4);
+  const CAL_A = `c_${HEX_A}@group.calendar.google.com`;
+  const CAL_B = `c_${HEX_B}@group.calendar.google.com`;
+
+  describe('exempt', () => {
+    it('leaves a bare calendar ID unchanged', () => {
+      expect(sanitizeOutput(CAL_A)).toBe(CAL_A);
+    });
+
+    it('leaves a calendar ID inside JSON unchanged', () => {
+      const json = JSON.stringify({ id: CAL_A, summary: 'Team' });
+      expect(sanitizeOutput(json)).toBe(json);
+    });
+
+    it('leaves a calendar ID mid-sentence followed by a full stop unchanged', () => {
+      const text = `The calendar is ${CAL_A}. Register it?`;
+      expect(sanitizeOutput(text)).toBe(text);
+    });
+
+    it.each(['「CAL」', 'CAL、次へ', 'CAL。', 'CAL📅', 'CAL📅.', 'CAL…✅ ok'])('leaves a calendar ID next to CJK punctuation unchanged: %s', (tpl) => {
+      const text = tpl.replace('CAL', CAL_A);
+      expect(sanitizeOutput(text)).toBe(text);
+    });
+
+    it('leaves a calendar ID in an object leaf unchanged', () => {
+      const input = { calendars: [{ id: CAL_A, name: 'Team' }] };
+      expect(sanitizeObjectOutput(input)).toEqual(input);
+    });
+
+    it('keeps two different calendar IDs in one list result distinct', () => {
+      const listResult = {
+        calendars: [
+          { id: CAL_A, name: 'Team', isPrimary: false },
+          { id: CAL_B, name: 'Family', isPrimary: false },
+        ],
+      };
+      const out = sanitizeObjectOutput(listResult) as typeof listResult;
+      expect(out.calendars[0]!.id).toBe(CAL_A);
+      expect(out.calendars[1]!.id).toBe(CAL_B);
+      expect(sanitizeOutput(JSON.stringify(listResult))).toBe(JSON.stringify(listResult));
+    });
+  });
+
+  describe('still redacted', () => {
+    it.each([
+      ['bare 64-char hex', HEX_A, '[REDACTED]'],
+      ['hex in a URL path', `https://example.com/files/${HEX_A}/view`, 'https://example.com/files/[REDACTED]/view'],
+      ['c_<hex> with no domain', `c_${HEX_A}`, 'c_[REDACTED]'],
+      ['<hex>@calendar domain without c_', `${HEX_A}@group.calendar.google.com`, '[REDACTED]@group.calendar.google.com'],
+      ['xc_<hex>@calendar domain', `xc_${HEX_A}@group.calendar.google.com`, 'xc_[REDACTED]@group.calendar.google.com'],
+      ['c_<hex>@another domain', `c_${HEX_A}@evil.example`, 'c_[REDACTED]@evil.example'],
+      [
+        'c_<hex>@calendar domain with a longer domain after it',
+        `c_${HEX_A}@group.calendar.google.com.evil.example`,
+        'c_[REDACTED]@group.calendar.google.com.evil.example',
+      ],
+      [
+        'c_<hex>@calendar domain continuing into a non-ASCII label',
+        `c_${HEX_A}@group.calendar.google.com.bücher.example`,
+        'c_[REDACTED]@group.calendar.google.com.bücher.example',
+      ],
+      [
+        'c_<hex>@calendar domain directly followed by a non-ASCII letter',
+        `c_${HEX_A}@group.calendar.google.comé`,
+        'c_[REDACTED]@group.calendar.google.comé',
+      ],
+      [
+        'c_<hex>@calendar domain continuing after a fullwidth dot',
+        `c_${HEX_A}@group.calendar.google.com．evil.example`,
+        'c_[REDACTED]@group.calendar.google.com．evil.example',
+      ],
+      [
+        'c_<hex>@calendar domain continuing after a halfwidth ideographic dot',
+        `c_${HEX_A}@group.calendar.google.com｡evil.example`,
+        'c_[REDACTED]@group.calendar.google.com｡evil.example',
+      ],
+      [
+        'c_<hex>@calendar domain continuing into an emoji label',
+        `c_${HEX_A}@group.calendar.google.com.🍕.ws`,
+        'c_[REDACTED]@group.calendar.google.com.🍕.ws',
+      ],
+      [
+        'c_<hex>@calendar domain continuing into an emoji label after a fullwidth dot',
+        `c_${HEX_A}@group.calendar.google.com．🍕`,
+        'c_[REDACTED]@group.calendar.google.com．🍕',
+      ],
+      [
+        'c_<hex>@calendar domain with an emoji fused on and a dotted label after it',
+        `c_${HEX_A}@group.calendar.google.com🍕.ws`,
+        'c_[REDACTED]@group.calendar.google.com🍕.ws',
+      ],
+      [
+        'c_<hex>@calendar domain continuing into a flag label',
+        `c_${HEX_A}@group.calendar.google.com.🇺🇸.ws`,
+        'c_[REDACTED]@group.calendar.google.com.🇺🇸.ws',
+      ],
+      [
+        'c_<hex>@calendar domain continuing into a currency-symbol label',
+        `c_${HEX_A}@group.calendar.google.com.€.ws`,
+        'c_[REDACTED]@group.calendar.google.com.€.ws',
+      ],
+      [
+        'c_<hex>@calendar domain continuing into a fullwidth label',
+        `c_${HEX_A}@group.calendar.google.com.ｅvil.example`,
+        'c_[REDACTED]@group.calendar.google.com.ｅvil.example',
+      ],
+      [
+        'c_<hex>@calendar domain continuing into a presentation-form label',
+        `c_${HEX_A}@group.calendar.google.com.ﬀoo`,
+        'c_[REDACTED]@group.calendar.google.com.ﬀoo',
+      ],
+      [
+        'c_<hex>@calendar domain continuing into a letterlike-symbol label',
+        `c_${HEX_A}@group.calendar.google.com.ℓx.example`,
+        `c_[REDACTED]@group.calendar.google.com.ℓx.example`,
+      ],
+      [
+        'c_<hex>@calendar domain continuing into an astral math-letter label',
+        `c_${HEX_A}@group.calendar.google.com.\u{1D41A}x`,
+        `c_[REDACTED]@group.calendar.google.com.\u{1D41A}x`,
+      ],
+      [
+        'c_<hex>@calendar domain continuing into an astral-plane label',
+        `c_${HEX_A}@group.calendar.google.com.\u{20000}x`,
+        'c_[REDACTED]@group.calendar.google.com.\u{20000}x',
+      ],
+    ])('%s', (_label, input, expected) => {
+      expect(sanitizeOutput(input)).toBe(expected);
+    });
+
+    it('masks only the bare hex token when it shares a string with a calendar ID', () => {
+      expect(sanitizeOutput(`${CAL_A} token=${HEX_B}`)).toBe(`${CAL_A} token=[REDACTED]`);
+    });
+
+    it.each([
+      ['Anthropic key', 'key sk-ant-api03-abcdefghijklmnopqrstuvwxyz123456'],
+      ['AWS access key', 'AWS AKIAIOSFODNN7EXAMPLE'],
+      ['Bearer JWT', 'Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c'],
+    ])('still redacts a structured credential next to a calendar ID: %s', (_label, secret) => {
+      const result = sanitizeOutput(`${CAL_A} ${secret}`);
+      expect(result.startsWith(`${CAL_A} `)).toBe(true);
+      expect(result).toContain('[REDACTED]');
+    });
+  });
+});
