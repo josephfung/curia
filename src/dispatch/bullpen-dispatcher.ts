@@ -64,8 +64,19 @@ interface QueuedPosts {
   mentioned: boolean;
   threadClosed: boolean;
   originator: TaskOriginator | undefined;
+  /** The batch's posts had differing originators (or one had none): the wake carries none. */
+  originatorMixed: boolean;
   parentEventId: string;
   postCount: number;
+}
+
+/** Same standing: compares the fields the autonomy and trust gates read. Two absent originators match. */
+function sameLineage(a: TaskOriginator | undefined, b: TaskOriginator | undefined): boolean {
+  if (!a || !b) return !a && !b;
+  return a.contactId === b.contactId
+    && a.systemRole === b.systemRole
+    && (a.tier ?? null) === (b.tier ?? null)
+    && (a.authenticated ?? false) === (b.authenticated ?? false);
 }
 
 interface RunningWake {
@@ -277,12 +288,20 @@ export class BullpenDispatcher {
       mentioned: false,
       threadClosed: false,
       originator: undefined,
+      originatorMixed: false,
       parentEventId: post.parentEventId,
       postCount: 0,
     };
     q.threadRecord = post.threadRecord;
     q.parentEventId = post.parentEventId;
-    q.originator = post.originator ?? q.originator;
+    // Fail closed: the merged wake carries an originator only when every post in the batch had
+    // the same one. A post with none counts as a different lineage, so a principal-originated
+    // FYI cannot lend its standing to an earlier autonomous request in the same turn.
+    if (q.postCount === 0) q.originator = post.originator;
+    else if (q.originatorMixed || !sameLineage(q.originator, post.originator)) {
+      q.originatorMixed = true;
+      q.originator = undefined;
+    }
     if (!q.senderAgentIds.includes(post.senderAgentId)) q.senderAgentIds.push(post.senderAgentId);
     q.hasSchedulerPost ||= post.fromScheduler;
     // The strongest ask wins: a mention is not lost to a later FYI, and a closing post
@@ -380,8 +399,10 @@ export class BullpenDispatcher {
         ? `Final message in Bullpen thread "${topic}" (thread_id: ${threadId}) from ${from} — the thread is now closed. Call bullpen-read to read the full history, act on the conclusion (do not reply in-thread).`
         : `FYI: Final message in Bullpen thread "${topic}" (thread_id: ${threadId}) from ${from}. Call bullpen-read to read the full history if needed, but do not reply in-thread.`
       : shouldAct
-        ? `You've been mentioned in Bullpen thread "${topic}" (thread_id: ${threadId}) by ${from}. Review the injected thread context and reply with bullpen-reply.`
-        : `FYI: New activity in Bullpen thread "${topic}" (thread_id: ${threadId}) from ${from}. No response required, but reply if you have something to add.`)
+        // A follow-up's posts may not be in the injected context: the thread's newest message
+        // can be the agent's own ack, which the pending-thread query excludes.
+        ? `You've been mentioned in Bullpen thread "${topic}" (thread_id: ${threadId}) by ${from}. ${wake.followUp ? 'Call bullpen-read for the thread\'s full history' : 'Review the injected thread context'} and reply with bullpen-reply.`
+        : `FYI: New activity in Bullpen thread "${topic}" (thread_id: ${threadId}) from ${from}.${wake.followUp ? ' Call bullpen-read for the full history.' : ''} No response required, but reply if you have something to add.`)
       + (wake.followUp ? ` ${BULLPEN_FOLLOW_UP_NOTE}` : '')
       + (owner
         ? ' The turn that delegated this work is still open and will answer the principal. Do not send them a confirmation.'

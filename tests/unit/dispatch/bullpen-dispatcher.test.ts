@@ -11,6 +11,7 @@ import { createLogger } from '../../../src/logger.js';
 import { createAgentDiscuss } from '../../../src/bus/events.js';
 import type { EventBus } from '../../../src/bus/bus.js';
 import type { Logger } from '../../../src/logger.js';
+import type { TaskOriginator } from '../../../src/contacts/types.js';
 import type { BullpenOriginTurnLookup } from '../../../src/dispatch/bullpen-dispatcher.js';
 
 /** Tests that do not model a roster. Production passes the real registry. */
@@ -561,7 +562,7 @@ describe('BullpenDispatcher — one running wake per agent and thread (#3009)', 
     participants: string[],
     sender: string,
     mentioned: string[],
-    opts: { closeAfter?: boolean; scheduler?: boolean } = {},
+    opts: { closeAfter?: boolean; scheduler?: boolean; originator?: TaskOriginator } = {},
   ): Promise<void> {
     await service.postMessage(threadId, sender, `from ${sender}`, mentioned, opts.closeAfter);
     h.trigger(createAgentDiscuss({
@@ -569,6 +570,7 @@ describe('BullpenDispatcher — one running wake per agent and thread (#3009)', 
       participants, mentionedAgentIds: mentioned, content: `from ${sender}`,
       ...(opts.closeAfter ? { threadClosed: true } : {}),
       ...(opts.scheduler ? { senderChannelId: 'scheduler' } : {}),
+      ...(opts.originator ? { originator: opts.originator } : {}),
       parentEventId: 'task-x',
     }));
     await settle();
@@ -625,6 +627,42 @@ describe('BullpenDispatcher — one running wake per agent and thread (#3009)', 
     h.release(forAgent('coordinator')[0]!);
     await settle();
     expect(forAgent('coordinator')).toHaveLength(2);
+    // The correction is not in injected context (the ack hides it), so the task says to read it.
+    expect(forAgent('coordinator')[1]!.payload.content).toContain('Call bullpen-read');
+  });
+
+  describe('originator of a merged follow-up fails closed', () => {
+    const principal: TaskOriginator = {
+      contactId: 'c-principal', systemRole: 'principal', channel: 'signal',
+      initiatedAt: '2026-12-19T00:00:00Z', tier: null, authenticated: true,
+    };
+    const other: TaskOriginator = { ...principal, contactId: 'c-other', systemRole: null, authenticated: false };
+
+    async function followUpAfter(posts: (TaskOriginator | undefined)[]): Promise<Task> {
+      const { thread } = await service.openThread('Filing', 'coordinator', P, 'File this', ['ceo-inbox']);
+      await post(thread.id, P, 'ceo-inbox', ['coordinator']);
+      const first = forAgent('coordinator')[0]!;
+      for (const originator of posts) {
+        await post(thread.id, P, 'ceo-inbox', ['coordinator'], originator ? { originator } : {});
+      }
+      h.release(first);
+      await settle();
+      return forAgent('coordinator')[1]!;
+    }
+
+    it('drops the originator when a post with none is merged with a principal one', async () => {
+      const task = await followUpAfter([undefined, principal]);
+      expect(task.payload.metadata).not.toHaveProperty('originator');
+    });
+
+    it('drops the originator when posts differ, whatever their order', async () => {
+      expect((await followUpAfter([principal, other])).payload.metadata).not.toHaveProperty('originator');
+    });
+
+    it('keeps the originator when every merged post shares it', async () => {
+      const task = await followUpAfter([principal, { ...principal }]);
+      expect(task.payload.metadata['originator']).toEqual(principal);
+    });
   });
 
   it('a closing post mid-turn still wakes the opener to act on the conclusion', async () => {
