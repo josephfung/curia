@@ -77,8 +77,7 @@ permissions), report the error. Never claim the upload worked.
 An attachment in the principal's own mailbox is downloaded by `ceo-inbox`
 (`ceo-inbox-download-attachment`), which you cannot reach. Its temp file works
 for you too: when a request gives a `temp_file_url` (with `filename` and
-`content_type`), upload it with `create_drive_file` as above. Never ask for the
-email to be forwarded or drafted to Curia's address to get the file.
+`content_type`), upload it with `create_drive_file` as above.
 
 - **No path in the request:** ask the sender, on the same thread, for the
   download's `temp_file_url`, `filename` and `content_type`.
