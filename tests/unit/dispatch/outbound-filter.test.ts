@@ -522,6 +522,8 @@ describe('OutboundContentFilter', () => {
         `c_${HEX}@group.calendar.google.com.ﬀoo`,
         `c_${HEX}@group.calendar.google.com.\u{20000}x`,
         `c_${HEX}@group.calendar.google.com.ℓx.example`,
+        `c_${HEX}@group.calendar.google.com.🍕.ws`,
+        `c_${HEX}@group.calendar.google.com．🍕`,
         `c_${HEX}@group.calendar.google.com.\u{1D41A}x`,
         `${CAL} token=${'fedcba9876543210'.repeat(4)}`,
       ];

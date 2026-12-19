@@ -550,6 +550,16 @@ describe('sanitize — Google calendar ID exemption (#3012)', () => {
         'c_[REDACTED]@group.calendar.google.com｡evil.example',
       ],
       [
+        'c_<hex>@calendar domain continuing into an emoji label',
+        `c_${HEX_A}@group.calendar.google.com.🍕.ws`,
+        'c_[REDACTED]@group.calendar.google.com.🍕.ws',
+      ],
+      [
+        'c_<hex>@calendar domain continuing into an emoji label after a fullwidth dot',
+        `c_${HEX_A}@group.calendar.google.com．🍕`,
+        'c_[REDACTED]@group.calendar.google.com．🍕',
+      ],
+      [
         'c_<hex>@calendar domain continuing into a fullwidth label',
         `c_${HEX_A}@group.calendar.google.com.ｅvil.example`,
         'c_[REDACTED]@group.calendar.google.com.ｅvil.example',

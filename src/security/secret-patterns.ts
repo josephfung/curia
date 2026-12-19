@@ -26,8 +26,9 @@
  *  (`….google.com.evil.example`, or one continuing into a non-ASCII label,
  *  also after a fullwidth or ideographic dot). Continuations are classified by
  *  Unicode letter, number or mark (\p{L}\p{N}\p{M}, so `ℓ` counts), which
- *  leaves punctuation, quotes, ellipses and emoji as sentence ends. Anything
- *  else stays redacted.
+ *  leaves punctuation, quotes, ellipses and a directly adjacent emoji as
+ *  sentence ends. An emoji label after a dot (`.🍕.ws`) is a hostname and
+ *  continues it. Anything else stays redacted.
  *
  *  Backtracking stays linear: the left boundary only admits a match at the
  *  start of a hex run, the right boundary only at its end, and the exemption
@@ -36,7 +37,7 @@
 export const GENERIC_LONG_HEX_PATTERN_SOURCE =
   '(?<![a-zA-Z0-9])[a-f0-9]{32,}(?![a-zA-Z0-9])' +
   // Not a Google calendar ID: `c_` + this run + the exact calendar domain.
-  '(?!(?<=(?<![a-zA-Z0-9])c_[a-f0-9]{32,})@group\\.calendar\\.google\\.com(?![\\p{L}\\p{N}\\p{M}.\\-\\uff0e\\uff61\\u3002]*[\\p{L}\\p{N}\\p{M}]))';
+  '(?!(?<=(?<![a-zA-Z0-9])c_[a-f0-9]{32,})@group\\.calendar\\.google\\.com(?![\\p{L}\\p{N}\\p{M}.\\-\\uff0e\\uff61\\u3002]*[\\p{L}\\p{N}\\p{M}]|[.\\-\\uff0e\\uff61\\u3002]+\\p{Extended_Pictographic}))';
 
 /** Pattern sources in match-precedence order (more specific first). */
 export const SECRET_PATTERN_SOURCES: readonly string[] = [
