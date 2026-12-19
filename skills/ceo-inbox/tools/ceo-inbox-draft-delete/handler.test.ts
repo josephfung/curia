@@ -8,12 +8,12 @@ const HOUR_MS = 3_600_000;
 const createdAt = new Date(Date.now() - 2 * HOUR_MS);
 const sec = (d: Date): number => Math.floor(d.getTime() / 1000);
 
-function row(toolName: string, draftId: string, at: Date): AuditLogRow {
+function row(toolName: string, draftId: string, at: Date, mailbox = 'work'): AuditLogRow {
   return {
     id: `row-${Math.random()}`,
     timestamp: at,
     eventType: 'tool.result',
-    payload: { toolName, result: { success: true, data: { draft_id: draftId, mailbox: 'work' } } },
+    payload: { toolName, result: { success: true, data: { draft_id: draftId, mailbox } } },
     targetType: 'skill',
     targetId: toolName,
   } as unknown as AuditLogRow;
@@ -78,6 +78,13 @@ describe('CeoInboxDraftDeleteHandler (#3010)', () => {
   it("refuses a draft Curia did not create (an edit alone doesn't make it Curia's)", async () => {
     mockFetch = serve(sec(createdAt));
     const repo = auditRepo([row('ceo-inbox-draft-edit', 'draft-1', createdAt), row('ceo-inbox-draft-compose', 'draft-2', createdAt)]);
+    expect(await handler.execute(buildCtx(repo))).toEqual({ success: false, error: NOT_CURIA_DRAFT, errorType: 'POLICY_HOLD' });
+    expect(deleteCalls(mockFetch)).toHaveLength(0);
+  });
+
+  it('refuses on a create recorded in another mailbox, even a removed one (no loose match)', async () => {
+    mockFetch = serve(sec(createdAt));
+    const repo = auditRepo([row('ceo-inbox-draft-compose', 'draft-1', createdAt, 'removed-mailbox')]);
     expect(await handler.execute(buildCtx(repo))).toEqual({ success: false, error: NOT_CURIA_DRAFT, errorType: 'POLICY_HOLD' });
     expect(deleteCalls(mockFetch)).toHaveLength(0);
   });

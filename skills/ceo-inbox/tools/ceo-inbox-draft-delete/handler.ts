@@ -52,7 +52,7 @@ export class CeoInboxDraftDeleteHandler implements ToolHandler {
     }
 
     const ref = { mailbox: mailbox.id, draftId };
-    const provenance = draftProvenanceFor(ctx, ctx.auditLogRepo);
+    const provenance = draftProvenanceFor(ctx, ctx.auditLogRepo, { strict: true });
     let lastWrite: Date | null;
     try {
       if (!(await provenance.createdByCuria([ref])).size) {

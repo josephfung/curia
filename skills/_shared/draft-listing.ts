@@ -34,14 +34,23 @@ export function filterModifiedSince(drafts: NylasDraftSummary[], seconds: number
   return seconds === null ? drafts : drafts.filter((d) => d.date >= seconds);
 }
 
-/** Draft provenance over the principal's live mailboxes, read from the audit log. */
-export function draftProvenanceFor(ctx: ToolContext, auditLogRepo: NonNullable<ToolContext['auditLogRepo']>): DraftProvenance {
+/**
+ * Draft provenance over the principal's live mailboxes, read from the audit log. `strict` drops the
+ * loose match (a row from a removed mailbox matching the draft id in any mailbox): it fails toward
+ * review for listing and sends, but toward permission for a delete, which takes only exact matches.
+ */
+export function draftProvenanceFor(
+  ctx: ToolContext,
+  auditLogRepo: NonNullable<ToolContext['auditLogRepo']>,
+  options: { strict?: boolean } = {},
+): DraftProvenance {
   const defaultMailboxId = async (): Promise<string> => {
     const def = await ctx.principalMailboxes?.defaultMailbox();
     if (!def) throw new Error('No default principal mailbox');
     return def.id;
   };
-  return new DraftProvenance(auditLogRepo, ctx.log, undefined, defaultMailboxId, async () => (await ctx.principalMailboxes?.list() ?? []).map((m) => m.id));
+  const liveMailboxIds = options.strict ? undefined : async () => (await ctx.principalMailboxes?.list() ?? []).map((m) => m.id);
+  return new DraftProvenance(auditLogRepo, ctx.log, undefined, defaultMailboxId, liveMailboxIds);
 }
 
 /**
