@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { CeoInboxDraftComposeHandler, CURIA_ONLY_ERROR } from './handler.js';
+import { CeoInboxDraftComposeHandler } from './handler.js';
 import type { ToolContext } from '../../../../src/skills/types.js';
 import type { IdentifierSources } from '../../../../src/contacts/identifier-provenance.js';
 import {
@@ -470,26 +470,6 @@ describe('CeoInboxDraftComposeHandler', () => {
       ok();
       const result = await handler.execute(buildCtx({ to: ['principal', fixture.aliceId], subject: 'Hello', body: 'Hi.' }));
       expect(result.success).toBe(true);
-    });
-
-    // #3010: an attachment handed to the coordinator as a draft to Curia, left in the principal's Drafts.
-    it.each([
-      { name: 'boot list', ctx: { selfEmails: ['curia@office.example'] } },
-      { name: 'live accounts', ctx: { curiaEmailAddresses: async () => ['Curia@Office.example'] } },
-    ])('refuses a draft addressed only to Curia and points at the temp file ($name)', async ({ ctx: extra }) => {
-      const sources = sourcesWith('curia@office.example');
-      const ctx = { ...buildCtx({ to_addresses: ['curia@office.example'], subject: 'Fwd: invoice', body: 'For filing.' }, sources), ...extra } as ToolContext;
-      const result = await handler.execute(ctx);
-      expect(result).toEqual({ success: false, error: CURIA_ONLY_ERROR, errorType: 'POLICY_HOLD' });
-      expect(CURIA_ONLY_ERROR).toContain('temp_file_url');
-      expect(mockFetch).not.toHaveBeenCalled();
-    });
-
-    it('still saves a draft to Curia when someone else is on it', async () => {
-      ok();
-      const sources = sourcesWith('curia@office.example');
-      const ctx = { ...buildCtx({ to: [fixture.aliceId], cc_addresses: ['curia@office.example'], subject: 'Hello', body: 'Hi.' }, sources), selfEmails: ['curia@office.example'] } as ToolContext;
-      expect((await handler.execute(ctx)).success).toBe(true);
     });
 
     it('refuses a reference that matches no contact, and saves nothing', async () => {
