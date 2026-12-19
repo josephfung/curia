@@ -156,7 +156,9 @@ overrides:
   # constrains the line the tree resolves into. 8.14.1 clears thirteen upstream-only
   # advisories (seven HIGH) in <=8.14.0.
   undici: '>=8.14.1'
-  '@opentelemetry/core': '>=2.8.0'          # GHSA-8988-4f7v-96qf (unbounded baggage header memory allocation)
+  # The tree resolves only the 3.x line, so the floor sits there rather than at 2.12.2.
+  # 3.2.0 clears upstream-only GHSA-773w-m6cf-ww8g (HIGH, baggage CPU DoS, >=3.0.0 <=3.1.2).
+  '@opentelemetry/core': '>=3.2.0'
   # Targeted to onnxruntime-web only, so the 7.x line is what this constrains; 7.6.6 is
   # clear of GHSA-j3f2-48v5-ccww (MED, <=7.6.4). The untargeted 8.x line needs 8.6.6;
   # promptfoo resolves 8.8.0, which is clean.
@@ -221,11 +223,9 @@ overrides:
   # (~13.0.0, ^13.0.0, ^14) exclude 15, so these overrides are what move them (#3002).
   'glob@13': '>=15.0.5 <16'
   'glob@14': '>=15.0.5 <16'
-  # Upstream-only matcher-cache poisoning advisories GHSA-2mvf-44v5-7m6v (LOW, <=11.0.10,
-  # inherited `defaults()` options left out of the cache key) and GHSA-49wm-jrhm-7jr8 (LOW,
-  # <=11.0.11, null/NaN/Infinity share a key) (#2702). minimatch@3 (glob@7, dev) is outside
-  # the ranges, so the selector is scoped to 11.x.
-  'minimatch@11': '>=11.0.12 <12'
+  # 11.0.14 clears upstream-only GHSA-x3pc-7mcg-p4r2 (MED, <=11.0.13). minimatch@3 (glob@7,
+  # dev) is outside the range, so the selector is scoped to 11.x.
+  'minimatch@11': '>=11.0.14 <12'
   #
   # No advisory is currently left without a clearing override.
 
