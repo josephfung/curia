@@ -912,6 +912,10 @@
       "model": "deepseek/deepseek-v4.1-flash",
       "recordedAt": "2026-10-14T16:53:34.402Z"
     },
+    "inbox rule files an attachment without a draft": {
+      "unstubbed": null,
+      "reason": "New in #3010; not yet run (paid suite). The first run records coverage."
+    },
     "inbox scheduling consult names the executive, not the assistant, as invitee": {
       "unstubbed": 0,
       "runs": 1,
