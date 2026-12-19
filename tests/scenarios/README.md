@@ -144,8 +144,10 @@ Migrate the copy if the dev database is behind `main`. The refusal prints the sa
   number of `web-search` calls that reached Tavily (`liveSearch` in the JSON), with a warning
   when Tavily refused any for an exhausted quota (HTTP 432 or 433). These are
   estimates from registry prices; see [Cost and the judge](#cost-and-the-judge).
-- `tests/scenarios/results/<timestamp>.json` (gitignored), with the commit, the model and
-  every run's tool calls, reply and ratings.
+- `tests/scenarios/results/<timestamp>.json` (gitignored), with the commit, the model, the
+  judge and the temperature it was sent (`judgeTemperatures`), and every run's tool calls,
+  reply and ratings. To get results from another machine, see
+  [Results from the weekly gate](#results-from-the-weekly-gate).
 - `tests/scenarios/stub-coverage.json` (committed). See [Stub coverage](#stub-coverage).
 - **Exit 1** when any of these is true:
   - a critical behavior fully passed less than its case's pass rate (default 80%) of its runs;
@@ -222,7 +224,9 @@ seeded rows, stubs, model calls and spend are found through its own case context
    each specialist's brief, calls and response too (`delegation-capture.ts`).
 4. **Clean up** every seeded row and the run's own conversation rows.
 5. **Rate:** apply each `check` in code and send the other behaviors to the judge, one run
-   at a time. To try a cheaper judge on saved runs, see [Cost and the judge](#cost-and-the-judge).
+   at a time, at temperature 0. A run whose judge input is unchanged since an earlier
+   judging gets the saved verdict (see [Verdict cache](#verdict-cache)). To try a cheaper
+   judge on saved runs, see [Cost and the judge](#cost-and-the-judge).
 
 ### Cost and the judge
 
@@ -250,6 +254,47 @@ person, before `JUDGE_MODEL` changes. A judge for one group of cases only goes i
 `pnpm rejudge --from-cases tests/scenarios/results/<run>.json` answers a different question:
 what the same transcripts score once the cases' expected behaviors have been edited. See
 [Finesse benchmark](#finesse-benchmark).
+
+
+### Verdict cache
+
+The judge runs at temperature 0 (`JUDGE_TEMPERATURE` in `judge.ts`), except on a model the
+registry marks `rejectsSamplingParams`. The finesse judge (`anthropic/claude-opus-5.5`) is one:
+OpenRouter drops a temperature for it, so none is sent and the results record `null`. Even
+temperature 0 is not deterministic on hosted models: the same transcript can still get a different verdict on the
+next call. So every complete verdict is saved in `tests/scenarios/.judge-cache/` (gitignored),
+keyed on everything the judge is sent: the judge model, the temperature, the system prompt
+and the judge input, which holds the case's rubric and the run's transcript. Judging that
+exact input again (`pnpm rejudge` or `pnpm grading agree` on the same results file, say)
+reuses the saved verdict and costs nothing. Any edit to the case's behaviors, the transcript
+or the judge prompt misses. A verdict with a judge error is never saved. The summary says
+how many verdicts were reused.
+
+`--no-judge-cache` (on `pnpm scenarios`, `pnpm rejudge` and `pnpm grading agree`) calls the
+judge for every run and saves nothing, for when the point is to see the judge's own variance.
+A damaged cache file is skipped with a warning; delete the directory to start over.
+
+### Results from the weekly gate
+
+Results saved on a laptop stay on that laptop. The weekly gate's are kept for 90 days as the
+`behavior-gate-results` artifact of each run of the
+[Behavior gate workflow](../../.github/workflows/behavior-gate.yml), so a candidate judge can
+be compared against the same transcripts from any machine:
+
+```bash
+gh run list --workflow behavior-gate.yml --limit 5
+gh run download <run-id> --name behavior-gate-results --dir tests/scenarios/results/ci-<run-id>
+pnpm rejudge --judge <candidate> tests/scenarios/results/ci-<run-id>/curia/curia/tests/scenarios/results/*.json
+```
+
+A red gate uploads its results too, so don't filter the list on success. The artifact keeps
+the runner's directory layout (`_temp/gate.log`, `curia/curia/curia.log` and the results
+file), hence the long path.
+
+They hold no real person's data: the gate runs on a fresh database
+(`tests/scenarios/ci-setup.ts`) whose only principal is the scenario principal, Avery
+Testwell, and every contact is a fixture. Results from a run on your own database can
+hold whatever that database holds; don't publish those.
 
 ### Seeded state and the shared database
 

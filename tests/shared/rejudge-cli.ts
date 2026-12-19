@@ -22,6 +22,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
 import { createTestModeStack } from '../../src/startup/test-mode-stack.js';
 import { createJudge, JUDGE_MODEL, type Judge } from '../scenarios/judge.js';
+import { createFileJudgeCache, judgeCacheLine } from '../scenarios/judge-cache.js';
 import { judgeRun } from '../scenarios/judge.js';
 import { formatCaseLayers, gateFailures, knownFailureLines, scoreCase, JUDGE_ERROR_PREFIX } from '../scenarios/gate.js';
 import { internalNamesFor } from '../scenarios/assertions.js';
@@ -46,12 +47,15 @@ interface Args {
   files: string[];
   /** Score against the current case files' behaviors instead of the saved ones (#2556). */
   fromCases: boolean;
+  /** --no-judge-cache: call the judge for every run, ignoring saved verdicts (#2078). */
+  noJudgeCache: boolean;
 }
 
 function parseArgs(argv: string[]): Args {
   let judge: string | undefined;
   let concurrency = DEFAULT_CONCURRENCY;
   let fromCases = false;
+  let noJudgeCache = false;
   const files: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
@@ -62,15 +66,17 @@ function parseArgs(argv: string[]): Args {
       else concurrency = parseConcurrency(v);
     } else if (a === '--from-cases') {
       fromCases = true;
+    } else if (a === '--no-judge-cache') {
+      noJudgeCache = true;
     } else if (a.startsWith('--')) {
-      throw new Error(`unknown flag '${a}' — expected --judge, --concurrency or --from-cases`);
+      throw new Error(`unknown flag '${a}' — expected --judge, --concurrency, --from-cases or --no-judge-cache`);
     } else {
       files.push(a);
     }
   }
   if (!judge && !fromCases) throw new Error('--judge <model> is required (the candidate judge model)');
   if (files.length === 0) throw new Error('name at least one results file');
-  return { ...(judge ? { judge } : {}), concurrency, files, fromCases };
+  return { ...(judge ? { judge } : {}), concurrency, files, fromCases, noJudgeCache };
 }
 
 /** What a re-judge found, and what the candidate judge spent finding it. */
@@ -164,11 +170,14 @@ async function rescoreFromCases(
   // run would move verdicts by itself, which would read as the rubric's doing: say so.
   const judgeChanges: string[] = [];
   const usedJudges: Record<string, string> = {};
+  const judgeTemperatures: Record<string, number | null> = {};
   for (const saved of suite.cases) {
     const scenario = byName.get(saved.name);
     if (!scenario) continue;
-    const now = judgeFor(scenario).model;
+    const judge = judgeFor(scenario);
+    const now = judge.model;
     usedJudges[saved.name] = now;
+    judgeTemperatures[now] = judge.temperature ?? null;
     const before = suite.caseJudges?.[saved.name] ?? suite.judge;
     if (before !== now) judgeChanges.push(`${saved.name}: ${before ?? '(not recorded)'} → ${now}`);
   }
@@ -259,6 +268,7 @@ async function rescoreFromCases(
     ...suite,
     ...(defaultJudge !== undefined ? { judge: defaultJudge } : {}),
     caseJudges,
+    judgeTemperatures,
     cases,
     runsPerCase: Object.fromEntries(cases.map(c => [c.name, c.runs.length])),
     passed: failures.length === 0,
@@ -292,6 +302,7 @@ async function main(): Promise<void> {
   // the configured routing could name a provider the vault has no key for, and fail the boot.
   const stack = await createTestModeStack({ model: JUDGE_MODEL });
   let exitCode = 0;
+  const cache = args.noJudgeCache ? undefined : createFileJudgeCache();
   try {
     const principal = stack.principalContactId ? await stack.contactService.getContact(stack.principalContactId) : undefined;
 
@@ -301,7 +312,7 @@ async function main(): Promise<void> {
       const judges = new Map<string, Judge>();
       const judgeFor = (scenario: ScenarioCase): Judge => {
         const model = args.judge ?? caseJudgeModel(scenario) ?? JUDGE_MODEL;
-        if (!judges.has(model)) judges.set(model, createJudge(stack.llmProviders, principal?.displayName, { model, logger: stack.logger }));
+        if (!judges.has(model)) judges.set(model, createJudge(stack.llmProviders, principal?.displayName, { model, logger: stack.logger, cache }));
         return judges.get(model)!;
       };
       const internalNames = internalNamesFor({
@@ -318,7 +329,7 @@ async function main(): Promise<void> {
       return;
     }
 
-    const judge = createJudge(stack.llmProviders, undefined, { model: args.judge!, logger: stack.logger });
+    const judge = createJudge(stack.llmProviders, undefined, { model: args.judge!, logger: stack.logger, cache });
     if (principal) judge.principalName = principal.displayName;
 
     for (const file of args.files) {
@@ -343,6 +354,9 @@ async function main(): Promise<void> {
     err(`rejudge: ${e instanceof Error ? e.stack ?? e.message : String(e)}`);
     exitCode = 1;
   } finally {
+    // Reused verdicts make a repeat look stable and cost nothing: say how many there were.
+    const cacheLine = judgeCacheLine(cache);
+    if (cacheLine) out(`\n   ${cacheLine}`);
     await stack.shutdown();
   }
   process.exit(exitCode);

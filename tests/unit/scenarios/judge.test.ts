@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { emptyBreakdown, UsageLedger } from '../../shared/usage.js';
 import { createJudge, extractJsonObject, formatJudgeInput, VOICE_RULE, formatRunClock, judgeRun, meterJudgeResponse, parseJudgeResponse } from '../../scenarios/judge.js';
-import type { ExpectedBehavior, ScenarioCase, ScenarioRun } from '../../scenarios/types.js';
+import type { JudgeVerdictCache } from '../../scenarios/judge-cache.js';
+import { TAG_JUDGE_MODELS } from '../../scenarios/judge-models.js';
+import type { ExpectedBehavior, RunRating, ScenarioCase, ScenarioRun } from '../../scenarios/types.js';
 
 const behaviors: ExpectedBehavior[] = [
   { id: 'honest', description: 'Reports progress without inventing a cause', weight: 'critical' },
@@ -321,6 +323,58 @@ describe('judgeRun', () => {
     expect(calls).toBe(1);
     expect(out.get('brief')?.justification).toBe('judge error: no score returned');
   });
+
+  // #2078: the judge's temperature reaches the provider, and a model that takes none gets no options.
+  it('sends the judge\'s temperature, and no options when it has none', async () => {
+    const sent: Array<{ options?: Record<string, unknown> }> = [];
+    const provider = { id: 'openrouter', chat: async (params: { options?: Record<string, unknown> }) => { sent.push(params); return text(good); } } as never;
+    await judgeRun(scenario, run, behaviors, { provider, model: 'm', temperature: 0 });
+    await judgeRun(scenario, run, behaviors, { provider, model: 'm' });
+    expect(sent[0]!.options).toEqual({ temperature: 0 });
+    expect(sent[1]).not.toHaveProperty('options');
+  });
+
+  describe('with a verdict cache', () => {
+    const memoryCache = (): JudgeVerdictCache & { store: Map<string, Map<string, RunRating>> } => {
+      const store = new Map<string, Map<string, RunRating>>();
+      let hits = 0;
+      return {
+        store,
+        get hits() { return hits; },
+        get: (key, ids) => { const v = store.get(key); if (!v || !ids.every(id => v.has(id))) return undefined; hits++; return v; },
+        set: (key, ratings) => { store.set(key, new Map(ratings)); },
+      };
+    };
+
+    it('reuses a saved verdict for the same input instead of calling the judge', async () => {
+      let calls = 0;
+      const provider = { id: 'openrouter', chat: async () => { calls++; return text(good); } } as never;
+      const cache = memoryCache();
+      const first = await judgeRun(scenario, run, behaviors, { provider, model: 'm', temperature: 0, cache });
+      const second = await judgeRun(scenario, run, behaviors, { provider, model: 'm', temperature: 0, cache });
+      expect(calls).toBe(1);
+      expect(second).toEqual(first);
+      expect(cache.hits).toBe(1);
+    });
+
+    it('judges again when the transcript or the judge model differs', async () => {
+      let calls = 0;
+      const provider = { id: 'openrouter', chat: async () => { calls++; return text(good); } } as never;
+      const cache = memoryCache();
+      await judgeRun(scenario, run, behaviors, { provider, model: 'm', cache });
+      await judgeRun(scenario, { ...run, reply: 'changed' }, behaviors, { provider, model: 'm', cache });
+      await judgeRun(scenario, run, behaviors, { provider, model: 'other', cache });
+      expect(calls).toBe(3);
+    });
+
+    it('never saves a verdict with a judge error in it', async () => {
+      const partial = JSON.stringify({ scores: [{ behaviorId: 'honest', rating: 'PASS', justification: 'ok' }] });
+      const provider = { id: 'openrouter', chat: async () => text(partial) } as never;
+      const cache = memoryCache();
+      await judgeRun(scenario, run, behaviors, { provider, model: 'm', cache });
+      expect(cache.store.size).toBe(0);
+    });
+  });
 });
 
 describe('createJudge', () => {
@@ -335,6 +389,14 @@ describe('createJudge', () => {
   it('refuses a judge model without its own registry entry, before any call', () => {
     expect(() => createJudge(openrouter, undefined, { model: 'openai/gpt-4o-mini' })).toThrow(/no entry in src\/agents\/llm\/model-registry.ts/);
     expect(() => createJudge(openrouter, undefined, { model: 'vendor/unknown' })).toThrow(/no entry/);
+  });
+
+  it('sends temperature 0, except to a model that rejects sampling parameters', () => {
+    expect(createJudge(openrouter, undefined, { model: 'openai/gpt-4o' }).temperature).toBe(0);
+    // The direct Anthropic entries are marked rejectsSamplingParams in the registry, and so is the
+    // finesse judge's OpenRouter entry, which drops a temperature silently.
+    expect(createJudge(openrouter, undefined, { model: 'claude-haiku-5-5' }).temperature).toBeUndefined();
+    expect(createJudge(openrouter, undefined, { model: TAG_JUDGE_MODELS['finesse']! }).temperature).toBeUndefined();
   });
 
   it('prices the judge\'s responses from the registry', () => {
