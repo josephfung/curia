@@ -74,6 +74,8 @@ interface QueuedPosts {
   restricted: TaskOriginator | undefined;
   /** The first effective originator with unauthenticated-principal lineage, whose sender-only restriction a merge must keep. */
   unauthPrincipal: TaskOriginator | undefined;
+  /** The first effective originator that is an outsider's. */
+  outsider: TaskOriginator | undefined;
   /** Restricted originators of more than one contact were merged: none of their contact scopes may be lent to the rest. */
   restrictedContactsDiffer: boolean;
   parentEventId: string;
@@ -90,6 +92,21 @@ interface QueuedPosts {
  */
 function mergedOriginator(q: QueuedPosts): TaskOriginator | undefined {
   if (!q.originatorMixed) return q.originator ?? q.threadOriginator;
+  const outsider = q.outsider;
+  if (outsider && q.unauthPrincipal) {
+    // Both kinds in one batch: keep the outsider's originator (digest refusal, relay budget,
+    // its own tier, no principal identity) and mark the unauthenticated principal's lineage on
+    // it, so sender-only replies and verified-channel approvals still apply. Never the
+    // principal's originator, which would lend an outsider's post principal standing.
+    const merged: TaskOriginator = {
+      ...outsider,
+      contactId: '',
+      authenticated: false,
+      ladderedFrom: 'principal',
+    };
+    delete merged.operator;
+    return merged;
+  }
   const base = q.unauthPrincipal ?? q.restricted;
   if (!base) {
     return {
@@ -343,6 +360,7 @@ export class BullpenDispatcher {
       originatorMixed: false,
       restricted: undefined,
       unauthPrincipal: undefined,
+      outsider: undefined,
       restrictedContactsDiffer: false,
       parentEventId: post.parentEventId,
       postCount: 0,
@@ -364,6 +382,7 @@ export class BullpenDispatcher {
       if (!q.unauthPrincipal && hasUnauthenticatedPrincipalLineage({ originator: effective })) {
         q.unauthPrincipal = effective;
       }
+      if (!q.outsider && isOutsiderOriginated({ originator: effective })) q.outsider = effective;
     }
     if (!q.senderAgentIds.includes(post.senderAgentId)) q.senderAgentIds.push(post.senderAgentId);
     q.hasSchedulerPost ||= post.fromScheduler;

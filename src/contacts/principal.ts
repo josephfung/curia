@@ -114,8 +114,10 @@ export function hasUnauthenticatedPrincipalLineage(
 ): boolean {
   if (isUnauthenticatedPrincipal(metadata)) return true;
   const originator = metadata?.['originator'] as unknown as TaskOriginator | undefined;
-  return originator?.systemRole === 'agent'
-    && originator.ladderedFrom === 'principal'
+  // Any role but the principal's own: the ladder's `agent` copy, or an outsider's originator a
+  // merged bullpen wake marks as also carrying an unauthenticated principal's restriction (#3009).
+  return originator?.ladderedFrom === 'principal'
+    && originator.systemRole !== 'system'
     && originator.authenticated !== true;
 }
 

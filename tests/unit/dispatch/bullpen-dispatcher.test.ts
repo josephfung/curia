@@ -13,6 +13,8 @@ import type { EventBus } from '../../../src/bus/bus.js';
 import type { Logger } from '../../../src/logger.js';
 import type { TaskOriginator } from '../../../src/contacts/types.js';
 import {
+  getInitiatingTier,
+  hasPrincipalIdentity,
   hasUnauthenticatedPrincipalLineage,
   isOutsiderOriginated,
   isPrincipalOriginated,
@@ -707,12 +709,16 @@ describe('BullpenDispatcher — one running wake per agent and thread (#3009)', 
     });
 
     it('keeps the unauthenticated-principal restriction when an outsider is merged with it, whatever the order', async () => {
-      const unverified: TaskOriginator = { ...principal, authenticated: false };
+      const unverified: TaskOriginator = { ...principal, tier: 'principal', authenticated: false };
       for (const posts of [[other, unverified], [unverified, other]]) {
         setUp();
         const task = await followUpAfter(posts);
         expect(hasUnauthenticatedPrincipalLineage(task.payload.metadata)).toBe(true);
         expect(isPrincipalOriginated(task.payload.metadata)).toBe(false);
+        // The outsider's restrictions survive too: digest refusal, no principal identity or tier.
+        expect(isOutsiderOriginated(task.payload.metadata)).toBe(true);
+        expect(hasPrincipalIdentity(task.payload.metadata)).toBe(false);
+        expect(getInitiatingTier(task.payload.metadata)).not.toBe('principal');
         expect(outsiderOriginatorContactId(task.payload.metadata)).toBe('');
       }
     });
