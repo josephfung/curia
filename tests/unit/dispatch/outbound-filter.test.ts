@@ -499,6 +499,7 @@ describe('OutboundContentFilter', () => {
         CAL,
         `I can't see ${CAL} yet. Want me to register it?`,
         `{"calendarId":"${CAL}"}`,
+        `Use “${CAL}”… or ${CAL}.`,
       ];
       const STILL_BLOCKED = [
         HEX,
@@ -508,6 +509,8 @@ describe('OutboundContentFilter', () => {
         `xc_${HEX}@group.calendar.google.com`,
         `c_${HEX}@evil.example`,
         `c_${HEX}@group.calendar.google.com.evil.example`,
+        `c_${HEX}@group.calendar.google.com.bücher.example`,
+        `c_${HEX}@group.calendar.google.comé`,
         `${CAL} token=${'fedcba9876543210'.repeat(4)}`,
       ];
 

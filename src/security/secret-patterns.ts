@@ -23,7 +23,9 @@
  *  so that is the only shape that escapes: the run must be preceded by `c_`
  *  with no alphanumeric before it, followed immediately by exactly
  *  `@group.calendar.google.com`, and not by a longer domain
- *  (`….google.com.evil.example`). Anything else stays redacted.
+ *  (`….google.com.evil.example`, or one continuing into a non-ASCII label;
+ *  the range skips U+2000–2BFF so curly quotes and ellipses still end a
+ *  sentence). Anything else stays redacted.
  *
  *  Backtracking stays linear: the left boundary only admits a match at the
  *  start of a hex run, the right boundary only at its end, and the exemption
@@ -32,7 +34,7 @@
 export const GENERIC_LONG_HEX_PATTERN_SOURCE =
   '(?<![a-zA-Z0-9])[a-f0-9]{32,}(?![a-zA-Z0-9])' +
   // Not a Google calendar ID: `c_` + this run + the exact calendar domain.
-  '(?!(?<=(?<![a-zA-Z0-9])c_[a-f0-9]{32,})@group\\.calendar\\.google\\.com(?![a-zA-Z0-9.-]*[a-zA-Z0-9]))';
+  '(?!(?<=(?<![a-zA-Z0-9])c_[a-f0-9]{32,})@group\\.calendar\\.google\\.com(?![a-zA-Z0-9.-]*[a-zA-Z0-9\\u00c0-\\u1fff\\u2c00-\\ud7ff]))';
 
 /** Pattern sources in match-precedence order (more specific first). */
 export const SECRET_PATTERN_SOURCES: readonly string[] = [

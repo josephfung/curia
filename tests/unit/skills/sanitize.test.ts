@@ -524,6 +524,16 @@ describe('sanitize — Google calendar ID exemption (#3012)', () => {
         `c_${HEX_A}@group.calendar.google.com.evil.example`,
         'c_[REDACTED]@group.calendar.google.com.evil.example',
       ],
+      [
+        'c_<hex>@calendar domain continuing into a non-ASCII label',
+        `c_${HEX_A}@group.calendar.google.com.bücher.example`,
+        'c_[REDACTED]@group.calendar.google.com.bücher.example',
+      ],
+      [
+        'c_<hex>@calendar domain directly followed by a non-ASCII letter',
+        `c_${HEX_A}@group.calendar.google.comé`,
+        'c_[REDACTED]@group.calendar.google.comé',
+      ],
     ])('%s', (_label, input, expected) => {
       expect(sanitizeOutput(input)).toBe(expected);
     });
