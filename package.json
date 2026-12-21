@@ -96,7 +96,7 @@
     "nylas": "^8.5.0",
     "onnxruntime-node": "1.31.1",
     "openai": "^7.71.0",
-    "patchright": "1.64.3",
+    "patchright": "1.66.0",
     "pdf-parse": "^2.4.5",
     "pg": "^8.23.1",
     "pgvector": "^0.3.1",
