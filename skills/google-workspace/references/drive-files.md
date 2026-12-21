@@ -72,6 +72,19 @@ principal the attachment could not be saved and ask them to re-send the email.
 Do not retry without a fresh download. On any other failure (quota, auth,
 permissions), report the error. Never claim the upload worked.
 
+### A file another agent hands you
+
+An attachment in the principal's own mailbox is downloaded by `ceo-inbox`
+(`ceo-inbox-download-attachment`), which you cannot reach. Its temp file works
+for you too: when a request gives a `temp_file_url` (with `filename` and
+`content_type`), upload it with `create_drive_file` as above.
+
+- **No path in the request:** ask the sender, on the same thread, for the
+  download's `temp_file_url`, `filename` and `content_type`.
+- **The path has expired** (missing, or file-not-found on upload): ask the
+  sender to download the attachment again and send the new path. Only when that
+  fails too, tell the principal the attachment could not be saved.
+
 ## Attach a Drive file to an email
 
 Download it with `drive-download-file`, then pass its `temp_file_url` as an
