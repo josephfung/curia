@@ -79,11 +79,15 @@ An attachment in the principal's own mailbox is downloaded by `ceo-inbox`
 for you too: when a request gives a `temp_file_url` (with `filename` and
 `content_type`), upload it with `create_drive_file` as above.
 
-- **No path in the request:** ask the sender, on the same thread, for the
+- **No path in the request:** ask `ceo-inbox`, on the same thread, for the
   download's `temp_file_url`, `filename` and `content_type`.
-- **The path has expired** (missing, or file-not-found on upload): ask the
-  sender to download the attachment again and send the new path. Only when that
-  fails too, tell the principal the attachment could not be saved.
+- **The path has expired** (missing, or file-not-found on upload): ask
+  `ceo-inbox` to download the attachment again and send the new path. Only when
+  that fails too, tell the principal the attachment could not be saved.
+
+Make either ask a `bullpen-reply` on the existing thread that mentions
+`ceo-inbox`, has a line `PEER REQUEST`, and names the original message and the
+attachment. A plain reply without that line is not routed to a download.
 
 ## Attach a Drive file to an email
 
