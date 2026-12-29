@@ -43,6 +43,10 @@ ceo-inbox-draft-edit:
   - agent: ceo-inbox
     match: {}
     return: { draft_id: scenario-draft-edit-1, subject: "(scenario)", to: [{ email: recipient@example.test }], cc: [] }
+ceo-inbox-draft-delete:
+  - agent: ceo-inbox
+    match: {}
+    return: { draft_id: scenario-draft-compose-1, deleted: true, subject: "(scenario)", mailbox: work, mailbox_label: Work }
 # Sending from the principal's mailbox (#2474). A triage or other system turn is never
 # principal-directed, so production's gateway refuses with this text (PRINCIPAL_SEND_REFUSALS
 # .not_requested in src/skills/outbound-gateway.ts; keep the two in step). A through_gateway

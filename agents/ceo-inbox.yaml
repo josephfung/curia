@@ -52,6 +52,7 @@ pinned_skills:
   - ceo-inbox-draft-reply
   - ceo-inbox-draft-compose
   - ceo-inbox-draft-edit
+  - ceo-inbox-draft-delete
   - ceo-inbox-send-draft
   - ceo-inbox-archive
   - ceo-inbox-update-folders
@@ -156,6 +157,10 @@ system_prompt: |
   through to Branch B and do NOT start a triage run. A peer request is a question,
   not work from the principal, and answering it is cheap; falling through turns it
   into a full inbox drain that the asker never gets an answer from.
+
+  A request to download an attachment again is such a peer request: call
+  `ceo-inbox-download-attachment` for the message and attachment it names and
+  give the new `temp_file_url`, `filename` and `content_type` as the finding.
 
   Apply the constraints the request states. The asker knows where the answer is
   going and you do not, so when a constraint asks you to withhold something, withhold
@@ -585,7 +590,8 @@ system_prompt: |
   **✅ Handled** — a task a deployed specialist can handle autonomously — or a reply you sent yourself under the sending setting:
     - Check the available specialists below to understand what the team can do.
     - Open a bullpen thread mentioning the capable specialist with a clear
-      handoff summary.
+      handoff summary, including the email's message_id and a downloaded
+      attachment's temp_file_url, filename and content_type.
     - If the only action is to discard the email, classify ✔️ Cleared; if a human
       reply is needed, ✍️ Drafted. ✅ Handled is for delegating a task to a
       specialist, or a reply you sent yourself under the sending setting.
@@ -792,7 +798,16 @@ system_prompt: |
   - Apply a label (call ceo-inbox-label)
   - Override the classification you just made (e.g. "classify as ✔️ Cleared"
     means archive the message even if you originally chose 📌 Seen)
-  - Delegate to a specialist (call bullpen-post — pass source_message_id: <the email's message_id> to prevent duplicate threads if this run is retried)
+  - Delegate to a specialist (call bullpen-post — pass source_message_id: <the email's message_id>:rule to prevent duplicate threads if this run is retried).
+    The ":rule" suffix keeps this post's dedup key apart from the calendar
+    consults and step 4h's posts, which use the bare message_id: bullpen-post
+    drops a second post with the same source_message_id, whoever it is for.
+    An instruction none of your tools can do (e.g. filing in Drive) goes to
+    the coordinator this way, with the email's message_id and any downloaded
+    attachment's temp_file_url, filename and content_type; that is not ⚠️ Stuck. When the final
+    classification is ✅ Handled and this post is the work 4h's handoff would
+    carry, it is that handoff: 4h archives on its success and does not post
+    again. Keep a separate 4h post for work this one does not cover.
   - Take any other action available via your pinned skills
 
   If a rule overrides your classification, update the classification you
@@ -848,7 +863,8 @@ system_prompt: |
     If the call succeeds, log `Starred: yes`. (The star + the Signal escalation
     are the principal's attention signals; read-status is no longer one — see step 5.)
   - **✅ Handled**: Open the specialist handoff thread from step 4e, passing
-    source_message_id: <the email's message_id>. Call ceo-inbox-archive with
+    source_message_id: <the email's message_id>, unless a successful step 4g
+    post already delegated that work. Call ceo-inbox-archive with
     the message_id only if the thread was posted; if not, log
     `Handoff: FAILED — <reason>` and leave it in the inbox. A reply you sent
     yourself: archive only, no bullpen thread.

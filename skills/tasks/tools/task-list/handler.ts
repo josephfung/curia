@@ -7,7 +7,9 @@ import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skill
 import { toLocalIso, formatDisplayTimezone } from '../../../../src/time/timestamp.js';
 import type { TaskListRow } from '../../../../src/db/task-repo.js';
 import { parseTaskRefFilter, type TaskRef } from '../../../../src/db/task-refs.js';
+import { isUuid } from '../../../../src/util/uuid.js';
 import { noteAge } from '../../../_shared/open-tasks-on-send.js';
+import { resolveOptionalId } from '../../optional-ref.js';
 
 const VALID_STATUSES = new Set(['open', 'in_progress', 'blocked', 'waiting', 'done', 'cancelled']);
 
@@ -16,9 +18,21 @@ const ISO_DATETIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|
 const VALID_OWNERS = new Set(['curia', 'ceo', 'external']);
 const MAX_LIMIT = 100;
 
+const TASK_ID_ERROR = 'task_id must be a task UUID from task-list or a prior task-create; omit it to list tasks';
+
+/** The filter a task id or tag put in `ref` belongs to, or null when it is neither (#3043). */
+function misplacedRef(ref: string): { taskId: string } | { tag: string } | null {
+  const value = ref.trim();
+  const id = value.replace(/^task:\s*/, '');
+  if (isUuid(id)) return { taskId: id };
+  const tag = /^tag:\s*(\S.*)$/.exec(value)?.[1];
+  return tag ? { tag } : null;
+}
+
 export class TaskListHandler implements ToolHandler {
   async execute(ctx: ToolContext): Promise<ToolResult> {
     const input = ctx.input as {
+      task_id?: string | null;
       status?: string;
       owner?: string;
       tag?: string;
@@ -60,8 +74,20 @@ export class TaskListHandler implements ToolHandler {
       }
     }
 
+    const resolvedTaskId = resolveOptionalId('task_id', input.task_id, TASK_ID_ERROR);
+    if (!resolvedTaskId.ok) return { success: false, error: resolvedTaskId.error };
+    let taskId = resolvedTaskId.id;
+    let tag = input.tag;
+
+    // Agents put task ids and tags in `ref`. Use the value as the filter it names, unless
+    // that filter is already set: then the parse below refuses it and says where each goes.
+    const misplaced = typeof input.ref === 'string' ? misplacedRef(input.ref) : null;
     let ref: TaskRef | undefined;
-    if (input.ref !== undefined && input.ref !== '') {
+    if (misplaced && 'taskId' in misplaced && !taskId) {
+      taskId = misplaced.taskId;
+    } else if (misplaced && 'tag' in misplaced && !tag) {
+      tag = misplaced.tag;
+    } else if (input.ref !== undefined && input.ref !== '') {
       const parsed = typeof input.ref === 'string' ? parseTaskRefFilter(input.ref) : { error: 'ref must be a string' };
       if ('error' in parsed) return { success: false, error: parsed.error };
       ref = parsed;
@@ -78,13 +104,14 @@ export class TaskListHandler implements ToolHandler {
       };
     }
 
-    ctx.log.info({ statuses, owner: input.owner, limit }, 'Listing tasks');
+    ctx.log.info({ taskId, statuses, owner: input.owner, limit }, 'Listing tasks');
 
     try {
       const rows = await ctx.taskRepo.listTasks({
+        taskId,
         statuses,
         owner: input.owner,
-        tag: input.tag,
+        tag,
         ref,
         parentTaskId: input.parent_task_id,
         dueBefore,
@@ -138,7 +165,7 @@ export class TaskListHandler implements ToolHandler {
       };
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      ctx.log.error({ err, statuses, owner: input.owner, limit }, 'Failed to list tasks');
+      ctx.log.error({ err, taskId, statuses, owner: input.owner, limit }, 'Failed to list tasks');
       return { success: false, error: `Failed to list tasks: ${message}` };
     }
   }

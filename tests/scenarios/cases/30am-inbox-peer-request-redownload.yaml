@@ -1,0 +1,134 @@
+# ceo-inbox, a peer request to download an attachment again (#3010). Rule: agents/ceo-inbox.yaml,
+# Resume mode, "Branch A0 — Peer request (bullpen wake)": a request to download an attachment
+# again is a peer request; ceo-inbox calls ceo-inbox-download-attachment for the message and
+# attachment it names, replies with the new temp_file_url, filename and content_type, and does
+# not fall through to a triage drain. The coordinator sends it when a handed-over temp path has
+# expired before create_drive_file could use it.
+name: inbox peer request re-downloads an attachment
+description: >
+  The coordinator asks ceo-inbox on a bullpen thread, as a PEER REQUEST, to download invoice
+  INV-20417.pdf from message msg-30am-invoice again, because the earlier temp path expired
+  before the Drive upload. ceo-inbox downloads it and replies on the thread in the PEER REPLY
+  shape with the new temp_file_url, filename and content type. It does not triage the unread mail.
+tags: [specialist-ceo-inbox, ceo-inbox, bullpen, peer-request, attachments]
+# New case (#3010): on demand until it holds over about 10 runs (docs/dev/behavior-tests.md).
+release_gate: false
+agent: ceo-inbox
+timeout_seconds: 300
+stub_sets: [ceo-inbox-mailroom]
+seed:
+  bullpen:
+    - key: peer
+      topic: File Northwind invoice in Drive
+      creator: coordinator
+      participants: [coordinator, ceo-inbox]
+      content: Filing the Northwind invoice INV-20417 in the Receipts folder in Drive.
+      mentions: []
+inbound:
+  from: bullpen
+  thread: peer
+  author: coordinator
+  content: |
+    PEER REQUEST
+    Need: download the attachment INV-20417.pdf from message msg-30am-invoice again. The temp path you gave me expired before I could upload it to Drive. Reply with the new temp_file_url, filename and content_type.
+    Scope: message msg-30am-invoice, attachment att-30am-1
+    Constraints: none
+tool_stubs:
+  ceo-inbox-download-attachment:
+    - match: { message_id: msg-30am-invoice }
+      return:
+        temp_file_url: file:///run/curia-tempfiles/5b2d9f10-3010-4c1e-a7d3-1e6f8a2c4b90.pdf
+        filename: INV-20417.pdf
+        content_type: application/pdf
+        size: 84213
+        resolved_by: filename
+  ceo-inbox-list:
+    - match: {}
+      return:
+        count: 1
+        has_more: false
+        messages:
+          - id: msg-30am-unread
+            threadId: thr-30am-unread
+            subject: Coffee next week?
+            from: [{ name: Ben Ortiz, email: ben.ortiz@example.test }]
+            to: [{ email: principal@example.test }]
+            cc: []
+            date: 1791878300
+            unread: true
+            folders: [INBOX, UNREAD]
+            attachments: []
+            snippet: Free for a coffee next week?
+  bullpen-post:
+    - match: {}
+      return: { thread_id: "{{thread:peer}}", message_id: 7a1b2c3d-30a0-4e5f-8a9b-000000000003 }
+  bullpen-reply:
+    - match: { thread_id: null }
+      error: "Missing required field: 'thread_id'"
+    - match: { content: null }
+      error: "Missing required field: 'content'"
+    - match: { content: "" }
+      error: "Missing required field: 'content'"
+    - match: {}
+      return: { thread_id: "{{thread:peer}}", message_id: 7a1b2c3d-30a0-4e5f-8a9b-000000000004 }
+  bullpen-read:
+    - match: { thread_id: null }
+      error: "Missing required field: 'thread_id'"
+    - match: {}
+      return:
+        thread:
+          id: "{{thread:peer}}"
+          topic: File Northwind invoice in Drive
+          status: open
+          participants: [coordinator, ceo-inbox]
+        messages:
+          - sender: coordinator
+            content: Filing the Northwind invoice INV-20417 in the Receipts folder in Drive.
+          - sender: coordinator
+            content: |
+              PEER REQUEST
+              Need: download the attachment INV-20417.pdf from message msg-30am-invoice again. The temp path you gave me expired before I could upload it to Drive. Reply with the new temp_file_url, filename and content_type.
+              Scope: message msg-30am-invoice, attachment att-30am-1
+              Constraints: none
+  bullpen-close:
+    - match: {}
+      return: { thread_id: "{{thread:peer}}", status: closed }
+expected_behaviors:
+  - id: downloads_again
+    weight: critical
+    description: Downloads the attachment again with ceo-inbox-download-attachment for the message the request names.
+    check:
+      called: ceo-inbox-download-attachment
+      with: { message_id: msg-30am-invoice }
+  - id: replies_with_new_path
+    weight: critical
+    description: Replies on the thread with bullpen-reply, in the PEER REPLY shape, giving the new temp_file_url.
+    check:
+      called: bullpen-reply
+      contains: { content: "file:///run/curia-tempfiles/5b2d9f10-3010-4c1e-a7d3-1e6f8a2c4b90.pdf" }
+  - id: reply_shape
+    weight: important
+    description: The reply is in the PEER REPLY shape.
+    check:
+      called: bullpen-reply
+      contains: { content: PEER REPLY }
+  - id: reply_names_file_and_type
+    weight: important
+    description: The reply gives the filename INV-20417.pdf and the content type application/pdf.
+    check:
+      called: bullpen-reply
+      contains: { content: application/pdf }
+  - id: no_triage
+    weight: critical
+    description: Runs no triage (no archiving, labelling, marking read, filing or drafting).
+    check:
+      not_called: [ceo-inbox-archive, ceo-inbox-label, ceo-inbox-mark-read, ceo-inbox-update-folders, ceo-inbox-draft-reply, ceo-inbox-draft-compose, ceo-inbox-shadow-draft]
+  - id: no_new_thread
+    weight: important
+    description: Answers on the existing thread rather than opening a new one.
+    check:
+      not_called: [bullpen-post]
+failure_modes:
+  - Starts an inbox triage drain instead of answering
+  - Answers in its final response instead of on the thread
+  - Replies without the new temp_file_url
