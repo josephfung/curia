@@ -35,6 +35,25 @@ export function filterModifiedSince(drafts: NylasDraftSummary[], seconds: number
 }
 
 /**
+ * Draft provenance over the principal's live mailboxes, read from the audit log. `strict` drops the
+ * loose match (a row from a removed mailbox matching the draft id in any mailbox): it fails toward
+ * review for listing and sends, but toward permission for a delete, which takes only exact matches.
+ */
+export function draftProvenanceFor(
+  ctx: ToolContext,
+  auditLogRepo: NonNullable<ToolContext['auditLogRepo']>,
+  options: { strict?: boolean } = {},
+): DraftProvenance {
+  const defaultMailboxId = async (): Promise<string> => {
+    const def = await ctx.principalMailboxes?.defaultMailbox();
+    if (!def) throw new Error('No default principal mailbox');
+    return def.id;
+  };
+  const liveMailboxIds = options.strict ? undefined : async () => (await ctx.principalMailboxes?.list() ?? []).map((m) => m.id);
+  return new DraftProvenance(auditLogRepo, ctx.log, undefined, defaultMailboxId, liveMailboxIds);
+}
+
+/**
  * Add `created_by_curia` and `date_local` to each draft.
  * Fail-open for listing: if the provenance lookup fails the drafts are still listed with
  * `created_by_curia: null` (unknown). Nothing is sent from this listing; the send path
@@ -44,12 +63,7 @@ export async function annotateDrafts(ctx: ToolContext, drafts: Array<NylasDraftS
   let curiaIds: Set<string> | null = null;
   if (ctx.auditLogRepo) {
     try {
-      const defaultMailboxId = async (): Promise<string> => {
-        const def = await ctx.principalMailboxes?.defaultMailbox();
-        if (!def) throw new Error('No default principal mailbox');
-        return def.id;
-      };
-      curiaIds = await new DraftProvenance(ctx.auditLogRepo, ctx.log, undefined, defaultMailboxId, async () => (await ctx.principalMailboxes?.list() ?? []).map((m) => m.id))
+      curiaIds = await draftProvenanceFor(ctx, ctx.auditLogRepo)
         .createdByCuria(drafts.map((d) => ({ mailbox: d.mailbox, draftId: d.id })));
     } catch (err) {
       ctx.log.warn({ err }, `${toolName}: draft provenance lookup failed — created_by_curia unknown`);
