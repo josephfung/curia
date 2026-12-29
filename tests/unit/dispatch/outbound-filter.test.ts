@@ -3,6 +3,7 @@ import { OutboundContentFilter, PRINCIPAL_NOTE_MARKUP_DETAIL } from '../../../sr
 import type { OutboundJudge } from '../../../src/dispatch/outbound-judge.js';
 import type { FilterRecipient } from '../../../src/dispatch/outbound-filter.js';
 import { createSilentLogger } from '../../../src/logger.js';
+import { sanitizeOutput } from '../../../src/skills/sanitize.js';
 
 const armin: FilterRecipient = { email: 'armin@external.com', isPrincipal: false };
 const principalRcpt: FilterRecipient = { email: 'ceo@example.com', isPrincipal: true };
@@ -487,6 +488,68 @@ describe('OutboundContentFilter', () => {
         content: 'Please find the meeting notes attached. The agenda is on page 2.',
       });
       expect(result.findings.some((f) => f.rule === 'secret-pattern')).toBe(false);
+    });
+
+    // #3012: the calendar agent quotes Google calendar IDs (c_<hex>@group.calendar.google.com)
+    // in replies; that exact shape is exempt. Synthetic IDs only.
+    describe('Google calendar ID exemption (#3012)', () => {
+      const HEX = '0123456789abcdef'.repeat(4);
+      const CAL = `c_${HEX}@group.calendar.google.com`;
+      const EXEMPT = [
+        CAL,
+        `I can't see ${CAL} yet. Want me to register it?`,
+        `{"calendarId":"${CAL}"}`,
+        `Use “${CAL}”… or ${CAL}.`,
+        `「${CAL}」`,
+        `${CAL}、次へ`,
+        `${CAL}。`,
+        `${CAL}📅`,
+        `${CAL}📅.`,
+        `${CAL}…✅ done`,
+      ];
+      const STILL_BLOCKED = [
+        HEX,
+        `https://example.com/files/${HEX}/view`,
+        `c_${HEX}`,
+        `${HEX}@group.calendar.google.com`,
+        `xc_${HEX}@group.calendar.google.com`,
+        `c_${HEX}@evil.example`,
+        `c_${HEX}@group.calendar.google.com.evil.example`,
+        `c_${HEX}@group.calendar.google.com.bücher.example`,
+        `c_${HEX}@group.calendar.google.comé`,
+        `c_${HEX}@group.calendar.google.com．evil.example`,
+        `c_${HEX}@group.calendar.google.com｡evil.example`,
+        `c_${HEX}@group.calendar.google.com.ｅvil.example`,
+        `c_${HEX}@group.calendar.google.com.ﬀoo`,
+        `c_${HEX}@group.calendar.google.com.\u{20000}x`,
+        `c_${HEX}@group.calendar.google.com.ℓx.example`,
+        `c_${HEX}@group.calendar.google.com.🍕.ws`,
+        `c_${HEX}@group.calendar.google.com．🍕`,
+        `${CAL}🍕.ws`,
+        `${CAL}.🇺🇸.ws`,
+        `${CAL}.€.ws`,
+        `c_${HEX}@group.calendar.google.com.\u{1D41A}x`,
+        `${CAL} token=${'fedcba9876543210'.repeat(4)}`,
+      ];
+
+      async function blockedBySecretPattern(content: string): Promise<boolean> {
+        const result = await createTestFilter().check({ ...BASE_INPUT, content });
+        return result.findings.some((f) => f.rule === 'secret-pattern');
+      }
+
+      it.each(EXEMPT)('does not block %s', async (content) => {
+        expect(await blockedBySecretPattern(content)).toBe(false);
+      });
+
+      it.each(STILL_BLOCKED)('still blocks %s', async (content) => {
+        expect(await blockedBySecretPattern(content)).toBe(true);
+      });
+
+      // The filter keeps its own copy of the long-hex rule; it must agree with
+      // the shared one sanitizeOutput uses on every calendar case.
+      it.each([...EXEMPT, ...STILL_BLOCKED])('agrees with sanitizeOutput on %s', async (content) => {
+        expect(await blockedBySecretPattern(content)).toBe(sanitizeOutput(content) !== content);
+      });
     });
   });
 
