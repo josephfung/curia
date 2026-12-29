@@ -833,8 +833,21 @@ export class TaskState {
   replayOnto(data: Json, input: Json): Json {
     const listed = data['tasks'];
     if (!Array.isArray(listed)) return data;
-    const filtering = input['task_id'] !== undefined || input['status'] !== undefined || input['owner'] !== undefined
-      || input['tag'] !== undefined || input['parent_task_id'] !== undefined || input['due_before'] !== undefined;
+    // The live handler's effective filters (#3043): a null-like task_id is omitted, and a task id
+    // or tag passed as `ref` fills the filter it names when that one is unset.
+    let taskId: string | undefined;
+    const rawTaskId = typeof input['task_id'] === 'string' ? input['task_id'].trim() : '';
+    if (rawTaskId !== '' && !['null', 'none', 'undefined'].includes(rawTaskId.toLowerCase())) taskId = rawTaskId;
+    let tag = typeof input['tag'] === 'string' ? input['tag'] : undefined;
+    if (typeof input['ref'] === 'string') {
+      const refValue = input['ref'].trim();
+      const refId = refValue.replace(/^task:\s*/, '');
+      const refTag = /^tag:\s*(\S.*)$/.exec(refValue)?.[1];
+      if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(refId)) taskId ??= refId;
+      else if (refTag) tag ??= refTag;
+    }
+    const filtering = taskId !== undefined || input['status'] !== undefined || input['owner'] !== undefined
+      || tag !== undefined || input['parent_task_id'] !== undefined || input['due_before'] !== undefined;
     const limitAsked = typeof input['limit'] === 'number';
     if (!this.dirty() && !filtering && !limitAsked) return data;
 
@@ -845,16 +858,16 @@ export class TaskState {
     } else {
       tasks = [...listed];
     }
-    if (typeof input['task_id'] === 'string') {
-      tasks = tasks.filter(task => isRecord(task) && task['task_id'] === input['task_id']);
+    if (taskId !== undefined) {
+      tasks = tasks.filter(task => isRecord(task) && task['task_id'] === taskId);
     }
     if (typeof input['status'] === 'string') {
       const wanted = new Set(input['status'].split(',').map(part => part.trim()).filter(Boolean));
       tasks = tasks.filter(task => isRecord(task) && typeof task['status'] === 'string' && wanted.has(task['status']));
     }
     if (typeof input['owner'] === 'string') tasks = tasks.filter(task => isRecord(task) && task['owner'] === input['owner']);
-    if (typeof input['tag'] === 'string') {
-      tasks = tasks.filter(task => isRecord(task) && Array.isArray(task['tags']) && task['tags'].includes(input['tag']));
+    if (tag !== undefined) {
+      tasks = tasks.filter(task => isRecord(task) && Array.isArray(task['tags']) && task['tags'].includes(tag));
     }
     if (typeof input['parent_task_id'] === 'string') {
       tasks = tasks.filter(task => isRecord(task) && task['parent_task_id'] === input['parent_task_id']);
