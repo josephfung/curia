@@ -118,9 +118,10 @@ fetchTimeout: 90000
 #     that still ships a CommonJS build, which the CJS Nylas SDK requires; uuid@12+
 #     is ESM-only and would break `require('uuid')`.
 overrides:
-  # Floor clears five upstream-only MED advisories in 4.13.26 (#3002). Capped at <5: an
-  # open floor resolved hono 5.0.0, outside @modelcontextprotocol/sdk's declared ^4.11.4.
-  hono: '>=4.13.27 <5'
+  # Consumer: @modelcontextprotocol/sdk (prod). 4.13.28 clears upstream-only
+  # GHSA-mw99-gmf7-9h45 (HIGH) and GHSA-c3fr-c59r-vjqg, GHSA-fp85-3h2p-83r3 (MED), all in
+  # 4.13.27. Capped at <5: an open floor resolves hono 5, outside the SDK's ^4.11.4.
+  hono: '>=4.13.28 <5'
   # Consumers: ajv (fastify's schema compiler, and the MCP SDK's) and @fastify/ajv-compiler.
   # Authority-parser advisories land faster than any floor keeps up with, so this sits at
   # the newest release, not the minimum patched one. 4.2.3 clears four upstream-only
@@ -139,10 +140,9 @@ overrides:
   # in quadratic time (DoS) (#2125).
   ip-address: '>=10.7.4'
   uuid: '^11.1.1'
-  # 8.23.2 clears two HIGH advisories published upstream only (#2702):
-  #   - GHSA-rx28-c24h-x234: memory-exhaustion DoS via retained backing buffers
-  #   - GHSA-w7p6-25gg-jppr: DoS via uncaught TypeError when parsing frames
-  ws: '>=8.23.2'
+  # 8.23.4 clears two HIGH advisories published upstream only, GHSA-25qv-j4h4-x525 and
+  # GHSA-8862-65x6-997w, which 8.23.2 and 8.23.3 are open to.
+  ws: '>=8.23.4'
   # CVE-2026-12143, and upstream-only GHSA-wxgx-7vwv-qx7f (MED, <4.0.7): CRLF injection via
   # unescaped multipart part Content-Type and custom headers (#2702).
   form-data: '>=4.0.7'
@@ -204,28 +204,33 @@ overrides:
   # postcss that sanitize-html (a prod dependency) and tsup pull in. 1.2.2 is the first
   # patched release.
   source-map-js: '>=1.2.2'
+  # CVE-2026-145164/-145165 (HIGH: getFeed() memory, removeSubsets() CPU exhaustion) and
+  # CVE-2026-145158/-145166/-145167/-145168 (MED: quadratic or recursion DoS), all <4.1.0.
+  # Consumer: sanitize-html's htmlparser2 (prod), which resolved 4.0.2; 4.1.0 is the fix.
+  # Scoped: node-html-parser bundles its own domutils, so a global floor would only hide it.
+  'htmlparser2>domutils': '>=4.1.0'
   # GHSA-jggr-w7fw-pc2j (MED): stack exhaustion when copying deeply-nested values. Consumer
   # is pino-pretty (dev, and via @livekit/rtc-node in prod); 4.1.0 is the patched release
   # on the 4.x line it depends on (2.2.0 / 3.1.0 on older lines, not in our tree).
   fast-copy: '>=4.1.0'
   # Dev-only (promptfoo -> ... -> get-uri). get-uri's latest (8.0.1) still pins basic-ftp
   # ^5.3.1, so only an override reaches 6.x; its one breaking change doesn't touch get-uri.
-  # 6.2.6 clears upstream-only GHSA-2w5v-vj22-jp27 (MED, downloadToDir path traversal via a
-  # `..` entry). Its range reads `< 6.2.5`, but the fix is in 6.2.6 (its patched field and
-  # changelog agree; 6.2.5 only changed release tooling).
-  'get-uri>basic-ftp': '>=6.2.6'
+  # 6.2.8 clears upstream-only GHSA-pc2x-w5vw-m98c (HIGH; its range ends below its patched
+  # version, but 6.2.7 is still vulnerable) and GHSA-8w82-5r8f-qp2m (MED).
+  'get-uri>basic-ftp': '>=6.2.8'
   # GHSA-mrhx-c7xc-m3w5 / CVE-2023-54404 (HIGH, <4.6.6): memory-exhaustion DoS when an
   # unbounded z.array()/set/map schema validates a large failing input. Consumers:
   # @anthropic-ai/sdk and @modelcontextprotocol/sdk (prod), eslint-plugin-react-hooks (dev).
   zod: '>=4.6.6'
-  # Every glob 13.x and 14.x consumer resolves glob 15: GHSA-ph72-6qx5-m2gq (LOW,
-  # upstream-only, <=15.0.4) has no 13.x or 14.x fix, and the consumers' declared ranges
-  # (~13.0.0, ^13.0.0, ^14) exclude 15, so these overrides are what move them (#3002).
-  'glob@13': '>=15.0.5 <16'
-  'glob@14': '>=15.0.5 <16'
-  # 11.0.14 clears upstream-only GHSA-x3pc-7mcg-p4r2 (MED, <=11.0.13). minimatch@3 (glob@7,
-  # dev) is outside the range, so the selector is scoped to 11.x.
-  'minimatch@11': '>=11.0.14 <12'
+  # Every glob 13.x and 14.x consumer resolves glob 15: GHSA-w4g8-mp59-hhc3 (LOW,
+  # upstream-only, <=15.0.13) has no 13.x or 14.x fix, and the consumers' declared ranges
+  # (~13.0.0, ^13.0.0, ^14) exclude 15, so these overrides are what move them.
+  'glob@13': '>=15.0.14 <16'
+  'glob@14': '>=15.0.14 <16'
+  # 11.0.25 clears upstream-only GHSA-p9q2-3w37-w9wr (MED, <=11.0.24) and GHSA-69rp-mmxg-f33g
+  # (MED, <=11.0.22). minimatch@3 (glob@7, dev) is outside the range, so the selector is
+  # scoped to 11.x.
+  'minimatch@11': '>=11.0.25 <12'
   #
   # No advisory is currently left without a clearing override.
 
