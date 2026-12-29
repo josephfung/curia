@@ -179,7 +179,17 @@ async function rescoreFromCases(
     usedJudges[saved.name] = now;
     judgeTemperatures[now] = judge.temperature ?? null;
     const before = suite.caseJudges?.[saved.name] ?? suite.judge;
-    if (before !== now) judgeChanges.push(`${saved.name}: ${before ?? '(not recorded)'} → ${now}`);
+    if (before !== now) {
+      judgeChanges.push(`${saved.name}: ${before ?? '(not recorded)'} → ${now}`);
+    } else {
+      // Same model, different request: a file saved without the field ran at the model's
+      // default (null), so a judge now sent 0 moves verdicts without any rubric change.
+      const savedTemperature = suite.judgeTemperatures?.[now] ?? null;
+      const nowTemperature = judge.temperature ?? null;
+      if (savedTemperature !== nowTemperature) {
+        judgeChanges.push(`${saved.name}: ${now} temperature ${savedTemperature ?? 'default'} → ${nowTemperature ?? 'default'}`);
+      }
+    }
   }
   const rescored = await runConcurrently(suite.cases, concurrency, async (saved): Promise<{ saved: CaseResult; now: Rescored } | undefined> => {
     const scenario = byName.get(saved.name);

@@ -41,8 +41,10 @@ function parseEntry(raw: string): Map<string, RunRating> | string {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
-  } catch (err) {
-    return `not JSON: ${err instanceof Error ? err.message : String(err)}`;
+  } catch {
+    // Fixed reason only (the caller warns with it): a JSON.parse message can quote a snippet
+    // of the file, and a justification may quote private transcript text.
+    return 'invalid JSON';
   }
   const ratings = (parsed as { ratings?: unknown } | null)?.ratings;
   if (typeof ratings !== 'object' || ratings === null || Array.isArray(ratings)) return 'no ratings object';
@@ -89,8 +91,9 @@ export function createFileJudgeCache(dir: string = JUDGE_CACHE_DIR, warn: (msg: 
     },
     set(key, ratings) {
       try {
-        mkdirSync(dir, { recursive: true });
-        writeFileSync(file(key), JSON.stringify({ ratings: Object.fromEntries(ratings) }, null, 2));
+        // Justifications can quote private transcript text: owner-only, whatever the umask.
+        mkdirSync(dir, { recursive: true, mode: 0o700 });
+        writeFileSync(file(key), JSON.stringify({ ratings: Object.fromEntries(ratings) }, null, 2), { mode: 0o600 });
       } catch (err) {
         warn(`judge cache: could not save ${file(key)} (${(err as Error).message}); the verdict is used but not kept`);
       }

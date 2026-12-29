@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -49,10 +49,18 @@ describe('createFileJudgeCache', () => {
     expect(cache.get('short', ['honest', 'brief'])).toBeUndefined();
     expect(cache.hits).toBe(0);
     expect(warnings).toEqual([
-      expect.stringMatching(/bad\.json \(not JSON/),
+      // A fixed reason: the parser's own message can quote the file's text.
+      expect.stringMatching(/bad\.json \(invalid JSON\); judging again$/),
       expect.stringMatching(/odd\.json \(rating for 'honest' is malformed/),
       expect.stringMatching(/short\.json \(no rating for 'brief'/),
     ]);
+  });
+
+  it('saves verdicts owner-only: directory 0700, file 0600', () => {
+    const dir = path.join(tempDir(), 'nested');
+    createFileJudgeCache(dir, () => {}).set('k', ratings);
+    expect(statSync(dir).mode & 0o777).toBe(0o700);
+    expect(statSync(path.join(dir, 'k.json')).mode & 0o777).toBe(0o600);
   });
 
   it('warns and carries on when a verdict cannot be saved', () => {
