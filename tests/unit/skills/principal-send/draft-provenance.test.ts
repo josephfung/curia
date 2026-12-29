@@ -295,3 +295,22 @@ describe('DraftProvenance review lookups across a default change (R40)', () => {
     expect(await new DraftProvenance(repo, logger, () => NOW).createdByCuria([d('n', 'personal')])).toEqual(new Set(['personal:n']));
   });
 });
+
+describe('DraftProvenance.lastCuriaWrite (#3010)', () => {
+  it('returns the latest create or edit of the draft, in any task', async () => {
+    const repo = makeRepo([
+      row('ceo-inbox-draft-compose', { success: true, data: { draft_id: 'd1' } }, '2026-11-05T10:00:00.000Z'),
+      row('ceo-inbox-draft-edit', { success: true, data: { draft_id: 'd1' } }, '2026-11-06T10:00:00.000Z'),
+      row('ceo-inbox-draft-edit', { success: true, data: { draft_id: 'd2' } }, '2026-11-07T10:00:00.000Z'),
+      row('ceo-inbox-draft-edit', { success: false, error: 'nope', data: { draft_id: 'd1' } }, '2026-11-07T11:00:00.000Z'),
+    ]);
+    const p = new DraftProvenance(repo, logger, () => NOW);
+    expect(await p.lastCuriaWrite(d('d1'))).toEqual(new Date('2026-11-06T10:00:00.000Z'));
+    expect(repo.findToolResults).toHaveBeenCalledWith(expect.objectContaining({ toolNames: [...CURIA_DRAFT_TOOLS, ...CURIA_EDIT_TOOLS] }));
+  });
+
+  it('returns null when no write of the draft is on record', async () => {
+    const repo = makeRepo([row('ceo-inbox-draft-reply', { success: true, data: { draft_id: 'd1', already_exists: true } })]);
+    expect(await new DraftProvenance(repo, logger, () => NOW).lastCuriaWrite(d('d1'))).toBeNull();
+  });
+});

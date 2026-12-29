@@ -61,7 +61,7 @@ export function parseTaskRefFilter(value: string): TaskRef | { error: string } {
   const sep = value.indexOf(':');
   const kind = sep > 0 ? value.slice(0, sep).trim() : '';
   const ref = normalizeTaskRef({ kind, id: sep > 0 ? value.slice(sep + 1) : '' });
-  return ref ?? { error: `ref must be kind:id with kind one of ${TASK_REF_KINDS.join(', ')}` };
+  return ref ?? { error: `ref must be kind:id with kind one of ${TASK_REF_KINDS.join(', ')}; a task id goes in task_id, a tag in tag` };
 }
 
 /** The containment value that matches a ref regardless of its mailbox. */
