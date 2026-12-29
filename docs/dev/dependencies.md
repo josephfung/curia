@@ -35,8 +35,8 @@ alternatives.
 
 ### Check its module format before importing it
 
-Curia is ESM-only and the production image runs the tsup bundle under plain
-Node. Many packages are still CommonJS. Under Node's ESM loader a CommonJS
+Curia is ESM-only and the production image runs `src/` through tsx, on Node's
+ESM loader. Many packages are still CommonJS. Under Node's ESM loader a CommonJS
 package's functions are often available **only on its default export**: its
 `package.json` has no `"type": "module"` and no `import` condition in `exports`.
 

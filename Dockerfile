@@ -1,4 +1,4 @@
-# Build stage: compile TypeScript and install dependencies
+# Build stage: install dependencies, fetch the embedding model and build the frontends
 #
 # Base image pinned by digest for a reproducible supply chain (clears the OpenSSF
 # Scorecard Pinned-Dependencies Docker finding). The tag is kept inline (not just
@@ -59,13 +59,11 @@ COPY src/memory/embedder-manifest.ts ./src/memory/
 COPY scripts/fetch-embedder.ts ./scripts/
 RUN pnpm-retry pnpm fetch:embedder
 
-# Build backend
+# Backend source: the console build imports a few src/ modules. The app itself is not built;
+# the runtime stage copies src/ and runs it through tsx (#3042).
 COPY src/ ./src/
 COPY tsconfig.json ./
 COPY packages/ ./packages/
-# Skip --dts: type declarations are for library consumers, not the runtime image.
-# tsup's DTS build also trips a TS 6.0 deprecation error on any tsconfig with baseUrl.
-RUN pnpm exec tsup src/index.ts --format esm --no-dts
 
 # Build console frontend — output lands in apps/console/dist/
 COPY apps/console/ ./apps/console/
@@ -441,9 +439,6 @@ RUN set -e; \
     test -x /usr/local/bin/pnpm-retry; \
     ./node_modules/.bin/tsx --version
 
-# Copy compiled output from build stage
-COPY --chown=curia:curia --from=build /app/dist ./dist
-
 # Copy console static bundle — served by Fastify at runtime
 COPY --chown=curia:curia --from=build /app/apps/console/dist ./apps/console/dist
 
@@ -458,18 +453,15 @@ COPY --chown=curia:curia --from=build /app/apps/antfarm/dist ./apps/antfarm/dist
 COPY --chown=curia:curia --from=build /app/apps/antfarm/assets-licensed ./apps/antfarm/assets-licensed
 
 # Copy runtime data files loaded at startup
-# Full src/ is needed because skill handlers import from src/ (e.g., bus/events.ts)
-# and tsx resolves these at runtime
+# src/ (below) is the app itself: the CMD runs src/index.ts through tsx, and skill
+# handlers import from the same files (#3042)
 COPY --chown=curia:curia agents/ ./agents/
 COPY --chown=curia:curia skills/ ./skills/
 COPY --chown=curia:curia config/ ./config/
 # The playbook (#2875): the plays-catalog tool reads plays/*.md from /app/plays.
 COPY --chown=curia:curia plays/ ./plays/
-# JSON Schemas consumed by src/startup/validator.ts at boot. tsup bundles every
-# source file into a single dist/index.js, so the file-relative path that used
-# to compute schemasDir from `import.meta.dirname` would land at /schemas in
-# the container. The validator now takes schemasDir as an explicit parameter
-# computed from src/index.ts (../schemas), which resolves to /app/schemas here.
+# JSON Schemas consumed by src/startup/validator.ts at boot. src/index.ts passes
+# ../schemas, which resolves to /app/schemas here.
 COPY --chown=curia:curia schemas/ ./schemas/
 COPY --chown=curia:curia src/ ./src/
 # Maintenance scripts (e.g. dedup-contacts, backfill-*) are run as one-off commands
@@ -627,8 +619,10 @@ USER curia
 # the prompt sees EOF and the process exits 1 silently — exactly the failure
 # mode that took two hours to debug in #805.
 #
-# tsx is needed because dist/index.js dynamically imports raw .ts skill handlers
-# at runtime via ESM .js→.ts extension resolution. node alone cannot do that.
+# The app runs from src/, not from a bundle (#3042). Skill handlers are .ts files
+# imported at runtime, and they import src/ modules. A bundled app would hold its own copy
+# of those modules, so `instanceof` between a handler and a service would never match.
+# tsx is needed for the ESM .js→.ts extension resolution; node alone cannot do that.
 # The .bin shim is created by `pnpm add tsx` above and is the documented way
 # to call tsx without a package manager wrapper.
-CMD ["./node_modules/.bin/tsx", "dist/index.js"]
+CMD ["./node_modules/.bin/tsx", "src/index.ts"]
