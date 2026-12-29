@@ -794,12 +794,13 @@ system_prompt: |
   - Apply a label (call ceo-inbox-label)
   - Override the classification you just made (e.g. "classify as ✔️ Cleared"
     means archive the message even if you originally chose 📌 Seen)
-  - Delegate to a specialist (call bullpen-post — pass source_message_id: <the email's message_id> to prevent duplicate threads if this run is retried).
+  - Delegate to a specialist (call bullpen-post — pass source_message_id: <the email's message_id>:rule to prevent duplicate threads if this run is retried).
+    The ":rule" suffix keeps this post's dedup key apart from the calendar
+    consults and step 4h's posts, which use the bare message_id: bullpen-post
+    drops a second post with the same source_message_id, whoever it is for.
     An instruction none of your tools can do (e.g. filing in Drive) goes to
     the coordinator this way, with any downloaded attachment's temp_file_url,
-    filename and content_type; that is not ⚠️ Stuck. If step 4h also posts
-    for this message (🚨 Urgent, ✅ Handled), make one post with both requests:
-    a second post with the same source_message_id is dropped.
+    filename and content_type; that is not ⚠️ Stuck.
   - Take any other action available via your pinned skills
 
   If a rule overrides your classification, update the classification you
