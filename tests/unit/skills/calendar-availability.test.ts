@@ -129,10 +129,11 @@ describe('availability across the principal\'s calendars', () => {
     const c = data<ConflictData>(await conflicts(router));
     expect(c.conflicts).toEqual([]);
     expect(c.clear).toBe(false);
-    expect(c.partial).toEqual([{ mailbox_label: 'Personal', error: 'Nylas: grant expired' }]);
+    // An SDK-shaped error (statusCode) may name the grant, so its message is replaced by a status text.
+    expect(c.partial).toEqual([{ mailbox_label: 'Personal', error: 'The calendar provider refused the read (HTTP 401)' }]);
 
     const d = data<FreeData>(await free(router));
-    expect(d.partial).toEqual([{ mailbox_label: 'Personal', error: 'Nylas: grant expired' }]);
+    expect(d.partial).toEqual([{ mailbox_label: 'Personal', error: 'The calendar provider refused the read (HTTP 401)' }]);
     expect(d.note).toContain('Personal');
   });
 
@@ -468,6 +469,49 @@ describe("fix round 1: someone else's free/busy across several mailboxes (I3, M6
     expect(clients.work.getFreeBusy).toHaveBeenCalledWith(['sister@gmail.com'], T0, T1);
     expect(d.partial).toEqual([{ mailbox_label: 'Personal', error: expect.stringContaining('grant expired') }]);
     expect(d.note).toBeDefined();
+  });
+
+  it('a grant id in the provider message never reaches the partial, on the retry-failed and default-failed paths', async () => {
+    const grantId = '3f2b8c1e-5a4d-4e6f-9b7a-1c2d3e4f5a6b';
+    const grantError = () => Object.assign(new Error(`grant ${grantId} was revoked`), { name: 'NylasApiError', statusCode: 403 });
+    // Retry-failed path: the chosen (non-default) mailbox and the default both fail.
+    const failBoth = { work: fbClient(), personal: fbClient() };
+    const failForSister = async (ids: string[]) => {
+      if (ids.includes('sister@gmail.com')) throw grantError();
+      return ids.map((email) => ({ email, timeSlots: [] }));
+    };
+    failBoth.personal.getFreeBusy.mockImplementation(failForSister);
+    failBoth.work.getFreeBusy.mockImplementation(failForSister);
+    const router = routerFixture({
+      mailboxes: [work, personal],
+      clients: failBoth,
+      principalCalendars: [
+        { nylasCalendarId: WORK_HOME, isPrimary: true, principalMailboxId: 'work' },
+        { nylasCalendarId: PERSONAL_HOME, isPrimary: true, principalMailboxId: 'personal' },
+      ],
+      evidence: async () => [
+        { mailbox: 'work', mailbox_label: 'Work', sent_count: 0, received_count: 0, domain_match: false },
+        { mailbox: 'personal', mailbox_label: 'Personal', sent_count: 4, received_count: 2, domain_match: false },
+      ],
+    });
+    const d = data<FreeData>(await free(router, { calendarIds: ['sister@gmail.com', WORK_HOME] }));
+    expect(d.partial).toEqual([{ mailbox_label: 'Personal', error: 'The calendar provider refused the read (HTTP 403)' }]);
+    expect(JSON.stringify(d)).not.toContain(grantId);
+
+    // Default-is-chosen path.
+    const clients = { work: fbClient(), personal: fbClient() };
+    clients.work.getFreeBusy.mockRejectedValue(grantError());
+    const router2 = routerFixture({
+      mailboxes: [work, personal],
+      clients,
+      principalCalendars: [
+        { nylasCalendarId: WORK_HOME, isPrimary: true, principalMailboxId: 'work' },
+        { nylasCalendarId: PERSONAL_HOME, isPrimary: true, principalMailboxId: 'personal' },
+      ],
+    });
+    const c = data<ConflictData>(await new CalendarCheckConflictsHandler().execute(ctx(router2, { calendarIds: ['someone@example.org', PERSONAL_HOME], proposedStart: '2026-11-20T16:00:00Z', proposedEnd: '2026-11-20T17:00:00Z' })));
+    expect(c.partial?.find((p) => p.mailbox_label === 'Work')?.error).toBe('The calendar provider refused the read (HTTP 403)');
+    expect(JSON.stringify(c)).not.toContain(grantId);
   });
 
   it('M6: when the default is the chosen mailbox and fails, it is partial and never clear', async () => {

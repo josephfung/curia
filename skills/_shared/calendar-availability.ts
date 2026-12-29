@@ -25,7 +25,7 @@ import { LIST_EVENTS_MAX_TOTAL, type NylasCalendarEvent } from '../../src/channe
 import { sameMeetingKey } from '../../src/channels/calendar/event-identity.js';
 import { eventsOverlap, findMatchingHolds, holdHasAttendees, type HoldMatchCriteria } from '../../src/channels/calendar/holds.js';
 import { domainMatches, leadingMailbox } from '../../src/principal-mailboxes/evidence.js';
-import { grantSafeErrorFields } from '../../src/principal-mailboxes/error-fields.js';
+import { grantSafeErrorFields, mayCarryGrantId } from '../../src/principal-mailboxes/error-fields.js';
 import type { PrincipalMailboxView } from '../../src/principal-mailboxes/service.js';
 import { isPlausibleUnixSeconds, repairQueriedUnixRange, toLocalIso } from '../../src/time/timestamp.js';
 import { attendeeEvidence, calendarRouteErrorMessage, freeBusyAcross, type QueriedFreeBusy } from './calendar-route.js';
@@ -111,10 +111,18 @@ export interface AvailabilityRequest {
 
 const lower = (s: string): string => s.trim().toLowerCase();
 
-/** The message for a calendar that could not be read: the upstream reason, as tool errors keep it (R78). */
+/**
+ * The message for a calendar that could not be read: the upstream reason, as tool errors keep it
+ * (R78). An error that may come from the Nylas SDK can name the grant in its message, and the
+ * tool result goes to the model, so it gets a fixed text by HTTP status instead.
+ */
 function readFailureMessage(err: unknown): string {
   if (err instanceof CalendarRouteError) return err.message;
-  return err instanceof Error ? err.message : String(err);
+  if (!mayCarryGrantId(err)) return (err as Error).message;
+  const { errName, statusCode } = grantSafeErrorFields(err);
+  return statusCode !== undefined
+    ? `The calendar provider refused the read (HTTP ${statusCode})`
+    : `The calendar provider could not be read (${errName})`;
 }
 
 /**
