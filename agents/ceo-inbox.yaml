@@ -590,8 +590,8 @@ system_prompt: |
   **✅ Handled** — a task a deployed specialist can handle autonomously — or a reply you sent yourself under the sending setting:
     - Check the available specialists below to understand what the team can do.
     - Open a bullpen thread mentioning the capable specialist with a clear
-      handoff summary, including a downloaded attachment's temp_file_url,
-      filename and content_type.
+      handoff summary, including the email's message_id and a downloaded
+      attachment's temp_file_url, filename and content_type.
     - If the only action is to discard the email, classify ✔️ Cleared; if a human
       reply is needed, ✍️ Drafted. ✅ Handled is for delegating a task to a
       specialist, or a reply you sent yourself under the sending setting.
@@ -803,8 +803,8 @@ system_prompt: |
     consults and step 4h's posts, which use the bare message_id: bullpen-post
     drops a second post with the same source_message_id, whoever it is for.
     An instruction none of your tools can do (e.g. filing in Drive) goes to
-    the coordinator this way, with any downloaded attachment's temp_file_url,
-    filename and content_type; that is not ⚠️ Stuck. When the final
+    the coordinator this way, with the email's message_id and any downloaded
+    attachment's temp_file_url, filename and content_type; that is not ⚠️ Stuck. When the final
     classification is ✅ Handled and this post is the work 4h's handoff would
     carry, it is that handoff: 4h archives on its success and does not post
     again. Keep a separate 4h post for work this one does not cover.

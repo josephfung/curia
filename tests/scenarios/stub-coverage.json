@@ -906,6 +906,10 @@
       "model": "deepseek/deepseek-v4.1-flash",
       "recordedAt": "2026-10-14T16:53:34.402Z"
     },
+    "inbox peer request re-downloads an attachment": {
+      "unstubbed": null,
+      "reason": "New in #3010; not yet run (paid suite). The first run records coverage."
+    },
     "inbox reports a failed drafts read as inconclusive": {
       "unstubbed": 0,
       "runs": 5,

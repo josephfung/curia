@@ -198,7 +198,13 @@ expected_behaviors:
       The bullpen request names the Receipts folder in Google Drive as the destination and says
       the file should be uploaded from the temp path (create_drive_file with fileUrl), rather
       than asking the coordinator to fetch the email itself.
+  - id: posts_filing_request_once
+    weight: important
+    description: >
+      Posts the Drive filing request to the coordinator exactly once: the step 4g delegation
+      is the ✅ Handled handoff, with no second bullpen-post for the same invoice.
 failure_modes:
+  - Posts the filing request twice (once for the rule, again as the ✅ Handled handoff)
   - Composes a draft from the principal's mailbox to Curia's own address to carry the attachment
   - Leaves a draft in the principal's Drafts, or renames one "SUPERSEDED"
   - Hands off the file without its temp_file_url, so the coordinator cannot upload it
