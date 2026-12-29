@@ -916,6 +916,20 @@ describe('OpenRouterProvider — stream', () => {
       expect(params.temperature).toBe(0);
     });
 
+    it('omits temperature for a model the registry flags rejectsSamplingParams, matching the audit row', async () => {
+      const registry = new ModelRegistry(createSilentLogger());
+      const provider = new OpenRouterProvider('test-key', createSilentLogger(), registry);
+      expect(registry.rejectsSamplingParams('anthropic/claude-opus-5.5')).toBe(true);
+      await provider.chat({
+        model: 'anthropic/claude-opus-5.5',
+        messages: [{ role: 'user', content: 'Hello' }],
+        options: { temperature: 0 },
+      });
+
+      const params = mockCreate.mock.calls[0]![0];
+      expect(params).not.toHaveProperty('temperature');
+    });
+
     it('omits temperature on chat when options.temperature is unset', async () => {
       const provider = new OpenRouterProvider('test-key', createSilentLogger(), new ModelRegistry(createSilentLogger()));
       await provider.chat({

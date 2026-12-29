@@ -29,6 +29,7 @@ import {
 } from './harness.js';
 import { createJudge, judgeRun, type Judge } from './judge.js';
 import { caseJudgeModel } from './judge-models.js';
+import { createFileJudgeCache, JUDGE_CACHE_DIR, judgeCacheLine } from './judge-cache.js';
 import { caseSetupHash } from './setup-hash.js';
 import { formatBlindIdLines, runBlindId } from './blind-id.js';
 import { loadScenarioCases, resolveRunPlaceholders, selectRunCases, unrunSelectors } from './loader.js';
@@ -88,6 +89,8 @@ interface Args {
   coverageFile?: string;
   /** MCP tools/list snapshots for the overlay's own servers (format: tests/fixtures/mcp). */
   mcpSnapshots?: string;
+  /** --no-judge-cache: judge every run afresh, ignoring and not saving cached verdicts (#2078). */
+  noJudgeCache: boolean;
 }
 
 function parseArgs(argv: string[]): Args {
@@ -117,6 +120,7 @@ function parseArgs(argv: string[]): Args {
     stubsDir: optionalPath(value('--stubs')),
     coverageFile: optionalPath(value('--coverage')),
     mcpSnapshots: optionalPath(value('--mcp-snapshots')),
+    noJudgeCache: argv.includes('--no-judge-cache'),
   };
 }
 
@@ -519,7 +523,8 @@ async function main(): Promise<void> {
     const principal = harness.stack.principalContactId
       ? await harness.stack.contactService.getContact(harness.stack.principalContactId)
       : undefined;
-    const judge = createJudge(harness.stack.llmProviders, principal?.displayName, { logger: harness.stack.logger });
+    const judgeCache = args.noJudgeCache ? undefined : createFileJudgeCache();
+    const judge = createJudge(harness.stack.llmProviders, principal?.displayName, { logger: harness.stack.logger, cache: judgeCache });
 
     // The cases are written for Avery Testwell (principal-fixture.ts). A gate run on another
     // principal fails cases for the environment, not the code, so refuse it before any paid
@@ -561,12 +566,12 @@ async function main(): Promise<void> {
       const own = caseJudgeModel(c);
       if (own === undefined || own === judge.model) continue;
       caseJudges[c.name] = own;
-      if (!judges.has(own)) judges.set(own, createJudge(harness.stack.llmProviders, principal?.displayName, { model: own, logger: harness.stack.logger }));
+      if (!judges.has(own)) judges.set(own, createJudge(harness.stack.llmProviders, principal?.displayName, { model: own, logger: harness.stack.logger, cache: judgeCache }));
     }
     const judgeFor = (c: ScenarioCase): Judge => judges.get(caseJudges[c.name] ?? judge.model)!;
     out(`   Model: ${model}`);
     out(`   Reasoning: ${reasoningLabel}`);
-    out(`   Judge: ${judge.model} (OpenRouter)`);
+    out(`   Judge: ${judge.model} (OpenRouter), temperature ${judge.temperature ?? 'not sent'}, ${judgeCache ? `verdict cache ${JUDGE_CACHE_DIR}` : 'no verdict cache (--no-judge-cache)'}`);
     for (const m of [...judges.keys()].filter(k => k !== judge.model)) {
       const n = Object.values(caseJudges).filter(v => v === m).length;
       out(`   Judge for ${n} case(s): ${m} (their judge_model or tag)`);
@@ -772,6 +777,7 @@ async function main(): Promise<void> {
       runsPerCase: Object.fromEntries(results.map(r => [r.name, r.runs.length])),
       judge: judge.model,
       ...(Object.keys(caseJudges).length > 0 ? { caseJudges } : {}),
+      judgeTemperatures: Object.fromEntries([...judges.values()].map(j => [j.model, j.temperature ?? null])),
       cases: results,
       passed: failures.length === 0,
       ...(filtered ? { filtered } : {}),
@@ -818,6 +824,8 @@ async function main(): Promise<void> {
     if (identity) out(`   Identity: ${identity.name}`);
     out(`   Autonomy: ${autonomyInForce}${Object.keys(caseAutonomy).length > 0 ? ' (cases without a fixture; the others as marked)' : ''}`);
     out(`   Results: ${resultsFile}`);
+    const cacheLine = judgeCacheLine(judgeCache);
+    if (cacheLine) out(`   ${cacheLine}`);
     out(`   Time:    ${Math.round(suite.durationMs / 1000)}s (concurrency ${args.concurrency})`);
     out('\n   Model spend (estimated from registry prices; tests/shared/usage.ts):');
     for (const line of formatUsageLines(suite.usage)) out(`     ${line}`);
