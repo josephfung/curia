@@ -13,6 +13,7 @@ tools:
   - ceo-inbox-draft-reply
   - ceo-inbox-draft-compose
   - ceo-inbox-draft-edit
+  - ceo-inbox-draft-delete
   - ceo-inbox-send-draft
   - ceo-inbox-archive
   - ceo-inbox-update-folders

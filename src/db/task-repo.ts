@@ -174,6 +174,8 @@ export interface UpdateTaskParams {
 }
 
 export interface ListTasksFilters {
+  /** Only the task with this id. Must be a UUID. */
+  taskId?: string;
   statuses?: string[];
   owner?: string;
   tag?: string;
@@ -576,12 +578,16 @@ export class TaskRepo {
    * Joins with scheduled_jobs to include the next pending wake-up time.
    */
   async listTasks(filters: ListTasksFilters = {}): Promise<TaskListRow[]> {
-    const { statuses, owner, tag, ref, parentTaskId, dueBefore, updatedAfter, createdBy, cursor, limit = 25 } = filters;
+    const { taskId, statuses, owner, tag, ref, parentTaskId, dueBefore, updatedAfter, createdBy, cursor, limit = 25 } = filters;
 
     const conditions: string[] = [];
     const queryParams: unknown[] = [];
     let idx = 1;
 
+    if (taskId) {
+      conditions.push(`t.id = $${idx++}`);
+      queryParams.push(taskId);
+    }
     if (statuses && statuses.length > 0) {
       conditions.push(`t.status = ANY($${idx++})`);
       queryParams.push(statuses);

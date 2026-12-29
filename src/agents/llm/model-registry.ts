@@ -56,7 +56,8 @@ export interface ModelMetadata {
   cacheReadPricingUnavailable?: string;
   /**
    * The provider returns a 400 for any non-default `temperature`, `top_p` or
-   * `top_k`. Providers omit all three for such a model, and `llm.call`
+   * `top_k`, or (some OpenRouter entries) drops them silently. Providers omit all
+   * three for such a model, and `llm.call`
    * publishers record `temperature: null` via `sentTemperature()` so the audit
    * row matches the request (#2077, #2038). Every `anthropic` entry sets it:
    * API version 2026-10-21 rejects them on every model, even at the default,
@@ -417,6 +418,8 @@ const MODEL_REGISTRY: Record<string, ModelMetadata> = {
     pricing: { inputPerMToken: 4.00, outputPerMToken: 20.00, cacheCreationPerMToken: 5.00, cacheReadPerMToken: 0.20 },
     capabilities: ['vision', 'coding', 'reasoning', 'streaming', 'tools'],
     maxOutputTokens: 128_000,
+    // OpenRouter lists no `temperature` for it and drops one silently (#2078).
+    rejectsSamplingParams: true,
   },
   'anthropic/claude-sonnet-5.5': {
     provider: 'openrouter',
@@ -424,6 +427,8 @@ const MODEL_REGISTRY: Record<string, ModelMetadata> = {
     pricing: { inputPerMToken: 2.00, outputPerMToken: 10.00, cacheCreationPerMToken: 2.50, cacheReadPerMToken: 0.10 },
     capabilities: ['vision', 'coding', 'reasoning', 'streaming', 'tools'],
     maxOutputTokens: 128_000,
+    // OpenRouter lists no `temperature` for it and drops one silently (#2078).
+    rejectsSamplingParams: true,
   },
   'openai/gpt-5.5': {
     provider: 'openrouter',
@@ -431,6 +436,8 @@ const MODEL_REGISTRY: Record<string, ModelMetadata> = {
     pricing: { inputPerMToken: 5.00, outputPerMToken: 30.00, cacheReadPerMToken: 0.50 },
     capabilities: ['vision', 'coding', 'reasoning', 'streaming', 'tools'],
     maxOutputTokens: 128_000,
+    // OpenRouter lists no `temperature` for it and drops one silently (#2078).
+    rejectsSamplingParams: true,
   },
   'google/gemini-3.1-pro-preview': {
     provider: 'openrouter',

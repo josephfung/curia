@@ -623,9 +623,11 @@ export class OpenRouterProvider implements LLMProvider {
     };
 
     // Forward a finite caller temperature; omit the key otherwise so the
-    // upstream model keeps its default (judges pass 0 for stable verdicts).
+    // upstream model keeps its default (judges pass 0 for stable verdicts). A model the
+    // registry flags rejectsSamplingParams gets none, so the request matches the llm.call
+    // audit row, which reports a null temperature for it (sentTemperature, #2078).
     const temperature = resolveTemperature(options, this.logger);
-    if (temperature !== undefined) {
+    if (temperature !== undefined && !this.modelRegistry.rejectsSamplingParams(model)) {
       createParams.temperature = temperature;
     }
 

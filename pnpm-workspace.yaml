@@ -163,11 +163,12 @@ overrides:
   # clear of GHSA-j3f2-48v5-ccww (MED, <=7.6.4). The untargeted 8.x line needs 8.6.6;
   # promptfoo resolves 8.8.0, which is clean.
   'onnxruntime-web>protobufjs': '>=7.6.6 <8'
-  # 0.6.1 clears GHSA-xcpc-8h2w-3j85, GHSA-7q85-xj36-vmfc (HIGH) and GHSA-vwc7-r8mq-g2x9.
-  # Only consumer is onnxruntime-node, a direct production dependency (the bundled
-  # embedder, #2023) whose install script is disabled (allowBuilds: false), so adm-zip is
-  # installed but never run.
-  adm-zip: '>=0.6.1'
+  # Only consumer is onnxruntime-node (direct + promptfoo's), in its disabled install script.
+  # 0.6.2 clears GHSA-5rp4-x7fv-86vg, GHSA-6jqc-qc69-x7x8, GHSA-qgv3-gq6p-rjv5, GHSA-v32h-g822-fjv8 (HIGH),
+  # GHSA-28xp-p78x-f8jx, GHSA-3c3f-4ggw-m73j, GHSA-7qcp-fv6j-7jv5, GHSA-85j3-m8jx-q82r, GHSA-f3hm-qq2r-x2v4,
+  # GHSA-j2gm-v86v-6978, GHSA-r65f-j54m-3j3j, GHSA-w2jm-q3pg-mqhp, GHSA-xj7r-h6p3-4c4f (MED), GHSA-cwf2-93q3-wrgm (LOW).
+  # <0.7 keeps the consumer's ^0.6.0; 0.7.0 is 0.6.2 relabelled and 0.6.x is still maintained.
+  adm-zip: '>=0.6.2 <0.7'
   # Dev-only and optional (promptfoo, directly and via @huggingface/transformers). 0.35.5
   # clears GHSA-wq5f-xc86-pv6w (HIGH, <0.35.5), a librsvg CVE in the bundled libvips.
   # allowBuilds stays false (prebuilt binary).
