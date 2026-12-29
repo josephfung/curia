@@ -42,15 +42,6 @@ export class CeoInboxDraftDeleteHandler implements ToolHandler {
     if (!picked.ok) return { success: false, error: picked.error, ...(picked.errorType ? { errorType: picked.errorType } : {}) };
     const { client, mailbox } = picked.at;
 
-    let draft: NylasDraftFull;
-    try {
-      draft = await client.getDraft(draftId);
-    } catch (err) {
-      ctx.log.error({ ...grantSafeErrorFields(err), draftId }, `${TOOL}: reading the draft failed`);
-      if (nylasStatus(err) === 404) return { success: false, error: draftNotFoundError(draftId), errorType: 'NOT_FOUND' };
-      return { success: false, error: `Failed to read the draft. ${NOT_DELETED}` };
-    }
-
     const ref = { mailbox: mailbox.id, draftId };
     const provenance = draftProvenanceFor(ctx, ctx.auditLogRepo, { strict: true });
     let lastWrite: Date | null;
@@ -63,6 +54,18 @@ export class CeoInboxDraftDeleteHandler implements ToolHandler {
     } catch (err) {
       ctx.log.warn({ err, draftId }, `${TOOL}: draft provenance unreadable — refused`);
       return { success: false, error: PROVENANCE_UNREADABLE };
+    }
+
+    // Read the draft only now, after the audit lookups, so an edit the principal saves while they
+    // ran is seen by the date check below and not deleted. What is left is the gap between this
+    // read and the DELETE.
+    let draft: NylasDraftFull;
+    try {
+      draft = await client.getDraft(draftId);
+    } catch (err) {
+      ctx.log.error({ ...grantSafeErrorFields(err), draftId }, `${TOOL}: reading the draft failed`);
+      if (nylasStatus(err) === 404) return { success: false, error: draftNotFoundError(draftId), errorType: 'NOT_FOUND' };
+      return { success: false, error: `Failed to read the draft. ${NOT_DELETED}` };
     }
 
     // draft.date is the draft's last change, in Unix seconds. A missing date (the client reads it

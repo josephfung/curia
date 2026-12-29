@@ -797,7 +797,9 @@ system_prompt: |
   - Delegate to a specialist (call bullpen-post — pass source_message_id: <the email's message_id> to prevent duplicate threads if this run is retried).
     An instruction none of your tools can do (e.g. filing in Drive) goes to
     the coordinator this way, with any downloaded attachment's temp_file_url,
-    filename and content_type; that is not ⚠️ Stuck.
+    filename and content_type; that is not ⚠️ Stuck. If step 4h also posts
+    for this message (🚨 Urgent, ✅ Handled), make one post with both requests:
+    a second post with the same source_message_id is dropped.
   - Take any other action available via your pinned skills
 
   If a rule overrides your classification, update the classification you

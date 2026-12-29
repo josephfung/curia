@@ -96,6 +96,21 @@ describe('CeoInboxDraftDeleteHandler (#3010)', () => {
     expect(deleteCalls(mockFetch)).toHaveLength(0);
   });
 
+  it('reads the draft after the audit lookups, so an edit saved during them is refused', async () => {
+    // The principal saves the draft while the audit lookup runs: the draft read must come after it.
+    let edited = false;
+    const repo = auditRepo([row('ceo-inbox-draft-compose', 'draft-1', createdAt)]);
+    const find = repo.findToolResults.getMockImplementation()!;
+    repo.findToolResults.mockImplementation(async (arg) => { edited = true; return find(arg); });
+    mockFetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+      if ((init as RequestInit | undefined)?.method === 'DELETE') return new Response('{}', { status: 200 });
+      const date = edited ? sec(createdAt) + 10 * 60 : sec(createdAt);
+      return new Response(JSON.stringify({ data: { id: 'draft-1', thread_id: 't1', subject: 's', to: [], cc: [], bcc: [], body: '', snippet: '', date } }), { status: 200 });
+    });
+    expect(await handler.execute(buildCtx(repo))).toEqual({ success: false, error: CHANGED_SINCE_CURIA, errorType: 'POLICY_HOLD' });
+    expect(deleteCalls(mockFetch)).toHaveLength(0);
+  });
+
   it('refuses a draft with no date (read as 0)', async () => {
     mockFetch = serve(0);
     const result = await handler.execute(buildCtx(auditRepo([row('ceo-inbox-draft-compose', 'draft-1', createdAt)])));
