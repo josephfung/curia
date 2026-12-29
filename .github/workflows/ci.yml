@@ -79,9 +79,9 @@ jobs:
       # Typecheck and vitest never load the built bundle, and vitest's CommonJS
       # interop accepts named imports that Node's own ESM loader rejects. #2393
       # passed CI and then crash-looped production on `import { generateVAPIDKeys }
-      # from 'web-push'` (#2410). Build the bundle the image runs and load every
-      # package it imports with plain Node.
-      # The same command as the Dockerfile, so this checks the bundle the image ships.
+      # from 'web-push'` (#2410). Build a bundle, which gathers every package import in
+      # src/ into one file, and load each package with plain Node. Only this check uses
+      # the bundle: the image runs src/ through tsx (#3042).
       - name: Build backend bundle
         run: pnpm exec tsup src/index.ts --format esm --no-dts
 

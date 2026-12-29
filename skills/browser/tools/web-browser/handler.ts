@@ -1130,8 +1130,7 @@ async function resolveSecretForFill(
     const card = field !== null && isCardSecretField(field);
     return { ok: true, value, sensitive: field === null || card, card, siteUrl };
   } catch (err) {
-    // Structural too: tsup bundles its own copy of the class, so instanceof can miss across modules.
-    if (err instanceof SecretRefRefusal || (err instanceof Error && err.name === 'SecretRefRefusal')) return { ok: false, error: err.message };
+    if (err instanceof SecretRefRefusal) return { ok: false, error: err.message };
     throw err;
   }
 }

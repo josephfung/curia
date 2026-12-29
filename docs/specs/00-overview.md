@@ -99,7 +99,7 @@ All event types are defined as a TypeScript discriminated union — no `any` pay
 - **Local inference:** onnxruntime-node and @huggingface/tokenizers (the bundled embedding model, ADR-065)
 - **HTTP:** Fastify (for HTTP API channel + dashboard endpoints)
 - **Testing:** Vitest
-- **Build:** tsup
+- **Runtime entry:** `tsx src/index.ts` in dev and in the image, with no backend bundle (#3042); tsup builds a bundle only for CI's import check
 - **Config:** YAML (js-yaml) with env var interpolation
 - **Logging:** pino (structured JSON)
 - **Migrations:** node-pg-migrate (plain SQL migrations, no ORM coupling)
