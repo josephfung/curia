@@ -424,6 +424,31 @@ describe('NylasCalendarClient — free/busy plumbing', () => {
     // The thrown message must not leak the mailbox identifier (PII).
     expect((caught as Error).message).not.toContain('joseph@example.test');
   });
+
+  it('keeps the grant-scoped SDK error url and the calendar ids out of the failure log', async () => {
+    // NylasSdkTimeoutError carries `url` = …/grants/<id>; the raw error must not be logged.
+    const sdkErr = Object.assign(new Error('Nylas SDK timed out'), {
+      url: 'https://api.us.nylas.com/v3/grants/grant_secret/calendars/free-busy',
+    });
+    const getFreeBusy = vi.fn().mockRejectedValue(sdkErr);
+    const logger = createSilentLogger();
+    const error = vi.spyOn(logger, 'error');
+    const client = NylasCalendarClient.createWithSdk(
+      { calendars: { getFreeBusy } } as unknown as NylasCalendarLike,
+      'grant_test',
+      logger,
+    );
+
+    await expect(
+      client.getFreeBusy(['joseph@example.test'], '2026-06-29T00:00:00-04:00', '2026-06-30T00:00:00-04:00'),
+    ).rejects.toBe(sdkErr);
+
+    expect(error).toHaveBeenCalledTimes(1);
+    const logged = JSON.stringify(error.mock.calls[0]![0]);
+    expect(logged).not.toContain('grant_secret');
+    expect(logged).not.toContain('joseph@example.test');
+    expect(error.mock.calls[0]![0]).toMatchObject({ calendarCount: 1 });
+  });
 });
 
 describe('NylasCalendarClient.listEvents — expandRecurring (#2475)', () => {
