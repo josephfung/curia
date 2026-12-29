@@ -833,7 +833,7 @@ export class TaskState {
   replayOnto(data: Json, input: Json): Json {
     const listed = data['tasks'];
     if (!Array.isArray(listed)) return data;
-    const filtering = input['status'] !== undefined || input['owner'] !== undefined
+    const filtering = input['task_id'] !== undefined || input['status'] !== undefined || input['owner'] !== undefined
       || input['tag'] !== undefined || input['parent_task_id'] !== undefined || input['due_before'] !== undefined;
     const limitAsked = typeof input['limit'] === 'number';
     if (!this.dirty() && !filtering && !limitAsked) return data;
@@ -844,6 +844,9 @@ export class TaskState {
       tasks = filtering ? [...rows] : [...rows, ...extras];
     } else {
       tasks = [...listed];
+    }
+    if (typeof input['task_id'] === 'string') {
+      tasks = tasks.filter(task => isRecord(task) && task['task_id'] === input['task_id']);
     }
     if (typeof input['status'] === 'string') {
       const wanted = new Set(input['status'].split(',').map(part => part.trim()).filter(Boolean));
