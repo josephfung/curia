@@ -7,6 +7,23 @@ import type { Logger } from '../logger.js';
 import type { AutonomyScoringPass } from '../autonomy/scoring-pass.js';
 import type { WorkingMemory } from './working-memory.js';
 import type { WorkingDocsRepo } from '../db/working-docs-repo.js';
+import { getSetting, setSetting } from '../settings/store.js';
+
+/** Wait after startup before an overdue pass, so it does not compete with boot. */
+const STARTUP_DELAY_MS = 60_000;
+/** Wait before another try when a pass, or a read or write of its schedule, fails. */
+const RETRY_DELAY_MS = 3_600_000;
+/** `updated_by` on the settings rows this engine writes. */
+const SETTINGS_ACTOR = 'dream-engine';
+
+/** A recurring pass whose schedule survives restarts (#3049). */
+interface ScheduledPass {
+  /** The setting holding the time the current interval is counted from. */
+  settingKey: 'maintenance.decay_completed_at' | 'maintenance.autonomy_scoring_started_at';
+  intervalMs: number;
+  /** Run once. Returns whether the interval was used; false means try again sooner. */
+  run: () => Promise<boolean>;
+}
 
 // Config shape mirrors YamlConfig.dreaming.decay — all fields required at construction
 // time (caller resolves defaults before passing in).
@@ -37,6 +54,8 @@ export interface DecayPassResult {
   nodesExpired: number;   // warned nodes archived because hold-back expired
   nodesArchived: number;
   edgesArchived: number;
+  /** Best-effort purges (working memory, scratch documents, LLM archive) that failed. */
+  purgesFailed: number;
   durationMs: number;
 }
 
@@ -58,15 +77,10 @@ export class DreamEngine {
   private bus: EventBus;
   private logger: Logger;
   private config: DecayConfig;
-  private intervalHandle: ReturnType<typeof setInterval> | null = null;
-  private scoringIntervalHandle: ReturnType<typeof setInterval> | null = null;
+  private timers = new Map<ScheduledPass['settingKey'], ReturnType<typeof setTimeout>>();
+  private running = false;
   private scoringPass?: AutonomyScoringPass;
   private workingMemory?: WorkingMemory;
-  // Guard flag: prevents a new scoring pass from starting while the previous one
-  // is still awaiting LLM responses. Without this, a slow judge call (e.g. rate
-  // limit backoff) could let two passes read the same unscored rows concurrently,
-  // wasting LLM spend and applying the adjustment formula twice.
-  private scoringPassInFlight = false;
   private workingDocsRepo?: WorkingDocsRepo;
   private scratchTtlDays?: number;
   private llmCallArchiveRetentionDays?: number;
@@ -107,37 +121,29 @@ export class DreamEngine {
   }
 
   /**
-   * Start the recurring decay interval.
+   * Start the recurring passes. Each one's next run is counted from its last run, stored in
+   * the settings table, so a restart neither resets the clock nor adds a pass (#3049).
    * Logs the configured cadence so operators can verify the schedule at startup.
    *
-   * The decay pass and scoring pass run on independent intervals so a slow scoring
+   * The decay pass and scoring pass are scheduled independently so a slow scoring
    * pass (e.g. waiting on an LLM judge) never blocks the decay pass from running.
    */
   start(): void {
-    this.intervalHandle = setInterval(() => {
-      this.runDecayPass().catch((err) => {
-        this.logger.error({ err }, 'DreamEngine: unhandled error in runDecayPass');
-      });
-    }, this.config.intervalMs);
+    this.running = true;
 
-    if (this.scoringPass) {
-      this.scoringIntervalHandle = setInterval(() => {
-        // Skip this tick if the previous scoring run is still in flight.
-        // setInterval fires again regardless of whether the previous callback has
-        // resolved; skipping prevents concurrent runs from judging the same rows.
-        if (this.scoringPassInFlight) {
-          this.logger.warn('DreamEngine: skipping AutonomyScoringPass tick — previous run still in flight');
-          return;
-        }
-        this.scoringPassInFlight = true;
-        this.scoringPass!.run()
-          .catch((err) => {
-            this.logger.error({ err }, 'DreamEngine: unhandled error in AutonomyScoringPass');
-          })
-          .finally(() => {
-            this.scoringPassInFlight = false;
-          });
-      }, this.scoringPass.intervalMs);  // ← use scoring-specific interval, not decay interval
+    void this.scheduleFromLastRun({
+      settingKey: 'maintenance.decay_completed_at',
+      intervalMs: this.config.intervalMs,
+      run: () => this.runScheduledDecay(),
+    });
+
+    const scoringPass = this.scoringPass;
+    if (scoringPass) {
+      void this.scheduleFromLastRun({
+        settingKey: 'maintenance.autonomy_scoring_started_at',
+        intervalMs: scoringPass.intervalMs,
+        run: () => this.runScheduledScoring(scoringPass),
+      });
     }
 
     this.logger.info(
@@ -153,17 +159,100 @@ export class DreamEngine {
     );
   }
 
-  /** Stop all interval timers for clean shutdown. */
+  /** Stop all timers for clean shutdown. */
   stop(): void {
-    if (this.intervalHandle) {
-      clearInterval(this.intervalHandle);
-      this.intervalHandle = null;
-    }
-    if (this.scoringIntervalHandle) {
-      clearInterval(this.scoringIntervalHandle);
-      this.scoringIntervalHandle = null;
-    }
+    this.running = false;
+    for (const timer of this.timers.values()) clearTimeout(timer);
+    this.timers.clear();
     this.logger.info('DreamEngine stopped');
+  }
+
+  /** Arm the first run after startup from the stored time of the last one. Never rejects. */
+  private async scheduleFromLastRun(pass: ScheduledPass): Promise<void> {
+    let lastRunAt: string | undefined;
+    try {
+      lastRunAt = await getSetting(this.pool, pass.settingKey, this.logger);
+    } catch (err) {
+      // Unknown is not "never ran": running now could bill an extra scoring pass. Read again later.
+      this.logger.error(
+        { err, settingKey: pass.settingKey },
+        'DreamEngine: could not read when a pass last ran — will retry',
+      );
+      this.arm(pass, RETRY_DELAY_MS, () => this.scheduleFromLastRun(pass));
+      return;
+    }
+
+    const remainingMs = lastRunAt === undefined ? 0 : Date.parse(lastRunAt) + pass.intervalMs - Date.now();
+    // Capped at one interval: a clock that was set back must not put the pass off for longer.
+    const delayMs = Math.max(STARTUP_DELAY_MS, Math.min(remainingMs, pass.intervalMs));
+    this.logger.info(
+      { settingKey: pass.settingKey, lastRunAt: lastRunAt ?? null, delayMs },
+      'DreamEngine: next pass scheduled',
+    );
+    this.arm(pass, delayMs, () => this.runAndReschedule(pass));
+  }
+
+  /** The next run is armed only once this one ends, so a pass never overlaps itself. */
+  private async runAndReschedule(pass: ScheduledPass): Promise<void> {
+    const intervalUsed = await pass.run();
+    const delayMs = intervalUsed ? pass.intervalMs : Math.min(RETRY_DELAY_MS, pass.intervalMs);
+    this.arm(pass, delayMs, () => this.runAndReschedule(pass));
+  }
+
+  private arm(pass: ScheduledPass, delayMs: number, action: () => Promise<void>): void {
+    // stop() may have been called while a read or a pass was in flight.
+    if (!this.running) return;
+    this.timers.set(pass.settingKey, setTimeout(() => { void action(); }, delayMs));
+  }
+
+  /**
+   * Record completion only when everything succeeded, purges included: a failed purge would
+   * otherwise keep data past its retention for another interval. Repeating the pass is safe,
+   * because decay is computed from last_decayed_at.
+   */
+  private async runScheduledDecay(): Promise<boolean> {
+    try {
+      const { purgesFailed } = await this.runDecayPass();
+      if (purgesFailed > 0) {
+        this.logger.warn({ purgesFailed }, 'DreamEngine: decay pass not recorded as complete — will retry');
+        return false;
+      }
+    } catch (err) {
+      this.logger.error({ err }, 'DreamEngine: decay pass failed — will retry');
+      return false;
+    }
+    try {
+      await this.recordRun('maintenance.decay_completed_at');
+    } catch (err) {
+      // The work is done, so this process keeps its normal cadence. Only a restart would
+      // repeat the pass early, which is harmless.
+      this.logger.error({ err }, 'DreamEngine: decay pass succeeded but its completion was not recorded');
+    }
+    return true;
+  }
+
+  /**
+   * Record the start, before running, unlike the decay pass: scoring bills LLM calls and moves
+   * the autonomy score, so a pass that fails or is cut short must still use up its interval.
+   * Fails closed: if the start cannot be recorded, the pass does not run.
+   */
+  private async runScheduledScoring(scoringPass: AutonomyScoringPass): Promise<boolean> {
+    try {
+      await this.recordRun('maintenance.autonomy_scoring_started_at');
+    } catch (err) {
+      this.logger.error({ err }, 'DreamEngine: could not record AutonomyScoringPass start — not running it, will retry');
+      return false;
+    }
+    try {
+      await scoringPass.run();
+    } catch (err) {
+      this.logger.error({ err }, 'DreamEngine: unhandled error in AutonomyScoringPass');
+    }
+    return true;
+  }
+
+  private async recordRun(settingKey: ScheduledPass['settingKey']): Promise<void> {
+    await setSetting(this.pool, settingKey, new Date().toISOString(), SETTINGS_ACTOR, this.logger);
   }
 
   /**
@@ -228,6 +317,8 @@ export class DreamEngine {
         }
       }
 
+      let purgesFailed = 0;
+
       // Working memory purge runs after the KG transaction so a purge failure
       // can never roll back committed decay state. Best-effort: log and continue.
       if (this.workingMemory) {
@@ -235,6 +326,7 @@ export class DreamEngine {
           const purgedTurns = await this.workingMemory.purgeExpired();
           this.logger.info({ purgedTurns }, 'DreamEngine: working memory purge complete');
         } catch (purgeErr) {
+          purgesFailed++;
           this.logger.error(
             { err: purgeErr },
             'DreamEngine: working memory purge failed — will retry on next pass. ' +
@@ -251,6 +343,7 @@ export class DreamEngine {
             'DreamEngine: scratch document purge complete',
           );
         } catch (purgeErr) {
+          purgesFailed++;
           this.logger.error(
             { err: purgeErr, scratchTtlDays: this.scratchTtlDays },
             'DreamEngine: scratch document purge failed — will retry on next pass. ' +
@@ -276,6 +369,7 @@ export class DreamEngine {
             'DreamEngine: llm_call_archive purge complete',
           );
         } catch (purgeErr) {
+          purgesFailed++;
           this.logger.error(
             { err: purgeErr, llmCallArchiveRetentionDays: this.llmCallArchiveRetentionDays },
             'DreamEngine: llm_call_archive purge failed — will retry on next pass',
@@ -286,11 +380,11 @@ export class DreamEngine {
       const durationMs = Date.now() - start;
       const { nodesDecayed, edgesDecayed, nodesWarned, nodesExpired, nodesArchived, edgesArchived } = result;
       this.logger.info(
-        { nodesDecayed, edgesDecayed, nodesWarned, nodesExpired, nodesArchived, edgesArchived, durationMs },
+        { nodesDecayed, edgesDecayed, nodesWarned, nodesExpired, nodesArchived, edgesArchived, purgesFailed, durationMs },
         'DreamEngine: decay pass complete',
       );
 
-      return { nodesDecayed, edgesDecayed, nodesWarned, nodesExpired, nodesArchived, edgesArchived, durationMs };
+      return { nodesDecayed, edgesDecayed, nodesWarned, nodesExpired, nodesArchived, edgesArchived, purgesFailed, durationMs };
     } catch (err) {
       await client.query('ROLLBACK');
       throw err;
@@ -303,7 +397,7 @@ export class DreamEngine {
     client: PoolClient,
     archiveThreshold: number,
     halfLifeDays: DecayConfig['halfLifeDays'],
-  ): Promise<Omit<DecayPassResult, 'durationMs'> & { warnedRows: Array<{ id: string; type: string; label: string; confidence: number; sensitivity: string; edge_count: string; warn_reason: string; warned_at: Date }> }> {
+  ): Promise<Omit<DecayPassResult, 'durationMs' | 'purgesFailed'> & { warnedRows: Array<{ id: string; type: string; label: string; confidence: number; sensitivity: string; edge_count: string; warn_reason: string; warned_at: Date }> }> {
     // ADR-040 — "Identity does not decay". Every node pass that decays or archives is
     // restricted to identity_source = 'label'. A contact's node is the container for its memory, not a
     // memory itself: nothing refreshes an entity node's last_confirmed_at through ordinary

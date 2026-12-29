@@ -467,6 +467,8 @@ audit:
     includeReasoning: true   # false keeps the reasoning token count, drops the text
 ```
 
+The decay pass runs every `dreaming.decay.intervalMs` (24 hours by default), counted from the last pass that succeeded. That time is kept in the `settings` table, so restarts don't reset it: a pass that came due while Curia was down runs about a minute after startup, and one that isn't due yet waits out the time left. A pass that fails, or whose purges fail, is not recorded and is retried an hour later. The autonomy scoring pass (`dreaming.autonomy_scoring.intervalMs`) keeps its schedule the same way, but counts from when a pass started: it makes billed LLM calls, so a failed one waits for the next interval.
+
 `llm_call_archive` stores redacted full prompts and responses keyed to `llm.call` rows (spec 10, #1383). Reasoning text can be most of a row, so `includeReasoning: false` (#2042) shrinks the archive without turning it off.
 
 ---
