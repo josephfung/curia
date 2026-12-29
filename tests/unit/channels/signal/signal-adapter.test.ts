@@ -152,6 +152,28 @@ describe('SignalAdapter', () => {
     expect(event.payload.content).toBe('Hello there');
   });
 
+  it('publishes a pasted Google calendar ID intact (#3012)', async () => {
+    // Synthetic ID: c_ + 64 hex. The generic long-hex secret rule exempts this shape.
+    const calendarId = `c_${'0123456789abcdef'.repeat(4)}@group.calendar.google.com`;
+    const published: unknown[] = [];
+    bus.subscribe('inbound.message', 'dispatch', (e) => { published.push(e); });
+
+    rpcClient.simulateMessage(makeEnvelope({
+      dataMessage: {
+        timestamp: 1700000000000,
+        message: `Here it is: ${calendarId}`,
+        expiresInSeconds: 0,
+        viewOnce: false,
+      },
+    }));
+
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(published).toHaveLength(1);
+    const event = published[0] as { payload: { content: string } };
+    expect(event.payload.content).toBe(`Here it is: ${calendarId}`);
+  });
+
   it('sends a read receipt for a 1:1 message from a known (confirmed) sender', async () => {
     // resolveByChannelIdentity returns confirmed contact
     const confirmedService = makeMockContactService({ contactId: 'c1', tier: 'known' });

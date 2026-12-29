@@ -141,6 +141,12 @@ servers:
       # to /run/curia-tempfiles/ because validate_file_path only allows reads
       # from its own STORAGE_DIR by default.
       ALLOWED_FILE_DIRS: "/run/curia-tempfiles"
+    # Writes (upload, trash, edit) stay at low, so the cross-turn backstop (#2588,
+    # medium and up) does not check them. Medium would also put Drive filing behind
+    # the outbound-send autonomy floor (70). It would not have saved #3009's file
+    # either: the two trash calls named different file ids and shared no target.
+    # That incident's cause, two wakes on one bullpen thread, is closed in
+    # BullpenDispatcher instead.
     action_risk: low
     sensitivity: normal
     timeout_ms: 60000

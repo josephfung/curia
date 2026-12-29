@@ -136,4 +136,11 @@ describeIf('task refs (#2920)', () => {
     expect(rows.map((r) => r.id)).toEqual([match]);
     expect(rows[0]!.refs).toEqual([{ kind: 'thread', id: thread, mailbox: 'work' }, { kind: 'message', id: `m-${run}` }]);
   });
+
+  it('listTasks filters by taskId (#3043)', async () => {
+    const wanted = await create();
+    await create();
+    expect((await repo.listTasks({ taskId: wanted })).map((r) => r.id)).toEqual([wanted]);
+    expect(await repo.listTasks({ taskId: wanted, statuses: ['done'] })).toEqual([]);
+  });
 });
