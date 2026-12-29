@@ -491,7 +491,7 @@ export class NylasCalendarClient {
 
       return normalized;
     } catch (err) {
-      this.log.error({ err, calendarId }, 'Nylas listEvents failed');
+      this.log.error({ ...grantSafeErrorFields(err) }, 'Nylas listEvents failed');
       throw err;
     }
   }
