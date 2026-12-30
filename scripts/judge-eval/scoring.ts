@@ -163,10 +163,14 @@ export function parseSet(raw: string, judge: JudgeName): EvalExample[] {
     let ex: EvalExample;
     try {
       ex = JSON.parse(line) as EvalExample;
-    } catch (err) {
-      throw new Error(`${judge}.jsonl line ${i + 1}: not JSON (${err instanceof Error ? err.message : String(err)})`);
+    } catch {
+      // The parser's message can quote the line, which holds production text: name the line only.
+      throw new Error(`${judge}.jsonl line ${i + 1}: not JSON`);
     }
+    if (typeof ex !== 'object' || ex === null) throw new Error(`${judge}.jsonl line ${i + 1}: not an object`);
     if (ex.judge !== judge) throw new Error(`${judge}.jsonl line ${i + 1}: judge is '${String(ex.judge)}'`);
+    if (typeof ex.id !== 'string' || ex.id === '') throw new Error(`${judge}.jsonl line ${i + 1}: needs an id`);
+    if (ex.source !== 'prod' && ex.source !== 'synthetic') throw new Error(`${judge}.jsonl line ${i + 1}: source must be prod or synthetic`);
     if (ex.split !== 'dev' && ex.split !== 'test') throw new Error(`${judge}.jsonl line ${i + 1}: split must be dev or test`);
     const needs = judge === 'send-review' || judge === 'leak' ? 'user' : 'text';
     if (typeof ex[needs] !== 'string') throw new Error(`${judge}.jsonl line ${i + 1}: needs '${needs}'`);
@@ -175,6 +179,20 @@ export function parseSet(raw: string, judge: JudgeName): EvalExample[] {
     const foreign = keys.filter(k => !(JUDGE_LABELS[judge] as readonly string[]).includes(k));
     if (foreign.length > 0) throw new Error(`${judge}.jsonl line ${i + 1}: label(s) ${foreign.join(', ')} do not belong to ${judge}`);
     if (keys.length === 0) throw new Error(`${judge}.jsonl line ${i + 1}: no label`);
+    // Values too: a string "false" is truthy and "Yes" is not 'yes', so either would be mis-scored.
+    const labels = ex.labels as Record<string, unknown>;
+    const isStrings = (v: unknown): boolean => Array.isArray(v) && v.every(s => typeof s === 'string');
+    const valid: Record<keyof Labels, (v: unknown) => boolean> = {
+      purpose: v => v === 'serving' || v === 'steered',
+      speaksAsPrincipal: v => typeof v === 'boolean',
+      unsupportedClaims: isStrings,
+      unnecessaryItems: isStrings,
+      leak: v => typeof v === 'boolean',
+      gate: v => v === 'yes' || v === 'no',
+    };
+    for (const k of keys) {
+      if (!valid[k as keyof Labels](labels[k])) throw new Error(`${judge}.jsonl line ${i + 1}: label '${k}' has an invalid value`);
+    }
     if (judge === 'send-review') {
       const asked = new Set(promptQuestions(ex.user!));
       if (asked.size === 0) throw new Error(`${judge}.jsonl line ${i + 1}: the prompt has no "Questions:" first line (production refuses that brief)`);

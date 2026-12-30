@@ -57,6 +57,17 @@ describe('parseSet', () => {
     expect(() => parseSet(line({ judge: 'facts-gate' }), 'facts-gate')).toThrow(/needs 'text'/);
   });
 
+  it('refuses a mistyped label value, source or id, and does not quote the line', () => {
+    expect(() => parseSet(line({ labels: { leak: 'false' } }), 'leak')).toThrow(/label 'leak' has an invalid value/);
+    expect(() => parseSet(line({ judge: 'facts-gate', text: 't', labels: { gate: 'Yes' } }), 'facts-gate')).toThrow(/label 'gate'/);
+    const brief = (labels: object) => line({ judge: 'send-review', user: 'Questions: purpose, grounding', labels });
+    expect(() => parseSet(brief({ purpose: 'Steered' }), 'send-review')).toThrow(/label 'purpose'/);
+    expect(() => parseSet(brief({ unsupportedClaims: 'x' }), 'send-review')).toThrow(/label 'unsupportedClaims'/);
+    expect(() => parseSet(line({ source: 'dev' }), 'leak')).toThrow(/source must be prod or synthetic/);
+    expect(() => parseSet(line({ id: '' }), 'leak')).toThrow(/needs an id/);
+    expect(() => parseSet('{"secret": oops', 'leak')).toThrow(/line 1: not JSON$/);
+  });
+
   // An example scored on nothing would be paid for and drop out of every rate unseen.
   it('refuses an example that would be scored on no criterion', () => {
     expect(() => parseSet(line({ labels: {} }), 'leak')).toThrow(/no label/);

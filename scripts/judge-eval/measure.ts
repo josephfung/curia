@@ -22,7 +22,7 @@
 // vault (DATABASE_URL + SECRET_ENCRYPTION_KEY) when unset. --out holds per-example verdicts,
 // so keep it beside the set, not in this repo.
 
-import { readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import pg from 'pg';
@@ -169,8 +169,14 @@ function callFor(ex: EvalExample, models: Args['models']): Call {
         model: models.gate,
         messages: [{ role: 'user', content: `${question}\n\n${ex.text!}` }],
         options: { ...CLASSIFY_OPTIONS },
-        // The handlers' own reading: anything not starting with "yes" skips extraction.
-        read: content => ({ ok: true, positives: { gate: content.toLowerCase().trim().startsWith('yes') } }),
+        // The handlers skip extraction on anything not starting with "yes"; for measurement an
+        // answer that is neither yes nor no is no answer, not a "no".
+        read: content => {
+          const answer = content.toLowerCase().trim();
+          if (answer.startsWith('yes')) return { ok: true, positives: { gate: true } };
+          if (answer.startsWith('no')) return { ok: true, positives: { gate: false } };
+          return { ok: false, failure: 'gate answered neither yes nor no' };
+        },
       };
     }
   }
@@ -191,7 +197,6 @@ interface ExampleResult {
   model: string;
   actualModel?: string;
   answer: JudgeAnswer;
-  raw?: string;
 }
 
 async function main(): Promise<number> {
@@ -215,10 +220,13 @@ async function main(): Promise<number> {
     }
     return 0;
   }
-  const logger = pino({ level: 'warn' });
+  // Silent: the providers log raw upstream error bodies, which can quote the prompt.
+  const logger = pino({ level: 'silent' });
   const registry = new ModelRegistry(logger);
   const providers = new Map<string, LLMProvider>();
-  for (const model of new Set(Object.values(args.models))) {
+  // Only the models of the judges this run measures, so a leak-only run needs no other key.
+  const modelsInUse = new Set(examples.map(ex => callFor(ex, args.models).model));
+  for (const model of modelsInUse) {
     // The checks production's config applies to a judge slot (small-cap-models.ts).
     if (!Object.hasOwn(registry.getAllModels(), model)) throw new Error(`model '${model}' has no exact entry in the model registry`);
     if (!registry.canTurnThinkingOff(model)) throw new Error(`model '${model}' cannot run with thinking off, so production would not run it as a judge`);
@@ -243,23 +251,23 @@ async function main(): Promise<number> {
       try {
         response = await provider.chat({ model: call.model, messages: call.messages, options: call.options });
       } catch (err) {
-        results[i] = { id: ex.id, judge: ex.judge, source: ex.source, split: ex.split, model: call.model, answer: { ok: false, failure: `provider threw: ${err instanceof Error ? err.message : String(err)}` } };
+        results[i] = { id: ex.id, judge: ex.judge, source: ex.source, split: ex.split, model: call.model, answer: { ok: false, failure: `provider threw (${err instanceof Error ? err.name : 'unknown'})` } };
         continue;
       }
       if (response.usage) {
         try {
           spend += estimate(response.type === 'error' ? call.model : response.provenance.actualModel, response.usage, logger);
         } catch (err) {
-          process.stderr.write(`  [WARN] could not price a call on ${call.model}: ${err instanceof Error ? err.message : String(err)}\n`);
+          process.stderr.write(`  [WARN] could not price a call on ${call.model} (${err instanceof Error ? err.name : 'unknown'})\n`);
         }
       }
       const base = { id: ex.id, judge: ex.judge, source: ex.source, split: ex.split, model: call.model };
       if (response.type !== 'text') {
-        const failure = response.type === 'error' ? `${response.error.type}: ${response.error.message}` : 'answered with a tool call';
+        const failure = response.type === 'error' ? `provider error (${response.error.type})` : 'answered with a tool call';
         results[i] = { ...base, answer: { ok: false, failure } };
         continue;
       }
-      results[i] = { ...base, actualModel: response.provenance.actualModel, answer: call.read(response.content), raw: response.content };
+      results[i] = { ...base, actualModel: response.provenance.actualModel, answer: call.read(response.content) };
     }
   };
   await Promise.all(Array.from({ length: Math.min(args.concurrency, examples.length) }, worker));
@@ -294,7 +302,9 @@ async function main(): Promise<number> {
       spendUsd: spend,
       summary: Object.fromEntries(tallies),
       results,
-    }, null, 2));
+    }, null, 2), { mode: 0o600 });
+    // writeFileSync keeps an existing file's mode; the verdicts are derived from production text.
+    chmodSync(args.out, 0o600);
     process.stdout.write(`Per-example verdicts: ${args.out}\n`);
   }
   return failed.length > 0 ? 1 : 0;
