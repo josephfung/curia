@@ -217,6 +217,10 @@ export function parseSet(raw: string, judge: JudgeName): EvalExample[] {
       const unknown = [...asked].filter(q => !Object.hasOwn(BRIEF_QUESTION_KEYS, q));
       if (unknown.length > 0) throw new Error(`${judge}.jsonl line ${i + 1}: ${unknown.length} question(s) in its "Questions:" line are not production question names`);
       if (asked.size === 0) throw new Error(`${judge}.jsonl line ${i + 1}: the prompt has no "Questions:" first line (production refuses that brief)`);
+      // Likewise a "disclosure" question with no detected ids: production's parser returns null on it.
+      if (asked.has('disclosure') && detectedIds(ex.user!).length === 0) {
+        throw new Error(`${judge}.jsonl line ${i + 1}: asks "disclosure" but its prompt has no detected ids (production rejects every reply)`);
+      }
       const scored = (Object.keys(labelledPositives(ex.labels)) as Criterion[]).filter(c => asked.has(CRITERION_QUESTION[c]!));
       if (scored.length === 0) throw new Error(`${judge}.jsonl line ${i + 1}: none of its labelled criteria is asked by its prompt`);
     }

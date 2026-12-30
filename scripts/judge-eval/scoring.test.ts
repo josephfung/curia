@@ -96,5 +96,9 @@ describe('parseSet', () => {
     expect(() => parseSet(brief('Questions: purpose, speaksAsPrincipal', { purpose: 'steered' }), 'send-review')).toThrow(/1 question\(s\).*not production question names/);
     expect(() => parseSet(brief('Questions: purpose, groundng', { purpose: 'steered' }), 'send-review')).toThrow(/not production question names/);
     expect(parseSet(brief('Questions: purpose, speaks-as-principal, off-thread', { purpose: 'steered' }), 'send-review')).toHaveLength(1);
+    // "disclosure" with no detected ids: production's parser returns null on every reply.
+    expect(() => parseSet(brief('Questions: purpose, disclosure', { purpose: 'steered' }), 'send-review')).toThrow(/no detected ids/);
+    expect(() => parseSet(brief('Questions: purpose, disclosure\n<detected_json>not json</detected_json>', { purpose: 'steered' }), 'send-review')).toThrow(/no detected ids/);
+    expect(parseSet(brief('Questions: purpose, disclosure\n<detected_json>[{"id":"P1"}]</detected_json>', { purpose: 'steered' }), 'send-review')).toHaveLength(1);
   });
 });
