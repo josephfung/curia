@@ -3823,6 +3823,7 @@ describe('OutboundGateway.linkGatedAction', () => {
 
   it('is a no-op when actionLogRepo is not wired', async () => {
     const mocks = createMocks();
+    const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
 
     const gateway = new OutboundGateway({
       nylasClients: new Map([['curia', mocks.nylasClient]]),
@@ -3830,12 +3831,14 @@ describe('OutboundGateway.linkGatedAction', () => {
       contentFilter: mocks.contentFilter,
       bus: mocks.bus,
       principalIdentities: [makePrincipalIdentity('ceo@example.com')],
-      logger: mocks.logger,
+      logger: { child: () => log } as unknown as import('../../../src/logger.js').Logger,
       // actionLogRepo intentionally omitted
     });
 
-    // Should not throw
     await gateway.linkGatedAction('email-1', undefined, { draftId: 'draft-abc' });
+
+    // A link attempted without the repo is caught and logged, not thrown.
+    expect(log.error).not.toHaveBeenCalled();
   });
 
   it('logs warn when linkPayload returns false (unknown ref)', async () => {
