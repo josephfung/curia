@@ -361,9 +361,8 @@ describe('SpotCheckStore', () => {
     expect(stored().sets[0]!.deliveries).toHaveLength(1);
   });
 
-  // Production runs the tsup bundle, which carries its own copy of this module, while the
-  // list-spot-checks handler imports it from source: two module instances. They must share one
-  // queue, so it lives on globalThis rather than in a module variable.
+  // The queue lives on globalThis rather than in a module variable, so two copies of the module
+  // would still share one. Production loads a single copy (#3042).
   it('shares the write queue between two independent copies of the module', async () => {
     vi.resetModules();
     const first = await import('../../../src/reports/spot-check-store.js');

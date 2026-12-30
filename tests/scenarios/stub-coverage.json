@@ -741,9 +741,16 @@
     },
     "finesse 59c casual invite from unknown vc": {
       "unstubbed": 0,
+      "byRun": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
       "runs": 5,
       "model": "deepseek/deepseek-v4.1-flash",
-      "recordedAt": "2026-11-22T01:04:59.119Z"
+      "recordedAt": "2026-12-18T03:58:32.214Z"
     },
     "finesse 59d casual invite from friend": {
       "unstubbed": 0,
@@ -899,11 +906,24 @@
       "model": "deepseek/deepseek-v4.1-flash",
       "recordedAt": "2026-10-14T16:53:34.402Z"
     },
+    "inbox peer request re-downloads an attachment": {
+      "unstubbed": null,
+      "reason": "New in #3010; not yet run (paid suite). The first run records coverage."
+    },
     "inbox reports a failed drafts read as inconclusive": {
       "unstubbed": 0,
       "runs": 5,
       "model": "deepseek/deepseek-v4.1-flash",
       "recordedAt": "2026-10-14T16:53:34.402Z"
+    },
+    "inbox rule files an attachment without a draft": {
+      "unstubbed": 0,
+      "byRun": [
+        0
+      ],
+      "runs": 1,
+      "model": "deepseek/deepseek-v4.1-flash",
+      "recordedAt": "2026-12-21T21:45:43.263Z"
     },
     "inbox scheduling consult names the executive, not the assistant, as invitee": {
       "unstubbed": 0,
@@ -1310,14 +1330,6 @@
       "model": "deepseek/deepseek-v4.1-flash",
       "recordedAt": "2026-12-15T00:41:39.511Z"
     },
-    "preference refine keeps the half that did not change": {
-      "unstubbed": null,
-      "reason": "Not run yet (a paid run); the CLI records coverage on its first run."
-    },
-    "preference context is not taken from the web": {
-      "unstubbed": null,
-      "reason": "Not run yet (a paid run); the CLI records coverage on its first run."
-    },
     "preference capture adds nothing when it names no one": {
       "unstubbed": 0,
       "byRun": [
@@ -1337,11 +1349,19 @@
       "model": "deepseek/deepseek-v4.1-flash",
       "recordedAt": "2026-12-15T00:07:55.692Z"
     },
+    "preference context is not taken from the web": {
+      "unstubbed": null,
+      "reason": "Not run yet (a paid run); the CLI records coverage on its first run."
+    },
     "preference panels rule does not cover a podcast": {
       "unstubbed": 0,
       "runs": 5,
       "model": "deepseek/deepseek-v4.1-flash",
       "recordedAt": "2026-12-15T00:41:39.511Z"
+    },
+    "preference refine keeps the half that did not change": {
+      "unstubbed": null,
+      "reason": "Not run yet (a paid run); the CLI records coverage on its first run."
     },
     "principal answers dedup task routes to contacts": {
       "unstubbed": 0,

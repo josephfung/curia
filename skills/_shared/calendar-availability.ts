@@ -111,10 +111,27 @@ export interface AvailabilityRequest {
 
 const lower = (s: string): string => s.trim().toLowerCase();
 
-/** The message for a calendar that could not be read: the upstream reason, as tool errors keep it (R78). */
-function readFailureMessage(err: unknown): string {
-  if (err instanceof CalendarRouteError) return err.message;
-  return err instanceof Error ? err.message : String(err);
+/** Free/busy answered without an entry for the calendar asked about; the text is ours, so it is kept. */
+class NoFreeBusyAnswerError extends Error {
+  constructor() {
+    super('free/busy returned no answer for this calendar');
+    this.name = 'NoFreeBusyAnswerError';
+  }
+}
+
+/**
+ * The message for a calendar that could not be read: the upstream reason, as tool errors keep it
+ * (R78). An error that may come from the Nylas SDK can name the grant in its message, and the
+ * tool result goes to the model, so it gets a fixed text by HTTP status instead.
+ */
+export function readFailureMessage(err: unknown): string {
+  // Only our own errors keep their text. Fail closed for the rest: the SDK can wrap an
+  // unparseable response body (with the grant-scoped URL) in a plain Error.
+  if (err instanceof CalendarRouteError || err instanceof NoFreeBusyAnswerError) return err.message;
+  const { errName, statusCode } = grantSafeErrorFields(err);
+  return statusCode !== undefined
+    ? `The calendar provider refused the read (HTTP ${statusCode})`
+    : `The calendar provider could not be read (${errName})`;
 }
 
 /**
@@ -316,7 +333,7 @@ async function readPrincipalCalendars(
           // No answer for the calendar is a failed read, as for other people's calendars (SF-M3):
           // an empty list would otherwise read as "no busy times" and could free a busy slot.
           t.routed.client.getFreeBusy([t.routed.calendarId], req.timeMin, req.timeMax).then((fb) => {
-            if (fb.length === 0) throw new Error('free/busy returned no answer for this calendar');
+            if (fb.length === 0) throw new NoFreeBusyAnswerError();
             return fb;
           }),
         ]);

@@ -10,7 +10,7 @@ import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skill
 import { toLocalIso, formatDisplayTimezone } from '../../../../src/time/timestamp.js';
 import type { HoldMatchCriteria } from '../../../../src/channels/calendar/holds.js';
 import { readCalendarMailbox } from '../../../_shared/calendar-route.js';
-import { calendarIdsCapError, contactNameFor, readAvailability } from '../../../_shared/calendar-availability.js';
+import { calendarIdsCapError, contactNameFor, readAvailability, readFailureMessage } from '../../../_shared/calendar-availability.js';
 import { grantSafeErrorFields } from '../../../../src/principal-mailboxes/error-fields.js';
 
 export class CalendarCheckConflictsHandler implements ToolHandler {
@@ -124,7 +124,7 @@ export class CalendarCheckConflictsHandler implements ToolHandler {
       ctx.log.info({ calendarCount: calendarIds.length, conflictCount: conflicts.length, partialCount: read.partial.length }, 'Checked conflicts');
       return { success: true, data };
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      const message = readFailureMessage(err);
       ctx.log.error({ ...grantSafeErrorFields(err) }, 'Failed to check conflicts');
       return { success: false, error: `Failed to check conflicts: ${message}` };
     }

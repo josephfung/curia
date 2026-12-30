@@ -491,7 +491,7 @@ export class NylasCalendarClient {
 
       return normalized;
     } catch (err) {
-      this.log.error({ err, calendarId }, 'Nylas listEvents failed');
+      this.log.error({ ...grantSafeErrorFields(err) }, 'Nylas listEvents failed');
       throw err;
     }
   }
@@ -715,7 +715,9 @@ export class NylasCalendarClient {
         })),
       }));
     } catch (err) {
-      this.log.error({ err, calendarIds }, 'Nylas getFreeBusy failed');
+      // grantSafeErrorFields keeps the grant-scoped SDK error url out of the log; log a
+      // count, not the calendar ids (they are mailbox addresses).
+      this.log.error({ ...grantSafeErrorFields(err), calendarCount: calendarIds.length }, 'Nylas getFreeBusy failed');
       throw err;
     }
   }

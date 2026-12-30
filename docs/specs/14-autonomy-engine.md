@@ -506,7 +506,7 @@ Email subjects and senders are written by outsiders, so they are cleaned before 
 
 Two paths draw: the scheduled daily/weekly debrief recap (`src/agents/prompts/debrief-recap-instruction.ts`, step 3 calls `list-spot-checks`) and the weekly fallback digest (`src/reports/report-fallback-digest.ts`).
 
-**The number-to-action map.** Each draw stores `{ id, createdAt, conversationId, items: [{ n, actionLogId, summary }], deliveries }` in the config store under `reports` / `spot_checks`. Every write prunes sets older than 14 days and keeps at most 30. Writes are read-modify-write on one value, so they run one at a time through a process-wide queue (held on `globalThis`, because the bundled app and skill handlers load separate copies of the module).
+**The number-to-action map.** Each draw stores `{ id, createdAt, conversationId, items: [{ n, actionLogId, summary }], deliveries }` in the config store under `reports` / `spot_checks`. Every write prunes sets older than 14 days and keeps at most 30. Writes are read-modify-write on one value, so they run one at a time through a process-wide queue (held on `globalThis`, so a second copy of the module would still share it).
 
 `SpotCheckBinder` listens for `outbound.delivered`. When the delivered content carries the header, it binds that delivery (channel, message id, and for email the thread id) to the set drawn in the same conversation. Only then are the set's rows marked sampled (`payload.sample.sampledAt`) and kept out of later draws. A digest that never went out, or lost the block, binds nothing; its rows return to the pool and the unbound set ages out.
 

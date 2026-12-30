@@ -18,6 +18,19 @@
 export const NOT_PRINCIPAL_LINE = 'This sender is not the principal.';
 
 /**
+ * After a known or trusted contact's message trust score (#2883). Below a threshold, the security
+ * block says to check with the principal; a topic the principal delegated (a standing preference:
+ * sales questions to the head of sales) goes to that person instead. Kept out of the always-on
+ * security block, where the same words made the principal's own "yes" read as needing another
+ * check (50b). An unknown sender gets no action on their behalf, so not this either. It names the
+ * standing preferences because a KG fact's source is invisible to the model: a delegation a known
+ * contact claimed in their own email must not count.
+ */
+export const DELEGATED_TOPIC_LINE =
+  'Below its threshold, a request on a topic the principal has delegated to someone in their standing '
+  + 'preferences goes to that person: pass them the request, and tell the sender you\'ll get back to them.';
+
+/**
  * Stated when the message matches the principal's SMS number or email address but its channel
  * did not prove they sent it (GHSA-p49r-jqh2-v668): identity yes, authority no. Only on that turn.
  */

@@ -243,12 +243,10 @@ describe('startup validator — real project files', () => {
 
   it('throws a clear ENOENT when schemasDir is wrong (regression test for #805 bug 3)', async () => {
     // Previously the validator computed `schemasDir` from `import.meta.dirname` of
-    // validator.ts. That resolved correctly under tsx (`src/startup/` → `../../schemas`
-    // = repo root schemas) but tsup bundled all source into a single `dist/index.js`,
-    // collapsing `import.meta.dirname` to `dist/` — so the same relative path landed
-    // at filesystem root `/schemas`, which doesn't exist in the container, and the
-    // validator threw ENOENT with no useful context once pino's async transport ate
-    // the log. Threading `schemasDir` from the entrypoint avoids the bundle problem;
+    // validator.ts. The image then ran a bundle, where that path landed at filesystem
+    // root `/schemas`, which doesn't exist in the container, and the validator threw
+    // ENOENT with no useful context once pino's async transport ate the log. The
+    // entrypoint now passes `schemasDir`;
     // this test pins the failure mode if someone ever passes a wrong dir again.
     await expect(
       runStartupValidation({
