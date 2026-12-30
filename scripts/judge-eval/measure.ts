@@ -22,7 +22,7 @@
 // vault (DATABASE_URL + SECRET_ENCRYPTION_KEY) when unset. --out holds per-example verdicts,
 // so keep it beside the set, not in this repo.
 
-import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import pg from 'pg';
@@ -43,7 +43,7 @@ import { CLASSIFY_OPTIONS } from '../../src/skills/infra-llm.js';
 import { FACTS_GATE_QUESTION } from '../../skills/extract-facts/handler.js';
 import { RELATIONSHIPS_GATE_QUESTION } from '../../skills/extract-relationships/handler.js';
 import {
-  addToTally, CRITERION_QUESTION, detectedIds, emptyTally, formatTally, JUDGES, labelledPositives, parseSet, promptQuestions,
+  addToTally, CRITERION_QUESTION, detectedIds, emptyTally, formatTally, JUDGES, labelledPositives, parseGateAnswer, parseSet, promptQuestions,
   type Criterion, type EvalExample, type JudgeAnswer, type JudgeName, type Tally,
 } from './scoring.js';
 
@@ -172,9 +172,8 @@ function callFor(ex: EvalExample, models: Args['models']): Call {
         // The handlers skip extraction on anything not starting with "yes"; for measurement an
         // answer that is neither yes nor no is no answer, not a "no".
         read: content => {
-          const answer = content.toLowerCase().trim();
-          if (answer.startsWith('yes')) return { ok: true, positives: { gate: true } };
-          if (answer.startsWith('no')) return { ok: true, positives: { gate: false } };
+          const answer = parseGateAnswer(content);
+          if (answer !== undefined) return { ok: true, positives: { gate: answer } };
           return { ok: false, failure: 'gate answered neither yes nor no' };
         },
       };
@@ -295,16 +294,18 @@ async function main(): Promise<number> {
     for (const r of failed) process.stdout.write(`  - ${r.judge} ${r.id}: ${r.answer.ok ? '' : r.answer.failure}\n`);
   }
   if (args.out) {
-    writeFileSync(args.out, JSON.stringify({
+    // A new owner-only file renamed over the destination: writing in place would keep an existing
+    // file's looser mode while the verdicts (derived from production text) are already in it.
+    const tmp = `${args.out}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify({
       at: new Date().toISOString(),
       models: args.models,
       split: args.split ?? 'all',
       spendUsd: spend,
       summary: Object.fromEntries(tallies),
       results,
-    }, null, 2), { mode: 0o600 });
-    // writeFileSync keeps an existing file's mode; the verdicts are derived from production text.
-    chmodSync(args.out, 0o600);
+    }, null, 2), { mode: 0o600, flag: 'wx' });
+    renameSync(tmp, args.out);
     process.stdout.write(`Per-example verdicts: ${args.out}\n`);
   }
   return failed.length > 0 ? 1 : 0;

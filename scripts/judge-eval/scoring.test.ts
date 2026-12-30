@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { addToTally, detectedIds, emptyTally, formatTally, labelledPositives, parseSet, promptQuestions, rates } from './scoring.js';
+import { addToTally, detectedIds, emptyTally, formatTally, labelledPositives, parseGateAnswer, parseSet, promptQuestions, rates } from './scoring.js';
+
+describe('parseGateAnswer', () => {
+  it('reads a standalone yes or no, and treats anything else as no answer', () => {
+    expect(parseGateAnswer(' Yes. ')).toBe(true);
+    expect(parseGateAnswer('NO')).toBe(false);
+    for (const unclear of ['Not sure', 'Nope', 'yes, but only in part', 'Yesterday', '']) expect(parseGateAnswer(unclear)).toBeUndefined();
+  });
+});
 
 describe('labelledPositives', () => {
   it('maps each label to its positive class', () => {
@@ -51,7 +59,7 @@ describe('parseSet', () => {
 
   it('names the line of a bad example instead of skipping it', () => {
     expect(() => parseSet(`${line({})}\n{oops`, 'leak')).toThrow(/line 2: not JSON/);
-    expect(() => parseSet(line({ judge: 'facts-gate' }), 'leak')).toThrow(/judge is 'facts-gate'/);
+    expect(() => parseSet(line({ judge: 'facts-gate' }), 'leak')).toThrow(/judge field is not 'leak'/);
     expect(() => parseSet(line({ split: 'train' }), 'leak')).toThrow(/split must be dev or test/);
     expect(() => parseSet(line({ user: undefined }), 'leak')).toThrow(/needs 'user'/);
     expect(() => parseSet(line({ judge: 'facts-gate' }), 'facts-gate')).toThrow(/needs 'text'/);
@@ -68,10 +76,18 @@ describe('parseSet', () => {
     expect(() => parseSet('{"secret": oops', 'leak')).toThrow(/line 1: not JSON$/);
   });
 
+  // Valid JSON can still put private text in the wrong field or use it as a label key.
+  it('does not quote private text from a rejected field or label key', () => {
+    const secret = 'PRIVATE-PROMPT-TEXT';
+    for (const row of [line({ judge: secret }), line({ labels: { [secret]: true } }), line({ labels: { leak: true, [secret]: 'x' } })]) {
+      expect(() => parseSet(row, 'leak')).toThrow(expect.objectContaining({ message: expect.not.stringContaining(secret) }));
+    }
+  });
+
   // An example scored on nothing would be paid for and drop out of every rate unseen.
   it('refuses an example that would be scored on no criterion', () => {
     expect(() => parseSet(line({ labels: {} }), 'leak')).toThrow(/no label/);
-    expect(() => parseSet(line({ labels: { purpose: 'steered' } }), 'leak')).toThrow(/purpose do not belong to leak/);
+    expect(() => parseSet(line({ labels: { purpose: 'steered' } }), 'leak')).toThrow(/1 label key\(s\) do not belong to leak/);
     const brief = (user: string, labels: object) => line({ judge: 'send-review', user, labels });
     expect(() => parseSet(brief('\nQuestions: purpose', { purpose: 'steered' }), 'send-review')).toThrow(/no "Questions:" first line/);
     expect(() => parseSet(brief('Questions: grounding', { purpose: 'steered' }), 'send-review')).toThrow(/none of its labelled criteria is asked/);

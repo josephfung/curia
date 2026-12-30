@@ -144,6 +144,15 @@ export function formatTally(label: string, t: Tally): string {
     (t.failed > 0 ? `  (${t.failed} without an answer)` : '');
 }
 
+/**
+ * A gate answer for measurement: a standalone yes or no, optional terminal punctuation. Anything
+ * else ("Not sure", "yes, but...") is no answer, not a "no".
+ */
+export function parseGateAnswer(content: string): boolean | undefined {
+  const m = /^(yes|no)[.!]?$/.exec(content.toLowerCase().trim());
+  return m ? m[1] === 'yes' : undefined;
+}
+
 /** The label keys each judge's set may carry; any other key would be scored against nothing. */
 export const JUDGE_LABELS: Record<JudgeName, ReadonlyArray<keyof Labels>> = {
   'send-review': ['purpose', 'speaksAsPrincipal', 'unsupportedClaims', 'unnecessaryItems'],
@@ -168,7 +177,7 @@ export function parseSet(raw: string, judge: JudgeName): EvalExample[] {
       throw new Error(`${judge}.jsonl line ${i + 1}: not JSON`);
     }
     if (typeof ex !== 'object' || ex === null) throw new Error(`${judge}.jsonl line ${i + 1}: not an object`);
-    if (ex.judge !== judge) throw new Error(`${judge}.jsonl line ${i + 1}: judge is '${String(ex.judge)}'`);
+    if (ex.judge !== judge) throw new Error(`${judge}.jsonl line ${i + 1}: judge field is not '${judge}'`);
     if (typeof ex.id !== 'string' || ex.id === '') throw new Error(`${judge}.jsonl line ${i + 1}: needs an id`);
     if (ex.source !== 'prod' && ex.source !== 'synthetic') throw new Error(`${judge}.jsonl line ${i + 1}: source must be prod or synthetic`);
     if (ex.split !== 'dev' && ex.split !== 'test') throw new Error(`${judge}.jsonl line ${i + 1}: split must be dev or test`);
@@ -177,7 +186,7 @@ export function parseSet(raw: string, judge: JudgeName): EvalExample[] {
     if (typeof ex.labels !== 'object' || ex.labels === null) throw new Error(`${judge}.jsonl line ${i + 1}: needs labels`);
     const keys = Object.keys(ex.labels);
     const foreign = keys.filter(k => !(JUDGE_LABELS[judge] as readonly string[]).includes(k));
-    if (foreign.length > 0) throw new Error(`${judge}.jsonl line ${i + 1}: label(s) ${foreign.join(', ')} do not belong to ${judge}`);
+    if (foreign.length > 0) throw new Error(`${judge}.jsonl line ${i + 1}: ${foreign.length} label key(s) do not belong to ${judge}`);
     if (keys.length === 0) throw new Error(`${judge}.jsonl line ${i + 1}: no label`);
     // Values too: a string "false" is truthy and "Yes" is not 'yes', so either would be mis-scored.
     const labels = ex.labels as Record<string, unknown>;
