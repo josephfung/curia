@@ -4,6 +4,14 @@
 // verdict here. A labelled set lives outside this public repo (it is built from production
 // traffic), so the format is the contract between the two.
 
+import type { BriefQuestion } from '../../src/autonomy/judge-brief.js';
+
+/** Every production question name; typed so a question added to production fails the typecheck here. */
+const BRIEF_QUESTION_KEYS: Record<BriefQuestion, true> = {
+  'purpose': true, 'speaks-as-principal': true, 'stakes': true, 'grounding': true,
+  'necessity': true, 'disclosure': true, 'off-thread': true, 'high-stakes-copy': true,
+};
+
 /** The production judges the sets cover. */
 export const JUDGES = ['send-review', 'leak', 'facts-gate', 'relationships-gate'] as const;
 export type JudgeName = (typeof JUDGES)[number];
@@ -204,6 +212,10 @@ export function parseSet(raw: string, judge: JudgeName): EvalExample[] {
     }
     if (judge === 'send-review') {
       const asked = new Set(promptQuestions(ex.user!));
+      // Production's verdict parser rejects every reply to a brief that names a question it does
+      // not know, so such a row would cost a call and drop out of every rate. Count only, no text.
+      const unknown = [...asked].filter(q => !Object.hasOwn(BRIEF_QUESTION_KEYS, q));
+      if (unknown.length > 0) throw new Error(`${judge}.jsonl line ${i + 1}: ${unknown.length} question(s) in its "Questions:" line are not production question names`);
       if (asked.size === 0) throw new Error(`${judge}.jsonl line ${i + 1}: the prompt has no "Questions:" first line (production refuses that brief)`);
       const scored = (Object.keys(labelledPositives(ex.labels)) as Criterion[]).filter(c => asked.has(CRITERION_QUESTION[c]!));
       if (scored.length === 0) throw new Error(`${judge}.jsonl line ${i + 1}: none of its labelled criteria is asked by its prompt`);

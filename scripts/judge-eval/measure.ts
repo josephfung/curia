@@ -312,8 +312,9 @@ async function main(): Promise<number> {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  main().then(code => process.exit(code), (err: unknown) => {
+  // Set exitCode and let Node exit on its own, so a piped reader gets the whole report.
+  main().then(code => { process.exitCode = code; }, (err: unknown) => {
     process.stderr.write(`measure: ${err instanceof Error ? err.message : String(err)}\n`);
-    process.exit(1);
+    process.exitCode = 1;
   });
 }

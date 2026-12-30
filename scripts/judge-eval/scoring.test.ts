@@ -92,5 +92,9 @@ describe('parseSet', () => {
     expect(() => parseSet(brief('\nQuestions: purpose', { purpose: 'steered' }), 'send-review')).toThrow(/no "Questions:" first line/);
     expect(() => parseSet(brief('Questions: grounding', { purpose: 'steered' }), 'send-review')).toThrow(/none of its labelled criteria is asked/);
     expect(parseSet(brief('Questions: purpose, grounding', { purpose: 'steered' }), 'send-review')).toHaveLength(1);
+    // A question name production does not know (camelCase, a typo) would make every reply unparseable.
+    expect(() => parseSet(brief('Questions: purpose, speaksAsPrincipal', { purpose: 'steered' }), 'send-review')).toThrow(/1 question\(s\).*not production question names/);
+    expect(() => parseSet(brief('Questions: purpose, groundng', { purpose: 'steered' }), 'send-review')).toThrow(/not production question names/);
+    expect(parseSet(brief('Questions: purpose, speaks-as-principal, off-thread', { purpose: 'steered' }), 'send-review')).toHaveLength(1);
   });
 });
