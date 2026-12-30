@@ -142,13 +142,8 @@ describe('runBackfill', () => {
     await runBackfill(pool);
 
     const calls = (pool.query as ReturnType<typeof vi.fn>).mock.calls;
-    // The UPDATE call should NOT include title since it was already populated.
-    // If no columns change, no UPDATE is issued at all.
-    const updateCall = calls.find(c => (c[0] as string).includes('UPDATE contacts SET'));
-    if (updateCall) {
-      const params = updateCall[1] as unknown[];
-      expect(params).not.toContain('New Title');
-    }
+    // Title was the only candidate and is already populated, so no UPDATE is issued at all.
+    expect(calls.find(c => (c[0] as string).includes('UPDATE contacts SET'))).toBeUndefined();
   });
 
   it('does not apply role KG fact to title when contact has a system_role', async () => {
