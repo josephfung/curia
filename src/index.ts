@@ -434,11 +434,9 @@ async function main(): Promise<void> {
       // happens inside discoverAgentManifests / discoverToolManifests so that broken
       // uninstalled manifests don't block startup.
       // `schemasDir` is computed here (the entrypoint) — not inside the validator —
-      // because tsup bundles every source file into a single `dist/index.js`,
-      // collapsing `import.meta.dirname` to `dist/` regardless of which source file
-      // referenced it. Computing the offset here means `../schemas` resolves to the
-      // repo root under tsx (src/) and to `/app/schemas` under the bundled image
-      // (dist/), both correct. See docs/specs/06-audit-and-security.md (Input Validation)
+      // so the path does not depend on where the validator's file lives. It is the repo
+      // root's `schemas/` in dev and `/app/schemas` in the image.
+      // See docs/specs/06-audit-and-security.md (Input Validation)
       // and the Dockerfile's `COPY schemas/ ./schemas/` line.
       schemasDir: path.resolve(import.meta.dirname, '../schemas'),
       logger,
@@ -486,8 +484,7 @@ async function main(): Promise<void> {
   // pgm.noTransaction() is required (CREATE INDEX CONCURRENTLY). The runner
   // loads every file in the directory — it does not filter by language.
   try {
-    // Resolve from the project root (one level up from src/ or dist/) so the
-    // path works both in dev (tsx src/index.ts) and production (tsx dist/index.js).
+    // Resolve from the project root (one level up from src/).
     const migrationsDir = path.resolve(import.meta.dirname, '..', 'src', 'db', 'migrations');
     const applied = await runner({
       databaseUrl: config.databaseUrl,

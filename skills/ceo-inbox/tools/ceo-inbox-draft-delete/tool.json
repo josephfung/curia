@@ -1,0 +1,22 @@
+{
+  "name": "ceo-inbox-draft-delete",
+  "description": "Delete a draft you created in the principal's mailbox that is no longer needed. Delete an obsolete draft of yours; never rename it or leave it in Drafts. Refused for a draft Curia did not create (created_by_curia false) or one changed since Curia last wrote it: then tell the principal it is no longer needed.",
+  "version": "0.1.0",
+  "sensitivity": "normal",
+  "action_risk": "low",
+  "inputs": {
+    "draft_id": "string (draft ID from ceo-inbox-list/search with folder DRAFTS, or from the tool that created it)",
+    "mailbox": "string? (Mailbox id. Omit unless the principal named an account; Curia finds the right one.)"
+  },
+  "outputs": {
+    "draft_id": "string",
+    "deleted": "boolean",
+    "subject": "string",
+    "mailbox": "string",
+    "mailbox_label": "string"
+  },
+  "permissions": [],
+  "secrets": [],
+  "timeout": 20000,
+  "capabilities": ["auditLogRepo", "principalMailboxes"]
+}

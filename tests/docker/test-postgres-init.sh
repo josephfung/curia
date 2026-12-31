@@ -31,7 +31,7 @@ FRESH_ITERS="${FRESH_ITERS:-5}"
 PGAUDIT_CMD=(postgres
   -c shared_preload_libraries=pgaudit
   -c pgaudit.log=write,ddl
-  -c pgaudit.log_parameter=on
+  -c pgaudit.log_parameter=off
   -c pgaudit.log_relation=on
   -c pgaudit.role=pgaudit_role)
 

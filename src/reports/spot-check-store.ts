@@ -27,9 +27,8 @@
 // They run one at a time through one process-wide chain (see `serialize`), not a per-instance
 // lock: the list-spot-checks tool builds a store per call and the boot wiring builds its own,
 // so an instance lock would never see the other's writes. The chain lives on globalThis, not in
-// a module variable: production runs the tsup bundle (dist/index.js, with its own copy of this
-// file) while skill handlers import src/reports/spot-check-store.ts from source, so there are
-// two module instances that must still share one queue. Each queued op is bounded by a timeout
+// a module variable, so it stays one queue even if the process ever loads two copies of this
+// file. Production loads one (#3042). Each queued op is bounded by a timeout
 // (the config store has none), so one read that never settles cannot stall every later write.
 
 import type { ConfigStore } from '../memory/config-store.js';

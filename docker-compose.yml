@@ -1,7 +1,18 @@
+# Container log rotation, at most 50 MB per service. Every service needs
+# `logging: *default-logging`; without it Docker keeps logs until the disk fills.
+# Recreating a container drops its logs; the lasting history is the audit log in
+# Postgres (docs/specs/08-operations.md, "Container Logs").
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   postgres:
     image: ghcr.io/josephfung/curia-postgres:${CURIA_POSTGRES_TAG:-pg16}
     restart: unless-stopped
+    logging: *default-logging
     # Published on loopback only. The curia container reaches Postgres over the
     # compose network (postgres:5432). On an image install, install.sh runs
     # migrations and seed-vault inside the container too, so nothing on the host
@@ -25,11 +36,17 @@ services:
     # place to look. The init script only handles CREATE EXTENSION and role setup.
     # IMPORTANT: shared_preload_libraries is the critical line — without it, the
     # other pgaudit.* settings are silently accepted but have no effect.
+    # log_parameter stays off: on, pgAudit copies every written value (LLM prompts
+    # and replies, mail, contacts) in plaintext into the container log, outside the
+    # backups and the LLM archive's retention, and that was ~98% of the log's volume.
+    # Statement text with $1 placeholders still shows which role wrote to which table.
+    # Tampering with audit_log is caught by its hash chain and immutable trigger
+    # (limits in docs/specs/10-audit-log-hardening.md), not by pgAudit.
     command: >
       postgres
       -c shared_preload_libraries=pgaudit
       -c pgaudit.log=write,ddl
-      -c pgaudit.log_parameter=on
+      -c pgaudit.log_parameter=off
       -c pgaudit.log_relation=on
       -c pgaudit.role=pgaudit_role
     healthcheck:
@@ -45,6 +62,7 @@ services:
       - voice
     image: livekit/livekit-server:${LIVEKIT_IMAGE_TAG:-latest}
     restart: unless-stopped
+    logging: *default-logging
     # Local/dev default under the voice profile. LiveKit --dev uses known
     # credentials (devkey / secret) — never expose that on a public interface.
     # The installer sets LIVEKIT_COMMAND to a shipped config
@@ -84,6 +102,7 @@ services:
       - speech
     image: ghcr.io/josephfung/curia-speech:${CURIA_IMAGE_TAG:-latest}
     restart: on-failure
+    logging: *default-logging
     # Root only so the entrypoint can hand the new volume to uid 10001. It
     # drops before downloading. cap_drop would remove the setuid it needs.
     user: "0:0"
@@ -108,6 +127,7 @@ services:
       - speech
     image: ghcr.io/josephfung/curia-speech:${CURIA_IMAGE_TAG:-latest}
     restart: unless-stopped
+    logging: *default-logging
     user: "10001:10001"
     read_only: true
     # About 2.6 GB resident with Pocket, plus one Parakeet pass. The cap is
@@ -142,6 +162,7 @@ services:
     # was global to the Docker daemon and made it impossible to run a second curia
     # stack on the same host (e.g. for testing a fresh install alongside a dev one).
     restart: unless-stopped
+    logging: *default-logging
     # HTTP_BIND empty (the default) publishes on every interface, which the
     # public-IP / own-proxy topology needs. install.sh writes HTTP_BIND=127.0.0.1
     # for the local and HTTPS topologies: under HTTPS, Caddy reaches curia:3000
@@ -207,6 +228,7 @@ services:
     # same tag as the curia image, so the Chromium matches Curia's Patchright driver.
     image: ghcr.io/josephfung/curia-browser:${CURIA_IMAGE_TAG:-latest}
     restart: unless-stopped
+    logging: *default-logging
     # Reaps Chrome's helper processes; the entrypoint is a plain bash script.
     init: true
     # No ports: DevTools has no authentication, so it is reachable only over the

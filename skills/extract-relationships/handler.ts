@@ -14,6 +14,12 @@ import type { ToolHandler, ToolContext, ToolResult } from '../../src/skills/type
 import { EDGE_TYPES, NODE_TYPES } from '../../src/memory/types.js';
 import type { EdgeType, NodeType, KgNode } from '../../src/memory/types.js';
 
+/**
+ * The classifier gate's question; the text follows it after a blank line. Exported so the judge
+ * measurement (scripts/judge-eval) asks exactly what production asks (#2078).
+ */
+export const RELATIONSHIPS_GATE_QUESTION = "Does the following text assert a relationship or connection between two or more entities (such as people, organisations, projects, events, or other named entities)? Answer only 'yes' or 'no'.";
+
 // Shape of each triple returned by the LLM extraction prompt.
 interface ExtractedTriple {
   subject: string;
@@ -64,9 +70,7 @@ export class ExtractRelationshipsHandler implements ToolHandler {
       // -- Step 1: Classifier gate --
     // Cheap fast-tier call — exits early on the majority of messages (scheduling,
     // email drafts, lookups) that contain no entity-to-entity relationships.
-    const classifyResult = await ctx.infraLlm.classify(
-      `Does the following text assert a relationship or connection between two or more entities (such as people, organisations, projects, events, or other named entities)? Answer only 'yes' or 'no'.\n\n${text}`,
-    );
+    const classifyResult = await ctx.infraLlm.classify(`${RELATIONSHIPS_GATE_QUESTION}\n\n${text}`);
 
     if (!classifyResult.ok) {
       ctx.log.error({ error: classifyResult.error }, 'extract-relationships: classifier LLM call failed');

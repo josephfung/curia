@@ -358,6 +358,27 @@ All logging via pino (structured JSON):
 The browser apps under `apps/` are exempt: pino is a Node logger with no browser equivalent
 to mandate, so `no-console` is deliberately not set on their `eslint.config.js` block.
 
+### Container Logs
+
+Each service writes to stdout and stderr, which Docker keeps on the host, outside every volume.
+Every service in `docker-compose.yml` and `docker-compose.tls.yml` uses the `json-file` driver with
+`max-size: 10m` and `max-file: 5`, so a service holds at most 50 MB (#2692).
+`tests/unit/deploy/compose-logging.test.ts` fails if a service ships without the limit.
+
+**Logs do not survive a recreate, by design.** A restart or a crash loop keeps the container and its
+logs; an upgrade or a config change recreates it and drops them. The history to investigate from is
+`audit_log`. Two ways to keep container logs longer were rejected:
+
+- **A log volume** stores a second copy of personal data at rest, for little gain over `audit_log`.
+- **A collector sidecar** does the same and adds a component to run.
+
+**pgAudit** logs writes and DDL to the postgres container's log (`pgaudit.log=write,ddl`, session
+logging only) with `pgaudit.log_parameter=off`. Statement text with `$1` placeholders shows which
+role wrote to which table. With parameters on, it copied the plaintext LLM call archive and other
+content into the host log, outside the backups and the archive's 90-day purge, and made up about 98%
+of the log's volume. Tampering with `audit_log` is caught by its hash chain and immutable trigger, not
+pgAudit; [spec 10](10-audit-log-hardening.md) says what those do and do not detect.
+
 ### Graceful Shutdown
 
 On SIGTERM/SIGINT:
@@ -460,7 +481,8 @@ with every schema change (recent examples: `048_add_contact_canonical_attributes
 `049_promote_agent_tasks_to_tasks.sql`).
 
 > **Prefix uniqueness is load-bearing.** `node-pg-migrate` sorts alphabetically within a
-> prefix, so two branches landing the same number cause a `checkOrder` failure on startup.
+> prefix, so a database that applied two same-numbered files in the other order fails
+> `checkOrder` on startup. `tests/unit/db/migration-prefixes.test.ts` fails CI on a duplicate.
 > See the migration-numbering note in [CLAUDE.md](../../CLAUDE.md).
 
 Migrations run automatically on startup (before the bus starts accepting events). Failed migrations prevent startup with a clear error.
