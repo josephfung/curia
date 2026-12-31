@@ -166,12 +166,6 @@ describe('OnboardingSubscribers', () => {
     expect(t.scheduler.enqueueTaskWake).toHaveBeenCalledTimes(1);
   });
 
-  it('a duplicate-wake error is tolerated', async () => {
-    const t = await setup({ open: true });
-    t.scheduler.enqueueTaskWake.mockRejectedValueOnce(Object.assign(new Error('dup'), { code: '23505' }));
-    await expect(t.fire(connected())).resolves.toBeUndefined();
-  });
-
   it('a wake that finished after the collision leaves none: a new one is enqueued', async () => {
     const t = await setup({ open: true });
     t.scheduler.enqueueTaskWake.mockRejectedValueOnce(Object.assign(new Error('dup'), { code: '23505' }));

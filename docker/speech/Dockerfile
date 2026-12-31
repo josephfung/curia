@@ -3,7 +3,7 @@
 # Debian ffmpeg dependency tree. The port is not published; compose attaches
 # the container to an internal network. See docker/speech/NOTICE.
 # Digest-pinned (multi-arch index). Dependabot's /docker/speech entry keeps it fresh.
-FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
+FROM python:3.12-slim-bookworm@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2
 
 ARG TARGETARCH
 # johnvansickle static builds, ffmpeg 7.0.2. GPLv3; the licence file is copied

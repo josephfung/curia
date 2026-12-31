@@ -351,14 +351,14 @@ describe('Dispatcher unknown_sender: ignore policy', () => {
 });
 
 describe('Dispatcher agent.error handling', () => {
-  it('subscribes to agent.error without crashing', async () => {
+  it('logs a warning naming the agent and error on agent.error', async () => {
     const logger = createLogger('error');
+    const warn = vi.spyOn(logger, 'warn');
     const bus = new EventBus(logger);
 
     const dispatcher = new Dispatcher({ bus, logger });
     dispatcher.register();
 
-    // Publish an agent.error — dispatcher should handle it without throwing
     const errorEvent = createAgentError({
       agentId: 'coordinator',
       conversationId: 'conv-err',
@@ -371,8 +371,11 @@ describe('Dispatcher agent.error handling', () => {
     });
     await bus.publish('agent', errorEvent);
 
-    // If we reach here without throwing, the dispatcher handled the error event
-    expect(true).toBe(true);
+    // Assert the log line: the bus catches subscriber errors, so not throwing proves nothing
+    expect(warn).toHaveBeenCalledWith(
+      { agentId: 'coordinator', errorType: 'PROVIDER_ERROR', source: 'anthropic' },
+      'Agent error reported',
+    );
   });
 });
 
