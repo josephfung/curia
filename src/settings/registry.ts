@@ -7,8 +7,8 @@
 // store. Two tools (`setup-status`, `onboarding-progress`) see a read-only Setup projection
 // through injected services.
 //
-// A missing row means the key's declared default applies. For all four keys the default
-// is "absent", which the Setup projection reads as "not answered yet".
+// A missing row means the key's declared default applies. For every key the default is
+// "absent": the Setup projection reads that as "not answered yet", DreamEngine as "never ran".
 
 import { isUuid } from '../util/uuid.js';
 /** How Curia messages the principal. Mirrored by the messaging channel catalog. */
@@ -48,6 +48,10 @@ export interface SettingValues {
   voice_route: VoiceRoute;
   /** ISO timestamp. Absent until Setup finishes, which is what keeps Setup in progress. */
   'setup.completed_at': string;
+  /** ISO timestamp. DreamEngine schedules its next decay pass from this after a restart (#3049). */
+  'maintenance.decay_completed_at': string;
+  /** ISO timestamp, written before the pass runs: it bills LLM calls, so an attempt uses up its interval. */
+  'maintenance.autonomy_scoring_started_at': string;
 }
 
 export type SettingKey = keyof SettingValues;
@@ -118,7 +122,7 @@ function parseOneOf<T extends string>(allowed: readonly T[]): (raw: unknown) => 
       : fail(`expected one of ${allowed.join(', ')}`);
 }
 
-function parseCompletedAt(raw: unknown): SettingParse<string> {
+function parseTimestamp(raw: unknown): SettingParse<string> {
   if (typeof raw !== 'string') return fail('expected an ISO timestamp string');
   const time = Date.parse(raw);
   if (Number.isNaN(time)) return fail('not a parseable timestamp');
@@ -149,7 +153,17 @@ export const SETTINGS: { readonly [K in SettingKey]: SettingDefinition<SettingVa
   'setup.completed_at': {
     purpose: 'When Setup finished. Absent while Setup runs, so the phase is derived, not stored.',
     default: undefined,
-    parse: parseCompletedAt,
+    parse: parseTimestamp,
+  },
+  'maintenance.decay_completed_at': {
+    purpose: 'When the last decay and purge pass succeeded, so a restart keeps its schedule.',
+    default: undefined,
+    parse: parseTimestamp,
+  },
+  'maintenance.autonomy_scoring_started_at': {
+    purpose: 'When the last autonomy scoring pass started, so a restart does not bill an extra one.',
+    default: undefined,
+    parse: parseTimestamp,
   },
 };
 

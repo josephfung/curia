@@ -334,6 +334,8 @@ describe('activityHref', () => {
 });
 
 describe('formatActivityTime', () => {
+  afterEach(() => { vi.unstubAllEnvs(); });
+
   it('formats in the given timezone, not the browser\'s', () => {
     const ts = '2026-10-24T13:00:00.000Z';
     expect(formatActivityTime(ts, 'America/Toronto')).toMatch(/^09.00/);
@@ -345,11 +347,15 @@ describe('formatActivityTime', () => {
   });
 
   it('falls back to the browser zone on a bad zone name', () => {
-    expect(() => formatActivityTime('2026-10-24T13:00:00.000Z', 'Not/AZone')).not.toThrow();
+    vi.stubEnv('TZ', 'Asia/Tokyo'); // CI runs in UTC, which would hide a fallback to UTC
+    const ts = '2026-10-24T13:00:00.000Z';
+    expect(formatActivityTime(ts, 'Not/AZone')).toBe(formatActivityTime(ts, 'Asia/Tokyo'));
   });
 });
 
 describe('groupActivityByDay', () => {
+  afterEach(() => { vi.unstubAllEnvs(); });
+
   const item = (id: string, ts: string) => ({
     id, ts, actor: 'coordinator', headline: 'x', details: [], outcome: 'success' as const, autonomy: null, link: null,
   });
@@ -380,8 +386,11 @@ describe('groupActivityByDay', () => {
     expect(groups[0]!.label).toBe('Yesterday');
   });
 
-  it('does not throw on a bad zone name', () => {
-    expect(() => groupActivityByDay([item('a', '2026-10-23T15:00:00.000Z')], 'Not/AZone', now)).not.toThrow();
+  it('falls back to the browser zone on a bad zone name', () => {
+    vi.stubEnv('TZ', 'Asia/Tokyo');
+    // Oct 24 in Tokyo, Oct 23 in UTC.
+    const groups = groupActivityByDay([item('a', '2026-10-23T16:00:00.000Z')], 'Not/AZone', now);
+    expect(groups.map(g => g.key)).toEqual(['2026-10-24']);
   });
 });
 

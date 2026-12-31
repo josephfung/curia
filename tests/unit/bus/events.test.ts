@@ -310,14 +310,13 @@ describe('Event Types', () => {
   });
 
   it('type narrows via discriminated union', () => {
-    const event: BusEvent = createInboundMessage({
+    const event = createInboundMessage({
       conversationId: 'conv-1',
       channelId: 'cli',
       senderId: 'user',
       content: 'Hello',
-    });
-    if (event.type === 'inbound.message') {
-      expect(event.payload.senderId).toBe('user');
-    }
+    }) as BusEvent;
+    if (event.type !== 'inbound.message') throw new Error(`unexpected event type: ${event.type}`);
+    expect(event.payload.senderId).toBe('user');
   });
 });

@@ -13,7 +13,7 @@ ARG COREPACK_VERSION=0.36.0
 ARG COREPACK_SHA256=9128cfe26aee0c99f4fc68c15c6b8b12309a68be0de2c012cdfea2a463cb722f
 
 # Build stage: same node:26-slim digest as the root Dockerfile (keep them in step).
-FROM node:26-slim@sha256:e6bedef217677b276c591795e169840edd9096dbf13f29df8ef8d1856b8820bc AS build
+FROM node:26-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS build
 
 WORKDIR /app
 
@@ -51,7 +51,7 @@ RUN set -eu; \
 
 # Runtime stage. Debian slim rather than node: only the egress proxy runs Node, and it
 # needs the binary alone.
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 
 # Chromium's system libraries and fonts, from Patchright's own list for this Debian
 # release (install-deps), so the list moves with the Chromium build. Node and

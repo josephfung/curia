@@ -19,6 +19,12 @@ import { ContactValidationError } from '../../src/contacts/contact-service.js';
 import { isPrincipalOriginated } from '../../src/contacts/principal.js';
 import { routeDraftingFactKey, writeDraftingFact } from '../../src/drafting/recipient-keys.js';
 
+/**
+ * The classifier gate's question; the text follows it after a blank line. Exported so the judge
+ * measurement (scripts/judge-eval) asks exactly what production asks (#2078).
+ */
+export const FACTS_GATE_QUESTION = "Does the following text assert an attribute, fact, or characteristic about a single entity (for example: a person, organisation, project, event, or other entity — such as where they are located, their role, their status, their preferences, or who they are to the principal, such as a friend, family, or someone to be careful with)? Answer only 'yes' or 'no'.";
+
 // Shape of each fact returned by the LLM extraction prompt.
 interface ExtractedFact {
   subject: string;
@@ -86,9 +92,7 @@ export class ExtractFactsHandler implements ToolHandler {
       // -- Step 1: Classifier gate --
       // Cheap fast-tier call — exits early on messages that carry no facts about a
       // single entity (e.g. action requests, scheduling, relationship-only text).
-      const classifyResult = await ctx.infraLlm.classify(
-        `Does the following text assert an attribute, fact, or characteristic about a single entity (for example: a person, organisation, project, event, or other entity — such as where they are located, their role, their status, their preferences, or who they are to the principal, such as a friend, family, or someone to be careful with)? Answer only 'yes' or 'no'.\n\n${text}`,
-      );
+      const classifyResult = await ctx.infraLlm.classify(`${FACTS_GATE_QUESTION}\n\n${text}`);
 
       if (!classifyResult.ok) {
         ctx.log.error({ error: classifyResult.error }, 'extract-facts: classifier LLM call failed');
