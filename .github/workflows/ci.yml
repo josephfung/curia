@@ -249,6 +249,24 @@ jobs:
       - name: Build + boot curia-postgres (fresh-init regression)
         run: bash tests/docker/test-postgres-init.sh
 
+      - name: Install pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Use Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6
+        with:
+          node-version-file: ".nvmrc"
+          cache: "pnpm"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Rebuild esbuild
+        run: pnpm rebuild esbuild
+
+      - name: Upgrade a Debian 12 database (collation repair)
+        run: bash tests/docker/test-collation-upgrade.sh
+
   # Decides whether curia-image runs. Cheap (a checkout and a git diff) and always runs,
   # so curia-image can gate on its output without the skipped-dependency pitfall (a job
   # that `needs` a skipped job is skipped too). Modelled on trivy.yml's `changes` job and

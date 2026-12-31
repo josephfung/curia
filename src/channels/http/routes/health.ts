@@ -50,6 +50,7 @@ export async function healthRoutes(
           principal_mailbox_triage: 'skipped' as const,
           knowledge_graph: 'skipped' as const,
           speech: 'skipped' as const,
+          db_collation: 'skipped' as const,
         },
       });
     }

@@ -1191,7 +1191,10 @@ _ao_paths() {
     local path="$1" envf="$2"
     (
       unset COMPOSE_FILE APP_ORIGIN HTTP_BIND DOMAIN
-      docker() { return 0; }
+      docker() {
+        [[ -z "${_AO_DOCKER_LOG:-}" ]] || echo "$*" >> "$_AO_DOCKER_LOG"
+        [[ "$*" != *repair-collation* ]]
+      }
       wait_for_postgres() { :; }; wait_for_curia() { return 0; }
       check_postgres_exposure() { :; }; check_http_exposure() { :; }
       check_livekit_exposure() { :; }; note_livekit_signaling() { :; }
@@ -1205,6 +1208,16 @@ _ao_paths() {
       if [[ "$path" == fresh ]]; then fresh_install "$envf" <<< "x.example"; else existing_install "$envf"; fi
     ) >/dev/null 2>&1 || { echo "  ✗ $path install aborted"; FAIL=$((FAIL+1)); }
 }
+
+# The upgrade path rebuilds stale text indexes before migrations, and a failed
+# rebuild does not stop the upgrade (#3054).
+_cr_calls="$(mktemp)"
+printf 'DB_PASSWORD=keepme\n\n# SETUP_COMPLETE\n' > "$_ao_env"
+_AO_DOCKER_LOG="$_cr_calls" _ao_paths existing "$_ao_env"
+_assert_var "upgrade: index repair runs before migrations" \
+    "$(grep -oE 'repair-collation|node-pg-migrate\.js|seed-vault' "$_cr_calls" | tr '\n' ' ')" \
+    "repair-collation node-pg-migrate.js seed-vault "
+rm -f "$_cr_calls"
 
 # Fresh install, HTTPS topology: missing and empty both get the origin. The seed
 # mirrors .env.example's DB_PASSWORD line, which fresh_install reads.
