@@ -32,6 +32,7 @@ export const NOTIFICATION_AUDIENCES: Record<NotificationType, NotificationAudien
 
   // Running the install: infrastructure, schedulers, and other people's sign-ins.
   database_unavailable: 'operator',
+  hang_restart: 'operator',
   mailbox_outage: 'operator',
   schedule_suspended: 'operator',
   schedule_recovered: 'operator',

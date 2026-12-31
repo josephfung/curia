@@ -17,6 +17,8 @@ import type { McpServerLoadStatus } from '../skills/mcp-loader.js';
 import type { HealthConfig } from '../config.js';
 import type { LlmCallEvent, LlmErrorEvent, ToolResultEvent } from '../bus/events.js';
 import type { CheckResult, HealthResponse, HealthStatus, TrackerKey, CanaryResult } from './types.js';
+import { EventLoopLag } from '../monitoring/event-loop-lag.js';
+import { readMemoryUsage } from '../monitoring/memory-usage.js';
 import { LlmOutcomeTracker } from './llm-outcome-tracker.js';
 import {
   checkDb, checkBus, checkEmail, checkSignal, checkBrowser,
@@ -164,6 +166,7 @@ export class HealthService {
   // `(svc as unknown as { tracker: LlmOutcomeTracker }).tracker`.
   private readonly tracker = new LlmOutcomeTracker();
   private readonly startedAt = new Date();
+  private readonly eventLoopLag = new EventLoopLag();
 
   /** This process's start, as GET /api/health reports it (started_at). */
   get startedAtIso(): string {
@@ -190,6 +193,7 @@ export class HealthService {
    */
   async start(): Promise<void> {
     const { bus, logger, modelRoutingConfig } = this.deps;
+    this.eventLoopLag.start();
 
     // Build the reverse map: model string → tier key for LLM outcome tracking.
     // This lets bus event handlers look up the tier from the model name in O(1).
@@ -323,6 +327,7 @@ export class HealthService {
       ...((kg?.reason || speech_probe.detail)
         ? { details: { ...(kg?.reason ? { knowledge_graph: kg.reason } : {}), ...(speech_probe.detail ? { speech: speech_probe.detail } : {}) } }
         : {}),
+      resources: { memory: readMemoryUsage(), event_loop_lag: this.eventLoopLag.read() },
     };
   }
 

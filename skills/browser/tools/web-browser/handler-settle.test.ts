@@ -129,7 +129,7 @@ function contextFor(
 ) {
   const session = new BrowserSession({} as unknown as BrowserContext, page as Page);
   const browserService = {
-    getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: 'sess-settle', session }),
+    getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: 'sess-settle', session, release: vi.fn() }),
     closeSession: vi.fn().mockResolvedValue(undefined),
     ...extra,
   } as unknown as BrowserService;
@@ -458,7 +458,7 @@ describe('web-browser clear_site_data (#2244)', () => {
     const page = { url: () => 'about:blank', mainFrame: () => ({}), frames: () => [] };
     const session = new BrowserSession(context as BrowserContext, page as unknown as Page);
     const browserService = {
-      getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: 'sess-clear', session }),
+      getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: 'sess-clear', session, release: vi.fn() }),
     } as unknown as BrowserService;
     return { input, log: logger, browserService } as unknown as ToolContext;
   }

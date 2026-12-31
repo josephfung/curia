@@ -104,7 +104,8 @@
         "proxy": { "type": "string" },
         "locale": { "type": "string" },
         "languages": { "type": "array", "items": { "type": "string", "pattern": "^[A-Za-z0-9-]+$" } },
-        "settleCapMs": { "type": "integer", "minimum": 1, "maximum": 90000 }
+        "settleCapMs": { "type": "integer", "minimum": 1, "maximum": 90000 },
+        "maxSessions": { "type": "integer", "minimum": 1 }
       }
     },
     "agents": {
@@ -498,6 +499,14 @@
             "maxResultChars": { "type": "integer", "minimum": 1 }
           }
         }
+      }
+    },
+    "watchdog": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "hangThresholdMs": { "type": "integer", "minimum": 10000 }
       }
     },
     "scheduler": {

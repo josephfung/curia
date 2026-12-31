@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
+  formatMemory,
   formatUptime,
   flattenHealthChecks,
   healthCheckPillClass,
@@ -60,6 +61,18 @@ function mockFetchByUrl(routes: Record<string, RouteResponse>) {
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+describe('formatMemory', () => {
+  const MB = 1024 * 1024;
+  it.each([
+    [{ used_bytes: 760 * MB, limit_bytes: 2048 * MB, oom_kills: 0 }, '760 MB of 2,048 MB'],
+    [{ used_bytes: 760 * MB, limit_bytes: null, oom_kills: null }, '760 MB'],
+    [{ used_bytes: 760 * MB, limit_bytes: 2048 * MB, oom_kills: 1 }, '760 MB of 2,048 MB · 1 OOM kill'],
+    [{ used_bytes: 760 * MB, limit_bytes: 2048 * MB, oom_kills: 2 }, '760 MB of 2,048 MB · 2 OOM kills'],
+  ])('formats %j', (memory, expected) => {
+    expect(formatMemory(memory)).toBe(expected);
+  });
+});
 
 describe('formatUptime', () => {
   it('formats days/hours/minutes', () => {

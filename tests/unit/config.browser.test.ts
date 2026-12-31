@@ -38,6 +38,11 @@ describe('loadYamlConfig: browser block validation', () => {
     expect(() => loadYamlConfig(dir)).toThrow('browser.sweepIntervalMs');
   });
 
+  it('rejects maxSessions: 0, which would refuse every session', () => {
+    const dir = writeTempConfig(`browser:\n  maxSessions: 0\n`);
+    expect(() => loadYamlConfig(dir)).toThrow('browser.maxSessions');
+  });
+
   it('rejects a non-string channel', () => {
     const dir = writeTempConfig(`browser:\n  channel: 123\n`);
     expect(() => loadYamlConfig(dir)).toThrow('browser.channel');

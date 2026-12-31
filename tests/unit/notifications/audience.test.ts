@@ -18,6 +18,7 @@ describe('NOTIFICATION_AUDIENCES', () => {
     const expected = {
       // Operator: running the install.
       database_unavailable: 'operator',
+      hang_restart: 'operator',
       mailbox_signin_admin_blocked: 'operator',
       schedule_suspended: 'operator',
       schedule_recovered: 'operator',

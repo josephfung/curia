@@ -33,6 +33,10 @@ Curia exposes a three-state health endpoint and a daily credential canary that f
   "details": {
     "knowledge_graph": "<reason code>",
     "speech": { "ready": false, "phase": "…", "progress": 0.4, "file": "…", "message": "…" }
+  },
+  "resources": {
+    "memory": { "source": "cgroup", "used_bytes": 796917760, "limit_bytes": 2147483648, "oom_kills": 0 },
+    "event_loop_lag": { "p99_ms": 2, "max_ms": 41 }
   }
 }
 ```
@@ -41,6 +45,14 @@ Curia exposes a three-state health endpoint and a daily credential canary that f
 uses it for a reason code ([below](#knowledge_graph-reasons)), and `speech` for the local
 speech service's download progress. It sits outside `checks` so
 consumers that render every `checks` entry as a pass/fail pill never see it.
+
+`resources` holds figures, not checks: they never change `status` or send a notice.
+
+- **`memory`** covers Curia's own container, not the browser's. With cgroup v2 (`source: "cgroup"`) it is the kernel's
+  `memory.current`, which includes page cache the kernel can reclaim, so it can sit near the limit without trouble;
+  `oom_kills` above zero is the sign of real pressure. `limit_bytes` is `null` when the container has no limit. Without a
+  cgroup (`source: "process"`) it is the process's RSS, and the other two are `null`.
+- **`event_loop_lag`** is how late the main thread ran its timers over the last one to two minutes.
 
 ### Status values
 
@@ -124,6 +136,26 @@ stamp carries its weights hash, so changed weights read as `model_mismatch` inst
 
 The console shows the `knowledge_graph` pill (it renders every `checks` entry), but not the
 reason text. Read the reason from `/api/health` or the boot log.
+
+## Automatic restart after a hang
+
+If Curia's main thread hangs, nothing on it can report that: `/api/health` stops answering, and Docker marks the
+container `unhealthy` but does not restart it. So a separate thread watches a counter the main thread bumps every second.
+When the counter stands still for `watchdog.hangThresholdMs` (60 seconds by default), it writes a record, logs
+`Main thread hung`, and kills the process.
+
+**Something has to start Curia again.** The shipped `docker-compose.yml` does (`restart: unless-stopped`). If you run
+Curia another way, use a restart policy, systemd's `Restart=always`, or pm2. Without one, a hang leaves Curia stopped.
+Curia must not be PID 1 itself, because Linux ignores a `SIGKILL` that PID 1 sends itself. The image's normal entrypoint
+is fine; if you replace it, run the container with an init (`docker run --init`).
+
+After the restart the operator gets one email with the time, how long Curia was unresponsive, and its memory use.
+A normal restart or deploy sends none. If the email can't be sent, the next start tries again. The record is
+`.curia-hang.json` in the application directory (`/app` in the image), so it survives a restart but not a recreated
+container, and it can't be written on a read-only filesystem. Curia still restarts then, without the email.
+
+The watchdog ignores health status, so a long `degraded` spell never triggers it. Turn it off with
+`watchdog.enabled: false` ([configuration](configuration.md#watchdog)), for example to sit on a breakpoint.
 
 ## Setting up an uptime monitor (Better Stack / Healthchecks.io / etc.)
 

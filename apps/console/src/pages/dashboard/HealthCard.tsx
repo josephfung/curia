@@ -6,17 +6,18 @@
 
 import { Link } from '@tanstack/react-router';
 import {
-  fetchHealth,
   fetchSetupGaps,
   flattenHealthChecks,
+  formatMemory,
   healthCheckPillClass,
   healthStatusMeta,
   formatUptime,
 } from './dashboard-utils.js';
 import { useAsyncData, TONE_COLOR } from './useAsyncData.js';
+import { useHealthPoll, HEALTH_TIMEOUT_MS } from './useHealthPoll.js';
 
 export function HealthCard() {
-  const { data, error, loading, retry } = useAsyncData(fetchHealth);
+  const { data, error, unresponsive, retry } = useHealthPoll();
   // Setup is its own request: a registry failure must not hide the health lights.
   const setup = useAsyncData(fetchSetupGaps);
 
@@ -26,7 +27,17 @@ export function HealthCard() {
         <span className="dash-card-title">System health</span>
       </div>
 
-      {loading && !data && !error && <div className="dash-card-quiet">Checking…</div>}
+      {!data && !error && !unresponsive && <div className="dash-card-quiet">Checking…</div>}
+
+      {unresponsive && (
+        <div className="dash-health-status">
+          <span className="dash-dot dash-dot-lg" style={{ background: TONE_COLOR.danger }} />
+          <div className="dash-health-status-text">
+            <span className="dash-health-label">Backend unresponsive</span>
+            <span className="dash-health-meta">no reply in {HEALTH_TIMEOUT_MS / 1000} s · still checking</span>
+          </div>
+        </div>
+      )}
 
       {error && (
         <div className="dash-alert danger">
@@ -47,6 +58,9 @@ export function HealthCard() {
               <div className="dash-health-status-text">
                 <span className="dash-health-label">{meta.label}</span>
                 <span className="dash-health-meta">uptime {formatUptime(data.uptime_s)} · {httpCode}</span>
+                {data.resources && (
+                  <span className="dash-health-meta">memory {formatMemory(data.resources.memory)}</span>
+                )}
               </div>
             </div>
             <div className="dash-pills">

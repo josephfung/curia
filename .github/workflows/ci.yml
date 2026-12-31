@@ -297,14 +297,14 @@ jobs:
           # docker/ helpers, the pinned weights manifest, all of src/ and config/ (the
           # smoke run boots through src/config.ts, config/, src/db/, src/bus/ and
           # src/agents/llm/, not only src/memory/), every tsconfig, the fetch and smoke
-          # scripts, the egress test, and this workflow. Whole trees rather than a list of
+          # scripts, the egress and hang-watchdog tests, and this workflow. Whole trees rather than a list of
           # files: a list goes stale as imports change, and a stale list skips a needed build.
           # A here-string, not `echo | grep -q`: grep -q exits at the first match, and under
           # pipefail the echo's SIGPIPE would fail the pipeline and skip a needed build.
           # grep's status is captured rather than tested with `if`: only 1 (no match) skips
           # the build; 0 (a match) and anything else (2, a grep error) build, as promised above.
           rc=0
-          grep -qE '^Dockerfile$|^\.dockerignore$|(^|/)package\.json$|^pnpm-lock\.yaml$|^pnpm-workspace\.yaml$|^docker/|^models/embedding/|^src/|^config/|(^|/)tsconfig[^/]*\.json$|^scripts/fetch-embedder\.ts$|^scripts/bundled-embedder-smoke\.ts$|^tests/docker/test-bundled-embedder-egress\.sh$|^\.github/workflows/ci\.yml$' <<<"$changed" || rc=$?
+          grep -qE '^Dockerfile$|^\.dockerignore$|(^|/)package\.json$|^pnpm-lock\.yaml$|^pnpm-workspace\.yaml$|^docker/|^models/embedding/|^src/|^config/|(^|/)tsconfig[^/]*\.json$|^scripts/fetch-embedder\.ts$|^scripts/bundled-embedder-smoke\.ts$|^tests/docker/test-bundled-embedder-egress\.sh$|^tests/docker/test-hang-watchdog\.sh$|^tests/fixtures/hang-watchdog/|^\.github/workflows/ci\.yml$' <<<"$changed" || rc=$?
           if [ "$rc" -eq 1 ]; then
             echo "image=false" >> "$GITHUB_OUTPUT"
           else
@@ -363,3 +363,8 @@ jobs:
 
       - name: Bundled embedder works with egress blocked
         run: bash tests/docker/test-bundled-embedder-egress.sh curia:ci
+
+      # A hung main thread must end the container, or no restart policy acts on it (#2270).
+      # That depends on tsx, the image's PID 1, exiting when Curia is killed.
+      - name: Hang watchdog restarts the container
+        run: bash tests/docker/test-hang-watchdog.sh curia:ci
