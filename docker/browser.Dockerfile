@@ -13,7 +13,7 @@ ARG COREPACK_VERSION=0.36.0
 ARG COREPACK_SHA256=9128cfe26aee0c99f4fc68c15c6b8b12309a68be0de2c012cdfea2a463cb722f
 
 # Build stage: same node:26-slim digest as the root Dockerfile (keep them in step).
-FROM node:26-slim@sha256:e6bedef217677b276c591795e169840edd9096dbf13f29df8ef8d1856b8820bc AS build
+FROM node:26-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS build
 
 WORKDIR /app
 

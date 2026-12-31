@@ -627,20 +627,23 @@ describeIfDb('archive metric SQL against Postgres', () => {
     expect(Number(absentRow['other_bytes'])).toBe(0);
   });
 
-  it('plans the report statements when the archive tables exist', async () => {
+  it('plans every report statement against the migrated tables', async () => {
     const tables = await pool.query<{ archive: string | null; audit: string | null }>(
       `SELECT to_regclass('public.llm_call_archive') AS archive, to_regclass('public.audit_log') AS audit`,
     );
-    const present = tables.rows[0];
-    if (!present?.archive || !present.audit) return;
+    // Without the migrations there is nothing to plan against: fail, don't pass silently.
+    expect(tables.rows[0]).toEqual({ archive: 'llm_call_archive', audit: 'audit_log' });
     const statements = contextReportStatements({
       agent: 'coordinator',
       since: new Date('2026-09-01T00:00:00.000Z'),
       until: new Date('2026-10-01T00:00:00.000Z'),
       localToolNames: ['email-get'],
     });
+    expect(statements.map(statement => statement.name)).toEqual([
+      'archive', 'offered', 'tokens', 'budget', 'tasks', 'activations', 'invocations',
+    ]);
     for (const statement of statements) {
-      await pool.query(`EXPLAIN ${statement.sql}`, statement.params);
+      await pool.query(`EXPLAIN ${statement.sql}`, statement.params); // rejects on invalid SQL
     }
   });
 });

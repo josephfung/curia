@@ -485,13 +485,11 @@ describe('AutonomyScoringPass', () => {
       const svc = makeAutonomyService(75, 'system', oldDate);
       const pass = new AutonomyScoringPass(repo, svc, makeLlmProvider(), createSilentLogger(), defaultConfig);
 
-      await pass.run();
+      const result = await pass.run();
 
-      // Should not increase — error rate guard blocks it
-      if ((svc.setScore as ReturnType<typeof vi.fn>).mock.calls.length > 0) {
-        const [newScore] = (svc.setScore as ReturnType<typeof vi.fn>).mock.calls[0]! as [number];
-        expect(newScore).toBeLessThanOrEqual(75);
-      }
+      // The reason proves the run reached the error rate guard, not an earlier exit
+      expect(result.reason).toContain('error rate guard');
+      expect(svc.setScore).not.toHaveBeenCalled();
     });
 
     it('does not write when delta rounds to 0', async () => {
