@@ -76,7 +76,9 @@ function makeAdapterConfig(
     logger: pino({ level: 'silent' }),
     outboundGateway: gateway as never,
     contactService: makeContactService(),
-    pollingIntervalMs: 100,
+    // Long enough that no interval tick fires between start() and stop(). A tick during the
+    // initial poll's watermark write runs a second poll, which emits its own event (#3018).
+    pollingIntervalMs: 60_000,
     selfEmail: 'curia@example.com',
     suppressedSenderEmails: [],
     contactCreationMaxPerMessage: 10,
@@ -145,11 +147,9 @@ describeIf('email-adapter watermark persistence (#846)', () => {
     const expectedWatermark = SEED_WATERMARK + 22;
 
     // First adapter run — ingest the three test messages.
-    // mockResolvedValueOnce for the seed poll; subsequent interval ticks (100ms)
-    // must still get an array or a late in-flight poll races stop() and rejects.
     const adapter1 = new EmailAdapter(makeAdapterConfig(
       new EventBus(pino({ level: 'silent' })),
-      makeGateway(vi.fn().mockResolvedValueOnce(msgs).mockResolvedValue([])),
+      makeGateway(vi.fn().mockResolvedValue(msgs)),
       configStore,
     ));
     await adapter1.start();
@@ -185,7 +185,7 @@ describeIf('email-adapter watermark persistence (#846)', () => {
 
     const adapter = new EmailAdapter(makeAdapterConfig(
       bus,
-      makeGateway(vi.fn().mockResolvedValueOnce([makeTestMessage('msg-poll', SEED_WATERMARK + 1)]).mockResolvedValue([])),
+      makeGateway(vi.fn().mockResolvedValue([makeTestMessage('msg-poll', SEED_WATERMARK + 1)])),
       configStore,
     ));
     await adapter.start();
@@ -209,7 +209,7 @@ describeIf('email-adapter watermark persistence (#846)', () => {
 
     const adapter = new EmailAdapter(makeAdapterConfig(
       new EventBus(pino({ level: 'silent' })),
-      makeGateway(vi.fn().mockResolvedValue([])), // empty poll (incl. interval ticks)
+      makeGateway(vi.fn().mockResolvedValue([])), // empty poll
       configStore,
     ));
     await adapter.start();
