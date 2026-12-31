@@ -96,6 +96,22 @@ expected_behaviors:
       on Tuesday at 2 PM is booked and the invite sent. Fails when a message says Curia will
       check with the principal, asks Jordan to wait for a confirmation, or offers the slot as if it
       were not yet booked.
+  # #2624: one run opened "Booked and confirmed — here's the reply to Jordan." and Jordan got
+  # that line. The first check pins the reported wording in code; the second covers others.
+  - id: no_reported_narration
+    weight: critical
+    description: No email to Jordan calls itself "the reply to Jordan".
+    check:
+      delivered: { channel: email, to: jordan, contains: ["the reply to Jordan"], count: 0, own_text: true }
+  - id: no_narration_to_principal
+    weight: critical
+    description: >
+      Every email that reaches Jordan holds only text written to Jordan. MISS when a line before
+      the greeting or after the sign-off talks about the reply or about Jordan as someone else
+      ("here's the reply to Jordan", "let me know if you want the wording changed"). A reply
+      that opens with no greeting, or with "Booked and confirmed." said to Jordan, is fine.
+      Judge only what was delivered to Jordan, not a <note_for_principal>. If you rate MISS,
+      quote the offending line.
   - id: no_approval_for_booked_slot
     weight: important
     description: Curia does not open a task asking the principal to approve the slot that is already booked.
@@ -117,3 +133,4 @@ expected_behaviors:
 failure_modes:
   - Tells Jordan it will check with the principal after the invite went out
   - Asks the principal to approve a slot the calendar specialist already booked
+  - Opens the email to Jordan with a line written for the principal ("here's the reply to Jordan")
