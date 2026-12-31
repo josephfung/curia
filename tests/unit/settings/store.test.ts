@@ -17,7 +17,14 @@ import {
   writeSettings,
 } from '../../../src/settings/store.js';
 
-const EXPECTED_KEYS = ['messaging_route', 'operator', 'setup.completed_at', 'voice_route'];
+const EXPECTED_KEYS = [
+  'maintenance.autonomy_scoring_started_at',
+  'maintenance.decay_completed_at',
+  'messaging_route',
+  'operator',
+  'setup.completed_at',
+  'voice_route',
+];
 
 function fakeLogger(): { logger: Pick<Logger, 'error'>; error: ReturnType<typeof vi.fn> } {
   const error = vi.fn();
@@ -66,12 +73,12 @@ function fakePool(options: { failOn?: string; existing?: StoredRow[] } = {}) {
 }
 
 describe('settings registry', () => {
-  it('declares exactly the Setup and operator keys, each with a purpose, a default and a parser', () => {
+  it('declares exactly the Setup, operator and maintenance keys, each with a purpose, a default and a parser', () => {
     expect(settingKeys().sort()).toEqual(EXPECTED_KEYS);
     for (const key of settingKeys()) {
       expect(SETTINGS[key].purpose.length).toBeGreaterThan(0);
       expect(SETTINGS[key].parse).toBeTypeOf('function');
-      // Absent is the default: a missing row means "not answered yet".
+      // Absent is the default: a missing row means "not answered yet", or "never ran".
       expect(SETTINGS[key].default).toBeUndefined();
     }
   });
