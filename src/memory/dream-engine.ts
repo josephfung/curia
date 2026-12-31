@@ -8,6 +8,7 @@ import type { AutonomyScoringPass } from '../autonomy/scoring-pass.js';
 import type { WorkingMemory } from './working-memory.js';
 import type { WorkingDocsRepo } from '../db/working-docs-repo.js';
 import { getSetting, setSetting } from '../settings/store.js';
+import type { SettingsClient, SettingsPool } from '../settings/store.js';
 
 /** Wait after startup before an overdue pass, so it does not compete with boot. */
 const STARTUP_DELAY_MS = 60_000;
@@ -32,7 +33,60 @@ interface ScheduledPass {
 /** Bound on one read or write of a pass's schedule, so a stalled query cannot stop the timer. */
 const SETTINGS_IO_TIMEOUT_MS = 30_000;
 
-/** Reject if `work` has not settled in time. The query itself is not cancelled. */
+/**
+ * Database-side bound on one schedule statement, lock waits included. Shorter than the
+ * deadline above so Postgres cancels the query and the connection returns to the pool:
+ * the deadline alone stops the wait but leaves the query holding its connection, and the
+ * hourly retries would pile up behind a lock until the pool is exhausted.
+ */
+const SETTINGS_STATEMENT_TIMEOUT_MS = 20_000;
+/** Bound on lock waits inside the decay transaction, so a stalled lock fails the pass. */
+const DECAY_LOCK_TIMEOUT_MS = 60_000;
+
+/**
+ * A settings pool whose every transaction starts with `SET LOCAL statement_timeout`, so a
+ * schedule read or write cannot hold a connection past it. Reads run in their own short
+ * transaction for the same reason (SET LOCAL needs one).
+ */
+function boundedSettingsPool(pool: Pool, logger: Logger): SettingsPool {
+  const connect = async (): Promise<SettingsClient> => {
+    const client = await pool.connect();
+    return {
+      query: async (sql, params) => {
+        const result = await client.query(sql, params);
+        if (sql === 'BEGIN') {
+          await client.query(`SET LOCAL statement_timeout = ${SETTINGS_STATEMENT_TIMEOUT_MS}`);
+        }
+        return result;
+      },
+      release: () => client.release(),
+    };
+  };
+  return {
+    connect,
+    query: async (sql, params) => {
+      const client = await connect();
+      try {
+        await client.query('BEGIN');
+        const result = await client.query(sql, params);
+        await client.query('COMMIT');
+        return result;
+      } catch (err) {
+        try {
+          await client.query('ROLLBACK');
+        } catch (rollbackErr) {
+          // Never mask the failure that caused the rollback.
+          logger.warn({ rollbackErr }, 'DreamEngine: rollback of a schedule read failed');
+        }
+        throw err;
+      } finally {
+        client.release();
+      }
+    },
+  };
+}
+
+/** Reject if `work` has not settled in time. Covers waiting for a pooled connection. */
 async function withSettingsDeadline<T>(work: Promise<T>, what: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_resolve, reject) => {
@@ -195,7 +249,7 @@ export class DreamEngine {
     let lastRunAt: string | undefined;
     try {
       lastRunAt = await withSettingsDeadline(
-        getSetting(this.pool, pass.settingKey, this.logger),
+        getSetting(boundedSettingsPool(this.pool, this.logger), pass.settingKey, this.logger),
         'reading the maintenance schedule',
       );
     } catch (err) {
@@ -287,7 +341,7 @@ export class DreamEngine {
   private async recordRun(settingKey: ScheduledPass['settingKey']): Promise<number> {
     const now = new Date();
     await withSettingsDeadline(
-      setSetting(this.pool, settingKey, now.toISOString(), SETTINGS_ACTOR, this.logger),
+      setSetting(boundedSettingsPool(this.pool, this.logger), settingKey, now.toISOString(), SETTINGS_ACTOR, this.logger),
       'recording the maintenance schedule',
     );
     return now.getTime();
@@ -312,6 +366,9 @@ export class DreamEngine {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
+      // A lock held elsewhere must fail the pass (the hourly retry takes over), not park it
+      // here forever: the next run is armed only once this one settles.
+      await client.query(`SET LOCAL lock_timeout = ${DECAY_LOCK_TIMEOUT_MS}`);
 
       const result = await this._runDecayPassOnClient(client, archiveThreshold, halfLifeDays);
 

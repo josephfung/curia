@@ -58,7 +58,7 @@ describe('DreamEngine.runDecayPass', () => {
     const engine = new DreamEngine(pool, bus, createSilentLogger(), warnConfig);
     const result = await engine.runDecayPass();
 
-    expect(queries.length).toBe(11);  // BEGIN + 9 data queries + COMMIT
+    expect(queries.length).toBe(12);  // BEGIN + SET LOCAL + 9 data queries + COMMIT
     expect(result.durationMs).toBeGreaterThanOrEqual(0);
     expect(result.nodesDecayed).toBe(8);   // 5 + 3
     expect(result.edgesDecayed).toBe(3);   // 2 + 1
@@ -217,7 +217,7 @@ function makePoolWithResponses(responses: Array<{ rowCount?: number; rows?: unkn
   const client = {
     query: vi.fn(async (sql: string, params?: unknown[]) => {
       queries.push({ sql, params: params ?? [] });
-      if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') {
+      if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK' || sql.startsWith('SET LOCAL')) {
         return { rowCount: 0, rows: [] } as unknown as QueryResult;
       }
       const resp = responses[callIndex++] ?? { rowCount: 0, rows: [] };
@@ -606,6 +606,36 @@ describe('DreamEngine schedule across restarts (#3049)', () => {
     await vi.advanceTimersByTimeAsync(HOUR + 60_000);
     expect(run).toHaveBeenCalledTimes(1);
     engine.stop();
+  });
+
+  it('bounds every schedule read and write in the database, so a stalled one frees its connection', async () => {
+    const db = makeSettingsPool();
+    const engine = startEngine(db.pool);
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    engine.stop();
+
+    const sqls = (db.pool.query as unknown as ReturnType<typeof vi.fn>).mock.calls.map((c: unknown[]) => String(c[0]));
+    for (const marker of ['SELECT key, value, updated_by FROM settings', 'INSERT INTO settings (']) {
+      const at = sqls.findIndex((sql) => sql.includes(marker));
+      expect(at).toBeGreaterThan(1);
+      // The timeout is set right after BEGIN, before the statement (a write takes its key lock between).
+      const timeoutAt = sqls.findIndex((sql) => /^SET LOCAL statement_timeout = \d+$/.test(sql));
+      expect(sqls[timeoutAt - 1]).toBe('BEGIN');
+      expect(timeoutAt).toBeLessThan(at);
+      sqls.splice(0, at + 1);
+    }
+  });
+
+  it('bounds lock waits inside the decay transaction, so a stalled lock fails the pass', async () => {
+    const db = makeSettingsPool();
+    const engine = startEngine(db.pool);
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    engine.stop();
+
+    const sqls = (db.pool.query as unknown as ReturnType<typeof vi.fn>).mock.calls.map((c: unknown[]) => String(c[0]));
+    const at = sqls.findIndex((sql) => sql.startsWith('UPDATE kg_nodes'));
+    expect(sqls.slice(0, at).filter((sql) => /^SET LOCAL lock_timeout = \d+$/.test(sql))).toHaveLength(1);
+    expect(sqls.lastIndexOf('BEGIN', at)).toBeLessThan(sqls.findIndex((sql) => sql.startsWith('SET LOCAL lock_timeout')));
   });
 
   it('never overlaps a scoring pass that outlasts its interval', async () => {
