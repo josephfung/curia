@@ -44,6 +44,9 @@ export class BrowserSession {
    */
   keepWarm = false;
 
+  /** Set when an eviction's close failed or timed out: the session is half closed and must not be reused. */
+  closeStalled = false;
+
   /** Calls using this session now. Above zero, the session cap never evicts it (#2270). */
   activeCalls = 0;
 

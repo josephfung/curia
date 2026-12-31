@@ -422,13 +422,14 @@ export class BrowserService {
 
     if (sessionId) {
       const existing = this.sessions.get(sessionId);
-      if (existing && !existing.isExpired(this.sessionTtlMs, this.keepWarmMaxAgeMs)) {
+      // A session whose eviction close stalled is never handed back; the slot logic retries its close.
+      if (existing && !existing.closeStalled && !existing.isExpired(this.sessionTtlMs, this.keepWarmMaxAgeMs)) {
         existing.lastUsedAt = Date.now();
         // Upgrade to pinned if the caller now wants to keep this session warm across wakes.
         if (opts.keepWarm) existing.keepWarm = true;
         return { sessionId, session: existing, release: holdSession(existing) };
       }
-      if (existing) {
+      if (existing && !existing.closeStalled) {
         this.logger.debug({ sessionId }, 'Session expired — closing and creating fresh session');
         await existing.close().catch(err => this.logger.error({ err, sessionId }, 'Error closing expired session'));
         this.sessions.delete(sessionId);
@@ -493,8 +494,12 @@ export class BrowserService {
       return true;
     } catch (err) {
       this.logger.error({ err, sessionId }, 'Error closing evicted session — keeping it for a later eviction');
+      // Half closed: no call may reattach to it, whenever the close lands.
+      session.closeStalled = true;
       this.sessions.set(sessionId, session);
-      void closing.then(() => this.sessions.delete(sessionId), () => undefined);
+      void closing.then(() => {
+        if (this.sessions.get(sessionId) === session) this.sessions.delete(sessionId);
+      }, () => undefined);
       return false;
     } finally {
       clearTimeout(timer);
@@ -512,20 +517,22 @@ export class BrowserService {
     let ownedContext: BrowserContext | null = null;
     let page;
     try {
+      // None of these steps has a deadline of its own (a wedged browser never answers them):
+      // stop waiting when the call is abandoned, so the reservation is released, and close a
+      // context or page that arrives afterwards.
       if (opts.incognito) {
-        ownedContext = await browser.newContext(this.buildContextOptions());
-        page = await ownedContext.newPage();
+        ownedContext = await this.untilAbortedThenClose(browser.newContext(this.buildContextOptions()), opts.signal);
+        page = await this.untilAbortedThenClose(ownedContext.newPage(), opts.signal);
       } else {
-        page = await context.newPage();
+        page = await this.untilAbortedThenClose(context.newPage(), opts.signal);
       }
       if (opts.blockAds) {
-        // The blocker fetch has no deadline of its own: stop waiting for it when the call is
-        // abandoned, so the reservation is released and the half-made page is cleaned up below.
         const blocker = await this.untilAborted(this.getBlocker(), opts.signal);
         if (blocker) {
           try {
-            await blocker.enableBlockingInPage(page);
+            await this.untilAborted(blocker.enableBlockingInPage(page), opts.signal);
           } catch (err) {
+            if (opts.signal?.aborted) throw err;
             this.logger.warn({ err }, 'Ad blocker failed to attach to page — continuing without ad blocking for this session');
           }
         }
@@ -836,11 +843,6 @@ export class BrowserService {
     };
   }
 
-  /**
-   * Lazily fetch the Ghostery blocklist on first opt-in (block_ads:true) and cache it.
-   * Off by default, so most sessions never pay this cost. A fetch failure logs and returns
-   * null (blocking is best-effort) and clears the cached promise so a later opt-in retries.
-   */
   /** Resolve with `promise`, or reject as soon as `signal` aborts (the promise is left to settle on its own). */
   private untilAborted<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
     if (!signal) return promise;
@@ -852,6 +854,29 @@ export class BrowserService {
     });
   }
 
+  /** `untilAborted` for a page or context: when the wait is abandoned, close it if it ever arrives. */
+  private async untilAbortedThenClose<T extends { close(): Promise<unknown> }>(
+    promise: Promise<T>,
+    signal: AbortSignal | undefined,
+  ): Promise<T> {
+    try {
+      return await this.untilAborted(promise, signal);
+    } catch (err) {
+      if (signal?.aborted) {
+        void promise.then(
+          late => late.close().catch(closeErr => this.logger.error({ err: closeErr }, 'Failed to close a page or context that arrived after its call was abandoned')),
+          () => undefined,
+        );
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Lazily fetch the Ghostery blocklist on first opt-in (block_ads:true) and cache it.
+   * Off by default, so most sessions never pay this cost. A fetch failure logs and returns
+   * null (blocking is best-effort) and clears the cached promise so a later opt-in retries.
+   */
   private async getBlocker(): Promise<PlaywrightBlocker | null> {
     if (this.blocker) return this.blocker;
     try {
