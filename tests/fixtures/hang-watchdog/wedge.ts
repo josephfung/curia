@@ -22,8 +22,9 @@ new HangWatchdog({
 
 if (mode === 'wedge') {
   setTimeout(() => {
-    const spin = (): Promise<void> => Promise.resolve().then(spin);
-    void spin();
+    // Returning the promise would chain them all, and the heap would run out before the watchdog acts.
+    const spin = (): void => { void Promise.resolve().then(spin); };
+    spin();
   }, 300);
 } else {
   setTimeout(() => process.exit(0), Number(runMs));
