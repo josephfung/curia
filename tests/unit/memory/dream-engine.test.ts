@@ -371,6 +371,7 @@ function makeSettingsPool(initial: Record<string, string> = {}) {
   const settings = new Map<string, string>(Object.entries(initial));
   const failing = new Set<string>();
   const stalling = new Set<string>();
+  const storeThenStall = { value: false };
   const decayPassesAt: number[] = [];
   const purgesAt: number[] = [];
 
@@ -389,13 +390,15 @@ function makeSettingsPool(initial: Record<string, string> = {}) {
     }
     if (sql.includes('INSERT INTO settings (')) {
       settings.set(String(params[0]), JSON.parse(String(params[1])) as string);
+      // The write lands, but the response never arrives: an uncertain outcome.
+      if (storeThenStall.value) await new Promise(() => {});
     }
     if (sql.includes('percentile_disc')) decayPassesAt.push(Date.now());
     if (sql.includes('DELETE FROM llm_call_archive')) purgesAt.push(Date.now());
     return { rowCount: 0, rows: [] };
   });
   const pool = { query, connect: vi.fn(async () => ({ query, release: vi.fn() })) } as unknown as Pool;
-  return { pool, settings, failing, stalling, decayPassesAt, purgesAt };
+  return { pool, settings, failing, stalling, storeThenStall, decayPassesAt, purgesAt };
 }
 
 function startEngine(pool: Pool, scoringPass?: { intervalMs: number; run: () => Promise<unknown> }): DreamEngine {
@@ -550,6 +553,24 @@ describe('DreamEngine schedule across restarts (#3049)', () => {
     await vi.advanceTimersByTimeAsync(HOUR);
     expect(run).toHaveBeenCalledTimes(1);
     expect(db.settings.has(SCORING_KEY)).toBe(true);
+    engine.stop();
+  });
+
+  it('honours a scoring start that committed although its write timed out', async () => {
+    const db = makeSettingsPool();
+    db.storeThenStall.value = true;
+    const run = vi.fn(async () => ({}));
+    const engine = startEngine(db.pool, { intervalMs: DAY, run });
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(db.settings.has(SCORING_KEY)).toBe(true);
+    expect(run).not.toHaveBeenCalled();
+
+    // The retry re-reads the committed time, so scoring waits for its interval, as a restart would.
+    db.storeThenStall.value = false;
+    await vi.advanceTimersByTimeAsync(DAY - HOUR);
+    expect(run).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(2 * HOUR);
+    expect(run).toHaveBeenCalledTimes(1);
     engine.stop();
   });
 

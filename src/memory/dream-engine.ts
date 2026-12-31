@@ -28,6 +28,12 @@ interface ScheduledPass {
    * again sooner.
    */
   run: () => Promise<number | undefined>;
+  /**
+   * After an unused interval, read the stored time again instead of re-running directly. For a
+   * pass whose recorded write may have committed even though it reported failure (a deadline
+   * expired first): the retry then honours the committed time, as a restart would.
+   */
+  rereadOnRetry?: boolean;
 }
 
 /** Bound on one read or write of a pass's schedule, so a stalled query cannot stop the timer. */
@@ -220,6 +226,7 @@ export class DreamEngine {
         settingKey: 'maintenance.autonomy_scoring_started_at',
         intervalMs: scoringPass.intervalMs,
         run: () => this.runScheduledScoring(scoringPass),
+      rereadOnRetry: true,
       });
     }
 
@@ -275,6 +282,10 @@ export class DreamEngine {
   /** The next run is armed only once this one ends, so a pass never overlaps itself. */
   private async runAndReschedule(pass: ScheduledPass): Promise<void> {
     const anchorMs = await pass.run();
+    if (anchorMs === undefined && pass.rereadOnRetry) {
+      this.arm(pass, Math.min(RETRY_DELAY_MS, pass.intervalMs), () => this.scheduleFromLastRun(pass));
+      return;
+    }
     // Counted from the recorded time, as at startup, so a slow pass does not shift the cadence.
     // The cap keeps a clock that was set back from putting the next run off for longer.
     const delayMs = anchorMs === undefined
