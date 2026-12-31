@@ -63,6 +63,11 @@ export interface HealthResponse {
      * is unreachable; `details.speech` carries the progress. Never `down`.
      */
     speech: CheckResult;
+    /**
+     * Whether the database's text indexes match the system's sort rules (#3054). `fail` means
+     * the boot repair did not finish; the boot log names the index. Never `down`.
+     */
+    db_collation: CheckResult;
   };
   /**
    * Machine-readable reasons behind a check, keyed by check name. Optional and absent

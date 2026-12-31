@@ -33,6 +33,7 @@ import { resolveMemoryRetentionSnapshot } from './channels/http/routes/memory-re
 import { resolveSystemSnapshot } from './channels/http/routes/system.js';
 import { createPool } from './db/connection.js';
 import { CURIA_APPLICATION_NAME, holdInstanceLock } from './db/instance-lock.js';
+import { repairCollation } from './db/collation-repair.js';
 import { DbAvailabilityMonitor } from './db/availability-monitor.js';
 import { MemorySampler } from './monitoring/memory-sampler.js';
 import { EventBus } from './bus/bus.js';
@@ -474,6 +475,10 @@ async function main(): Promise<void> {
   // Autonomy service — manages the global autonomy score (0–100).
   // Instantiated early (right after DB connect) so it's ready before agents start.
   const autonomyService = new AutonomyService(pool, logger);
+
+  // Before migrations, which read and build on these indexes. A failure is logged and shown by
+  // the db_collation health check; Curia still starts, as it did before the repair existed.
+  await repairCollation(config.databaseUrl, logger);
 
   // Run pending migrations so the schema is always current when the process starts.
   // Uses node-pg-migrate's programmatic runner with the same DATABASE_URL.

@@ -19,7 +19,7 @@ import type { LlmCallEvent, LlmErrorEvent, ToolResultEvent } from '../bus/events
 import type { CheckResult, HealthResponse, HealthStatus, TrackerKey, CanaryResult } from './types.js';
 import { LlmOutcomeTracker } from './llm-outcome-tracker.js';
 import {
-  checkDb, checkBus, checkEmail, checkSignal, checkBrowser,
+  checkDb, checkCollation, checkBus, checkEmail, checkSignal, checkBrowser,
   checkMcpServers, checkCalendarRouter, checkSlack, checkSms, checkVoice,
   checkSignalVoice, checkScheduler, checkSpeech,
   type EmailAdapterHealth, type SignalRpcClientHealth, type BrowserServiceHealth,
@@ -275,6 +275,7 @@ export class HealthService {
       // its own timeout, so the whole block stays bounded by the slowest single probe.
       browser_check,
       speech_probe,
+      collation_check,
     ] = await Promise.all([
       checkDb(db, this.deps.logger),
       checkSignal(signalRpcClient, this.deps.logger),
@@ -284,6 +285,7 @@ export class HealthService {
       checkSignalVoice(signalPulseSocketPath, this.deps.logger),
       checkBrowser(browserService, this.deps.logger),
       checkSpeech(speechServiceUrl, this.deps.logger, this.deps.speechProbeRequired === false ? 'optional' : 'required'),
+      checkCollation(db, this.deps.logger),
     ]);
 
     // Synchronous probes — no need to await.
@@ -310,6 +312,7 @@ export class HealthService {
       principal_mailbox_triage: this.inboxTriageCheck(),
       knowledge_graph: kg?.result ?? 'skipped',
       speech: speech_probe.result,
+      db_collation: collation_check,
     };
 
     const status = this.aggregateStatus(checks);
@@ -688,6 +691,7 @@ export class HealthService {
       checks.principal_mailbox_triage,
       checks.knowledge_graph,
       checks.speech,
+      checks.db_collation,
     ];
     if (nonCritical.some(c => c === 'fail')) return 'degraded';
 

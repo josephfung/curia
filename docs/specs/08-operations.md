@@ -379,6 +379,23 @@ content into the host log, outside the backups and the archive's 90-day purge, a
 of the log's volume. Tampering with `audit_log` is caught by its hash chain and immutable trigger, not
 pgAudit; [spec 10](10-audit-log-hardening.md) says what those do and do not detect.
 
+### Text Index Repair
+
+Postgres sorts text with the operating system's rules and stores that order in btree indexes. A
+postgres image on a newer Debian release can change the rules, and lookups through an old index
+then miss rows. At boot, before migrations, `src/db/collation-repair.ts` compares the collation
+version recorded for the database with the system's (#3054). When they differ, it rebuilds every
+index sorted by the default collation, then records the new version. `install.sh` runs the same
+repair before its migrations, through `scripts/repair-collation.ts`.
+
+The new version is recorded only after every rebuild succeeds, so an interrupted or failed repair
+runs again on the next boot. A failure does not stop Curia: the log names the index, and the
+`db_collation` health check fails until the repair succeeds. A unique index that holds duplicates
+needs an operator to remove them first.
+
+`docker/postgres.Dockerfile` names the Debian release in its base image tag, so a routine digest
+bump cannot change the sort rules.
+
 ### Graceful Shutdown
 
 On SIGTERM/SIGINT:

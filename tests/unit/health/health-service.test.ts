@@ -52,6 +52,16 @@ describe('HealthService.getStatus()', () => {
     expect((await check(() => { throw new Error('boom'); })).checks.principal_mailbox_triage).toBe('fail');
   });
 
+  it('db_collation: a stale version degrades the status (never down)', async () => {
+    const status = async (mismatch: boolean) => new HealthService(makeDeps({
+      db: { query: vi.fn().mockResolvedValue({ rows: [{ mismatch }] }) },
+    }) as never).getStatus();
+    expect((await status(false)).checks.db_collation).toBe('ok');
+    const stale = await status(true);
+    expect(stale.checks.db_collation).toBe('fail');
+    expect(stale.status).toBe('degraded');
+  });
+
   it('knowledge_graph: skipped without a holder; fail degrades (never down) and carries details', async () => {
     const { KnowledgeGraphHealth } = await import('../../../src/memory/kg-health.js');
     const none = await new HealthService(makeDeps() as never).getStatus();

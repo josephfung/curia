@@ -28,7 +28,8 @@ Curia exposes a three-state health endpoint and a daily credential canary that f
     "scheduler": "ok | fail",
     "principal_mailbox_triage": "ok | fail | skipped",
     "knowledge_graph": "ok | fail | skipped",
-    "speech":    "ok | fail | skipped"
+    "speech":    "ok | fail | skipped",
+    "db_collation": "ok | fail | skipped"
   },
   "details": {
     "knowledge_graph": "<reason code>",
@@ -68,6 +69,7 @@ consumers that render every `checks` entry as a pass/fail pill never see it.
 | `scheduler` | Watchdog: last tick within `schedulerMaxTickS`, with a boot grace window | Never skipped |
 | `knowledge_graph` | Whether entity memory (the knowledge graph) is running, as decided at boot, plus the embeddings canary's later drift findings. Not a live probe: there is no runtime toggle, so it changes only at boot or on a canary run | Setup-required mode, where entity memory is not evaluated |
 | `speech` | `GET /health` on the local speech service (3s budget). `fail` while the models download, after a load failure, or when the service is unreachable; `details.speech` carries the phase and progress | Required when a speech side is `local`: then it is never skipped (compose always sets a URL). Optional when neither side is `local`: `ok` when `/health` answers 2xx with a JSON body (even mid-download), `skipped` otherwise (no answer, an error status, or a body that isn't JSON), never `fail` |
+| `db_collation` | Whether the collation version Postgres recorded for the database matches the system's (2s budget). `fail` means the operating system's sort rules changed and the rebuild of the text indexes at boot did not finish. The boot log names the index; see [Text index repair](../specs/08-operations.md#text-index-repair) | The query fails (`db` reports that) |
 | `principal_mailbox_triage` | The inbox heartbeat's own verdict: a successful tick within 45 min, no mailbox whose unread check failed 4 ticks running or whose triage made no progress 4 calls running, and no drain wake suspended by the circuit breaker. The 45 min counts from startup until the first tick succeeds, so for up to 45 min after a restart the check reads `ok` before any tick has run | The heartbeat is not running (no ceo-inbox agent, or setup-required mode) |
 
 **Three separate voice-adjacent probes, deliberately.** `signal` covers Signal *messaging*
@@ -91,7 +93,7 @@ belongs in a periodic canary instead. A health check must never cost money or em
 ### Which checks are critical vs. non-critical
 
 **Critical (down → 503):** `db`, `bus`
-**Non-critical (degraded → 200):** `signal`, `email`, `browser`, `mcp.*`, `nylas_calendar`, `slack`, `sms`, `voice`, `signal_voice`, `scheduler`, `principal_mailbox_triage`, `knowledge_graph`, `speech`
+**Non-critical (degraded → 200):** `signal`, `email`, `browser`, `mcp.*`, `nylas_calendar`, `slack`, `sms`, `voice`, `signal_voice`, `scheduler`, `principal_mailbox_triage`, `knowledge_graph`, `speech`, `db_collation`
 
 Rationale: a dead Signal socket should not page as a full outage when email still works.
 

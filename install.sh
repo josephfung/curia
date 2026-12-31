@@ -1177,6 +1177,14 @@ existing_install() {
   wait_for_postgres
   check_postgres_exposure "$env"
 
+  # A newer Postgres image can sort text differently, which leaves existing text
+  # indexes wrong. Rebuild them before migrations use them. Not fatal: Curia
+  # tries again at boot, and an image pinned to an older release has no script.
+  if ! docker compose --project-directory "$INSTALL_DIR" run --rm curia \
+    ./node_modules/.bin/tsx scripts/repair-collation.ts; then
+    warn "Could not check or rebuild the database's text indexes. Curia tries again when it starts."
+  fi
+
   if ! docker compose --project-directory "$INSTALL_DIR" run --rm curia \
     ./node_modules/.bin/tsx node_modules/node-pg-migrate/bin/node-pg-migrate.js up \
     --migrations-dir src/db/migrations --migration-file-language sql; then

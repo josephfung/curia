@@ -5,9 +5,13 @@
 #
 # Pinned by digest for a reproducible supply chain (clears the OpenSSF Scorecard
 # Pinned-Dependencies Docker finding on this line). Tag kept inline so Dependabot's
-# docker ecosystem (see .github/dependabot.yml) can read the pg16 version and bump
-# the digest within the major. Re-resolve the digest when intentionally moving pg majors.
-FROM pgvector/pgvector:pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30
+# docker ecosystem (see .github/dependabot.yml) can bump the digest within it.
+#
+# The tag names the Debian release because a new release can change how text sorts, which
+# makes every existing install rebuild its text indexes at boot (src/db/collation-repair.ts).
+# The plain pg16 tag moves between releases without saying so (#3054). Changing the release,
+# or the pg major, is a deliberate edit here with an upgrade note in curia-docs.
+FROM pgvector/pgvector:pg16-trixie@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30
 
 # Acquire::Retries covers a transient Debian mirror hiccup, the apt-side equivalent of
 # the npm registry drop that motivated #1699. Without it a single failed fetch fails the

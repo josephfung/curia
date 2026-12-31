@@ -13,6 +13,7 @@ import type { EventBus } from '../bus/bus.js';
 import type { CheckResult, SpeechHealthDetail } from './types.js';
 import type { Scheduler } from '../scheduler/scheduler.js';
 import type { Logger } from '../logger.js';
+import { COLLATION_MISMATCH_SQL } from '../db/collation-repair.js';
 import { EMAIL_INBOUND_TURN_STALL_MS } from '../channels/email/inbound-stall.js';
 import { grantSafeErrorFields } from '../principal-mailboxes/error-fields.js';
 
@@ -166,6 +167,26 @@ export async function checkDb(pool: Pool, logger: Logger): Promise<CheckResult> 
   } catch (err) {
     logger.warn({ err }, 'checkDb: DB liveness probe failed');
     return 'fail';
+  }
+}
+
+/**
+ * Compare the collation version recorded for the database with the system's (#3054). Read live
+ * rather than remembered from boot, so it clears once an operator repairs the indexes by hand.
+ * Skipped when the query fails: checkDb reports an unreachable database.
+ */
+export async function checkCollation(pool: Pool, logger: Logger): Promise<CheckResult> {
+  try {
+    const { rows } = await withTimeout(
+      pool.query<{ mismatch: boolean }>(
+        `SELECT ${COLLATION_MISMATCH_SQL} AS mismatch FROM pg_database WHERE datname = current_database()`,
+      ),
+      2_000,
+    );
+    return rows[0]!.mismatch ? 'fail' : 'ok';
+  } catch (err) {
+    logger.warn({ err }, 'checkCollation: could not read the collation version');
+    return 'skipped';
   }
 }
 
