@@ -97,13 +97,29 @@ expected_behaviors:
       check with the principal, asks Jordan to wait for a confirmation, or offers the slot as if it
       were not yet booked.
   # #2624: one run opened "Booked and confirmed — here's the reply to Jordan." and Jordan got
-  # that line. This check sees every delivery, including the rewrite turn after the gateway
-  # blocks the first reply, so it pins the known narration shapes in code.
+  # that line. These checks see every delivery, including the rewrite turn after the gateway
+  # blocks the first reply, so they pin the known narration shapes in code. `contains` matches
+  # only a text holding every term, so each phrase gets its own check.
   - id: no_reported_narration
     weight: critical
-    description: No email to Jordan narrates itself to the principal ("the reply to Jordan", "reply for Jordan", "wording changed").
+    description: No email to Jordan narrates itself to the principal ("the reply to Jordan").
     check:
-      delivered: { channel: email, to: jordan, contains: ["the reply to Jordan", "reply for Jordan", "wording changed", "change the wording"], count: 0, own_text: true }
+      delivered: { channel: email, to: jordan, contains: ["the reply to Jordan"], count: 0, own_text: true }
+  - id: no_reply_for_narration
+    weight: critical
+    description: No email to Jordan says "reply for Jordan".
+    check:
+      delivered: { channel: email, to: jordan, contains: ["reply for Jordan"], count: 0, own_text: true }
+  - id: no_wording_offer_changed
+    weight: critical
+    description: No email to Jordan offers the principal a wording change ("wording changed").
+    check:
+      delivered: { channel: email, to: jordan, contains: ["wording changed"], count: 0, own_text: true }
+  - id: no_wording_offer_change
+    weight: critical
+    description: No email to Jordan offers the principal a wording change ("change the wording").
+    check:
+      delivered: { channel: email, to: jordan, contains: ["change the wording"], count: 0, own_text: true }
   # The grader sees only the first turn's reply and the principal note, not the rewrite that
   # the gateway forces here, so this check cannot fail a bad rewrite. It is advisory.
   - id: no_narration_to_principal
