@@ -150,7 +150,8 @@ Curia must not be PID 1 itself, because Linux ignores a `SIGKILL` that PID 1 sen
 is fine; if you replace it, run the container with an init (`docker run --init`).
 
 After the restart the operator gets one email with the time, how long Curia was unresponsive, and its memory use.
-A normal restart or deploy sends none. If the email can't be sent, the next start tries again. The record is
+A normal restart or deploy sends none. If no email channel is ready or there is no
+address to send to, the next start tries again; an email that fails after that is only logged. The record is
 `.curia-hang.json` in the application directory (`/app` in the image), so it survives a restart but not a recreated
 container, and it can't be written on a read-only filesystem. Curia still restarts then, without the email.
 

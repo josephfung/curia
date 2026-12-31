@@ -19,8 +19,8 @@ export interface ReportPreviousHangOptions {
 
 /**
  * Send one notice if the previous run left a hang record, then remove it. Call once per boot,
- * after the email adapters have started. A notice that can't be sent keeps its record, so the
- * next boot tries again. Never throws.
+ * after the email adapters have started. With no adapter or address to send through, the record
+ * stays and the next boot tries again; a delivery that fails later is only logged. Never throws.
  */
 export async function reportPreviousHang(options: ReportPreviousHangOptions): Promise<void> {
   const { recordPath, gateway, timezone } = options;

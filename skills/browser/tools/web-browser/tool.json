@@ -25,7 +25,7 @@
     "content": "string",
     "session_id": "string",
     "url": "string",
-    "session_reused": "boolean? (present ONLY when you passed a session_id: true = reattached to that live session, false = it expired and a fresh session was started. Absent when no session_id was passed, i.e. this is a brand-new session.)",
+    "session_reused": "boolean? (present ONLY when you passed a session_id: true = reattached to that live session, false = it expired or was closed and a fresh session was started. Absent when no session_id was passed, i.e. this is a brand-new session.)",
     "actions_total": "number? (batch only: number of steps requested)",
     "actions_completed": "number? (batch only: number of steps that succeeded before any stop)",
     "failed_action": "number? (batch only: 0-based index of the step that failed, if any)",

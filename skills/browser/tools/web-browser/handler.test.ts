@@ -517,6 +517,22 @@ describe('web-browser block_ads + incognito inputs (#987)', () => {
     expect(release).toHaveBeenCalledOnce();
   });
 
+  it('releases the session when the call times out on a page that never answers', async () => {
+    const release = vi.fn();
+    const { ctx, session, page } = makeToolContext({ input: { action: 'get_content' } });
+    vi.mocked(ctx.browserService!.getOrCreateSession).mockResolvedValue({ sessionId: 'sess-1', session, release });
+    const never = vi.fn(() => new Promise<never>(() => {}));
+    page.mainFrame().evaluate = never as never;
+    const timeout = new AbortController();
+    ctx.signal = timeout.signal;
+
+    void new WebBrowserHandler().execute(ctx); // never settles, like the real call
+    await vi.waitFor(() => expect(never).toHaveBeenCalled());
+    expect(release).not.toHaveBeenCalled();
+    timeout.abort();
+    expect(release).toHaveBeenCalled();
+  });
+
   it('forwards keep_warm:true to getOrCreateSession as keepWarm (pin the session)', async () => {
     const fill = vi.fn().mockResolvedValue(undefined);
     const page = makeMockPage('page', fill, 'https://example.com/');

@@ -301,7 +301,7 @@ watchdog:
   hangThresholdMs: 60000   # how long the main thread may stand still before the process is killed
 ```
 
-`hangThresholdMs` must be an integer of at least 10000: lower would kill a process that is only busy. Set `enabled: false` in `config/local.yaml` when you debug with breakpoints. Both are validated at startup.
+`hangThresholdMs` must be an integer of at least 10000: lower would kill a process that is only busy. Set `enabled: false` in `config/local.yaml` when you debug with breakpoints or take a heap snapshot, which blocks the main thread until it is written. Both are validated at startup.
 
 ---
 

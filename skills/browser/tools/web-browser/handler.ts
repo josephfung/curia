@@ -342,6 +342,11 @@ export class WebBrowserHandler implements ToolHandler {
       return { success: false, error: `Failed to acquire browser session: ${message}` };
     }
 
+    // A timed-out call is abandoned, not stopped: on a page that never answers, the `finally`
+    // below never runs, and the session would count as busy until its TTL.
+    ctx.signal?.addEventListener('abort', release, { once: true });
+    if (ctx.signal?.aborted) release();
+
     try {
       // session_reused is only meaningful when the caller ASKED to reuse a session. When a live
       // session_id was passed, true = we reattached to it, false = it had expired and a fresh one
@@ -382,6 +387,7 @@ export class WebBrowserHandler implements ToolHandler {
         activity.detach();
       }
     } finally {
+      ctx.signal?.removeEventListener('abort', release);
       release();
     }
   }

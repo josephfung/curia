@@ -24,7 +24,8 @@ docker run -d --name "$NAME" --restart unless-stopped --tmpfs /tmp:mode=1777 \
   "$IMAGE" ./node_modules/.bin/tsx wedge.ts wedge /app/.curia-hang.json 2000 0 >/dev/null
 
 for _ in $(seq 1 45); do
-  if docker logs "$NAME" 2>&1 | grep -q 'boot record=true'; then
+  logs="$(docker logs "$NAME" 2>&1)"
+  if [[ "$logs" == *'boot record=true'* ]]; then
     echo "PASS: the container restarted after the hang, and the record survived"
     exit 0
   fi
