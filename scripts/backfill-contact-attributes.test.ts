@@ -139,7 +139,11 @@ describe('runBackfill', () => {
         .mockResolvedValue({ rows: [] }),
     } as unknown as Pool;
 
-    await runBackfill(pool);
+    const result = await runBackfill(pool);
+
+    // The contact was processed (not skipped wholesale): its one populated column was
+    // skipped, nothing was written, and nothing errored.
+    expect(result).toMatchObject({ processed: 1, skipped: 1, columnsWritten: 0, errors: 0 });
 
     const calls = (pool.query as ReturnType<typeof vi.fn>).mock.calls;
     // Title was the only candidate and is already populated, so no UPDATE is issued at all.
