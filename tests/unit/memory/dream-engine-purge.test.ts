@@ -64,18 +64,20 @@ describe('DreamEngine — working memory purge', () => {
     expect(mockWorkingMemory.purgeExpired).toHaveBeenCalledOnce();
   });
 
-  it('does not throw when workingMemory is not injected', async () => {
+  it('skips the purge when workingMemory is not injected', async () => {
     const { pool } = makePool();
+    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
     const engine = new DreamEngine(
       pool as never,
       makeBus(),
-      makeSilentLogger(),
+      logger as never,
       baseConfig,
     );
 
-    // Engine must complete the decay pass without error even though no
-    // workingMemory was provided — the guard skips the purge step entirely.
-    await expect(engine.runDecayPass()).resolves.toBeDefined();
+    await engine.runDecayPass();
+
+    // A purge attempted without workingMemory is caught and logged, not thrown.
+    expect(logger.error).not.toHaveBeenCalled();
   });
 
   it('logs a purge failure but does not throw', async () => {

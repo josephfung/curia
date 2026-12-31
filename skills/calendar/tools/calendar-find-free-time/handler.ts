@@ -7,7 +7,7 @@
 import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skills/types.js';
 import { toLocalIso, formatDisplayTimezone, isPlausibleUnixSeconds } from '../../../../src/time/timestamp.js';
 import { readCalendarMailbox } from '../../../_shared/calendar-route.js';
-import { blockView, calendarIdsCapError, readAvailability } from '../../../_shared/calendar-availability.js';
+import { blockView, calendarIdsCapError, readAvailability, readFailureMessage } from '../../../_shared/calendar-availability.js';
 import { grantSafeErrorFields } from '../../../../src/principal-mailboxes/error-fields.js';
 
 export class CalendarFindFreeTimeHandler implements ToolHandler {
@@ -146,7 +146,7 @@ export class CalendarFindFreeTimeHandler implements ToolHandler {
       );
       return { success: true, data };
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      const message = readFailureMessage(err);
       ctx.log.error({ ...grantSafeErrorFields(err) }, 'Failed to find free time');
       return { success: false, error: `Failed to find free time: ${message}` };
     }

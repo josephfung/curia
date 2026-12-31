@@ -29,11 +29,12 @@ const PROVENANCE = { requestedModel: 'mock-model', actualModel: 'mock-model', pr
 function expectUserPrompt(content: unknown, expectedTail: string): void {
   expect(typeof content).toBe('string');
   const text = content as string;
-  expect(text === expectedTail || text.endsWith(expectedTail)).toBe(true);
-  if (text !== expectedTail) {
-    expect(text.startsWith('[Current turn context: from the system, not part of what the sender wrote]')).toBe(true);
-    expect(text).toContain('[End of turn context]');
-  }
+  if (text === expectedTail) return;
+  expect(text.startsWith('[Current turn context: from the system, not part of what the sender wrote]')).toBe(true);
+  // Everything after the context block, so guidance added in between fails.
+  const footer = '[End of turn context]\n\n';
+  expect(text).toContain(footer);
+  expect(text.slice(text.indexOf(footer) + footer.length)).toBe(expectedTail);
 }
 
 function capturingProvider(): LLMProvider & { chat: ReturnType<typeof vi.fn> } {

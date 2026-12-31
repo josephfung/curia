@@ -140,9 +140,7 @@ describe('classifyPair — structural: shared channel identity', () => {
 
     const result = classifyPair(a, aIds, b, bIds);
     // Unverified shared identity → must NOT be structural
-    if (result !== null) {
-      expect(result.type).not.toBe('structural');
-    }
+    expect(result).toMatchObject({ type: 'fuzzy' });
   });
 
   it('does NOT classify as structural when the shared identity is unverified on contact b', () => {
@@ -154,9 +152,7 @@ describe('classifyPair — structural: shared channel identity', () => {
 
     const result = classifyPair(a, aIds, b, bIds);
     // Unverified shared identity on b's side → must NOT be structural
-    if (result !== null) {
-      expect(result.type).not.toBe('structural');
-    }
+    expect(result).toMatchObject({ type: 'fuzzy' });
   });
 
   it('does NOT classify as structural when both identities are unverified (even if they match)', () => {
@@ -167,9 +163,7 @@ describe('classifyPair — structural: shared channel identity', () => {
     const bIds = [makeIdentity('c2', 'email', 'alice@example.com', { verified: false, verifiedAt: null })];
 
     const result = classifyPair(a, aIds, b, bIds);
-    if (result !== null) {
-      expect(result.type).not.toBe('structural');
-    }
+    expect(result).toMatchObject({ type: 'fuzzy' });
   });
 
   it('does NOT classify as structural when channel types differ (email vs phone)', () => {
@@ -182,12 +176,8 @@ describe('classifyPair — structural: shared channel identity', () => {
     const bIds = [makeIdentity('c2', 'phone', 'dave@example.com')];
 
     const result = classifyPair(a, aIds, b, bIds);
-    // Name similarity is below threshold (very different after normalization) and the
-    // different channels don't constitute a verified identity overlap → no structural match.
-    // The pair may be null (below threshold) or fuzzy, but not structural.
-    if (result !== null) {
-      expect(result.type).not.toBe('structural');
-    }
+    // The names score as similar, and the different channels are not a shared identity → fuzzy.
+    expect(result).toMatchObject({ type: 'fuzzy' });
   });
 
   it('finds overlap when contact a has multiple identities', () => {
@@ -227,10 +217,8 @@ describe('classifyPair — structural: same kg_node_id', () => {
     const b = makeContact({ id: 'c2', displayName: 'Grace Linden', kgNodeId: 'kg-222' });
 
     const result = classifyPair(a, [], b, []);
-    // Different kg_node_ids, different names → may be fuzzy or null, never structural
-    if (result !== null) {
-      expect(result.type).not.toBe('structural');
-    }
+    // Different kg_node_ids, similar names → fuzzy, never structural
+    expect(result).toMatchObject({ type: 'fuzzy' });
   });
 
   it('does NOT classify as structural when either kg_node_id is null', () => {
@@ -241,10 +229,8 @@ describe('classifyPair — structural: same kg_node_id', () => {
 
     const result = classifyPair(a, [], b, []);
     // One null → kg_node_id path cannot be structural
-    // Names are different enough → not exact-name structural
-    if (result !== null) {
-      expect(result.type).not.toBe('structural');
-    }
+    // Names are similar, not equal → fuzzy, not exact-name structural
+    expect(result).toMatchObject({ type: 'fuzzy' });
   });
 });
 
@@ -285,16 +271,15 @@ describe('classifyPair — structural: exact normalized name match', () => {
   });
 
   // F3: single-token names must NOT be structural
-  it('does NOT classify as structural on a single-token exact match ("Acme" === "acme")', () => {
-    // Single-token match is too weak — a name like "Acme" could refer to many different
-    // entities. Must fall through to fuzzy (or null), never auto-merge.
-    const a = makeContact({ id: 'c1', displayName: 'Acme' });
-    const b = makeContact({ id: 'c2', displayName: 'acme' });
+  it('does NOT classify as structural on a single-token exact match ("Acmecorp" === "acmecorp")', () => {
+    // Single-token match is too weak — a name like "Acmecorp" could refer to many different
+    // entities. Must fall through to fuzzy, never auto-merge.
+    // Five or more letters, so the pair passes the length check and reaches the token rule.
+    const a = makeContact({ id: 'c1', displayName: 'Acmecorp' });
+    const b = makeContact({ id: 'c2', displayName: 'acmecorp' });
 
     const result = classifyPair(a, [], b, []);
-    if (result !== null) {
-      expect(result.type).not.toBe('structural');
-    }
+    expect(result).toMatchObject({ type: 'fuzzy' });
   });
 
   it('does NOT classify as structural on a single-token match even with punctuation stripped ("Smith" === "smith")', () => {
@@ -302,9 +287,7 @@ describe('classifyPair — structural: exact normalized name match', () => {
     const b = makeContact({ id: 'c2', displayName: 'smith' });
 
     const result = classifyPair(a, [], b, []);
-    if (result !== null) {
-      expect(result.type).not.toBe('structural');
-    }
+    expect(result).toMatchObject({ type: 'fuzzy' });
   });
 
   it('classifies as structural on a two-token full name exact match', () => {
@@ -397,13 +380,11 @@ describe('classifyPair — structural: single-token org/automated name match', (
 
   it('does NOT classify as structural on single-token exact match when both are person', () => {
     // Person/person single-token match must remain fuzzy — unchanged behavior
-    const a = makeContact({ id: 'c1', displayName: 'Acme', kind: 'person' });
-    const b = makeContact({ id: 'c2', displayName: 'acme', kind: 'person' });
+    const a = makeContact({ id: 'c1', displayName: 'Acmecorp', kind: 'person' });
+    const b = makeContact({ id: 'c2', displayName: 'acmecorp', kind: 'person' });
 
     const result = classifyPair(a, [], b, []);
-    if (result !== null) {
-      expect(result.type).not.toBe('structural');
-    }
+    expect(result).toMatchObject({ type: 'fuzzy' });
   });
 
   it('does NOT classify as structural on single-token exact match for org + person (mixed kind)', () => {
@@ -412,9 +393,7 @@ describe('classifyPair — structural: single-token org/automated name match', (
     const b = makeContact({ id: 'c2', displayName: 'Communitech', kind: 'person' });
 
     const result = classifyPair(a, [], b, []);
-    if (result !== null) {
-      expect(result.type).not.toBe('structural');
-    }
+    expect(result).toMatchObject({ type: 'fuzzy' });
   });
 
   it('does NOT classify as structural on single-token exact match for kind=principal', () => {
@@ -423,9 +402,7 @@ describe('classifyPair — structural: single-token org/automated name match', (
     const b = makeContact({ id: 'c2', displayName: 'curia', kind: 'principal' });
 
     const result = classifyPair(a, [], b, []);
-    if (result !== null) {
-      expect(result.type).not.toBe('structural');
-    }
+    expect(result).toMatchObject({ type: 'fuzzy' });
   });
 
   it('does NOT classify as structural on single-token exact match for kind=agent', () => {
@@ -434,9 +411,7 @@ describe('classifyPair — structural: single-token org/automated name match', (
     const b = makeContact({ id: 'c2', displayName: 'curia', kind: 'agent' });
 
     const result = classifyPair(a, [], b, []);
-    if (result !== null) {
-      expect(result.type).not.toBe('structural');
-    }
+    expect(result).toMatchObject({ type: 'fuzzy' });
   });
 });
 

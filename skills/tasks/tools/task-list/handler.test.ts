@@ -160,6 +160,35 @@ describe('TaskListHandler', () => {
     expect(taskRepo.listTasks).not.toHaveBeenCalled();
   });
 
+  // #3043: agents hold a task id or a tag and reach for `ref`.
+  const TASK_ID = '00000000-0000-0000-0000-000000000001';
+
+  it.each([
+    [{ task_id: TASK_ID }, { taskId: TASK_ID }],
+    [{ ref: TASK_ID }, { taskId: TASK_ID }],
+    [{ ref: `task:${TASK_ID}` }, { taskId: TASK_ID }],
+    [{ ref: 'tag:board-prep' }, { tag: 'board-prep' }],
+  ])('%j filters by %j, with no ref filter', async (input, expected) => {
+    const taskRepo = makeTaskRepo({ listTasks: vi.fn().mockResolvedValue([makeListRow()]) });
+    const result = await new TaskListHandler().execute(makeCtx({ input, taskRepo }));
+    expect(result).toMatchObject({ success: true, data: { count: 1, tasks: [{ task_id: TASK_ID }] } });
+    const filters = (taskRepo.listTasks as ReturnType<typeof vi.fn>).mock.calls[0]![0];
+    expect(filters).toMatchObject(expected);
+    expect(filters.ref).toBeUndefined();
+  });
+
+  it.each([
+    [{ task_id: 'dedup' }, /task_id must be a task UUID/],
+    [{ ref: 'task:dedup' }, /task id goes in task_id/],
+    [{ ref: 'tag:dedup', tag: 'board-prep' }, /a tag in tag/],
+    [{ ref: `task:${TASK_ID}`, task_id: '00000000-0000-0000-0000-000000000002' }, /task id goes in task_id/],
+  ])('refuses %j and names the right input', async (input, message) => {
+    const taskRepo = makeTaskRepo();
+    const result = await new TaskListHandler().execute(makeCtx({ input, taskRepo }));
+    expect(result).toMatchObject({ success: false, error: expect.stringMatching(message) });
+    expect(taskRepo.listTasks).not.toHaveBeenCalled();
+  });
+
   it('passes comma-separated statuses as array to TaskRepo.listTasks', async () => {
     const taskRepo = makeTaskRepo();
     const ctx = makeCtx({ input: { status: 'open,in_progress' }, taskRepo });
