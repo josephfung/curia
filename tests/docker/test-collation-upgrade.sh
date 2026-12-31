@@ -51,6 +51,8 @@ repair() {
     "$REPO_ROOT/node_modules/.bin/tsx" "$REPO_ROOT/scripts/repair-collation.ts"
 }
 stale() { sql "select count(*) from pg_database where datcollversion <> pg_database_collation_actual_version(oid)"; }
+# What a new connection prints, warnings included.
+connect_output() { docker exec "$CONTAINER" psql -h 127.0.0.1 -U curia -d curia -tAc 'select 1' 2>&1; }
 filenode() { sql "select pg_relation_filenode('$1')"; }
 
 echo "==> Building curia-postgres image..."
@@ -68,15 +70,14 @@ docker rm "$CONTAINER" >/dev/null
 echo "==> Starting it on the current image..."
 start "$NEW_IMAGE" pgaudit
 [ "$(stale)" = 3 ] || fail "expected curia, postgres and template1 to be stale, got $(stale): do the two images still differ?"
+[[ "$(connect_output)" == *'collation version mismatch'* ]] || fail "a stale database should warn on connect"
 name_before="$(filenode people_name)"; id_before="$(filenode people_pkey)"
 
 repair || fail "the repair failed"
 [ "$(stale)" = 0 ] || fail "$(stale) databases are still stale after the repair"
 [ "$(filenode people_name)" != "$name_before" ] || fail "the text index was not rebuilt"
 [ "$(filenode people_pkey)" = "$id_before" ] || fail "the uuid index was rebuilt; only text indexes should be"
-if docker exec "$CONTAINER" psql -h 127.0.0.1 -U curia -d curia -tAc 'select 1' 2>&1 | grep -q 'collation version mismatch'; then
-  fail "a new connection still warns about the collation version"
-fi
+[[ "$(connect_output)" != *'collation version mismatch'* ]] || fail "a new connection still warns about the collation version"
 echo "  PASS: text indexes rebuilt, versions refreshed, no warning"
 
 name_after="$(filenode people_name)"

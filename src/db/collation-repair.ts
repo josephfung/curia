@@ -68,6 +68,7 @@ async function repairDatabase(client: pg.Client, logger: Logger): Promise<Collat
 
   // Held until this connection closes. Another process may finish the repair while this one
   // waits for the lock, so the versions are read again after it.
+  logger.info('Text indexes need a rebuild; waiting for any repair already running to finish');
   await client.query('SELECT pg_advisory_lock($1, $2)', [...REPAIR_LOCK_KEYS]);
   const { database, mismatch, recorded, actual } = await readVersions(client);
   if (!mismatch) return { status: 'current' };
@@ -106,7 +107,15 @@ async function repairDatabase(client: pg.Client, logger: Logger): Promise<Collat
 
   // Last, because the recorded version is what marks the repair as done.
   const { rows } = await client.query<{ name: string }>('SELECT quote_ident(current_database()) AS name');
-  await client.query(`ALTER DATABASE ${rows[0]!.name} REFRESH COLLATION VERSION`);
+  try {
+    await client.query(`ALTER DATABASE ${rows[0]!.name} REFRESH COLLATION VERSION`);
+  } catch (err) {
+    logger.error(
+      { database, reason: describeError(err) },
+      'Text indexes were rebuilt, but the new collation version could not be recorded, so every start rebuilds them again. The database owner must run ALTER DATABASE ... REFRESH COLLATION VERSION',
+    );
+    return { status: 'failed' };
+  }
   logger.info({ database, rebuilt: indexes.length, version: actual }, 'Text indexes rebuilt for the new sort rules');
   return { status: 'repaired', rebuilt: indexes.length };
 }

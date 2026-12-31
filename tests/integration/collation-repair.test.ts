@@ -90,6 +90,26 @@ describeIf('repairCollation', () => {
     expect(await repairCollation(scratch.url, logger)).toEqual({ status: 'repaired', rebuilt: expect.any(Number) });
   });
 
+  it('says so when the rebuild works but the role may not record the version', async () => {
+    const role = `collation_${Date.now()}`;
+    await pool.query(`CREATE ROLE ${role} LOGIN PASSWORD 'x'; ALTER TABLE people OWNER TO ${role}`);
+    try {
+      // The scratch database has other text indexes from migration 1, owned by the admin role.
+      await pool.query(`DROP TABLE IF EXISTS pgmigrations; DO $$ DECLARE t regclass; BEGIN
+        FOR t IN SELECT c.oid FROM pg_class c WHERE relkind = 'r' AND relnamespace = 'public'::regnamespace
+        LOOP EXECUTE format('ALTER TABLE %s OWNER TO ${role}', t); END LOOP; END $$`);
+      await makeStale();
+      const url = new URL(scratch.url);
+      url.username = role;
+      url.password = 'x';
+      expect(await repairCollation(url.toString(), logger)).toEqual({ status: 'failed' });
+      expect(JSON.stringify(vi.mocked(logger.error).mock.calls)).toContain('could not be recorded');
+      expect(await checkCollation(pool, logger)).toBe('fail');
+    } finally {
+      await pool.query(`DROP OWNED BY ${role} CASCADE; DROP ROLE ${role}`);
+    }
+  });
+
   it('repairs once when two processes start together', async () => {
     await makeStale();
     const results = await Promise.all([repairCollation(scratch.url, logger), repairCollation(scratch.url, logger)]);
