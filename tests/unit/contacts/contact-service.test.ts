@@ -1094,15 +1094,17 @@ describe('ContactService', () => {
 
     it('does not fail createContact() even if onDuplicateDetected throws', async () => {
       const dedupService = new DedupService();
+      const onDuplicateDetected = vi.fn(() => { throw new Error('callback error'); });
       const hookedService = ContactService.createInMemory(entityMemory, {
         dedupService,
-        onDuplicateDetected: () => { throw new Error('callback error'); },
+        onDuplicateDetected,
       });
       // Create two contacts — the hook throws, but create should succeed
       await hookedService.createContact({ displayName: 'Alice', source: 'test' });
       const second = await hookedService.createContact({ displayName: 'Alice', source: 'test' });
-      await new Promise((r) => setImmediate(r));
-      expect(second.id).toBeDefined(); // create succeeded despite callback error
+      await vi.waitFor(() => expect(onDuplicateDetected).toHaveBeenCalled());
+      // The contact is stored despite the callback error
+      expect(await hookedService.getContact(second.id)).toMatchObject({ id: second.id });
     });
   });
 
