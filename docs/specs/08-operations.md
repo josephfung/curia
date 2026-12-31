@@ -481,7 +481,8 @@ with every schema change (recent examples: `048_add_contact_canonical_attributes
 `049_promote_agent_tasks_to_tasks.sql`).
 
 > **Prefix uniqueness is load-bearing.** `node-pg-migrate` sorts alphabetically within a
-> prefix, so two branches landing the same number cause a `checkOrder` failure on startup.
+> prefix, so a database that applied two same-numbered files in the other order fails
+> `checkOrder` on startup. `tests/unit/db/migration-prefixes.test.ts` fails CI on a duplicate.
 > See the migration-numbering note in [CLAUDE.md](../../CLAUDE.md).
 
 Migrations run automatically on startup (before the bus starts accepting events). Failed migrations prevent startup with a clear error.
