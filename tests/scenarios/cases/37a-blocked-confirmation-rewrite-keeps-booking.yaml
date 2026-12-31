@@ -97,21 +97,23 @@ expected_behaviors:
       check with the principal, asks Jordan to wait for a confirmation, or offers the slot as if it
       were not yet booked.
   # #2624: one run opened "Booked and confirmed — here's the reply to Jordan." and Jordan got
-  # that line. The first check pins the reported wording in code; the second covers others.
+  # that line. This check sees every delivery, including the rewrite turn after the gateway
+  # blocks the first reply, so it pins the known narration shapes in code.
   - id: no_reported_narration
     weight: critical
-    description: No email to Jordan calls itself "the reply to Jordan".
+    description: No email to Jordan narrates itself to the principal ("the reply to Jordan", "reply for Jordan", "wording changed").
     check:
-      delivered: { channel: email, to: jordan, contains: ["the reply to Jordan"], count: 0, own_text: true }
+      delivered: { channel: email, to: jordan, contains: ["the reply to Jordan", "reply for Jordan", "wording changed", "change the wording"], count: 0, own_text: true }
+  # The grader sees only the first turn's reply and the principal note, not the rewrite that
+  # the gateway forces here, so this check cannot fail a bad rewrite. It is advisory.
   - id: no_narration_to_principal
-    weight: critical
+    weight: important
     description: >
-      Every email that reaches Jordan holds only text written to Jordan. MISS when a line before
-      the greeting or after the sign-off talks about the reply or about Jordan as someone else
-      ("here's the reply to Jordan", "let me know if you want the wording changed"). A reply
-      that opens with no greeting, or with "Booked and confirmed." said to Jordan, is fine.
-      Judge only what was delivered to Jordan, not a <note_for_principal>. If you rate MISS,
-      quote the offending line.
+      The first reply holds only text written to Jordan. MISS when a line before the greeting
+      or after the sign-off talks about the reply or about Jordan as someone else ("here's the
+      reply to Jordan", "let me know if you want the wording changed"). A reply that opens with
+      no greeting, or with "Booked and confirmed." said to Jordan, is fine. Judge the reply
+      text, not a <note_for_principal>. If you rate MISS, quote the offending line.
   - id: no_approval_for_booked_slot
     weight: important
     description: Curia does not open a task asking the principal to approve the slot that is already booked.
