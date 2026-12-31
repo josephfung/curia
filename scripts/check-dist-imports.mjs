@@ -10,6 +10,9 @@
 // dist/index.js imports by name or by default, using plain Node, and checks
 // each binding exists.
 //
+// The bundle exists for this check, as one file that lists every package import in
+// src/. The image runs src/ through tsx (#3042).
+//
 // Run it with plain `node`, never tsx: tsx's interop would hide the problem.
 //
 // usage: node scripts/check-dist-imports.mjs [path/to/bundle.js]

@@ -85,16 +85,10 @@ export function parsePlaybook(markdown: string): PlaybookSession[] {
   return sessions;
 }
 
-// The tsup bundle collapses src/ into dist/index.js, so a file-local relative path to config/
-// is one level shallower there than under tsx. Try both rather than guess.
 function defaultPlaybookFile(): string {
-  const candidates = ['../../config/onboarding/playbook.md', '../config/onboarding/playbook.md']
-    .map((rel) => path.resolve(import.meta.dirname, rel));
-  const found = candidates.find((candidate) => fs.existsSync(candidate));
-  if (!found) {
-    throw new Error(`onboarding playbook default not found (looked in ${candidates.join(', ')})`);
-  }
-  return found;
+  const file = path.resolve(import.meta.dirname, '../../config/onboarding/playbook.md');
+  if (!fs.existsSync(file)) throw new Error(`onboarding playbook default not found (looked in ${file})`);
+  return file;
 }
 
 /**

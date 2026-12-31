@@ -1103,6 +1103,11 @@ export interface SuiteResult {
   judge?: string;
   /** The judge model, for every case not judged by the suite default (#2556). */
   caseJudges?: Record<string, string>;
+  /**
+   * The temperature each judge model was sent, by model; null when the model takes none
+   * (#2078). Absent on results saved before judges sent one, which ran at the model's default.
+   */
+  judgeTemperatures?: Record<string, number | null>;
   cases: CaseResult[];
   passed: boolean;
   /**

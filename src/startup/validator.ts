@@ -24,14 +24,9 @@ function loadYamlNullable(content: string): unknown {
   return hasContent ? yaml.load(content) : null;
 }
 
-// loadSchema takes the schemas dir as a parameter rather than computing it from
-// `import.meta.dirname`. The tsup bundle collapses every source file into a single
-// `dist/index.js`, so a file-local relative path that resolves correctly under tsx
-// (src/startup/ → ../../schemas → repo root) resolves *wrong* in the bundle
-// (dist/ → ../../schemas → filesystem root /schemas — ENOENT). Callers compute
-// `schemasDir` from `src/index.ts` (the entrypoint), where `../schemas` lands at
-// the right place under both tsx and the bundle. Tests pass an explicit fixture
-// or the real repo schemas dir.
+// loadSchema takes the schemas dir as a parameter rather than computing it from this
+// file's location. `src/index.ts` (the entrypoint) passes `../schemas`; tests pass an
+// explicit fixture or the real repo schemas dir.
 function loadSchema(schemasDir: string, name: string): object {
   const schemaPath = path.join(schemasDir, name);
   return JSON.parse(fs.readFileSync(schemaPath, 'utf-8')) as object;

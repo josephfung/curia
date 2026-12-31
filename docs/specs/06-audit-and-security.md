@@ -27,7 +27,7 @@ CREATE INDEX idx_audit_unacknowledged ON audit_log (acknowledged) WHERE acknowle
 
 ### Properties
 
-- **Append-only** — no UPDATE or DELETE operations on this table. Retention policy can archive old records to cold storage, but never mutate or delete.
+- **Append-only** — no UPDATE or DELETE operations on this table. Rows are kept indefinitely; nothing archives or purges them.
 - **Write-ahead** — events are written to audit_log *before* delivery to other bus subscribers. This ensures audit completeness even if the process crashes mid-delivery.
 - **Causal tracing** — `parent_event_id` links events into chains: message → dispatch → agent → skill → response. Full chain reconstruction via recursive query.
 - **Acknowledged flag** — marks whether the event was successfully delivered to all subscribers. Unacknowledged events can be replayed on restart (manual for launch, automatic later).

@@ -70,12 +70,14 @@ describe('parseProxyConfig', () => {
   it('never leaks the password in the error for an invalid proxy that carries credentials', () => {
     // The thrown message is wrapped by loadYamlConfig and may be logged at startup, so a
     // malformed value with userinfo must not echo the secret. (CodeRabbit security finding)
+    let message: string | undefined;
     try {
       parseProxyConfig('http://user:sup3rsecret@'); // no host → throws
-      throw new Error('expected parseProxyConfig to throw');
     } catch (err) {
-      expect((err as Error).message).not.toContain('sup3rsecret');
-      expect((err as Error).message).not.toContain('user:');
+      message = (err as Error).message;
     }
+    expect(message).toContain('browser.proxy');
+    expect(message).not.toContain('sup3rsecret');
+    expect(message).not.toContain('user:');
   });
 });
