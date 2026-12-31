@@ -358,7 +358,7 @@ export class BrowserService {
     // Close all sessions first, then the browser
     for (const [sessionId, session] of this.sessions.entries()) {
       try {
-        await session.close();
+        await this.closeBounded(session);
       } catch (err) {
         this.logger.error({ err, sessionId }, 'Error closing session during shutdown');
       }
@@ -553,7 +553,12 @@ export class BrowserService {
             this.logger.debug({ err: closeErr }, 'Failed to close page during session-creation cleanup'),
           )
           : undefined;
-      if (!opts.signal?.aborted) await cleanup;
+      if (cleanup) {
+        // Counted against the cap until the close lands, so an abandoned open cannot free its
+        // slot while its context is still open.
+        const pending = this.countTeardown(cleanup);
+        if (!opts.signal?.aborted) await pending;
+      }
       throw err;
     }
 
@@ -596,7 +601,7 @@ export class BrowserService {
   async closeSession(sessionId: SessionId): Promise<void> {
     const session = this.sessions.get(sessionId);
     if (!session) return;
-    await session.close().catch(err => this.logger.error({ err, sessionId }, 'Error closing session'));
+    await this.closeBounded(session).catch(err => this.logger.error({ err, sessionId }, 'Error closing session'));
     this.sessions.delete(sessionId);
     this.logger.debug({ sessionId }, 'Session closed');
   }
@@ -851,6 +856,29 @@ export class BrowserService {
     };
   }
 
+  /** Count a teardown (one that never rejects) against the session cap until it settles. */
+  private countTeardown(teardown: Promise<unknown>): Promise<void> {
+    this.closingSessions++;
+    return teardown.then(() => undefined).finally(() => { this.closingSessions--; });
+  }
+
+  /**
+   * Close a session for shutdown or an explicit close, without hanging on a half-closed one:
+   * its first close is still pending, so wait for it only up to EVICT_CLOSE_TIMEOUT_MS.
+   */
+  private async closeBounded(session: BrowserSession): Promise<void> {
+    if (!session.closeStalled) return session.close();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        session.close(),
+        new Promise<void>((resolve) => { timer = setTimeout(resolve, EVICT_CLOSE_TIMEOUT_MS); }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   /** Resolve with `promise`, or reject as soon as `signal` aborts (the promise is left to settle on its own). */
   private untilAborted<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
     if (!signal) return promise;
@@ -872,7 +900,7 @@ export class BrowserService {
     } catch (err) {
       if (signal?.aborted) {
         void promise.then(
-          late => late.close().catch(closeErr => this.logger.error({ err: closeErr }, 'Failed to close a page or context that arrived after its call was abandoned')),
+          late => this.countTeardown(late.close().catch(closeErr => this.logger.error({ err: closeErr }, 'Failed to close a page or context that arrived after its call was abandoned'))),
           () => undefined,
         );
       }

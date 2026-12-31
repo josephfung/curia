@@ -393,9 +393,10 @@ describe('BrowserService (unit — mocked browser)', () => {
       await svc.stop();
     });
 
-    it('frees the slot when the call is abandoned and the cleanup close never answers', async () => {
+    it('returns an abandoned call at once but keeps its slot counted until the cleanup close lands', async () => {
       const svc = await capped(1);
-      const stuckContext = { newPage: vi.fn(() => new Promise(() => {})), close: vi.fn(() => new Promise(() => {})) };
+      let finishClose!: () => void;
+      const stuckContext = { newPage: vi.fn(() => new Promise(() => {})), close: vi.fn(() => new Promise<void>((r) => { finishClose = r; })) };
       mockBrowser.newContext.mockResolvedValueOnce(stuckContext);
       const controller = new AbortController();
 
@@ -404,8 +405,50 @@ describe('BrowserService (unit — mocked browser)', () => {
       controller.abort(new Error('tool timeout'));
       await expect(pending).rejects.toThrow('tool timeout');
       expect(stuckContext.close).toHaveBeenCalled();
+      await expect(svc.getOrCreateSession(undefined)).rejects.toThrow(/browser sessions have a call in progress/); // context still closing
+
+      finishClose();
+      await new Promise((r) => setTimeout(r, 10));
       await expect(svc.getOrCreateSession(undefined)).resolves.toBeDefined();
       await svc.stop();
+    });
+
+    it('keeps the slot counted while a context that arrived late is still closing', async () => {
+      const svc = await capped(1);
+      let finishClose!: () => void;
+      const lateContext = { newPage: vi.fn(), close: vi.fn(() => new Promise<void>((r) => { finishClose = r; })) };
+      let deliver!: (c: typeof lateContext) => void;
+      mockBrowser.newContext.mockReturnValueOnce(new Promise((r) => { deliver = r; }));
+      const controller = new AbortController();
+
+      const pending = svc.getOrCreateSession(undefined, { incognito: true, signal: controller.signal });
+      await new Promise((r) => setTimeout(r, 10));
+      controller.abort(new Error('tool timeout'));
+      await expect(pending).rejects.toThrow('tool timeout');
+      deliver(lateContext);
+      await new Promise((r) => setTimeout(r, 10));
+      await expect(svc.getOrCreateSession(undefined)).rejects.toThrow(/browser sessions have a call in progress/);
+
+      finishClose();
+      await new Promise((r) => setTimeout(r, 10));
+      await expect(svc.getOrCreateSession(undefined)).resolves.toBeDefined();
+      await svc.stop();
+    });
+
+    it.each(['closeSession', 'stop'] as const)('does not hang %s() on a session whose eviction close stalled', async (op) => {
+      const svc = await capped(1);
+      const a = await openIdle(svc);
+      (a.session.page.close as ReturnType<typeof vi.fn>).mockReturnValueOnce(new Promise<void>(() => {}));
+      vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: 1_100_000 });
+
+      const refused = expect(svc.getOrCreateSession(undefined)).rejects.toThrow(/could not be closed/);
+      await vi.advanceTimersByTimeAsync(5_000);
+      await refused;
+
+      const done = op === 'stop' ? svc.stop() : svc.closeSession(a.sessionId);
+      await vi.advanceTimersByTimeAsync(5_000);
+      await done;
+      if (op === 'closeSession') await svc.stop();
     });
 
     it('frees the slot and closes a page that arrives late when opening it never answers', async () => {
