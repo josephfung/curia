@@ -51,18 +51,17 @@ function buildText(node: Node, buf: string[]): void {
  *
  * Uses a proper HTML parser (node-html-parser) to remove <script> and <style>
  * blocks, eliminating the regex-based tag-filtering bypass described in CodeQL
- * rule js/bad-tag-filter. The parser correctly handles cases where the script
- * body contains string literals that look like closing tags — e.g.,
- * `var x = "</script type=text>"` — which naive regexes treat as end tags.
+ * rule js/bad-tag-filter. As in the HTML spec, a script ends at the first
+ * `</script` followed by whitespace, `/` or `>`, even inside a JS string literal.
+ * Text after that point is visible page text, so it is kept. (The parser does not
+ * model the spec's exception for `<!--` then `<script` inside a script.)
  */
 export function htmlToText(html: string | undefined | null): string {
   if (!html) return '';
 
-  // Normalize end tags that have trailing whitespace before the closing `>`.
-  // The HTML spec allows whitespace-only padding (</script >) in end tags, but
-  // node-html-parser requires `>` to immediately follow the tag name. We only
-  // strip \s+ (not arbitrary [^>]+) to avoid converting fake closing tags like
-  // </script type=text> inside script string literals into real ones.
+  // Normalize end tags that have trailing whitespace before the closing `>`
+  // (</script >), which the HTML spec allows. End tags with attributes are left
+  // to the parser, which ends the element there too.
   const normalized = html.replace(/<\/([a-zA-Z][a-zA-Z0-9]*)\s+>/g, '</$1>');
 
   const root = parse(normalized, { comment: false });
