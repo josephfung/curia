@@ -370,10 +370,14 @@ const SCORING_KEY = 'maintenance.autonomy_scoring_started_at';
 function makeSettingsPool(initial: Record<string, string> = {}) {
   const settings = new Map<string, string>(Object.entries(initial));
   const failing = new Set<string>();
+  const stalling = new Set<string>();
   const decayPassesAt: number[] = [];
   const purgesAt: number[] = [];
 
   const query = vi.fn(async (sql: string, params: unknown[] = []) => {
+    for (const fragment of stalling) {
+      if (sql.includes(fragment)) await new Promise(() => {});
+    }
     for (const fragment of failing) {
       if (sql.includes(fragment)) throw new Error(`query failed: ${fragment}`);
     }
@@ -391,7 +395,7 @@ function makeSettingsPool(initial: Record<string, string> = {}) {
     return { rowCount: 0, rows: [] };
   });
   const pool = { query, connect: vi.fn(async () => ({ query, release: vi.fn() })) } as unknown as Pool;
-  return { pool, settings, failing, decayPassesAt, purgesAt };
+  return { pool, settings, failing, stalling, decayPassesAt, purgesAt };
 }
 
 function startEngine(pool: Pool, scoringPass?: { intervalMs: number; run: () => Promise<unknown> }): DreamEngine {
@@ -546,6 +550,61 @@ describe('DreamEngine schedule across restarts (#3049)', () => {
     await vi.advanceTimersByTimeAsync(HOUR);
     expect(run).toHaveBeenCalledTimes(1);
     expect(db.settings.has(SCORING_KEY)).toBe(true);
+    engine.stop();
+  });
+
+  it('counts the next scoring pass from its recorded start, not from when it finished', async () => {
+    const db = makeSettingsPool();
+    const startsAt: number[] = [];
+    const run = vi.fn(async () => {
+      startsAt.push(Date.now());
+      await new Promise((resolve) => setTimeout(resolve, 15 * 60_000));
+      return {};
+    });
+    const engine = startEngine(db.pool, { intervalMs: DAY, run });
+    await vi.advanceTimersByTimeAsync(2 * DAY + HOUR);
+    expect(startsAt).toHaveLength(3);
+    // The gap equals the interval, as it would be after a restart, despite the 15-minute pass.
+    expect(startsAt[1]! - startsAt[0]!).toBe(DAY);
+    expect(startsAt[2]! - startsAt[1]!).toBe(DAY);
+    engine.stop();
+  });
+
+  it('counts the next decay pass from its recorded completion, however long the pass took', async () => {
+    const db = makeSettingsPool();
+    const engine = startEngine(db.pool);
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    const recorded = Date.parse(db.settings.get(DECAY_KEY)!);
+    await vi.advanceTimersByTimeAsync(DAY + 5 * 60_000);
+    expect(db.decayPassesAt).toHaveLength(2);
+    expect(db.decayPassesAt[1]! - recorded).toBe(DAY);
+    engine.stop();
+  });
+
+  it('retries the schedule read when it stalls, instead of waiting on it forever', async () => {
+    const db = makeSettingsPool({ [DECAY_KEY]: ago(2 * DAY) });
+    db.stalling.add('FROM settings');
+    const engine = startEngine(db.pool);
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(db.decayPassesAt).toHaveLength(0);
+
+    db.stalling.clear();
+    await vi.advanceTimersByTimeAsync(HOUR + 60_000);
+    expect(db.decayPassesAt).toHaveLength(1);
+    engine.stop();
+  });
+
+  it('does not run scoring when recording its start stalls, and retries within the hour', async () => {
+    const db = makeSettingsPool();
+    db.stalling.add('INSERT INTO settings (');
+    const run = vi.fn(async () => ({}));
+    const engine = startEngine(db.pool, { intervalMs: DAY, run });
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(run).not.toHaveBeenCalled();
+
+    db.stalling.clear();
+    await vi.advanceTimersByTimeAsync(HOUR + 60_000);
+    expect(run).toHaveBeenCalledTimes(1);
     engine.stop();
   });
 

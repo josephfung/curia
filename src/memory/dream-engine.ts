@@ -21,8 +21,31 @@ interface ScheduledPass {
   /** The setting holding the time the current interval is counted from. */
   settingKey: 'maintenance.decay_completed_at' | 'maintenance.autonomy_scoring_started_at';
   intervalMs: number;
-  /** Run once. Returns whether the interval was used; false means try again sooner. */
-  run: () => Promise<boolean>;
+  /**
+   * Run once. Returns the time (ms since epoch) the next interval is counted from, which is
+   * the same time recorded in the setting; undefined means the interval was not used, so try
+   * again sooner.
+   */
+  run: () => Promise<number | undefined>;
+}
+
+/** Bound on one read or write of a pass's schedule, so a stalled query cannot stop the timer. */
+const SETTINGS_IO_TIMEOUT_MS = 30_000;
+
+/** Reject if `work` has not settled in time. The query itself is not cancelled. */
+async function withSettingsDeadline<T>(work: Promise<T>, what: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`${what} timed out after ${SETTINGS_IO_TIMEOUT_MS}ms`)),
+      SETTINGS_IO_TIMEOUT_MS,
+    );
+  });
+  try {
+    return await Promise.race([work, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 // Config shape mirrors YamlConfig.dreaming.decay — all fields required at construction
@@ -171,7 +194,10 @@ export class DreamEngine {
   private async scheduleFromLastRun(pass: ScheduledPass): Promise<void> {
     let lastRunAt: string | undefined;
     try {
-      lastRunAt = await getSetting(this.pool, pass.settingKey, this.logger);
+      lastRunAt = await withSettingsDeadline(
+        getSetting(this.pool, pass.settingKey, this.logger),
+        'reading the maintenance schedule',
+      );
     } catch (err) {
       // Unknown is not "never ran": running now could bill an extra scoring pass. Read again later.
       this.logger.error(
@@ -194,8 +220,12 @@ export class DreamEngine {
 
   /** The next run is armed only once this one ends, so a pass never overlaps itself. */
   private async runAndReschedule(pass: ScheduledPass): Promise<void> {
-    const intervalUsed = await pass.run();
-    const delayMs = intervalUsed ? pass.intervalMs : Math.min(RETRY_DELAY_MS, pass.intervalMs);
+    const anchorMs = await pass.run();
+    // Counted from the recorded time, as at startup, so a slow pass does not shift the cadence.
+    // The cap keeps a clock that was set back from putting the next run off for longer.
+    const delayMs = anchorMs === undefined
+      ? Math.min(RETRY_DELAY_MS, pass.intervalMs)
+      : Math.min(Math.max(0, anchorMs + pass.intervalMs - Date.now()), pass.intervalMs);
     this.arm(pass, delayMs, () => this.runAndReschedule(pass));
   }
 
@@ -210,25 +240,26 @@ export class DreamEngine {
    * otherwise keep data past its retention for another interval. Repeating the pass is safe,
    * because decay is computed from last_decayed_at.
    */
-  private async runScheduledDecay(): Promise<boolean> {
+  private async runScheduledDecay(): Promise<number | undefined> {
     try {
       const { purgesFailed } = await this.runDecayPass();
       if (purgesFailed > 0) {
         this.logger.warn({ purgesFailed }, 'DreamEngine: decay pass not recorded as complete — will retry');
-        return false;
+        return undefined;
       }
     } catch (err) {
       this.logger.error({ err }, 'DreamEngine: decay pass failed — will retry');
-      return false;
+      return undefined;
     }
+    let completedAt = Date.now();
     try {
-      await this.recordRun('maintenance.decay_completed_at');
+      completedAt = await this.recordRun('maintenance.decay_completed_at');
     } catch (err) {
       // The work is done, so this process keeps its normal cadence. Only a restart would
       // repeat the pass early, which is harmless.
       this.logger.error({ err }, 'DreamEngine: decay pass succeeded but its completion was not recorded');
     }
-    return true;
+    return completedAt;
   }
 
   /**
@@ -236,23 +267,30 @@ export class DreamEngine {
    * the autonomy score, so a pass that fails or is cut short must still use up its interval.
    * Fails closed: if the start cannot be recorded, the pass does not run.
    */
-  private async runScheduledScoring(scoringPass: AutonomyScoringPass): Promise<boolean> {
+  private async runScheduledScoring(scoringPass: AutonomyScoringPass): Promise<number | undefined> {
+    let startedAt: number;
     try {
-      await this.recordRun('maintenance.autonomy_scoring_started_at');
+      startedAt = await this.recordRun('maintenance.autonomy_scoring_started_at');
     } catch (err) {
       this.logger.error({ err }, 'DreamEngine: could not record AutonomyScoringPass start — not running it, will retry');
-      return false;
+      return undefined;
     }
     try {
       await scoringPass.run();
     } catch (err) {
       this.logger.error({ err }, 'DreamEngine: unhandled error in AutonomyScoringPass');
     }
-    return true;
+    return startedAt;
   }
 
-  private async recordRun(settingKey: ScheduledPass['settingKey']): Promise<void> {
-    await setSetting(this.pool, settingKey, new Date().toISOString(), SETTINGS_ACTOR, this.logger);
+  /** Store the current time under the key and return it, as ms since epoch. */
+  private async recordRun(settingKey: ScheduledPass['settingKey']): Promise<number> {
+    const now = new Date();
+    await withSettingsDeadline(
+      setSetting(this.pool, settingKey, now.toISOString(), SETTINGS_ACTOR, this.logger),
+      'recording the maintenance schedule',
+    );
+    return now.getTime();
   }
 
   /**
