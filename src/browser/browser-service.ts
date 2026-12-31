@@ -58,6 +58,8 @@ const CDP_ATTACH_DEADLINE_MS = 20_000;
 const CDP_RECONNECT_MAX_DELAY_MS = 30_000;
 /** While the container stays down, a failed attempt is logged at warn this often (~10 min at the cap). */
 const CDP_RECONNECT_WARN_EVERY = 20;
+// How long an eviction waits for the victim's teardown before refusing the new session (#2270).
+const EVICT_CLOSE_TIMEOUT_MS = 5_000;
 
 interface BrowserServiceOptions {
   logger: Logger;
@@ -126,6 +128,8 @@ export class BrowserService {
   private maxSessions: number;
   // Sessions being opened: not in `sessions` yet, but they count toward the cap.
   private openingSessions = 0;
+  // Evicted sessions whose teardown has not finished: their tab is still open, so they still count.
+  private closingSessions = 0;
   private profileDir: string;
   private channel: string | undefined;
   // Parsed once in the constructor; spread into every context's options and used to gate
@@ -401,7 +405,7 @@ export class BrowserService {
    */
   async getOrCreateSession(
     sessionId: SessionId | undefined,
-    opts: { incognito?: boolean; blockAds?: boolean; keepWarm?: boolean } = {},
+    opts: { incognito?: boolean; blockAds?: boolean; keepWarm?: boolean; signal?: AbortSignal } = {},
   ): Promise<{ sessionId: SessionId; session: BrowserSession; release: () => void }> {
     const context = this.context;
     const browser = context?.browser();
@@ -431,8 +435,8 @@ export class BrowserService {
       }
     }
 
-    this.makeRoomForSession();
-    this.openingSessions++;
+    // Reserves a slot (openingSessions) once there is room; released below however the open ends.
+    await this.reserveSessionSlot();
     try {
       return await this.openSession(context, browser, opts);
     } finally {
@@ -443,10 +447,12 @@ export class BrowserService {
   /**
    * Keep the session count under maxSessions: abandoned sessions otherwise hold a tab each until
    * their TTL. Closes the least recently used idle session, and a keep-warm one (ADR-030) only
-   * when no other is idle. Throws when every session has a call in progress.
+   * when no other is idle, and waits (bounded) for its teardown so the cap holds. Throws when
+   * every session has a call in progress or an eviction cannot finish. On return the caller
+   * owns a reserved slot; the check and the reservation happen in the same synchronous step.
    */
-  private makeRoomForSession(): void {
-    while (this.sessions.size + this.openingSessions >= this.maxSessions) {
+  private async reserveSessionSlot(): Promise<void> {
+    while (this.sessions.size + this.openingSessions + this.closingSessions >= this.maxSessions) {
       const [victim] = [...this.sessions.entries()]
         .filter(([, s]) => s.activeCalls === 0)
         .sort(([, a], [, b]) => Number(a.keepWarm) - Number(b.keepWarm) || a.lastUsedAt - b.lastUsedAt);
@@ -459,15 +465,47 @@ export class BrowserService {
       const [sessionId, session] = victim;
       this.sessions.delete(sessionId);
       this.logger.info({ sessionId, keepWarm: session.keepWarm, maxSessions: this.maxSessions }, 'Browser session cap reached — closing the least recently used idle session');
-      // Not awaited: a page that has stopped answering must not hold up the new session.
-      void session.close().catch((err: unknown) => this.logger.error({ err, sessionId }, 'Error closing evicted session'));
+      if (!(await this.closeEvicted(sessionId, session))) {
+        throw new Error(
+          `a browser session could not be closed to make room (maxSessions ${this.maxSessions}). Try again shortly.`,
+        );
+      }
+    }
+    this.openingSessions++;
+  }
+
+  /**
+   * Close an evicted session, counted against the cap until its teardown succeeds. A close that
+   * fails or outlasts EVICT_CLOSE_TIMEOUT_MS puts the session back in the map (it is idle, so a
+   * later call retries the eviction) and reports false; one that finishes late drops it again.
+   */
+  private async closeEvicted(sessionId: string, session: BrowserSession): Promise<boolean> {
+    this.closingSessions++;
+    const closing = session.close();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        closing,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error(`close took longer than ${EVICT_CLOSE_TIMEOUT_MS}ms`)), EVICT_CLOSE_TIMEOUT_MS);
+        }),
+      ]);
+      return true;
+    } catch (err) {
+      this.logger.error({ err, sessionId }, 'Error closing evicted session — keeping it for a later eviction');
+      this.sessions.set(sessionId, session);
+      void closing.then(() => this.sessions.delete(sessionId), () => undefined);
+      return false;
+    } finally {
+      clearTimeout(timer);
+      this.closingSessions--;
     }
   }
 
   private async openSession(
     context: BrowserContext,
     browser: Browser,
-    opts: { incognito?: boolean; blockAds?: boolean; keepWarm?: boolean },
+    opts: { incognito?: boolean; blockAds?: boolean; keepWarm?: boolean; signal?: AbortSignal },
   ): Promise<{ sessionId: SessionId; session: BrowserSession; release: () => void }> {
     // Incognito → fresh isolated context off the same browser, never touching the
     // principal's persistent profile. Persistent (default) → a page in the shared profile.
@@ -481,7 +519,9 @@ export class BrowserService {
         page = await context.newPage();
       }
       if (opts.blockAds) {
-        const blocker = await this.getBlocker();
+        // The blocker fetch has no deadline of its own: stop waiting for it when the call is
+        // abandoned, so the reservation is released and the half-made page is cleaned up below.
+        const blocker = await this.untilAborted(this.getBlocker(), opts.signal);
         if (blocker) {
           try {
             await blocker.enableBlockingInPage(page);
@@ -490,6 +530,8 @@ export class BrowserService {
           }
         }
       }
+      // A call abandoned while its page was opening must not get a session nobody will release.
+      opts.signal?.throwIfAborted();
     } catch (err) {
       // Clean up a half-created session to prevent a leak (it's not yet in the map).
       if (ownedContext) {
@@ -799,6 +841,17 @@ export class BrowserService {
    * Off by default, so most sessions never pay this cost. A fetch failure logs and returns
    * null (blocking is best-effort) and clears the cached promise so a later opt-in retries.
    */
+  /** Resolve with `promise`, or reject as soon as `signal` aborts (the promise is left to settle on its own). */
+  private untilAborted<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+    if (!signal) return promise;
+    if (signal.aborted) return Promise.reject(signal.reason);
+    return new Promise<T>((resolve, reject) => {
+      const onAbort = () => reject(signal.reason);
+      signal.addEventListener('abort', onAbort, { once: true });
+      promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
+    });
+  }
+
   private async getBlocker(): Promise<PlaywrightBlocker | null> {
     if (this.blocker) return this.blocker;
     try {

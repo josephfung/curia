@@ -331,6 +331,7 @@ export class WebBrowserHandler implements ToolHandler {
         incognito: incognito === true,
         blockAds: block_ads === true,
         keepWarm: keep_warm === true,
+        signal: ctx.signal,
       });
       sessionId = result.sessionId;
       session = result.session;
@@ -344,8 +345,13 @@ export class WebBrowserHandler implements ToolHandler {
 
     // A timed-out call is abandoned, not stopped: on a page that never answers, the `finally`
     // below never runs, and the session would count as busy until its TTL.
+    // Already abandoned while the session was being acquired (a reused session ignores the
+    // signal): give it back and run nothing, since nobody is waiting for the result.
+    if (ctx.signal?.aborted) {
+      release();
+      return { success: false, error: 'Browser call was cancelled before it started' };
+    }
     ctx.signal?.addEventListener('abort', release, { once: true });
-    if (ctx.signal?.aborted) release();
 
     try {
       // session_reused is only meaningful when the caller ASKED to reuse a session. When a live

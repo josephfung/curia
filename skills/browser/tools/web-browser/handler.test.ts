@@ -533,6 +533,22 @@ describe('web-browser block_ads + incognito inputs (#987)', () => {
     expect(release).toHaveBeenCalled();
   });
 
+  it('runs nothing when the call was abandoned while its session was being acquired', async () => {
+    const release = vi.fn();
+    const { ctx, session, page } = makeToolContext({ input: { action: 'get_content' } });
+    vi.mocked(ctx.browserService!.getOrCreateSession).mockResolvedValue({ sessionId: 'sess-1', session, release });
+    const evaluate = vi.fn();
+    page.mainFrame().evaluate = evaluate as never;
+    const timeout = new AbortController();
+    timeout.abort();
+    ctx.signal = timeout.signal;
+
+    const result = await new WebBrowserHandler().execute(ctx);
+    expect(result.success).toBe(false);
+    expect(release).toHaveBeenCalledOnce();
+    expect(evaluate).not.toHaveBeenCalled();
+  });
+
   it('forwards keep_warm:true to getOrCreateSession as keepWarm (pin the session)', async () => {
     const fill = vi.fn().mockResolvedValue(undefined);
     const page = makeMockPage('page', fill, 'https://example.com/');

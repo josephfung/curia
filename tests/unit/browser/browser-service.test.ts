@@ -312,6 +312,51 @@ describe('BrowserService (unit — mocked browser)', () => {
       await svc.stop();
     });
 
+    it('keeps an evicted session in the cap until its close finishes', async () => {
+      const svc = await capped(1);
+      const a = await openIdle(svc);
+      let finishClose!: () => void;
+      (a.session.page.close as ReturnType<typeof vi.fn>).mockReturnValueOnce(new Promise<void>((r) => { finishClose = r; }));
+
+      const next = svc.getOrCreateSession(undefined);
+      const opened = vi.fn();
+      void next.then(opened);
+      await new Promise((r) => setTimeout(r, 20));
+      expect(opened).not.toHaveBeenCalled(); // waits for the victim's teardown
+
+      finishClose();
+      await expect(next).resolves.toBeDefined();
+      await svc.stop();
+    });
+
+    it('refuses the new session and keeps the victim when its close fails', async () => {
+      const svc = await capped(1);
+      const a = await openIdle(svc);
+      (a.session.page.close as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('close failed'));
+
+      await expect(svc.getOrCreateSession(undefined)).rejects.toThrow(/could not be closed/);
+      expect(svc.getSession(a.sessionId)).toBeDefined(); // still counted, retried by the next call
+      await expect(svc.getOrCreateSession(undefined)).resolves.toBeDefined();
+      await svc.stop();
+    });
+
+    it('frees the slot and the page when the call is abandoned while the ad blocker loads', async () => {
+      const svc = await capped(1);
+      const page = makeMockPage();
+      const context = (svc as unknown as { context: { newPage: ReturnType<typeof vi.fn> } }).context;
+      context.newPage.mockResolvedValueOnce(page);
+      (svc as unknown as { getBlocker: () => Promise<null> }).getBlocker = () => new Promise(() => {}); // never settles
+      const controller = new AbortController();
+
+      const pending = svc.getOrCreateSession(undefined, { blockAds: true, signal: controller.signal });
+      await new Promise((r) => setTimeout(r, 10));
+      controller.abort(new Error('tool timeout'));
+      await expect(pending).rejects.toThrow('tool timeout');
+      expect(page.close).toHaveBeenCalled();
+      await expect(svc.getOrCreateSession(undefined)).resolves.toBeDefined();
+      await svc.stop();
+    });
+
     it('frees the slot when opening a page fails', async () => {
       const svc = await capped(1);
       const context = (svc as unknown as { context: { newPage: ReturnType<typeof vi.fn> } }).context;
