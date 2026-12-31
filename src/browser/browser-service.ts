@@ -456,7 +456,8 @@ export class BrowserService {
     while (this.sessions.size + this.openingSessions + this.closingSessions >= this.maxSessions) {
       const [victim] = [...this.sessions.entries()]
         .filter(([, s]) => s.activeCalls === 0)
-        .sort(([, a], [, b]) => Number(a.keepWarm) - Number(b.keepWarm) || a.lastUsedAt - b.lastUsedAt);
+        // A stalled close is still pending (a retry waits on it), so any other victim goes first.
+        .sort(([, a], [, b]) => Number(a.closeStalled) - Number(b.closeStalled) || Number(a.keepWarm) - Number(b.keepWarm) || a.lastUsedAt - b.lastUsedAt);
       if (!victim) {
         throw new Error(
           `all ${this.maxSessions} browser sessions have a call in progress. ` +
@@ -541,15 +542,18 @@ export class BrowserService {
       opts.signal?.throwIfAborted();
     } catch (err) {
       // Clean up a half-created session to prevent a leak (it's not yet in the map).
-      if (ownedContext) {
-        await ownedContext.close().catch(closeErr => {
+      // The close gets no answer from a wedged browser, so an abandoned call does not wait for
+      // it (that would pin its opening reservation); it finishes on its own.
+      const cleanup = ownedContext
+        ? ownedContext.close().catch(closeErr => {
           this.logger.error({ err: closeErr }, 'Failed to close incognito context during cleanup — possible resource leak');
-        });
-      } else if (page) {
-        await page.close().catch(closeErr =>
-          this.logger.debug({ err: closeErr }, 'Failed to close page during session-creation cleanup'),
-        );
-      }
+        })
+        : page
+          ? page.close().catch(closeErr =>
+            this.logger.debug({ err: closeErr }, 'Failed to close page during session-creation cleanup'),
+          )
+          : undefined;
+      if (!opts.signal?.aborted) await cleanup;
       throw err;
     }
 
@@ -606,7 +610,9 @@ export class BrowserService {
     // from closing the same sessions twice. Delete from the map before awaiting
     // close() so a concurrent getOrCreateSession() can't return a session that's
     // already been closed.
-    const expired = [...this.sessions.entries()].filter(([, s]) => s.isExpired(this.sessionTtlMs, this.keepWarmMaxAgeMs));
+    // A session whose eviction close stalled stays in the map, counted against the cap, until
+    // that close lands (closeEvicted drops it) or a later eviction retries it.
+    const expired = [...this.sessions.entries()].filter(([, s]) => !s.closeStalled && s.isExpired(this.sessionTtlMs, this.keepWarmMaxAgeMs));
     for (const [sessionId, session] of expired) {
       if (!this.sessions.has(sessionId)) continue; // already closed by a concurrent call
       this.sessions.delete(sessionId);
@@ -620,7 +626,9 @@ export class BrowserService {
    * Used by tests to inspect session state. Returns undefined if not found.
    */
   getSession(sessionId: SessionId): BrowserSession | undefined {
-    return this.sessions.get(sessionId);
+    // A half-closed session is not live: callers must not build on its page.
+    const session = this.sessions.get(sessionId);
+    return session?.closeStalled ? undefined : session;
   }
 
   /**

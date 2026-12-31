@@ -198,11 +198,17 @@ export class BrowserSession {
    * - Persistent: close only the page; the shared profile context stays alive for
    *   other sessions and to keep the profile warm.
    */
-  async close(): Promise<void> {
-    if (this.ownedContext) {
-      await this.ownedContext.close();
-    } else {
-      await this.page.close();
-    }
+  close(): Promise<void> {
+    // One teardown at a time: a second call while the first is pending must wait for it, not
+    // return at once (Patchright treats a context that is still closing as closed). A failed
+    // teardown is forgotten so a later call retries it.
+    this.closing ??= (this.ownedContext ? this.ownedContext.close() : this.page.close()).catch((err: unknown) => {
+      this.closing = null;
+      throw err;
+    });
+    return this.closing;
   }
+
+  /** The in-flight or finished teardown, shared by every close() call. */
+  private closing: Promise<void> | null = null;
 }
