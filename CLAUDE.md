@@ -79,7 +79,7 @@ Two patterns that pass local checks but fail CI regularly:
 - Parameterized queries only — never interpolate variables into SQL strings
 - Migrations in `src/db/migrations/` using node-pg-migrate (plain SQL)
 
-**Migration numbering — rebase hazard:** Two branches landing at the same time will often pick the same next number (e.g. both create `019_*`). `node-pg-migrate` sorts alphabetically within a prefix, so a duplicate prefix causes a `checkOrder` error on startup and takes down prod. **After every rebase and before every merge, `ls src/db/migrations/ | sort` and verify every prefix is unique.** If there's a collision, renumber the newer migration to the next available slot — do not rename the one that prod has already applied.
+**Migration numbering — rebase hazard:** Two branches landing at the same time will often pick the same next number (e.g. both create `019_*`). Git reports no conflict, because the filenames differ. `node-pg-migrate` sorts alphabetically within a prefix, so any database that applied the pair in the other order fails `checkOrder` on startup, which takes down prod. **After every rebase and before every merge, `ls src/db/migrations/ | sort` and verify every prefix is unique.** `tests/unit/db/migration-prefixes.test.ts` fails CI on a duplicate; the `139_*` pair is the one accepted exception, and neither file may be renamed. If there's a collision, renumber the newer migration to the next available slot — do not rename the one that prod has already applied.
 
 ### Error Handling
 - No empty `catch {}` blocks — every catch must log, audit, and propagate
