@@ -223,15 +223,15 @@ overrides:
   # unbounded z.array()/set/map schema validates a large failing input. Consumers:
   # @anthropic-ai/sdk and @modelcontextprotocol/sdk (prod), eslint-plugin-react-hooks (dev).
   zod: '>=4.6.6'
-  # Every glob 13.x and 14.x consumer resolves glob 15: GHSA-w4g8-mp59-hhc3 (LOW,
-  # upstream-only, <=15.0.13) has no 13.x or 14.x fix, and the consumers' declared ranges
-  # (~13.0.0, ^13.0.0, ^14) exclude 15, so these overrides are what move them.
-  'glob@13': '>=15.0.14 <16'
-  'glob@14': '>=15.0.14 <16'
-  # 11.0.25 clears upstream-only GHSA-p9q2-3w37-w9wr (MED, <=11.0.24) and GHSA-69rp-mmxg-f33g
-  # (MED, <=11.0.22). minimatch@3 (glob@7, dev) is outside the range, so the selector is
-  # scoped to 11.x.
-  'minimatch@11': '>=11.0.25 <12'
+  # Every glob 13.x and 14.x consumer resolves glob 15: GHSA-c239-qjhw-c3qg (LOW,
+  # upstream-only, <=15.0.19) has no 13.x or 14.x fix, and the consumers' declared ranges
+  # (^14.0.0, ~14.0.0, 14.0.7) exclude 15, so these overrides are what move them.
+  'glob@13': '>=15.0.20 <16'
+  'glob@14': '>=15.0.20 <16'
+  # 11.0.31 clears upstream-only GHSA-j45f-28x4-x885 (LOW, <=11.0.30): an unclosed-bracket
+  # pattern compiles in quadratic time (DoS). minimatch@3 (glob@7, dev) is outside the
+  # range, so the selector is scoped to 11.x.
+  'minimatch@11': '>=11.0.31 <12'
   #
   # No advisory is currently left without a clearing override.
 
