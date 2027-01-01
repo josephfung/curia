@@ -82,9 +82,11 @@ updates:
 
   # workspace-mcp's Python dependency tree: the hash-pinned lockfile
   # scripts/workspace-mcp/requirements.txt, compiled by `uv pip compile` from
-  # requirements.in (#2657). The `uv` ecosystem recompiles it with the options in its
-  # header, upgrading only the one package (`-P`), so a CVE fix moves that package
-  # alone. Security updates only: open-pull-requests-limit 0 turns off version updates,
+  # requirements.in (#2657). Security PRs for it do not come through this entry's `uv`
+  # updater: the first one (#3033) ran the `pip` updater, whose pip-compile rewrites the
+  # lock without --universal and fails config.workspace-mcp-pin.test.ts. Replace such a PR
+  # with a hand recompile: docs/dev/google-drive.md ("Security fixes").
+  # Security updates only: open-pull-requests-limit 0 turns off version updates,
   # which would otherwise move the tree weekly and bring in majors workspace-mcp never
   # tested (its dependencies are all open-ended). Security updates have their own limit
   # and bypass the cooldown. To move the tree on purpose, see docs/dev/google-drive.md

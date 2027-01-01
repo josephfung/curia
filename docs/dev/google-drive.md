@@ -288,17 +288,27 @@ workspace-mcp and its whole dependency tree are pinned in two files in
 workspace-mcp declares every dependency open-ended (`>=`), so without the lockfile
 each rebuild would pick up whatever PyPI has that day, new majors included.
 
-**Security fixes arrive as Dependabot PRs.** `.github/dependabot.yml` watches this
-directory with the `uv` ecosystem, for security updates only. A PR for a vulnerable
-package recompiles the lockfile with just that package upgraded (`uv pip compile -P
-<package>`), and the dependabot merge agent handles it like any other bump. No
+**Security fixes start as Dependabot PRs, but need a recompile by hand.** Dependabot
+opens a PR for a vulnerable package. `.github/dependabot.yml` configures the `uv`
+ecosystem here, but the first security PR (#3033) ran the `pip` updater instead. Its
+`pip-compile` adds extras (`pyjwt[crypto]==`) and drops the platform markers, so
+`tests/unit/config.workspace-mcp-pin.test.ts` fails. Don't merge that PR or loosen the
+test. Open a replacement that upgrades just that package:
+
+```sh
+cd scripts/workspace-mcp
+uv pip compile --universal --python-version 3.13 --generate-hashes \
+  -P <package>==<fixed version> requirements.in -o requirements.txt
+```
+
+The diff should show only that package, plus any dependency it forces to move. No
 version updates are opened: the tree moves only for a CVE or a deliberate bump.
 
 **To bump workspace-mcp itself,** or to refresh the whole tree on purpose:
 
 1. Change the version in `requirements.in`.
 2. Recompile from inside the directory, so the header records the command
-   Dependabot replays:
+   without a path:
 
    ```sh
    cd scripts/workspace-mcp
