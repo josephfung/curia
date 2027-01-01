@@ -70,8 +70,12 @@ describe('quoteItemsToReview (#2474 PR 2)', () => {
 });
 
 describe('a value hidden in a quoted end-tag attribute of the thread message', () => {
-  it('is not proof the recipients saw it', () => {
-    const hidden = msg({ body: '<p>Does Friday work?</p><script>x</script a=">416-555-0123">' });
+  it.each([
+    '<script>x</script a=">416-555-0123">',
+    '<script>x</script a"=">416-555-0123">',
+    "<script>x</script a'='>416-555-0123'>",
+  ])('is not proof the recipients saw it (%s)', (end) => {
+    const hidden = msg({ body: `<p>Does Friday work?</p>${end}` });
     const quote = `${HEADER}<blockquote><p>Does Friday work?</p><!-- 416-555-0123 --></blockquote>`;
     expect(quoteItemsToReview(found(quote, ['416-555-0123']), quote, [threadMessageProof(hidden, PRINCIPAL)], ['dana@example.org'])).toHaveLength(1);
   });

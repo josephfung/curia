@@ -77,6 +77,9 @@ describe('htmlToText', () => {
     ['script', '<script>x</script a=">secret">'],
     ['script, single quotes', "<script>x</script a='>secret'>"],
     ['non-script tag', '<p>x</p a=">secret">'],
+    ['quote mark in the attribute name', '<script>x</script a"=">secret">'],
+    ['single quote in the attribute name', "<script>x</script a'='>secret'>"],
+    ['quote mark in the attribute name, non-script tag', `<p>x</p a"=">secret">`],
   ])('keeps text hidden in a quoted end-tag attribute out of the output (%s)', (_name, end) => {
     expect(htmlToText(`<p>Safe</p>${end}<p>After</p>`)).not.toContain('secret');
     expect(htmlToText(`<p>Safe</p>${end}<p>After</p>`)).toContain('After');

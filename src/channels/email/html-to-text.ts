@@ -63,9 +63,10 @@ export function htmlToText(html: string | undefined | null): string {
   // attributes are dropped, and a quoted attribute value may hold `>`. The parser stops at the
   // first `>`, so `</script x=">secret">` would show `secret` as visible text, and the quote
   // proof (quote-proof.ts) would then treat it as text the recipients saw. An unterminated
-  // quote swallows the rest of the input, as in a browser (fail closed).
+  // quote swallows the rest of the input, as in a browser (fail closed). A quote opens a value
+  // only after `=`; before it, as in `a"=">x">`, it is a name character.
   const normalized = html.replace(
-    /<\/([a-zA-Z][a-zA-Z0-9]*)(?:[\s/](?:[^>"']|"[^"]*(?:"|$)|'[^']*(?:'|$))*)?(?:>|$)/g,
+    /<\/([a-zA-Z][a-zA-Z0-9]*)(?:[\s/](?:[^>=]|=\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*))*)?(?:>|$)/g,
     '</$1>',
   );
 
