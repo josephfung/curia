@@ -59,7 +59,7 @@ const RAW_TEXT = new Set(['script', 'style', 'title', 'textarea', 'xmp', 'iframe
  * end of the input, as in a browser), start tags and raw text pass through unchanged, and
  * every end tag is reduced to `</name>`.
  */
-function normalizeEndTags(html: string): string {
+export function normalizeEndTags(html: string): string {
   let out = '';
   let i = 0;
   while (i < html.length) {

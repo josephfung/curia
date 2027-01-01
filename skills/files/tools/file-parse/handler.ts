@@ -24,6 +24,7 @@ import { resolveTempFileUrl } from '../../../_shared/temp-file-url.js';
 const require = createRequire(import.meta.url);
 const { PDFParse } = require('pdf-parse') as typeof import('pdf-parse');
 const { parse, NodeType } = require('node-html-parser') as typeof import('node-html-parser');
+import { normalizeEndTags } from '../../../../src/channels/email/html-to-text.js';
 import { parseCsv } from './csv.js';
 import { getExtractionPrompt, type ExtractAs } from './prompts.js';
 
@@ -544,9 +545,9 @@ function buildPlainText(node: Node, buf: string[]): void {
  * model the spec's exception for `<!--` then `<script` inside a script.)
  */
 function stripHtmlTags(html: string): string {
-  // Normalize end tags with trailing whitespace (e.g. </script >), which the HTML spec allows.
-  // End tags with attributes are left to the parser, which ends the element there too.
-  const normalized = html.replace(/<\/([a-zA-Z][a-zA-Z0-9]*)\s+>/g, '</$1>');
+  // Reduce every end tag to `</name>` as a browser reads it (whitespace, attributes, a quoted
+  // `>` in a value), so `</script a=">x">` does not leak `x">`. Same helper as the email path.
+  const normalized = normalizeEndTags(html);
 
   const root = parse(normalized, { comment: false });
   const buf: string[] = [];

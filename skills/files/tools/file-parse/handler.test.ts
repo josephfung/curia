@@ -304,6 +304,22 @@ describe('FileParseHandler', () => {
       expect(result).toMatchObject({ success: true, data: { raw_text: 'Safe "; alert(1);' } });
     });
 
+    it.each([
+      ['a quoted > in an end-tag attribute', '<p>Safe</p><script>x()</script a=">secret">after'],
+      ['an unterminated quote in an end tag', '<p>Safe</p><script>x()</script a=">secret'],
+    ])('does not leak text hidden by %s', async (_name, payload) => {
+      const handler = new FileParseHandler();
+      const result = await handler.execute(makeCtx({
+        content_base64: Buffer.from(payload).toString('base64'),
+        mime_type: 'text/html',
+        extract_as: 'raw',
+      }, makeInfraLlm('{}')));
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect((result.data as { raw_text: string }).raw_text).not.toContain('secret');
+      }
+    });
+
     it('does not double-decode &amp;lt; into a literal < in HTML text', async () => {
       const html = '<p>Entity: &amp;lt;</p>';
       const content = Buffer.from(html).toString('base64');
