@@ -557,7 +557,8 @@ export class BrowserService {
         // Counted against the cap until the close lands, so an abandoned open cannot free its
         // slot while its context is still open.
         const pending = this.countTeardown(cleanup);
-        if (!opts.signal?.aborted) await pending;
+        // Waiting through the signal also covers an abort that arrives while the close is pending.
+        await this.untilAborted(pending, opts.signal).catch(() => undefined);
       }
       throw err;
     }

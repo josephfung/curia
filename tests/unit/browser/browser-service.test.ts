@@ -413,6 +413,32 @@ describe('BrowserService (unit — mocked browser)', () => {
       await svc.stop();
     });
 
+    it('returns at once when the abort arrives while a cleanup close is pending, keeping the slot counted', async () => {
+      const svc = await capped(1);
+      let finishClose!: () => void;
+      const failingContext = {
+        newPage: vi.fn(() => Promise.reject(new Error('target closed'))),
+        close: vi.fn(() => new Promise<void>((r) => { finishClose = r; })),
+      };
+      mockBrowser.newContext.mockResolvedValueOnce(failingContext);
+      const controller = new AbortController();
+
+      const pending = svc.getOrCreateSession(undefined, { incognito: true, signal: controller.signal });
+      const settled = vi.fn();
+      void pending.catch(settled);
+      await new Promise((r) => setTimeout(r, 10));
+      expect(failingContext.close).toHaveBeenCalled();
+      expect(settled).not.toHaveBeenCalled(); // still waiting on the close
+      controller.abort(new Error('tool timeout'));
+      await expect(pending).rejects.toThrow('target closed');
+      await expect(svc.getOrCreateSession(undefined)).rejects.toThrow(/browser sessions have a call in progress/); // context still closing
+
+      finishClose();
+      await new Promise((r) => setTimeout(r, 10));
+      await expect(svc.getOrCreateSession(undefined)).resolves.toBeDefined();
+      await svc.stop();
+    });
+
     it('keeps the slot counted while a context that arrived late is still closing', async () => {
       const svc = await capped(1);
       let finishClose!: () => void;
