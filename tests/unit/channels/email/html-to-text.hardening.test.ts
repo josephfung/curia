@@ -62,30 +62,55 @@ describe('htmlToText', () => {
     expect(result).not.toContain('D');       // inner script content is removed
   });
 
-  // ── Security: js/bad-tag-filter (CodeQL #41) ─────────────────────────────────
-  // Regex-based script/style stripping can be bypassed when the script body
-  // contains a string literal that looks like a closing tag with attributes.
-  // The non-greedy [\s\S]*? matches the FIRST occurrence of </script[^>]*>,
-  // which is the fake one inside the string — not the real end of the block.
-  // The outer </script> is then left in the document and stripped only as a
-  // generic tag, while the content between the two candidates leaks through.
-  //
-  // Example: <script>var x = "</script type=text>"; alert(1);</script>
-  //   regex match: <script>var x = "</script type=text>
-  //   residual:    "; alert(1);</script>  ← content between fake/real close
-  //   generic strip removes </script> → "; alert(1);"   ← BYPASS SUCCEEDED
+  // ── Script end tags with attributes (CodeQL js/bad-tag-filter #41) ───────────
+  // Per the HTML spec, `</script` followed by whitespace, `/` or `>` ends the
+  // script, even with attributes and even inside a JS string literal. What follows
+  // is ordinary page text that a browser shows, so it is kept as inert plain text.
   // ─────────────────────────────────────────────────────────────────────────────
 
-  it('strips <script> block whose body contains a fake closing tag with attributes', () => {
-    // The regex uses non-greedy matching, so </script type=text> inside the
-    // script body terminates the match prematurely, leaking " alert(1);" into
-    // the output. A proper HTML parser follows the spec: only </script> (no
-    // attributes) ends a script block.
+  it('ends a <script> block at a closing tag with attributes and keeps the text after it', () => {
     const payload = '<p>Safe</p><script>var x = "</script type=text>"; alert(1);</script><p>After</p>';
-    const result = htmlToText(payload);
-    expect(result).not.toContain('alert(1)');
+    expect(htmlToText(payload)).toBe('Safe\n"; alert(1);After');
+  });
+
+  it.each([
+    ['script', '<script>x</script a=">secret">'],
+    ['script, single quotes', "<script>x</script a='>secret'>"],
+    ['non-script tag', '<p>x</p a=">secret">'],
+    ['quote mark in the attribute name', '<script>x</script a"=">secret">'],
+    ['single quote in the attribute name', "<script>x</script a'='>secret'>"],
+    ['quote mark in the attribute name, non-script tag', `<p>x</p a"=">secret">`],
+    ['attribute name starting with =', '<p>x</p =a=">secret">'],
+    ['attribute name starting with =, script', '<script>x</script =a=">secret">'],
+    ['attribute name starting with =, after another attribute', '<p>x</p b=1 =a=">secret">'],
+    ['<!-- in a start-tag attribute value', '<p title="<!--">x</p></p a=">secret">'],
+    ['<!-- in script text', '<script>var s="<!--";</script a=">secret">'],
+    ['<!-- in style text', '<style>a{content:"<!--"}</style a=">secret">'],
+    ['<!-- in title text', '<title><!--</title a=">secret">'],
+    ['abrupt empty comment <!-->', '<!--></p a=">secret">'],
+    ['abrupt empty comment <!--->', '<!---></p a=">secret">'],
+    ['comment closed by --!>', '<!-- x --!></p a=">secret">'],
+  ])('keeps text hidden in a quoted end-tag attribute out of the output (%s)', (_name, end) => {
+    expect(htmlToText(`<p>Safe</p>${end}<p>After</p>`)).not.toContain('secret');
+    expect(htmlToText(`<p>Safe</p>${end}<p>After</p>`)).toContain('After');
+  });
+
+  it('hides everything after an unterminated comment, as a browser does', () => {
+    expect(htmlToText('<p>Safe</p><!-- </p a=">secret">')).toBe('Safe');
+    expect(htmlToText('<p>Safe</p><!-- </p a=">secret"><p>After</p>')).toBe('Safe');
+  });
+
+  it('drops the rest of the input after an end tag with an unterminated quote', () => {
+    const result = htmlToText('<p>Safe</p></p a="><p>secret</p>');
     expect(result).toContain('Safe');
-    expect(result).toContain('After');
+    expect(result).not.toContain('secret');
+  });
+
+  it.each([
+    ['an unmatched double quote', '<!-- </p a=" -->'],
+    ['an unmatched single quote', "<!-- </script a=' -->"],
+  ])('keeps the visible text after a comment holding an end-tag fragment with %s', (_name, comment) => {
+    expect(htmlToText(`<p>Before</p>${comment}<p>After</p>`)).toBe('Before\nAfter');
   });
 
   it('converts <br> to newlines', () => {

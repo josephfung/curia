@@ -289,10 +289,10 @@ describe('FileParseHandler', () => {
       }
     });
 
-    it('strips <script> block whose body contains a fake closing tag with attributes', async () => {
-      // See CodeQL alert js/bad-tag-filter (#40). The regex non-greedy match
-      // terminates at the first </script[^>]*> it encounters, which may be a
-      // fake one embedded in a string literal, leaking the subsequent content.
+    it('ends a <script> block at a closing tag with attributes and keeps the text after it', async () => {
+      // CodeQL js/bad-tag-filter (#40). Per the HTML spec, `</script` followed by whitespace,
+      // `/` or `>` ends the script, even inside a JS string literal. What follows is ordinary
+      // page text that a browser shows, so it is kept as inert plain text.
       const payload = '<p>Safe</p><script>var x = "</script type=text>"; alert(1);</script>';
       const content = Buffer.from(payload).toString('base64');
       const handler = new FileParseHandler();
@@ -301,11 +301,22 @@ describe('FileParseHandler', () => {
         mime_type: 'text/html',
         extract_as: 'raw',
       }, makeInfraLlm('{}')));
+      expect(result).toMatchObject({ success: true, data: { raw_text: 'Safe "; alert(1);' } });
+    });
+
+    it.each([
+      ['a quoted > in an end-tag attribute', '<p>Safe</p><script>x()</script a=">secret">after'],
+      ['an unterminated quote in an end tag', '<p>Safe</p><script>x()</script a=">secret'],
+    ])('does not leak text hidden by %s', async (_name, payload) => {
+      const handler = new FileParseHandler();
+      const result = await handler.execute(makeCtx({
+        content_base64: Buffer.from(payload).toString('base64'),
+        mime_type: 'text/html',
+        extract_as: 'raw',
+      }, makeInfraLlm('{}')));
       expect(result.success).toBe(true);
       if (result.success) {
-        const data = result.data as { raw_text: string };
-        expect(data.raw_text).not.toContain('alert(1)');
-        expect(data.raw_text).toContain('Safe');
+        expect((result.data as { raw_text: string }).raw_text).not.toContain('secret');
       }
     });
 

@@ -24,6 +24,7 @@ import { resolveTempFileUrl } from '../../../_shared/temp-file-url.js';
 const require = createRequire(import.meta.url);
 const { PDFParse } = require('pdf-parse') as typeof import('pdf-parse');
 const { parse, NodeType } = require('node-html-parser') as typeof import('node-html-parser');
+import { normalizeEndTags } from '../../../../src/channels/email/html-to-text.js';
 import { parseCsv } from './csv.js';
 import { getExtractionPrompt, type ExtractAs } from './prompts.js';
 
@@ -538,15 +539,15 @@ function buildPlainText(node: Node, buf: string[]): void {
  *
  * Uses a proper HTML parser (node-html-parser) to remove <script> and <style>
  * blocks, eliminating the regex-based tag-filtering bypass described in CodeQL
- * rule js/bad-tag-filter. The parser correctly handles cases where the script
- * body contains string literals that look like closing tags.
+ * rule js/bad-tag-filter. As in the HTML spec, a script ends at the first
+ * `</script` followed by whitespace, `/` or `>`, even inside a JS string literal.
+ * Text after that point is visible page text, so it is kept. (The parser does not
+ * model the spec's exception for `<!--` then `<script` inside a script.)
  */
 function stripHtmlTags(html: string): string {
-  // Normalize end tags with trailing whitespace only (e.g. </script >).
-  // The HTML spec allows whitespace padding; node-html-parser requires `>` to follow immediately.
-  // Only \s+ (not [^>]+) so fake closing tags like </script type=text> inside string literals
-  // are left intact and not converted into real closing tags by this pass.
-  const normalized = html.replace(/<\/([a-zA-Z][a-zA-Z0-9]*)\s+>/g, '</$1>');
+  // Reduce every end tag to `</name>` as a browser reads it (whitespace, attributes, a quoted
+  // `>` in a value), so `</script a=">x">` does not leak `x">`. Same helper as the email path.
+  const normalized = normalizeEndTags(html);
 
   const root = parse(normalized, { comment: false });
   const buf: string[] = [];
