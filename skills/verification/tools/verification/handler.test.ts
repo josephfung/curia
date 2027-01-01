@@ -80,10 +80,12 @@ function makeBrowser(
   const mainFrame = fakeFrame(url, mainSignals);
   const page = { url: () => url, mainFrame: () => mainFrame, frames: () => [mainFrame, ...childFrames] };
   const session = { page, keepWarm: false };
+  const release = vi.fn();
   const service = {
     getSession: vi.fn((id: string) => (id === SESSION ? session : undefined)),
+    getOrCreateSession: vi.fn(async (id: string) => ({ sessionId: id, session, release })),
   };
-  return { service, session };
+  return { service, session, release };
 }
 
 function makeCtx(
@@ -289,6 +291,57 @@ describe('verification tool', () => {
     expect(result.success).toBe(false);
     if (result.success) return;
     expect(result.error).toMatch(/session is gone|no longer exists|expired/i);
+    expect(runtime.open).not.toHaveBeenCalled();
+  });
+
+  it('open holds the session for the whole open and releases it on success, failure and a thrown open', async () => {
+    const holdDuringOpen: number[] = [];
+    const browser = makeBrowser();
+    const runtime = makeRuntime({
+      open: vi.fn(async () => {
+        holdDuringOpen.push(browser.release.mock.calls.length);
+        throw new Error('db down');
+      }),
+    } as Partial<VerificationRuntime>);
+    const result = await new VerificationToolHandler().execute(
+      makeCtx({ action: 'open', delivery: 'email', site: 'aircanada.com', browser_session_id: SESSION }, runtime, browser),
+    );
+    expect(result.success).toBe(false);
+    expect(browser.service.getOrCreateSession).toHaveBeenCalledWith(SESSION);
+    expect(holdDuringOpen).toEqual([0]);
+    expect(browser.release).toHaveBeenCalledTimes(1);
+
+    const okBrowser = makeBrowser();
+    await new VerificationToolHandler().execute(
+      makeCtx({ action: 'open', delivery: 'email', site: 'aircanada.com', browser_session_id: SESSION }, makeRuntime(), okBrowser),
+    );
+    expect(okBrowser.release).toHaveBeenCalledTimes(1);
+  });
+
+  it('open releases the hold and reports the session gone when it expired between the look and the hold', async () => {
+    const browser = makeBrowser();
+    const replacement = { page: browser.session.page, keepWarm: false };
+    browser.service.getOrCreateSession.mockResolvedValue({ sessionId: 'fresh', session: replacement, release: browser.release });
+    const runtime = makeRuntime();
+    const result = await new VerificationToolHandler().execute(
+      makeCtx({ action: 'open', delivery: 'email', site: 'aircanada.com', browser_session_id: SESSION }, runtime, browser),
+    );
+    expect(result.success).toBe(false);
+    if (result.success) return;
+    expect(result.error).toMatch(/is gone/);
+    expect(runtime.open).not.toHaveBeenCalled();
+    expect(browser.release).toHaveBeenCalledTimes(1);
+    expect(replacement.keepWarm).toBe(false);
+  });
+
+  it('open returns an error result when the browser cannot hold the session', async () => {
+    const browser = makeBrowser();
+    browser.service.getOrCreateSession.mockRejectedValue(new Error('browser is not running'));
+    const runtime = makeRuntime();
+    const result = await new VerificationToolHandler().execute(
+      makeCtx({ action: 'open', delivery: 'email', site: 'aircanada.com', browser_session_id: SESSION }, runtime, browser),
+    );
+    expect(result.success).toBe(false);
     expect(runtime.open).not.toHaveBeenCalled();
   });
 
