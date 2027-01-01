@@ -80,6 +80,9 @@ describe('htmlToText', () => {
     ['quote mark in the attribute name', '<script>x</script a"=">secret">'],
     ['single quote in the attribute name', "<script>x</script a'='>secret'>"],
     ['quote mark in the attribute name, non-script tag', `<p>x</p a"=">secret">`],
+    ['attribute name starting with =', '<p>x</p =a=">secret">'],
+    ['attribute name starting with =, script', '<script>x</script =a=">secret">'],
+    ['attribute name starting with =, after another attribute', '<p>x</p b=1 =a=">secret">'],
   ])('keeps text hidden in a quoted end-tag attribute out of the output (%s)', (_name, end) => {
     expect(htmlToText(`<p>Safe</p>${end}<p>After</p>`)).not.toContain('secret');
     expect(htmlToText(`<p>Safe</p>${end}<p>After</p>`)).toContain('After');
@@ -89,6 +92,13 @@ describe('htmlToText', () => {
     const result = htmlToText('<p>Safe</p></p a="><p>secret</p>');
     expect(result).toContain('Safe');
     expect(result).not.toContain('secret');
+  });
+
+  it.each([
+    ['an unmatched double quote', '<!-- </p a=" -->'],
+    ['an unmatched single quote', "<!-- </script a=' -->"],
+  ])('keeps the visible text after a comment holding an end-tag fragment with %s', (_name, comment) => {
+    expect(htmlToText(`<p>Before</p>${comment}<p>After</p>`)).toBe('Before\nAfter');
   });
 
   it('converts <br> to newlines', () => {

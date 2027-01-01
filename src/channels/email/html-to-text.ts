@@ -64,10 +64,12 @@ export function htmlToText(html: string | undefined | null): string {
   // first `>`, so `</script x=">secret">` would show `secret` as visible text, and the quote
   // proof (quote-proof.ts) would then treat it as text the recipients saw. An unterminated
   // quote swallows the rest of the input, as in a browser (fail closed). A quote opens a value
-  // only after `=`; before it, as in `a"=">x">`, it is a name character.
+  // only after `=`; before it, as in `a"=">x">`, it is a name character. An `=` that starts a
+  // name, as in `=a=">x">`, is a name character too. Comments are matched first and kept
+  // as they are, so an end-tag fragment inside one cannot swallow the `-->` after it.
   const normalized = html.replace(
-    /<\/([a-zA-Z][a-zA-Z0-9]*)(?:[\s/](?:[^>=]|=\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*))*)?(?:>|$)/g,
-    '</$1>',
+    /<!--[\s\S]*?(?:-->|$)|<\/([a-zA-Z][a-zA-Z0-9]*)(?:[\s/]+=?[^\s/>=]*(?:\s*=\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*))?)*(?:>|$)/g,
+    (match, name: string | undefined) => (name === undefined ? match : `</${name}>`),
   );
 
   const root = parse(normalized, { comment: false });
