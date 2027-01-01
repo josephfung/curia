@@ -59,10 +59,15 @@ function buildText(node: Node, buf: string[]): void {
 export function htmlToText(html: string | undefined | null): string {
   if (!html) return '';
 
-  // Normalize end tags that have trailing whitespace before the closing `>`
-  // (</script >), which the HTML spec allows. End tags with attributes are left
-  // to the parser, which ends the element there too.
-  const normalized = html.replace(/<\/([a-zA-Z][a-zA-Z0-9]*)\s+>/g, '</$1>');
+  // Reduce every end tag to `</name>` the way a browser reads it: whitespace padding and
+  // attributes are dropped, and a quoted attribute value may hold `>`. The parser stops at the
+  // first `>`, so `</script x=">secret">` would show `secret` as visible text, and the quote
+  // proof (quote-proof.ts) would then treat it as text the recipients saw. An unterminated
+  // quote swallows the rest of the input, as in a browser (fail closed).
+  const normalized = html.replace(
+    /<\/([a-zA-Z][a-zA-Z0-9]*)(?:[\s/](?:[^>"']|"[^"]*(?:"|$)|'[^']*(?:'|$))*)?(?:>|$)/g,
+    '</$1>',
+  );
 
   const root = parse(normalized, { comment: false });
   const buf: string[] = [];

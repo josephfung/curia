@@ -73,6 +73,21 @@ describe('htmlToText', () => {
     expect(htmlToText(payload)).toBe('Safe\n"; alert(1);After');
   });
 
+  it.each([
+    ['script', '<script>x</script a=">secret">'],
+    ['script, single quotes', "<script>x</script a='>secret'>"],
+    ['non-script tag', '<p>x</p a=">secret">'],
+  ])('keeps text hidden in a quoted end-tag attribute out of the output (%s)', (_name, end) => {
+    expect(htmlToText(`<p>Safe</p>${end}<p>After</p>`)).not.toContain('secret');
+    expect(htmlToText(`<p>Safe</p>${end}<p>After</p>`)).toContain('After');
+  });
+
+  it('drops the rest of the input after an end tag with an unterminated quote', () => {
+    const result = htmlToText('<p>Safe</p></p a="><p>secret</p>');
+    expect(result).toContain('Safe');
+    expect(result).not.toContain('secret');
+  });
+
   it('converts <br> to newlines', () => {
     expect(htmlToText('Line1<br>Line2<br/>Line3')).toBe('Line1\nLine2\nLine3');
   });
