@@ -3,7 +3,7 @@ name: workspace-mcp lock
 # Build the image on any PR that changes the workspace-mcp lockfile (#2657).
 #
 # No other PR check builds the image: CI runs the unit tests, which only read the
-# lockfile, and Trivy builds only on pushes to main. So without this, a Dependabot `uv`
+# lockfile, and Trivy builds only on pushes to main. So without this, a Dependabot
 # bump (or a hand edit) would merge first and break its install or import check on main.
 # The Dockerfile's workspace-mcp step installs the lock with every hash checked, then
 # imports main and each allowlisted service's module, so a green build here means the

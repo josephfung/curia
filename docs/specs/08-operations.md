@@ -460,7 +460,7 @@ Automated security scanning runs on every pull request and on a weekly schedule:
 - **Least-privilege `GITHUB_TOKEN`** — token permissions are scoped at the job level rather than granted broadly at the workflow level.
 - **SHA-pinned Docker base images** — base images in the Dockerfile are pinned by SHA-256 digest, and the `docker` ecosystem is enabled in Dependabot so digest bumps are proposed automatically.
 - **Grouped Dependabot PRs** — npm minor and patch bumps arrive as one production PR and one dev PR a week (majors stay separate, and `patchright` keeps its own PR), after a 7-day cooldown that security updates skip. The main ruleset makes each PR rebase and pass CI before merge, so one group costs one CI cycle.
-- **Hash-locked workspace-mcp** — the Google Workspace MCP server's Python dependencies are a `uv` lockfile with hashes (`scripts/workspace-mcp/`), installed with every hash checked. Dependabot's `uv` ecosystem proposes CVE fixes, and `workspace-mcp-lock.yml` builds the image on any PR that changes the lock (#2657).
+- **Hash-locked workspace-mcp** — the Google Workspace MCP server's Python dependencies are a `uv` lockfile with hashes (`scripts/workspace-mcp/`), installed with every hash checked. Dependabot flags CVE fixes, which are recompiled by hand with `uv` (`docs/dev/google-drive.md`), and `workspace-mcp-lock.yml` builds the image on any PR that changes the lock (#2657).
 
 ### Branch Protection
 
