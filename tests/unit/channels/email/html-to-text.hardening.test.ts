@@ -83,9 +83,21 @@ describe('htmlToText', () => {
     ['attribute name starting with =', '<p>x</p =a=">secret">'],
     ['attribute name starting with =, script', '<script>x</script =a=">secret">'],
     ['attribute name starting with =, after another attribute', '<p>x</p b=1 =a=">secret">'],
+    ['<!-- in a start-tag attribute value', '<p title="<!--">x</p></p a=">secret">'],
+    ['<!-- in script text', '<script>var s="<!--";</script a=">secret">'],
+    ['<!-- in style text', '<style>a{content:"<!--"}</style a=">secret">'],
+    ['<!-- in title text', '<title><!--</title a=">secret">'],
+    ['abrupt empty comment <!-->', '<!--></p a=">secret">'],
+    ['abrupt empty comment <!--->', '<!---></p a=">secret">'],
+    ['comment closed by --!>', '<!-- x --!></p a=">secret">'],
   ])('keeps text hidden in a quoted end-tag attribute out of the output (%s)', (_name, end) => {
     expect(htmlToText(`<p>Safe</p>${end}<p>After</p>`)).not.toContain('secret');
     expect(htmlToText(`<p>Safe</p>${end}<p>After</p>`)).toContain('After');
+  });
+
+  it('hides everything after an unterminated comment, as a browser does', () => {
+    expect(htmlToText('<p>Safe</p><!-- </p a=">secret">')).toBe('Safe');
+    expect(htmlToText('<p>Safe</p><!-- </p a=">secret"><p>After</p>')).toBe('Safe');
   });
 
   it('drops the rest of the input after an end tag with an unterminated quote', () => {

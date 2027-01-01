@@ -46,6 +46,70 @@ function buildText(node: Node, buf: string[]): void {
   if (BLOCK_ELEMENTS.has(tag)) buf.push('\n');
 }
 
+const ATTRS = String.raw`(?:[\s/]+=?[^\s/>=]*(?:\s*=\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*))?)*(?:>|$)`;
+const END_TAG = new RegExp(String.raw`<\/([a-zA-Z][a-zA-Z0-9]*)` + ATTRS, 'y');
+const START_TAG = new RegExp(String.raw`<([a-zA-Z][^\s/>]*)` + ATTRS, 'y');
+const COMMENT_END = /-->|--!>/g;
+// Elements whose content a browser reads as raw text up to the matching end tag.
+const RAW_TEXT = new Set(['script', 'style', 'title', 'textarea', 'xmp', 'iframe', 'noembed', 'noframes']);
+
+/**
+ * Tokenize as a browser does, just enough to tell where a comment, start tag, raw-text
+ * element or end tag really begins: comments are dropped (an unterminated one runs to the
+ * end of the input, as in a browser), start tags and raw text pass through unchanged, and
+ * every end tag is reduced to `</name>`.
+ */
+function normalizeEndTags(html: string): string {
+  let out = '';
+  let i = 0;
+  while (i < html.length) {
+    const lt = html.indexOf('<', i);
+    if (lt === -1) { out += html.slice(i); break; }
+    out += html.slice(i, lt);
+    i = lt;
+
+    if (html.startsWith('<!--', i)) {
+      const body = i + 4;
+      if (html.startsWith('>', body)) { i = body + 1; continue; }
+      if (html.startsWith('->', body)) { i = body + 2; continue; }
+      COMMENT_END.lastIndex = body;
+      const m = COMMENT_END.exec(html);
+      if (!m) break; // unterminated: the rest is comment text, hidden
+      i = m.index + m[0].length;
+      continue;
+    }
+
+    END_TAG.lastIndex = i;
+    const end = END_TAG.exec(html);
+    if (end) {
+      out += `</${end[1]}>`;
+      i += end[0].length;
+      continue;
+    }
+
+    START_TAG.lastIndex = i;
+    const start = START_TAG.exec(html);
+    if (start) {
+      out += start[0];
+      i += start[0].length;
+      const name = start[1]!.toLowerCase();
+      if (RAW_TEXT.has(name) && !start[0].endsWith('/>')) {
+        const close = new RegExp(`</${name}(?=[\\s/>]|$)`, 'i');
+        const rest = html.slice(i);
+        const c = close.exec(rest);
+        const len = c ? c.index : rest.length;
+        out += rest.slice(0, len);
+        i += len;
+      }
+      continue;
+    }
+
+    out += '<';
+    i += 1;
+  }
+  return out;
+}
+
 /**
  * Convert HTML email body to plain text for LLM consumption.
  *
@@ -65,12 +129,9 @@ export function htmlToText(html: string | undefined | null): string {
   // proof (quote-proof.ts) would then treat it as text the recipients saw. An unterminated
   // quote swallows the rest of the input, as in a browser (fail closed). A quote opens a value
   // only after `=`; before it, as in `a"=">x">`, it is a name character. An `=` that starts a
-  // name, as in `=a=">x">`, is a name character too. Comments are matched first and kept
-  // as they are, so an end-tag fragment inside one cannot swallow the `-->` after it.
-  const normalized = html.replace(
-    /<!--[\s\S]*?(?:-->|$)|<\/([a-zA-Z][a-zA-Z0-9]*)(?:[\s/]+=?[^\s/>=]*(?:\s*=\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*))?)*(?:>|$)/g,
-    (match, name: string | undefined) => (name === undefined ? match : `</${name}>`),
-  );
+  // name, as in `=a=">x">`, is a name character too. Comments are found by tokenizing (see
+  // normalizeEndTags), so a `<!--` inside an attribute value or script text is not one.
+  const normalized = normalizeEndTags(html);
 
   const root = parse(normalized, { comment: false });
   const buf: string[] = [];
