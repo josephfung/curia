@@ -517,6 +517,19 @@ describe('BrowserService (unit — mocked browser)', () => {
       expect(launchOptions(launch).args).not.toContain('--no-sandbox');
     });
 
+    it('drops the unsafe-swiftshader default on the channel and the bundled fallback', async () => {
+      const launch = vi.spyOn(chromium, 'launchPersistentContext')
+        .mockRejectedValueOnce(new Error('Chromium distribution \'chrome\' is not found'))
+        .mockResolvedValueOnce(makeMockContext(makeMockPage(), makeMockBrowser()) as never);
+      const svc = new BrowserService({ logger, profileDir, channel: 'chrome' });
+      await svc.start();
+      for (const call of [0, 1]) {
+        const opts = launch.mock.calls[call]![1] as { ignoreDefaultArgs?: string[] };
+        expect(opts.ignoreDefaultArgs).toContain('--enable-unsafe-swiftshader');
+      }
+      await svc.stop();
+    });
+
     it('sandboxes the configured channel and passes no --no-sandbox', async () => {
       const launch = vi.spyOn(chromium, 'launchPersistentContext')
         .mockResolvedValue(makeMockContext(makeMockPage(), makeMockBrowser()) as never);
