@@ -152,28 +152,27 @@ socat "TCP-LISTEN:${DEVTOOLS_PORT},fork,reuseaddr" "EXEC:$0 --devtools-gate" &
 LANG="${locale//-/_}.UTF-8" /ms-playwright/chrome \
   --disable-field-trial-config \
   --disable-background-networking \
-  --disable-background-timer-throttling \
-  --disable-backgrounding-occluded-windows \
   --disable-breakpad \
   --no-default-browser-check \
   --disable-dev-shm-usage \
   --disable-edgeupdater \
-  --disable-features=AvoidUnnecessaryBeforeUnloadCheckSync,DestroyProfileOnBrowserClose,DialMediaRouteProvider,GlobalMediaControls,HttpsUpgrades,LensOverlay,PaintHolding,ThirdPartyStoragePartitioning,BlockOriginHeaderModificationOnRedirect,AvoidCorsURLLoaderRestartOnRedirect,Translate,AutoDeElevate,OptimizationHints,NetworkTimeServiceQuerying,AimEnabled,msForceBrowserSignIn,msEdgeUpdateLaunchServicesPreferredVersion \
-  --enable-features=CDPScreenshotNewSurface \
+  --disable-features=AvoidUnnecessaryBeforeUnloadCheckSync,DestroyProfileOnBrowserClose,HttpsUpgrades,HttpsFirstBalancedModeAutoEnable,LensOverlay,PaintHolding,SuppressFullscreenFromUnfocusedView,AvoidCorsURLLoaderRestartOnRedirect,TcpPortRandomizationWin,OptimizationHints,NetworkTimeServiceQuerying,AimEnabled,PreconnectToSearch,msForceBrowserSignIn,msEdgeUpdateLaunchServicesPreferredVersion \
+  --enable-features=CDPScreenshotNewSurface,SkipListAccountsWithoutGaiaCookies \
   --disable-hang-monitor \
   --disable-prompt-on-repost \
-  --disable-renderer-backgrounding \
   --disable-updater-scheduler \
-  --force-color-profile=srgb \
+  --optimization-guide-performance-class=8 \
   --no-first-run \
   --password-store=basic \
   --use-mock-keychain \
   --no-service-autorun \
-  --export-tagged-pdf \
   --disable-search-engine-choice-screen \
+  --enable-unsafe-swiftshader \
   --edge-skip-compat-layer-relaunch \
+  --disable-stack-profiler \
   --disable-infobars \
   --disable-sync \
+  --do-not-de-elevate \
   --disable-blink-features=AutomationControlled \
   "--window-size=${WINDOW}" \
   "--lang=${locale}" \

@@ -154,8 +154,8 @@ importers:
         specifier: ^7.71.0
         version: 7.71.0(@aws-sdk/credential-provider-node@3.972.102)(@smithy/hash-node@4.5.2)(@smithy/signature-v4@5.7.6)(google-auth-library@11.4.0)(undici@8.14.1)(ws@8.23.4)(zod@4.6.7)
       patchright:
-        specifier: 1.64.3
-        version: 1.64.3
+        specifier: 1.66.1
+        version: 1.66.1
       pdf-parse:
         specifier: ^2.4.5
         version: 2.4.5
@@ -4702,13 +4702,13 @@ packages:
   pascal-case@3.1.2:
     resolution: {integrity: sha512-uWlGT3YSnK9x3BQJaOdcZwrnV6hPpd8jFH1/ucpiLRPh/2zCVJKS19E4GvYHvaCcACn3foXZ0cLB9Wrx1KGe5g==}
 
-  patchright-core@1.64.3:
-    resolution: {integrity: sha512-AikBjQ6CcsEtk7pJGlZ7ITxIInVd0a8HWPtuGjx2Y0Ogb88sj1wqICiYFz4du6fbaLQStLNEnWCmYm5uODsEzQ==}
+  patchright-core@1.66.1:
+    resolution: {integrity: sha512-MctASId7AK5RxekrI0dWCl2GaAKYXbeAPPn4q/3vNU77BjRb5v+7jIXRXDit8mRHOPmTPuFmYqJDlQXSiFN0pg==}
     engines: {node: '>=20'}
     hasBin: true
 
-  patchright@1.64.3:
-    resolution: {integrity: sha512-DjdhKOHRMW2RcvCJJ4MW9B4Mn7dh4Tu5IAkeiYgmoMfVdG6w2klfNdw0Ci8F/jibp870EIfJhzyN14GN6jDVPg==}
+  patchright@1.66.1:
+    resolution: {integrity: sha512-co3Tl+5Axai0FT+Gx3MUqj6Tz3TSpoFkaUNTIjyeCA+Uia7YZQj0QoVZ8dSD54wZOjr71j48KFogOJ8QpA18iA==}
     engines: {node: '>=20'}
     hasBin: true
 
@@ -10651,11 +10651,11 @@ snapshots:
       no-case: 3.0.4
       tslib: 2.9.1
 
-  patchright-core@1.64.3: {}
+  patchright-core@1.66.1: {}
 
-  patchright@1.64.3:
+  patchright@1.66.1:
     dependencies:
-      patchright-core: 1.64.3
+      patchright-core: 1.66.1
 
   path-case@3.0.4:
     dependencies:

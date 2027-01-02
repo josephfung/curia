@@ -780,6 +780,10 @@ export class BrowserService {
       // unless this is true. Deliberately not configurable: an off switch is the first thing
       // tried when the sandbox fails to start, and the fix is the seccomp profile. (#2521)
       chromiumSandbox: true,
+      // Patchright 1.66 passes --enable-unsafe-swiftshader by default (software WebGL). An
+      // in-process browser has no container boundary or egress proxy, so leave that extra
+      // GPU-process surface off. The browser container opts in through its own entrypoint.
+      ignoreDefaultArgs: ['--enable-unsafe-swiftshader'],
       args: [
         // Patchright owns the navigator.webdriver / AutomationControlled surface, so we no
         // longer pass --disable-blink-features=AutomationControlled (stacking a flag it

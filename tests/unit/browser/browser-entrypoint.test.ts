@@ -20,37 +20,62 @@ const patchrightDir = realpathSync(join(repoRoot, 'node_modules/patchright'));
 const coreDir = dirname(createRequire(join(patchrightDir, 'package.json')).resolve('patchright-core/package.json'));
 const bundle = readFileSync(join(coreDir, 'lib/coreBundle.js'), 'utf8');
 
-/** The source text between `start` and the next `end`. */
-function slice(start: string, end: string): string {
-  const from = bundle.indexOf(start);
-  expect(from, `"${start}" not found in patchright-core — has the bundle layout changed?`).toBeGreaterThan(-1);
-  return bundle.slice(from, bundle.indexOf(end, from));
+/**
+ * The switches Patchright launches Chromium with. Its bundle doesn't export them, so this
+ * runs the block that builds them, which applies Patchright's own filters to the lists.
+ */
+function patchrightSwitches(): string[] {
+  const from = bundle.indexOf('disabledFeatures = [');
+  const list = bundle.indexOf('chromiumSwitches = (options) => [', from);
+  const end = '].filter(Boolean);';
+  const to = bundle.indexOf(end, list);
+  expect(Math.min(from, list, to), 'flag lists not found in patchright-core: has the bundle layout changed?').toBeGreaterThan(-1);
+  const source = bundle.slice(from, to + end.length);
+  const build = new Function('process', `let disabledFeatures, enabledFeatures, chromiumSwitches;\n${source}\nreturn chromiumSwitches();`);
+  return build({ env: {}, platform: 'linux' }) as string[];
 }
 
-/** Every string literal in a slice of the bundle. */
-function literals(source: string): string[] {
-  return [...source.matchAll(/"([^"\n]*)"/g)].map(m => m[1]!);
+/** Every flag the entrypoint launches Chrome with, unquoted. */
+function entrypointFlags(): string[] {
+  const command = /\/ms-playwright\/chrome \\\n([\s\S]*?)\n\s*about:blank &/.exec(entrypoint);
+  expect(command, 'Chrome launch command not found in browser-entrypoint.sh').not.toBeNull();
+  return command![1]!.split('\n').map(line => line.trim().replace(/ \\$/, '').replace(/^(["'])(.*)\1$/, '$2'));
+}
+
+// What the container adds on top of Patchright's switches.
+const CONTAINER_FLAGS = [
+  '--window-size',
+  '--lang',
+  '--accept-lang',
+  '--proxy-server',
+  '--proxy-bypass-list',
+  '--host-resolver-rules',
+  '--force-webrtc-ip-handling-policy',
+  '--user-data-dir',
+  '--remote-debugging-port',
+];
+
+const isFeatureList = (flag: string): boolean => /^--(?:enable|disable)-features=/.test(flag);
+
+/** The names in a --enable-features / --disable-features flag, sorted. */
+function features(flags: string[], name: string): string[] {
+  const matches = flags.filter(f => f.startsWith(`${name}=`));
+  // Chrome honours only the last of a repeated flag.
+  expect(matches, name).toHaveLength(1);
+  return matches[0]!.slice(name.length + 1).split(',').sort();
 }
 
 describe('browser-entrypoint.sh Chrome flags', () => {
-  it('passes every switch Patchright passes', () => {
-    const switches = literals(slice('chromiumSwitches = (options) => [', '].filter(Boolean)'))
-      .filter(s => s.startsWith('--'))
-      // Built from disabledFeatures (checked below) and from two conditional values.
-      .filter(s => !['--disable-features=', '--enable-features=CDPScreenshotNewSurface', '--disable-sync'].includes(s));
-    expect(switches.length).toBeGreaterThan(10);
-    for (const s of switches) expect(entrypoint, s).toContain(` ${s} \\`);
-    expect(entrypoint).toContain(' --enable-features=CDPScreenshotNewSurface \\');
-    expect(entrypoint).toContain(' --disable-sync \\');
+  it('passes the switches Patchright passes, and no others but its own', () => {
+    const expected = [...new Set(patchrightSwitches())].filter(f => !isFeatureList(f));
+    expect(expected.length).toBeGreaterThan(10);
+    const copied = entrypointFlags()
+      .filter(f => !isFeatureList(f) && !CONTAINER_FLAGS.includes(f.split('=')[0]!));
+    expect(copied.sort()).toEqual(expected.sort());
   });
 
-  it('disables the features Patchright disables', () => {
-    const features = literals(slice('disabledFeatures = [', '].filter('))
-      // Patchright filters MediaRouter back out of its own list.
-      .filter(f => f !== 'MediaRouter');
-    const flag = /--disable-features=(\S+) \\/.exec(entrypoint);
-    expect(flag).not.toBeNull();
-    expect(flag![1]!.split(',').sort()).toEqual([...new Set(features)].sort());
+  it.each(['--disable-features', '--enable-features'])('%s lists the features Patchright lists', (name) => {
+    expect(features(entrypointFlags(), name)).toEqual(features(patchrightSwitches(), name));
   });
 
   it('never turns the sandbox off', () => {
