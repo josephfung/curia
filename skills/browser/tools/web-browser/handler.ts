@@ -324,14 +324,18 @@ export class WebBrowserHandler implements ToolHandler {
     // Keep the session itself (not just its page) so we can register injected secret
     // values for value-aware redaction (#973) and scrub them from returned content.
     let session: BrowserSession;
+    // Marks the call as over, so the session cap may evict this session again (#2270).
+    let release: () => void;
     try {
       const result = await ctx.browserService.getOrCreateSession(session_id ?? undefined, {
         incognito: incognito === true,
         blockAds: block_ads === true,
         keepWarm: keep_warm === true,
+        signal: ctx.signal,
       });
       sessionId = result.sessionId;
       session = result.session;
+      release = result.release;
       page = result.session.page as Page;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -339,43 +343,57 @@ export class WebBrowserHandler implements ToolHandler {
       return { success: false, error: `Failed to acquire browser session: ${message}` };
     }
 
-    // session_reused is only meaningful when the caller ASKED to reuse a session. When a live
-    // session_id was passed, true = we reattached to it, false = it had expired and a fresh one
-    // was minted (re-navigate + resume). When no (usable) session_id was passed there was nothing
-    // to reattach to, so we leave it undefined and omit the field below — emitting `false` there
-    // would misread as "your session expired". Mirror getOrCreateSession's own truthiness check
-    // (`if (sessionId)`): an empty string is treated as "no session provided".
-    const sessionProvided = typeof session_id === 'string' && session_id.length > 0;
-    const sessionReused = sessionProvided ? sessionId === session_id : undefined;
-
-    // --- clear_site_data: forget one host in this session's profile (#2244) ---
-    // Recovery for a sign-in that was interrupted and left the profile half-signed-in. It
-    // runs under the same autonomy gate as every other web-browser call.
-    if (hostToClear) {
-      try {
-        const cleared = await clearSiteData(session.context, page, hostToClear, ctx.log);
-        const data: Record<string, unknown> = {
-          content: '',
-          session_id: sessionId,
-          url: session.redactInjectedSecrets(page.url()),
-          cleared: { host: cleared.host, cookies: cleared.cookiesCleared, origins: cleared.originsCleared },
-        };
-        if (sessionReused !== undefined) data.session_reused = sessionReused;
-        return { success: true, data };
-      } catch (err) {
-        const safeMessage = logSafeText(ctx, session.redactInjectedSecrets(err instanceof Error ? err.message : String(err)));
-        ctx.log.error({ sessionId, host: hostToClear, errMessage: safeMessage }, 'clear_site_data failed');
-        return { success: false, error: `Browser action "clear_site_data" failed: ${safeMessage}` };
-      }
+    // The call timed out while its session was being acquired: nobody is waiting for the result.
+    if (ctx.signal?.aborted) {
+      release();
+      return { success: false, error: 'Browser call was cancelled before it started' };
     }
+    // A timed-out call is abandoned, not stopped: on a page that never answers, the `finally`
+    // below never runs, and the session would count as busy until its TTL.
+    ctx.signal?.addEventListener('abort', release, { once: true });
 
-    // Watch the page for the whole call, so each step knows whether it navigated and a
-    // redirect chain can be reported (#2244). Detached however the call ends.
-    const activity = new PageActivity(page);
     try {
-      return await this.runSteps({ ctx, steps, isBatch, page, session, sessionId, sessionReused, screenshot, activity });
+      // session_reused is only meaningful when the caller ASKED to reuse a session. When a live
+      // session_id was passed, true = we reattached to it, false = it had expired and a fresh one
+      // was minted (re-navigate + resume). When no (usable) session_id was passed there was nothing
+      // to reattach to, so we leave it undefined and omit the field below — emitting `false` there
+      // would misread as "your session expired". Mirror getOrCreateSession's own truthiness check
+      // (`if (sessionId)`): an empty string is treated as "no session provided".
+      const sessionProvided = typeof session_id === 'string' && session_id.length > 0;
+      const sessionReused = sessionProvided ? sessionId === session_id : undefined;
+
+      // --- clear_site_data: forget one host in this session's profile (#2244) ---
+      // Recovery for a sign-in that was interrupted and left the profile half-signed-in. It
+      // runs under the same autonomy gate as every other web-browser call.
+      if (hostToClear) {
+        try {
+          const cleared = await clearSiteData(session.context, page, hostToClear, ctx.log);
+          const data: Record<string, unknown> = {
+            content: '',
+            session_id: sessionId,
+            url: session.redactInjectedSecrets(page.url()),
+            cleared: { host: cleared.host, cookies: cleared.cookiesCleared, origins: cleared.originsCleared },
+          };
+          if (sessionReused !== undefined) data.session_reused = sessionReused;
+          return { success: true, data };
+        } catch (err) {
+          const safeMessage = logSafeText(ctx, session.redactInjectedSecrets(err instanceof Error ? err.message : String(err)));
+          ctx.log.error({ sessionId, host: hostToClear, errMessage: safeMessage }, 'clear_site_data failed');
+          return { success: false, error: `Browser action "clear_site_data" failed: ${safeMessage}` };
+        }
+      }
+
+      // Watch the page for the whole call, so each step knows whether it navigated and a
+      // redirect chain can be reported (#2244). Detached however the call ends.
+      const activity = new PageActivity(page);
+      try {
+        return await this.runSteps({ ctx, steps, isBatch, page, session, sessionId, sessionReused, screenshot, activity });
+      } finally {
+        activity.detach();
+      }
     } finally {
-      activity.detach();
+      ctx.signal?.removeEventListener('abort', release);
+      release();
     }
   }
 

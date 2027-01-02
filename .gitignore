@@ -32,6 +32,9 @@ coverage/
 # Dev log file (pino writes here in dev mode to keep CLI clean)
 curia.log
 
+# Left by the hang watchdog for the next boot to report
+.curia-hang.json
+
 # Docker volumes
 pgdata/
 

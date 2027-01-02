@@ -559,6 +559,16 @@ function validateHeartbeatUrl(raw: string | undefined | null, _key: string): str
   }
 }
 
+/** Resolve the optional YAML watchdog block (#2270). On unless turned off. */
+export function resolveWatchdogConfig(
+  yamlWatchdog: YamlConfig['watchdog'] | undefined,
+): { enabled: boolean; hangThresholdMs: number } {
+  return {
+    enabled: yamlWatchdog?.enabled ?? true,
+    hangThresholdMs: yamlWatchdog?.hangThresholdMs ?? 60_000,
+  };
+}
+
 /** Resolve the optional YAML health block to a fully-populated config with defaults. */
 export function resolveHealthConfig(
   yamlHealth: YamlConfig['health'] | undefined,
@@ -678,6 +688,8 @@ export interface YamlConfig {
      * stays inside the skill's 120s timeout.
      */
     settleCapMs?: number;
+    /** Most browser sessions open at once (#2270). Default 3. */
+    maxSessions?: number;
   };
   agents?: {
     coordinator?: { config_path?: string };
@@ -1044,6 +1056,13 @@ export interface YamlConfig {
       maxResultChars?: number;
     };
   };
+  /** Restarts Curia when its main thread hangs (#2270). See resolveWatchdogConfig. */
+  watchdog?: {
+    /** Default true. Turn off to sit on a breakpoint for longer than the threshold. */
+    enabled?: boolean;
+    /** How long the main thread may stand still before the process is killed. Default 60000. */
+    hangThresholdMs?: number;
+  };
   scheduler?: {
     /** Default assumed duration in seconds for scheduled jobs that declare no expectedDurationSeconds.
      *  Used by the watchdog to compute recovery timeouts. Default: 600. */
@@ -1401,12 +1420,15 @@ export function loadYamlConfig(configDir: string): YamlConfig {
   // reach BrowserService and schedule near-continuous sweeps. Reject malformed values here.
   const browser = config.browser;
   if (browser !== undefined) {
-    const { sessionTtlMs, sweepIntervalMs, profileDir, channel, proxy, locale, languages, settleCapMs } = browser;
+    const { sessionTtlMs, sweepIntervalMs, profileDir, channel, proxy, locale, languages, settleCapMs, maxSessions } = browser;
     if (sessionTtlMs !== undefined && (!Number.isInteger(sessionTtlMs) || sessionTtlMs <= 0)) {
       throw new Error(`browser.sessionTtlMs must be a positive integer, got: ${sessionTtlMs}`);
     }
     if (sweepIntervalMs !== undefined && (!Number.isInteger(sweepIntervalMs) || sweepIntervalMs <= 0)) {
       throw new Error(`browser.sweepIntervalMs must be a positive integer, got: ${sweepIntervalMs}`);
+    }
+    if (maxSessions !== undefined && (!Number.isInteger(maxSessions) || maxSessions <= 0)) {
+      throw new Error(`browser.maxSessions must be a positive integer, got: ${maxSessions}`);
     }
     // Bounded above so one settle can't use up the web-browser skill's 120s timeout.
     if (settleCapMs !== undefined && (!Number.isInteger(settleCapMs) || settleCapMs <= 0 || settleCapMs > 90_000)) {
@@ -1980,6 +2002,22 @@ export function loadYamlConfig(configDir: string): YamlConfig {
     }
     // Reaches setInterval as hours × 3,600,000; an overflowed delay would fire in a tight loop.
     assertFitsNodeTimer('autonomy.report_fallback.check_interval_hours', reportFallback.check_interval_hours, 3_600_000, 'hours');
+  }
+
+  // Validate watchdog if present. It kills the process, so a bad value must fail at boot.
+  const watchdog: unknown = config.watchdog;
+  if (watchdog !== undefined) {
+    if (typeof watchdog !== 'object' || watchdog === null || Array.isArray(watchdog)) {
+      throw new Error(`watchdog must be a YAML mapping, got: ${String(watchdog)}`);
+    }
+    const { enabled, hangThresholdMs } = watchdog as Record<string, unknown>;
+    if (enabled !== undefined && typeof enabled !== 'boolean') {
+      throw new Error(`watchdog.enabled must be true or false, got: ${String(enabled)}`);
+    }
+    if (hangThresholdMs !== undefined && (!Number.isInteger(hangThresholdMs) || (hangThresholdMs as number) < 10_000)) {
+      // Lower would kill a process that is only busy.
+      throw new Error(`watchdog.hangThresholdMs must be an integer of at least 10000, got: ${String(hangThresholdMs)}`);
+    }
   }
 
   // Validate scheduler if present.

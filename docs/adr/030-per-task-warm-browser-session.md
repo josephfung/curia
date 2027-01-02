@@ -52,6 +52,9 @@ was minted (re-navigate and resume). A pinned session is still bounded by an abs
 (`keepWarmMaxAgeMs`, default 2 hours) so a task that never releases it cannot leak a browser
 tab indefinitely.
 
+*Amended 2026-12-31 (#2270):* `browser.maxSessions` caps open sessions. At the cap, a new session
+can close a pinned one, but only when no unpinned session is idle.
+
 The agent is guided (via the shared task-management prompt) to record the exact `session_id`
 verbatim plus the URL in the task's progress when parking browser work, and to reuse it on
 wake. Anti-bot warmth is not a factor in this choice: it lives in the always-on persistent

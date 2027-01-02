@@ -20,7 +20,7 @@
 import * as path from 'node:path';
 import { createRequire } from 'node:module';
 import { runner } from 'node-pg-migrate';
-import { loadConfig, loadYamlConfig, resolveTasksConfig, resolveHealthConfig, resolveLateDeliveryConfig, resolveApprovalExpiryConfig, resolveReportFallbackConfig, resolveIdentityGateMode, resolveVerificationConfig, resolveRelayBudgetConfig, resolveTurnInjectionConfig, resolveOutboundJudgeConfig, resolveOutboundRedactionConfig, OutboundConfigError, type OutboundJudgeSettings, type OutboundRedactionSettings } from './config.js';
+import { loadConfig, loadYamlConfig, resolveTasksConfig, resolveHealthConfig, resolveWatchdogConfig, resolveLateDeliveryConfig, resolveApprovalExpiryConfig, resolveReportFallbackConfig, resolveIdentityGateMode, resolveVerificationConfig, resolveRelayBudgetConfig, resolveTurnInjectionConfig, resolveOutboundJudgeConfig, resolveOutboundRedactionConfig, OutboundConfigError, type OutboundJudgeSettings, type OutboundRedactionSettings } from './config.js';
 import { createVerificationRuntime } from './verification/index.js';
 import { createLogger } from './logger.js';
 import { RecipientContextAssembler } from './drafting/recipient-context.js';
@@ -35,7 +35,9 @@ import { createPool } from './db/connection.js';
 import { CURIA_APPLICATION_NAME, holdInstanceLock } from './db/instance-lock.js';
 import { repairCollation } from './db/collation-repair.js';
 import { DbAvailabilityMonitor } from './db/availability-monitor.js';
-import { MemorySampler } from './monitoring/memory-sampler.js';
+import { HangWatchdog } from './monitoring/hang-watchdog.js';
+import { HANG_RECORD_PATH } from './monitoring/hang-record.js';
+import { reportPreviousHang } from './monitoring/hang-notifier.js';
 import { EventBus } from './bus/bus.js';
 import { AuditLogger } from './audit/logger.js';
 import { AuditLogRepo } from './audit/audit-log-repo.js';
@@ -371,6 +373,14 @@ async function main(): Promise<void> {
   config.voiceLivekitManagementUrl = voiceMgmtUrl || config.voiceLivekitManagementUrl;
   const logger = createLogger(config.logLevel);
   logger.info('Curia starting...');
+
+  // Hang watchdog (#2270): first, so a hang anywhere in boot is caught too.
+  const watchdogConfig = resolveWatchdogConfig(yamlConfig.watchdog);
+  if (watchdogConfig.enabled) {
+    new HangWatchdog({ logger, hangThresholdMs: watchdogConfig.hangThresholdMs, recordPath: HANG_RECORD_PATH }).start();
+  } else {
+    logger.warn('Hang watchdog is off (watchdog.enabled: false); a hung main thread will not be restarted');
+  }
 
   // Defense in depth for #983: keep a single stray unhandled rejection from
   // taking the whole multi-agent process down. Node's default policy on an
@@ -1641,6 +1651,7 @@ async function main(): Promise<void> {
       locale: browserConfig?.locale,
       languages: browserConfig?.languages,
       settleCapMs: browserConfig?.settleCapMs,
+      maxSessions: browserConfig?.maxSessions,
       // Align the browser timezone with the principal's configured timezone.
       timezone: config.timezone,
       cdpEndpoint: config.browserCdpUrl,
@@ -3079,13 +3090,6 @@ async function main(): Promise<void> {
       'DbAvailabilityMonitor started without principal email yet — will notify once an email identity is bound',
     );
   }
-
-  // MemorySampler — periodically logs process.memoryUsage() so the prod heap
-  // leak (#1650) is measurable without a heap snapshot: watch whether
-  // external/arrayBuffers (SDK/undici response buffers) or heapUsed (JS objects)
-  // is what grows. Cheap and safe on the RAM-constrained host.
-  const memorySampler = new MemorySampler({ logger });
-  memorySampler.start();
 
   // HealthService — observability layer for liveness probes and canary jobs (#434).
   // Requires: pool, bus, logger (always available), scheduler (just constructed),
@@ -5007,11 +5011,6 @@ async function main(): Promise<void> {
     } catch (err) {
       logger.error({ err }, 'Error stopping DB availability monitor during shutdown');
     }
-    try {
-      memorySampler.stop();
-    } catch (err) {
-      logger.error({ err }, 'Error stopping memory sampler during shutdown');
-    }
     // Purge temp files and stop the sweep timer before exit.
     if (tempFileStore) {
       try {
@@ -5134,6 +5133,10 @@ async function main(): Promise<void> {
     logger.fatal({ err }, 'Fatal error during channel adapter startup — invoking shutdown');
     await shutdown(1);
   }
+
+  // Needs a started email adapter to deliver through. If the previous run hung, this sends the
+  // one notice about it (#2270).
+  void reportPreviousHang({ recordPath: HANG_RECORD_PATH, gateway: outboundGateway, logger, timezone: config.timezone });
 
   // The onboarding watcher and the deep dive's boot resume start after the email adapters, so a
   // run they resume that fails at once can still email its failure notice.

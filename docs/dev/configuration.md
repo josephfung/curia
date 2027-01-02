@@ -86,6 +86,7 @@ browser:
   locale: "en-US"         # In-process only. Browser locale (BCP 47), part of fingerprint hardening.
   languages: []           # In-process only. Ordered navigator.languages / Accept-Language, e.g. [en-CA, en-US, en].
   settleCapMs: 35000      # Longest web-browser waits for a page to finish redirecting before reading it (ms). Max 90000.
+  maxSessions: 3          # Most browser sessions open at once.
 ```
 
 #### Web browser
@@ -148,6 +149,8 @@ On Ubuntu 23.10 and later, the host also restricts unprivileged user namespaces 
 If Chrome cannot set up its sandbox, the browser fails to start with an error that names the profile, and the `web-browser` skill is unavailable until the host allows the sandbox. `chrome://sandbox` in the running browser lists both layers.
 
 `settleCapMs` bounds the adaptive settle (#2244): an ordinary page is read at once, and the wait runs only while a page is blank, still changing URL, or on a sign-in handoff. Air Canada's sign-in chain takes up to ~28s. It must be a positive integer of at most 90000, so one wait stays inside the skill's 120s timeout.
+
+`maxSessions` bounds abandoned sessions, which otherwise each hold a tab until they expire (#2270). At the cap, a new session closes the least recently used idle one; a `keep_warm` session goes only when no other is idle, and one with a call in progress is never closed. If every session has a call in progress, the tool returns an error. The cap is approximate: a closed session stops counting before its tab is gone. A positive integer, validated at startup.
 
 Raise `sessionTtlMs` if skills that open browser sessions are timing out mid-task. Lower it to free resources faster on memory-constrained deployments. `sessionTtlMs` and `sweepIntervalMs` are validated at startup (a non-positive value is a hard failure); `profileDir`, `channel`, and `locale` must be strings, and `languages` a list of language tags.
 
@@ -285,6 +288,20 @@ This is the **fallback**, used when the runtime resolves no expected duration fo
 Startup logs at info the name of every registered specialist that omits `expected_duration_seconds`. That line is an inventory: those agents inherit the floor on purpose. Core agents whose clean-baseline p99 sits near or above the old 240s wait declare one: `calendar` 300, `ceo-inbox` 240, `research-analyst` 240, `meeting-debrief` 210. `writing-scout` (480) and `social-media` (320) live in the deployment repo and need the same field there. The computed wait is clamped at 895s; runs past that ceiling are late-delivery-only ([ADR-044](../adr/044-delegate-wait-clamp-ceiling.md)).
 
 `lateDelivery` (#1799) covers that case: a timed-out wait does not stop the specialist, so a handle keeps its eventual result from being orphaned — the result is correlated back to the delegation, recorded on the escalation review task (truncated to `maxResultChars`), and audited. Curia stops waiting for the result after `ttlMinutes`; every `sweepIntervalMinutes` a sweep expires dead handles and, after a restart, recovers open ones from `audit_log`.
+
+---
+
+### `watchdog`
+
+Restarts Curia when its main thread hangs (#2270). See [Automatic restart after a hang](health-monitoring.md#automatic-restart-after-a-hang) for what it does and the restart policy it needs.
+
+```yaml
+watchdog:
+  enabled: true
+  hangThresholdMs: 60000   # how long the main thread may stand still before the process is killed
+```
+
+`hangThresholdMs` must be an integer of at least 10000: lower would kill a process that is only busy. Set `enabled: false` in `config/local.yaml` when you debug with breakpoints or take a heap snapshot, which blocks the main thread until it is written. Both are validated at startup.
 
 ---
 

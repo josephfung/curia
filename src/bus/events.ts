@@ -484,6 +484,7 @@ export type NotificationAudience = 'operator' | 'principal';
 //                           task-completion undo/confirm) event-driven when produced, after #1464 removed
 //                           the scheduled digest that used to surface them (#1466)
 //   - 'database_unavailable': operator alert that Postgres has been unreachable for >5 minutes (#1381)
+//   - 'hang_restart':       operator alert that the main thread hung and the watchdog restarted Curia (#2270)
 //   - 'principal_mailbox_outage': principal alert that a principal mailbox failed its health canary, with the
 //                           sign-in link only they can use (#2475)
 //   - 'mailbox_outage': operator alert that a principal mailbox failed its health canary, carrying no
@@ -508,6 +509,7 @@ export type NotificationType =
   | 'schedule_recovered'      // stuck job auto-recovered after exceeding timeout threshold (#207)
   | 'learning_proposal'       // learning-digest item surfaced event-driven when produced (#1466)
   | 'database_unavailable'  // Postgres unreachable beyond escalation threshold (#1381)
+  | 'hang_restart'            // main thread hung; the watchdog restarted the process (#2270)
   | 'principal_mailbox_outage' // a principal mailbox failed its health canary; once per outage (#2475)
   | 'mailbox_outage'          // the same outage, told to the operator without the reconnect link (#2710)
   | 'inbox_triage_paused'      // inbox triage hit its daily batch ceiling; once a local day (#2475)

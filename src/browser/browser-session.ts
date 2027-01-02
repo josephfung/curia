@@ -44,6 +44,9 @@ export class BrowserSession {
    */
   keepWarm = false;
 
+  /** Calls using this session now. Above zero, the session cap never evicts it (#2270). */
+  activeCalls = 0;
+
   /**
    * Literal secret VALUES injected into this session by reference (#973), e.g. a
    * password typed into a login form via `type {secret_ref}`. Held in memory only,

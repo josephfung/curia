@@ -45,6 +45,7 @@ The published payload carries the resolved `recipient` and the `audience` that c
 | Notification type | Audience |
 |---|---|
 | `database_unavailable` | operator |
+| `hang_restart` (the main thread hung and Curia restarted itself, #2270; added later) | operator |
 | `mailbox_signin_admin_blocked` | operator |
 | `schedule_suspended`, `schedule_recovered` | operator |
 | `mailbox_outage` (new: a principal mailbox outage, without the reconnect link) | operator |

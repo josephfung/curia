@@ -142,7 +142,7 @@ function makeToolContext(opts: {
   const session = new BrowserSession({} as unknown as BrowserContext, page as unknown as Page);
 
   const browserService = {
-    getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: 'sess-1', session }),
+    getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: 'sess-1', session, release: vi.fn() }),
     closeSession: vi.fn().mockResolvedValue(undefined),
   } as unknown as BrowserService;
 
@@ -485,7 +485,7 @@ describe('web-browser block_ads + incognito inputs (#987)', () => {
     const session = new BrowserSession({} as unknown as BrowserContext, mockPage as unknown as Page);
 
     // Track the getOrCreateSession spy directly so we can assert its call args.
-    const getOrCreateSession = vi.fn().mockResolvedValue({ sessionId: 'sess-stealth', session });
+    const getOrCreateSession = vi.fn().mockResolvedValue({ sessionId: 'sess-stealth', session, release: vi.fn() });
     const browserService = {
       getOrCreateSession,
       closeSession: vi.fn().mockResolvedValue(undefined),
@@ -504,11 +504,56 @@ describe('web-browser block_ads + incognito inputs (#987)', () => {
     expect(getOrCreateSession).toHaveBeenCalledWith(undefined, { incognito: true, blockAds: true, keepWarm: false });
   });
 
+  // #2270: the session cap can only evict sessions whose calls have ended.
+  it.each([
+    ['a completed call', { action: 'get_content' }, true],
+    ['a failed step', { action: 'click' }, false],
+    ['clear_site_data', { action: 'clear_site_data', domain: 'example.com' }, false],
+  ])('releases the session after %s', async (_name, input, success) => {
+    const release = vi.fn();
+    const { ctx, session } = makeToolContext({ input });
+    vi.mocked(ctx.browserService!.getOrCreateSession).mockResolvedValue({ sessionId: 'sess-1', session, release });
+    expect((await new WebBrowserHandler().execute(ctx)).success).toBe(success);
+    expect(release).toHaveBeenCalledOnce();
+  });
+
+  it('releases the session when the call times out on a page that never answers', async () => {
+    const release = vi.fn();
+    const { ctx, session, page } = makeToolContext({ input: { action: 'get_content' } });
+    vi.mocked(ctx.browserService!.getOrCreateSession).mockResolvedValue({ sessionId: 'sess-1', session, release });
+    const never = vi.fn(() => new Promise<never>(() => {}));
+    page.mainFrame().evaluate = never as never;
+    const timeout = new AbortController();
+    ctx.signal = timeout.signal;
+
+    void new WebBrowserHandler().execute(ctx); // never settles, like the real call
+    await vi.waitFor(() => expect(never).toHaveBeenCalled());
+    expect(release).not.toHaveBeenCalled();
+    timeout.abort();
+    expect(release).toHaveBeenCalled();
+  });
+
+  it('runs nothing when the call was abandoned while its session was being acquired', async () => {
+    const release = vi.fn();
+    const { ctx, session, page } = makeToolContext({ input: { action: 'get_content' } });
+    vi.mocked(ctx.browserService!.getOrCreateSession).mockResolvedValue({ sessionId: 'sess-1', session, release });
+    const evaluate = vi.fn();
+    page.mainFrame().evaluate = evaluate as never;
+    const timeout = new AbortController();
+    timeout.abort();
+    ctx.signal = timeout.signal;
+
+    const result = await new WebBrowserHandler().execute(ctx);
+    expect(result.success).toBe(false);
+    expect(release).toHaveBeenCalledOnce();
+    expect(evaluate).not.toHaveBeenCalled();
+  });
+
   it('forwards keep_warm:true to getOrCreateSession as keepWarm (pin the session)', async () => {
     const fill = vi.fn().mockResolvedValue(undefined);
     const page = makeMockPage('page', fill, 'https://example.com/');
     const session = new BrowserSession({} as unknown as BrowserContext, page as unknown as Page);
-    const getOrCreateSession = vi.fn().mockResolvedValue({ sessionId: 'sess-warm', session });
+    const getOrCreateSession = vi.fn().mockResolvedValue({ sessionId: 'sess-warm', session, release: vi.fn() });
     const browserService = {
       getOrCreateSession,
       closeSession: vi.fn().mockResolvedValue(undefined),
@@ -657,7 +702,7 @@ describe('web-browser iframe awareness', () => {
     };
     const session = new BrowserSession({} as unknown as BrowserContext, page as unknown as Page);
     const browserService = {
-      getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: 'sess-frame', session }),
+      getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: 'sess-frame', session, release: vi.fn() }),
       closeSession: vi.fn().mockResolvedValue(undefined),
     } as unknown as BrowserService;
     const ctx = {
@@ -712,7 +757,7 @@ describe('web-browser iframe awareness', () => {
     };
     const sessionD = new BrowserSession({} as unknown as BrowserContext, pageD as unknown as Page);
     const browserServiceD = {
-      getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: 'sess-detach', session: sessionD }),
+      getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: 'sess-detach', session: sessionD, release: vi.fn() }),
       closeSession: vi.fn().mockResolvedValue(undefined),
     } as unknown as BrowserService;
     const ctxD = {
@@ -750,7 +795,7 @@ describe('web-browser iframe awareness', () => {
     };
     const session = new BrowserSession({} as unknown as BrowserContext, page as unknown as Page);
     const browserService = {
-      getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: 'sess-frame2', session }),
+      getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: 'sess-frame2', session, release: vi.fn() }),
       closeSession: vi.fn().mockResolvedValue(undefined),
     } as unknown as BrowserService;
     const ctx = {
@@ -829,7 +874,7 @@ describe('web-browser acts on a child frame only while it is still at a safe add
   function ctxFor(page: unknown, input: Record<string, unknown>, extra: Record<string, unknown> = {}): ToolContext {
     const session = new BrowserSession({} as unknown as BrowserContext, page as unknown as Page);
     const browserService = {
-      getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: 'sess-moving', session }),
+      getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: 'sess-moving', session, release: vi.fn() }),
       closeSession: vi.fn().mockResolvedValue(undefined),
     } as unknown as BrowserService;
     return { input, log: logger, browserService, ...extra } as unknown as ToolContext;
@@ -1039,7 +1084,7 @@ describe('web-browser frame SSRF gating + read-failure detection', () => {
     const page = makeMockPage('Internal admin', fill, 'about:blank');
     const session = new BrowserSession({} as unknown as BrowserContext, page as unknown as Page);
     const browserService = {
-      getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: 'sess-rebind', session }),
+      getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: 'sess-rebind', session, release: vi.fn() }),
       closeSession: vi.fn().mockResolvedValue(undefined),
     } as unknown as BrowserService;
     const ctx = {
@@ -1077,7 +1122,7 @@ describe('web-browser frame SSRF gating + read-failure detection', () => {
     };
     const session = new BrowserSession({} as unknown as BrowserContext, page as unknown as Page);
     const browserService = {
-      getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: 'sess-rebind-frame', session }),
+      getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: 'sess-rebind-frame', session, release: vi.fn() }),
       closeSession: vi.fn().mockResolvedValue(undefined),
     } as unknown as BrowserService;
     const ctx = { input: { action: 'get_content' }, log: logger, browserService } as unknown as ToolContext;
@@ -1117,7 +1162,7 @@ describe('web-browser frame SSRF gating + read-failure detection', () => {
     };
     const session = new BrowserSession({} as unknown as BrowserContext, page as unknown as Page);
     const browserService = {
-      getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: 'sess-moved-frame', session }),
+      getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: 'sess-moved-frame', session, release: vi.fn() }),
       closeSession: vi.fn().mockResolvedValue(undefined),
     } as unknown as BrowserService;
     const ctx = { input: { action: 'get_content' }, log: logger, browserService } as unknown as ToolContext;
@@ -1150,7 +1195,7 @@ describe('web-browser frame SSRF gating + read-failure detection', () => {
     };
     const session = new BrowserSession({} as unknown as BrowserContext, page as unknown as Page);
     const browserService = {
-      getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: 'sess-ssrf', session }),
+      getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: 'sess-ssrf', session, release: vi.fn() }),
       closeSession: vi.fn().mockResolvedValue(undefined),
     } as unknown as BrowserService;
     const ctx = {
@@ -1213,7 +1258,7 @@ describe('web-browser frame SSRF gating + read-failure detection', () => {
     };
     const session = new BrowserSession({} as unknown as BrowserContext, page as unknown as Page);
     const browserService = {
-      getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: 'sess-ssrf2', session }),
+      getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: 'sess-ssrf2', session, release: vi.fn() }),
       closeSession: vi.fn().mockResolvedValue(undefined),
     } as unknown as BrowserService;
     const ctx = {
@@ -1256,7 +1301,7 @@ describe('web-browser frame SSRF gating + read-failure detection', () => {
     };
     const session = new BrowserSession({} as unknown as BrowserContext, page as unknown as Page);
     const browserService = {
-      getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: 'sess-ssrf6', session }),
+      getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: 'sess-ssrf6', session, release: vi.fn() }),
       closeSession: vi.fn().mockResolvedValue(undefined),
     } as unknown as BrowserService;
     const ctx = {
@@ -1291,7 +1336,7 @@ describe('web-browser frame SSRF gating + read-failure detection', () => {
     };
     const session = new BrowserSession({} as unknown as BrowserContext, page as unknown as Page);
     const browserService = {
-      getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: 'sess-fail', session }),
+      getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: 'sess-fail', session, release: vi.fn() }),
       closeSession: vi.fn().mockResolvedValue(undefined),
     } as unknown as BrowserService;
     const ctx = {
@@ -1315,7 +1360,7 @@ describe('web-browser hard-block detection', () => {
     });
     const session = new BrowserSession({} as unknown as BrowserContext, page as unknown as Page);
     const browserService = {
-      getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: 'sess-block', session }),
+      getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: 'sess-block', session, release: vi.fn() }),
       closeSession: vi.fn().mockResolvedValue(undefined),
     } as unknown as BrowserService;
     const ctx = {
@@ -1344,7 +1389,7 @@ describe('web-browser hard-block detection', () => {
     });
     const session = new BrowserSession({} as unknown as BrowserContext, page as unknown as Page);
     const browserService = {
-      getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: 'sess-403', session }),
+      getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: 'sess-403', session, release: vi.fn() }),
       closeSession: vi.fn().mockResolvedValue(undefined),
     } as unknown as BrowserService;
     const ctx = {
@@ -1362,7 +1407,7 @@ describe('web-browser hard-block detection', () => {
     const page = makeMockPage('Welcome', fill, 'https://example.com/', { status: 200, title: 'Example' });
     const session = new BrowserSession({} as unknown as BrowserContext, page as unknown as Page);
     const browserService = {
-      getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: 'sess-ok', session }),
+      getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: 'sess-ok', session, release: vi.fn() }),
       closeSession: vi.fn().mockResolvedValue(undefined),
     } as unknown as BrowserService;
     const ctx = {
@@ -1435,7 +1480,7 @@ describe('web-browser navigate hardening — dwell + soft-block reload (#1053)',
   function makeNavCtx(page: ReturnType<typeof makeMockPage>) {
     const session = new BrowserSession({} as unknown as BrowserContext, page as unknown as Page);
     const browserService = {
-      getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: 'sess-nav', session }),
+      getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: 'sess-nav', session, release: vi.fn() }),
       closeSession: vi.fn().mockResolvedValue(undefined),
     } as unknown as BrowserService;
     return {
@@ -1524,7 +1569,7 @@ describe('web-browser click uses human behavior (#1053)', () => {
       input: { action: 'click', selector: 'Submit button' },
       log: logger,
       browserService: {
-        getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: 'sess-click', session }),
+        getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: 'sess-click', session, release: vi.fn() }),
         closeSession: vi.fn(),
       } as unknown as BrowserService,
     } as unknown as ToolContext;
@@ -1555,6 +1600,7 @@ describe('web-browser navigate — challenge poll (#1053+)', () => {
       browserService: {
         getOrCreateSession: vi.fn().mockResolvedValue({
           sessionId: 'sess-cf',
+          release: vi.fn(),
           session: new BrowserSession({} as unknown as BrowserContext, page as unknown as Page),
         }),
         closeSession: vi.fn(),
@@ -1574,7 +1620,7 @@ describe('web-browser ref-based selectors', () => {
   function ctxFor(page: ReturnType<typeof makeMockPage>, input: Record<string, unknown>) {
     const session = new BrowserSession({} as unknown as BrowserContext, page as unknown as Page);
     const browserService = {
-      getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: 'sess-1', session }),
+      getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: 'sess-1', session, release: vi.fn() }),
       closeSession: vi.fn().mockResolvedValue(undefined),
     } as unknown as BrowserService;
     return { input, log: logger, browserService } as unknown as ToolContext;
@@ -1842,6 +1888,7 @@ describe('web-browser batched actions (multi-action per call)', () => {
   ) {
     const result = sessionResult ?? {
       sessionId: 'sess-1',
+      release: vi.fn(),
       session: new BrowserSession({} as unknown as BrowserContext, page as unknown as Page),
     };
     const browserService = {
@@ -1977,7 +2024,7 @@ describe('web-browser batched actions (multi-action per call)', () => {
     const resolveSecretRef = vi.fn().mockResolvedValue(SECRET_VALUE);
     const session = new BrowserSession({} as unknown as BrowserContext, page as unknown as Page);
     const browserService = {
-      getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: 'sess-1', session }),
+      getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: 'sess-1', session, release: vi.fn() }),
       closeSession: vi.fn().mockResolvedValue(undefined),
     } as unknown as BrowserService;
     const ctx = {
@@ -2141,7 +2188,7 @@ describe('web-browser session_reused signal', () => {
     const page = makeMockPage('page', vi.fn(), 'https://example.com/');
     const session = new BrowserSession({} as unknown as BrowserContext, page as unknown as Page);
     const browserService = {
-      getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: returnedSessionId, session }),
+      getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: returnedSessionId, session, release: vi.fn() }),
       closeSession: vi.fn().mockResolvedValue(undefined),
     } as unknown as BrowserService;
     return { input, log: logger, browserService } as unknown as ToolContext;
@@ -2218,7 +2265,7 @@ describe('web-browser sign-in verification (#2017)', () => {
     const page = makeMockPage('page', vi.fn(), pageUrl);
     const session = new BrowserSession({} as unknown as BrowserContext, page as unknown as Page);
     const browserService = {
-      getOrCreateSession: vi.fn().mockResolvedValue({ sessionId, session }),
+      getOrCreateSession: vi.fn().mockResolvedValue({ sessionId, session, release: vi.fn() }),
       closeSession: vi.fn().mockResolvedValue(undefined),
     } as unknown as BrowserService;
     const ctx = { input, log: logger, browserService, verification: runtime } as unknown as ToolContext;
@@ -2516,7 +2563,7 @@ describe('web-browser sign-in verification (#2017)', () => {
       const page = makeMockPage('', vi.fn(), 'https://login.aircanada.com/mfa', { title: 'Access Denied' });
       const session = new BrowserSession({} as unknown as BrowserContext, page as unknown as Page);
       const browserService = {
-        getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: 'sess-1', session }),
+        getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: 'sess-1', session, release: vi.fn() }),
         closeSession: vi.fn().mockResolvedValue(undefined),
       } as unknown as BrowserService;
       const ctx = {
@@ -2699,7 +2746,7 @@ describe('web-browser sign-in verification (#2017)', () => {
       };
       const session = new BrowserSession({} as unknown as BrowserContext, page as unknown as Page);
       const browserService = {
-        getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: 'sess-1', session }),
+        getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: 'sess-1', session, release: vi.fn() }),
         closeSession: vi.fn().mockResolvedValue(undefined),
       } as unknown as BrowserService;
       return { input, log: logger, browserService, verification: runtime } as unknown as ToolContext;
@@ -2836,7 +2883,7 @@ describe('web-browser sign-in verification (#2017)', () => {
       const page = { ...base, frames: vi.fn().mockReturnValue([mainFrame, childFrame]), mainFrame: vi.fn().mockReturnValue(mainFrame) };
       const session = new BrowserSession({} as unknown as BrowserContext, page as unknown as Page);
       const browserService = {
-        getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: opts.sessionId ?? 'sess-1', session }),
+        getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: opts.sessionId ?? 'sess-1', session, release: vi.fn() }),
         closeSession: vi.fn().mockResolvedValue(undefined),
       } as unknown as BrowserService;
       const ctx = { input: opts.input, log: logger, browserService, verification: opts.runtime } as unknown as ToolContext;
@@ -3081,7 +3128,7 @@ describe('web-browser sign-in verification (#2017)', () => {
     page.evaluate.mockResolvedValue(['one-time-code-input']);
     const session = new BrowserSession({} as unknown as BrowserContext, page as unknown as Page);
     const browserService = {
-      getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: 'sess-1', session }),
+      getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: 'sess-1', session, release: vi.fn() }),
       closeSession: vi.fn().mockResolvedValue(undefined),
     } as unknown as BrowserService;
     const ctx = { input: { action: 'type', selector: '#code', text: CODE }, log: logger, browserService } as unknown as ToolContext;

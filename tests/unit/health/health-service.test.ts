@@ -40,6 +40,12 @@ describe('HealthService.getStatus()', () => {
     expect(Number.isNaN(Date.parse(result.started_at!))).toBe(false);
   });
 
+  it('reports memory and event-loop lag as figures beside the checks (#2270)', async () => {
+    const { resources } = await new HealthService(makeDeps() as never).getStatus();
+    expect(resources!.memory.used_bytes).toBeGreaterThan(0);
+    expect(resources!.event_loop_lag).toEqual({ p99_ms: expect.any(Number), max_ms: expect.any(Number) });
+  });
+
   it('principal_mailbox_triage: skipped without a heartbeat, ok, or a failure that degrades (R67)', async () => {
     const check = async (inboxTriageHealth?: () => unknown) =>
       new HealthService(makeDeps({ inboxTriageHealth }) as never).getStatus();

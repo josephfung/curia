@@ -238,6 +238,117 @@ describe('BrowserService (unit — mocked browser)', () => {
     expect(service.getSession(b.sessionId)).toBeDefined();
   });
 
+  // #2270: at the cap, a new session takes the slot of the least recently used idle one.
+  describe('session cap', () => {
+    beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: 1_000_000 }); });
+    afterEach(() => { vi.useRealTimers(); });
+
+    async function capped(maxSessions: number) {
+      const svc = new BrowserService({
+        logger, sweepIntervalMs: 60_000, maxSessions,
+        contextFactory: async () => makeMockContext(makeMockPage(), mockBrowser) as never,
+      });
+      await svc.start();
+      return svc;
+    }
+
+    /** Open a session, one second after the last, and leave it idle. */
+    async function openIdle(svc: BrowserService, opts: { keepWarm?: boolean } = {}) {
+      vi.advanceTimersByTime(1_000);
+      const opened = await svc.getOrCreateSession(undefined, opts);
+      opened.release();
+      return opened;
+    }
+
+    it('evicts the least recently used idle session, not the oldest', async () => {
+      const svc = await capped(2);
+      const a = await openIdle(svc);
+      const b = await openIdle(svc);
+      vi.advanceTimersByTime(1_000);
+      (await svc.getOrCreateSession(a.sessionId)).release();
+
+      const c = await openIdle(svc);
+      expect(svc.getSession(b.sessionId)).toBeUndefined();
+      expect(b.session.page.close).toHaveBeenCalled();
+      expect(svc.getSession(a.sessionId)).toBeDefined();
+      expect(svc.getSession(c.sessionId)).toBeDefined();
+      await svc.stop();
+    });
+
+    it('evicts a keep-warm session only when no other session is idle', async () => {
+      const svc = await capped(2);
+      const warm = await openIdle(svc, { keepWarm: true });
+      const plain = await openIdle(svc);
+
+      const next = await svc.getOrCreateSession(undefined); // stays in use
+      expect(svc.getSession(plain.sessionId)).toBeUndefined();
+      expect(svc.getSession(warm.sessionId)).toBeDefined();
+
+      await openIdle(svc);
+      expect(svc.getSession(warm.sessionId)).toBeUndefined();
+      expect(svc.getSession(next.sessionId)).toBeDefined();
+      await svc.stop();
+    });
+
+    it('refuses a new session when every one has a call in progress, until one ends', async () => {
+      const svc = await capped(1);
+      const first = await svc.getOrCreateSession(undefined);
+      // Two overlapping calls on one session: the first to end does not free it.
+      const again = await svc.getOrCreateSession(first.sessionId);
+      first.release();
+      first.release();
+      await expect(svc.getOrCreateSession(undefined)).rejects.toThrow(/browser\.maxSessions/);
+      expect(svc.getSession(first.sessionId)).toBeDefined();
+
+      again.release();
+      await expect(svc.getOrCreateSession(undefined)).resolves.toBeDefined();
+      await svc.stop();
+    });
+
+    it('counts sessions still being opened', async () => {
+      const svc = await capped(1);
+      const results = await Promise.allSettled([svc.getOrCreateSession(undefined), svc.getOrCreateSession(undefined)]);
+      expect(results.map((r) => r.status)).toEqual(['fulfilled', 'rejected']);
+      await svc.stop();
+    });
+
+    it('frees the slot when opening a page fails', async () => {
+      const svc = await capped(1);
+      const context = (svc as unknown as { context: { newPage: ReturnType<typeof vi.fn> } }).context;
+      context.newPage.mockRejectedValueOnce(new Error('page failed'));
+      await expect(svc.getOrCreateSession(undefined)).rejects.toThrow('page failed');
+      await expect(svc.getOrCreateSession(undefined)).resolves.toBeDefined();
+      await svc.stop();
+    });
+
+    it('frees the slot when the call is abandoned mid-open, and closes a page that arrives late', async () => {
+      const svc = await capped(1);
+      const context = (svc as unknown as { context: { newPage: ReturnType<typeof vi.fn> } }).context;
+      const late = makeMockPage();
+      let arrive!: (page: typeof late) => void;
+      context.newPage.mockReturnValueOnce(new Promise((resolve) => { arrive = resolve; }));
+      const timeout = new AbortController();
+
+      const abandoned = svc.getOrCreateSession(undefined, { signal: timeout.signal });
+      timeout.abort(new Error('timed out'));
+      await expect(abandoned).rejects.toThrow('timed out');
+      const next = await svc.getOrCreateSession(undefined);
+
+      arrive(late);
+      await vi.waitFor(() => expect(late.close).toHaveBeenCalledOnce());
+      expect(svc.getSession(next.sessionId)).toBeDefined();
+      await svc.stop();
+    });
+
+    it('opens the new session even when the evicted one never finishes closing', async () => {
+      const svc = await capped(1);
+      const stuck = await openIdle(svc);
+      vi.mocked(stuck.session.page.close).mockReturnValueOnce(new Promise(() => {}));
+      await expect(svc.getOrCreateSession(undefined)).resolves.toBeDefined();
+      await svc.stop();
+    });
+  });
+
   it('closeSession() closes the context and removes the session', async () => {
     const { sessionId } = await service.getOrCreateSession(undefined);
     await service.closeSession(sessionId);

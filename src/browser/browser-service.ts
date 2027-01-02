@@ -71,6 +71,8 @@ interface BrowserServiceOptions {
    *  the idle TTL but still evicted once older than this since creation, so a task that never
    *  releases its session can't leak a browser tab forever. Default: 7_200_000 (2 hours). */
   keepWarmMaxAgeMs?: number;
+  /** Most sessions open at once (#2270). Default: 3. See makeRoomForSession. */
+  maxSessions?: number;
   /** Persistent profile directory. Empty/absent → ${HOME}/.curia/browser-profile. */
   profileDir?: string;
   /** Browser channel, e.g. 'chrome' for real Chrome. Absent → bundled Chromium. */
@@ -104,11 +106,37 @@ interface BrowserServiceOptions {
   contextFactory?: () => Promise<BrowserContext>;
 }
 
+/** Mark a session in use; the returned function ends that use, once. */
+function holdSession(session: BrowserSession): () => void {
+  session.activeCalls++;
+  let held = true;
+  return () => {
+    if (!held) return;
+    held = false;
+    session.activeCalls--;
+    session.lastUsedAt = Date.now();
+  };
+}
+
+/** Settle with `promise`, or reject as soon as `signal` aborts; `promise` itself keeps running. */
+function untilAborted<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (!signal) return promise;
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => reject(signal.reason);
+    if (signal.aborted) onAbort();
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
+  });
+}
+
 export class BrowserService {
   private logger: Logger;
   private sessionTtlMs: number;
   private sweepIntervalMs: number;
   private keepWarmMaxAgeMs: number;
+  private maxSessions: number;
+  // Sessions being opened: not in `sessions` yet, but they count toward the cap.
+  private openingSessions = 0;
   private profileDir: string;
   private channel: string | undefined;
   // Parsed once in the constructor; spread into every context's options and used to gate
@@ -166,6 +194,7 @@ export class BrowserService {
     this.sessionTtlMs = options.sessionTtlMs ?? 1_800_000;
     this.sweepIntervalMs = options.sweepIntervalMs ?? 120_000;
     this.keepWarmMaxAgeMs = options.keepWarmMaxAgeMs ?? 7_200_000;
+    this.maxSessions = options.maxSessions ?? 3;
     this.profileDir = options.profileDir && options.profileDir.length > 0
       ? options.profileDir
       : join(homedir(), '.curia', 'browser-profile');
@@ -378,14 +407,17 @@ export class BrowserService {
    * Passing keepWarm:true when reusing an existing session upgrades it to pinned; it is never
    * auto-downgraded (release via closeSession). See ADR-030.
    *
-   * Returns the session and its (possibly new) sessionId.
+   * Returns the session and its (possibly new) sessionId. The session counts as in use until
+   * the caller calls `release`, which it must do when its call ends, however it ends.
+   * When `signal` aborts while a session is opening, this rejects at once.
    */
   async getOrCreateSession(
     sessionId: SessionId | undefined,
-    opts: { incognito?: boolean; blockAds?: boolean; keepWarm?: boolean } = {},
-  ): Promise<{ sessionId: SessionId; session: BrowserSession }> {
-    const browser = this.context?.browser();
-    if (!this.context || !browser || !browser.isConnected()) {
+    opts: { incognito?: boolean; blockAds?: boolean; keepWarm?: boolean; signal?: AbortSignal } = {},
+  ): Promise<{ sessionId: SessionId; session: BrowserSession; release: () => void }> {
+    const context = this.context;
+    const browser = context?.browser();
+    if (!context || !browser || !browser.isConnected()) {
       if (this.cdpEndpoint && this.running) {
         // Written for the operator: the agent relays it as is.
         throw new Error(
@@ -402,7 +434,7 @@ export class BrowserService {
         existing.lastUsedAt = Date.now();
         // Upgrade to pinned if the caller now wants to keep this session warm across wakes.
         if (opts.keepWarm) existing.keepWarm = true;
-        return { sessionId, session: existing };
+        return { sessionId, session: existing, release: holdSession(existing) };
       }
       if (existing) {
         this.logger.debug({ sessionId }, 'Session expired — closing and creating fresh session');
@@ -411,6 +443,59 @@ export class BrowserService {
       }
     }
 
+    this.makeRoomForSession();
+    this.openingSessions++;
+    const opening = this.openSession(context, browser, opts);
+    try {
+      return await untilAborted(opening, opts.signal);
+    } catch (err) {
+      // A browser that has stopped answering never finishes opening a page, so an abandoned call
+      // gives its slot back now. If the session does arrive later, nobody wants it: close it.
+      if (opts.signal?.aborted) {
+        void opening.then(
+          ({ sessionId: lateId }) => this.closeSession(lateId),
+          (lateErr: unknown) => this.logger.debug({ err: lateErr }, 'Abandoned browser session failed to open'),
+        );
+      }
+      throw err;
+    } finally {
+      this.openingSessions--;
+    }
+  }
+
+  /**
+   * Keep the session count under maxSessions: abandoned sessions otherwise hold a tab each until
+   * their TTL. Closes the least recently used idle session, and a keep-warm one (ADR-030) only
+   * when no other is idle. Throws when every session has a call in progress.
+   *
+   * The cap is approximate on purpose: an evicted session stops counting before its tab has
+   * closed. Counting it until then would let a few tabs that never close block all browsing,
+   * which is worse than being briefly over the cap.
+   */
+  private makeRoomForSession(): void {
+    while (this.sessions.size + this.openingSessions >= this.maxSessions) {
+      const [victim] = [...this.sessions.entries()]
+        .filter(([, s]) => s.activeCalls === 0)
+        .sort(([, a], [, b]) => Number(a.keepWarm) - Number(b.keepWarm) || a.lastUsedAt - b.lastUsedAt);
+      if (!victim) {
+        throw new Error(
+          `all ${this.maxSessions} browser sessions have a call in progress. ` +
+          'Try again when one finishes, or raise browser.maxSessions.',
+        );
+      }
+      const [sessionId, session] = victim;
+      this.sessions.delete(sessionId);
+      this.logger.info({ sessionId, keepWarm: session.keepWarm, maxSessions: this.maxSessions }, 'Browser session cap reached — closing the least recently used idle session');
+      // Not awaited: a page that has stopped answering must not hold up the new session.
+      void session.close().catch((err: unknown) => this.logger.error({ err, sessionId }, 'Error closing evicted session'));
+    }
+  }
+
+  private async openSession(
+    context: BrowserContext,
+    browser: Browser,
+    opts: { incognito?: boolean; blockAds?: boolean; keepWarm?: boolean },
+  ): Promise<{ sessionId: SessionId; session: BrowserSession; release: () => void }> {
     // Incognito → fresh isolated context off the same browser, never touching the
     // principal's persistent profile. Persistent (default) → a page in the shared profile.
     let ownedContext: BrowserContext | null = null;
@@ -420,7 +505,7 @@ export class BrowserService {
         ownedContext = await browser.newContext(this.buildContextOptions());
         page = await ownedContext.newPage();
       } else {
-        page = await this.context.newPage();
+        page = await context.newPage();
       }
       if (opts.blockAds) {
         const blocker = await this.getBlocker();
@@ -447,7 +532,7 @@ export class BrowserService {
     }
 
     const newSessionId = randomUUID();
-    const session = new BrowserSession(ownedContext ?? this.context, page, ownedContext);
+    const session = new BrowserSession(ownedContext ?? context, page, ownedContext);
     // Pin from creation when the caller asked to keep this session warm across wakes.
     if (opts.keepWarm) session.keepWarm = true;
 
@@ -475,7 +560,7 @@ export class BrowserService {
       'New browser session created',
     );
 
-    return { sessionId: newSessionId, session };
+    return { sessionId: newSessionId, session, release: holdSession(session) };
   }
 
   /**

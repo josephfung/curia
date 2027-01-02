@@ -86,7 +86,7 @@ function makeMockBrowserService(): BrowserService {
   };
 
   return {
-    getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: FAKE_SESSION_ID, session: mockSession }),
+    getOrCreateSession: vi.fn().mockResolvedValue({ sessionId: FAKE_SESSION_ID, session: mockSession, release: vi.fn() }),
     closeSession: vi.fn().mockResolvedValue(undefined),
     getSession: vi.fn().mockReturnValue(mockSession),
     start: vi.fn().mockResolvedValue(undefined),

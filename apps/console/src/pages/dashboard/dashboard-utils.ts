@@ -22,6 +22,16 @@ export interface HealthResponse {
   status: HealthStatus;
   uptime_s: number;
   checks: Record<string, CheckResult | Record<string, CheckResult>>;
+  /** Absent when the health check itself failed. */
+  resources?: { memory: HealthMemory };
+}
+
+export interface HealthMemory {
+  used_bytes: number;
+  /** null: no limit is set. */
+  limit_bytes: number | null;
+  /** null: not running in a container. */
+  oom_kills: number | null;
 }
 
 export interface HealthCheckPill {
@@ -96,6 +106,14 @@ export function formatUptime(seconds: number): string {
   const h = Math.floor((total % 86_400) / 3_600);
   const m = Math.floor((total % 3_600) / 60);
   return `${d}d ${h}h ${m}m`;
+}
+
+// "760 MB of 2,048 MB", plus the OOM kill count when there have been any.
+export function formatMemory({ used_bytes, limit_bytes, oom_kills }: HealthMemory): string {
+  const mb = (bytes: number): string => `${Math.round(bytes / (1024 * 1024)).toLocaleString('en-US')} MB`;
+  const used = limit_bytes === null ? mb(used_bytes) : `${mb(used_bytes)} of ${mb(limit_bytes)}`;
+  if (!oom_kills) return used;
+  return `${used} · ${oom_kills} OOM ${oom_kills === 1 ? 'kill' : 'kills'}`;
 }
 
 // GET /api/health — 200 normally, 503 when status==='down'. A 503 with a

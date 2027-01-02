@@ -3,6 +3,7 @@ dist
 .env
 .env.*
 *.log
+.curia-hang.json
 .git
 .github
 docs

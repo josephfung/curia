@@ -1,6 +1,8 @@
 // types.ts — shared types for the health observability module.
 
 import type { KnowledgeGraphReason } from '../memory/kg-health.js';
+import type { EventLoopLagReading } from '../monitoring/event-loop-lag.js';
+import type { MemoryUsage } from '../monitoring/memory-usage.js';
 
 export type CheckResult = 'ok' | 'fail' | 'skipped';
 
@@ -78,6 +80,15 @@ export interface HealthResponse {
   details?: {
     knowledge_graph?: KnowledgeGraphReason;
     speech?: SpeechHealthDetail;
+  };
+  /**
+   * Figures only (#2270): they never change `status`, and cover Curia's own container, not the
+   * browser's. Absent when the health check itself failed.
+   */
+  resources?: {
+    memory: MemoryUsage;
+    /** How late the main thread ran its timers, over the last minute or two. */
+    event_loop_lag: EventLoopLagReading;
   };
 }
 
