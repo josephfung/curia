@@ -46,24 +46,92 @@ function buildText(node: Node, buf: string[]): void {
   if (BLOCK_ELEMENTS.has(tag)) buf.push('\n');
 }
 
+const ATTRS = String.raw`(?:[\s/]+=?[^\s/>=]*(?:\s*=\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*))?)*(?:>|$)`;
+const END_TAG = new RegExp(String.raw`<\/([a-zA-Z][a-zA-Z0-9]*)` + ATTRS, 'y');
+const START_TAG = new RegExp(String.raw`<([a-zA-Z][^\s/>]*)` + ATTRS, 'y');
+const COMMENT_END = /-->|--!>/g;
+// Elements whose content a browser reads as raw text up to the matching end tag.
+const RAW_TEXT = new Set(['script', 'style', 'title', 'textarea', 'xmp', 'iframe', 'noembed', 'noframes']);
+
+/**
+ * Tokenize as a browser does, just enough to tell where a comment, start tag, raw-text
+ * element or end tag really begins: comments are dropped (an unterminated one runs to the
+ * end of the input, as in a browser), start tags and raw text pass through unchanged, and
+ * every end tag is reduced to `</name>`.
+ */
+export function normalizeEndTags(html: string): string {
+  let out = '';
+  let i = 0;
+  while (i < html.length) {
+    const lt = html.indexOf('<', i);
+    if (lt === -1) { out += html.slice(i); break; }
+    out += html.slice(i, lt);
+    i = lt;
+
+    if (html.startsWith('<!--', i)) {
+      const body = i + 4;
+      if (html.startsWith('>', body)) { i = body + 1; continue; }
+      if (html.startsWith('->', body)) { i = body + 2; continue; }
+      COMMENT_END.lastIndex = body;
+      const m = COMMENT_END.exec(html);
+      if (!m) break; // unterminated: the rest is comment text, hidden
+      i = m.index + m[0].length;
+      continue;
+    }
+
+    END_TAG.lastIndex = i;
+    const end = END_TAG.exec(html);
+    if (end) {
+      out += `</${end[1]}>`;
+      i += end[0].length;
+      continue;
+    }
+
+    START_TAG.lastIndex = i;
+    const start = START_TAG.exec(html);
+    if (start) {
+      out += start[0];
+      i += start[0].length;
+      const name = start[1]!.toLowerCase();
+      if (RAW_TEXT.has(name) && !start[0].endsWith('/>')) {
+        const close = new RegExp(`</${name}(?=[\\s/>]|$)`, 'i');
+        const rest = html.slice(i);
+        const c = close.exec(rest);
+        const len = c ? c.index : rest.length;
+        out += rest.slice(0, len);
+        i += len;
+      }
+      continue;
+    }
+
+    out += '<';
+    i += 1;
+  }
+  return out;
+}
+
 /**
  * Convert HTML email body to plain text for LLM consumption.
  *
  * Uses a proper HTML parser (node-html-parser) to remove <script> and <style>
  * blocks, eliminating the regex-based tag-filtering bypass described in CodeQL
- * rule js/bad-tag-filter. The parser correctly handles cases where the script
- * body contains string literals that look like closing tags — e.g.,
- * `var x = "</script type=text>"` — which naive regexes treat as end tags.
+ * rule js/bad-tag-filter. As in the HTML spec, a script ends at the first
+ * `</script` followed by whitespace, `/` or `>`, even inside a JS string literal.
+ * Text after that point is visible page text, so it is kept. (The parser does not
+ * model the spec's exception for `<!--` then `<script` inside a script.)
  */
 export function htmlToText(html: string | undefined | null): string {
   if (!html) return '';
 
-  // Normalize end tags that have trailing whitespace before the closing `>`.
-  // The HTML spec allows whitespace-only padding (</script >) in end tags, but
-  // node-html-parser requires `>` to immediately follow the tag name. We only
-  // strip \s+ (not arbitrary [^>]+) to avoid converting fake closing tags like
-  // </script type=text> inside script string literals into real ones.
-  const normalized = html.replace(/<\/([a-zA-Z][a-zA-Z0-9]*)\s+>/g, '</$1>');
+  // Reduce every end tag to `</name>` the way a browser reads it: whitespace padding and
+  // attributes are dropped, and a quoted attribute value may hold `>`. The parser stops at the
+  // first `>`, so `</script x=">secret">` would show `secret` as visible text, and the quote
+  // proof (quote-proof.ts) would then treat it as text the recipients saw. An unterminated
+  // quote swallows the rest of the input, as in a browser (fail closed). A quote opens a value
+  // only after `=`; before it, as in `a"=">x">`, it is a name character. An `=` that starts a
+  // name, as in `=a=">x">`, is a name character too. Comments are found by tokenizing (see
+  // normalizeEndTags), so a `<!--` inside an attribute value or script text is not one.
+  const normalized = normalizeEndTags(html);
 
   const root = parse(normalized, { comment: false });
   const buf: string[] = [];

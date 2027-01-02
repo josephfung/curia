@@ -91,7 +91,7 @@
     "mdast-util-from-markdown": "^2.1.0",
     "mdast-util-gfm-autolink-literal": "^2.1.2",
     "micromark-extension-gfm-autolink-literal": "^2.1.0",
-    "node-html-parser": "^9.0.15",
+    "node-html-parser": "^9.0.23",
     "node-pg-migrate": "^9.0.1",
     "nylas": "^8.5.0",
     "onnxruntime-node": "1.31.1",
