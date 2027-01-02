@@ -150,7 +150,7 @@ If Chrome cannot set up its sandbox, the browser fails to start with an error th
 
 `settleCapMs` bounds the adaptive settle (#2244): an ordinary page is read at once, and the wait runs only while a page is blank, still changing URL, or on a sign-in handoff. Air Canada's sign-in chain takes up to ~28s. It must be a positive integer of at most 90000, so one wait stays inside the skill's 120s timeout.
 
-`maxSessions` bounds abandoned sessions, which otherwise each hold a tab until they expire (#2270). At the cap, a new session closes the least recently used idle one; a `keep_warm` session goes only when no other is idle, and one with a call in progress is never closed. If every session has a call in progress, the tool returns an error. A positive integer, validated at startup.
+`maxSessions` bounds abandoned sessions, which otherwise each hold a tab until they expire (#2270). At the cap, a new session closes the least recently used idle one; a `keep_warm` session goes only when no other is idle, and one with a call in progress is never closed. If every session has a call in progress, the tool returns an error. The cap is approximate: a closed session stops counting before its tab is gone. A positive integer, validated at startup.
 
 Raise `sessionTtlMs` if skills that open browser sessions are timing out mid-task. Lower it to free resources faster on memory-constrained deployments. `sessionTtlMs` and `sweepIntervalMs` are validated at startup (a non-positive value is a hard failure); `profileDir`, `channel`, and `locale` must be strings, and `languages` a list of language tags.
 

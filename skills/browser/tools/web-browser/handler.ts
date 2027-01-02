@@ -343,14 +343,13 @@ export class WebBrowserHandler implements ToolHandler {
       return { success: false, error: `Failed to acquire browser session: ${message}` };
     }
 
-    // A timed-out call is abandoned, not stopped: on a page that never answers, the `finally`
-    // below never runs, and the session would count as busy until its TTL.
-    // Already abandoned while the session was being acquired (a reused session ignores the
-    // signal): give it back and run nothing, since nobody is waiting for the result.
+    // The call timed out while its session was being acquired: nobody is waiting for the result.
     if (ctx.signal?.aborted) {
       release();
       return { success: false, error: 'Browser call was cancelled before it started' };
     }
+    // A timed-out call is abandoned, not stopped: on a page that never answers, the `finally`
+    // below never runs, and the session would count as busy until its TTL.
     ctx.signal?.addEventListener('abort', release, { once: true });
 
     try {

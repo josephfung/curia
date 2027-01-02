@@ -10,7 +10,6 @@
 // with the table; close() already starts the tracker clock, so it is not repeated.
 
 import type { ToolHandler, ToolContext, ToolResult } from '../../../../src/skills/types.js';
-import type { BrowserSession } from '../../../../src/browser/browser-session.js';
 import type { OpenVerificationResult, Verification, VerificationDelivery } from '../../../../src/verification/types.js';
 import { registrableDomain } from '../../../../src/verification/domain.js';
 import { codeEntryPageUrl } from '../../../browser/tools/web-browser/verification-detect.js';
@@ -120,50 +119,15 @@ export class VerificationToolHandler implements ToolHandler {
     if (!ctx.browserService) {
       return { success: false, error: 'Browser service is not available in this runtime' };
     }
-    const goneError = {
-      success: false as const,
-      error:
-        `Browser session ${sessionId} is gone (it expired or was closed), so the sign-in page is no longer open. ` +
-        'Re-navigate to the site in a fresh session before opening a verification.',
-    };
-    // getOrCreateSession would open a blank session for an unknown id: look first.
-    if (!ctx.browserService.getSession(sessionId)) return goneError;
-
-    // Hold the session against the cap's eviction for the whole read/open window: keepWarm
-    // (set only after open returns) would merely deprioritise it.
-    let held: Awaited<ReturnType<typeof ctx.browserService.getOrCreateSession>>;
-    try {
-      held = await ctx.browserService.getOrCreateSession(sessionId);
-    } catch (err) {
-      ctx.log.error({ err, sessionId }, 'verification: could not hold the browser session');
-      return { success: false, error: 'The browser is not available right now (see logs). Try again shortly.' };
+    const session = ctx.browserService.getSession(sessionId);
+    if (!session) {
+      return {
+        success: false,
+        error:
+          `Browser session ${sessionId} is gone (it expired or was closed), so the sign-in page is no longer open. ` +
+          'Re-navigate to the site in a fresh session before opening a verification.',
+      };
     }
-    try {
-      // The session expired between the look and the hold: this is a blank replacement.
-      if (held.sessionId !== sessionId) return goneError;
-      return await this.openOnSession(ctx, runtime, {
-        session: held.session, sessionId, site, delivery, taskId, expiresAt, timezone, displayTimezone,
-      });
-    } finally {
-      held.release();
-    }
-  }
-
-  private async openOnSession(
-    ctx: ToolContext,
-    runtime: NonNullable<ToolContext['verification']>,
-    a: {
-      session: BrowserSession;
-      sessionId: string;
-      site: string;
-      delivery: VerificationDelivery;
-      taskId: string | undefined;
-      expiresAt: Date | undefined;
-      timezone: string | undefined;
-      displayTimezone: string;
-    },
-  ): Promise<ToolResult> {
-    const { session, sessionId, site, delivery, taskId, expiresAt, timezone, displayTimezone } = a;
 
     // The document the code goes into: the top page, or the one frame inside it on the
     // top page's own domain or a configured identity provider's that holds the code input
